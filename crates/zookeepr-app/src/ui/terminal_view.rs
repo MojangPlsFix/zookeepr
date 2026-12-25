@@ -25,6 +25,8 @@
 
 use std::{cell::RefCell, future::poll_fn, rc::Rc, task::Poll, time::Instant};
 
+use std::path::PathBuf;
+
 use gpui::{
     App, Context, ElementInputHandler, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
@@ -81,8 +83,12 @@ pub enum TerminalEvent {
     /// A clipboard image to put on the terminal's machine; the host pastes the path it gets back with
     /// [`TerminalView::paste_image_path`].
     PasteImage(ClipImage),
-    /// A paste refused for a reason to show (a dropped file another distro holds).
-    PasteNotice(String),
+    /// Copied or dropped files of this computer for a terminal on a server; the host sends them and pastes their paths
+    /// there with [`TerminalView::paste_sent_files`].
+    SendFiles(Vec<PathBuf>),
+    /// What was asked for and does not happen, to show with its reason: a dropped file another distro holds, a link to the
+    /// server the terminal is on.
+    Refused(String),
     /// A click with Ctrl on this `http` or `https` address: the host opens it in the browser.
     OpenLink(String),
     /// `Ctrl+wheel`: this many terminal zoom steps (positive zooms in); the host owns the level.
@@ -101,6 +107,8 @@ struct Cells {
 pub struct TerminalView {
     focus: FocusHandle,
     term: Terminal,
+    /// Whether each fresh mirror is one behind a console host ([`mirror`]).
+    console_host: bool,
     /// `None` once freed while hidden ([`TerminalView::free_render`]); the next paint builds a fresh one.
     render: Option<RenderState>,
     keys: KeyEncoder,
@@ -232,13 +240,23 @@ pub struct Vt {
     render: RenderState,
     keys: KeyEncoder,
     mouse: MouseEncoder,
+    console_host: bool,
+}
+
+/// A mirror without a `write_pty` hook. Behind a `console_host` (ConPTY, a Windows core's terminals) it adds the rows
+/// of a taller window below, as the core's VT does.
+fn mirror(cols: u16, rows: u16, console_host: bool) -> Result<Terminal, Error> {
+    let mut term = Terminal::new(cols, rows, Hooks::new())?;
+    term.set_resize_pulls_scrollback(!console_host)?;
+    Ok(term)
 }
 
 impl Vt {
-    /// A fresh 80×24 mirror (no `write_pty` hook) with its render state and encoders.
-    pub fn new() -> Result<Vt, Error> {
+    /// A fresh 80×24 mirror with its render state and encoders; `console_host` as [`mirror`] takes it.
+    pub fn new(console_host: bool) -> Result<Vt, Error> {
         Ok(Vt {
-            term: Terminal::new(80, 24, Hooks::new())?,
+            term: mirror(80, 24, console_host)?,
+            console_host,
             render: RenderState::new()?,
             keys: KeyEncoder::new()?,
             mouse: MouseEncoder::new()?,
@@ -255,7 +273,7 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self, Error> {
-        Ok(Self::with_vt(Vt::new()?, source, sink, keymap, window, cx))
+        Ok(Self::with_vt(Vt::new(false)?, source, sink, keymap, window, cx))
     }
 
     /// [`TerminalView::new`] over VT objects created beforehand.
@@ -275,10 +293,12 @@ impl TerminalView {
             render,
             keys,
             mouse,
+            console_host,
         } = vt;
         Self {
             focus,
             term,
+            console_host,
             render: Some(render),
             keys,
             mouse,
@@ -322,7 +342,7 @@ impl TerminalView {
     /// until [`TerminalView::end_paint`]. Output still waiting in the source belongs to the old mirror; the caller
     /// drops it. A later fit to the view's bounds resizes the mirror and reports the size to the sink.
     pub fn begin_paint(&mut self, cols: u16, rows: u16, cx: &mut Context<Self>) -> Result<(), Error> {
-        let mut term = Terminal::new(cols, rows, Hooks::new())?;
+        let mut term = mirror(cols, rows, self.console_host)?;
         if let Some(c) = self.cells {
             term.resize(cols, rows, c.metrics.advance, c.metrics.height)?;
         }

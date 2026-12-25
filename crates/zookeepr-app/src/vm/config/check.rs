@@ -10,10 +10,11 @@ use toml::de::{DeTable, DeValue};
 
 use super::{Config, FILE_NAME, Section, keys};
 use crate::vm::keymap::{ALLOWED_CHORDS, Keymap, KeymapWarning};
+use crate::vm::programs;
 
 /// The most characters of a wrong value a problem shows.
 const SHOWN_VALUE: usize = 40;
-const IGNORED: &str = "It is ignored";
+pub(super) const IGNORED: &str = "It is ignored";
 
 /// Something in `config.toml` that does not apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +55,8 @@ pub struct Unparsable {
     pub what: String,
 }
 
-/// Checks `text` over `before`, the settings in force; `actions` lists every action id `[keys]` may name.
+/// Checks `text` over `before`, the settings in force; `actions` lists every action id `[keys]` may name beside those of
+/// the file's own programs.
 pub fn check(text: &str, before: &Config, actions: &[&'static str]) -> Result<Checked, Unparsable> {
     let file = DeTable::parse(text).map_err(|e| Unparsable {
         line: e.span().map(|span| line_of(text, span.start)),
@@ -62,20 +64,23 @@ pub fn check(text: &str, before: &Config, actions: &[&'static str]) -> Result<Ch
     })?;
     let mut walk = Walk {
         text,
-        actions,
+        actions: actions.to_vec(),
         problems: Vec::new(),
         set: BTreeSet::new(),
     };
+    let entries = file.get_ref().get(Section::Programs.name());
+    let programs = entries.map(|entries| walk.programs(entries)).unwrap_or_default();
+    walk.actions.extend(programs.iter().map(programs::action));
     let mut table = table_of(&Config::default());
     walk.section(file.get_ref(), "", &mut table, &table_of(before));
     // Every leaf was checked against its kind, so the schema takes the table (`fast_config` proves it per key).
-    let config = table.try_into().map_err(|e: toml::de::Error| Unparsable {
+    let config: Config = table.try_into().map_err(|e: toml::de::Error| Unparsable {
         line: None,
         what: e.message().to_owned(),
     })?;
     walk.problems.sort_by_key(|(at, _)| *at);
     Ok(Checked {
-        config,
+        config: Config { programs, ..config },
         problems: walk.problems.into_iter().map(|(_, problem)| problem).collect(),
         set: walk.set,
     })
@@ -89,16 +94,16 @@ pub(super) fn line_of(text: &str, at: usize) -> usize {
     1 + text.as_bytes().iter().take(at).filter(|b| **b == b'\n').count()
 }
 
-struct Walk<'a> {
+pub(super) struct Walk<'a> {
     text: &'a str,
-    actions: &'a [&'static str],
+    actions: Vec<&'static str>,
     /// With the byte offset each is about.
     problems: Vec<(usize, Problem)>,
     set: BTreeSet<String>,
 }
 
 impl Walk<'_> {
-    fn report(&mut self, at: usize, key: Option<String>, what: String, instead: String) {
+    pub(super) fn report(&mut self, at: usize, key: Option<String>, what: String, instead: String) {
         let problem = Problem {
             line: Some(line_of(self.text, at)),
             key,
@@ -110,7 +115,7 @@ impl Walk<'_> {
 
     /// Puts what `file` sets into `out` (the defaults of the table at `path`), or the value of `before` where the
     /// file's is wrong.
-    fn section(&mut self, file: &DeTable<'_>, path: &str, out: &mut toml::Table, before: &toml::Table) {
+    pub(super) fn section(&mut self, file: &DeTable<'_>, path: &str, out: &mut toml::Table, before: &toml::Table) {
         for (name, value) in file {
             let at = name.span().start;
             let name: &str = name.get_ref();
@@ -128,10 +133,20 @@ impl Walk<'_> {
                 self.report(at, None, what, IGNORED.to_owned());
                 continue;
             };
+            if key == Section::Programs.name() {
+                // Read before the rest: `[keys]` may name them.
+                continue;
+            }
             let old = before.get(name);
             match (slot, value.get_ref()) {
                 (Value::Table(slot), DeValue::Table(file)) if key == Section::Keys.name() => {
                     self.keys(file, slot, old.and_then(Value::as_table));
+                }
+                (Value::Table(slot), DeValue::Table(file)) if key == Section::Servers.name() => {
+                    self.servers(file, slot)
+                }
+                (Value::Table(slot), DeValue::Table(file)) if key == Section::Environments.name() => {
+                    self.environments(file, slot, old.and_then(Value::as_table));
                 }
                 (Value::Table(slot), DeValue::Table(file)) => {
                     let empty = toml::Table::new();

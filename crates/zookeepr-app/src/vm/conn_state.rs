@@ -15,12 +15,20 @@
 //!   window is shown; a push is sent only when it differs from the last one on that connection.
 //! - **Update banner** (D11, DECISIONS "PTY holder now"): its action says the terminals keep running only when the
 //!   core advertised [`PTY_HOLDER`] in its `welcome` or `refused`; restarting a core without it ends them.
+//! - **A server** says why its link ended ([`End`]). What only the user can change is not tried again. One that stays
+//!   away is tried only every [`SERVER_SLOW_MS`] in the end, and at once when the user is back ([`ConnState::hurry`]).
+//!
+//! - **Stopped elsewhere**: another app ended the core and everything in it on purpose. It is not started again before
+//!   the user says so ([`ConnState::stop_elsewhere`]); any other end of a core, a restart too, reconnects.
 //!
 //! Pure: times are milliseconds on a monotonic clock the caller reads.
 
 use std::collections::VecDeque;
 
 use zookeepr_proto::handshake::PTY_HOLDER;
+
+use crate::vm::server::End;
+use crate::vm::server_state::ServerBanner;
 
 /// Nominal waits before the next attempt, by the number of failures in a row (the last repeats).
 pub const BACKOFF_MS: [u64; 6] = [0, 1_000, 2_000, 5_000, 10_000, 30_000];
@@ -33,6 +41,13 @@ pub const FALLBACK_MS: u64 = 30_000;
 /// `limits.wsl_connect_timeout_s`: an attempt without `welcome` by then is over.
 pub const CONNECT_TIMEOUT_MS: u64 = 45_000;
 
+/// A server that was away for [`SERVER_SLOW_AFTER_MS`] is tried only this often: each attempt starts a program and wakes
+/// the network.
+pub const SERVER_SLOW_MS: u64 = 300_000;
+pub const SERVER_SLOW_AFTER_MS: u64 = 600_000;
+/// Only a wait longer than this is cut short by [`ConnState::hurry`].
+const HURRY_MS: u64 = 5_000;
+
 /// `copy.window_title` (D30).
 pub const WINDOW_TITLE: &str = "zookeepr";
 /// `copy.window_title_attention`: the title with `{n}` blocked agents (D30, AC-TRAY-23).
@@ -42,6 +57,15 @@ pub const WINDOW_TITLE_RECONNECTING: &str = "zookeepr — reconnecting";
 pub const DISCONNECTED_TEXT: &str = "Core disconnected, reconnecting";
 pub const NOT_RUNNING_TEXT: &str = "Core not running";
 pub const RESTART_CORE: &str = "Restart core";
+/// `copy.stopped_elsewhere` and `copy.stopped_elsewhere_action`: another app on this computer stopped everything.
+pub const STOPPED_TEXT: &str = "All terminals were stopped from another zookeepr.";
+pub const START_AGAIN: &str = "Start again";
+/// `copy.tab_taken`: on a server, else in another app of this computer; and `copy.tab_taken_action`.
+pub const TAKEN_TEXT: [&str; 2] = [
+    "This terminal was opened on another computer.",
+    "This terminal was opened in another zookeepr.",
+];
+pub const SHOW_HERE: &str = "Show it here";
 /// The safe-mode banner (PLAN §States, D41): the core did not resume anything after crashing repeatedly.
 pub const SAFE_MODE_TEXT: &str = "Core crashed repeatedly";
 /// Its action: `core.resume_all`.
@@ -69,12 +93,24 @@ pub struct Backoff {
 impl Backoff {
     /// When the next attempt may start, `now` being when the last one ended.
     pub fn next_at(&self, now: u64) -> u64 {
-        let wait = BACKOFF_MS[self.failures.min(BACKOFF_MS.len() - 1)];
-        let nominal = now.saturating_add(wait);
-        match self.recent.front() {
-            Some(&oldest) if self.recent.len() >= CAP_ATTEMPTS => nominal.max(oldest + CAP_WINDOW_MS),
-            _ => nominal,
-        }
+        let nominal = now.saturating_add(self.wait());
+        self.full_until().map_or(nominal, |free| nominal.max(free))
+    }
+
+    /// What the failures in a row make the next attempt wait.
+    fn wait(&self) -> u64 {
+        BACKOFF_MS[self.failures.min(BACKOFF_MS.len() - 1)]
+    }
+
+    /// When the oldest of [`CAP_ATTEMPTS`] attempts leaves their window; `None` with fewer.
+    fn full_until(&self) -> Option<u64> {
+        let oldest = self.recent.front().filter(|_| self.recent.len() >= CAP_ATTEMPTS)?;
+        Some(oldest + CAP_WINDOW_MS)
+    }
+
+    /// Whether the window holds as many attempts as it may at `now`.
+    fn capped(&self, now: u64) -> bool {
+        self.full_until().is_some_and(|free| free > now)
     }
 
     /// An attempt started at `at`.
@@ -119,6 +155,10 @@ pub enum Banner {
     Disconnected,
     /// "Core not running" with "Restart core" and "Open logs folder".
     NotRunning,
+    /// Another app stopped the core: "Start again".
+    Stopped,
+    /// Another app shows the visible tab, on another `computer` or on this one: "Show it here".
+    Taken { computer: bool },
     /// Terminals of this environment do not survive closing its WSL windows (D7), or, in an outer kill-on-close
     /// launcher job, closing that launcher (D10): `text` says which.
     Degraded { text: String },
@@ -127,6 +167,8 @@ pub enum Banner {
     Update { live_terminals: u32, holder: bool },
     /// "Core crashed repeatedly" with "Resume all": nothing was resumed (D41).
     SafeMode,
+    /// A server is not connected, or ends programs at logout (`vm/server_state.rs`).
+    Server(ServerBanner),
 }
 
 impl Banner {
@@ -135,9 +177,12 @@ impl Banner {
         match self {
             Banner::Disconnected => "disconnected",
             Banner::NotRunning => "reconnect_failed",
+            Banner::Stopped => "stopped",
+            Banner::Taken { .. } => "taken",
             Banner::Degraded { .. } => "degraded",
             Banner::Update { .. } => "update",
             Banner::SafeMode => "safe_mode",
+            Banner::Server(banner) => banner.key,
         }
     }
 
@@ -145,9 +190,12 @@ impl Banner {
         match self {
             Banner::Disconnected => DISCONNECTED_TEXT.to_owned(),
             Banner::NotRunning => NOT_RUNNING_TEXT.to_owned(),
+            Banner::Stopped => STOPPED_TEXT.to_owned(),
+            Banner::Taken { computer } => TAKEN_TEXT[usize::from(!computer)].to_owned(),
             Banner::Degraded { text } => text.clone(),
             Banner::Update { .. } => UPDATE_PENDING_TEXT.to_owned(),
             Banner::SafeMode => SAFE_MODE_TEXT.to_owned(),
+            Banner::Server(banner) => banner.text.clone(),
         }
     }
 
@@ -155,6 +203,8 @@ impl Banner {
     pub fn actions(&self) -> Vec<String> {
         match self {
             Banner::Disconnected | Banner::Degraded { .. } => Vec::new(),
+            Banner::Stopped => vec![START_AGAIN.to_owned()],
+            Banner::Taken { .. } => vec![SHOW_HERE.to_owned()],
             Banner::NotRunning => vec![RESTART_CORE.to_owned(), OPEN_LOGS.to_owned()],
             Banner::Update {
                 live_terminals,
@@ -165,6 +215,7 @@ impl Banner {
                 holder: false,
             } => vec![restart_core_ends_action(*live_terminals)],
             Banner::SafeMode => vec![RESUME_ALL.to_owned()],
+            Banner::Server(banner) => banner.actions.iter().map(|(label, _)| (*label).to_owned()).collect(),
         }
     }
 }
@@ -258,6 +309,16 @@ pub struct ConnState {
     sent_view: Option<EnvView>,
     /// When the running attempt is over without a `welcome`; `None` once it was answered or ended.
     deadline: Option<u64>,
+    /// Why the last attempt or connection to a server ended; `None` for any other environment, and once it is tried again.
+    end: Option<End>,
+    /// The last [`ConnState::end`], kept while the server is tried again and until it is connected.
+    reason: Option<End>,
+    /// The user started the last attempt.
+    asked: bool,
+    /// Another app stopped the core, and nobody here has started it again.
+    stopped: bool,
+    /// With `stopped`: it removed zookeepr there.
+    removed: bool,
     /// "Restart core" was chosen on the update banner: once the refusing core is gone, reconnect (the app's own
     /// build autostarts) instead of staying refused.
     restart: Restart,
@@ -280,6 +341,11 @@ impl ConnState {
             warnings: Vec::new(),
             sent_view: None,
             deadline: None,
+            end: None,
+            reason: None,
+            asked: false,
+            stopped: false,
+            removed: false,
             restart: Restart::None,
             update: None,
             holder: false,
@@ -293,7 +359,81 @@ impl ConnState {
     /// An attempt (a `core connect` spawn) starts at `now`; it must be welcomed by [`ConnState::welcome_deadline`].
     pub fn attempt(&mut self, now: u64) {
         self.backoff.attempted(now);
+        self.stopped = false;
+        self.end = None;
         self.deadline = Some(now.saturating_add(CONNECT_TIMEOUT_MS));
+    }
+
+    /// The attempt that just started is the user's, or the app's own.
+    pub fn set_asked(&mut self, asked: bool) {
+        self.asked = asked;
+    }
+
+    /// Whether the user started the last attempt.
+    pub fn asked(&self) -> bool {
+        self.asked
+    }
+
+    /// Another app ends the core for good, and with `removed` takes zookeepr away; its link ends next.
+    pub fn stop_elsewhere(&mut self, removed: bool) {
+        self.stopped = true;
+        self.removed = removed;
+    }
+
+    /// Whether another app removed zookeepr there, when [`ConnState::is_stopped`].
+    pub fn is_removed(&self) -> bool {
+        self.removed
+    }
+
+    /// Whether another app stopped the core, and nobody here has started it again.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped && self.frozen()
+    }
+
+    /// The server's link ends because of `end`; [`ConnState::lost`] follows.
+    pub fn ended_by(&mut self, end: End) {
+        self.reason = Some(end.clone());
+        self.end = Some(end);
+    }
+
+    /// What ended the last connection does not hold any more.
+    pub fn forget_end(&mut self) {
+        self.end = None;
+        self.reason = None;
+    }
+
+    /// Why the server was last not connected, also while it is tried again.
+    pub fn reason(&self) -> Option<&End> {
+        self.reason.as_ref()
+    }
+
+    /// Why the server is not connected.
+    pub fn end(&self) -> Option<&End> {
+        self.end.as_ref()
+    }
+
+    /// The user is back at `now`, and perhaps the network with him: a server that waits long for its next attempt starts the
+    /// backoff again, with an attempt now. Whether it does.
+    pub fn hurry(&mut self, now: u64) -> bool {
+        let Phase::Disconnected { since } = self.phase else {
+            return false;
+        };
+        let retries = !self.stopped && self.end.as_ref().is_some_and(End::retries);
+        if !retries || self.backoff.capped(now) || self.server_wait(since, now) <= HURRY_MS {
+            return false;
+        }
+        self.backoff.succeeded();
+        self.phase = Phase::Disconnected { since: now };
+        true
+    }
+
+    /// How long a server that is away `since` waits at `now` for its next attempt.
+    fn server_wait(&self, since: u64, now: u64) -> u64 {
+        if now.saturating_sub(since) >= SERVER_SLOW_AFTER_MS {
+            SERVER_SLOW_MS
+        } else {
+            self.backoff.wait()
+        }
     }
 
     /// When the running attempt ends unless welcomed, so the caller arms one timer; `None` when no attempt waits.
@@ -311,6 +451,7 @@ impl ConnState {
         self.deadline = None;
         self.restart = Restart::None;
         self.update = None;
+        self.reason = None;
         self.phase = Phase::Connected;
         self.degraded = degraded;
         self.backoff.succeeded();
@@ -321,6 +462,7 @@ impl ConnState {
     pub fn refused(&mut self, live_terminals: u32) {
         self.deadline = None;
         self.phase = Phase::Refused { live_terminals };
+        self.reason = None;
         self.sent_view = None;
     }
 
@@ -333,6 +475,11 @@ impl ConnState {
     /// is no longer pending (`None`: the user confirmed).
     pub fn set_update(&mut self, live_terminals: Option<u32>) {
         self.update = live_terminals;
+    }
+
+    /// Whether the welcomed core said that its terminals can end with something else.
+    pub fn degraded(&self) -> bool {
+        self.degraded
     }
 
     /// A `core` event updated the persistence marker.
@@ -382,6 +529,8 @@ impl ConnState {
     /// update banner (AC-UPG-11) the refusing core is asked to restart; its exit then reconnects.
     pub fn restart(&mut self) {
         self.backoff.succeeded();
+        self.stopped = false;
+        self.end = None;
         if matches!(self.phase, Phase::Refused { .. }) {
             self.restart = Restart::Asked;
         }
@@ -393,9 +542,16 @@ impl ConnState {
     }
 
     /// When to spawn the next `core connect`, `now` being when the last attempt ended; `None` when nothing is to be
-    /// attempted.
+    /// attempted, also when a server waits for the user ([`End::retries`]).
     pub fn retry_at(&self, now: u64) -> Option<u64> {
+        if self.stopped || self.end.as_ref().is_some_and(|end| !end.retries()) {
+            return None;
+        }
         match self.phase {
+            Phase::Disconnected { since } if self.reason.is_some() => {
+                let nominal = now.saturating_add(self.server_wait(since, now));
+                Some(self.backoff.next_at(now).max(nominal))
+            }
             Phase::Disconnected { .. } => Some(self.backoff.next_at(now)),
             Phase::NotDeployed | Phase::Starting | Phase::Connected | Phase::Refused { .. } => None,
         }
@@ -414,6 +570,7 @@ impl ConnState {
     /// The banner at `now` for environment `env` (its display name).
     pub fn banner(&self, now: u64, env: &str) -> Option<Banner> {
         match self.phase {
+            Phase::Disconnected { .. } if self.stopped => Some(Banner::Stopped),
             Phase::Disconnected { since } if now.saturating_sub(since) >= FALLBACK_MS => Some(Banner::NotRunning),
             Phase::Disconnected { .. } => Some(Banner::Disconnected),
             Phase::Refused { live_terminals } => Some(Banner::Update {
@@ -463,7 +620,9 @@ impl ConnState {
     /// When the banner changes by time alone (the "Core not running" fallback), so the caller arms one timer.
     pub fn banner_changes_at(&self, now: u64) -> Option<u64> {
         match self.phase {
-            Phase::Disconnected { since } if now < since + FALLBACK_MS => Some(since + FALLBACK_MS),
+            Phase::Disconnected { since } if self.reason.is_none() && !self.stopped && now < since + FALLBACK_MS => {
+                Some(since + FALLBACK_MS)
+            }
             _ => None,
         }
     }
@@ -471,7 +630,7 @@ impl ConnState {
     /// The window title while this environment is selected, `blocked` agents waiting across the connected
     /// environments (AC-TRAY-23); the reconnect title carries no count.
     pub fn title(&self, blocked: u32) -> String {
-        if self.frozen() {
+        if self.frozen() && !self.stopped {
             WINDOW_TITLE_RECONNECTING.to_owned()
         } else {
             window_title(blocked)

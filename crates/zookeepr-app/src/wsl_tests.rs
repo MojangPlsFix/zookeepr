@@ -350,57 +350,6 @@ fn list_quiet_skips_blank_lines_and_trims() {
     assert!(parse_list_quiet(b"\r\n \r\n").is_empty());
 }
 
-#[test]
-fn verbose_list_parses_state_default_and_version() {
-    let text = "  NAME              STATE           VERSION\r\n\
-                * Ubuntu            Running         2\r\n\
-                  Debian            Stopped         1\r\n\
-                  Alpine            Installing      2\r\n\
-                  with space        Running         2\r\n\
-                  a b c             Stopped         1\r\n";
-    let rows = parse_list_verbose(text.as_bytes());
-    assert_eq!(
-        rows,
-        vec![
-            VerboseEntry {
-                name: "Ubuntu".into(),
-                is_default: true,
-                state: DistroState::Running,
-                version: 2
-            },
-            VerboseEntry {
-                name: "Debian".into(),
-                is_default: false,
-                state: DistroState::Stopped,
-                version: 1
-            },
-            VerboseEntry {
-                name: "Alpine".into(),
-                is_default: false,
-                state: DistroState::Unknown,
-                version: 2
-            },
-            VerboseEntry {
-                name: "with space".into(),
-                is_default: false,
-                state: DistroState::Running,
-                version: 2
-            },
-            VerboseEntry {
-                name: "a b c".into(),
-                is_default: false,
-                state: DistroState::Stopped,
-                version: 1
-            },
-        ]
-    );
-    assert_eq!(parse_list_verbose(&utf16(text, true)), rows);
-    // Two columns only, or a message line, is not a row.
-    assert!(parse_list_verbose(b"Ubuntu 2\r\nThere are no running distributions.\r\n").is_empty());
-    // `*` alone and a row with a `*` but too few fields.
-    assert!(parse_list_verbose(b"* Ubuntu 2\r\n").is_empty());
-}
-
 fn two_distros() -> Vec<Distro> {
     from_quiet_list(strs(&["Ubuntu", "Debian"]))
 }
@@ -413,16 +362,6 @@ fn running_state_marks_listed_running_and_others_stopped() {
     assert_eq!(d[1].state, DistroState::Running);
     apply_running(&mut d, &[]);
     assert!(d.iter().all(|x| x.state == DistroState::Stopped));
-}
-
-#[test]
-fn verbose_state_applies_by_name_and_missing_rows_are_unknown() {
-    let mut d = two_distros();
-    d[0].state = DistroState::Running;
-    let rows = parse_list_verbose(b"  NAME STATE VERSION\r\n  debian Running 2\r\n");
-    apply_verbose(&mut d, &rows);
-    assert_eq!(d[0].state, DistroState::Unknown);
-    assert_eq!(d[1].state, DistroState::Running);
 }
 
 #[test]
@@ -539,32 +478,6 @@ fn unc_to_guest_path() {
     ] {
         assert_eq!(unc_to_guest(p), None, "{p}");
     }
-}
-
-#[test]
-fn guest_path_matches_only_the_active_distro() {
-    assert_eq!(
-        guest_path("/home/alice/O'Brien \\src ", "Ubuntu").as_deref(),
-        Some("/home/alice/O'Brien \\src ")
-    );
-    assert_eq!(guest_path("/", "Ubuntu").as_deref(), Some("/"));
-    assert_eq!(
-        guest_path(r"\\wsl.localhost\Ubuntu\home\alice\repo", "Ubuntu").as_deref(),
-        Some("/home/alice/repo")
-    );
-    assert_eq!(
-        guest_path(r"\\wsl$\ubuntu\home\alice", "Ubuntu").as_deref(),
-        Some("/home/alice")
-    );
-    assert_eq!(guest_path(r"\\wsl.localhost\Ubuntu", "Ubuntu").as_deref(), Some("/"));
-    assert_eq!(
-        guest_path(r"\\?\UNC\WSL.LOCALHOST\Ubuntu\home\alice", "Ubuntu").as_deref(),
-        Some("/home/alice")
-    );
-    assert_eq!(guest_path(r"\\wsl.localhost\Debian\home\alice", "Ubuntu"), None);
-    assert_eq!(guest_path(r"C:\Users\Alice Smith\project ", "Ubuntu"), None);
-    assert_eq!(guest_path("//wsl.localhost-ish/x", "Ubuntu"), None);
-    assert_eq!(guest_path("relative", "Ubuntu"), None);
 }
 
 #[test]

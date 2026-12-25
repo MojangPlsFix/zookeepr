@@ -92,11 +92,17 @@ fn wait_for<T>(inbox: &Inbox, log: &Path, what: &str, mut pick: impl FnMut(&Daem
                     }
                 }
                 Item::Ended(why) => panic!(
-                    "FakeCore link ended waiting for {what} after {:?}: {why}; core log tail:\n{}",
+                    "FakeCore link ended waiting for {what} after {:?}: {why}; core log tail:
+{}",
                     start.elapsed(),
                     tail(log)
                 ),
-                Item::Stream { .. } | Item::BadEvent { .. } | Item::NoWelcome | Item::Build(_) => {}
+                Item::Stream { .. }
+                | Item::BadEvent { .. }
+                | Item::NoWelcome
+                | Item::Installing(_)
+                | Item::Build(_)
+                | Item::Why(_) => {}
             }
         }
         if start.elapsed() >= PATIENCE {

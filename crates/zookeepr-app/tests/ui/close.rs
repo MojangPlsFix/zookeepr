@@ -132,6 +132,7 @@ fn strip(active: &str) -> StripInput {
 /// c3-main's environments: Windows and Ubuntu connected, Arch stopped.
 fn envs() -> Vec<EnvButton> {
     RailModel::build(&RailInput {
+        looks: Default::default(),
         native: Some(EnvState::Connected),
         host: rail::NativeOs::Windows,
         distros: vec![
@@ -146,6 +147,8 @@ fn envs() -> Vec<EnvButton> {
                 guid: None,
             },
         ],
+        servers: Vec::new(),
+        add_server: false,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some("native".into()),
@@ -224,7 +227,9 @@ impl Host {
             Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
             // This harness opens none of these.
             Action::RemoveProject { .. }
+            | Action::RemoveServer { .. }
             | Action::Quit
+            | Action::StayOpen
             | Action::Paste { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => {}

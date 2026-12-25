@@ -1,10 +1,12 @@
 //! What a connection sends for each request, what it does with the reply, and the state the root view reads.
 
 use zookeepr_proto::msg::{CORE_SETTINGS, DaemonMsg, Event, EventBody, FocusRequested, Reply, Response};
+use zookeepr_proto::workspace::{FS_COMPLETE, PROJECT_UPDATE, WORKTREE_UPDATE};
 use zookeepr_proto::worktree::{BranchInfo, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
 
 use super::tests::{conn, last_request, live, ok, sent, welcome};
 use super::*;
+use crate::conn::Inbox;
 use crate::vm::conn_state::Banner;
 use crate::vm::remove::NoticeKind;
 use zookeepr_proto::handshake::Persistence;
@@ -247,7 +249,7 @@ fn changed_settings_are_pushed_to_a_live_core() {
 #[test]
 fn every_link_gets_the_next_number() {
     let (mut c, _rx, first) = conn();
-    let (tx, _second_rx) = mpsc::channel();
+    let (tx, _second_rx) = std::sync::mpsc::channel();
     let second = c.adopt(Wire::new(tx), 1);
     assert_eq!((first, second), (1, 2));
     assert_eq!(c.bridge_pid(), None, "an adopted wire has no bridge");
@@ -392,5 +394,56 @@ fn a_stop_brings_back_only_what_its_core_says_and_the_settings_allow() {
     assert!(c.resumes_stopped());
     assert!(c.stop_core());
     let request = last_request(&rx);
-    assert_eq!((request.m.as_str(), request.p), ("core.stop", json!({"resume": true})));
+    assert_eq!(
+        (request.m.as_str(), request.p),
+        ("core.stop", json!({"resume": true, "for_good": true}))
+    );
+}
+
+/// AC-CLI-51: the tabs take the order the core tells, whoever moved them. While a move of the strip is unanswered, what the
+/// core tells of the moves before it takes nothing back.
+#[test]
+fn tabs_take_the_order_of_their_project() {
+    let (mut c, _rx, link) = live();
+    let tab = |id: &str| {
+        serde_json::from_value(json!({"id": id, "title": id, "env": "native", "cwd": "/src/z",
+        "kind": "shell", "running": true, "persistence": "durable"}))
+    };
+    let tabs = ["t_00000001", "t_00000002", "t_00000003", "t_00000004"];
+    c.seed(
+        vec![],
+        vec![],
+        tabs.iter().map(|id| tab(id).expect("a terminal")).collect(),
+    );
+    let mut seq = 0;
+    let mut told = |c: &mut EnvConn, order: [usize; 3]| {
+        seq += 1;
+        let value = json!({"id": "p_00000001", "name": "z", "root": "/src/z", "kind": "folder", "order": 0,
+            "env": "native", "worktrees": [{"path": "/src/z", "tab_order": order.map(|i| tabs[i - 1])}]});
+        let kind = zookeepr_proto::msg::RecordKind::Project;
+        let body = EventBody::Upsert { kind, value };
+        c.on_item(link, Item::Msg(DaemonMsg::Event(Event { seq, body })), 5)
+    };
+    let order = |c: &EnvConn| {
+        c.terminals
+            .iter()
+            .map(|t| t.id.as_str()[9..].to_owned())
+            .collect::<String>()
+    };
+    let answered =
+        |c: &mut EnvConn, id, reply| c.on_item(link, Item::Msg(DaemonMsg::Response(Response { id, reply })), 6);
+    let ok = || Reply::Ok(json!({}));
+
+    assert_eq!(told(&mut c, [3, 1, 2]), [Update::Projects, Update::Terminals]);
+    assert_eq!(order(&c), "3124", "a tab of another worktree keeps its place");
+
+    // Two moves of the strip: the core tells of the first while the second is on its way.
+    c.tab_moved(TAB_UPDATE_IDS + 1);
+    assert_eq!(told(&mut c, [1, 3, 2]), [Update::Projects]);
+    assert_eq!(answered(&mut c, TAB_UPDATE_IDS, ok()), []);
+    assert_eq!(order(&c), "3124");
+    assert_eq!(told(&mut c, [1, 2, 3]), [Update::Projects]);
+    assert_eq!(answered(&mut c, TAB_UPDATE_IDS + 1, ok()), [Update::Terminals]);
+    assert_eq!(order(&c), "1234");
+    assert_eq!(told(&mut c, [2, 1, 3]), [Update::Projects, Update::Terminals]);
 }

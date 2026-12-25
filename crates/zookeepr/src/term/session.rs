@@ -35,13 +35,13 @@ use zookeepr_vt::{Hooks, Mode, Notification, ProgramStatus, ReportedCwd, Semanti
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::{self, Change, Coalescer};
-use super::program::{Front, Program};
+use super::program::Program;
 use super::queue::{Next, Queue};
 use super::{flow, owner};
 use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
-use crate::pty::{Exit, Processes, Pty, Size, Spawn};
+use crate::pty::{self, Exit, Processes, Pty, Size, Spawn};
 
 /// Where a session reports what happens to it. Called from the session's PTY threads, from [`Session::input`]
 /// and from [`Session::flush`]. Calls from the reader thread ([`Sink::event`] other than from a flush, and
@@ -103,10 +103,9 @@ impl Clock for SystemClock {
 }
 
 /// What a session's sink may do to its own session, also from the reader thread (it takes no session lock): type
-/// into it and read the program in front. It never keeps the session alive.
+/// into it. It never keeps the session alive.
 pub struct Handle {
     input: Weak<Input>,
-    front: Front,
 }
 
 impl Handle {
@@ -115,11 +114,6 @@ impl Handle {
         self.input
             .upgrade()
             .is_some_and(|input| input.admit_then(bytes, tail.to_vec(), delay).is_ok())
-    }
-
-    /// The process in front of the terminal's own program (a command its shell runs), if any.
-    pub fn front_pid(&self) -> Option<u32> {
-        self.front.pid()
     }
 }
 
@@ -357,7 +351,7 @@ impl Parts {
                 }
             }
         });
-        let vt = Terminal::with_scrollback(
+        let mut vt = Terminal::with_scrollback(
             size.cols,
             size.rows,
             hooks,
@@ -365,6 +359,8 @@ impl Parts {
             usize::try_from(scrollback.max_bytes).unwrap_or(usize::MAX),
         )
         .map_err(io::Error::other)?;
+        vt.set_resize_pulls_scrollback(!pty::CONSOLE_HOST)
+            .map_err(io::Error::other)?;
         let shared = Arc::new_cyclic(|weak: &Weak<Shared>| {
             let weak = weak.clone();
             let on_written: OnWritten = Arc::new(move |key, seq| {
@@ -477,7 +473,6 @@ impl Session {
     pub fn handle(&self) -> Handle {
         Handle {
             input: Arc::downgrade(&self.shared.input),
-            front: self.program.front(),
         }
     }
 
@@ -552,8 +547,8 @@ impl Session {
     /// Attaches stream `key`, whose frames go to `outlet`. A size owner ([`owner::is_owner`]) first sets the
     /// terminal to `size` when it is valid and differs; the other streams get `SIZE_APPLIED {seq:0}` for it. The
     /// paint (full history) goes out now if the VT is at a boundary, else after the chunk that reaches one.
-    /// `cell` is the cell size in px, for the VT's size reports.
-    pub fn attach(&self, key: Key, outlet: Arc<dyn Outlet>, owner: bool, size: Size, cell: (u32, u32)) {
+    /// `cell` is the cell size in px, for the VT's size reports. Returns the connections it was taken from.
+    pub fn attach(&self, key: Key, outlet: Arc<dyn Outlet>, owner: bool, size: Size, cell: (u32, u32)) -> Vec<u64> {
         let mut vt = self.shared.vt();
         if owner
             && owner::valid(size.cols, size.rows)
@@ -566,7 +561,7 @@ impl Session {
             };
             self.apply_size(&mut vt, applied, cell);
         }
-        self.shared.streams().attach(&vt, key, outlet, owner);
+        self.shared.streams().attach(&vt, key, outlet, owner)
     }
 
     /// A `RESIZE` on stream `key`: applied only when `key` owns the size and the size is valid. The PTY and the VT

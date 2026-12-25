@@ -10,7 +10,7 @@
 [app]
 # Start a background tray client at login.
 #start_at_login = true
-# Ask GitHub for a newer zookeepr at the start and once a day. Nothing is installed without a click.
+# Ask GitHub for a newer zookeepr at the start and every hour. Nothing is installed without a click.
 #check_updates = true
 
 [terminal]
@@ -34,6 +34,26 @@
 [environments]
 # Environment ids not shown, e.g. ["wsl:Arch"]. docker-desktop* distros are always hidden.
 #hidden = []
+# A section [environments.native] or [environments."wsl:Ubuntu"] gives one its own name, icon and color, as "Edit
+# environment" writes it. A server has these keys in its own section.
+
+[servers]
+# Linux servers over SSH, each a section of its own as "Add server" writes it. The part behind the dot is the entry's
+# key: a-z, 0-9 and -, and it stays as it is. destination is user@server, ssh://user@server:2222 or a name from
+# ~/.ssh/config, never with a password.
+# [servers.build]
+# destination = "dev@build.example"
+# name = "Build box"
+
+# Programs of your own for the menu of the + button and the palette, below the built-in ones, each as an entry like these.
+# command is a list, or a line split at spaces ("quotes" keep a part together); no shell reads it. A program that is not
+# installed in an environment opens no tab, and a notice says so. "program.<name>" under [keys] gives one a shortcut.
+# [[programs]]
+# name = "lazygit"
+# command = "lazygit"
+# [[programs]]
+# name = "Dev server"
+# command = ["npm", "run", "dev"]
 
 [resume]
 # Resume agents after a core restart.

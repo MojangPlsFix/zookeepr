@@ -1,6 +1,6 @@
 //! Daemon settings and display facts (D9; PLAN §State ownership, §State shapes): the app pushes `core.settings`
-//! and `display.set` on every connect; the daemon keeps the last of each in `core.json` (`settings`, `display`) so
-//! a headless run (no app attached, or after `core restart`) uses the same values.
+//! and `display.set` on every connect. In force is what the app the user is at pushed; the daemon keeps that in
+//! `core.json` (`settings`, `display`) so a headless run (no app attached, or after `core restart`) uses the same values.
 //!
 //! Pure: [`Prefs`] holds the current values, decides whether a push changes them (an unchanged push is not
 //! written again) and maps them to and from the `core.json` keys. The IO shell (`ipc`) commits `core.json`.
@@ -41,6 +41,25 @@ impl Prefs {
             display: read(rest, DISPLAY_KEY, &mut warnings),
         };
         (prefs, warnings)
+    }
+
+    /// Puts what an app pushed (`of`) in force; what it never pushed stays. Returns whether anything changed.
+    pub fn adopt(&mut self, of: Prefs) -> bool {
+        let settings = of
+            .settings
+            .is_some_and(|settings| replace(&mut self.settings, settings));
+        let display = of.display.is_some_and(|display| replace(&mut self.display, display));
+        settings || display
+    }
+
+    /// An app nobody is at pushed `push` after `before`. It counts when nothing of its kind is in force yet, or when the app
+    /// changes the values that are: whoever changes them did it there. Returns whether anything changed.
+    pub fn revise(&mut self, before: &Prefs, push: Push) -> bool {
+        let counts = match &push {
+            Push::Settings(_) => self.settings.is_none() || self.settings == before.settings,
+            Push::Display(_) => self.display.is_none() || self.display == before.display,
+        };
+        counts && self.apply(push)
     }
 
     /// Applies a push. Returns whether anything changed (only then is `core.json` written).

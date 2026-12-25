@@ -355,8 +355,12 @@ fn scripts_in_versioned_dir_rc_untouched() {
             assert_eq!(fs::read_to_string(home.join(".zshenv")).unwrap(), "# existing\n");
             assert_eq!(fs::read_to_string(home.join(".zshrc")).unwrap(), "# existing\n");
         }
-        // Nothing appears that the same shell does not write by itself: no rc file, no cache entry of ours.
-        let extra: Vec<&PathBuf> = after.difference(&baseline).collect();
+        // Nothing appears that the same shell does not write by itself: no rc file, no cache entry of ours. (fish's own
+        // background job generates completions: how far each of the two starts got is chance.)
+        let extra: Vec<&PathBuf> = after
+            .difference(&baseline)
+            .filter(|path| !path.starts_with(".cache/fish/generated_completions"))
+            .collect();
         assert_eq!(
             extra,
             Vec::<&PathBuf>::new(),

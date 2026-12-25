@@ -132,6 +132,15 @@ fn echo_works(inst: &Instance, t: &str, word: &str) {
     });
 }
 
+/// Waits until `t`'s program runs. Nothing is typed: a PowerShell that only starts takes a line key by key, on a busy
+/// machine for longer than any wait here.
+#[track_caller]
+fn runs(inst: &Instance, t: &str) {
+    wait_for(&format!("{t} running"), PATIENCE, || {
+        (state(inst, t) == "running").then_some(())
+    });
+}
+
 #[test]
 fn a_planned_restart_keeps_every_program_and_its_exact_screen() {
     // AC-CORE-55.
@@ -192,7 +201,7 @@ fn a_restart_keeps_the_launch_file_an_adopted_shell_still_needs() {
     // launch file stays, while one of a terminal nobody runs any more goes.
     let (inst, cwd) = instance();
     let shell = new_terminal(&inst, &cwd, &[]);
-    echo_works(&inst, &shell, "up");
+    runs(&inst, &shell);
     let dir = inst.layout().state.join("resume");
     std::fs::create_dir_all(&dir).unwrap();
     let kept = dir.join(format!("{shell}-00aa.json"));
@@ -214,7 +223,7 @@ fn a_holder_notices_its_killed_core() {
     // end of the connection when the core is killed) on every platform.
     let (inst, cwd) = instance();
     let shell = new_terminal(&inst, &cwd, &[]);
-    echo_works(&inst, &shell, "up");
+    runs(&inst, &shell);
     assert_eq!(ok(&inst, &["terminal", "close", &shell]), json!({"closed": true}));
     wait_for("the shell released", PATIENCE, || {
         holder_log(&inst).contains(" released").then_some(())

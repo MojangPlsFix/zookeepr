@@ -501,6 +501,18 @@ fn ac_copy_13_last_update_reads_an_age() {
     assert_eq!(ago_text(NOW, NOW + MIN), "just now", "a check from a clock ahead");
 }
 
+/// A moment of today is a time; of another day, by the user's clock, it has its date.
+#[test]
+fn a_moment_has_its_date_unless_it_is_today() {
+    let hour = 60 * MIN;
+    // 2026-12-13T14:32Z.
+    assert_eq!(moment_text(NOW, NOW, 0), "14:32");
+    assert_eq!(moment_text(NOW, NOW - 14 * hour, 0), "00:32");
+    assert_eq!(moment_text(NOW, NOW - 15 * hour, 0), "Dec 12 23:32");
+    assert_eq!(moment_text(NOW, NOW - 15 * hour, 3600), "00:32", "local time");
+    assert_eq!(moment_text(NOW, NOW + 10 * hour, 0), "Dec 14 00:32");
+}
+
 #[test]
 fn reset_texts_by_distance() {
     let hour = 60 * MIN;
@@ -605,4 +617,18 @@ fn provider_names_ids_and_icons() {
         Provider::ALL.map(provider_icon),
         [Icon::Claude, Icon::Codex, Icon::Copilot]
     );
+}
+
+/// A core sends any number it likes as a time.
+#[test]
+fn times_out_of_range_are_read_as_far_away() {
+    for now in [0, 1_800_000_000_000] {
+        for at in [i64::MIN, -1, i64::MAX] {
+            let ago = ago_text(now, at);
+            assert!(ago == "just now" || ago.ends_with(" ago"), "{ago}");
+            assert!(reset_text(now, at, 3600).starts_with("resets "));
+        }
+        assert_eq!(ago_text(now, i64::MAX), "just now");
+        assert_eq!(reset_text(now, i64::MIN, 0), "resets now");
+    }
 }

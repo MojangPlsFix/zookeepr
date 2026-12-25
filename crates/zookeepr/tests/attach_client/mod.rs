@@ -22,7 +22,9 @@ use zookeepr::core::info::{DaemonInfo, env_info};
 use zookeepr::ipc::clock::DaemonClock;
 use zookeepr::ipc::server::{Config, CoreLock, Lifecycle, Server};
 use zookeepr::layout::{RealFacts, current_platform, prepare_run_dir};
-use zookeepr_proto::frame::{CloseReason, Frame, Kind, Origin, PaintBegin, Payload, SizeMsg, read_frame};
+use zookeepr_proto::frame::{
+    CloseReason, Frame, Kind, LIVE_BACKLOG_MAX, Origin, PaintBegin, Payload, SizeMsg, read_frame,
+};
 use zookeepr_proto::handshake::{PROTO, Persistence};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::{Env, Inputs, Layout, resolve};
@@ -102,6 +104,7 @@ impl Home {
             env: env_info(self.layout.platform, None, home.to_str().expect("utf-8"), None, 1000),
             start_class: StartClass::Clean,
             safe_mode: false,
+            logout_ends: false,
             persistence: Persistence::Durable,
             features: Vec::new(),
             warnings: Vec::new(),
@@ -244,6 +247,11 @@ impl Viewer {
     /// Whether a paint completed and no paint is outstanding.
     pub fn live_now(&self) -> bool {
         self.paint_ends > 0 && !self.painting
+    }
+
+    /// How many paints stood in for a dropped backlog.
+    pub fn recoveries(&self) -> usize {
+        self.paints.iter().filter(|p| p.recovery).count()
     }
 
     /// Applies one frame; returns the live bytes to credit now.
@@ -440,8 +448,10 @@ impl Client {
     }
 
     /// Runs `cmd` in an [`EVAL`] shell through stream `ctrl` and waits until the daemon parsed its `out` bytes of
-    /// output (`ctrl` received them live).
+    /// output (`ctrl` received them live). No more than the core keeps for a viewer that stands still: beyond that a
+    /// repaint takes their place, and they never come (D23).
     pub fn run(&mut self, ctrl: u32, cmd: &str, out: usize) {
+        assert!(out <= LIVE_BACKLOG_MAX, "{out} bytes may be dropped for a repaint");
         let before = self.viewer(ctrl).live;
         self.input(ctrl, cmd.as_bytes());
         self.until_live(ctrl, before + out);
@@ -488,10 +498,31 @@ impl Client {
                 Ok(item) => {
                     self.handle(item);
                 }
-                Err(RecvTimeoutError::Timeout) => panic!("timed out waiting for {what}"),
+                Err(RecvTimeoutError::Timeout) => panic!("timed out waiting for {what}{}", self.standing()),
                 Err(RecvTimeoutError::Disconnected) => panic!("connection closed waiting for {what}"),
             }
         }
+    }
+
+    /// Where every stream stands, for a wait that failed: what came, what is owed, and the screen it shows.
+    fn standing(&self) -> String {
+        let mut out = String::new();
+        for (stream, v) in &self.viewers {
+            let text = v.mirror.as_ref().map(|m| m.read_text(5));
+            out += &format!(
+                "\nstream {stream}: {} live bytes, {} uncredited (at most {}), {} paints ({} recoveries, {} ended), \
+                 closed {:?}, last frame {:?}, last lines {text:?}",
+                v.live,
+                v.uncredited,
+                v.peak_uncredited,
+                v.paints.len(),
+                v.recoveries(),
+                v.paint_ends,
+                v.closed,
+                v.kinds.last(),
+            );
+        }
+        out
     }
 
     /// Applies whatever arrives within `quiet`; returns whether anything did.
@@ -504,12 +535,19 @@ impl Client {
         any
     }
 
-    /// Applies frames until stream `stream` has received `bytes` live bytes in total.
+    /// Applies frames until stream `stream` has received `bytes` live bytes in total. A recovery paint meanwhile fails
+    /// it at once: the bytes it stands for never come.
     pub fn until_live(&mut self, stream: u32, bytes: usize) {
+        let recoveries = self.viewer(stream).recoveries();
         self.until(&format!("{bytes} live bytes on stream {stream}"), |c| {
-            c.viewer(stream).live >= bytes
+            c.viewer(stream).live >= bytes || c.viewer(stream).recoveries() > recoveries
         });
-        assert_eq!(self.viewer(stream).live, bytes, "more live bytes than written");
+        assert_eq!(
+            self.viewer(stream).live,
+            bytes,
+            "live bytes on stream {stream}{}",
+            self.standing()
+        );
     }
 
     /// Applies frames until stream `stream` has a completed paint and no outstanding one.

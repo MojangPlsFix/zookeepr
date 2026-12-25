@@ -242,7 +242,7 @@ pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab and the z
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
-pub const DEFAULT_KEYS: [(&str, &[&str]); 36] = [
+pub const DEFAULT_KEYS: [(&str, &[&str]); 38] = [
     ("palette.open", &["Ctrl+Shift+P"]),
     ("tab.new", &["Ctrl+Shift+T"]),
     // Quick launch (user decision 2026-12-14): one chord per program, fixed whatever the chooser shows.
@@ -251,6 +251,8 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 36] = [
     ("tab.new_codex", &["Ctrl+Shift+3"]),
     ("tab.new_omp", &["Ctrl+Shift+4"]),
     ("tab.new_pi", &["Ctrl+Shift+5"]),
+    // No chord: `Ctrl+Shift+6` is `Ctrl+^` to the programs of everyone, whether they have OpenCode or not.
+    ("tab.new_opencode", &[]),
     ("tab.close", &["Ctrl+Shift+W"]),
     ("tab.next", &["Ctrl+Tab"]),
     ("tab.prev", &["Ctrl+Shift+Tab"]),
@@ -278,6 +280,7 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 36] = [
     ("tab.move_left", &[]),
     ("tab.move_right", &[]),
     ("config.reload", &[]),
+    ("update.check", &[]),
     ("zoom.in", &["Ctrl+=", "Ctrl++"]),
     ("zoom.out", &["Ctrl+-"]),
     ("zoom.reset", &["Ctrl+0"]),

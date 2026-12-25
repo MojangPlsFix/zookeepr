@@ -10,6 +10,7 @@
 pub mod backoff;
 pub mod copy;
 pub mod detach;
+mod failure;
 pub mod policy;
 pub mod versions;
 
@@ -21,11 +22,12 @@ use std::time::{Duration, Instant};
 
 use zookeepr_proto::layout::{ENV_KEYS, Env, Layout};
 
+pub(crate) use failure::ENDS;
 pub use policy::{Caller, LaunchError, LaunchIo, SpawnError, decide, ensure_daemon};
 
 use super::platform::{self, Stream};
 use super::server::CoreLock;
-use detach::{SESSION_KEYS, WSL_KEYS};
+use detach::{LOGIN_KEYS, SESSION_KEYS, WSL_KEYS};
 
 /// The fault switch of `test-hooks` builds; `connect.eperm` makes every connect fail with `EPERM`.
 pub const FAULT_HOOK: &str = "ZOOKEEPR_TEST_FAULT";
@@ -62,8 +64,9 @@ pub struct DaemonCommand {
     pub log: PathBuf,
 }
 
-/// The caller's environment as far as the launcher reads it: the layout keys, the allowlisted session facts
-/// and, in `test-hooks` builds, the fault switch. Values that are not Unicode are left out.
+/// The caller's environment as far as the launcher reads it: the layout keys, the allowlisted session facts, the SSH
+/// login and, in `test-hooks` builds, the fault switch. Values that are not Unicode are left out. `$XDG_RUNTIME_DIR` is the
+/// user's own, also where an SSH login names another's.
 pub fn caller_env() -> Env {
     let mut env = Env::new();
     let hooks: &[&str] = if cfg!(feature = "test-hooks") {
@@ -71,10 +74,14 @@ pub fn caller_env() -> Env {
     } else {
         &[]
     };
-    for &key in ENV_KEYS.iter().chain(&SESSION_KEYS).chain(&WSL_KEYS).chain(hooks) {
+    let keys = ENV_KEYS.iter().chain(&SESSION_KEYS).chain(&WSL_KEYS);
+    for &key in keys.chain(&LOGIN_KEYS).chain(hooks) {
         if let Ok(value) = std::env::var(key) {
             env.insert(key, &value);
         }
+    }
+    if let Some(own) = platform::sys_own_runtime_dir(&env) {
+        env.insert("XDG_RUNTIME_DIR", &own);
     }
     env
 }
@@ -97,6 +104,25 @@ pub fn start(layout: &Layout, env: &Env, source: &Path) -> Result<Stream, Launch
         Caller::Unmanaged,
         &layout.socket.to_string_lossy(),
     )
+}
+
+/// The app came over SSH to the core at the other end of `core`. Where that core and its terminals would end with the last
+/// logout, a `core keepalive` stays in this login's session, and so the session, the user's systemd manager and the
+/// core's unit stay, until the core ends. A core has one; the next is refused and ends.
+pub fn keep_login(layout: &Layout, env: &Env, exe: &Path, core: &Stream) {
+    if !platform::sys_core_needs_login(env, core) {
+        return;
+    }
+    let started = platform::sys_spawn_daemon(&DaemonCommand {
+        bin: exe.to_owned(),
+        args: vec!["core".to_owned(), "keepalive".to_owned()],
+        cwd: PathBuf::from("/"),
+        env: detach::daemon_env(layout, env, &[], answers),
+        log: PathBuf::from("/dev/null"),
+    });
+    if let Err(err) = started {
+        eprintln!("zookeepr core connect: terminals may end with this connection: {err:?}");
+    }
 }
 
 /// The held `spawn.lock`, released on drop (and by the OS on exit).
@@ -143,6 +169,8 @@ pub struct RealIo<'a> {
     source: &'a Path,
     origin: Instant,
     copy: Option<copy::VersionedCopy>,
+    /// How long `core.log` was when the core was started.
+    log_from: u64,
 }
 
 impl<'a> RealIo<'a> {
@@ -153,6 +181,7 @@ impl<'a> RealIo<'a> {
             source,
             origin: Instant::now(),
             copy: None,
+            log_from: 0,
         }
     }
 
@@ -179,7 +208,7 @@ impl LaunchIo for RealIo<'_> {
     }
 
     fn try_spawn_lock(&mut self) -> io::Result<Option<SpawnLock>> {
-        fs::create_dir_all(&self.layout.state)?;
+        crate::layout::prepare_state_dir(self.layout)?;
         try_lock(&self.layout.spawn_lock())
     }
 
@@ -206,6 +235,7 @@ impl LaunchIo for RealIo<'_> {
             .ok_or_else(|| io::Error::other("spawn before prepare"))?;
         platform::sys_unlink_stale_socket(&self.layout.socket)?;
         let env = detach::daemon_env(self.layout, self.env, &self.bootstrap(), answers);
+        self.log_from = fs::metadata(self.layout.core_log()).map_or(0, |log| log.len());
         let cmd = DaemonCommand {
             bin: copy.bin,
             args: vec!["core".to_owned(), "serve".to_owned()],
@@ -214,6 +244,10 @@ impl LaunchIo for RealIo<'_> {
             log: self.layout.core_log(),
         };
         platform::sys_start_detached(&self.layout.unit_name(&copy.key), self.env, &cmd)
+    }
+
+    fn spawn_failure(&mut self) -> Option<String> {
+        failure::told(&self.layout.core_log(), self.log_from)
     }
 
     fn now(&self) -> Duration {

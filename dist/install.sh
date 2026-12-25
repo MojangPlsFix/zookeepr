@@ -31,6 +31,9 @@
 # inside a terminal of this install, --uninstall would end that terminal with the core: it is refused there unless
 # --force is given, and with --force the core stop and the removal finish detached from that terminal (a log in $TMPDIR
 # says how).
+
+# All of it is functions, `main` the first, and the last line calls it: a download that breaks off runs nothing.
+main() {
 set -euo pipefail
 umask 022
 
@@ -39,7 +42,7 @@ MANIFEST_NAME=.install-manifest
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 note() { echo "install.sh: $*"; }
-usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]:-/dev/null}" | sed '$d; s/^# \{0,1\}//'; }
+usage() { sed -n '2,/^$/p' "${self:-/dev/null}" | sed '$d; s/^# \{0,1\}//'; }
 
 archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0 force=0 update=''
 while (($#)); do
@@ -67,7 +70,6 @@ data=${XDG_DATA_HOME:-}
 dest=$data/zookeepr
 manifest=$dest/$MANIFEST_NAME
 apps=$data/applications
-icons=$data/icons/hicolor
 bindir=$HOME/.local/bin
 state=${XDG_STATE_HOME:-}; [[ $state == /* ]] || state=$HOME/.local/state
 config=${XDG_CONFIG_HOME:-}; [[ $config == /* ]] || config=$HOME/.config
@@ -83,7 +85,7 @@ remove_links() {
         [[ -L $link ]] || continue
         target=$(readlink "$link")
         case $target in
-            "$dest"/*) rm -f -- "$link"; note "removed $link" ;;
+            "$dest"/*) rm -f -- "${link:?}"; note "removed $link" ;;
             *) note "left $link (it points to $target)" ;;
         esac
     done
@@ -117,7 +119,7 @@ detach_uninstall() {
     log=$(mktemp "${TMPDIR:-/tmp}/zookeepr-uninstall.XXXXXX")
     worker="exec >>$(printf %q "$log") 2>&1 </dev/null
 $(declare -p data dest manifest config state purge bindir LINKS MANIFEST_NAME)
-$(declare -f die note stop_core remove_links remove_files)
+$(declare -f die note installed stop_core remove_links remove_files purge_folders ours usual clear_out drop)
 stop_core
 remove_links
 remove_files"
@@ -138,29 +140,50 @@ remove_files() {
     local rel
     if [[ -f $manifest ]]; then
         while IFS= read -r rel; do
-            [[ -n $rel && $rel != /* && $rel != *..* ]] || continue
-            rm -f -- "$data/$rel"
+            installed "$rel" || continue
+            rm -f -- "${data:?}/$rel"
             # Empty parents (an icon size directory, bin/, licenses/) go with the last file; data itself stays.
             rel=$(dirname "$rel")
             while [[ $rel != . && $rel != / ]]; do rmdir -- "$data/$rel" 2>/dev/null || break; rel=$(dirname "$rel"); done
         done <"$manifest"
-        rm -f -- "$manifest"
+        rm -f -- "${manifest:?}"
     else
         note "no $MANIFEST_NAME in $dest: nothing of an installation to remove there"
     fi
     # The login entry the app wrote for itself (marker `X-Zookeepr-Managed=true`, AC-PKG-18) would start a deleted app.
     local autostart=$config/autostart/zookeepr.desktop
     if [[ -f $autostart ]] && grep -qx 'X-Zookeepr-Managed=true' "$autostart"; then
-        rm -f -- "$autostart"
+        # The app notes there that it made the folder.
+        local made=0
+        if grep -qx 'X-Zookeepr-Made-Folder=true' "$autostart"; then made=1; fi
+        rm -f -- "${autostart:?}"
         note "removed $autostart"
+        if ((made)); then rmdir -- "${autostart%/*}" 2>/dev/null || true; fi
     fi
     if ((purge)); then
-        rm -rf -- "$dest" "$state/zookeepr" "$config/zookeepr"
-        note "purged $dest, $state/zookeepr and $config/zookeepr"
+        purge_folders
     else
         rmdir -- "$dest" 2>/dev/null || true
         note "uninstalled; $dest/core, $state/zookeepr and $config/zookeepr are kept (--purge removes them)"
     fi
+}
+
+# The state, the config and the install dir go, that one last: until then a purge that broke off can be repeated. One
+# that a link or an XDG variable put elsewhere loses what is zookeepr's: files of the user's in it stay.
+purge_folders() {
+    local folder kept=0
+    for folder in "$state/zookeepr" "$config/zookeepr" "$dest"; do
+        [[ -e $folder || -L $folder ]] || continue
+        if ! clear_out "$folder" || [[ -L $folder ]] || { usual "$folder" && [[ -e $folder ]]; }; then
+            echo "install.sh: $folder could not be deleted" >&2
+            kept=1
+        elif [[ -e $folder ]]; then
+            note "purged $folder of zookeepr's files; it holds others, which stay"
+        else
+            note "purged $folder"
+        fi
+    done
+    ((!kept)) || die "not everything was purged"
 }
 
 # Whether this runs in a terminal of the core `stop_core` stops. It names that core's socket (ZOOKEEPR_SOCKET), which
@@ -234,11 +257,11 @@ fi
 # ---- the source --------------------------------------------------------------------------------------------------
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/zookeepr-install.XXXXXX")
-trap 'rm -rf -- "$tmp"' EXIT
+trap drop_tmp EXIT
 
 script_dir=''
-if [[ -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]} ]]; then
-    script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [[ -n ${self:-} && -f $self ]]; then
+    script_dir=$(cd "$(dirname "$self")" && pwd)
 fi
 
 fetch() { # URL OUT
@@ -292,7 +315,7 @@ if [[ -n $update ]]; then
     ((${#found[@]} == 1)) || die "$update holds ${#found[@]} Linux tarballs, not one"
     archive=${found[0]}
     # Unpacked beside the download, not in a /tmp that may forbid running programs.
-    rm -rf -- "$tmp"
+    drop_tmp
     tmp=$(mktemp -d "$update/unpack.XXXXXX")
 fi
 if [[ -n $archive ]]; then
@@ -396,16 +419,16 @@ settle() {
         to=$data/$rel
         if ((swapping)) && [[ ! -e $to.new.$$ ]]; then
             if [[ ! -e $to.old.$$ && ! -L $to.old.$$ ]]; then
-                rm -f -- "$to" || true
+                rm -f -- "${to:?}" || true
             elif ! mv -f -- "$to.old.$$" "$to"; then
                 echo "install.sh: could not put $to back; it is in $to.old.$$" >&2
                 continue
             fi
         fi
-        rm -f -- "$to.new.$$" "$to.old.$$" || true
+        rm -f -- "${to:?}.new.$$" "${to:?}.old.$$" || true
     done <"$staged"
 }
-trap 'settle; rm -rf -- "$tmp"' EXIT
+trap 'settle; drop_tmp' EXIT
 
 put_tree() { # SRC_DIR REL_DIR: every regular file below SRC_DIR with mode 0644
     local f
@@ -447,8 +470,8 @@ swap_in
 
 # The new version is in: a leftover of the old one is no failure.
 while IFS= read -r rel; do
-    [[ -n $rel && $rel != /* && $rel != *..* ]] || continue
-    grep -qxF -- "$rel" "$manifest" || rm -f -- "$data/$rel" || note "could not remove $data/$rel"
+    installed "$rel" || continue
+    grep -qxF -- "$rel" "${manifest:?}" || rm -f -- "${data:?}/$rel" || note "could not remove $data/$rel"
 done <"$old"
 
 if ((global)); then
@@ -467,3 +490,83 @@ fi
 note "installed to $dest ($("$dest/bin/zookeepr" --version 2>/dev/null | head -n1 || true))"
 ((global)) || note "zookeepr is not on your PATH (it is inside zookeepr's own terminals); --global links it into $bindir"
 note "start it from your application menu, or run $app"
+}
+
+# Whether $1, a line of a manifest, is a file that this script installs below the data directory.
+installed() {
+    case $1 in
+        *..*) return 1 ;;
+        zookeepr/core/*) return 1 ;;
+        zookeepr/?* | applications/zookeepr.desktop | icons/hicolor/*/apps/zookeepr.*) ;;
+        *) return 1 ;;
+    esac
+}
+
+# Deletes the folder this run unpacks in, and never another.
+drop_tmp() {
+    case ${tmp:?} in */zookeepr-install.?????? | */unpack.??????) rm -rf -- "$tmp" ;; esac
+}
+
+# ---- What zookeepr deletes (the same text in ssh-remove.sh, install.sh and install.ps1) ----
+
+# Whether $1 is a name that zookeepr gives something in one of its folders.
+ours() {
+    case $1 in
+        core.json* | workspace.json* | usage.json* | agent-versions.json* | setup.json* | errors.json* | app-errors.json*) ;;
+        ui.json* | config.toml* | core.log* | app.log* | holder.log* | core.lock | spawn.lock | errors.lock | app.lock) ;;
+        harness-hooks-noticed | terminal-bin | terminal-bin.new-* | zookeepr-toast.png) ;;
+        update/zookeepr-* | update/.zookeepr-update | update/SHA256SUMS | update/unpack.* | update/install.*) ;;
+        update/ready | update/error.txt) ;;
+        files/t_* | files/.staging* | hooks/*.json* | hooks/lock | resume/programs | resume/*.json* | envs/*.json*) ;;
+        core.sock | h-?????? | h-??????.json* | ask-????? | sl-t_*) ;;
+        run/core.sock | run/h-?????? | run/h-??????.json* | run/ask-????? | run/sl-t_*) ;;
+        core/newest | core/.newest-* | core/.tmp-* | core/.gc-* | core/[0-9]*.[0-9]*.[0-9]*-????????) ;;
+        bin/zookeepr | bin/.zookeepr-* | bin/zookeepr.tmp.*) ;;
+        *) return 1 ;;
+    esac
+}
+
+# Whether the folder $1 stands where zookeepr makes its folders. Nothing else is in those.
+usual() {
+    case $1 in
+        "$HOME/.local/share/zookeepr" | "$HOME/.local/state/zookeepr" | "$HOME/.config/zookeepr") ;;
+        "/run/user/$(id -u)/zookeepr" | "$HOME/.zookeepr-home"/[!./]*) ;;
+        *) return 1 ;;
+    esac
+}
+
+# Takes zookeepr's folder $1 away, or fails. Where a link or an XDG variable of yours leads, files of yours may be in it
+# too: there only what has a name of zookeepr's goes, and the folder itself when nothing else was in it.
+clear_out() {
+    for sub in '' core/ bin/ files/ hooks/ resume/ envs/ run/ update/; do
+        for path in "$1/$sub"* "$1/$sub".[!.]*; do
+            if ours "$sub${path##*/}" && { test -e "$path" || test -L "$path"; }; then drop "$path" || return; fi
+        done
+        if test -n "$sub" && test ! -L "$1/${sub%/}"; then rmdir -- "$1/${sub%/}" 2>/dev/null || :; fi
+    done
+    if test -L "$1"; then
+        rmdir -- "$(readlink -f -- "$1")" 2>/dev/null || :
+        drop "$1"
+    elif usual "$1" && test -e "$1"; then
+        drop "$1"
+    else
+        rmdir -- "$1" 2>/dev/null || :
+    fi
+}
+
+# The only `rm` for more than one file, and the last thing here, so that no part of this text without the checks
+# before it can delete. It refuses whatever is not zookeepr's, whoever asks.
+drop() {
+    case ${HOME:?} in /*) ;; *) return 1 ;; esac
+    case $(cd -P -- "$HOME" && pwd) in / | // | '') return 1 ;; esac
+    if ours 'a file of yours' || usual "$HOME"; then return 1; fi
+    case ${1:?} in
+        */../* | */..) return 1 ;;
+        /*/zookeepr) usual "$1" || test -L "$1" || return 1 ;;
+        /*/zookeepr/*) usual "$1" || ours "${1##*/zookeepr/}" || return 1 ;;
+        *) usual "$1" || return 1 ;;
+    esac
+    rm -rf -- "${1:?}"
+}
+
+self=${BASH_SOURCE[0]:-} main "$@"

@@ -87,15 +87,6 @@ impl Mode {
     pub const fn ansi(value: u16) -> Mode {
         Mode(mode_new(value, true))
     }
-
-    /// The mode number (0–32767).
-    pub const fn value(self) -> u16 {
-        self.0 & 0x7FFF
-    }
-
-    pub const fn is_ansi(self) -> bool {
-        self.0 >> 15 != 0
-    }
 }
 
 /// `ghostty_mode_new` from modes.h, a `static inline` helper bindgen cannot emit: the value in bits 0–14, the ANSI
@@ -336,6 +327,21 @@ impl Terminal {
         // SAFETY: `raw` is live; the size options take a size_t pointer to a local.
         check("ghostty_terminal_set", unsafe {
             ghostty_terminal_set(self.raw, option, (&raw const value).cast())
+        })
+    }
+
+    /// Whether a resize may bring rows back out of the scrollback (libghostty's default: a taller screen with the
+    /// cursor on its last row, a wider one whose text needs fewer rows). Off for a program behind a console host
+    /// (ConPTY), whose screen has no scrollback to bring back: the rows are added below, and the cursor and every
+    /// line stay where the host has them. Survives a full reset.
+    pub fn set_resize_pulls_scrollback(&mut self, on: bool) -> Result<(), Error> {
+        // SAFETY: `raw` is live; the option takes a bool pointer to a local.
+        check("ghostty_terminal_set(RESIZE_PULL_SCROLLBACK)", unsafe {
+            ghostty_terminal_set(
+                self.raw,
+                GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK,
+                (&raw const on).cast(),
+            )
         })
     }
 
@@ -638,8 +644,6 @@ mod tests {
         assert_eq!(Mode::ansi(4).0, 0x8004);
         assert_eq!(Mode::dec(0xFFFF).0, 0x7FFF);
         assert_eq!(Mode::ansi(0xFFFF).0, 0xFFFF);
-        assert_eq!((Mode::ansi(20).value(), Mode::ansi(20).is_ansi()), (20, true));
-        assert_eq!((Mode::dec(9001).value(), Mode::dec(9001).is_ansi()), (9001, false));
     }
 
     #[test]

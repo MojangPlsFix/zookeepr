@@ -9,13 +9,15 @@
 
 use gpui::{AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, PathPromptOptions, Window};
 
+use zookeepr_proto::model::EnvId;
+
 use super::{RootEvent, RootView, paste};
 use crate::ui::{
     actions,
     edit_modal::{EditModal, ModalEvent, modal_key},
     theme,
 };
-use crate::vm::edit::{Edit, Request};
+use crate::vm::edit::{Edit, Kind, Request};
 use crate::vm::groups::{MoveToGroup, remove_group};
 use crate::vm::keymap::{self, Focus, Route};
 use crate::vm::new_worktree::tilde;
@@ -170,6 +172,18 @@ impl RootView {
             _ => None,
         };
         let Some(edit) = edit else { return false };
+        let env = self.session.as_ref().map(|s| s.env().spec.id.parse());
+        let edit = if matches!(env, Some(Ok(EnvId::Ssh(_)))) {
+            edit.without_images()
+        } else {
+            edit
+        };
+        self.show_edit(edit, window, cx);
+        true
+    }
+
+    /// Opens the modal of `edit`.
+    pub(super) fn show_edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         self.editing.invoker = self.chrome_focus(window, cx);
         let view = cx.new(|cx| {
             let mut view = EditModal::new(edit, cx);
@@ -185,7 +199,6 @@ impl RootView {
         self.replace_leaving();
         self.editing.modal = Some(view);
         cx.notify();
-        true
     }
 
     /// The open Edit modal.
@@ -211,9 +224,15 @@ impl RootView {
     fn edit_event(&mut self, event: ModalEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ModalEvent::ChooseImage => return self.choose_image(window, cx),
+            ModalEvent::SaveEnv(id, change) => return self.save_env_edit(&id, change, window, cx),
             ModalEvent::Save(request) => self.send_request(request, cx),
             ModalEvent::Closed => {}
         }
+        self.end_edit(window, cx);
+    }
+
+    /// The Edit modal goes, and the focus back to where it was.
+    pub(super) fn end_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.editing.modal.take() {
             self.leave(view, cx);
         }
@@ -229,6 +248,10 @@ impl RootView {
             let conn = s.env();
             (conn.spec.id.clone(), paste::automount_root(conn).map(str::to_owned))
         });
+        // An environment's picture is drawn by this app, wherever the environment is.
+        let here = self
+            .edit_modal()
+            .is_some_and(|modal| matches!(modal.read(cx).edit().kind(), Kind::Env { .. }));
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -240,7 +263,11 @@ impl RootView {
             let Some(path) = paths.first().map(|p| p.to_string_lossy().into_owned()) else {
                 return;
             };
-            let path = crate::conn::env_file_path(&path, &env, root.as_deref());
+            let path = if here {
+                path
+            } else {
+                crate::conn::env_file_path(&path, &env, root.as_deref())
+            };
             // The root or the modal may be gone by now; then nothing changes.
             let _ = this.update_in(cx, |root, window, cx| {
                 if let Some(modal) = root.editing.modal.clone() {

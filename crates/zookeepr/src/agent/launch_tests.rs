@@ -75,7 +75,7 @@ fn a_path_tail_is_the_first_argument_of_the_tail_script() {
 #[test]
 fn only_a_harness_found_in_an_install_folder_gets_the_path_tail() {
     let installs = unix_install_dirs("/h", &s(&["v22.1.0"]));
-    let all = "/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin:/h/.nvm/versions/node/v22.1.0/bin";
+    let all = "/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin:/h/.opencode/bin:/h/.nvm/versions/node/v22.1.0/bin";
     assert_eq!(unix_tail("/h/.nvm/versions/node/v22.1.0/bin/pi", &installs), all);
     assert_eq!(unix_tail("/h/.npm-global/bin/pi", &installs), all);
     assert_eq!(unix_tail("/usr/bin/pi", &installs), "");
@@ -128,7 +128,7 @@ fn unix_find_walks_path_in_order_skipping_empty_relative_and_windows_dirs() {
 /// not by text (`v9` before `v10` lexically).
 #[test]
 fn the_unix_search_adds_install_folders_after_the_login_path() {
-    let installs = "/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin";
+    let installs = "/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin:/h/.opencode/bin";
     assert_eq!(
         unix_search_path("/usr/bin:/bin", &unix_install_dirs("/h", &[])),
         format!("/usr/bin:/bin:{installs}")
@@ -304,6 +304,27 @@ fn a_shim_without_node_entry_or_node_runs_as_a_shim() {
         (r"C:\npm\node.exe", ""),
     ]));
     assert_eq!(opaque.find(r"C:\npm"), shim);
+}
+
+/// The shim of a package whose `bin` is a program itself (OpenCode) needs no node, and its prompt no `cmd.exe`.
+#[test]
+fn an_npm_shim_of_a_program_resolves_to_it() {
+    const PROGRAM: &str = r"C:\npm\node_modules\@opencode\cli\bin\opencode.exe";
+    const SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
+CALL :find_dp0\r\n\"%dp0%\\node_modules\\@opencode\\cli\\bin\\opencode.exe\"   %*\r\n";
+    let found = |files: &[&'static str], forbidden: &[&str]| {
+        let files = files
+            .iter()
+            .map(|file| (*file, ""))
+            .chain([(r"C:\npm\claude.cmd", SHIM)]);
+        Fs(files.collect()).find_fenced(r"C:\npm;C:\n", forbidden)
+    };
+    let program = Some(Resolved::Exe(PROGRAM.to_owned()));
+    assert_eq!(found(&[PROGRAM], &[]), program);
+    assert_eq!(found(&[PROGRAM, r"C:\n\node.exe"], &[r"C:\n\node.exe"]), program);
+    assert_eq!(found(&[PROGRAM], &[PROGRAM]), None);
+    // An install whose program is missing says so itself.
+    assert_eq!(found(&[], &[]), Some(Resolved::Shim(r"C:\npm\claude.cmd".to_owned())));
 }
 
 /// An allowed shim never runs what the fence keeps out (D52): a forbidden entry script, a forbidden node beside it,

@@ -35,7 +35,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once, PoisonError, Weak, mpsc};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -337,11 +337,6 @@ impl Pty {
         foreground_of(self.shared.pid, proc, seen)
     }
 
-    /// A handle on the program in front that never keeps the terminal open.
-    pub fn front(&self) -> Front {
-        Front(Arc::downgrade(&self.shared))
-    }
-
     /// Starts killing the program: the console closes now (`CTRL_CLOSE_EVENT` to everything attached). The caller
     /// drives [`Kill::poll`] with its clock for the job's termination after [`KILL_GRACE`].
     pub fn kill(&self, now: Instant) -> Kill {
@@ -357,24 +352,6 @@ pub fn hostname() -> String {
 /// [`Pty::foreground`] of the program `pid` a PTY holder runs.
 pub fn foreground_of(pid: u32, _proc: &Path, seen: &Processes) -> io::Result<Foreground> {
     read_process(win_plan::in_front(pid, &family(pid, seen)))
-}
-
-/// [`Front::pid`] of the program `pid` a PTY holder runs.
-pub fn front_of(pid: u32) -> Option<u32> {
-    let front = win_plan::in_front(pid, &family(pid, &Processes::default()));
-    (front != pid).then_some(front)
-}
-
-/// The program in front of a terminal's own program, read on demand.
-pub struct Front(Weak<Shared>);
-
-impl Front {
-    /// The process [`win_plan::in_front`] picks while it is not the terminal's own program (a command its shell
-    /// runs); `None` while the program itself is in front, and once the terminal is gone.
-    pub fn pid(&self) -> Option<u32> {
-        let shared = self.0.upgrade()?;
-        front_of(shared.pid)
-    }
 }
 
 impl Drop for Pty {

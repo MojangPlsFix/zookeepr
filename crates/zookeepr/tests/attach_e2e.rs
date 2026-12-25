@@ -109,7 +109,9 @@ fn lagging_viewer_gets_recovery_paint() {
     app.until_painted(s);
     app.input(s, b"head -c 12582912 /dev/zero | tr '\\0' a; printf '\\nDONE'\n");
     eventually("the burst", || daemon(&server, &id).text.ends_with("DONE"));
-    app.drain_for(Duration::from_millis(20));
+    app.until("a recovery paint", |c| {
+        c.viewer(s).recoveries() > 0 && c.viewer(s).live_now()
+    });
     let viewer = app.viewer(s);
     let recovery = viewer.paints.iter().position(|p| p.recovery).expect("a recovery paint");
     assert_eq!(viewer.paints[recovery].history_lines, 0);

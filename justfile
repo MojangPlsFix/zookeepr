@@ -23,10 +23,17 @@ export CONPTY_DLL_SHA256 := "e8df1f6736d612ce87e98f297df525886cd2e084c63957fef97
 export CONPTY_OPENCONSOLE_SHA256 := "2e5cc8d417a065b55815b5ad8e9ade134a7fe6f964025f4ca7a81f32fd67d952"
 # Cargo tools installed with `just install-tools` (M0.B10).
 CARGO_MUTANTS_VERSION := "27.1.0"
-NEXTEST_VERSION := "0.9.152"
+NEXTEST_VERSION := "0.9.154"
 BINDGEN_CLI_VERSION := "0.73.2"
+CARGO_DENY_VERSION := "0.22.3"
+CARGO_ABOUT_VERSION := "0.9.3"
+CARGO_XWIN_VERSION := "0.25.0"
 # Unit + `fast_*` selection; the same expression as profile `mutants` in .config/nextest.toml (see the note there).
 UNIT_FILTER := "kind(lib) | kind(bin) | (kind(test) & binary(/^fast_/))"
+# The one build of every test recipe, `just e2e-build` and the CI archive. One feature set for the whole workspace:
+# another one, or `-p` (which resolves the dependencies' features anew), compiles the crates once more
+# (docs/research/dev-speed.md). What to compile is narrowed with `--lib` and `--test`, never with `-p`.
+TEST_BUILD := "--locked --workspace --all-features"
 # cargo-mutants floor for its per-mutant test timeout, seconds (PLAN §Mutation testing).
 export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT := "10"
 
@@ -38,6 +45,9 @@ unexport ZOOKEEPR_SOCKET
 unexport ZOOKEEPR_TERMINAL_ID
 unexport ZOOKEEPR_ENV
 unexport ZOOKEEPR_BIN_DIR
+# Coding agents' shells set `CI`, and cargo then compiles without incremental compilation: 3 to 5 times as long after an
+# edit. The workflows set CARGO_INCREMENTAL themselves.
+unexport CI
 _zk_bin := env('ZOOKEEPR_BIN_DIR', '')
 _path_sep := if os_family() == "windows" { ";" } else { ":" }
 _path_in := _path_sep + env('PATH', '') + _path_sep
@@ -86,12 +96,12 @@ fetch-selftest:
 fetch-selftest:
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/fetch-selftest.ps1
 
-# Install the pinned cargo tools (nextest, mutants) and the unpinned helpers (deny, about, xwin, bindgen-cli); point
-# git at the hooks.
+# Install the pinned cargo tools (nextest, mutants, deny, about, xwin, bindgen-cli) and point git at the hooks.
 [group('setup')]
 install-tools: hooks
     cargo install --locked cargo-nextest@={{ NEXTEST_VERSION }} cargo-mutants@={{ CARGO_MUTANTS_VERSION }}
-    cargo install --locked cargo-deny cargo-about cargo-xwin bindgen-cli@={{ BINDGEN_CLI_VERSION }}
+    cargo install --locked cargo-deny@={{ CARGO_DENY_VERSION }} cargo-about@={{ CARGO_ABOUT_VERSION }} \
+        cargo-xwin@={{ CARGO_XWIN_VERSION }} bindgen-cli@={{ BINDGEN_CLI_VERSION }}
 
 # Point git at .githooks/: pre-commit runs fmt, file sizes, AC ids and (for workflow changes) ci-lint; pre-push runs
 # `just precheck` (docs/RULES.md). Any recipe does this once where it is unset; SKIP_ZK_HOOKS=1 skips a hook run.
@@ -157,8 +167,13 @@ wslg-soft *args:
 # Whole workspace under nextest, plus doctests (nextest does not run them). Zero tests is not an error until M1 adds some.
 [group('test')]
 test *args:
-    cargo nextest run --locked --workspace --no-tests=pass {{ args }}
-    cargo test --locked --workspace --doc
+    cargo nextest run {{ TEST_BUILD }} --no-tests=pass {{ args }}
+    just test-doc
+
+# The doctests, which nextest does not run.
+[group('test')]
+test-doc:
+    cargo test {{ TEST_BUILD }} --doc
 
 # Unit tests and `fast_*` targets, the tier mutation testing runs (E2E.md §6).
 [group('test')]
@@ -168,19 +183,16 @@ test-unit crate="":
     expr='{{ UNIT_FILTER }}'
     if [[ -n '{{ crate }}' ]]; then expr="($expr) & package({{ crate }})"; fi
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
-        # CI (ci/run-archived.sh): the unit and `fast_*` binaries of the build job's archive (built with the `test-hooks`
-        # features, a superset of the plain build); nothing is compiled.
+        # CI (ci/run-archived.sh): the unit and `fast_*` binaries of the build job's archive; nothing is compiled.
         mark=$(ci/holder-audit.sh mark)
         trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
         ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
             --profile default --no-tests=pass -E "$expr"
     else
-        scope=(--workspace)
-        if [[ -n '{{ crate }}' ]]; then scope=(-p '{{ crate }}'); fi
-        cargo build --locked -q -p zookeepr-testkit --bin zk-holder-audit
+        cargo build {{ TEST_BUILD }} -q --bin zk-holder-audit
         mark=$(ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh mark)
         trap 'rc=$?; ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        ci/skips.sh cargo nextest run --locked --profile default --no-tests=pass -E "$expr" "${scope[@]}"
+        ci/skips.sh cargo nextest run {{ TEST_BUILD }} --profile default --no-tests=pass --lib --test 'fast_*' -E "$expr"
     fi
 
 # Re-records the INT-06 git porcelain fixtures with the git on PATH (testing/E2E.md §4.1); `dir` defaults to the
@@ -208,7 +220,8 @@ git-fixtures-check:
     fi
 
 # Integration suites against real PTYs, sockets and git (INT-nn / area / nextest filter; --seed S, --partition P).
-# Areas: core, pty, cli, git, agent, usage, wsl, app (ci/test-areas.txt). No argument: every int suite.
+# Areas: core, pty, cli, git, agent, usage, wsl, app, ssh (ci/test-areas.txt), and test target names, `*` allowed.
+# No argument, or `all`: every int suite.
 [group('test')]
 test-int *args:
     #!/usr/bin/env bash
@@ -217,25 +230,32 @@ test-int *args:
     declare -A suites=()
     while read -r name patterns; do
         [[ -z $name || $name == \#* ]] && continue
-        patterns=${patterns// /|}
-        suites[$name]=${patterns//\*/.*}
+        suites[$name]=$patterns
     done < ci/test-areas.txt
-    filters=() extra=()
+    # `targets` are cargo's `--test` patterns (what is compiled) and nextest's filter; a raw filterset compiles everything.
+    targets=() filters=() extra=()
+    set -f
     set -- {{ args }}
     while (($#)); do
         case $1 in
             --seed) export ZOOKEEPR_TEST_SEED=$2; shift 2 ;;
             --partition) extra+=(--partition "$2"); shift 2 ;;
+            all) shift ;;
             *)
-                if [[ -n ${suites[$1]:-} ]]; then filters+=("binary(/^(${suites[$1]})\$/)")
+                if [[ -n ${suites[$1]:-} ]]; then targets+=(${suites[$1]})
                 elif [[ $1 == INT-* ]]; then echo "unknown suite $1" >&2; exit 2
-                # A bare test target name (ci/affected.sh): that binary. Filtersets with parentheses can't pass
-                # through `{{ args }}` unquoted.
-                elif [[ $1 =~ ^[a-z0-9_]+$ ]]; then filters+=("binary(/^$1\$/)")
+                # Filtersets with parentheses can't pass through `{{ args }}` unquoted.
+                elif [[ $1 =~ ^[a-z0-9_*]+$ ]]; then targets+=("$1")
                 else filters+=("$1"); fi
                 shift ;;
         esac
     done
+    scope=()
+    if ((${#targets[@]})); then
+        ((${#filters[@]})) || for t in "${targets[@]}"; do scope+=(--test "$t"); done
+        joined=$(IFS='|'; echo "${targets[*]}")
+        filters+=("binary(/^(${joined//\*/.*})\$/)")
+    fi
     # Every integration target: not a unit/fast_* target, not a journey, not the UI pixel suite.
     # (Regex matchers: nextest rejects an exact name that matches no binary, e.g. `ui` without `ui-test`.)
     expr='kind(test) & !binary(/^fast_/) & !binary(/^e2e_/) & !binary(/^ui$/)'
@@ -256,8 +276,7 @@ test-int *args:
         [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
         mark=$(ci/holder-audit.sh mark)
         trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
-        ci/skips.sh cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
-            --no-tests=pass -E "$expr" "${extra[@]}"
+        ci/skips.sh cargo nextest run {{ TEST_BUILD }} "${scope[@]}" --no-tests=pass -E "$expr" "${extra[@]}"
     fi
 
 # The tests that need the `root` capability (testing/E2E.md §2.7), alone: AC-SEC-03's other-uid connection. Run as
@@ -270,13 +289,14 @@ test-root:
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
         ci/skips.sh cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . "${select[@]}"
     else
-        ci/skips.sh cargo nextest run --locked -p zookeepr --features test-hooks --test security_socket "${select[@]}"
+        ci/skips.sh cargo nextest run {{ TEST_BUILD }} --test security_socket "${select[@]}"
     fi
 
 # The test policy of CI's test-policy job (ci/test-policy.py: no retries, no testkit in fast_*, root-safe unit tests,
 # no sleep over 100 ms, every integration target in a test-int area), its selftest first.
 [group('test')]
 test-policy:
+    {{ python }} ci/affected.py --selftest
     {{ python }} ci/test-policy.py --selftest
     {{ python }} ci/test-policy.py
 
@@ -306,11 +326,12 @@ e2e *args:
             --repeat) repeat=$2; shift 2 ;;
             --partition) extra+=(--partition "$2"); shift 2 ;;
             E2E-[0-9][0-9]) ids+=("test(/(^|::)e2e_${1#E2E-}_/)"); shift ;;
-            *) echo "unknown argument $1 (E2E-nn, --tier fast|full, --seed S, --repeat N, --partition P)" >&2; exit 2 ;;
+            all) shift ;;
+            *) echo "unknown argument $1 (E2E-nn, all, --tier fast|full, --seed S, --repeat N, --partition P)" >&2; exit 2 ;;
         esac
     done
     [[ $tier == fast || $tier == full ]] || { echo "--tier fast|full" >&2; exit 2; }
-    expr='binary(/^e2e_(journeys|windows)$/)'
+    expr='binary(=e2e_journeys)'
     if ((${#ids[@]})); then
         joined=$(printf ' | %s' "${ids[@]}")
         expr="$expr & (${joined:3})"
@@ -326,49 +347,64 @@ e2e *args:
     else
         just e2e-build
         [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
-        nextest=(cargo nextest run --locked -p zookeepr-testkit --features test-hooks)
+        nextest=(cargo nextest run {{ TEST_BUILD }} --test e2e_journeys)
         "${nextest[@]}" --no-run
     fi
-    # Journeys that measure latency (E2E-14's keystroke bound) run alone after the rest: on a shared runner the
-    # parallel journeys' load would be what they measure.
-    solo='test(/^e2e_14::/)'
-    list=("${nextest[@]}"); list[2]=list
-    count() { "${list[@]}" -E "$1" --message-format oneline 2>/dev/null | grep -c . || true; }
-    batches=()
-    (($(count "($expr) & !($solo)") == 0)) || batches+=("($expr) & !($solo)")
-    (($(count "($expr) & ($solo)") == 0)) || batches+=("($expr) & ($solo)")
-    ((${#batches[@]})) || { echo "e2e: no journey matches $expr" >&2; exit 1; }
-    # The unpartitioned selection above must exist, but an individual batch may have no tests in this shard.
+    # The selection must match something; a shard of it may be empty.
     no_tests=fail
     ((${#extra[@]} == 0)) || no_tests=pass
     mark=$(ci/holder-audit.sh mark)
     trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
     for ((run = 1; run <= repeat; run++)); do
-        for batch in "${batches[@]}"; do
-            ci/skips.sh "${nextest[@]}" --no-tests="$no_tests" -E "$batch" "${extra[@]}" \
-                || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
-        done
+        ci/skips.sh "${nextest[@]}" --no-tests="$no_tests" -E "$expr" "${extra[@]}" \
+            || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
     done
 
-# Local pre-push runs for this change only (ci/affected.sh): unit tests, the integration suites and test targets the
-# changed files map to, the fast journeys and the UI suite when needed. CI still runs everything.
+# The one run after the last edit (the zk-verify skill): format, then every test the files changed since `base` can break
+# (ci/affected.py: by crate), one to three minutes on a warm build. Everything runs on the pull request once it is
+# ready for review.
 [group('test')]
 test-affected base="":
     #!/usr/bin/env bash
     set -euo pipefail
-    eval "$(ci/affected.sh {{ base }} | sed 's/^\([a-z]*\)=\(.*\)$/\1="\2"/')"
-    echo "affected: int=[$int] tests=[$tests] e2e=$e2e ui=$ui windows=$windows"
-    just test-unit
-    args=()
-    if [[ " $int " == *" all "* ]]; then just test-int
-    else
-        for s in $int; do args+=("$s"); done
-        for t in $tests; do args+=("$t"); done
-        if ((${#args[@]})); then just test-int "${args[@]}"; fi
+    start=$SECONDS
+    plan=$({{ python }} ci/affected.py plan {{ base }})
+    eval "$plan"
+    echo "affected: $files files; unit=$unit int=[$int] e2e=[$e2e] ui=$ui installers=$installers"
+    cargo fmt --all -- --check
+    if ((unit || ui)) || [[ -n $int$e2e ]]; then
+        build=() exprs=()
+        if ((unit)); then build+=(--lib --test 'fast_*'); exprs+=("({{ UNIT_FILTER }})"); fi
+        if [[ $int == all ]]; then
+            build+=(--tests)
+            exprs+=("kind(test) & !binary(/^fast_/) & !binary(/^e2e_/) & !binary(/^ui$/)")
+        elif [[ -n $int ]]; then
+            for t in $int; do build+=(--test "$t"); done
+            exprs+=("kind(test) & binary(/^(${int// /|})\$/)")
+        fi
+        if [[ -n $e2e ]]; then
+            build+=(--test e2e_journeys)
+            names=${e2e// /|}
+            exprs+=("binary(=e2e_journeys) & test(/(^|::)e2e_(${names/#all/[0-9]+})_/) & !test(/_full\$/)")
+        fi
+        if ((ui)); then build+=(--test ui); fi
+        just e2e-build
+        cargo nextest run {{ TEST_BUILD }} "${build[@]}" --no-run
+        echo "affected: compiled after $((SECONDS - start)) s"
+        [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
+        if ((${#exprs[@]})); then
+            expr=$(printf ' | (%s)' "${exprs[@]}")
+            expr="(${expr:3})"
+            ((scripts)) || expr+=" & !test(=no_part_of_a_script_takes_anything_of_the_users)"
+            mark=$(ci/holder-audit.sh mark)
+            trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
+            ci/skips.sh cargo nextest run {{ TEST_BUILD }} "${build[@]}" --no-tests=pass --status-level slow -E "$expr"
+        fi
+        if ((ui)); then just ui-test; fi
     fi
-    if ((e2e)); then just e2e --tier fast; fi
-    if ((ui)); then just ui-test; fi
-    if ((windows)); then echo "affected: Windows-specific files changed: run the same natively (ci/win.sh)"; fi
+    if ((installers)); then just installers-check; fi
+    if ((windows)); then echo "affected: platform code changed: it runs natively once per merge (the zk-verify skill, Windows)"; fi
+    echo "affected: ok in $((SECONDS - start)) s"
 
 # Dogfooding proof (docs/dogfooding.md): a canary instance with one shell terminal, then `just test-unit zookeepr`,
 # `just test-int core`, `just e2e E2E-16`, a `just dev` launch (Windows: ci/dev-launch.ps1) and the holder audit with
@@ -389,7 +425,7 @@ dogfood-check:
         bin=$({{ python }} -c 'import json, sys; s = json.load(open(sys.argv[1]))["rust-suites"]; print(next(v["binary-path"] for v in s.values() if v["binary-name"] == "dogfood"))' "$out/list.json")
     else
         just e2e-build
-        bin=$(cargo test --locked -p zookeepr-testkit --features zookeepr-testkit/test-hooks --test dogfood --no-run \
+        bin=$(cargo test {{ TEST_BUILD }} --test dogfood --no-run \
             --message-format=json | grep -F '"kind":["test"]' | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1)
     fi
     [[ -n $bin ]] || { echo "dogfood-check: no dogfood test binary" >&2; exit 1; }
@@ -408,11 +444,7 @@ dogfood-check:
 e2e-build:
     #!/usr/bin/env bash
     set -euo pipefail
-    app_features=ui-test
-    grep -q '^test-hooks *=' crates/zookeepr-app/Cargo.toml && app_features+=,test-hooks
-    cargo build --locked -p zookeepr --features test-hooks
-    cargo build --locked -p zookeepr-testkit --bins
-    cargo build --locked -p zookeepr-app --features "$app_features"
+    cargo build {{ TEST_BUILD }} --bins
     # A per-agent CARGO_TARGET_DIR (zk-parallel-agents skill, Disk) gets its own e2e/bin; test-int and e2e point the tests at it.
     tgt=${CARGO_TARGET_DIR:-target}
     out=$tgt/e2e/bin
@@ -420,7 +452,10 @@ e2e-build:
     [[ ${OS:-} == Windows_NT ]] && exe=.exe
     mkdir -p "$out"
     for bin in zookeepr zk-test-block zk-test-serve zk-emit zk-fake-harness zk-holder-audit git-shim zookeepr-app; do
-        cp -f "$tgt/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
+        cp -f "$tgt/debug/$bin$exe" "$out/$bin$exe.tmp"
+        # Every core a test starts hashes and copies its program, which debug info makes three times as large.
+        [[ -n $exe ]] || strip --strip-debug "$out/$bin$exe.tmp"
+        mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
     done
     # Windows: the daemon copies the sidecars the build put beside the binaries (ghostty-vt.dll, conpty\) into its
     # versioned directory (ipc/launch/copy.rs SIDECARS).
@@ -556,12 +591,13 @@ e2e-wsl *args:
             --no-tests=fail -E "$expr"
     else
         just e2e-build
-        ci/skips.sh cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
-            --no-tests=fail -E "$expr"
+        ci/skips.sh cargo nextest run {{ TEST_BUILD }} --test e2e_wsl --test int_wsl_deploy --no-tests=fail -E "$expr"
     fi
 
 # Shell preamble of every UI recipe: unsets the variables that change glyph rasterization or adapter choice
-# (ui/TEST-PLAN.md §1.2 rule 3), and on WSL skips the Dozen Vulkan ICD the way the app's re-exec does (D25a).
+# (ui/TEST-PLAN.md §1.2 rule 3), and on WSL skips the Dozen Vulkan ICD the way the app's re-exec does (D25a). Then the
+# binaries the suite starts (`just e2e-build`, or CI's bundle): the real core with `test-hooks` (FakeCore seeds its
+# statuses on the virtual clock), `zk-emit`, `zk-test-block` and `zk-fake-harness`.
 UI_PREAMBLE := '''
 unset GPUI_FONTS_GAMMA GPUI_FONTS_GRAYSCALE_ENHANCED_CONTRAST GPUI_FONTS_SUBPIXEL_ENHANCED_CONTRAST GPUI_DEVICE_ID
 if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
@@ -570,14 +606,13 @@ if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
 fi
 # wgpu looks at the GL adapters too, whichever it then takes, and Mesa's D3D12 one can crash the process on WSL.
 if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]]; then export LIBGL_ALWAYS_SOFTWARE=1; fi
-# The suite compares whole frames in its own code, against real cores: unoptimized it takes about a quarter longer and
-# twice the CPU time. Workspace crates only; dependencies are optimized anyway (Cargo.toml).
-export CARGO_PROFILE_DEV_OPT_LEVEL=1
-ui_cargo=(cargo test --locked -p zookeepr-app --features ui-test --test ui)
-# The real core (with `test-hooks`: FakeCore seeds its statuses on the virtual clock), the FakeCore tabs' `zk-emit`,
-# the fake bridges' `zk-test-block` and the real cores' fake agent `zk-fake-harness` (unless prebuilt binaries are
-# given, as in CI). Stripped: every core started hashes and copies its binary, which debug info makes six times as large.
-[[ -n ${ZOOKEEPR_TEST_BIN_DIR:-} ]] || CARGO_PROFILE_DEV_STRIP=debuginfo cargo build --locked -p zookeepr --bin zookeepr --features zookeepr/test-hooks -p zookeepr-testkit --bin zk-emit --bin zk-test-block --bin zk-fake-harness
+ui_cargo=(cargo test ''' + TEST_BUILD + ''' --test ui)
+if [[ -z ${ZOOKEEPR_TEST_BIN_DIR:-} ]]; then
+    [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]] || just e2e-build
+    ZOOKEEPR_TEST_BIN_DIR=$(cd "${CARGO_TARGET_DIR:-target}/e2e/bin" && pwd)
+    [[ ${OS:-} != Windows_NT ]] || ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$ZOOKEEPR_TEST_BIN_DIR")
+    export ZOOKEEPR_TEST_BIN_DIR
+fi
 '''
 
 # Prints the backend/adapter line and the 10 slowest tests; the whole suite must finish within `limits.suite_budget_s`.
@@ -600,19 +635,23 @@ ui-test *args:
             *) filters+=("$1::"); shift ;;
         esac
     done
-    "${ui_cargo[@]}" --no-run
-    run_ui=("${ui_cargo[@]}" --)
+    # The binary itself, from the package directory as cargo runs it. On Windows cargo would run it inside its
+    # kill-on-close job, which would hold every core the suite starts (persistence `degraded`, as under any such host).
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        # CI (ci/run-archived.sh): out of the build job's archive; nothing is compiled.
+        exe=$(cargo nextest list --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+            --list-type binaries-only -E 'binary(=ui)' --message-format json \
+            | {{ python }} -c 'import json, sys; print(next(v["binary-path"] for v in json.load(sys.stdin)["rust-binaries"].values() if v["binary-name"] == "ui"))' | tr -d '\r')
+    else
+        "${ui_cargo[@]}" --no-run
+        exe=$("${ui_cargo[@]}" --no-run --message-format=json 2>/dev/null | grep -F '"kind":["test"]' \
+            | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1 | sed 's/\\\\/\\/g')
+    fi
+    [[ -n $exe ]] || { echo "ui-test: no ui test executable" >&2; exit 1; }
+    run_ui=(env -C crates/zookeepr-app "$exe")
     if [[ $OSTYPE == msys* || $OSTYPE == cygwin* ]]; then
-        # Windows: cargo runs a test inside its kill-on-close job, which would hold every core the suite starts
-        # (persistence `degraded`, as under any such host). The binary runs as cargo runs it, minus that job:
-        # from the package directory, with the build scripts' native library directories (ghostty-vt.dll) on PATH.
-        json=$("${ui_cargo[@]}" --no-run --message-format=json)
-        exe=$(grep -F '"kind":["test"]' <<<"$json" | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1 \
-            | sed 's/\\\\/\\/g')
-        [[ -n $exe ]] || { echo "ui-test: cargo reported no ui test executable" >&2; exit 1; }
-        libs=$(grep -o '"native=[^"]*"' <<<"$json" | sed 's/^"native=//; s/"$//; s/\\\\/\\/g' | sort -u \
-            | while IFS= read -r dir; do printf '%s:' "$(cygpath -u "$dir")"; done)
-        run_ui=(env -C crates/zookeepr-app "PATH=$libs$PATH" "$(cygpath -u "$exe")")
+        # ghostty-vt.dll lies beside the binaries under test.
+        run_ui=(env -C crates/zookeepr-app "PATH=$(cygpath -u "$ZOOKEEPR_TEST_BIN_DIR"):$PATH" "$(cygpath -u "$exe")")
         threads=4
         (($(nproc) > 4)) || threads=3
     fi
@@ -628,11 +667,10 @@ ui-test *args:
     if ((status != 0)); then
         echo "ui-test: the ui test binary exited with status $status" >&2
         # A Windows binary that cannot load a DLL exits without a word: name the missing ones.
-        if [[ -n ${exe:-} ]]; then ldd "$(cygpath -u "$exe")" 2>&1 | grep -i 'not found' >&2 || true; fi
+        if [[ $OSTYPE == msys* ]]; then ldd "$(cygpath -u "$exe")" 2>&1 | grep -i 'not found' >&2 || true; fi
     fi
-    # The `unit` ACs live in src/ (TEST-PLAN §2.1), as do the tests of the driven app's pointer, which need the test platform.
-    cargo test --locked -p zookeepr-app --features test-hooks --lib -- ac_ e2e_control::pointer || status=$?
-    if just --summary | tr ' ' '\n' | grep -qx ui-coverage; then just ui-coverage || status=$?; fi
+    # The `unit` ACs live in src/ (TEST-PLAN §2.1) and run with `just test-unit`, as every unit test does.
+    ((${#filters[@]})) || just ui-coverage || status=$?
     echo "--- $(cat target/ui-timings/adapter.txt 2>/dev/null || echo 'backend=unknown (no shot rendered)')"
     echo "--- 10 slowest (ms):"
     find target/ui-timings -type f ! -name adapter.txt -exec cat {} + 2>/dev/null | sort -rn | head -10 || true
@@ -654,7 +692,7 @@ ui-frames:
     set -euo pipefail
     {{ UI_PREAMBLE }}
     if [[ ${OS:-} == Windows_NT ]]; then
-        export GPUI_DEVICE_ID=008c ZOOKEEPR_TEST_UI_ADAPTER='Basic Render' ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$PWD/target/debug")
+        export GPUI_DEVICE_ID=008c ZOOKEEPR_TEST_UI_ADAPTER='Basic Render'
         src=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/gpui_renderer_wgpu-0.3.0 | head -n1)
         warp=$(dirname "$PWD")/zk-warp-wgpu
         rm -rf "$warp" && cp -r "$src" "$warp"
@@ -668,7 +706,7 @@ ui-frames:
     else
         icd=$(ls /usr/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -n1)
         [[ -n $icd ]] || { echo "lavapipe ICD not found: install mesa-vulkan-drivers" >&2; exit 1; }
-        export VK_DRIVER_FILES=$icd ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(vulkan)' ZOOKEEPR_TEST_BIN_DIR=$PWD/target/debug
+        export VK_DRIVER_FILES=$icd ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(vulkan)'
     fi
     ZOOKEEPR_TEST_UI_BACKEND=gpu-headless "${ui_cargo[@]}" --release -- --ignored --exact frames::ui_frames --nocapture
 
@@ -840,6 +878,7 @@ precheck:
     step cargo fmt --all -- --check
     step {{ python }} ci/file-size-check.py
     step just ac-ids
+    step ci/merge-markers.sh
     step env CI_LINT_REQUIRE_ACTIONLINT=1 just ci-lint
     step just test-policy
     step just agent-docs
@@ -913,6 +952,13 @@ notices-check:
         echo "THIRD-PARTY-NOTICES is stale: run \`just notices\` and commit the result" >&2
         exit 1
     fi
+
+# What is pinned and has a newer release, with age and kind: crates, Cargo.lock, toolchain, libraries, fonts, actions,
+# CI tools and images (ci/deps-check.py). Changes nothing; needs the network and `gh` signed in.
+[group('release')]
+deps-check:
+    {{ python }} ci/deps-check.py --selftest
+    {{ python }} ci/deps-check.py
 
 # Licence texts and hashes: LICENSE + crate licences, licenses/SHA256SUMS, licenses/fonts.toml vs assets/fonts/, allowlists.
 [group('release')]
@@ -1035,7 +1081,8 @@ _mutants-tools:
     cargo nextest --version | head -n1 | grep -q '^cargo-nextest {{ NEXTEST_VERSION }}\b' \
       || { echo "cargo-nextest {{ NEXTEST_VERSION }} is required: cargo install --locked cargo-nextest@={{ NEXTEST_VERSION }}" >&2; exit 1; }
 
-# The self-check: mutate only the code changed since `base` (committed, staged, unstaged and new files). Exit 0 = no missed mutant.
+# The mutation gate of a pull request, here: the code changed since `base` (committed, staged, unstaged and new files) in the
+# modules of ci/mutants-critical.txt. Exit 0 = no missed mutant. Another module: `just mutants-file <path>`.
 [group('mutants')]
 mutants-diff base="origin/main": _mutants-tools
     #!/usr/bin/env bash
@@ -1051,10 +1098,15 @@ mutants-diff base="origin/main": _mutants-tools
     trap 'rm -f "$idx" "$diff"' EXIT
     cp "$(git rev-parse --git-path index)" "$idx"
     GIT_INDEX_FILE=$idx git add -N .
-    GIT_INDEX_FILE=$idx git diff "$(git merge-base "$ref" HEAD)" >"$diff"
+    GIT_INDEX_FILE=$idx ci/mutants-critical-diff.sh "$(git merge-base "$ref" HEAD)" >"$diff"
     ci/mutants-gate.sh pr "$diff"
 
-# Full local mutation run, --jobs 2; narrow with --shard k/n, --file, --package. Same build settings as
+# Every mutant of the given files (cargo-mutants' own `--file` adds to the config's globs instead of narrowing them).
+[group('mutants')]
+mutants-file +paths: _mutants-tools
+    ci/mutants-gate.sh pr <(git diff "$(git hash-object -t tree /dev/null)" -- {{ paths }})
+
+# Full local mutation run, --jobs 2; narrow with --shard k/n or --package. Same build settings as
 # ci/mutants-gate.sh: incremental rebuilds without debuginfo (the target filter is in .cargo/mutants.toml).
 [group('mutants')]
 mutants *args: _mutants-tools

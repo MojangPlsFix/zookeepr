@@ -34,7 +34,7 @@ where
             .flex()
             .items_center()
             .text_color(theme::MUTED)
-            .child(notice.text.clone()),
+            .child(div().min_w_0().truncate().child(notice.text.clone())),
         format!("panel.notice.line:{kind}"),
     );
     let activate = Rc::new(activate);

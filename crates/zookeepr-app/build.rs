@@ -1,8 +1,15 @@
 //! Windows: embeds `assets/icons/zookeepr.ico` (M5.B5) as resource 1 of `zookeepr-app.exe`: Explorer, the taskbar
 //! and Alt-Tab show it, and GPUI's Windows platform loads resource 1 as its window class icon. A test build
 //! (`just build-win` sets `ZOOKEEPR_DEV_ICON`) gets the inverted icon instead (AC-TRAY-27).
+//! Everywhere: the cfg `unoptimized` of an `opt-level = 0` build, for the UI suite's time limit.
 
 fn main() {
+    // Without a `rerun-if` line cargo reruns this, and compiles the library again, for every edit of a test.
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-check-cfg=cfg(unoptimized)");
+    if std::env::var("OPT_LEVEL").as_deref() == Ok("0") {
+        println!("cargo:rustc-cfg=unoptimized");
+    }
     #[cfg(windows)]
     {
         println!("cargo:rerun-if-changed=zookeepr-app.rc");

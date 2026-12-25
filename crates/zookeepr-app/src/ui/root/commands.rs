@@ -7,7 +7,9 @@ use zookeepr_proto::usage::USAGE_REFRESH;
 use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS};
 use super::editing;
 use super::flows;
+use super::programs::own;
 use super::search::SESSION_GOTO;
+use super::servers;
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH,
     PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SETTINGS_OPEN, SIDEBAR_FOCUS,
@@ -22,10 +24,12 @@ use crate::vm::find::EDIT_FIND;
 use crate::vm::jump;
 use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
 use crate::vm::palette::{Mode, Palette};
+use crate::vm::programs;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::scroll_step::ScrollStep;
 use crate::vm::setup::Plan;
 use crate::vm::tabs::{self as tabs_vm, Move};
+use crate::vm::update;
 
 impl RootView {
     /// Runs action `id` when [`RootView::handles`] accepts it; true when it ran.
@@ -37,6 +41,9 @@ impl RootView {
         {
             self.quick_launch(harness, window, cx);
             return true;
+        }
+        if let Some(name) = programs::of_action(id) {
+            return self.session.is_some() && self.start_program(name, window, cx);
         }
         if id == actions::PALETTE_OPEN || id == AGENT_MARK_UNREAD {
             self.note_row(window, cx);
@@ -77,6 +84,7 @@ impl RootView {
                 };
                 let mut items = actions::command_items_with_envs(&self.keymap, &chooser, &|id| self.handles(id, cx));
                 if let Some(s) = &self.session {
+                    programs::add_actions(&mut items, own(cx), &self.keymap);
                     items.extend(jump::worktree_items(
                         s.env().projects(),
                         &s.env().listed_worktrees(),
@@ -121,6 +129,7 @@ impl RootView {
             PROJECT_ADD => self.open_add_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
+            update::CHECK => self.check_updates_by_hand(cx),
             SKILLS_OPEN => self.open_skills(window, cx),
             ERRORS_OPEN => self.open_errors(window, cx),
             AGENTS_INSTALL_ALL => self.run_setup(Plan::All, cx),
@@ -143,13 +152,15 @@ impl RootView {
             TAB_MOVE_RIGHT => self.move_tab(Move::Right, cx),
             id if editing::is_edit(id) => return self.run_edit(id, window, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => return self.run_flow(id, window, cx),
+            id if servers::is_server(id) => self.run_server(id, window, cx),
             // An id `handles` accepts but no arm runs; `every_palette_row_runs` keeps listed rows off it.
             _ => return false,
         }
         true
     }
 
-    /// Whether [`RootView::run_action`] runs `id` now; the palettes list exactly these actions.
+    /// Whether [`RootView::run_action`] runs `id` now; the palettes list exactly these actions, and those of the user's
+    /// own programs beside them.
     /// Always: the palette, panel, tree, zoom, Add project and logs actions; with the [`AppConfig`] global the
     /// config actions; once connected the search and the tab, worktree and quit actions.
     pub fn handles(&self, id: &str, cx: &gpui::App) -> bool {
@@ -176,8 +187,10 @@ impl RootView {
             | ERRORS_OPEN
             | LOGS_OPEN => true,
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
+            update::CHECK => self.updates.is_some(),
             SETTINGS_OPEN => cx.has_global::<AppConfig>() && self.session.is_some(),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
+            id if servers::is_server(id) => self.server_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
             SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | SKILLS_OPEN
             | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME
@@ -201,6 +214,7 @@ impl RootView {
         if let Some(Command::Start(env)) = &command {
             self.lists.jump.confirm(env);
         }
+        let env = self.menu_env.take();
         self.close_palette(window, cx);
         if let Some(request) = moved {
             self.send_request(request, cx);
@@ -215,7 +229,13 @@ impl RootView {
                 self.env_command(command, window, cx);
                 true
             }
-            None => self.pick(id, window, cx) || self.run_action(id, window, cx),
+            None => {
+                // A row of an environment's menu is about that environment.
+                self.menu_env = env;
+                let ran = self.pick(id, window, cx) || self.run_action(id, window, cx);
+                self.menu_env = None;
+                ran
+            }
         }
     }
 }

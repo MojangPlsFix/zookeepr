@@ -8,16 +8,20 @@ use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Window};
 use toml::Value;
 
 use super::RootView;
-use crate::ui::actions;
 use crate::ui::settings::{SettingsEvent, SettingsView};
-use crate::ui::window::AppConfig;
+use crate::ui::window::{AppConfig, dev_mark};
+use crate::ui::{about, actions};
+use crate::vm::about::{About, Core, Place};
 use crate::vm::config::{ChangeError, Config, Edit, keys_path};
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::panel;
-use crate::vm::rail::wsl_env_id;
+use crate::vm::programs;
+use crate::vm::rail::{EnvState, NATIVE_ID, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::shortcuts::Shortcuts;
-use crate::vm::settings::{HIDDEN, Input, Page};
+use crate::vm::settings::{HIDDEN, Input, Page, ServerRow};
+use crate::vm::upgrade::Upgrade;
+use crate::vm::wsl_id;
 
 /// The open page.
 pub(super) struct OpenSettings {
@@ -26,9 +30,13 @@ pub(super) struct OpenSettings {
     invoker: Option<FocusHandle>,
 }
 
-/// Every action a shortcut can be set for, with its title.
-fn action_titles() -> Vec<(&'static str, &'static str)> {
-    actions::ACTIONS.iter().map(|a| (a.id, a.title)).collect()
+/// Every action a shortcut can be set for, with its title; those of the programs of `config` last.
+fn action_titles(config: &Config) -> Vec<(&'static str, &'static str)> {
+    let own = config
+        .programs
+        .iter()
+        .map(|p| (programs::action(p), programs::title(p)));
+    actions::ACTIONS.iter().map(|a| (a.id, a.title)).chain(own).collect()
 }
 
 impl RootView {
@@ -65,9 +73,11 @@ impl RootView {
                     this.run_action(action, window, cx);
                 }
                 SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
+                SettingsEvent::Update(action) => this.run_update(*action, cx),
+                SettingsEvent::Server { id, what } => this.server_act(id, *what, window, cx),
                 SettingsEvent::Show { id, shown } => {
-                    let change = AppConfig::change(cx, HIDDEN, |now| Ok(now.environments.show(id, *shown)));
-                    this.setting_changed(HIDDEN, change, cx);
+                    let (_, result) = this.set_shown(id, *shown, cx);
+                    this.setting_changed(HIDDEN, (false, result), cx);
                 }
             },
         )
@@ -129,8 +139,49 @@ impl RootView {
         cx.notify();
     }
 
+    /// This zookeepr and the cores that answer.
+    fn about(&self, cx: &gpui::App) -> About {
+        let envs = self.session.as_ref().map_or(&[][..], |s| &s.envs);
+        let native = envs.iter().find(|env| env.spec.id == NATIVE_ID);
+        let cores = envs.iter().filter_map(|env| {
+            Some(Core {
+                env: env.spec.id.clone(),
+                place: match &env.spec.id {
+                    id if id == NATIVE_ID => Place::Native,
+                    id if wsl_id::distro_of(id).is_some() => Place::Wsl,
+                    _ => Place::Server,
+                },
+                build: about::core_build(cx, env.core_build()?),
+                restart: matches!(env.upgrade(), Upgrade::Pending(_) | Upgrade::Mismatch),
+            })
+        });
+        About {
+            own: about::own(cx, native.and_then(|env| env.link_build())),
+            dev: dev_mark(cx).0,
+            cores: cores.collect(),
+        }
+    }
+
     fn build_settings(&self, cx: &gpui::App) -> Option<Page> {
         let config = cx.try_global::<AppConfig>()?;
+        let rail = self.rail_envs(cx);
+        let servers: Vec<ServerRow> = config
+            .config()
+            .servers()
+            .into_iter()
+            .map(|server| {
+                let id = server.env_id().to_string();
+                ServerRow {
+                    name: server.name().to_owned(),
+                    address: server.destination.as_str().to_owned(),
+                    state: rail
+                        .iter()
+                        .find(|env| env.id == id)
+                        .map_or(EnvState::Stopped, |env| env.state),
+                    id,
+                }
+            })
+            .collect();
         let distros: Vec<String> = config.distros().iter().map(|d| wsl_env_id(&d.name)).collect();
         Some(Page::build(&Input {
             config: config.config(),
@@ -138,8 +189,11 @@ impl RootView {
             problems: config.problems(),
             broken: config.loader().broken(),
             distros: &distros,
-            actions: &action_titles(),
+            servers: &servers,
+            actions: &action_titles(config.config()),
             keymap: &self.keymap,
+            version: &self.version_line(cx),
+            about: &self.about(cx),
         }))
     }
 
@@ -181,7 +235,7 @@ impl RootView {
     }
 
     /// The key at `path` set to `value`, or reset, in the settings `now`.
-    fn set_key(&self, path: &str, value: Option<&Value>, now: &Config) -> Result<Edit, String> {
+    pub(super) fn set_key(&self, path: &str, value: Option<&Value>, now: &Config) -> Result<Edit, String> {
         if let Some(value) = value {
             return Ok(Edit::Set(value.clone()));
         }
@@ -212,11 +266,11 @@ impl RootView {
         }
     }
 
-    fn shortcuts<R>(&self, config: &Config, ask: impl FnOnce(&Shortcuts<'_>) -> R) -> R {
+    pub(super) fn shortcuts<R>(&self, config: &Config, ask: impl FnOnce(&Shortcuts<'_>) -> R) -> R {
         ask(&Shortcuts {
             keys: &config.keys,
             layout: self.keymap.layout(),
-            actions: &action_titles(),
+            actions: &action_titles(config),
         })
     }
 

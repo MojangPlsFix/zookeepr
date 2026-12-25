@@ -47,6 +47,7 @@ use super::{render::Driver, test_bin, test_home, ui_dir};
 mod client;
 mod envs;
 mod extra;
+pub use extra::Extra;
 mod pool;
 mod quiet;
 mod seed;
@@ -241,9 +242,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl FakeCore {
-    /// The core of `base` this case is on ([`pool`]), seeded on first use.
+    /// The core of `base` this case is on ([`pool`]). It is seeded and started once per process, by whichever case asks
+    /// first, so outside of that case's time, also when it only wants an id.
     pub fn get(base: &str) -> Arc<FakeCore> {
-        copy_of(base, |_| false).1.core(base)
+        super::report::untimed(|| copy_of(base, |_| false).1.core(base))
     }
 
     /// The core's id of fixture id `fixture` (a group's tree key).
@@ -293,8 +295,8 @@ pub struct Connected {
 
 /// Connects the scenario's root view (the window's root) to the environments of `base` and waits for its state.
 pub fn connect(driver: &mut Driver, base: &str) {
-    // Seeded and started once per process for every case of the base; then queued behind the app connected to it.
-    let core = super::report::untimed(|| FakeCore::get(base));
+    let core = FakeCore::get(base);
+    // Queued behind the app connected to it.
     let turn = super::report::untimed(|| AppTurn::take(copy_of(base, |_| false).1));
     if let (_, Some(scenario)) = split_key(base) {
         super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));

@@ -108,10 +108,10 @@ pub fn start(layout: &Layout) -> KeepLayer {
     layer
 }
 
-/// Tells `hub`'s app about changes from now on.
+/// Tells `hub`'s apps about changes from now on.
 pub(crate) fn tell(hub: std::sync::Arc<Hub>) {
     let _ = CHANGED.set(Box::new(move || {
-        hub.to_app(&EventBody::Errors(ErrorsChanged::default()));
+        hub.to_apps_but(None, &EventBody::Errors(ErrorsChanged::default()));
     }));
 }
 
@@ -138,7 +138,7 @@ pub(crate) fn perform(op: ErrorsOp, hub: &Hub) -> Result<Value, ErrorBody> {
             // What happened before the request goes too.
             service.recorder.flush(PATIENCE);
             let cleared = service.files.clear().map_err(internal)?;
-            hub.to_app(&EventBody::Errors(ErrorsChanged { cleared: true }));
+            hub.to_apps_but(None, &EventBody::Errors(ErrorsChanged { cleared: true }));
             answer(serde_json::to_value(ErrorsCleared { cleared }))
         }
         ErrorsOp::App(list) => {

@@ -57,6 +57,7 @@ pub fn read(env: &str) -> Req {
 
 fn rail(arch: EnvState) -> Vec<EnvButton> {
     RailModel::build(&RailInput {
+        looks: Default::default(),
         native: Some(EnvState::Connected),
         host: NativeOs::Windows,
         distros: vec![
@@ -71,6 +72,8 @@ fn rail(arch: EnvState) -> Vec<EnvButton> {
                 guid: None,
             },
         ],
+        servers: Vec::new(),
+        add_server: false,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some("native".into()),

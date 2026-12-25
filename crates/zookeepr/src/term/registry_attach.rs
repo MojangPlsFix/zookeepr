@@ -42,9 +42,10 @@ impl Terminals {
                 cols: params.cols,
                 rows: params.rows,
             };
-            entry
-                .session
-                .attach(key, outlet, owner::is_owner(role, params.owner), size, cell);
+            let owner = owner::is_owner(role, params.owner);
+            for conn in entry.session.attach(key, outlet, owner, size, cell) {
+                self.host.taken_from(conn, &params.id);
+            }
         }
         Ok(())
     }
@@ -80,8 +81,9 @@ impl Terminals {
         }
     }
 
-    /// Connection `conn` is gone: its streams end.
+    /// Connection `conn` is gone: its streams end, and the files it did not finish sending go.
     pub fn disconnect(&self, conn: u64) {
+        self.drop_uploads(|of, _| of == conn);
         let mut ended: Vec<Arc<Entry>> = Vec::new();
         {
             let mut inner = self.lock();

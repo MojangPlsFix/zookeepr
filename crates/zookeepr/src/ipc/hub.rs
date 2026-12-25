@@ -9,13 +9,17 @@
 //! With idle exit enabled, every change of the load (a client added or removed, a role accepted, the terminal
 //! counts) re-evaluates the idle deadline under the lock and re-arms the timer thread when it moved.
 //!
-//! Each entry also keeps its connection's `app.view`, so removing the entry (EOF) clears it; app-only events go to
-//! the one connection `core::app` picks.
+//! Each entry also keeps its connection's `app.view` and settings, so removing the entry (EOF) clears it; which app gets an
+//! app-only event is in `apps`.
 //!
 //! The hub is also the terminals' [`Host`]: their events, their live count and their coalescing deadlines.
 
+mod apps;
+mod asks;
+mod pulse;
+
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Instant;
@@ -29,14 +33,17 @@ use super::agent_verbs;
 use super::clock::DaemonClock;
 use super::conn::{ClientQueue, encode};
 use crate::agent::wait::Change;
-use crate::core::app::{self, AppConn};
+use crate::core::app::{self, AppConn, Place};
 use crate::core::dispatch::{Admission, Outbound};
 use crate::core::idle::{IdleTimer, Load, counted};
 use crate::core::info::{DaemonInfo, Live, Waiting};
+use crate::core::keeper::Flags;
 use crate::core::list_order::{List, Watch};
 use crate::core::restart::Gate;
+use crate::core::settings::Prefs;
 use crate::core::timer::Cmd;
 use crate::term::Host;
+use pulse::Pulse;
 
 /// The timer thread's deadlines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +92,16 @@ struct Entry {
     subscribed: bool,
     /// The connection's last `app.view`.
     view: Option<AppView>,
+    /// [`Registry::views`] at its last view that had the focus.
+    focused: u64,
+    /// What it pushed with `core.settings` and `display.set`.
+    prefs: Prefs,
+    /// The running app it belongs to (`Hello::app`).
+    app: Option<String>,
+    /// An app that answers what a terminal asks ([`ANSWERS`]).
+    answers: bool,
+    /// Where it runs, for an app.
+    place: Place,
 }
 
 #[derive(Default)]
@@ -97,29 +114,33 @@ struct Registry {
     /// [`Hub::set_terminals`]) and the admitted launches and mutations under way ([`Work`]).
     gate: Gate,
     idle: Option<IdleState>,
-    /// Whether a `keepalive` connection is accepted, readable without the lock (terminal records).
-    keeper: Arc<AtomicBool>,
+    /// Whether a `keepalive` connection is accepted and whether a logout ends the daemon, readable without the lock
+    /// (terminal records).
+    flags: Flags,
+    ends: Ends,
     /// Safe mode (M3.A9): set by a crash-loop start, cleared by `core.resume_all`.
     safe_mode: bool,
     /// The sessions that are not there yet (`ipc::resumer`), for the `core` banner; `resuming` is `pending` too.
     waiting: Waiting,
     /// The lists being built ([`Hub::reply_list`]).
     lists: Vec<Weak<Watch>>,
+    /// How many `app.view`s came.
+    views: u64,
+    asks: asks::Asks,
+}
+
+/// What a logout of the login over SSH ends ([`Live::logout_ends`]).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Ends {
+    /// The daemon or a program it holds, in the login's session.
+    pub(crate) session: bool,
+    /// The daemon's unit, once no login keeps the user's manager: while a `keepalive` says that an app came over SSH.
+    pub(crate) unit: bool,
 }
 
 impl Registry {
     fn has_role(&self, role: Role) -> bool {
         self.clients.values().any(|e| e.role == Some(role))
-    }
-
-    /// The current app connection.
-    fn app(&self) -> Option<AppConn<'_>> {
-        app::current(self.clients.iter().map(|(&id, e)| AppConn {
-            id,
-            role: e.role,
-            subscribed: e.subscribed,
-            view: e.view.as_ref(),
-        }))
     }
 
     /// Queues `body` under the next `seq` for every subscribed client; returns its `seq`.
@@ -138,27 +159,18 @@ impl Registry {
         seq
     }
 
-    /// Queues `body` under the next `seq` for client `id`; unsubscribes it when its queue refuses.
-    fn push_event(&mut self, id: ClientId, body: &EventBody) -> bool {
-        let seq = self.seq + 1;
-        let Some(entry) = self.clients.get_mut(&id) else {
-            return false;
-        };
-        let Some(frame) = encode(&EventRef { seq, body }) else {
-            return false;
-        };
-        self.seq = seq;
-        entry.subscribed = entry.queue.push(frame);
-        entry.subscribed
-    }
-
     fn live(&self) -> Live {
         Live {
             app_attached: self.has_role(Role::App),
             keeper_connected: self.has_role(Role::Keepalive),
             safe_mode: self.safe_mode,
+            logout_ends: self.logout_ends(),
             ..self.gate.live()
         }
+    }
+
+    fn logout_ends(&self) -> bool {
+        self.ends.session || (self.ends.unit && self.has_role(Role::Keepalive))
     }
 
     fn load(&self) -> Load {
@@ -171,11 +183,12 @@ impl Registry {
         }
     }
 
-    /// After a role change: mirrors whether a keeper is connected into [`Registry::keeper`] and, when that moved,
+    /// After a role change: mirrors whether a keeper is connected into [`Registry::flags`] and, when that moved,
     /// wakes the keeper shell on the timer thread.
     fn keeper_moved(&mut self) {
         let connected = self.has_role(Role::Keepalive);
-        if self.keeper.swap(connected, Ordering::AcqRel) == connected {
+        self.flags.logout_ends.store(self.logout_ends(), Ordering::Release);
+        if self.flags.keeper.swap(connected, Ordering::AcqRel) == connected {
             return;
         }
         if let Some(idle) = &self.idle {
@@ -264,43 +277,6 @@ fn deliver(waits: &[Arc<Waiter>], body: &EventBody) {
                 return;
             };
             waiter.deliver(at, change.clone());
-        }
-    }
-}
-
-/// A counter that moves whenever a terminal's record or status changes, a timeout falls due or a waiter's client
-/// leaves, and wakes the `agent wait`ers: each reads it before it takes its inbox, so a change delivered between
-/// the take and the wait is not slept through.
-#[derive(Default)]
-pub(crate) struct Pulse {
-    count: Mutex<u64>,
-    moved: Condvar,
-}
-
-impl Pulse {
-    pub(crate) fn now(&self) -> u64 {
-        *self.count.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn bump(&self) {
-        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        self.moved.notify_all();
-    }
-
-    /// Blocks until the count is past `seen`, or `limit` has passed (`None`: no limit).
-    pub(crate) fn wait_past(&self, seen: u64, limit: Option<std::time::Duration>) {
-        let guard = self.count.lock().unwrap_or_else(PoisonError::into_inner);
-        match limit {
-            Some(limit) => drop(
-                self.moved
-                    .wait_timeout_while(guard, limit, |count| *count <= seen)
-                    .unwrap_or_else(PoisonError::into_inner),
-            ),
-            None => drop(
-                self.moved
-                    .wait_while(guard, |count| *count <= seen)
-                    .unwrap_or_else(PoisonError::into_inner),
-            ),
         }
     }
 }
@@ -394,18 +370,27 @@ impl Hub {
                 role: None,
                 subscribed: false,
                 view: None,
+                focused: 0,
+                prefs: Prefs::default(),
+                app: None,
+                answers: false,
+                place: Place::default(),
             },
         );
         reg.retime();
         id
     }
 
-    /// Client `id` left: its entry goes, and so do its `agent wait`s (nothing would read their answers).
-    pub(crate) fn remove(&self, id: ClientId) {
+    /// Client `id` left: its entry goes, and so do its `agent wait`s (nothing would read their answers). Returns whether
+    /// what a logout ends moved: it was the `keepalive` of a login over SSH.
+    pub(crate) fn remove(&self, id: ClientId) -> bool {
         let mut reg = self.lock();
+        let ended = reg.logout_ends();
         reg.clients.remove(&id);
+        reg.asks.left(id);
         reg.retime();
         reg.keeper_moved();
+        let moved = reg.logout_ends() != ended;
         drop(reg);
         self.changed.notify_all();
         let mut cancelled = false;
@@ -416,19 +401,23 @@ impl Hub {
         if cancelled {
             self.pulse.bump();
         }
+        moved
     }
 
     /// Runs `decide` against the current live state, whether admission is closed and the app connection under the
     /// registry lock, records the role it returns, so two `keepalive` hellos can never both be welcomed, and applies
     /// its [`Admission`] in the same lock (D11): an accepted stop closes admission, and a launch or mutation is
     /// pending work until the returned [`Work`] is dropped. So `restart_if_idle` sees every admitted launch, and
-    /// nothing is admitted once it said yes.
+    /// nothing is admitted once it said yes. `None`, and `decide` not run, once [`Hub::claim`] took the client out.
     pub(crate) fn decide<A>(
         self: &Arc<Self>,
         id: ClientId,
         decide: impl FnOnce(Live, bool, Option<AppConn<'_>>) -> (A, Option<Role>, Admission),
-    ) -> (A, Option<Work>) {
+    ) -> Option<(A, Option<Work>)> {
         let mut reg = self.lock();
+        if !reg.clients.contains_key(&id) {
+            return None;
+        }
         let (action, role, admission) = decide(reg.live(), reg.gate.closed(), reg.app());
         if let Some(entry) = reg.clients.get_mut(&id)
             && entry.role != role
@@ -441,7 +430,23 @@ impl Hub {
             reg.retime();
             Work(Arc::clone(self))
         });
-        (action, work)
+        Some((action, work))
+    }
+
+    /// Client `id` belongs to the running app `app`: that app's older connections leave the registry here and are
+    /// returned to be closed. `None` when a newer one is there: `id` is the one to close ([`app::older`]).
+    pub(crate) fn claim(&self, id: ClientId, app: &str) -> Option<Vec<(ClientId, Arc<ClientQueue>)>> {
+        let mut reg = self.lock();
+        let same = reg.clients.iter().filter(|(_, e)| e.app.as_deref() == Some(app));
+        let older = app::older(id, same.map(|(&id, _)| id))?;
+        reg.clients.get_mut(&id)?.app = Some(app.to_owned());
+        older.iter().for_each(|&old| reg.asks.left(old));
+        let closed = older
+            .into_iter()
+            .filter_map(|old| reg.clients.remove(&old).map(|entry| (old, entry.queue)))
+            .collect();
+        reg.retime();
+        Some(closed)
     }
 
     /// The live state now.
@@ -449,9 +454,19 @@ impl Hub {
         self.lock().live()
     }
 
-    /// The flag that says whether a keeper is connected, kept current under the registry lock.
-    pub(crate) fn keeper_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.lock().keeper)
+    /// What the persistence of a record follows, kept current under the registry lock.
+    pub(crate) fn flags(&self) -> Flags {
+        self.lock().flags.clone()
+    }
+
+    /// Changes what a logout ends; returns whether what the daemon reports moved.
+    pub(crate) fn set_ends(&self, change: impl FnOnce(&mut Ends)) -> bool {
+        let mut reg = self.lock();
+        let before = reg.logout_ends();
+        change(&mut reg.ends);
+        let ends = reg.logout_ends();
+        reg.flags.logout_ends.store(ends, Ordering::Release);
+        ends != before
     }
 
     /// Arms the keeper shell's next deadline on the timer thread, or cancels it.
@@ -533,7 +548,7 @@ impl Hub {
             if queued && subscribed {
                 // The `remove` first: a record of that id made again since is in `replay`, after it.
                 for body in gone.iter().chain(&replay) {
-                    reg.push_event(id, body);
+                    reg.send_event(&[id], body);
                 }
             }
             return queued;
@@ -598,28 +613,6 @@ impl Hub {
         let cmd = at_ms.map_or(Cmd::Cancel(Deadline::Usage), |at| Cmd::Arm(Deadline::Usage, at));
         // A send fails only while the server shuts down.
         let _ = idle.hook.timer.send(cmd);
-    }
-
-    /// The current app connection's last `app.view`; `None` with no app or before its first.
-    pub(crate) fn app_view(&self) -> Option<AppView> {
-        self.lock().app().and_then(|app| app.view.cloned())
-    }
-
-    /// Keeps `view` as client `id`'s `app.view` until it sends another or disconnects.
-    pub(crate) fn set_view(&self, id: ClientId, view: AppView) {
-        if let Some(entry) = self.lock().clients.get_mut(&id) {
-            entry.view = Some(view);
-        }
-    }
-
-    /// Sends an app-only event to the attached app ([`app::target`]) under the next `seq`. Returns whether it was
-    /// queued; otherwise it is dropped, never kept for a later app.
-    pub(crate) fn to_app(&self, body: &EventBody) -> bool {
-        let mut reg = self.lock();
-        let Some(id) = app::target(reg.app().as_ref()) else {
-            return false;
-        };
-        reg.push_event(id, body)
     }
 
     /// Publishes the event `build` returns, if any, built under the registry lock as a subscription's snapshot is:
@@ -750,8 +743,8 @@ impl Host for Hub {
         Hub::publish(self, body);
     }
 
-    fn to_app(&self, body: &EventBody) -> bool {
-        Hub::to_app(self, body)
+    fn to_apps(&self, body: &EventBody) -> bool {
+        self.to_apps_but(None, body)
     }
 
     fn set_live(&self, running: &AtomicU32) {
@@ -768,13 +761,15 @@ impl Host for Hub {
     }
 
     fn watched(&self, terminal: &zookeepr_proto::ids::TerminalId) -> bool {
-        self.app_view()
-            .is_some_and(|view| crate::status::watched(&view, terminal))
+        self.any_view(|view| crate::status::watched(view, terminal))
+    }
+
+    fn taken_from(&self, conn: u64, terminal: &zookeepr_proto::ids::TerminalId) {
+        self.unshow(conn, terminal);
     }
 
     fn on_screen(&self, terminal: &zookeepr_proto::ids::TerminalId) -> bool {
-        self.app_view()
-            .is_some_and(|view| crate::status::on_screen(&view) == Some(terminal))
+        self.any_view(|view| crate::status::on_screen(view) == Some(terminal))
     }
 }
 

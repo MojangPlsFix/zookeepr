@@ -244,22 +244,6 @@ impl ZoomStep {
         (Self::MIN.0..=Self::MAX.0).map(ZoomStep)
     }
 
-    /// The step whose percentage is nearest `factor` (1.0 = 100 %); non-finite factors give the default.
-    pub fn from_factor(factor: f32) -> Self {
-        if !factor.is_finite() {
-            return Self::DEFAULT;
-        }
-        let want = f64::from(factor) * 100.0;
-        let index = (0..PERCENTS.len())
-            .min_by(|a, b| {
-                let da = (f64::from(PERCENTS[*a]) - want).abs();
-                let db = (f64::from(PERCENTS[*b]) - want).abs();
-                da.total_cmp(&db)
-            })
-            .unwrap_or(DEFAULT_INDEX as usize);
-        Self::new(index as i32 - DEFAULT_INDEX)
-    }
-
     /// The step from 100 % (what `ui.json` `zoom` stores).
     pub fn step(self) -> i32 {
         i32::from(self.0)
@@ -295,14 +279,6 @@ impl ZoomStep {
 
     pub fn zoom_out(self) -> Self {
         self.offset(-1)
-    }
-
-    pub fn can_zoom_in(self) -> bool {
-        self != Self::MAX
-    }
-
-    pub fn can_zoom_out(self) -> bool {
-        self != Self::MIN
     }
 }
 

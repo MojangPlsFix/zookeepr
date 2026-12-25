@@ -240,6 +240,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D20
 - **Milestone:** M1
 
+#### AC-PTY-35 · A larger ConPTY terminal keeps its screen where the console host has it
+- **Statement:** `cmd.exe` in an 80×24 terminal prints `F1` to `F60`. After a resize to 80×40, `echo zk-after` stands on the prompt right below `F60`, its output below that, and `F1` to `F60` are all still there in order. The same holds after 80×28 then 80×45, after 120×40, after 80×16 then 80×40, and in pwsh. A Unix terminal at the same size change brings its scrollback down and keeps the cursor on the last row.
+- **Verify:** windows (secondary: integration, unit)
+- **Test:** `crates/zookeepr/tests/pty_windows/grown.rs::a_command_after_the_window_grew_is_not_drawn_over_old_output`; `crates/zookeepr/tests/term_session.rs::a_taller_terminal_shows_more_scrollback`; `crates/zookeepr-vt/tests/options.rs::a_resize_brings_scrollback_back_unless_it_is_off`
+- **Source:** D20; DECISIONS "A Windows terminal that grows" (agent 2026-12-24)
+- **Milestone:** M5
+
 ### Input write queue
 
 #### AC-PTY-31 · Logical input over 1 MiB is rejected whole
@@ -525,9 +532,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M0
 
 #### AC-WSL-05 · The link is reconciled even when the binary exists
-- **Statement:** With a valid binary in place and (a) `bin/zookeepr` missing, (b) `bin/` missing, or (c) `bin/zookeepr` pointing to an older `<ver>-<hash8>`, connect leaves `bin/zookeepr` as a symlink to the current versioned binary, with 0 binary bytes piped (spawn recorder: no deploy step ran).
+- **Statement:** With a valid binary in place and (a) `bin/zookeepr` missing, (b) `bin/` missing, or (c) `bin/zookeepr` pointing to an older `<ver>-<hash8>`, connect leaves `bin/zookeepr` as a symlink to the current versioned binary, with 0 binary bytes piped (spawn recorder: no deploy step ran). A zookeepr installed in the distro itself keeps its `bin/zookeepr`: beside an `.install-manifest`, or where that is a file, no link is made.
 - **Verify:** integration
-- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::link_reconciled_without_redeploy`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::link_reconciled_without_redeploy`; `crates/zookeepr-app/tests/int_wsl_deploy.rs::a_command_that_is_no_link_of_ours_stays`
 - **Source:** D54; ROADMAP S5 gate, M1.W2; RA-F7; RS-F1
 - **Milestone:** M0
 
@@ -739,7 +746,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-32 · Bridge argv is an exec of an absolute path
 - **Statement:** For `wsl:Ubuntü`, the app spawns exactly `wsl.exe -d Ubuntü --exec <absolute versioned bin> core connect`; in isolated mode it is `wsl.exe -d Ubuntü --exec env ZOOKEEPR_HOME=<root> <bin> core connect`. The argv contains no `sh`, `-c`, `--cd` or `$`. The process is created with `CREATE_NO_WINDOW` and placed in the app's bridge job. The distro name is passed byte-exact.
 - **Verify:** unit (spawn recorder)
-- **Test:** `crates/zookeepr-app/src/conn/mod.rs::wsl_launch_execs_the_deployed_core`; `crates/zookeepr-app/src/vm/deploy.rs::bridge_execs_the_versioned_binary_with_the_isolated_home` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-app/src/conn/launch.rs::wsl_launch_execs_the_deployed_core`; `crates/zookeepr-app/src/vm/deploy.rs::bridge_execs_the_versioned_binary_with_the_isolated_home` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D7, D14; PLAN §WSL deploy step 3
 - **Milestone:** M1
 

@@ -34,7 +34,7 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 | Tier | PR Linux (`ubuntu-24.04`, pinned `ubuntu:22.04` container) | PR Windows (`windows-2025`) | Nightly Linux | Nightly Windows | Nightly Windows + WSL1 (`e2e-wsl`, also PRs that change WSL code) | Release (`release.yml`) |
 |---|---|---|---|---|---|---|
 | unit + integration-fast | all | all | — (PR covers it) | — | — | via the release builds' test step |
-| mutation (D18a) | `mutants-pr` on changed code (M0.B10) | — | `mutants-nightly.yml` (16 shards; M2.X2) | — | — | `mutation-gate` (M2.X2) |
+| mutation (D18a) | `mutants-pr` on changed code of the critical modules (M0.B10) | — | — (`mutants-weekly.yml`, 16 shards on Saturdays; M2.X2) | — | — | `mutation-gate` (M2.X2) |
 | int | `pr` scale, all Linux suites | Windows suites at `pr` scale (INT-16, Windows parts of INT-03/05/07) | `nightly` scale, 4 shards, plus `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix` | `nightly` scale, all Windows suites | real-WSL legs of INT-13 | — |
 | e2e | fast tier: E2E-01 … E2E-12, E2E-14 (10 MB), E2E-15 (pseudo-WSL), E2E-16, E2E-17 (M1 runs only E2E-03, E2E-04 step 1 and E2E-11, see the milestone note below) | fast subset: E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | full tier, all Linux journeys, 4 shards; `flake-hunt` (fast tier × 5 seeds, M2) | full: every journey with a Windows column, E2E-13 complete | the `wsl` tests of E2E-20 … E2E-23 and the WSL variants of E2E-03, E2E-04, E2E-14, E2E-15 | `e2e-gate`: the tagged commit's nightly results must be green, and a stable tag needs the local WSL2 record (§5.3) |
 | manual | — | — | — | — | automated *prechecks* of some manual WSL criteria (§3.3) | M5.X3, M5.X4 checklists |
@@ -45,10 +45,12 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 
 ### 1.3 Runtime budget for the PR fast tier
 
+The PR columns are those of a PR that is ready for review. A draft runs the part `ci/affected.py` picks for its changes, on Windows only for platform code (DECISIONS 2026-12-25 "Development speed").
+
 Push to all required Linux checks green: **≤ 10 min** with a warm cache. `ci/budget.sh` counts the time from the start of the build job, without a job's own wait for a runner: that depends on what else is running, not on the tests.
-- `linux` builds once: workspace (default features) plus the `test-hooks` binaries, the app with `ui-test,test-hooks`, the testkit helper binaries, and a nextest archive (`cargo nextest archive`). Target ≤ 4 min warm.
+- `linux` builds once: the workspace with all features (the justfile's `TEST_BUILD`), its binaries and a nextest archive (`cargo nextest archive`). Target ≤ 4 min warm.
 - Warm includes `libghostty-vt.a`. Every Linux job restores it from the Actions cache (`.github/actions/vt-lib`, keyed on the source and deps pins, the `vt-lib` recipe, `ci/fetch.sh` and the Zig version) before it builds. rust-cache does not keep the ghostty-vt-sys build script's own Zig build, and that build takes 160 to 270 s per job, up to half of `linux`.
-- Then, in parallel, each reusing the archive: `int-e2e-linux` (the int suites, then the fast e2e tier), `ui-linux-*`, `mutants-pr`. Each ≤ 5 min.
+- Then `int-e2e-linux` reuses the archive (the int suites, then the fast e2e tier): ≤ 5 min. `ui-linux` and `mutants-pr` build for themselves beside it.
 - Windows PR: ≤ 15 min wall clock (MSVC builds are slower), test time ≤ 6 min. It is required as well (D18b).
 
 A job over budget fails with `budget exceeded` (not a retry). The fix is sharding, moving a check to its lowest tier, or moving a journey to nightly with the user's agreement. Assertions are never removed to save time.
@@ -83,6 +85,8 @@ crates/zookeepr-testkit/
 │  ├─ app_driver.rs     # AppDriver (M2): spawns zookeepr-app --e2e-control stdio
 │  ├─ clock.rs          # Clock: virtual time across daemons and the app
 │  ├─ bus.rs            # FakeSessionBus (Linux): private dbus-daemon, fake SNI watcher, fake Notifications
+│  ├─ sshd.rs           # Sshd (Linux): a local OpenSSH server run by the test's user, and an `ssh` that knows it
+│  ├─ relay.rs          # Relay: a slow, narrow or cut network between two programs of a test
 │  ├─ journey.rs        # Journey runner: steps, AC tags, timeline
 │  ├─ artifacts.rs      # collection on failure
 │  ├─ procs.rs          # process registry, subreaper / job objects, leak check
@@ -190,7 +194,7 @@ script = "idle.zkfake"                # log, then block on ctl until EOF or a si
 | `flood <bytes> <seed>` | the deterministic ANSI mix that `zk-emit` produces |
 | `probe` | sends `OSC 7501;?`, blocks for exactly one reply, logs it (AC-AGENT-18) |
 | `session create` / `session require` | creates `<h>/fake/sessions/<id>`, or exits 1 with `no such session` if it is missing (so a wrong `--resume` id fails like the real harness) |
-| `session hook [<id>] [<source>]` | creates the session `<id>` (else this launch's), then runs the session hook zookeepr installed for this harness the way the harness does: Claude Code's `settings.json` and Codex's `hooks.json` (`$CLAUDE_CONFIG_DIR`/`$CODEX_HOME`, else `<h>/providers/<harness>`; Codex only when `config.toml` trusts it) `SessionStart` handlers whose matcher takes `<source>` (default `startup`), with the hook JSON (`session_id`, `transcript_path` = `<h>/fake/sessions/<id>`, `source`) on stdin; omp and Pi: what the installed extension runs. Each run is logged to `<h>/fake/hooks.jsonl` (AC-RESUME-27) |
+| `session hook [<id>] [<source>]` | creates the session `<id>` (else this launch's), then runs the session hook zookeepr installed for this harness the way the harness does: Claude Code's `settings.json` and Codex's `hooks.json` (`$CLAUDE_CONFIG_DIR`/`$CODEX_HOME`, else `<h>/providers/<harness>`; Codex only when `config.toml` trusts it) `SessionStart` handlers whose matcher takes `<source>` (default `startup`), with the hook JSON (`session_id`, `transcript_path` = `<h>/fake/sessions/<id>`, `source`) on stdin; omp and Pi: what the installed extension runs; OpenCode: what the installed plugin runs. Each run is logged to `<h>/fake/hooks.jsonl` (AC-RESUME-27) |
 | `wait ctl [label]` | blocks until the test sends `next` on the control channel |
 | `wait input <bytes>` | raw mode; blocks until these bytes arrive on stdin |
 | `wait signal <SIG>` | blocks until the signal arrives (Windows: the console event standing in for it, `INT` = Ctrl+C, `TERM`/`HUP` = console close) |
@@ -246,7 +250,7 @@ The test side adds `AppDriver::kill()` (SIGKILL / `TerminateProcess`, simulating
 
 - **Invariants after every step.** Each `AppDriver` step that changes the app's state (keys, typing, clicks, actions, window, tray and toast requests, `advance`, `wait`) is followed by the app invariant check of §2.14: the driver queries until no checked invariant is broken and fails the step with the broken ones and the full state after `PATIENCE`. `check_invariants()` adds the input probe (a marker typed into the visible shell is echoed on its input line, the last line on screen, then erased from it); journey helpers call it after each navigation. A journey that passes through a breaking state on purpose wraps those steps in `AppDriver::transient(|app| …)` with a comment; the state they end in is checked.
 - **Mouse.** `click`/`click_shown <ui_id>` press and release at the centre of the drawn element through the window's own hit testing, so whatever covers it takes the press. Journeys click dialog buttons, palette rows, rail buttons and tree rows instead of running actions.
-- **A second environment.** `app_driver::pseudo_env(&[("wsl:Fake", &other)])` sets `ZOOKEEPR_TEST_ENVS` for `AppDriver::launch_env`: the app lists `wsl:Fake` as a running distro and bridges it with `other`'s installed `zookeepr core connect` and exactly `other`'s environment, so its core is that instance's own daemon (Linux and Windows; its paths are the host's, so a journey adds its projects through `other`'s CLI). `AppDriver::ensure_project()` gives a tab its project when a journey has none (§2.14 I2).
+- **A second environment.** `app_driver::pseudo_env(&[("wsl:Fake", &other)])` sets `ZOOKEEPR_TEST_ENVS` for `AppDriver::launch_env`: the app lists `wsl:Fake` as a running distro and bridges it with `other`'s installed `zookeepr core connect` and exactly `other`'s environment, so its core is that instance's own daemon (Linux and Windows; its paths are the host's, so a journey adds its projects through `other`'s CLI). A server is `pseudo_env(&[("ssh:build", &other)])`, bridged the same way without `ssh`, for what the app does with a server; it is on the rail when `config.toml` has `[servers.build]`. A server over real `ssh` needs no hook: `config.toml` names `sshd::HOST` and the app's `PATH` starts with `Sshd::client_dir()` (§2.15). `AppDriver::ensure_project()` gives a tab its project when a journey has none (§2.14 I2).
 
 ### 2.7 Journeys, steps and AC tags
 
@@ -267,7 +271,7 @@ fn e2e_04_crash_resume_safe_mode(j: &mut Journey) {
 - **Steps.** `j.step(name, acs, f)` records the step in `timeline.jsonl` with a monotonic timestamp. A failure names the step and its AC ids in `summary.md`.
 - **Platform columns.** A journey whose platform list includes the current OS must run there; otherwise it is not compiled for that OS (`cfg`). It never skips at runtime.
 - **WSL platforms.** A test that drives a real distro from the Windows side lives in the `e2e_wsl` binary (Windows only) and names exactly one platform: `wsl` (it runs under WSL1 and WSL2; CI's `e2e-wsl` runs it on WSL1) or `wsl2` (it needs WSL2; its name contains `_wsl2`, so `just e2e-wsl` leaves it out unless `--wsl2` asks for it, and only `just win-e2e-wsl2` runs it). A journey with steps of both kinds has one test of each; `just e2e-coverage` checks that a journey's tests together cover its §3.1 platforms.
-- **Capabilities.** A skip is not a pass. A test that needs what an environment may lack (`root`, `unprivileged`: permissions are enforced, `userns`: an unprivileged user namespace, `systemd-user`, `dbus`, `zsh`, `fish`, `pwsh`, `xvfb`, `weston`, `taskbar`, `pixels`, `wsl`, `node` or `bun`, `drvfs`, `unelevated`: a core without administrator rights, `pwsh-store`) ends with `return zookeepr_testkit::skip_without(cap, why)`. `ZOOKEEPR_TEST_CAPS` lists what the job or machine has: the skip of a listed capability fails the test, and so does any skip on GitHub Actions when no list is set. Without a list (a developer machine) the test passes and records `skipped(cap)`, which the `just` test recipes print after the run (`ci/skips.sh`). Every workflow step that runs tests declares a list, and every capability is declared by a job on the test's OS (`just ci-lint` rule `test-caps`), except `drvfs` (WSL2) and `pwsh-store`, which run only by hand. `just test-policy` rejects a bare `return` in a test (`silent-skip`). As in the UI rule, a test skipped on every gating job counts as `fail` for its ACs (§5.6).
+- **Capabilities.** A skip is not a pass. A test that needs what an environment may lack (`root`, `unprivileged`: permissions are enforced, `userns`: an unprivileged user namespace, `systemd-user`, `dbus`, `sshd`, `ssh-server`: a real server to sign in to (§5.3a), `zsh`, `fish`, `pwsh`, `xvfb`, `weston`, `taskbar`, `pixels`, `wsl`, `node` or `bun`, `drvfs`, `unelevated`: a core without administrator rights, `pwsh-store`) ends with `return zookeepr_testkit::skip_without(cap, why)`. `ZOOKEEPR_TEST_CAPS` lists what the job or machine has: the skip of a listed capability fails the test, and so does any skip on GitHub Actions when no list is set. Without a list (a developer machine) the test passes and records `skipped(cap)`, which the `just` test recipes print after the run (`ci/skips.sh`). Every workflow step that runs tests declares a list, and every capability is declared by a job on the test's OS (`just ci-lint` rule `test-caps`), except `drvfs` (WSL2) and `pwsh-store`, which run only by hand. `just test-policy` rejects a bare `return` in a test (`silent-skip`). As in the UI rule, a test skipped on every gating job counts as `fail` for its ACs (§5.6).
 
 ### 2.8 `Clock` — injected time control
 
@@ -307,7 +311,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}`: holds a named step open (`worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn`, `serve.signals`; a made reply before it is queued: `terminal.list`, `project.list`, `terminal.new`, `agent.spawn`, `agent.session_ready`, `agent.session_update`, `project.add`, `worktree.hide`, `op.done`). The acceptance files call this "hold-open" | E2E-06, E2E-07, INT-04 |
 | `ZOOKEEPR_TEST_CONPTY=inbox`: forces the inbox-ConPTY path | E2E-13 |
 | `ZOOKEEPR_TEST_JOB=<name>` (Windows): after its own breakaway and membership check, the daemon joins the named test job, so cleanup can kill the whole tree | §2.13 |
-| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros `[{id: "wsl:<name>", argv, env, stopped?}]`, listed as running (stopped with `stopped: true`) and bridged by `argv` with exactly `env` (Linux and Windows); on Windows a `{id: "wsl:<distro>", real: true}` entry is a real distro instead: its running state from `wsl.exe -l --running -q`, the production deploy and `wsl.exe` bridge (§3.3) | §2.6, E2E-15, E2E-18, E2E-30, E2E-20 … E2E-23 |
+| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros and servers `[{id: "wsl:<name>" or "ssh:<key>", argv, env, stopped?}]`, a distro listed as running (stopped with `stopped: true`) and bridged by `argv` with exactly `env` (Linux and Windows); on Windows a `{id: "wsl:<distro>", real: true}` entry is a real distro instead: its running state from `wsl.exe -l --running -q`, the production deploy and `wsl.exe` bridge (§3.3) | §2.6, E2E-15, E2E-18, E2E-30, E2E-20 … E2E-23 |
 | App `ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`: the app matches its chords as a German keyboard delivers them (`Ctrl+Shift+<digit>` by position, zoom and letters by character) and answers `press` requests. GPUI cannot type on a layout in a headless window, so the keystrokes a layout delivers are the vendored platform mappers' pinned ones (`vm::e2e_control::Layout`); `us` or unset leaves the platform's mapper | E2E-34 |
 
 ### 2.11 Logs and artefacts on failure
@@ -400,6 +404,25 @@ The catalogue of what must hold in every settled state of the real app (decision
 
 ---
 
+### 2.15 `Sshd` and `Relay` — a server over SSH
+
+`Sshd::start()` runs the system's own `sshd` as the test's user on 127.0.0.1, without a network, root or a service, and gives it a root of its own (`/tmp/zk/<8 hex>/`, removed with every process of it on drop). It needs the capability `sshd`: `Err(why)` ends the test with `return skip_without("sshd", &why)`. Where `openssh-server` is not installed, `ci/fetch-sshd.sh` unpacks the distro's package into `target/sshd/` without sudo.
+
+```rust
+let mut sshd = match Sshd::start() { Ok(s) => s, Err(why) => return skip_without("sshd", &why) };
+let relay = Relay::to(sshd.addr());
+sshd.via(relay.addr());                          // the client goes through the relay from now on
+let out = sshd.run("echo $HOME");                // or sshd.ssh(): the Command, for a bridge
+relay.cut();                                     // … heal(), close_all(), delay(…), rate(…)
+```
+
+- **The product's own `ssh`.** The app takes the first `ssh` on `PATH`: put `sshd.client_dir()` in front. That `ssh` is the system's with a config, a key and a `known_hosts` of the test's root, so no test reads or writes the user's `~/.ssh`. The destination is `sshd::HOST`.
+- **The login.** `HOME` is `sshd.home()`; `shell(…)` picks the login shell, `env(…)` adds variables, and a start file written into the home prints what a user's would. `sshd` itself starts `<shell> -c "<command>"`.
+- **What goes wrong at the sign-in.** `forget_host()` (unknown host), `change_host_key()`, `lock_key(passphrase)`, `refuse_key()`; `fingerprint()` is what `ssh` shows.
+- **What goes wrong later.** `kill_connections()` (a killed `sshd-session`), `power_off()` and `power_on()` (every process gone, then the same address again).
+- **`Relay`** (Linux and Windows) carries each way with a delay and at a rate. `cut()` stops everything, `cut_open()` only the connections open now. A cut loses nothing: what was sent meanwhile arrives after `heal()`, also from a side that has closed, as with the operating system's own late delivery.
+- **What it cannot show**: passwords and second factors (`sshd` without root cannot check them), a real logout (no logind) and a real reboot. The first two are tried by hand on a real server; the logout runs in CI (§5.3a).
+
 ## 3. Journey catalogue
 
 ### 3.1 Summary
@@ -434,6 +457,10 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-35 | Errors: a core and an app that meet damaged state files, and an app that is killed: logged, counted at the gear, listed, repeated ones counted, printed by `zookeepr errors`, cleared; planted words nowhere | APP D CLI | L, W | fast | M5 |
 | E2E-36 | Update now: an installed app finds a release on a stand-in for GitHub, survives a broken download, then replaces itself while a terminal runs; "In short" once | APP BR D CLI | L | fast | M5 |
 | E2E-37 | Agents updated before their sessions come back: after a loss the question, the updater, then the sessions; with sessions open a wait that is called off, then their end, the update and their return | APP D CLI | L, W | fast | M5 |
+| E2E-38 | A Linux server over SSH: added with one field, a project, a shell and an agent there, the window and the app closed and opened, removed with everything on it | APP D | L | fast | M5 |
+| E2E-39 | A Linux server that goes away: a cut, a PC that slept, a laptop without its network, a restart of the server, and 20 MB over a slow connection | APP D | L | full | M5 |
+| E2E-40 | One server in the list twice, and the program the Linux package puts on a server | APP D | L | fast | M5 |
+| E2E-41 | Two computers on one server: a tab that moves between them, a notification for both, a stop that does not reach the server, and one that the other computer does not undo | APP D | L | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -868,7 +895,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 
 - **Setup:** Linux. The binaries under test are installed by `dist/install.sh` into `<h>/test/share`; `ReleaseServer` (testkit) stands in for GitHub through `ZOOKEEPR_UPDATE_URL`. The newer release holds the same binaries with the last character of their version raised in place, so the app that starts is a real one of another version and build. One test:
 - **Steps** (`e2e_36_update_with_an_open_terminal`):
-  1. **Told once.** The first check finds the release: one notification, the rail's button, no card (AC-PKG-30, AC-RAIL-24).
+  1. **Told quietly.** The first check finds the release: the rail's button, no card and no notification (AC-PKG-30, AC-RAIL-24).
   2. **A broken download.** The archive's connection ends half way: the card says so, the installed version stays, the download is gone (AC-PKG-31, AC-STATE-27).
   3. **Update now.** With a shell open the app replaces itself: the new files, the same core and shell process, input and output in the same tab (AC-PKG-31, AC-PKG-32). The driver follows the new app on the same control channel (`AppDriver::wait_replaced`).
   4. **In short once.** The card opens by itself, and not again after the next start (AC-STATE-27).
@@ -885,6 +912,55 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   1. **The wait.** One agent works: `Update and resume` on the Agents page ends nothing, and `Cancel` calls it off (AC-AGENT-54, AC-PANEL-57).
   2. **The update.** Both idle for 5 s: they end, the updater runs alone, and both come back in the same tabs; the shell kept running (AC-AGENT-54, AC-PANEL-57).
 - **ACs:** AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57.
+
+#### E2E-38 · A Linux server, from adding it to removing it
+
+- **Setup:** Linux. The testkit's `sshd` (§2.15) as the server `box`, with a repository and a FAKE `claude` of its own; the app's `ssh` is the client that knows it. Skipped where there is no `sshd`.
+- **Steps** (`e2e_38_a_server_from_adding_to_removing`):
+  1. **Add.** `+` on the rail, the address, Enter: the core is installed there and connected, with no question (AC-SSH-40, AC-RAIL-26, AC-SSH-12).
+  2. **Use.** The first project by its path there, then a shell by its shortcut with no click in between, and an agent (AC-SSH-47, AC-KEY-17).
+  3. **Close and open the window.** Both are there and run (AC-SSH-47).
+  4. **Quit and start the app.** The server connects by itself, with the same two terminals (AC-SSH-21, AC-SSH-47).
+  5. **Remove, with the tick.** The question counts both; afterwards nothing of zookeepr runs or lies on the server, and the entry and its snapshot are gone here (AC-SSH-42, AC-SSH-43).
+- **ACs:** AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26.
+
+#### E2E-39 · A Linux server that goes away and comes back
+
+- **Setup:** as E2E-38, with a relay (§2.15) between the app's `ssh` and the server, which is in `config.toml` from the start. Two tests:
+- **Steps** (`e2e_39_a_server_goes_away_and_comes_back_full`):
+  1. **Tray and dialog.** They count the server's agent and shell (AC-SSH-56).
+  2. **Cut.** Nothing passes and nobody is told: within 25 s the banner says that the connection is lost, the tree stays, what is typed goes nowhere, and native works; the closing dialog says that what runs on the server goes on (AC-SSH-23, AC-SSH-48, AC-SSH-50, AC-SSH-56).
+  3. **Back.** The same tabs with their text, and nothing runs that was typed meanwhile; the agent was not started again (AC-SSH-49, AC-SSH-50, AC-SSH-51).
+  4. **A PC that slept.** The old connection is dead and new ones pass: the app makes one by itself (AC-SSH-23, AC-SSH-51).
+  5. **No network at the start.** The app shows the server's tree and connects native; when the window gets the focus it tries at once (AC-SSH-49, AC-SSH-50, AC-SSH-53).
+  6. **Restart of the server.** Every process there was killed: the agent comes back with `--resume <id>`, the shell in its tab (AC-SSH-54).
+  7. **Quit and stop all terminals** ends the server's too (AC-SSH-56).
+- **Steps** (`e2e_39_a_slow_network_ends_in_the_last_screen_full`): 10 Mbit/s and 150 ms round trip. 20 MB of output would take 16 s; the last screen is there within 5 s of its end, and a new shell opened meanwhile within 5 s (AC-SSH-52).
+- **ACs:** AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56.
+
+#### E2E-40 · One server twice, and the Linux package's own program
+
+- **Setup:** Linux. The testkit's `sshd` (§2.15), known to the client by two names. Two tests; the second needs the static core (`just e2e-build-wsl`), which the nightly job `systemd-linux` has.
+- **Steps** (`e2e_40_two_entries_for_one_server`):
+  1. **The server.** Added, with a project and a shell (AC-SSH-40).
+  2. **Again.** Added by its other name, the dialog says which one it is, and Escape leaves no entry (AC-SSH-73).
+  3. **In the file.** Its entry shows that text and lists nothing, its removal has no tick, and the first one's shell goes on (AC-SSH-73).
+  4. **The other way.** The first is disconnected: the second connects and has the shell; the first, connected again, leads to it (AC-SSH-73).
+  5. **Removed with the tick.** The sentence follows the tick; nothing of zookeepr is left, and the other entry does not put it back (AC-SSH-43, AC-SSH-73).
+- **Steps** (`e2e_40_the_linux_packages_own_program_goes_to_the_server`):
+  1. **A development build** beside the app, no `linux/`: the dialog says so, and nothing is put on the server (AC-SSH-72).
+  2. **The static one** in its place is installed there and connects (AC-SSH-72).
+- **ACs:** AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73.
+
+#### E2E-41 · Two computers on one server
+
+- **Setup:** Linux. The testkit's `sshd` (§2.15) and two apps with a home each, `desk` and `laptop`; the laptop's `ssh` goes through a relay. An isolated app's core has a home by the app's on the server, so the laptop's is a link to the desk's.
+- **Steps** (`e2e_41_two_computers_on_one_server`):
+  1. **The tab moves.** The laptop opens the desk's tab: the desk says so, and neither its window's focus nor what is typed there takes it back or reaches the shell. Enter does, then the laptop's button (AC-SSH-75).
+  2. **A notification** reaches both, also the desk, whose tab the laptop shows (AC-SSH-76).
+  3. **Out of reach.** "Quit and stop all terminals" on the laptop while nothing passes: the question says that what runs there goes on. The app stays, the network is back, and the shell runs on (AC-SSH-56, AC-SSH-78).
+  4. **Stopped for good.** The laptop stops everything and quits: the desk says so, starts nothing for 700 s nor when its window gets the focus, and with its button has the core and the shell again (AC-SSH-77).
+- **ACs:** AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77, AC-SSH-78.
 
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
@@ -1108,6 +1184,7 @@ These hold the integration criteria that no journey and no named suite above cov
 | INT-14 | Usage reporter, HTTP client parameters, isolated-mode network, credential routing | `usage_reporter.rs`, `usage_http.rs`, `security_network.rs`, `usage_e2e.rs` | L | L, W |
 | INT-15 | App-side integration with one real daemon: tray lifecycle and notifications on a private D-Bus, single instance, autostart registration, window identity, env snapshots | `zookeepr-app/tests/{tray_lifecycle,notify_dbus,single_instance,autostart,smoke_identity,env_snapshot,unc_routing}.rs` | L | L, W |
 | INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `ci/second-user-socket.ps1` (e2e-nightly.yml), `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
+| INT-17 | Servers over SSH: the remote script, the connection, its questions, bad networks; the lifetime of a core on a real server | `ssh*.rs` (`sshd_relay.rs` is the test bed's own) | L | L (`ssh_lifetime` in `systemd-linux`) |
 
 ---
 
@@ -1132,7 +1209,7 @@ These hold the integration criteria that no journey and no named suite above cov
 | `build-linux`, `build-windows` | as in PR | — | `just e2e-build`, nextest archives, musl `linux/zookeepr` with `test-hooks` (for WSL) |
 | `int-linux-full` | Linux container | `shard: [1..4]` | `just test-int` with `ZOOKEEPR_TEST_SCALE=nightly` |
 | `e2e-linux-full` | Linux container | `shard: [1..4]` | `just e2e --tier full` (E2E-14 at 100 MB) |
-| `systemd-linux` | `ubuntu-24.04` VM, no container, `loginctl enable-linger` for the runner user | — | nextest group `systemd`: AC-CORE-25/26, AC-PTY-13, AC-WSL-13 and the systemd variants of E2E-04/E2E-16. [INFERENCE] The hosted image can run a user manager with linger; M0.S5 confirms. If not, these run in the local WSL2 run (`just win-e2e-wsl2`, systemd distros) |
+| `systemd-linux` | `ubuntu-24.04` VM, no container, `loginctl enable-linger` for the runner user | — | `ssh_lifetime` against the runner's own sshd (§5.3a); nextest group `systemd`: AC-CORE-25/26, AC-PTY-13, AC-WSL-13 and the systemd variants of E2E-04/E2E-16. [INFERENCE] The hosted image can run a user manager with linger; M0.S5 confirms. If not, these run in the local WSL2 run (`just win-e2e-wsl2`, systemd distros) |
 | `offline-guard` | Linux container with `--network none` | — | `int-linux` and `e2e-linux` fast sets with no network at all (proves the fixture transport and `gh` fake cover every call) |
 | `git-matrix` | Linux containers | `git: [2.31.8, 2.36.6, distro, latest]` | INT-06 |
 | `shell-matrix` | Linux containers + `windows-2025` | `set: [linux-distro, linux-latest, windows]` | INT-07 |
@@ -1144,7 +1221,7 @@ These hold the integration criteria that no journey and no named suite above cov
 **`test-weekly.yml`** (Mondays 06:00 UTC):
 - `flake-review` builds `flake-report.md` from the last 7 nightlies and the `main` PR runs (§5.6).
 
-**`ci.yml`** also runs `e2e-wsl` (the same job, `pr` scale) on a pull request when `ci/changes.sh` reports a WSL-relevant change (`wsl=true`: the app's WSL and connection code, the daemon's IPC, keeper, environment and layout code, the protocol, the WSL tests and `ci/wsl/`); `ci-passed` accepts its skip only then.
+**`ci.yml`** also runs `e2e-wsl` (the same job, `pr` scale) on a pull request that is ready for review when `ci/affected.py` reports a WSL-relevant change (`wsl=true`: the app's WSL and connection code, the daemon's IPC, keeper, environment and layout code, the protocol, the WSL tests and `ci/wsl/`); `ci-passed` accepts its skip only then.
 
 **`macos-spike.yml`** (`workflow_dispatch` only, required by nothing): builds libghostty-vt and the core crates on an Apple Silicon runner, then runs the PTY and daemon smoke as far as they get. macOS is not supported (D3); see `docs/research/darwin-port.md`.
 
@@ -1178,6 +1255,16 @@ DECISIONS 2026-12-17: no self-hosted runner. As Orca does (`windows-wsl-e2e.yml`
 **Local WSL2 (`just win-e2e-wsl2`, before each release):** from the WSL dev box it syncs the Windows clone (`ci/win.sh sync`), builds the musl test binaries here (`just e2e-build-wsl`) and stages them into the clone, then starts `ci/wsl/run-wsl2.ps1` on the Windows side **detached from WSL**, because `wsl --shutdown` (E2E-22 step 3) stops every distro, the dev box included. That script builds the Windows test binaries, imports the three distros as WSL2 under `zk-e2e-*` names, runs `just e2e-wsl --wsl2` (every `wsl` and `wsl2` test, `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN=1`), unregisters the distros and writes `target\e2e-wsl2\<commit>.json` in the clone (commit, result, nextest summary, `wsl --version`, date). The dev box follows its log until the run ends or WSL is shut down under it; `just win-e2e-wsl2 --record` (after WSL is back) copies that file into the note `refs/notes/e2e-wsl2` of the commit, which the user pushes with the tag (`git push origin refs/notes/e2e-wsl2`). The user's own distros are never touched (prefix rule), but their sessions end at the `wsl --shutdown` step.
 
 **Within a run**, each test still uses its own isolated instance root (`$HOME/.zookeepr-home/<hash8 of the Windows <h>>`, AC-WSL-31). Distros are shared only through the nextest groups of §2.13.
+
+### 5.3a A real SSH server
+
+`crates/zookeepr-testkit/tests/ssh_lifetime.rs` proves what becomes of a core and its terminals after the last logout. That takes logind, PAM and a user manager, so it signs in to a real server: `ZOOKEEPR_TEST_SSH_SERVER` names a directory whose `config` (for `ssh -F`) knows four hosts, one per case: `plain`, `linger`, `killed` (logind ends the processes of this user at logout) and `root`. Without the variable the tests skip for `ssh-server`.
+
+`crates/zookeepr-app/tests/ssh_connect/real_server.rs` makes the app's own connection to the host `linger` of the same `config`, from Linux and from Windows with its `ssh.exe`: installing, a cut upload, two apps at once, and the welcome of the static core.
+
+- **CI** (`systemd-linux`, nightly): `ci/ssh-server.sh local <dir>` makes the runner such a server, with four users of its own and an sshd on `127.0.0.1:2222` that uses the distro's configuration.
+- **Another machine**, one that may be thrown away: run `ci/ssh-server.sh users <key.pub>` there as root, and write the `config` by hand. `ci/ssh-server.sh remove` undoes it.
+- The core is the static one of `just e2e-build-wsl`. Each test copies it into a folder of its own, which is `$HOME` of everything it starts, and removes both. Each waits 14 s after the logout, since a user manager lives on for 10 s; no two tests use one user, because the login of one would be the last login of the other.
 
 ### 5.4 Artefact retention
 
@@ -1236,11 +1323,13 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 ## 6. Self-validation loop for the implementation agent
 
+**After the last edit** `just test-affected` runs every test the changed files can break (`ci/affected.py`); this table is for work in progress.
+
 **Which tier for which change:**
 
 | Change touches | Run while working | Before hand-off |
 |---|---|---|
-| Pure logic (`core/`, `agent/`, `usage/`, `git/` parsers, `worktree/` decisions, `cli/` mapping, `zookeepr-proto`, app `vm/`) | `just test-unit <crate>` | `just mutants-diff` (no missed mutants), plus the journeys that list the task's ACs |
+| Pure logic (`core/`, `agent/`, `usage/`, `git/` parsers, `worktree/` decisions, `cli/` mapping, `zookeepr-proto`, app `vm/`) | `just test-unit <crate>` | `just mutants-diff` for a module of `ci/mutants-critical.txt`, plus the journeys that list the task's ACs |
 | Frame codec or protocol | `just test-unit zookeepr-proto`, `just test-int INT-01` | `just test-int INT-03`, `just e2e E2E-03` |
 | Daemon lifecycle, persistence, resume | `just test-int core` | `just e2e E2E-04 E2E-05 E2E-16` (+ E2E-06 for upgrade code) |
 | PTY, VT, attach, input | `just test-int pty` | `just test-int INT-03`, `just e2e E2E-03 E2E-14` |
@@ -1279,7 +1368,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | Recipe | Does |
 |---|---|
 | `just test-unit [crate]` | `cargo nextest run --profile default -E 'kind(lib) \| kind(bin) \| binary(/^fast_/)' [-p crate]` |
-| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`; suites and areas are declared in `ci/test-areas.txt`), a test target's name or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
+| `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`, `ssh`; suites and areas are declared in `ci/test-areas.txt`), a test target's name or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
 | `just e2e [E2E-nn…] [--tier fast\|full] [--seed S] [--repeat N] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile e2e -E 'binary(e2e_journeys) \| binary(e2e_windows)'`. Ids map to `test(/^e2e_<nn>_/)`; the default is `--tier fast` |
 | `just e2e <id>` | the same, for one journey (`just e2e E2E-04`) |
 | `just e2e-build-wsl` | (Linux) builds the musl `zookeepr` with `test-hooks` and the testkit helpers (`zk-fake-harness`, `zk-test-block`, `zk-probe`, `zk-emit`, `git-shim`) for `x86_64-unknown-linux-musl` into `target/e2e/bin/linux/`, which the WSL tests pipe into the distro (the app's deploy finds `linux/zookeepr` beside it) |
@@ -1299,12 +1388,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 ### 7.1 Counts
 
-| | Criteria |
-|---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 555 |
-| … exercised by at least one E2E journey (§7.2) | 233 |
-| … not in a journey but in a named INT suite INT-01 … INT-07 | 68 |
-| … in neither, assigned below (§7.3) | 254 |
+`just e2e-coverage` prints how many criteria are traced, and how many of them in a journey, in a named INT suite and in §7.3.
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1338,6 +1422,10 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-35 | AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06 |
 | E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
+| E2E-38 | AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26 |
+| E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56 |
+| E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73 |
+| E2E-41 | AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77, AC-SSH-78 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |
@@ -1359,15 +1447,16 @@ Each of these runs in the test file its criterion names. The suite below owns it
 |---|---|
 | INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-CORE-62, AC-ENV-07, AC-ENV-23, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-PROTO-47, AC-SEC-01, AC-SEC-02, AC-PERSIST-29, AC-PERSIST-30, AC-PERSIST-31, AC-PERSIST-32, AC-UPG-15 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
-| INT-10 Agents and resume | AC-SKILL-03, AC-SKILL-12, AC-SKILL-20, AC-SKILL-25, AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-AGENT-55, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-AGENT-50, AC-AGENT-51, AC-AGENT-52, AC-AGENT-53, AC-AGENT-54, AC-RESUME-37, AC-RESUME-38, AC-CLI-45, AC-CLI-46, AC-SEC-18, AC-NOTIF-21, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35, AC-RESUME-40 |
-| INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |
+| INT-10 Agents and resume | AC-SKILL-03, AC-SKILL-12, AC-SKILL-20, AC-SKILL-25, AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-AGENT-55, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-AGENT-50, AC-AGENT-51, AC-AGENT-52, AC-AGENT-53, AC-AGENT-54, AC-AGENT-56, AC-RESUME-37, AC-RESUME-38, AC-CLI-45, AC-CLI-46, AC-SEC-18, AC-NOTIF-21, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35, AC-RESUME-40, AC-RESUME-41 |
+| INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-CLI-51, AC-SEC-15, AC-SEC-16 |
 | INT-12 Projects, git, worktrees | AC-GIT-15, AC-GIT-17, AC-GIT-18, AC-PROJ-01, AC-PROJ-02, AC-PROJ-03, AC-PROJ-04, AC-PROJ-08, AC-PROJ-09, AC-PROJ-10, AC-PROJ-12, AC-PROJ-14, AC-PROJ-15, AC-PROJ-19, AC-PROJ-22, AC-PROJ-29, AC-PROJ-30, AC-WTREE-02, AC-WTREE-07, AC-WTREE-09, AC-WTREE-17, AC-WTREE-24, AC-WTREE-28, AC-WTREE-32, AC-WTREE-33 |
 | INT-13 WSL logic on Linux | AC-WSL-02, AC-WSL-03, AC-WSL-05, AC-WSL-06, AC-WSL-27, AC-WSL-28, AC-WSL-29, AC-WSL-30, AC-WSL-34, AC-WSL-35, AC-WSL-42, AC-WSL-46 |
-| INT-14 Usage and network security | AC-SEC-08, AC-SEC-11, AC-SEC-12, AC-SEC-14, AC-USE-04, AC-USE-07, AC-USE-08, AC-USE-09, AC-USE-21, AC-USE-42, AC-USE-43, AC-USE-46 |
+| INT-17 Servers over SSH | AC-SSH-01, AC-SSH-02, AC-SSH-03, AC-SSH-05, AC-SSH-06, AC-SSH-07, AC-SSH-08, AC-SSH-09, AC-SSH-10, AC-SSH-11, AC-SSH-62, AC-SSH-63, AC-SSH-64, AC-SSH-81, AC-SSH-88, AC-SSH-89, AC-SSH-90, AC-SSH-83, AC-SSH-84, AC-SSH-85, AC-SSH-86, AC-SSH-12, AC-SSH-13, AC-SSH-14, AC-SSH-15, AC-SSH-16, AC-SSH-17, AC-SSH-18, AC-SSH-21, AC-SSH-22, AC-SSH-23, AC-SSH-26, AC-SSH-27, AC-SSH-28, AC-SSH-31, AC-SSH-32, AC-SSH-43, AC-SSH-46, AC-SSH-47, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-55, AC-SSH-58 |
+| INT-14 Usage and network security | AC-SEC-08, AC-SEC-11, AC-SEC-12, AC-SEC-14, AC-SEC-19, AC-USE-04, AC-USE-07, AC-USE-08, AC-USE-09, AC-USE-21, AC-USE-42, AC-USE-43, AC-USE-46 |
 | INT-15 App-side integration | AC-PKG-16, AC-PKG-17, AC-PKG-18, AC-PROJ-32 |
-| INT-16 Windows platform | AC-ENV-09, AC-PKG-27, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52 |
+| INT-16 Windows platform | AC-ENV-09, AC-PKG-27, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-PTY-35, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52 |
 | † `linux`, `smoke-2204`, `windows`, `deny`, `test-policy`/`ci-lint` jobs | AC-BUD-16, AC-PKG-28, AC-BUILD-01, AC-BUILD-02, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-08, AC-BUILD-09, AC-BUILD-10, AC-BUILD-12, AC-BUILD-13, AC-BUILD-14, AC-BUILD-15, AC-BUILD-16, AC-BUILD-18, AC-BUILD-20, AC-BUILD-27, AC-BUILD-28, AC-BUILD-29, AC-BUILD-30, AC-CORE-35, AC-LIC-01, AC-LIC-02, AC-LIC-04, AC-LIC-05, AC-LIC-06, AC-LIC-08, AC-LIC-09, AC-PTY-03, AC-VT-01, AC-VT-05, AC-VT-08, AC-VT-10, AC-VT-11, AC-PKG-29 |
-| † `mutants-pr` and `mutants-canary` jobs, `mutants-nightly.yml` (D18a, §5.5) | AC-BUILD-21, AC-BUILD-22, AC-BUILD-23, AC-BUILD-24, AC-BUILD-25, AC-BUILD-26 |
+| † `mutants-pr` and `mutants-canary` jobs, `mutants-weekly.yml` (D18a, §5.5) | AC-BUILD-21, AC-BUILD-22, AC-BUILD-23, AC-BUILD-24, AC-BUILD-25, AC-BUILD-26 |
 | † `release.yml` jobs | AC-BUILD-19, AC-LIC-03, AC-PKG-01, AC-PKG-02, AC-PKG-03, AC-PKG-04, AC-PKG-05, AC-PKG-06, AC-PKG-14, AC-PKG-15, AC-PKG-22 |
 | `dogfood-linux`, `dogfood-windows` jobs (`just dogfood-check`, `docs/dogfooding.md`) | AC-CLI-44, AC-ENV-21, AC-ENV-22 |
 | `just perf` / `just perf-win` (perf harness, `docs/perf.md`) | AC-BUD-09, AC-BUD-10, AC-BUD-11, AC-BUD-14, AC-BUD-19, AC-BUD-23, AC-WSL-07, AC-WSL-44 |

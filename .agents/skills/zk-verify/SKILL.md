@@ -1,55 +1,47 @@
 ---
 name: zk-verify
 description: >-
-  Choose and run the right zookeepr checks for a change: test tiers, native Windows runs from WSL, the mutation gate,
-  and the definition of done. Use when testing a change, before handing off or pushing work, before ticking a ROADMAP
-  task, when a mutant is missed, or when a change touches Windows, WSL, UI or dev-tooling code.
+  Choose and run the right zookeepr checks for a change: the one command after the last edit, test tiers, native Windows
+  runs from WSL, the mutation gate, and the definition of done. Use when testing a change, before handing off or pushing
+  work, before ticking a ROADMAP task, when a mutant is missed, or when a change touches Windows, WSL, UI or dev-tooling code.
 ---
 
 # Verify a zookeepr change
 
-1. Run `just test-affected`. It maps the changed files to suites, journeys and the UI suite, and says when
-   Windows-specific code needs a native run.
-2. Run what it lists, narrowest first. CI runs everything; don't run `just test` (the whole workspace) to check one area.
-3. Run `just mutants-diff <base>` for changed logic, with the branch point as the base.
-4. Run `just precheck` last, on the committed tree.
-
-## Test tiers (`docs/testing/E2E.md` §6)
-
-| Tier | Command |
+| When | Run |
 |---|---|
-| Unit tests and `fast_*` targets | `just test-unit [crate]` |
-| Integration suites | `just test-int <area>`: core, pty, cli, git, agent, usage, wsl, app, or a test target's name |
-| Journeys | `just e2e <id>`, `just e2e --tier fast`; `just e2e-coverage` for AC traceability |
-| UI pixels | `just ui-test [filter]`, then read the `just ui-report` side-by-side |
-| Performance | `just perf` |
-| Recipes, launch scripts, test helpers, CLI management commands | `just dogfood-check` |
+| While editing | one test: `just test-unit <crate>`, `just test-int <area or target>`, `just e2e <id>`, `just ui-test <module>` |
+| Once after the last edit | `just test-affected <base>` (your branch point), one to three minutes |
+| A module of `ci/mutants-critical.txt` changed | `just mutants-diff <base>` too |
+| Each merge | Windows, if `just test-affected` says platform code changed; the push hook runs `just precheck` |
+| Pull request | CI: what changed while it is a draft, everything once it is ready |
 
-A test that starts `zookeepr` or `zookeepr-app` without the testkit's cleared environment drops the hosting terminal's
-variables with `zookeepr_testkit::outside_terminal`.
+Nothing on top of this: no whole suites, `just precheck` or Windows per agent. `ci/affected.py` picks by crate; a fix
+whose test it did not run becomes a line of its REGRESSIONS. New behaviour is also
+tried in the running program: that, not more test runs, found alpha 6's bugs.
+
+- Areas of `test-int`: core, pty, cli, git, agent, usage, wsl, app, ssh. Recipes, launch scripts, test helpers and CLI management
+  commands: `just dogfood-check`.
+- Use the recipes: `cargo -p` or other features compile the workspace once more, and so does a shell with `CI` set.
+- A test that starts `zookeepr` or `zookeepr-app` without the testkit's cleared environment drops the hosting terminal's
+  variables with `zookeepr_testkit::outside_terminal`.
 
 ## Windows, from WSL
 
-`just win-check` (in precheck) only lints. For behaviour, run natively: `ci/win.sh sync`, then `ci/win.sh run lint`,
-`ci/win.sh run "test-int <area>"`, `ci/win.sh run "e2e <id>"` or `ci/win.sh run ui-test`.
-
-- `lint` ends with `no such command: deny` when cargo-deny isn't installed on the Windows side. It is the last step, so
-  fmt and clippy passed.
-- Run one Windows job at a time: a parallel build makes UI and timing tests fail for no other reason.
+`ci/win.sh sync`, then `ci/win.sh run "test-int <area>"`, `ci/win.sh run "e2e <id>"` or `ci/win.sh run ui-test`, one at a time: a
+parallel build makes UI and timing tests fail. (`run lint` ends with `no such command: deny` without cargo-deny there; fmt and
+clippy passed.)
 
 ## Mutation gate (D18a)
 
-- Zero missed mutants in changed code. Fast unit tests kill mutants; logic covered only by e2e tests gets a unit test.
-- Never weaken code, and never narrow `.cargo/mutants.toml` or the `mutants` nextest profile. `#[mutants::skip]` needs a
-  `// mutants: <reason>` comment. Adding a new logic module's glob is expected.
-- Mutation scratch goes in `TMPDIR=$PWD/target/mutants-tmp-<name>`, output in `target/mutants-<name>`; delete both after
-  reporting.
+- Zero missed mutants in changed code of the critical modules; `mutants-weekly.yml` judges the rest (90 %). A new module that
+  deletes, writes state, speaks the protocol, resumes or guards joins the list.
+- Kill one with a fast unit test of the behaviour. Never weaken code, and never narrow `.cargo/mutants.toml` or the `mutants`
+  nextest profile. `#[mutants::skip]` needs a `// mutants: <reason>` comment. Adding a new logic module's glob is expected.
 
 ## Definition of done (every ROADMAP task, `docs/ACCEPTANCE.md`)
 
-1. Every criterion naming the task's test files, milestone or area passes, for scenarios available at its milestone.
-2. `just precheck` is green and `just mutants-diff` shows zero missed mutants.
-3. Integration suites and journeys covering the touched area pass, and journey steps cite their AC ids.
-4. UI tasks: `just ui-test` passes and the `just ui-report` side-by-side is checked; put its path in the summary.
-5. User-visible changes have their line in `changes/`.
-6. `human-pending` criteria and `advisory` goldens are listed in the summary; neither counts as passed.
+1. The criteria naming the task's test files, milestone or area pass; journey steps cite their AC ids.
+2. The table above is green. UI tasks: read the `just ui-report` side-by-side and put its path in the summary.
+3. User-visible changes have their line in `changes/`.
+4. `human-pending` criteria and `advisory` goldens are listed in the summary; neither counts as passed.

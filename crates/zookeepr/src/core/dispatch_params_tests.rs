@@ -1,6 +1,10 @@
 //! Params decoding of the metadata, `fs.complete`, worktree, project and terminal methods: what the model and
 //! the registry are handed, and the bad requests.
 
+use zookeepr_proto::workspace::{
+    GroupCreate, GroupRemove, GroupRename, ProjectRename, WorktreeHide, WorktreeMove, WorktreeRename, WorktreeUpdate,
+};
+
 use super::*;
 
 #[test]
@@ -152,10 +156,16 @@ fn worktree_methods_decode_their_params_for_the_model() {
         h.request(3, "worktree.update", json!({"id":"w_0000000a","order":1})),
         Action::Project {
             id: 3,
-            op: ProjectOp::WorktreeUpdate(WorktreeUpdate {
-                id: "w_0000000a".to_owned(),
-                order: 1,
-            }),
+            op: ProjectOp::WorktreeUpdate(
+                WorktreeUpdate {
+                    id: "w_0000000a".to_owned(),
+                    order: 1,
+                },
+                Caller {
+                    terminal: Some("t_9f2c1a00".parse().unwrap()),
+                    cwd: Some("/w".into()),
+                }
+            ),
         }
     );
     for (id, m, p) in [
@@ -307,6 +317,23 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         }
     );
     assert_eq!(
+        h.request(
+            7,
+            "terminal.put_part",
+            json!({"id":"t_9f2c1a00","total":2,"name":"a b.png","data":"aGk=","last":true})
+        ),
+        Action::Terminal {
+            id: 7,
+            op: TermOp::PutPart(zookeepr_proto::terminal::TerminalPutPart {
+                id: id.clone(),
+                total: Some(2),
+                name: Some("a b.png".to_owned()),
+                data: "aGk=".to_owned(),
+                last: true,
+            }),
+        }
+    );
+    assert_eq!(
         h.request(3, "terminal.read", json!({"id":"t_9f2c1a00","lines":5})),
         Action::Terminal {
             id: 3,
@@ -336,6 +363,13 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         Action::Terminal {
             id: 4,
             op: TermOp::ResumeAll,
+        }
+    );
+    assert_eq!(
+        h.request(4, "core.linger", json!({"x":1})),
+        Action::Terminal {
+            id: 4,
+            op: TermOp::Linger,
         }
     );
     assert_eq!(
@@ -516,4 +550,31 @@ fn the_word_on_an_update_names_its_rounds() {
     ] {
         assert_eq!(err(&say(bad), 1).code, ErrorCode::BadRequest);
     }
+}
+
+#[test]
+fn a_question_for_the_app_is_carried_and_only_an_app_answers() {
+    use zookeepr_proto::app_ask::{AppAnswer, AppOp};
+
+    let mut cli = Harness::new();
+    cli.hello(PROTO, "cli");
+    let ask = cli.request(
+        1,
+        "app.ask",
+        json!({"op": {"do": "env_connect", "env": "ssh:box"}, "timeout_s": 5000}),
+    );
+    let op = AppOp::EnvConnect { env: "ssh:box".into() };
+    let by = Some("t_9f2c1a00".parse().unwrap());
+    let wait = std::time::Duration::from_secs(600);
+    assert_eq!(ask, Action::Ask(1, AskOp::Ask { by, op, wait }));
+    let newer = cli.request(2, "app.ask", json!({"op": {"do": "zz_future"}}));
+    assert_eq!(err(&newer, 2).code, ErrorCode::BadRequest);
+
+    let answer = json!({"ask": 7, "ok": []});
+    let refused = err(&cli.request(3, "app.answer", answer.clone()), 3);
+    assert!(refused.message.contains("app connection"), "{}", refused.message);
+    let mut app = Harness::new();
+    app.hello(PROTO, "app");
+    let answered = AskOp::Answer(AppAnswer::new(7, Ok(json!([]))));
+    assert_eq!(app.request(4, "app.answer", answer), Action::Ask(4, answered));
 }

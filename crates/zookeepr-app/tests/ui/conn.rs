@@ -416,8 +416,11 @@ fn reply(args: &[&str], out: std::io::Result<std::process::Output>) -> serde_jso
 impl Drop for Home {
     /// Also after a panic.
     fn drop(&mut self) {
-        self.end_processes();
-        remove_home(&self.root);
+        // Stopping what the case started is not the case's own work (TEST-PLAN §8).
+        untimed(|| {
+            self.end_processes();
+            remove_home(&self.root);
+        });
     }
 }
 
@@ -540,7 +543,7 @@ impl App {
         self.read(|r, _| r.phase())
     }
 
-    fn banner(&mut self) -> Option<Banner> {
+    pub(crate) fn banner(&mut self) -> Option<Banner> {
         let root = self.root.clone();
         self.driver
             .cx
@@ -689,12 +692,10 @@ fn ac_tray_25_second_launch_activates_the_first() {
     drop(lock);
 }
 
-/// The `zookeepr` the app finds beside its executable is the one this suite runs.
+/// The app takes the `zookeepr` beside its executable.
 #[test]
 fn the_app_finds_zookeepr_beside_its_executable() {
     let app = Path::new(env!("CARGO_BIN_EXE_zookeepr-app"));
-    let found = zookeepr_app::conn::locate_zookeepr(Some(app), None);
-    if std::env::var_os("ZOOKEEPR_TEST_BIN_DIR").is_none() {
-        assert_eq!(found, Some(zookeepr_bin()));
-    }
+    let beside = app.with_file_name(format!("zookeepr{}", std::env::consts::EXE_SUFFIX));
+    assert_eq!(zookeepr_app::conn::locate_zookeepr(Some(app), None), Some(beside));
 }

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::vm::keymap::{ALLOWED_CHORDS, Chord, KeyLayout, Keymap, KeymapWarning};
+use crate::vm::keymap::{ALLOWED_CHORDS, Chord, KeyLayout, Keymap, KeymapWarning, NONE};
 
 /// The button that unbinds, and an unbound action's shortcut.
 pub const NONE_LABEL: &str = "None";
@@ -53,6 +53,31 @@ impl Shortcuts<'_> {
                 "{text} is the shortcut of {other}. Press another one, or set that one to {NONE_LABEL} first"
             )),
             None => Ok(Some(text)),
+        }
+    }
+
+    /// The chords of `action` now, or `none`.
+    pub fn now(&self, action: &str) -> String {
+        shown(&self.keymap(self.keys).0, action).unwrap_or_else(|| NONE.to_owned())
+    }
+
+    /// The text `[keys]` gets for `action` when `text` is typed for it, a chord or `none`. The error says why it cannot.
+    pub fn written(&self, action: &str, text: &str) -> Result<String, String> {
+        if text.trim().eq_ignore_ascii_case(NONE) {
+            return Ok(NONE.to_owned());
+        }
+        let Some(chord) = Chord::parse(text) else {
+            return Err(format!("{text} is no shortcut: write it like Ctrl+Shift+Y, or {NONE}"));
+        };
+        if !chord.is_global() {
+            return Err(format!("{chord} cannot be a shortcut: {ALLOWED_CHORDS}"));
+        }
+        let text = chord.to_string();
+        match self.clash(action, Some(&text)) {
+            Some(other) => Err(format!(
+                "{text} is the shortcut of {other}: set that one to {NONE} first"
+            )),
+            None => Ok(text),
         }
     }
 

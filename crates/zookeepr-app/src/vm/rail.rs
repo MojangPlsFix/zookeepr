@@ -19,16 +19,23 @@
 //!   End jump to the first and last, Enter and Space activate, `[`/`]` select the previous or next environment,
 //!   Escape leaves the rail.
 
+mod mark;
+
 use std::collections::{BTreeMap, BTreeSet};
 
+use zookeepr_proto::model::EnvId;
 use zookeepr_proto::usage::Provider;
 
 use crate::icons::Icon;
+use crate::vm::env_look::Drawn;
 
 use super::errors::count_tooltip;
 use super::palette::SEARCH_PLACEHOLDER;
 use super::usage::{fits, provider_id, shown_percent};
 use super::wsl_id;
+use mark::marks;
+
+pub use mark::Mark;
 
 // Metrics (`ui-spec [metrics.rail]`, logical px at scale 1). The unit tests compare them with the spec file.
 
@@ -42,6 +49,9 @@ pub const GAP: f32 = 4.0;
 pub const BUTTON: f32 = 32.0;
 pub const BUTTON_RADIUS: f32 = 2.0;
 pub const ENV_ICON: f32 = 16.0;
+/// A server's frame, as high as the other icons, and the size of its letters (AC-RAIL-25).
+pub const SERVER_ICON_WIDTH: f32 = 20.0;
+pub const SERVER_LETTERS: f32 = 10.0;
 pub const USAGE_BUTTON_WIDTH: f32 = 32.0;
 pub const USAGE_BUTTON_HEIGHT: f32 = 40.0;
 pub const USAGE_ICON: f32 = 14.0;
@@ -83,6 +93,8 @@ pub enum EnvState {
     Connected,
     Starting,
     Stopped,
+    /// A server that does not answer. The app tries again by itself, and nothing waits for it.
+    Away,
 }
 
 /// A registered distro as the app keeps it: its name, whether it is usable, and its registration GUID (which names
@@ -96,6 +108,15 @@ pub struct Distro {
     pub guid: Option<String>,
 }
 
+/// A server as the rail lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerEntry {
+    /// `ssh:<key>`.
+    pub id: String,
+    pub name: String,
+    pub state: EnvState,
+}
+
 /// Which icon an environment draws (AC-RAIL-17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvIcon {
@@ -104,6 +125,8 @@ pub enum EnvIcon {
     Arch,
     /// Any other distro.
     Linux,
+    /// A server: a frame with its letters (AC-RAIL-25).
+    Server(Mark),
 }
 
 impl EnvIcon {
@@ -120,13 +143,19 @@ impl EnvIcon {
         }
     }
 
-    /// `ui-spec [icons] env_*`.
-    pub const fn icon(self) -> Icon {
+    /// The letters of a server called `name`, by itself.
+    pub fn of_server(name: &str) -> EnvIcon {
+        marks([name]).pop().map_or(EnvIcon::Linux, EnvIcon::Server)
+    }
+
+    /// `ui-spec [icons] env_*`; a server has none.
+    pub const fn icon(self) -> Option<Icon> {
         match self {
-            EnvIcon::Windows => Icon::EnvWindows,
-            EnvIcon::Ubuntu => Icon::EnvUbuntu,
-            EnvIcon::Arch => Icon::EnvArch,
-            EnvIcon::Linux => Icon::EnvLinux,
+            EnvIcon::Windows => Some(Icon::EnvWindows),
+            EnvIcon::Ubuntu => Some(Icon::EnvUbuntu),
+            EnvIcon::Arch => Some(Icon::EnvArch),
+            EnvIcon::Linux => Some(Icon::EnvLinux),
+            EnvIcon::Server(_) => None,
         }
     }
 }
@@ -169,13 +198,18 @@ impl Default for NativeOs {
     }
 }
 
+/// In front of a server's name in its label.
+pub const SERVER_LABEL: &str = "SSH · ";
+/// In front of a distro's.
+pub const WSL_LABEL: &str = "WSL · ";
+
 /// An environment's display label (rail tooltip, panel head; AC-RAIL-13, AC-PANEL-02): `WSL · <distro>` for a
-/// `wsl:<distro>` id, else `name` (the native host's name).
+/// `wsl:<distro>` id, `SSH · <name>` for a server, else `name` (the native host's name).
 pub fn env_label(id: &str, name: &str) -> String {
-    if id.starts_with(wsl_id::PREFIX) {
-        format!("WSL · {name}")
-    } else {
-        name.to_string()
+    match id.parse() {
+        Ok(EnvId::Wsl(_)) => format!("{WSL_LABEL}{name}"),
+        Ok(EnvId::Ssh(_)) => format!("{SERVER_LABEL}{name}"),
+        Ok(EnvId::Native) | Err(_) => name.to_string(),
     }
 }
 
@@ -217,6 +251,10 @@ impl Tooltip {
 
 /// `ui-spec [copy] tooltip_settings` (AC-RAIL-13).
 pub const SETTINGS_TOOLTIP: &str = "Settings";
+/// `ui-spec [copy] tooltip_add_server` (AC-RAIL-26).
+pub const ADD_TOOLTIP: &str = "Add server";
+/// `ui-spec [copy] tooltip_env_menu`: the panel head's `⋯` (AC-PANEL-58).
+pub const TOOLTIP_ENV_MENU: &str = "Environment menu";
 /// `ui-spec [copy] tooltip_env_done_one` (AC-RAIL-07).
 pub const DONE_ONE_TOOLTIP: &str = "1 agent done";
 /// `ui-spec [copy] tooltip_env_done`, `{n}` the count above one (AC-RAIL-07).
@@ -234,9 +272,9 @@ pub fn done_text(count: u32) -> Option<String> {
 /// One environment button.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvButton {
-    /// `native` or `wsl:<name>`.
+    /// `native`, `wsl:<name>` or `ssh:<key>`.
     pub id: String,
-    /// `Windows`, `Linux`, or the distro name.
+    /// `Windows`, `Linux`, or the distro's or server's name.
     pub name: String,
     pub icon: EnvIcon,
     pub state: EnvState,
@@ -246,16 +284,23 @@ pub struct EnvButton {
     /// Done agents whose result is not seen yet (AC-RAIL-07); 0 unless connected.
     pub done: u32,
     pub tooltip: Tooltip,
+    /// The icon and colour the user gave it.
+    pub look: Drawn,
 }
 
 impl EnvButton {
     /// Icon ink (AC-RAIL-04/05, AC-STATE-06).
     pub fn tone(&self) -> Tone {
         match (self.state, self.selected) {
-            (EnvState::Stopped | EnvState::Starting, _) => Tone::Faint,
+            (EnvState::Stopped | EnvState::Starting | EnvState::Away, _) => Tone::Faint,
             (EnvState::Connected, true) => Tone::FgStrong,
             (EnvState::Connected, false) => Tone::Muted,
         }
+    }
+
+    /// The `0xRRGGBB` ink of the user's colour; a dimmed environment has none.
+    pub fn tint(&self) -> Option<u32> {
+        self.look.tint.filter(|_| self.state == EnvState::Connected)
     }
 
     /// The badge text, absent at 0 blocked agents.
@@ -360,6 +405,10 @@ pub struct RailInput {
     pub host: NativeOs,
     /// Registered distros as discovery reported them, hidden ones included.
     pub distros: Vec<Distro>,
+    /// The servers of `config.toml`, hidden ones included.
+    pub servers: Vec<ServerEntry>,
+    /// Whether a server can be added: `+` below the environments (AC-RAIL-26).
+    pub add_server: bool,
     /// `[environments] hidden`: environment ids (`wsl:Arch`).
     pub hidden: Vec<String>,
     /// The user's persisted environment order (`ui.json`).
@@ -369,6 +418,8 @@ pub struct RailInput {
     pub blocked: BTreeMap<String, u32>,
     /// Done agents whose result is not seen yet, per environment id.
     pub done: BTreeMap<String, u32>,
+    /// What the user made of an environment, by its id.
+    pub looks: BTreeMap<String, Drawn>,
     /// Extra tooltip line per environment id.
     pub notes: BTreeMap<String, String>,
     /// Readings for the selected environment only (D49); any order.
@@ -396,6 +447,8 @@ pub struct UpdateButton {
 pub enum Stop {
     Search,
     Env(String),
+    /// `+` below the environments.
+    Add,
     Usage(Provider),
     Update,
     /// The count of new errors, above the gear.
@@ -409,6 +462,7 @@ impl Stop {
         match self {
             Stop::Env(id) => format!("rail.env:{id}"),
             Stop::Search => "rail.search".to_string(),
+            Stop::Add => "rail.add".to_string(),
             Stop::Usage(provider) => format!("rail.usage:{}", provider_id(*provider)),
             Stop::Update => "rail.update".to_string(),
             Stop::Errors => "rail.errors".to_string(),
@@ -421,6 +475,7 @@ impl Stop {
         match self {
             Stop::Env(id) => RailAction::SelectEnv(id.clone()),
             Stop::Search => RailAction::OpenSearch,
+            Stop::Add => RailAction::AddServer,
             Stop::Usage(provider) => RailAction::OpenUsage(*provider),
             Stop::Update => RailAction::OpenUpdate,
             Stop::Errors => RailAction::OpenErrors,
@@ -433,6 +488,15 @@ impl Stop {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RailAction {
     SelectEnv(String),
+    /// The menu of an environment (AC-RAIL-28).
+    Menu(String),
+    /// The dialog that adds a server (AC-RAIL-26).
+    AddServer,
+    /// Environment `id` goes to place `to` among those the rail shows (AC-RAIL-27).
+    Move {
+        id: String,
+        to: usize,
+    },
     /// The search (AC-RAIL-20).
     OpenSearch,
     OpenUsage(Provider),
@@ -499,6 +563,8 @@ pub struct RailModel {
     /// The search button's tooltip; `None`: no button.
     pub search: Option<String>,
     pub envs: Vec<EnvButton>,
+    /// `+` below them.
+    pub add_server: bool,
     pub usage: Vec<UsageButton>,
     pub update: Option<UpdateButton>,
     /// The number on the error button; 0: no button.
@@ -516,6 +582,7 @@ impl RailModel {
             settings_open: false,
             search: input.search.clone(),
             envs: env_buttons(input),
+            add_server: input.add_server,
             usage,
             update: input.update.clone(),
             errors: input.errors,
@@ -530,6 +597,7 @@ impl RailModel {
                 .iter()
                 .find(|env| env.id == *id)
                 .map_or_else(|| Tooltip::plain(id), |env| env.tooltip.clone()),
+            Stop::Add => Tooltip::plain(ADD_TOOLTIP),
             Stop::Search => Tooltip::plain(self.search.as_deref().unwrap_or(SEARCH_PLACEHOLDER)),
             Stop::Usage(provider) => self
                 .usage
@@ -567,6 +635,7 @@ impl RailModel {
             .iter()
             .map(|_| Stop::Search)
             .chain(self.envs.iter().map(|env| Stop::Env(env.id.clone())))
+            .chain(self.add_server.then_some(Stop::Add))
             .chain(self.usage.iter().map(|u| Stop::Usage(u.provider)))
             .chain(self.update.iter().map(|_| Stop::Update))
             .chain((self.errors > 0).then_some(Stop::Errors))
@@ -598,6 +667,19 @@ impl RailModel {
         }
     }
 
+    /// What `Alt+Up` and `Alt+Down` (`down`) on the button `from` do: its environment changes places with its neighbour.
+    pub fn shift(&self, from: &Stop, down: bool) -> Nav {
+        let at = self
+            .envs
+            .iter()
+            .position(|env| matches!(from, Stop::Env(id) if *id == env.id));
+        let to = at.and_then(|at| if down { Some(at + 1) } else { at.checked_sub(1) });
+        match (from, to) {
+            (Stop::Env(id), Some(to)) if to < self.envs.len() => Nav::Act(RailAction::Move { id: id.clone(), to }),
+            _ => Nav::Stay,
+        }
+    }
+
     /// Selects the environment before or after the selected one; no wrap, and nothing without a selection.
     fn neighbour(&self, next: bool) -> Nav {
         let Some(at) = self.envs.iter().position(|env| env.selected) else {
@@ -610,9 +692,34 @@ impl RailModel {
     }
 }
 
+/// The user's order of environments (`ui.json`) after `id` moved to place `to` among the `shown` ones. The others keep
+/// their places, those the rail does not show now too.
+pub fn reordered(order: &[String], shown: &[String], id: &str, to: usize) -> Vec<String> {
+    let missing = shown.iter().filter(|id| !order.contains(id));
+    let mut order: Vec<String> = order
+        .iter()
+        .chain(missing)
+        .filter(|other| *other != id)
+        .cloned()
+        .collect();
+    let others: Vec<&String> = shown.iter().filter(|other| *other != id).collect();
+    let place = |other: &String| order.iter().position(|o| o == other);
+    // Behind the one that is above it then, else in front of the first.
+    let at = match to.min(others.len()).checked_sub(1) {
+        Some(above) => place(others[above]).map(|at| at + 1),
+        None => others.first().and_then(|first| place(first)),
+    };
+    order.insert(at.unwrap_or(0), id.to_owned());
+    order
+}
+
 /// Visible environments in order: ids from `order` that exist, then native, then the remaining distros in
-/// discovery order. Each id appears once.
+/// discovery order, then the servers by their keys. Each id appears once.
 fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
+    let named = |id: &str, own: &str| {
+        let given = input.looks.get(id).and_then(|look| look.name.clone());
+        given.unwrap_or_else(|| own.to_owned())
+    };
     let mut seen = BTreeSet::new();
     let mut candidates: Vec<(String, EnvIcon, EnvState, String)> = Vec::new();
     if let Some(state) = input.native {
@@ -620,7 +727,7 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
             NATIVE_ID.to_string(),
             input.host.icon(),
             state,
-            input.host.name().to_string(),
+            named(NATIVE_ID, input.host.name()),
         ));
     }
     for distro in &input.distros {
@@ -630,12 +737,16 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
         {
             continue;
         }
-        candidates.push((
-            wsl_env_id(&distro.name),
-            EnvIcon::of_distro(&distro.name),
-            distro.state,
-            distro.name.clone(),
-        ));
+        let id = wsl_env_id(&distro.name);
+        let name = named(&id, &distro.name);
+        candidates.push((id, EnvIcon::of_distro(&distro.name), distro.state, name));
+    }
+    let letters = marks(input.servers.iter().map(|server| server.name.as_str()));
+    for (server, mark) in input.servers.iter().zip(letters) {
+        if !input.hidden.contains(&server.id) {
+            let icon = EnvIcon::Server(mark);
+            candidates.push((server.id.clone(), icon, server.state, server.name.clone()));
+        }
     }
     let rank = |id: &str| input.order.iter().position(|o| o == id).unwrap_or(usize::MAX);
     // Stable: ids missing from the user's order keep native-then-discovery order after the ordered ones.
@@ -643,15 +754,20 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
     candidates
         .into_iter()
         .map(|(id, icon, state, name)| {
+            // A server runs by itself: only the connection to it comes and goes.
+            let server = matches!(icon, EnvIcon::Server(_));
             let suffix = match state {
                 EnvState::Connected => "",
+                EnvState::Starting if server => " (connecting)",
+                EnvState::Stopped if server => " (not connected)",
+                EnvState::Away => " (does not answer)",
                 EnvState::Starting => " (starting)",
                 EnvState::Stopped => " (stopped)",
             };
             // A stopped or starting environment's cached agents are of unknown state (DECISIONS 2026-12-16).
             let count = |counts: &BTreeMap<String, u32>| match state {
                 EnvState::Connected => counts.get(&id).copied().unwrap_or(0),
-                EnvState::Starting | EnvState::Stopped => 0,
+                EnvState::Starting | EnvState::Stopped | EnvState::Away => 0,
             };
             let done = count(&input.done);
             let note = [done_text(done), input.notes.get(&id).cloned()]
@@ -666,6 +782,7 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
                     title: format!("{}{suffix}", env_label(&id, &name)),
                     note,
                 },
+                look: input.looks.get(&id).cloned().unwrap_or_default(),
                 id,
                 name,
                 icon,

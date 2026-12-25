@@ -22,10 +22,14 @@ pub mod motion_sys;
 #[cfg(feature = "gui")]
 pub mod notify_sys;
 pub mod open_path;
+pub mod os_name;
 pub mod reveal_plan;
 #[cfg(feature = "gui")]
 pub mod run_sys;
 pub mod signal;
+pub mod ssh_deploy;
+pub mod ssh_hosts;
+pub mod ssh_remove;
 #[cfg(feature = "gui")]
 pub mod tray_sys;
 #[cfg(feature = "gui")]

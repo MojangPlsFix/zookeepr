@@ -2,6 +2,7 @@
 //! search are in `settings/shown.rs`.
 
 mod shown;
+mod version;
 
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::config::TEMPLATE;
@@ -87,9 +88,12 @@ fn ac_config_07_the_gear_opens_the_page_in_the_terminals_place() {
             assert_eq!(shot.focus(), Some(LOGIN));
             assert!(shot.has_id("tabs"), "the strip stays");
             assert!(!pal::terminal_focused(&mut d));
-            // Escape: back to the gear, which opens it again with the keyboard and closes it with a click.
+            // Opened with a click, Escape goes to the terminal; from the gear with the keyboard, back to the gear.
             d.keys("escape");
             assert!(!open(&mut d));
+            assert!(pal::terminal_focused(&mut d));
+            pal::walk_to(&mut d, GEAR);
+            d.keys("enter escape");
             assert_eq!(focus(&mut d).as_deref(), Some(GEAR));
             d.keys("enter");
             assert!(open(&mut d));
@@ -151,6 +155,25 @@ fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
             assert_eq!(label(&mut d, LOGIN), "Off");
             let off = TEMPLATE.replace("#start_at_login = true", "start_at_login = false");
             assert_eq!(config.text(), off);
+            d.click("settings.reset:app.start_at_login");
+            assert_eq!(config.text(), TEMPLATE);
+            assert_eq!(label(&mut d, LOGIN), "On");
+        },
+    );
+}
+
+#[test]
+fn ac_config_08_a_value_is_in_force_at_once_and_its_reset_leaves_the_others() {
+    case(
+        "ac_config_08_a_value_is_in_force_at_once_and_its_reset_leaves_the_others",
+        Some("AC-CONFIG-08"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
+            d.click(LOGIN);
+            let off = TEMPLATE.replace("#start_at_login = true", "start_at_login = false");
             // In force at once, for the keymap and the terminals as for the file.
             let cell = read(&mut d, |root, _| root.terminal_cell());
             show(&mut d, "Terminal");
@@ -166,10 +189,6 @@ fn ac_config_08_a_control_writes_its_key_and_reset_undoes_it() {
             // The pressed Reset is gone; its row keeps the focus.
             assert_eq!(focus(&mut d).as_deref(), Some(FONT));
             assert_eq!(config.text(), off);
-            show(&mut d, "General");
-            d.click("settings.reset:app.start_at_login");
-            assert_eq!(config.text(), TEMPLATE);
-            assert_eq!(label(&mut d, LOGIN), "On");
         },
     );
 }
@@ -249,7 +268,20 @@ fn ac_config_09_a_change_that_is_not_saved_says_why() {
             d.click(LOGIN);
             assert_eq!(label(&mut d, LOGIN), "Off");
             assert!(!d.capture().has_id(error));
+        },
+    );
+}
 
+#[test]
+fn ac_config_09_a_change_is_made_to_the_file_as_it_is() {
+    case(
+        "ac_config_09_a_change_is_made_to_the_file_as_it_is",
+        Some("AC-CONFIG-09"),
+        "s-rail-settings",
+        "interact",
+        || {
+            let mut d = over_template();
+            let config = file(&mut d);
             config.put("[terminal]\nfont_size = 20\n");
             d.click("settings.control:notify.os_toasts");
             assert_eq!(
@@ -464,6 +496,8 @@ fn ac_config_13_every_control_is_reached_and_named() {
 fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext) {
     use std::collections::BTreeSet;
     use zookeepr_app::ui::{actions, settings::SettingsView};
+    use zookeepr_app::vm::about::{About, Own, windows};
+    use zookeepr_app::vm::update::{Action, Line};
     use zookeepr_app::vm::{config::Config, keymap::Keymap, settings};
 
     let titles: Vec<_> = actions::ACTIONS.iter().map(|a| (a.id, a.title)).collect();
@@ -472,14 +506,35 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         is_set: &|_| false,
         problems: &[],
         broken: None,
+        servers: &[],
         distros: &["wsl:Arch".to_owned()],
         actions: &titles,
         keymap: &Keymap::defaults(),
+        version: &Line {
+            newer: true,
+            action: Some(Action::Update),
+            checks: true,
+            ..Line::development("0.1.0-alpha.6")
+        },
+        about: &About {
+            own: Own {
+                version: "0.1.0-alpha.6".into(),
+                build: None,
+                system: windows(Some("26100")),
+            },
+            dev: false,
+            cores: Vec::new(),
+        },
     });
     let named: [(&str, &[(&str, &str)]); 7] = [
         (
             "General",
-            &[("Start at login", "Switch"), ("Open config file", "Button")],
+            &[
+                ("Start at login", "Switch"),
+                ("Update now", "Button"),
+                ("Check now for a newer zookeepr", "Button"),
+                ("Open config file", "Button"),
+            ],
         ),
         ("Terminal", &[("Font size: 13 px", "Button")]),
         ("Environments", &[("Show Arch", "Switch")]),
@@ -520,6 +575,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             (title, "Heading"),
             ("Search settings", "TextInput"),
             ("Categories", "ListBox"),
+            ("Copy version info: zookeepr 0.1.0-alpha.6 · Windows 11 26100", "Button"),
             ("Close settings", "Button"),
         ];
         for (name, role) in controls.iter().copied().chain(page) {

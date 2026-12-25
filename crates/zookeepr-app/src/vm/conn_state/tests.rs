@@ -531,3 +531,133 @@ fn update_pending_banner_until_confirmed() {
     );
     assert_eq!(c.note(9, "Linux"), None);
 }
+
+/// A server that refused the sign-in is not asked again by itself, whatever the backoff says; a cut connection is, and an
+/// attempt the user made starts afresh.
+#[test]
+fn a_server_that_waits_for_the_user_is_not_tried_again() {
+    let mut c = ConnState::new(true);
+    c.attempt(0);
+    c.ended_by(End::SignIn);
+    c.lost(10);
+    assert_eq!((c.end(), c.retry_at(10)), (Some(&End::SignIn), None));
+    c.attempt(20);
+    assert_eq!(c.end(), None);
+    c.ended_by(End::Unreachable(String::new()));
+    c.lost(30);
+    assert_eq!(c.end(), Some(&End::Unreachable(String::new())));
+    assert!(c.retry_at(30).is_some());
+    c.ended_by(End::ChangedHost(Default::default()));
+    assert_eq!(c.retry_at(40), None);
+    c.restart();
+    assert_eq!((c.end(), c.retry_at(40)), (None, Some(40)));
+}
+
+/// The waits between attempts of a server that never answers, each attempt taking a second, for `hours`.
+fn waits(c: &mut ConnState, hours: u64) -> Vec<u64> {
+    let (mut now, mut waits) = (0, Vec::new());
+    while now < hours * 3_600 * S {
+        c.attempt(now);
+        c.ended_by(End::Unreachable("Connection timed out".into()));
+        c.lost(now + S);
+        let at = c.retry_at(now + S).expect("tried again");
+        waits.push((at - now - S) / S);
+        now = at;
+    }
+    waits
+}
+
+/// AC-SSH-49: a server that stays away is tried soon, then every 30 s, and after ten minutes every five.
+#[test]
+fn a_server_that_stays_away_costs_little() {
+    let mut c = ConnState::new(true);
+    let waits = waits(&mut c, 24);
+    assert_eq!(waits[..4], [1, 2, 5, 10]);
+    let slow = waits
+        .iter()
+        .position(|&w| w == SERVER_SLOW_MS / S)
+        .expect("the slow part");
+    assert!((15..=25).contains(&slow), "{waits:?}");
+    assert!(waits[slow..].iter().all(|&w| w == SERVER_SLOW_MS / S));
+    assert!(waits.len() < 320, "{} attempts in a day", waits.len());
+    // An environment on this computer keeps its 30 s.
+    let mut native = ConnState::new(true);
+    native.lost(0);
+    assert_eq!(native.retry_at(3_600 * S), Some(3_600 * S + BACKOFF_MS[1]));
+}
+
+/// AC-SSH-49: the user comes back after a sleep or to a network: now, not when the five minutes are over.
+#[test]
+fn a_user_who_is_back_does_not_wait_for_the_slow_part() {
+    let mut c = ConnState::new(true);
+    waits(&mut c, 1);
+    let now = 3_700 * S;
+    assert!(c.hurry(now));
+    // The network may need a moment: the first waits are short again.
+    c.attempt(now);
+    c.ended_by(End::Unreachable(String::new()));
+    c.lost(now + S);
+    assert_eq!(c.retry_at(now + S), Some(now + 2 * S));
+    assert!(!c.hurry(now + S), "it is about to try anyway");
+
+    // Never more attempts than the window holds, however often the focus changes.
+    let (mut due, mut tried) = (c.retry_at(now + S).unwrap(), Vec::new());
+    for second in 2..130 {
+        let now = now + second * S;
+        if now >= due || c.hurry(now) {
+            c.attempt(now);
+            c.ended_by(End::Unreachable(String::new()));
+            c.lost(now);
+            due = c.retry_at(now).unwrap();
+            tried.push(second);
+        }
+    }
+    let after = |from: u64| tried.iter().filter(|&&at| (from..from + 60).contains(&at)).count();
+    assert!((0..130).all(|from| after(from) <= CAP_ATTEMPTS), "{tried:?}");
+    // Four of its own, one for the user, and the next one when the first of the five is a minute old.
+    assert_eq!(tried[..5], [2, 4, 9, 10, 60]);
+    let mut full = ConnState::new(true);
+    for second in 0..5 {
+        full.attempt(second * S);
+        full.ended_by(End::Lost);
+        full.lost(second * S);
+    }
+    assert!(!full.hurry(CAP_WINDOW_MS - 1) && full.hurry(CAP_WINDOW_MS));
+
+    // What waits for the user's answer, and an environment on this computer, are none of it.
+    let mut asks = ConnState::new(true);
+    asks.ended_by(End::SignIn);
+    asks.lost(0);
+    let mut native = ConnState::new(true);
+    native.lost(0);
+    assert!(!asks.hurry(9_000 * S) && !native.hurry(9_000 * S));
+}
+
+#[test]
+fn a_reason_stays_until_the_server_is_connected() {
+    let mut c = ConnState::new(true);
+    c.ended_by(End::Lost);
+    c.lost(0);
+    c.attempt(1);
+    assert_eq!((c.end(), c.reason()), (None, Some(&End::Lost)));
+    assert_eq!(c.banner_changes_at(2), None, "its banner changes by what happens");
+    c.welcomed(false);
+    assert_eq!(c.reason(), None);
+    c.ended_by(End::Lost);
+    c.refused(0);
+    assert_eq!(c.reason(), None);
+}
+
+#[test]
+fn copy_about_another_app_matches_the_spec() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+    let spec: toml::Table = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for (key, ours) in [
+        ("stopped_elsewhere", toml::Value::from(STOPPED_TEXT)),
+        ("stopped_elsewhere_action", toml::Value::from(START_AGAIN)),
+        ("tab_taken", toml::Value::from(TAKEN_TEXT.to_vec())),
+        ("tab_taken_action", toml::Value::from(SHOW_HERE)),
+    ] {
+        assert_eq!(spec["copy"][key], ours, "copy.{key}");
+    }
+}

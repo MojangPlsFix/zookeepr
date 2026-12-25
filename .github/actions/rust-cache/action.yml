@@ -1,0 +1,41 @@
+name: rust-cache
+description: >-
+  Swatinem/rust-cache under a key that changes only when the compiled dependencies do. Its own key hashes every
+  workspace manifest, so a pull request that adds a `[[test]]` misses, and on a miss the action first deletes everything
+  older than a week from what it restored: with week-old caches on `main` each such push compiled all 600 crates again
+  (docs/research/dev-speed.md). Needs `setup-rust` before it.
+inputs:
+  key:
+    description: What the cache is for, with the Zig and libghostty-vt versions. The job's name is added.
+    default: ""
+  shared-key:
+    description: As `key`, for a cache that several jobs share (no job name).
+    default: ""
+  save-if:
+    description: Whether to save it. Pull requests only restore main's.
+    required: true
+  cache-bin:
+    description: Whether to keep ~/.cargo/bin.
+    default: "true"
+outputs:
+  cache-hit:
+    description: Whether the dependencies were restored as they are needed.
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: cache key
+      id: key
+      shell: bash
+      env:
+        KEY: ${{ inputs.key }}
+        SHARED_KEY: ${{ inputs.shared-key }}
+      run: echo "key=${SHARED_KEY:-$KEY-$GITHUB_JOB}-$(ci/cache-key.sh)" >> "$GITHUB_OUTPUT"
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      id: cache
+      with:
+        prefix-key: v1-rust
+        shared-key: ${{ steps.key.outputs.key }}
+        add-rust-environment-hash-key: "false"
+        cache-bin: ${{ inputs.cache-bin }}
+        save-if: ${{ inputs.save-if }}

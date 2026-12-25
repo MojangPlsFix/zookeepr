@@ -1,7 +1,7 @@
 //! The palette and its steps: opening and closing it, the chooser steps (`New worktree…`, the new tab),
 //! their picks and commands, and the `Add project…` path step.
 
-use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, Window};
+use gpui::{AppContext as _, Context, Entity, Focusable as _, Window};
 use zookeepr_proto::worktree::Branches;
 
 use super::{RootEvent, RootView, not_connected};
@@ -11,7 +11,7 @@ use crate::ui::skills::SkillsEvent;
 use crate::vm::errors::Command as ErrorsCommand;
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
-use crate::vm::{jump, tabs as tabs_vm};
+use crate::vm::{jump, programs, tabs as tabs_vm};
 
 impl RootView {
     /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the current worktree's project.
@@ -72,7 +72,8 @@ impl RootView {
         }
     }
 
-    /// The new-tab chooser in the palette (AC-TABS-21): the programs on PATH, the last-used kind preselected.
+    /// The new-tab chooser in the palette (AC-TABS-21, AC-TABS-29): the programs on PATH and the user's own, the last
+    /// used one preselected.
     pub(super) fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_tab_worktree(window, cx).is_none() {
             return;
@@ -81,19 +82,22 @@ impl RootView {
         if let Some(s) = self.session.as_mut() {
             s.envs[s.selected].core_status();
         }
-        let items = jump::harness_items(&chooser.entries, &self.keymap);
+        let items = self.chooser_items(&chooser.entries, cx);
         let mut palette = Palette::open(Mode::NewTab, items);
         palette.select(&jump::harness_key(chooser.preselected()));
+        if let Some(own) = self.ui.new_tab_program() {
+            palette.select(own);
+        }
         self.open_palette(palette, window, cx);
     }
 
-    /// The selected environment's programs changed: an open new-tab chooser lists them now.
+    /// The selected environment's programs or the user's own changed: an open new-tab chooser lists them now.
     pub(super) fn refresh_chooser(&mut self, cx: &mut Context<Self>) {
         let (Some(view), Some(s)) = (self.palette.clone(), self.session.as_ref()) else {
             return;
         };
         let entries = tabs_vm::chooser_entries(s.env().harnesses());
-        let items = jump::harness_items(&entries, &self.keymap);
+        let items = self.chooser_items(&entries, cx);
         view.update(cx, |view, cx| view.replace_chooser(items, cx));
     }
 
@@ -111,6 +115,12 @@ impl RootView {
             }
             self.start_tab(harness, window, cx);
             return true;
+        }
+        if let Some(name) = programs::of_row(key) {
+            if self.ui.record_new_tab_program(key) {
+                self.changed(cx);
+            }
+            return self.start_program(name, window, cx);
         }
         false
     }
@@ -136,6 +146,7 @@ impl RootView {
 
     pub(super) fn open_palette(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
         self.chooser = None;
+        self.menu_env = None;
         self.start_prompt = None;
         self.search = None;
         // Over nothing it slides in; a step replacing an open palette stays put.
@@ -177,37 +188,6 @@ impl RootView {
         self.push_views(window, cx);
     }
 
-    /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
-    pub(super) fn chrome_focus(&self, window: &Window, cx: &gpui::App) -> Option<FocusHandle> {
-        let focused = window.focused(cx)?;
-        let terminal = self
-            .active_tab()
-            .and_then(|id| self.terminal_view(id))
-            .is_some_and(|view| view.focus_handle(cx) == focused);
-        (!terminal && focused != self.focus).then_some(focused)
-    }
-
-    /// Focus back to `invoker` (AC-TERM-08, AC-KEY-07) while it is still drawn, else to the terminal.
-    pub(super) fn refocus(&mut self, invoker: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
-        match invoker.filter(|handle| handle.is_rendered(window)) {
-            Some(handle) => window.focus(&handle, cx),
-            None => self.focus_terminal(window, cx),
-        }
-    }
-
-    /// Focus back to the invoker of the closed palette, dialog or page: the chrome stop it was opened from, else the
-    /// terminal, which it no longer covers.
-    pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.push_views(window, cx);
-        // A palette opened over the Agents page (a distro start) returns to the page.
-        if let Some(page) = &self.skills {
-            window.focus(&page.focus_handle(cx), cx);
-        } else {
-            let invoker = self.invoker.take();
-            self.refocus(invoker, window, cx);
-        }
-    }
-
     /// Opens a palette text step with its starting text in the field (selected when `select`).
     pub(super) fn open_text(&mut self, palette: Palette, select: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(palette, window, cx);
@@ -229,6 +209,7 @@ impl RootView {
             self.leave(view, cx);
         }
         self.chooser = None;
+        self.menu_env = None;
         self.start_prompt = None;
         self.search = None;
         self.lists.jump.dismiss();
@@ -239,7 +220,9 @@ impl RootView {
     /// new session. A question about every environment's agents stays. True when something was closed.
     pub(super) fn dismiss_overlays(&mut self, cx: &mut Context<Self>) -> bool {
         let dialog = self.dialog.is_some() && !self.asks(cx);
-        let open = self.palette.is_some() || dialog || self.edit_modal().is_some() || self.usage.is_some();
+        let question = self.hide_question(cx);
+        let modal = question || self.edit_modal().is_some() || self.server_dialog().is_some();
+        let open = self.palette.is_some() || dialog || modal || self.usage.is_some();
         if self.palette.is_some() {
             self.drop_palette(cx);
         }
@@ -248,6 +231,7 @@ impl RootView {
         }
         self.usage = None;
         self.close_edit_modal(cx);
+        self.close_server_dialog(cx);
         self.invoker = None;
         if open {
             cx.notify();

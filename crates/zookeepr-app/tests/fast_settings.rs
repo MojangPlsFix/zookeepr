@@ -5,12 +5,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use toml::Value;
+use zookeepr_app::vm::about::{About, COPIED, COPY, Core, NEWS, OLD_CORE, OTHER_CORE, Own, Place, windows};
 use zookeepr_app::vm::config::{Config, Edit, Environments, Unparsable, check, keys::SETTINGS};
 use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
 use zookeepr_app::vm::settings::catalog::{Item, SECTIONS};
 use zookeepr_app::vm::settings::shortcuts::{RECORDING, Shortcuts};
 use zookeepr_app::vm::settings::shown::{SEARCH_PLACEHOLDER, Shown};
-use zookeepr_app::vm::settings::{Act, Cell, Input, Look, Page, Row, Step, TITLE, cut_middle, entered, typed};
+use zookeepr_app::vm::settings::{
+    Act, Cell, Input, Look, Page, Row, ServerRow, Step, TITLE, cut_middle, entered, typed,
+};
+
+use zookeepr_app::vm::update::{self, Line};
+
+#[path = "fast_settings/servers.rs"]
+mod servers;
+#[path = "fast_settings/version.rs"]
+mod version;
 
 const ACTIONS: [(&str, &str); 5] = [
     ("tab.new", "New tab…"),
@@ -26,6 +36,11 @@ fn ids() -> Vec<&'static str> {
 
 /// The page over `text` as `config.toml` with Ubuntu and Arch found.
 fn page(text: &str) -> Page {
+    page_with(text, &[])
+}
+
+/// [`page`] with the servers the app lists.
+fn page_with(text: &str, servers: &[ServerRow]) -> Page {
     let checked = check(text, &Config::default(), &ids());
     let broken = checked
         .as_ref()
@@ -46,9 +61,39 @@ fn page(text: &str) -> Page {
         problems: &problems,
         broken: broken.as_ref(),
         distros: &["wsl:Ubuntu".to_owned(), "wsl:Arch".to_owned()],
+        servers,
         actions: &ACTIONS,
         keymap: &keymap,
+        version: &version(),
+        about: &about(),
     })
+}
+
+fn version() -> Line {
+    Line {
+        version: "0.1.0-alpha.6".to_owned(),
+        about: "0.1.0-alpha.7 is available.".to_owned(),
+        newer: true,
+        action: Some(update::Action::Update),
+        checks: true,
+    }
+}
+
+fn about() -> About {
+    About {
+        own: Own {
+            version: "0.1.0-alpha.6".to_owned(),
+            build: Some("583a4657".to_owned()),
+            system: windows(Some("26100")),
+        },
+        dev: false,
+        cores: vec![Core {
+            env: "wsl:arch".to_owned(),
+            place: Place::Wsl,
+            build: "0.1.0-alpha.5+00000001".to_owned(),
+            restart: true,
+        }],
+    }
 }
 
 fn row<'a>(page: &'a Page, id: &str) -> &'a Row {
@@ -77,6 +122,25 @@ fn the_page_says_what_the_spec_says() {
     assert_eq!(copy("settings_title"), Value::from(TITLE));
     assert_eq!(copy("settings_recording"), Value::from(RECORDING));
     assert_eq!(copy("settings_search"), Value::from(SEARCH_PLACEHOLDER));
+    assert_eq!(copy("settings_news"), Value::from(NEWS));
+    assert_eq!(copy("settings_copied"), Value::from(COPIED));
+    assert_eq!(copy("settings_copy_version"), Value::from(COPY));
+    assert_eq!(copy("settings_other_core"), Value::from(vec![OTHER_CORE, OLD_CORE]));
+    for (key, text) in [
+        ("update_checking", update::CHECKING),
+        ("update_none", update::NONE),
+        ("update_known", update::KNOWN),
+        ("update_check_failed", update::CHECK_FAILED),
+        ("update_not_checked", update::NOT_CHECKED),
+        ("update_development", update::DEVELOPMENT),
+        ("update_not_ours", update::NOT_OURS),
+    ] {
+        assert_eq!(copy(key), Value::from(text), "{key}");
+    }
+    let reasons = [update::UNREACHABLE, update::REFUSED, update::UNUSABLE, update::LOCAL];
+    assert_eq!(copy("update_check_reasons"), Value::from(reasons.to_vec()));
+    let last = [update::LAST_CHECKED, update::LAST_TRIED];
+    assert_eq!(copy("update_last_checked"), Value::from(last.to_vec()));
     let items = SECTIONS.iter().flat_map(|s| s.items);
     let actions: Vec<Value> = items
         .filter_map(|item| match item {
@@ -147,6 +211,7 @@ fn every_row_is_in_a_category_and_found_by_its_title() {
         run,
         [
             ("config.open", "config.open", "settings.control:config.open"),
+            ("server.add", "server.add", "settings.control:server.add"),
             ("skills.open", "skills.open", "settings.control:skills.open"),
             ("errors.open", "errors.open", "settings.control:errors.open"),
             ("logs.open", "logs.open", "settings.control:logs.open"),
@@ -172,6 +237,7 @@ fn a_search_finds_rows_of_every_category() {
         "environments.hidden:wsl:Ubuntu",
         "environments.hidden:wsl:Arch",
     ];
+    let updates = ["app.check_updates", "app.check_updates:version"];
     for (text, rows) in [
         ("  FONT size ", &["terminal.font_size"][..]),
         ("sizefont", &[]),
@@ -179,6 +245,10 @@ fn a_search_finds_rows_of_every_category() {
         ("usage", &usage),
         ("ctrl+shift+t", &["keys.tab.new"]),
         ("add proj", &["keys.project.add"]),
+        // The switch and the version belong together, whichever is found; the row goes by its buttons too.
+        ("check for updates", &updates),
+        ("check now", &updates),
+        ("alpha.6", &updates),
         // The list and its switches belong together; one distro does not bring the others.
         ("the rail shows", &environments),
         ("arch", &["environments.hidden", "environments.hidden:wsl:Arch"]),
@@ -386,9 +456,11 @@ fn environments_show_as_switches() {
     let ids: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, ["wsl:Ubuntu", "wsl:Arch", "wsl:Gone"]);
     let missing = Some("Not found on this computer.");
+    // The core of Arch is of another version.
+    let old = Some("Runs zookeepr 0.1.0-alpha.5 until Restart core.");
     for ((id, row), (title, shown, about)) in
         rows.into_iter()
-            .zip([("Ubuntu", true, None), ("Arch", false, None), ("Gone", false, missing)])
+            .zip([("Ubuntu", true, None), ("Arch", false, old), ("Gone", false, missing)])
     {
         let cell = &row.cells[0];
         assert_eq!((row.title.as_str(), row.about.as_deref()), (title, about));
@@ -408,6 +480,7 @@ fn environments_show_as_switches() {
 #[test]
 fn showing_an_environment_takes_every_way_it_is_listed() {
     let listed = |ids: &[&str]| Environments {
+        looks: Default::default(),
         hidden: ids.iter().map(|id| (*id).to_owned()).collect(),
     };
     let set = |ids: &[&str]| Edit::Set(ids.to_vec().into());
@@ -447,25 +520,28 @@ fn a_broken_file_leaves_nothing_to_change() {
     assert!(broken.starts_with("config.toml, line 1: "), "{broken}");
     let mut shown = Shown::new(page.clone(), None);
     for (title, controls) in [
-        ("General", &["settings.control:config.open", "settings.close"][..]),
-        ("Terminal", &["settings.close"]),
-        ("Agents", &["settings.control:skills.open", "settings.close"]),
         (
-            "Log",
+            "General",
             &[
-                "settings.control:errors.open",
-                "settings.control:logs.open",
-                "settings.close",
-            ],
+                "settings.update:app.check_updates:version",
+                "settings.control:app.check_updates:version",
+                "settings.control:config.open",
+            ][..],
         ),
-        ("Keyboard shortcuts", &["settings.close"]),
+        ("Terminal", &[]),
+        ("Agents", &["settings.control:skills.open"]),
+        ("Log", &["settings.control:errors.open", "settings.control:logs.open"]),
+        ("Keyboard shortcuts", &[]),
     ] {
         shown.choose(title);
-        assert!(shown.controls().eq(controls.iter().copied()), "{title}");
-        assert_eq!(
-            shown.first_control(),
-            controls.first().filter(|id| **id != "settings.close").copied()
-        );
+        let always = ["settings.about", "settings.close"];
+        assert!(shown.controls().eq(controls.iter().copied().chain(always)), "{title}");
+        // In `General` the file itself comes first.
+        let first = controls
+            .iter()
+            .find(|id| id.ends_with("config.open"))
+            .or(controls.first());
+        assert_eq!(shown.first_control(), first.copied());
     }
     assert_eq!(page.close.act, Some(Act::Close));
     assert_eq!(labels(row(&page, "app.start_at_login")), ["On"], "still readable");

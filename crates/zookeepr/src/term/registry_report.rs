@@ -12,7 +12,7 @@ use zookeepr_proto::notify::Attention;
 use super::super::session::{Mark, Sink, VtEvent};
 use super::super::{Facts, Host, Records, Watch};
 use super::{Info, lock, record, upsert};
-use crate::agent::harness::Harness;
+use crate::agent::harness::{self, Harness};
 use crate::pty::Exit;
 use crate::resume;
 use crate::status::attention::{self, Marks};
@@ -44,8 +44,7 @@ impl Report {
     }
 
     /// Applies a status `event`; a change is persisted and published, a result the user watches is seen at once,
-    /// and an attention it raises (M3.A11) goes to the attached app after the `status` event. Every known harness
-    /// reports `done` (`research/agents.md` §Orca matrix). A shell tab's harness is the one its latest root
+    /// and an attention it raises (M3.A11) goes to the attached app after the `status` event. A shell tab's harness is the one its latest root
     /// report's `app` names (a hand-typed agent, AC-AGENT-21); its record's kind stays a shell's, and its record
     /// keeps the agent's session its hook reported ([`super::Terminals::typed_report`], D41) until the prompt
     /// returns (OSC 133 A): the agent ended while the daemon watched. A shell tab's agent that is gone takes its
@@ -69,7 +68,12 @@ impl Report {
             status, marks, harness, ..
         } = &mut *info;
         let held = marks.unread_hold;
-        let applied = attention::apply(status, event, true, || self.host.watched(terminal), marks, now);
+        let app = match event {
+            Event::Report(report) if !report.app.is_empty() => Some(report.app),
+            _ => status.app.as_deref(),
+        };
+        let reports_done = harness::reports_done(app);
+        let applied = attention::apply(status, event, reports_done, || self.host.watched(terminal), marks, now);
         if held && !marks.unread_hold {
             store_release(&*self.records, terminal);
         }
@@ -80,7 +84,7 @@ impl Report {
         if applied.changed || settled {
             status_changed(terminal, status, &*self.host, &*self.records);
             if let Some(reason) = applied.attention {
-                self.host.to_app(&EventBody::Attention(Attention {
+                self.host.to_apps(&EventBody::Attention(Attention {
                     terminal: terminal.clone(),
                     reason,
                 }));

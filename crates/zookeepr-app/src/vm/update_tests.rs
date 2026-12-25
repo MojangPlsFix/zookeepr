@@ -20,6 +20,13 @@ fn found(newer: Option<&str>) -> Answer {
     }
 }
 
+impl Updates {
+    /// The list was read, at a time that does not matter.
+    fn listed_now(&mut self, answer: Answer) {
+        self.answered(Checked::Listed(answer), 0);
+    }
+}
+
 const RUNNING: &str = "0.1.0-alpha.3";
 
 fn started(memory: Memory) -> Updates {
@@ -39,29 +46,20 @@ fn restarted(old: &Updates, as_version: &str) -> Updates {
 }
 
 #[test]
-fn a_newer_release_is_told_once_and_stays_until_it_runs() {
+fn a_newer_release_stays_until_it_runs() {
     let mut updates = started(Memory::default());
     assert_eq!((updates.offer(), updates.card()), (None, None));
-    assert_eq!(updates.answered(found(None)), None);
-    assert_eq!(
-        updates.answered(found(Some("0.1.0-alpha.4"))),
-        Some(version("0.1.0-alpha.4"))
-    );
-    assert_eq!(updates.answered(found(Some("0.1.0-alpha.4"))), None, "the next day");
-    // Offline after a restart: still there, without another notification.
+    updates.listed_now(found(None));
+    assert_eq!(updates.offer(), None);
+    updates.listed_now(found(Some("0.1.0-alpha.4")));
+    // Offline after a restart: still there.
     let mut updates = restarted(&updates, RUNNING);
     assert_eq!(updates.offer(), Some(&release("0.1.0-alpha.4")));
-    assert_eq!(updates.answered(found(Some("0.1.0-alpha.4"))), None);
-    assert_eq!(
-        updates.answered(found(Some("0.1.0"))),
-        Some(version("0.1.0")),
-        "a newer one is told"
-    );
-    // Withdrawn: gone; back to one already told: no second notification.
-    assert_eq!(updates.answered(found(None)), None);
-    assert_eq!(updates.offer(), None);
-    assert_eq!(updates.answered(found(Some("0.1.0-alpha.4"))), None);
-    assert!(updates.offer().is_some());
+    updates.listed_now(found(Some("0.1.0")));
+    assert_eq!(updates.offer(), Some(&release("0.1.0")), "a newer one takes its place");
+    updates.listed_now(found(None));
+    assert_eq!(updates.offer(), None, "withdrawn");
+    updates.listed_now(found(Some("0.1.0-alpha.4")));
     // Opening and closing its card keeps it.
     updates.card_opened();
     updates.card_closed();
@@ -72,7 +70,7 @@ fn a_newer_release_is_told_once_and_stays_until_it_runs() {
 fn an_older_or_equal_answer_offers_nothing() {
     for text in [RUNNING, "0.1.0-alpha.2", "0.0.9"] {
         let mut updates = started(Memory::default());
-        assert_eq!(updates.answered(found(Some(text))), None, "{text}");
+        updates.listed_now(found(Some(text)));
         assert_eq!(updates.card(), None, "{text}");
     }
 }
@@ -81,7 +79,7 @@ fn an_older_or_equal_answer_offers_nothing() {
 fn news_show_once_after_an_update() {
     // Told before the update: known without asking.
     let mut old = started(Memory::default());
-    old.answered(found(Some("0.1.0-alpha.4")));
+    old.listed_now(found(Some("0.1.0-alpha.4")));
     let mut updates = restarted(&old, "0.1.0-alpha.4");
     let card = updates.card().unwrap();
     assert_eq!(card.title, "Updated to zookeepr 0.1.0-alpha.4");
@@ -102,14 +100,14 @@ fn news_show_once_after_an_update() {
     let mut updates = restarted(&old, "0.1.0-alpha.5");
     assert!(!updates.unseen());
     let running = || Some(release("0.1.0-alpha.5"));
-    updates.answered(Answer {
+    updates.listed_now(Answer {
         newer: None,
         running: running(),
     });
     assert_eq!(updates.card().unwrap().title, "Updated to zookeepr 0.1.0-alpha.5");
     updates.card_opened();
     updates.card_closed();
-    updates.answered(Answer {
+    updates.listed_now(Answer {
         newer: None,
         running: running(),
     });
@@ -117,14 +115,14 @@ fn news_show_once_after_an_update() {
 
     // A first start, the same version again and an older one have none.
     let mut first = started(Memory::default());
-    first.answered(Answer {
+    first.listed_now(Answer {
         newer: None,
         running: Some(release(RUNNING)),
     });
     assert!(!first.unseen());
     for again in [RUNNING, "0.1.0-alpha.2"] {
         let mut updates = restarted(&first, again);
-        updates.answered(Answer {
+        updates.listed_now(Answer {
             newer: None,
             running: Some(release(again)),
         });
@@ -136,13 +134,13 @@ fn news_show_once_after_an_update() {
 #[test]
 fn news_without_points_do_not_show() {
     let mut old = started(Memory::default());
-    old.answered(found(Some("0.1.0-alpha.4")));
+    old.listed_now(found(Some("0.1.0-alpha.4")));
     let mut updates = restarted(&old, "0.1.0-alpha.5");
     let silent = Release {
         version: version("0.1.0-alpha.5"),
         in_short: Vec::new(),
     };
-    updates.answered(Answer {
+    updates.listed_now(Answer {
         newer: None,
         running: Some(silent),
     });
@@ -154,7 +152,7 @@ fn news_without_points_do_not_show() {
 fn update_now_goes_from_download_to_installer_to_restart() {
     let mut updates = started(Memory::default());
     assert_eq!(updates.start(), None, "nothing to install");
-    updates.answered(found(Some("0.1.0-alpha.4")));
+    updates.listed_now(found(Some("0.1.0-alpha.4")));
     let card = updates.card().unwrap();
     assert_eq!(card.title, "zookeepr 0.1.0-alpha.4 is available");
     assert_eq!((card.action, card.failed), (Some(Action::Update), false));
@@ -163,8 +161,8 @@ fn update_now_goes_from_download_to_installer_to_restart() {
     assert_eq!(updates.start(), None, "a second click");
     let card = updates.card().unwrap();
     assert_eq!((card.note.as_deref(), card.action), (Some(DOWNLOADING), None));
-    // The day's check does not swap the release being installed.
-    assert_eq!(updates.answered(found(Some("0.1.0-alpha.5"))), None);
+    // The hour's check does not swap the release being installed.
+    updates.listed_now(found(Some("0.1.0-alpha.5")));
     assert_eq!(updates.offer(), Some(&release("0.1.0-alpha.4")));
     assert!(updates.stepped(Ok(())));
     assert_eq!(updates.card().unwrap().note.as_deref(), Some(INSTALLING));
@@ -177,7 +175,7 @@ fn update_now_goes_from_download_to_installer_to_restart() {
 fn a_failed_step_says_why_and_can_be_tried_again() {
     for steps in [0, 1] {
         let mut updates = started(Memory::default());
-        updates.answered(found(Some("0.1.0-alpha.4")));
+        updates.listed_now(found(Some("0.1.0-alpha.4")));
         updates.start();
         for _ in 0..steps {
             assert!(updates.stepped(Ok(())));
@@ -199,25 +197,160 @@ fn a_failed_step_says_why_and_can_be_tried_again() {
     }
 }
 
+/// AC-PKG-30: when the clock asks again, by a window's focus and by the timer; the timer comes a little later, never
+/// sooner.
 #[test]
-fn a_focused_window_asks_again_after_a_day_or_sooner_after_a_failure() {
+fn the_clock_asks_every_hour_and_after_a_failure_as_allowed() {
+    const HOUR: u64 = 3_600_000;
+    const RETRY: u64 = 300_000;
     let mut updates = started(Memory::default());
     assert!(!updates.due(u64::MAX), "the first check is the start's");
-    updates.asked(1_000);
+    assert!(updates.ask(false));
     assert!(!updates.due(u64::MAX), "it still runs");
-    updates.unanswered();
-    assert!(!updates.due(1_000 + RETRY_MS - 1) && updates.due(1_000 + RETRY_MS));
-    updates.asked(2_000);
-    updates.answered(found(None));
-    assert!(!updates.due(2_000 + CHECK_EVERY_MS - 1) && updates.due(2_000 + CHECK_EVERY_MS));
-    assert!(!updates.due(0), "the clock was set back");
+    let refused = |wait_s| Some(CheckFailure::Refused { wait_s });
+    for (failed, focus, timer) in [
+        (None, HOUR, HOUR),
+        (Some(CheckFailure::Unreachable), RETRY, HOUR),
+        (Some(CheckFailure::Unusable), RETRY, HOUR),
+        (refused(60), RETRY, HOUR),
+        (refused(1800), HOUR / 2, HOUR),
+        (refused(7200), 2 * HOUR, 2 * HOUR),
+    ] {
+        updates.ask(false);
+        match failed {
+            None => updates.answered(Checked::Unchanged, 1_000),
+            Some(why) => updates.unanswered(why, 1_000),
+        }
+        assert!(!updates.due(1_000 + focus - 1), "{failed:?}");
+        assert!(updates.due(1_000 + focus), "{failed:?}");
+        assert!(!updates.due(0), "the clock was set back");
+        assert_eq!(updates.next_ms(0), timer, "{failed:?}");
+        assert_eq!(updates.next_ms(SHIFT_MS), timer + SHIFT_MS);
+        for chance in [1, SHIFT_MS + 1, u64::MAX] {
+            assert!((timer..=timer + SHIFT_MS).contains(&updates.next_ms(chance)));
+        }
+        assert_ne!(updates.next_ms(1), updates.next_ms(2), "apart from each other");
+    }
+}
+
+/// AC-PKG-30: one check at a time, and the user who asks during one waits for its answer.
+#[test]
+fn a_check_that_runs_answers_whoever_asks() {
+    let mut updates = started(Memory::default());
+    assert!(updates.ask(false) && !updates.asked_by_hand());
+    assert!(!updates.ask(true) && updates.asked_by_hand());
+    assert!(
+        !updates.ask(false) && updates.asked_by_hand(),
+        "the clock does not take it back"
+    );
+    updates.unanswered(CheckFailure::Unreachable, 0);
+    assert!(!updates.asked_by_hand());
+    assert!(updates.ask(true) && !updates.ask(true), "a second click");
+}
+
+/// AC-PKG-30: the release a check need not read again, and what that it is still the latest means.
+#[test]
+fn an_unchanged_latest_release_keeps_what_is_known() {
+    let mut old = started(Memory::default());
+    assert_eq!(old.known(), Some(version(RUNNING)));
+    old.listed_now(found(Some("0.1.0-alpha.4")));
+    assert_eq!(old.known(), Some(version("0.1.0-alpha.4")));
+    old.answered(Checked::Unchanged, 0);
+    assert_eq!(old.offer(), Some(&release("0.1.0-alpha.4")));
+    // Its own "In short" is missing after an update by hand: only the list has it.
+    let mut updated = restarted(&old, "0.1.0-alpha.5");
+    assert_eq!(updated.known(), None);
+    updated.listed_now(found(None));
+    assert_eq!(updated.known(), Some(version("0.1.0-alpha.5")));
+}
+
+/// AC-CONFIG-18: with the switch off a check by hand still finds and offers a release; turning it off once more
+/// hides the notice, and the row goes on offering it.
+#[test]
+fn a_check_by_hand_works_with_the_switch_off() {
+    let mut updates = started(Memory::default());
+    updates.enable(false);
+    assert!(updates.ask(true));
+    updates.listed_now(found(Some("0.1.0-alpha.4")));
+    assert!(updates.card().is_some());
+    updates.enable(false);
+    assert_eq!((updates.card(), updates.start()), (None, None));
+    let row = updates.line(|_| "14:05".to_owned());
+    assert_eq!(row.action, Some(Action::Update));
+    assert_eq!(updates.start_by_hand(), Some(version("0.1.0-alpha.4")));
+    assert_eq!(updates.card().unwrap().note.as_deref(), Some(DOWNLOADING));
+}
+
+/// AC-CONFIG-18: what the version's row says, from the start to an update.
+#[test]
+fn the_row_says_when_it_asked_and_what_came_out() {
+    let mut updates = started(Memory::default());
+    let row = |updates: &Updates| {
+        let line = updates.line(|at| format!("[{at}]"));
+        assert_eq!((line.version.as_str(), line.checks), (RUNNING, true));
+        (line.about, line.action)
+    };
+    let says = |text: &str| (text.to_owned(), None);
+    assert_eq!(row(&updates), says("Not checked since zookeepr started."));
+    updates.ask(false);
+    assert_eq!(row(&updates), says("Checking…"));
+    updates.answered(Checked::Unchanged, 7);
+    assert_eq!(row(&updates), says("zookeepr is up to date. Last checked: [7]."));
+    for (why, text) in [
+        (
+            CheckFailure::Unreachable,
+            "GitHub could not be reached. Is this computer online? Last tried: [9].",
+        ),
+        (
+            CheckFailure::Refused { wait_s: 60 },
+            "GitHub takes no more requests from this network until [60009]. Last tried: [9].",
+        ),
+        (
+            CheckFailure::Unusable,
+            "GitHub gave no usable answer. Try again later. Last tried: [9].",
+        ),
+        (
+            CheckFailure::Local,
+            "The check did not run. The log says why. Last tried: [9].",
+        ),
+    ] {
+        updates.unanswered(why, 9);
+        assert_eq!(row(&updates), says(text));
+    }
+    let offers = |text: &str| (text.to_owned(), Some(Action::Update));
+    updates.answered(Checked::Listed(found(Some("0.1.0-alpha.4"))), 9);
+    assert_eq!(row(&updates), offers("0.1.0-alpha.4 is available. Last checked: [9]."));
+    updates.unanswered(CheckFailure::Unreachable, 9);
+    assert_eq!(
+        row(&updates),
+        offers("0.1.0-alpha.4 is available. GitHub could not be reached. Is this computer online? Last tried: [9].")
+    );
+    updates.answered(Checked::Unchanged, 9);
+    updates.start();
+    assert_eq!(
+        row(&updates),
+        says("0.1.0-alpha.4 is available. Downloading… Last checked: [9].")
+    );
+    updates.stepped(Ok(()));
+    assert_eq!(
+        row(&updates),
+        says("0.1.0-alpha.4 is available. Installing… Last checked: [9].")
+    );
+    updates.stepped(Err("no space left".into()));
+    assert_eq!(
+        row(&updates),
+        offers("0.1.0-alpha.4 is available. The update failed, nothing was changed: no space left. Last checked: [9].")
+    );
+    // Withdrawn after that: nothing is left to say about it.
+    updates.listed_now(found(None));
+    assert_eq!(row(&updates), says("zookeepr is up to date. Last checked: [0]."));
 }
 
 /// Windows installs after the app quit: what failed there is told by the version that starts again.
 #[test]
 fn a_failure_after_the_quit_shows_at_the_next_start() {
     let mut old = started(Memory::default());
-    old.answered(found(Some("0.1.0-alpha.4")));
+    old.listed_now(found(Some("0.1.0-alpha.4")));
     let again = |running: &str| {
         Updates::new(
             version(running),
@@ -238,14 +371,14 @@ fn a_failure_after_the_quit_shows_at_the_next_start() {
 #[test]
 fn a_new_version_that_ran_for_a_moment_leaves_the_failure_to_tell() {
     let mut old = started(Memory::default());
-    old.answered(found(Some("0.1.0-alpha.4")));
+    old.listed_now(found(Some("0.1.0-alpha.4")));
     let mut new = restarted(&old, "0.1.0-alpha.4");
     new.card_opened();
     let running = |newer: Option<&str>| Answer {
         newer: newer.map(release),
         running: Some(release("0.1.0-alpha.4")),
     };
-    new.answered(running(None));
+    new.listed_now(running(None));
     let back = |new: &Updates| {
         let memory = new.memory().clone();
         Updates::new(version(RUNNING), memory, true, true, Some("it ended".into()))
@@ -254,26 +387,34 @@ fn a_new_version_that_ran_for_a_moment_leaves_the_failure_to_tell() {
     assert!(card.failed && back(&new).unseen());
     assert_eq!(card.title, "zookeepr 0.1.0-alpha.4 is available");
     // The next release takes its place.
-    new.answered(running(Some("0.1.0-alpha.5")));
+    new.listed_now(running(Some("0.1.0-alpha.5")));
     assert_eq!(new.offer(), Some(&release("0.1.0-alpha.5")));
-    new.answered(running(None));
+    new.listed_now(running(None));
     assert_eq!(new.memory().offer, None, "withdrawn");
 }
 
 #[test]
 fn an_installation_of_someone_else_gets_the_command() {
     let mut updates = Updates::new(version(RUNNING), Memory::default(), true, false, None);
-    updates.answered(found(Some("0.1.0-alpha.4")));
+    updates.listed_now(found(Some("0.1.0-alpha.4")));
     let card = updates.card().unwrap();
     assert_eq!((card.command, card.action), (Some(COMMAND), Some(Action::Copy)));
     assert_eq!(card.note.as_deref(), Some(BY_HAND));
     assert_eq!(updates.start(), None);
+    let row = updates.line(|_| "14:05".to_owned());
+    assert_eq!(
+        (row.about, row.action),
+        (
+            format!("0.1.0-alpha.4 is available. {NOT_OURS} Last checked: 14:05."),
+            Some(Action::Copy)
+        )
+    );
 }
 
 #[test]
 fn the_switch_hides_the_offer_and_turning_it_on_asks() {
     let mut updates = started(Memory::default());
-    updates.answered(found(Some("0.1.0-alpha.4")));
+    updates.listed_now(found(Some("0.1.0-alpha.4")));
     assert!(!updates.enable(true), "it was on");
     assert!(!updates.enable(false));
     assert_eq!((updates.offer(), updates.card()), (None, None));
@@ -289,7 +430,7 @@ fn the_switch_hides_the_offer_and_turning_it_on_asks() {
 #[test]
 fn the_switch_hides_the_news() {
     let mut old = started(Memory::default());
-    old.answered(found(Some("0.1.0-alpha.4")));
+    old.listed_now(found(Some("0.1.0-alpha.4")));
     let updated = |enabled| Updates::new(version("0.1.0-alpha.4"), old.memory().clone(), enabled, true, None);
     let mut off = updated(false);
     assert_eq!((off.card(), off.unseen()), (None, false));
@@ -305,7 +446,7 @@ fn the_switch_hides_the_news() {
     assert!(!restarted(&waiting, "0.1.0-alpha.4").unseen());
     let mut asked = restarted(&old, "0.1.0-alpha.5");
     asked.enable(false);
-    asked.answered(Answer {
+    asked.listed_now(Answer {
         newer: None,
         running: Some(release("0.1.0-alpha.5")),
     });
@@ -367,26 +508,34 @@ fn a_quote_in_a_path_does_not_end_the_powershell_literal() {
     }
 }
 
-/// AC-PKG-30: the notification of a newer zookeepr belongs to no terminal, and its click is told apart from a tab's.
+/// AC-CLI-52: what an agent is told, and when it is asked for again.
 #[test]
-fn the_notification_is_told_apart() {
-    use crate::vm::attention::{Facts, Notifier, Route, click_target};
-    let mut notifier = Notifier::new(Route::FdoAppIcon);
-    let tab = serde_json::from_value(serde_json::json!({"body": "from a tab"})).unwrap();
-    let facts = Facts {
-        enabled: true,
-        watched: false,
-        now_ms: 0,
-        session: None,
+fn an_agent_is_told_the_last_answer_until_it_is_old() {
+    let time = |at: u64| at.to_string();
+    let told = |updates: &Updates| {
+        let told = updates.told(time);
+        (told.state, told.newest, told.checked_ms, told.reason.is_some())
     };
-    let tab = notifier.on_notify("native", &tab, facts).expect("a toast");
-    let toast = notifier.on_update("zookeepr 0.2.0 is available".into(), TOAST_BODY, 0);
+    let text = |version: &str| Some(version.to_owned());
+    let mut updates = started(Memory::default());
+    assert!(!updates.asking() && !updates.answers(0));
+    assert_eq!(told(&updates), (UpdateState::Unknown, None, None, false));
+    updates.unanswered(CheckFailure::Unreachable, 1_000);
+    assert_eq!(told(&updates), (UpdateState::Unknown, None, Some(1_000), true));
+    assert!(updates.answers(60_999) && !updates.answers(61_000));
+
+    assert!(updates.ask(false) && updates.asking());
+    updates.answered(Checked::Listed(found(None)), 100_000);
+    assert!(!updates.asking());
     assert_eq!(
-        (toast.title.as_str(), toast.body.as_str()),
-        ("zookeepr 0.2.0 is available", TOAST_BODY)
+        told(&updates),
+        (UpdateState::Current, text(RUNNING), Some(100_000), false)
     );
-    assert_eq!((toast.kind.name(), toast.terminal), ("update", None));
-    assert!(notifier.is_update(toast.id) && !notifier.is_update(tab.id));
-    let (env, terminal) = notifier.clicked(toast.id).expect("kept");
-    assert_eq!(click_target(env, terminal, &[]), None);
+
+    updates.answered(Checked::Listed(found(Some("0.1.0-alpha.4"))), 200_000);
+    updates.unanswered(CheckFailure::Refused { wait_s: 600 }, 300_000);
+    let newer = (UpdateState::Newer, text("0.1.0-alpha.4"), Some(300_000), true);
+    assert_eq!(told(&updates), newer);
+    assert!(updates.answers(899_999), "GitHub still refuses");
+    assert!(!updates.answers(300_000 + CHECK_EVERY_MS), "it takes requests again");
 }

@@ -9,7 +9,7 @@
 # the two test gates) fails its job, and `publish` needs every job, so no release is created.
 # The gates judge the nightly runs of the tagged commit (ci/release-gate.py; a run is dispatched when there is none and
 # waited for, so a gate can take hours; a dry run on a branch does the same for the branch's commit). `mutation-gate`:
-# every skip has its reason, the 16 shard jobs of mutants-nightly.yml succeeded, and ci/mutants-report.sh (caught +
+# every skip has its reason, the 16 shard jobs of mutants-weekly.yml succeeded, and ci/mutants-report.sh (caught +
 # timeout over caught + timeout + missed, >= 90 %) judges their results: all 16 readable with a successful baseline and
 # at least one mutant judged. `e2e-gate`: e2e-linux-full, e2e-windows-full, e2e-wsl (WSL1), int-linux-full,
 # int-windows-full, systemd-linux, offline-guard, git-matrix and shell-matrix are green, and a stable tag's commit has a passing WSL2 record (the note refs/notes/e2e-wsl2 of `just win-e2e-wsl2`); a pre-release
@@ -82,11 +82,11 @@ jobs:
     needs: version
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --user root
+      options: --init --user root
     timeout-minutes: 90
     permissions:
       contents: read
@@ -104,7 +104,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           targets: x86_64-unknown-linux-musl
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just@1.59.0
       - name: fetch
@@ -135,7 +135,7 @@ jobs:
     needs: [version, linux]
     runs-on: ubuntu-24.04
     container:
-      image: ghcr.io/mojangplsfix/zookeepr/ci-linux-smoke@sha256:55df7997f678586f1da390206429796c6210776a929c81aa4eb0d3bdc037bb59
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux-smoke@sha256:f3f3d50cb8018fa7fac47722ae10d28be96f3c7bd97468a1f05c96f68ce92d1d
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -176,7 +176,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just@1.59.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

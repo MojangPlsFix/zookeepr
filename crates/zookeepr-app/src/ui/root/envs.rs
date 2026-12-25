@@ -1,20 +1,22 @@
 //! Environment starts and the rail (M1.U16, M1.U17, D37): the start prompt and its commands, rail clicks, focus
-//! back to the terminal, the reconnect banner's actions and `Open logs`.
+//! back to the terminal, and `Open logs`.
 
 use gpui::{AppContext as _, Context, Window};
+use zookeepr_proto::model::EnvId;
 
 use super::RootView;
 use crate::conn::Launch;
 use crate::conn::env::Update;
 use crate::ui::window::AppConfig;
-use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
 use crate::vm::env_chooser::{self, Command, EnvOp};
 use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::settings::ServerAct;
 use crate::vm::wsl_id;
 
 impl RootView {
-    /// The panel notice's `Start <distro>`: the palette confirmation, never the start itself (AC-STATE-06).
+    /// The panel notice's action: a server is connected at once; `Start <distro>` opens the palette confirmation, never the
+    /// start itself (AC-STATE-06).
     pub(super) fn ask_to_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.session.as_ref().map(|s| s.env().spec.id.clone()) else {
             return;
@@ -24,6 +26,9 @@ impl RootView {
 
     /// The same confirmation for distro `id` (the Agents page's stopped line, M3.U12).
     pub(super) fn ask_to_start_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(id.parse(), Ok(EnvId::Ssh(_))) {
+            return self.server_act(id, ServerAct::Connect, window, cx);
+        }
         let Some(s) = &self.session else { return };
         let envs = &s.rail.read(cx).model().envs;
         let Some((palette, prompt)) = env_chooser::start_confirmation(envs, id) else {
@@ -50,7 +55,9 @@ impl RootView {
     /// its launch and connects only if it runs now (AC-RAIL-22, D37). Deferred to the window, which showing
     /// another environment needs.
     pub(super) fn follow_hidden(&mut self, cx: &mut Context<Self>) {
-        let Some(handle) = self.window else { return };
+        let Some(handle) = self.window else {
+            return self.reconcile_hidden(None, cx);
+        };
         let root = cx.weak_entity();
         cx.defer(move |cx| {
             // A window closed meanwhile takes the root's session with it or leaves nothing to show.
@@ -88,6 +95,7 @@ impl RootView {
                 self.connect_shown(env, name, cx);
             }
         }
+        self.reconcile_servers(window, cx);
         self.refresh_rail(cx);
         cx.notify();
     }
@@ -114,15 +122,12 @@ impl RootView {
         }
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
-        s.linked[env] = false;
-        s.retry[env] = None;
-        s.stale[env] = true;
+        s.envs[env].linked = false;
+        s.retry.remove(&env);
+        s.envs[env].stale = true;
         let updates: Vec<Update> = s.envs[env].set_launch(launch, now);
         for update in updates {
-            match window.as_deref_mut() {
-                Some(window) => self.apply(env, update, window, cx),
-                None => self.apply_headless(env, update, cx),
-            }
+            self.apply(env, update, window.as_deref_mut(), cx);
         }
     }
 
@@ -133,7 +138,7 @@ impl RootView {
             return;
         };
         let Some(s) = self.session.as_mut() else { return };
-        s.retry[env] = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let distro = name.clone();
             let running = cx.background_executor().spawn(async move { query(&distro) }).await;
             crate::ui::press::released(cx).await;
@@ -147,13 +152,14 @@ impl RootView {
                     cx.global_mut::<AppConfig>().set_distro_state(&name, state);
                 }
                 if let Some(s) = this.session.as_mut() {
-                    s.linked[env] = true;
+                    s.envs[env].linked = true;
                 }
                 this.spawn_link(env, cx);
                 this.refresh_rail(cx);
                 cx.notify();
             });
-        }));
+        });
+        s.retry.insert(env, task);
     }
 
     /// Distro `name` was found not running: it is drawn stopped and boots only when started from the app (D37).
@@ -163,7 +169,7 @@ impl RootView {
             cx.global_mut::<AppConfig>().set_distro_state(name, EnvState::Stopped);
         }
         if let Some(s) = self.session.as_mut() {
-            s.linked[env] = false;
+            s.envs[env].linked = false;
         }
         self.refresh_rail(cx);
         cx.notify();
@@ -191,7 +197,7 @@ impl RootView {
             cx.notify();
             return;
         }
-        s.linked[env] = true;
+        s.envs[env].linked = true;
         self.spawn_link(env, cx);
         self.refresh_phase(window, cx);
     }
@@ -200,7 +206,7 @@ impl RootView {
         match action {
             RailAction::SelectEnv(id) => {
                 // An open palette may still name a distro that was unregistered meanwhile.
-                if unregistered(&id, cx) {
+                if gone(&id, cx) {
                     return;
                 }
                 self.leave_settings(window, cx);
@@ -212,22 +218,33 @@ impl RootView {
                     // What the old environment had open goes with it: dialogs, the Edit modal and the palette
                     // close as Cancel, and its notice is cleared, so nothing confirms against the new one.
                     let dismissed = self.dismiss_overlays(cx);
-                    self.switch_env(i, cx);
-                    self.refresh_phase(window, cx);
-                    self.refresh_tabs(window, cx);
-                    self.push_views(window, cx);
+                    self.show_env_at(i, window, cx);
                     if dismissed {
-                        self.focus_terminal(window, cx);
+                        self.focus_shown(window, cx);
                     }
+                    self.hurry_servers(cx);
                 }
             }
+            RailAction::AddServer => {
+                self.run_action(super::servers::SERVER_ADD, window, cx);
+            }
+            RailAction::Menu(id) => self.open_env_menu(&id, window, cx),
+            RailAction::Move { id, to } => self.move_env(&id, to, cx),
             RailAction::OpenErrors => self.open_errors(window, cx),
             RailAction::OpenSettings => self.toggle_settings(window, cx),
-            RailAction::Leave => self.focus_terminal(window, cx),
+            RailAction::Leave => self.focus_shown(window, cx),
             RailAction::OpenSearch => self.open_search(window, cx),
             RailAction::OpenUsage(provider) => self.toggle_usage(provider, window, cx),
             RailAction::OpenUpdate => self.toggle_update(window, cx),
         }
+    }
+
+    /// Makes environment `i` the selected one in the window; what is open over it stays.
+    pub(super) fn show_env_at(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_env(i, cx);
+        self.refresh_phase(window, cx);
+        self.refresh_tabs(window, cx);
+        self.push_views(window, cx);
     }
 
     /// Makes environment `i` the selected one, window or not; what shows it is refreshed by the caller.
@@ -244,61 +261,6 @@ impl RootView {
         self.ui.selected_env = Some(s.envs[i].spec.id.clone());
         self.changed(cx);
         self.feed_tree(i, cx);
-    }
-
-    /// Focus back to the work column: the open settings page, else the visible terminal, else the root.
-    pub(super) fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(page) = self.settings().cloned() {
-            page.update(cx, |page, cx| page.refocus(window, cx));
-            return;
-        }
-        match self.session.as_ref().and_then(|s| s.active.clone()) {
-            Some(id) => {
-                if let Some(s) = self.session.as_ref() {
-                    s.mirrors.focus(&id, window, cx);
-                }
-            }
-            None => window.focus(&self.focus, cx),
-        }
-    }
-
-    /// The banner's action `label`: "Restart core" retries at once (spawn-if-absent), "Open logs folder" opens
-    /// the state dir, the update banner's action restarts the core: a refusing one, or (the user's confirmation,
-    /// D11) a connected one of another build.
-    pub(super) fn banner_action(&mut self, label: &str, cx: &mut Context<Self>) {
-        if label == OPEN_LOGS {
-            self.open_logs(cx);
-            return;
-        }
-        if label == RESUME_ALL {
-            if let Some(s) = self.session.as_mut() {
-                s.envs[s.selected].resume_all();
-            }
-            return;
-        }
-        let now = self.now_ms(cx);
-        let Some(s) = self.session.as_mut() else { return };
-        let env = s.selected;
-        match s.envs[env].state.phase() {
-            Phase::Refused { .. } => {
-                // The refusing core drains and exits; its link's end reconnects (AC-UPG-11). Already gone: now.
-                s.envs[env].state.restart();
-                if !s.envs[env].restart_core() {
-                    s.envs[env].state.lost(now);
-                    self.schedule_retry(env, cx);
-                }
-            }
-            Phase::Connected => {
-                // The update banner (AC-STATE-12): the core drains and exits, and the link's end reconnects to the
-                // app's own build.
-                s.envs[env].restart_core();
-                cx.notify();
-            }
-            _ => {
-                s.envs[env].state.restart();
-                self.schedule_retry(env, cx);
-            }
-        }
     }
 
     pub(super) fn open_logs(&mut self, cx: &mut Context<Self>) {
@@ -322,19 +284,29 @@ pub(super) fn setting_up(id: &str, cx: &gpui::App) -> bool {
     wsl_id::distro_of(id).is_some_and(|name| cx.try_global::<AppConfig>().is_some_and(|c| c.setting_up(name)))
 }
 
-/// Whether the rail lists environment `id`: the native one, or a registered distro that is not hidden.
+/// Whether the rail lists environment `id`: the native one, or a registered distro or a server that is not hidden.
 pub(super) fn on_rail(id: &str, cx: &gpui::App) -> bool {
-    let Some(name) = wsl_id::distro_of(id) else {
-        return id == NATIVE_ID;
+    let Ok(env) = id.parse() else { return false };
+    let shown = |known: &dyn Fn(&AppConfig) -> bool| {
+        cx.try_global::<AppConfig>()
+            .is_some_and(|c| !c.config().environments.is_hidden(id) && known(c))
     };
-    cx.try_global::<AppConfig>()
-        .is_some_and(|c| !c.config().environments.is_hidden(id) && c.distros().iter().any(|d| d.name == name))
+    match env {
+        EnvId::Native => true,
+        EnvId::Wsl(name) => shown(&|c| c.distros().iter().any(|d| d.name == name)),
+        EnvId::Ssh(key) => shown(&|c| c.config().servers.contains_key(key.as_str())),
+    }
 }
 
-/// Whether `id` names a WSL distro that is no longer registered; false without an [`AppConfig`] (fixtures).
-fn unregistered(id: &str, cx: &gpui::App) -> bool {
-    wsl_id::distro_of(id).is_some()
-        && cx
-            .try_global::<AppConfig>()
-            .is_some_and(|c| !c.distros().iter().any(|d| wsl_env_id(&d.name) == id))
+/// Whether `id` names a WSL distro that is no longer registered or a server that `config.toml` has no more; false without
+/// an [`AppConfig`] (fixtures).
+pub(super) fn gone(id: &str, cx: &gpui::App) -> bool {
+    let Some(config) = cx.try_global::<AppConfig>() else {
+        return false;
+    };
+    match id.parse() {
+        Ok(EnvId::Native) | Err(_) => false,
+        Ok(EnvId::Wsl(name)) => !config.distros().iter().any(|d| d.name == name),
+        Ok(EnvId::Ssh(key)) => !config.config().servers.contains_key(key.as_str()),
+    }
 }

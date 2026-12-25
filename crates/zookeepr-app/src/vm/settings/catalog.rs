@@ -1,6 +1,14 @@
 //! The settings page's categories: what it says about each key of `config.toml` and about the actions that belong
 //! beside them, in page order. A key without an entry here fails `fast_settings` (AC-CONFIG-07).
 
+use crate::vm::server_dialog::ADD_TITLE;
+use crate::vm::update;
+
+/// The action that opens `config.toml`.
+pub const CONFIG_OPEN: &str = "config.open";
+/// The action that adds a server.
+pub const SERVER_ADD: &str = "server.add";
+
 /// When a change of a key shows, where that is not at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum From {
@@ -94,10 +102,18 @@ pub const SECTIONS: [Section; 6] = [
             entry(
                 "app.check_updates",
                 "Check for updates",
-                "Asks GitHub for a newer zookeepr at the start and once a day.",
+                "Asks GitHub for a newer zookeepr at the start and every hour.",
             ),
+            // It says what the check found.
             Item::Action(Action {
-                id: "config.open",
+                id: update::CHECK,
+                title: "Version",
+                about: "",
+                button: "Check now",
+                name: "Check now for a newer zookeepr",
+            }),
+            Item::Action(Action {
+                id: CONFIG_OPEN,
                 title: "Config file",
                 about: "Every setting is a line in config.toml, which you can also edit by hand.",
                 button: "Open",
@@ -152,11 +168,21 @@ pub const SECTIONS: [Section; 6] = [
     },
     Section {
         title: "Environments",
-        items: &[entry(
-            "environments.hidden",
-            "Environments in the rail",
-            "The WSL distros the rail shows.",
-        )],
+        items: &[
+            entry(
+                "environments.hidden",
+                "Environments in the rail",
+                "The WSL distros the rail shows.",
+            ),
+            // The servers stand below it.
+            Item::Action(Action {
+                id: SERVER_ADD,
+                title: "Linux servers",
+                about: "Servers you reach with SSH. Terminals and agents run there and go on without zookeepr.",
+                button: "Add",
+                name: ADD_TITLE,
+            }),
+        ],
     },
     Section {
         title: "Agents",

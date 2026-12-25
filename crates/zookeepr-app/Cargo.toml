@@ -130,6 +130,7 @@ embed-resource = "3"
 name = "zookeepr-app"
 path = "src/main.rs"
 required-features = ["gui"]
+test = false
 
 # The pixel/UI suite: one binary, one shared GPU device (TEST-PLAN §2.1). `just ui-test` runs it.
 [[test]]
@@ -220,11 +221,40 @@ name = "windows_job"
 path = "tests/windows_job.rs"
 required-features = ["gui"]
 
+# Questions of Windows' own OpenSSH reach the app from any folder (AC-SSH-27, Windows).
+[[test]]
+name = "ssh_ask_windows"
+path = "tests/ssh_ask_windows.rs"
+required-features = ["gui"]
+
 # The WSL deploy (M1.W2, AC-WSL-01 – 05, 26 – 29, 31): Windows through `wsl.exe` into the throwaway distro named by
 # `ZOOKEEPR_TEST_WSL_DISTRO` (skipped without it); Linux under `/bin/sh` in a temp HOME.
 [[test]]
 name = "int_wsl_deploy"
 path = "tests/int_wsl_deploy.rs"
+
+# A server's connection (area SSH, slice B): `ssh`, the login shell and the script that installs and starts
+# the bridge, against the testkit's `sshd` (Linux), and against the real server of `ZOOKEEPR_TEST_SSH_SERVER` where one is named.
+[[test]]
+name = "ssh_connect"
+path = "tests/ssh_connect.rs"
+
+# The bundled Linux program in the layout of both release archives (AC-SSH-72).
+[[test]]
+name = "ssh_package"
+path = "tests/package.rs"
+
+# Taking zookeepr off a server (AC-SSH-43): the script, over the testkit's `sshd`, with a real core (needs
+# `target/e2e/bin`).
+[[test]]
+name = "ssh_remove"
+path = "tests/ssh_remove.rs"
+required-features = ["int-tests"]
+
+[[test]]
+name = "ssh_upload"
+path = "tests/ssh_upload.rs"
+required-features = ["int-tests"]
 
 # D53 on native Windows (M1.U3): a reader never finds `ui.json` missing or partial while `StdUiFs` saves it.
 [[test]]

@@ -12,7 +12,7 @@
 
     The one-line install (nothing it fetches carries a Mark of the Web):
       irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
-      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.5
+      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.6
 
     The release comes from, first match wins:
       -Archive FILE    a zookeepr-<ver>-windows-x86_64.zip, checked against SHA256SUMS (-Checksums, default: beside it)
@@ -28,7 +28,7 @@
     agents, session hooks and skills (`zookeepr agent hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
     the shortcut, the Installed apps entry, the Run value `zookeepr`, the toast registration and the PATH entry. It asks
     "Also delete settings and history?" (No by default; never with -Quiet or without a console): Yes, or -Purge, deletes
-    %APPDATA%\zookeepr, %LOCALAPPDATA%\zookeepr (an isolated ZOOKEEPR_HOME instead) and the zookeepr state in those
+    %APPDATA%\zookeepr, %LOCALAPPDATA%\zookeepr (an isolated ZOOKEEPR_HOME instead, of which files that are not zookeepr's stay) and the zookeepr state in those
     distros too. The instance is the installed one: the ZOOKEEPR_* variables its Start-menu shortcut gets (the user's
     environment in the registry), never this process's, which in a zookeepr terminal name that terminal's instance.
 
@@ -412,25 +412,101 @@ function Get-WslRoot([string]$ZkHome) {
 # `sh -s <stop|purge> <root> <isolated>` in a distro: `stop` exits 3 after stopping this install's core and hooks
 # there (0: none); `purge` deletes the instance's files. WSLENV may carry the caller's instance in: never used.
 $WslScript = @'
-unset ZOOKEEPR_SOCKET ZOOKEEPR_TERMINAL_ID ZOOKEEPR_ENV ZOOKEEPR_BIN_DIR ZOOKEEPR_HOME ZOOKEEPR_STATE_DIR
-root=$HOME/$2
-bin=$root/bin/zookeepr
-case $1 in
-stop)
-    [ -x "$bin" ] || exit 0
-    [ "$3" = 1 ] && export ZOOKEEPR_HOME="$root"
-    "$bin" core stop
-    "$bin" agent hooks remove
-    exit 3 ;;
-purge)
-    if [ "$3" = 1 ]; then
-        rm -rf "$root"
+main() {
+    unset ZOOKEEPR_SOCKET ZOOKEEPR_TERMINAL_ID ZOOKEEPR_ENV ZOOKEEPR_BIN_DIR ZOOKEEPR_HOME ZOOKEEPR_STATE_DIR
+    root=${HOME:?}/${2:?}
+    bin=$root/bin/zookeepr
+    case $1 in
+    stop)
+        [ -x "$bin" ] || exit 0
+        [ "$3" = 1 ] && export ZOOKEEPR_HOME="$root"
+        "$bin" core stop
+        "$bin" agent hooks remove
+        exit 3 ;;
+    purge)
+        if [ "$3" = 1 ]; then
+            clear_out "$root/state" && clear_out "$root" || exit 1
+            exit 0
+        fi
+        clear_out "${XDG_STATE_HOME:-$HOME/.local/state}/zookeepr" &&
+            clear_out "${XDG_CONFIG_HOME:-$HOME/.config}/zookeepr" || exit 1
+        # A zookeepr of the distro's own, installed there with install.sh, stays; its cores go.
+        if [ -e "$root/.install-manifest" ] || { [ -e "$bin" ] && [ ! -L "$bin" ]; }; then
+            for path in "$root"/core/* "$root"/core/.[!.]*; do
+                if ours "core/${path##*/}" && [ -e "$path" ]; then drop "$path" || exit 1; fi
+            done
+            # What the app of an older version put in the place of its command.
+            case $(readlink "$bin") in "$root/core"/*) drop "$bin" ;; esac
+        else
+            clear_out "$root"
+        fi ;;
+    esac
+}
+
+# ---- What zookeepr deletes (the same text in ssh-remove.sh, install.sh and install.ps1) ----
+
+# Whether $1 is a name that zookeepr gives something in one of its folders.
+ours() {
+    case $1 in
+        core.json* | workspace.json* | usage.json* | agent-versions.json* | setup.json* | errors.json* | app-errors.json*) ;;
+        ui.json* | config.toml* | core.log* | app.log* | holder.log* | core.lock | spawn.lock | errors.lock | app.lock) ;;
+        harness-hooks-noticed | terminal-bin | terminal-bin.new-* | zookeepr-toast.png) ;;
+        update/zookeepr-* | update/.zookeepr-update | update/SHA256SUMS | update/unpack.* | update/install.*) ;;
+        update/ready | update/error.txt) ;;
+        files/t_* | files/.staging* | hooks/*.json* | hooks/lock | resume/programs | resume/*.json* | envs/*.json*) ;;
+        core.sock | h-?????? | h-??????.json* | ask-????? | sl-t_*) ;;
+        run/core.sock | run/h-?????? | run/h-??????.json* | run/ask-????? | run/sl-t_*) ;;
+        core/newest | core/.newest-* | core/.tmp-* | core/.gc-* | core/[0-9]*.[0-9]*.[0-9]*-????????) ;;
+        bin/zookeepr | bin/.zookeepr-* | bin/zookeepr.tmp.*) ;;
+        *) return 1 ;;
+    esac
+}
+
+# Whether the folder $1 stands where zookeepr makes its folders. Nothing else is in those.
+usual() {
+    case $1 in
+        "$HOME/.local/share/zookeepr" | "$HOME/.local/state/zookeepr" | "$HOME/.config/zookeepr") ;;
+        "/run/user/$(id -u)/zookeepr" | "$HOME/.zookeepr-home"/[!./]*) ;;
+        *) return 1 ;;
+    esac
+}
+
+# Takes zookeepr's folder $1 away, or fails. Where a link or an XDG variable of yours leads, files of yours may be in it
+# too: there only what has a name of zookeepr's goes, and the folder itself when nothing else was in it.
+clear_out() {
+    for sub in '' core/ bin/ files/ hooks/ resume/ envs/ run/ update/; do
+        for path in "$1/$sub"* "$1/$sub".[!.]*; do
+            if ours "$sub${path##*/}" && { test -e "$path" || test -L "$path"; }; then drop "$path" || return; fi
+        done
+        if test -n "$sub" && test ! -L "$1/${sub%/}"; then rmdir -- "$1/${sub%/}" 2>/dev/null || :; fi
+    done
+    if test -L "$1"; then
+        rmdir -- "$(readlink -f -- "$1")" 2>/dev/null || :
+        drop "$1"
+    elif usual "$1" && test -e "$1"; then
+        drop "$1"
     else
-        rm -rf "$root/core" "${XDG_STATE_HOME:-$HOME/.local/state}/zookeepr" "${XDG_CONFIG_HOME:-$HOME/.config}/zookeepr"
-        [ -L "$bin" ] && rm -f "$bin"
-    fi ;;
-esac
-exit 0
+        rmdir -- "$1" 2>/dev/null || :
+    fi
+}
+
+# The only `rm` for more than one file, and the last thing here, so that no part of this text without the checks
+# before it can delete. It refuses whatever is not zookeepr's, whoever asks.
+drop() {
+    case ${HOME:?} in /*) ;; *) return 1 ;; esac
+    case $(cd -P -- "$HOME" && pwd) in / | // | '') return 1 ;; esac
+    if ours 'a file of yours' || usual "$HOME"; then return 1; fi
+    case ${1:?} in
+        */../* | */..) return 1 ;;
+        /*/zookeepr) usual "$1" || test -L "$1" || return 1 ;;
+        /*/zookeepr/*) usual "$1" || ours "${1##*/zookeepr/}" || return 1 ;;
+        *) usual "$1" || return 1 ;;
+    esac
+    rm -rf -- "${1:?}"
+}
+
+main "$@"
+exit
 '@ -replace "`r", ''
 
 function Get-Distros {
@@ -676,6 +752,82 @@ function Get-Payload($Loc, [string]$Work) {
     [pscustomobject]@{ Path = $payload; Version = $ver }
 }
 
+# ---- what is deleted -------------------------------------------------------------------------------------------------
+
+# Deletes $Path with everything in it. A junction or link goes, and what it leads to stays.
+function Remove-Tree([string]$Path) {
+    $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path))
+    if (Same-Dir $Path $root) { Fail "$Path is a drive, which is not zookeepr's to delete" }
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item -is [IO.DirectoryInfo] -and -not (Test-Link $item)) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $item.FullName -Force)) { Remove-Tree $child.FullName }
+    }
+    if ($item.Attributes -band [IO.FileAttributes]::ReadOnly) {
+        $item.Attributes = $item.Attributes -band -bnot [IO.FileAttributes]::ReadOnly
+    }
+    $item.Delete()
+}
+
+# By the kind of link: every folder in OneDrive is a reparse point too, and leads nowhere else.
+function Test-Link($Item) { $Item.LinkType -in 'Junction', 'SymbolicLink' }
+
+# What a release and this script put into an install dir: one that holds something else and no zookeepr is a folder of
+# yours, given as -InstallDir by mistake.
+$InstallNames = 'zookeepr*', 'ghostty-vt.dll', 'conpty', 'linux', 'icons', 'licenses', 'LICENSE*', 'THIRD-PARTY-NOTICES*',
+    'install.ps1', $OptionsFile, 'VERSION.txt'
+
+function Assert-OwnDirs($Loc) {
+    foreach ($dir in $Loc.Install, $Loc.Staging, $Loc.Previous) {
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        if (Test-Path -LiteralPath $dir -PathType Leaf) { Fail "$dir is a file: choose another -InstallDir" }
+        if ((Test-Path -LiteralPath (Join-Path $dir 'zookeepr-app.exe') -PathType Leaf) -or
+            (Test-Path -LiteralPath (Join-Path $dir $OptionsFile) -PathType Leaf)) { continue }
+        foreach ($name in @(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { $_.Name })) {
+            if (-not @($InstallNames | Where-Object { $name -like $_ })) {
+                Fail "$dir holds files that are not zookeepr's ($name): nothing was changed; choose another -InstallDir"
+            }
+        }
+    }
+}
+
+# The names zookeepr gives its files and folders below a settings or state folder (`ours` in $WslScript).
+$OwnNames = 'core.json*', 'workspace.json*', 'usage.json*', 'agent-versions.json*', 'setup.json*', 'errors.json*',
+    'app-errors.json*', 'ui.json*', 'config.toml*', 'core.log*', 'app.log*', 'holder.log*', 'core.lock', 'spawn.lock',
+    'errors.lock', 'app.lock', 'harness-hooks-noticed', 'terminal-bin', 'terminal-bin.new-*', 'zookeepr-toast.png',
+    'update\zookeepr-*', 'update\.zookeepr-update', 'update\SHA256SUMS', 'update\unpack.*', 'update\install.*',
+    'update\ready', 'update\error.txt', 'files\t_*', 'files\.staging*', 'hooks\*.json*', 'hooks\lock', 'resume\programs',
+    'resume\*.json*', 'envs\*.json*', 'core.sock', 'h-??????', 'h-??????.json*', 'run\core.sock', 'run\h-??????',
+    'run\h-??????.json*', 'run\ask-?????', 'run\sl-t_*', 'core\newest', 'core\.tmp-*', 'core\.gc-*',
+    'core\[0-9]*.[0-9]*.[0-9]*-????????', 'bin\zookeepr*', 'autostart\zookeepr*'
+
+# Takes zookeepr's folder $Dir away. In one that ZOOKEEPR_HOME, ZOOKEEPR_STATE_DIR or a link puts elsewhere only what has
+# one of $Names goes, and the folder itself when nothing else was in it.
+function Clear-Owned([string]$Dir, $Loc, [string[]]$Names = $OwnNames) {
+    if (-not (Test-Path -LiteralPath $Dir)) { return }
+    $item = Get-Item -LiteralPath $Dir -Force
+    $link = Test-Link $item
+    if (-not $link -and ($Dir -in $Loc.AppData, $Loc.LocalData)) { Remove-IfPresent $Dir; return }
+    foreach ($sub in @('') + @($Names | Where-Object { $_ -like '*\*' } | ForEach-Object { $_.Split('\')[0] } | Select-Object -Unique)) {
+        $at = if ($sub) { Join-Path $Dir $sub } else { $Dir }
+        if (-not (Test-Path -LiteralPath $at -PathType Container)) { continue }
+        foreach ($child in @(Get-ChildItem -LiteralPath $at -Force)) {
+            $name = if ($sub) { "$sub\$($child.Name)" } else { $child.Name }
+            if (@($Names | Where-Object { $name -like $_ })) { Remove-IfPresent $child.FullName -Silent }
+        }
+        if ($sub -and -not @(Get-ChildItem -LiteralPath $at -Force)) { Remove-IfPresent $at -Silent }
+    }
+    if (-not @(Get-ChildItem -LiteralPath $Dir -Force)) {
+        $target = if ($link) { @($item.Target)[0] }
+        Remove-IfPresent $Dir
+        if ($target -and [IO.Path]::IsPathRooted($target) -and (Test-Path -LiteralPath $target)) { Remove-IfPresent $target -Silent }
+    } elseif ($link) {
+        Say "removed zookeepr's files from $Dir; it is a link to a folder with others, which stay"
+        Remove-IfPresent $Dir -Silent
+    } else {
+        Say "removed zookeepr's files from $Dir; it holds others, which stay"
+    }
+}
+
 # ---- install / uninstall ---------------------------------------------------------------------------------------------
 
 # Renames a directory. Windows refuses that while a file in it is open, as it still may be for a moment in a virus
@@ -726,13 +878,14 @@ function Switch-Version($Loc, [string]$Version) {
         Fail $why
     }
     if (Test-Path -LiteralPath $Loc.Previous) {
-        try { Remove-Item -LiteralPath $Loc.Previous -Recurse -Force }
+        try { Remove-Tree $Loc.Previous }
         catch { Write-Warning "could not delete the previous version in $($Loc.Previous): $($_.Exception.Message)" }
     }
 }
 
 function Invoke-Install($Loc) {
     if (-not $Update) { Assert-NotRunning $Loc.Install }
+    Assert-OwnDirs $Loc
     $parent = Split-Path -Parent $Loc.Install
     $work = Join-Path ([IO.Path]::GetTempPath()) ('zookeepr-install-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
@@ -740,7 +893,7 @@ function Invoke-Install($Loc) {
         $release = Get-Payload $Loc $work
         $payload = $release.Path
         New-Item -ItemType Directory -Path $parent -Force | Out-Null
-        if (Test-Path -LiteralPath $Loc.Staging) { Remove-Item -LiteralPath $Loc.Staging -Recurse -Force }
+        if (Test-Path -LiteralPath $Loc.Staging) { Remove-Tree $Loc.Staging }
         if ($payload -eq $PSScriptRoot) {
             Copy-Item -LiteralPath $payload -Destination $Loc.Staging -Recurse
         } else {
@@ -751,7 +904,7 @@ function Invoke-Install($Loc) {
         Save-Options $Loc.Staging $Loc
         # Left by an install that could not delete it; without an install dir it is the only version there is.
         if ((Test-Path -LiteralPath $Loc.Install) -and (Test-Path -LiteralPath $Loc.Previous)) {
-            Remove-Item -LiteralPath $Loc.Previous -Recurse -Force
+            Remove-Tree $Loc.Previous
         }
         if ($Update) {
             # The last check while the app still runs: up to here a failure costs nothing.
@@ -761,8 +914,9 @@ function Invoke-Install($Loc) {
         }
         Switch-Version $Loc $release.Version
     } finally {
-        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $Loc.Staging) { Remove-Item -LiteralPath $Loc.Staging -Recurse -Force -ErrorAction SilentlyContinue }
+        foreach ($dir in $work, $Loc.Staging) {
+            try { if (Test-Path -LiteralPath $dir) { Remove-Tree $dir } } catch {}
+        }
     }
     if ($Update) { return }
     if ($AddToPath) { Add-PathEntry $Loc.Install }
@@ -784,7 +938,7 @@ function Remove-IfPresent([string]$Path, [switch]$Silent) {
     if (Test-Path -LiteralPath $Path) {
         $deadline = [DateTime]::UtcNow.AddSeconds(5)
         while (Test-Path -LiteralPath $Path) {
-            try { Remove-Item -LiteralPath $Path -Recurse -Force }
+            try { Remove-Tree $Path }
             catch {
                 if ([DateTime]::UtcNow -ge $deadline) { Fail "cannot remove ${Path}: $($_.Exception.Message)" }
                 Start-Sleep -Milliseconds 100
@@ -801,6 +955,7 @@ function Invoke-Uninstall($Loc) {
     [IO.Directory]::SetCurrentDirectory($tmp)
     $inst = Get-InstanceEnv $Loc.Install
     Assert-NotInOwnTerminal $Loc $inst
+    Assert-OwnDirs $Loc
     Stop-App $Loc.Install
     $distros = @(Stop-Environments $Loc $inst)
 
@@ -837,8 +992,17 @@ function Invoke-Uninstall($Loc) {
         else { @(@($Loc.AppData, $Loc.LocalData, $inst.ZOOKEEPR_STATE_DIR) | Where-Object { $_ }) }
     $purge = $Purge -or ((Test-Interactive) -and (Ask 'Also delete settings and history?'))
     if ($purge) {
-        foreach ($dir in $data) { Remove-IfPresent $dir }
-        foreach ($d in $distros) { $null = Invoke-InDistro $d 'purge' $inst; Say "[$d] removed the zookeepr state" }
+        if ($inst.ZOOKEEPR_HOME) {
+            foreach ($sub in 'state', 'config') { Clear-Owned (Join-Path $inst.ZOOKEEPR_HOME $sub) $Loc }
+            # zookeepr writes nothing else beside those two.
+            Clear-Owned $inst.ZOOKEEPR_HOME $Loc @($OwnNames | Where-Object { $_ -match '^(core|run|bin|autostart)\\' })
+        } else {
+            foreach ($dir in $data) { Clear-Owned $dir $Loc }
+        }
+        foreach ($d in $distros) {
+            if ((Invoke-InDistro $d 'purge' $inst) -eq 0) { Say "[$d] removed the zookeepr state" }
+            else { Write-Warning "[$d] the zookeepr state could not be removed" }
+        }
     } else {
         Say "kept your data: $($data -join ', '); -Uninstall -Purge deletes it"
     }

@@ -4,6 +4,7 @@
 //! `ghostty-vt-sys`, `zookeepr-vt` or any network crate.
 
 pub mod agent;
+pub mod app_ask;
 pub mod atomic;
 pub mod base64;
 pub mod error;
@@ -12,6 +13,7 @@ pub mod frame;
 pub mod handshake;
 pub mod ids;
 pub mod layout;
+pub mod linger;
 pub mod mgmt;
 pub mod model;
 pub mod msg;
@@ -19,10 +21,12 @@ pub mod notify;
 pub mod release;
 pub mod setup;
 pub mod skill;
+pub mod ssh_ask;
 pub mod statefile;
 pub mod terminal;
 pub mod text;
 pub mod unknown;
 pub mod update;
 pub mod usage;
+pub mod workspace;
 pub mod worktree;

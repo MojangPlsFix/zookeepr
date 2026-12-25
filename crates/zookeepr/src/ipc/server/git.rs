@@ -1,6 +1,6 @@
 //! The daemon's git service (M2.G2, G3, G5, P7): project resolution for `project.add`, the worktree listing that
 //! `worktree.list` and every refresh apply to the workspace model, and the refresh triggers (OSC 133 D, OSC 7,
-//! the attached app's `app.view`, the 60 s fallback) on the daemon clock and timer thread. IO shell: the
+//! the apps' `app.view`s, the 60 s fallback) on the daemon clock and timer thread. IO shell: the
 //! decisions live in `git::{resolve, list, refresh}`; folder projects never reach it (D37). Worktree create, remove
 //! and branch inspection (M2.P1, P6, P9) are in `worktree`.
 
@@ -378,22 +378,18 @@ impl Git {
         self.event(id, Some(cwd));
     }
 
-    /// The attached app's `app.view` changed or an app connection left. On gaining focus, git projects this run
-    /// has not listed yet are listed too (G3 on load).
+    /// An app's `app.view` changed or its connection left. When a window gains the focus and none had it, git projects
+    /// this run has not listed yet are listed too (G3 on load).
     pub(crate) fn view_changed(&self, shared: &Shared) {
-        let view = shared.hub.app_view();
+        let focused = shared.hub.focused();
         let (focus, unlisted) = {
             let guard = shared.projects.lock();
             let Some(model) = guard.as_ref() else { return };
             let ws = model.workspace();
-            let selected = view
-                .as_ref()
-                .and_then(|v| v.selected_project.as_ref())
-                .and_then(|id| git_root(ws, |p| p.id == *id));
-            let focus = Focus {
-                focused: view.as_ref().is_some_and(|v| v.visible && v.focused),
-                selected,
-            };
+            let focus: Focus = focused
+                .into_iter()
+                .map(|(app, project)| (app, project.and_then(|id| git_root(ws, |p| p.id == id))))
+                .collect();
             let listed = lock(&self.listed);
             let unlisted: Vec<String> = ws
                 .projects
@@ -404,7 +400,7 @@ impl Git {
             (focus, unlisted)
         };
         let mut triggers = lock(&self.triggers);
-        let loading = focus.focused && !triggers.focus().focused;
+        let loading = !focus.is_empty() && triggers.focus().is_empty();
         let mut due = triggers.view(shared.clock.mono_ms(), focus);
         if loading {
             for root in unlisted {

@@ -15,6 +15,8 @@ use super::check::{Unparsable, line_of};
 
 /// The section of the shortcuts.
 const KEYS: &str = "keys";
+/// The section of the environments: what follows it is one environment id, dots and all (`wsl:Ubuntu-22.04`).
+const ENVIRONMENTS: &str = "environments";
 
 /// Why a key was not changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +44,17 @@ pub struct Key<'a> {
     pub name: &'a str,
 }
 
+/// The parts of the dotted path of a table.
+fn parts(table: &str) -> impl Iterator<Item = &str> {
+    let (first, id) = match table.split_once('.') {
+        Some((ENVIRONMENTS, id)) => (Some(ENVIRONMENTS), id),
+        _ => (None, table),
+    };
+    first
+        .into_iter()
+        .chain(id.splitn(if first.is_some() { 1 } else { usize::MAX }, '.'))
+}
+
 impl<'a> Key<'a> {
     /// The key at the dotted `path`; what follows `keys.` is one action id, dots and all.
     pub fn at(path: &'a str) -> Key<'a> {
@@ -59,13 +72,23 @@ pub fn change(text: &str, key: Key<'_>, value: Option<&Value>) -> Result<String,
     if let Some(rest) = text.strip_prefix('\u{feff}') {
         return Ok(format!("\u{feff}{}", change(rest, key, value)?));
     }
+    with_file(text, |file| match value {
+        Some(value) => file.set(key, value),
+        None => file.reset(key),
+    })?
+    .filter(|new| only_changed(text, new, key, value))
+    .ok_or(EditError::ByHand)
+}
+
+/// What `edit` makes of the parsed `text`.
+fn with_file<R>(text: &str, edit: impl FnOnce(&File<'_>) -> R) -> Result<R, EditError> {
     let doc = Document::parse(text).map_err(|e| {
         EditError::Unparsable(Unparsable {
             line: e.span().map(|span| line_of(text, span.start)),
             what: e.message().to_owned(),
         })
     })?;
-    let file = File {
+    Ok(edit(&File {
         text,
         root: doc.as_table(),
         newline: if text.find('\n').is_some_and(|at| text[..at].ends_with('\r')) {
@@ -73,20 +96,33 @@ pub fn change(text: &str, key: Key<'_>, value: Option<&Value>) -> Result<String,
         } else {
             "\n"
         },
-    };
-    let new = match value {
-        Some(value) => file.set(key, value),
-        None => file.reset(key),
-    };
-    new.filter(|new| only_changed(text, new, key, value))
-        .ok_or(EditError::ByHand)
+    }))
+}
+
+/// `text` without `name` of the table at `table`: a section `[table.name]` with its lines, or a value. A comment above
+/// its header stays.
+pub fn remove(text: &str, table: &str, name: &str) -> Result<String, EditError> {
+    if let Some(rest) = text.strip_prefix('\u{feff}') {
+        return Ok(format!("\u{feff}{}", remove(rest, table, name)?));
+    }
+    let key = Key { table, name };
+    with_file(text, |file| {
+        let section = file.root.get(table).and_then(Item::as_table).and_then(|t| t.get(name));
+        match section.and_then(Item::as_table) {
+            Some(section) if !section.is_dotted() => file.cut_section(section),
+            Some(_) => None,
+            None => file.reset(key),
+        }
+    })?
+    .filter(|new| only_changed(text, new, key, None))
+    .ok_or(EditError::ByHand)
 }
 
 /// Whether `new` holds what `old` does but for `key`, which is `value` in it.
 fn only_changed(old: &str, new: &str, key: Key<'_>, value: Option<&Value>) -> bool {
     let without_key = |text: &str| -> Option<(toml::Table, Option<Value>)> {
         let mut root: toml::Table = text.parse().ok()?;
-        let taken = take(&mut root, key.table.split('.'), key.name);
+        let taken = take(&mut root, parts(key.table), key.name);
         Some((root, taken))
     };
     let (Some((old, _)), Some((new, now))) = (without_key(old), without_key(new)) else {
@@ -130,7 +166,7 @@ struct File<'t> {
 impl<'t> File<'t> {
     fn place(&self, path: &str) -> Option<Place<'t>> {
         let mut table = self.root;
-        let mut parts = path.split('.');
+        let mut parts = parts(path);
         while let Some(part) = parts.next() {
             match table.get(part) {
                 None => return Some(Place::Absent),
@@ -191,7 +227,10 @@ impl<'t> File<'t> {
                     text if text.ends_with('\n') => nl.to_owned(),
                     _ => nl.repeat(2),
                 };
-                Some(format!("{}{gap}[{}]{nl}{entry}{nl}", self.text, key.table))
+                let header: Vec<String> = parts(key.table)
+                    .map(|part| toml_edit::Key::new(part).to_string())
+                    .collect();
+                Some(format!("{}{gap}[{}]{nl}{entry}{nl}", self.text, header.join(".")))
             }
         }
     }
@@ -230,6 +269,26 @@ impl<'t> File<'t> {
         let rest = &self.text[end..self.line_end(end)];
         let comment = rest.find('#').map_or(self.line_end(end), |at| end + at);
         Some(self.splice(start..comment, ""))
+    }
+
+    /// The text without the header of `table` and its lines down to its last value, and without the empty line that
+    /// parted it from what is above when nothing follows directly.
+    fn cut_section(&self, table: &Table) -> Option<String> {
+        let header = table.span()?;
+        let start = self.line_start(header.start);
+        let end = self.line_end(values_end(table).unwrap_or(header.end));
+        let blank = |rest: &str| rest.is_empty() || rest.starts_with(self.newline);
+        let above = &self.text[..start];
+        let start = match above.strip_suffix(self.newline) {
+            Some(above) if above.ends_with('\n') && blank(&self.text[end..]) => above.len(),
+            _ => start,
+        };
+        // At the top the empty line behind it goes instead.
+        let end = match self.text[end..].strip_prefix(self.newline) {
+            Some(rest) if start == 0 => self.text.len() - rest.len(),
+            _ => end,
+        };
+        Some(self.splice(start..end, ""))
     }
 
     /// `value` in the place of `old`, the value of `key`. A list keeps the comments between its items: only what is new

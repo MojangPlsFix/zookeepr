@@ -20,12 +20,14 @@
 use zookeepr_proto::setup::{SetupAction, SetupRow, SetupState, SetupStatus};
 
 use crate::vm::env_chooser;
-use crate::vm::harness_versions::{HarnessVersions, Shown};
+use crate::vm::harness_versions::{HarnessVersions, Note, Shown};
 use crate::vm::keymap::{Chord, Key};
-use crate::vm::rail::EnvState;
+use crate::vm::rail::{EnvState, SERVER_LABEL, WSL_LABEL};
 use crate::vm::session_updates;
 use crate::vm::setup::{Run, SetupCall};
+use crate::vm::status::sanitize_msg;
 use crate::vm::tabs::Harness;
+use crate::vm::trust::is_server;
 
 /// `copy.skills_title`: the page heading.
 pub const TITLE: &str = "Agents";
@@ -60,9 +62,9 @@ pub const UPDATING: &str = "Updating…";
 pub const COPY: &str = "Copy";
 pub const UPDATE_ALL: &str = "Update agents";
 
-/// `copy.skills_start_env` for environment `env_id` (`Start Arch to set up its agents`).
-pub fn start_line(env_id: &str) -> String {
-    format!("Start {} to set up its agents", env_chooser::env_name(env_id))
+/// `copy.skills_start_env` for the environment called `name` (`Start Arch to set up its agents`).
+pub fn start_line(name: &str) -> String {
+    format!("Start {name} to set up its agents")
 }
 
 /// A row's one action, `copy.skills_actions`.
@@ -121,6 +123,17 @@ pub struct EnvInfo {
     pub home: String,
 }
 
+impl EnvInfo {
+    /// Its name without what kind of environment it is.
+    fn name(&self) -> &str {
+        let label = self.label.as_str();
+        label
+            .strip_prefix(SERVER_LABEL)
+            .or_else(|| label.strip_prefix(WSL_LABEL))
+            .unwrap_or(label)
+    }
+}
+
 /// One harness's row; one skill root's of an older core.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -144,7 +157,7 @@ impl Row {
     /// The row's icons: its harness, or the harnesses that read an older core's skill root.
     pub fn icons(&self) -> Vec<Harness> {
         match self.key.as_str() {
-            "agents" => vec![Harness::Codex, Harness::Omp, Harness::Pi],
+            "agents" => vec![Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode],
             key => vec![Harness::of_key(key)],
         }
     }
@@ -197,9 +210,21 @@ pub struct Section {
 }
 
 impl Section {
-    /// What the row `key` says of its harness's version.
+    /// What the row `key` says of its harness's version. A command that a server names is shown as its text and is none to
+    /// copy.
     pub fn shown(&self, key: &str) -> Option<Shown> {
-        self.versions.shown(key)
+        let mut shown = self.versions.shown(key)?;
+        if is_server(&self.env)
+            && let Some(command) = shown.command.take()
+        {
+            let name = self.label.strip_prefix(SERVER_LABEL).unwrap_or(&self.label);
+            shown.notes.push(Note {
+                text: format!("{name} suggests: “{}”", sanitize_msg(&command)),
+                alert: false,
+                detail: String::new(),
+            });
+        }
+        Some(shown)
     }
 
     /// The rows `Update agents` covers.
@@ -345,18 +370,20 @@ pub struct Page {
 }
 
 fn body_for(env: &EnvInfo) -> Body {
+    let name = env.name();
     match env.state {
         EnvState::Connected => Body::Loading,
-        EnvState::Stopped => Body::Stopped(start_line(&env.id)),
-        EnvState::Starting => Body::Starting(starting_line(&env.id)),
+        EnvState::Stopped | EnvState::Away if env.label.starts_with(SERVER_LABEL) => {
+            Body::Stopped(format!("Connect to {name} to set up its agents"))
+        }
+        EnvState::Stopped | EnvState::Away => Body::Stopped(start_line(name)),
+        EnvState::Starting => Body::Starting(starting_line(&env.id, name)),
     }
 }
 
-fn starting_line(env_id: &str) -> String {
-    env_chooser::notice(env_id, EnvState::Starting).map_or_else(
-        || format!("Starting {}", env_chooser::env_name(env_id)),
-        |notice| notice.text,
-    )
+fn starting_line(env_id: &str, name: &str) -> String {
+    env_chooser::notice(env_id, name, EnvState::Starting)
+        .map_or_else(|| format!("Starting {name}"), |notice| notice.text)
 }
 
 impl Page {
@@ -739,3 +766,7 @@ fn row_of(reply: &SetupRow) -> Row {
 #[cfg(test)]
 #[path = "skills_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "skills_server_tests.rs"]
+mod server_tests;

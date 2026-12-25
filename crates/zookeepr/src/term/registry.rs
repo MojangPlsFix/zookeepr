@@ -21,14 +21,15 @@ use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind,
 use zookeepr_proto::msg::{
     Display, EventBody, RecordKind, Settings, TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalText,
 };
+use zookeepr_proto::terminal::TerminalUpdate;
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use super::attach::Key;
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, Lookup, Os, Program};
+use super::uploads::Uploads;
 use super::{Facts, Host, Records, Watch};
 use crate::agent::harness::{Harness, captures_session};
-use crate::core::dispatch::TerminalUpdate;
 use crate::core::settings;
 use crate::env::shell_integration;
 use crate::ipc::holder::link::Holders;
@@ -59,6 +60,8 @@ pub struct Terminals {
     /// hang-up): an end sees either the record before the start (and the start then refuses) or the started entry.
     /// `true` once the drain closed starts ([`Terminals::close_starts`]).
     lifecycle: Mutex<bool>,
+    /// The files still coming in parts, by connection and terminal (`terminal.put_part`).
+    uploads: Mutex<Uploads>,
 }
 
 /// Where a terminal's program comes from.
@@ -170,6 +173,7 @@ impl Terminals {
             watch: OnceLock::new(),
             holders: OnceLock::new(),
             lifecycle: Mutex::default(),
+            uploads: Mutex::default(),
         }
     }
 

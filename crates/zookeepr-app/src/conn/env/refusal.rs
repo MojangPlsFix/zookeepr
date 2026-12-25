@@ -3,21 +3,23 @@
 use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_LIST};
+use zookeepr_proto::linger::CORE_LINGER;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{
-    CORE_RESUME_ALL, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
+    CORE_RESUME_ALL, EVENTS_SUBSCRIBE, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
 };
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
-use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
+use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
+use zookeepr_proto::workspace::{
+    FS_COMPLETE, GROUP_CREATE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME, PROJECT_UPDATE,
+    WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME, WORKTREE_UPDATE,
+};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
 use super::harnesses::HarnessCall;
-use super::{
-    EVENTS_SUBSCRIBE, FS_COMPLETE, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, Pending, TERMINAL_UPDATE,
-    Update, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_UPDATE,
-};
+use super::{Pending, Update};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::setup::SetupCall;
 
@@ -31,12 +33,13 @@ fn action(method: &str) -> Option<&'static str> {
         TERMINAL_UPDATE => "change the tab",
         CORE_RESUME_ALL => "resume the terminals",
         CORE_RESTART => "restart the core",
+        CORE_LINGER => "keep the programs running",
         USAGE_REFRESH => "reload the usage",
         AGENT_MARK_UNREAD => "mark the agent as unread",
         PROJECT_UPDATE => "move the project",
         WORKTREE_UPDATE => "move the worktree",
-        "worktree.move" => "move the worktree to the group",
-        "project.rename" | "worktree.rename" | "group.rename" | "group.create" => "save the change",
+        WORKTREE_MOVE => "move the worktree to the group",
+        PROJECT_RENAME | WORKTREE_RENAME | GROUP_RENAME | GROUP_CREATE => "save the change",
         _ => return None,
     })
 }
@@ -74,8 +77,9 @@ fn method(pending: &Pending) -> &'static str {
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
         Pending::Hide { .. } => WORKTREE_HIDE,
-        Pending::CoreStatus => CORE_STATUS,
+        Pending::CoreStatus | Pending::StopAsk => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,
+        Pending::Linger => CORE_LINGER,
         Pending::Harness(HarnessCall::Versions) => AGENT_VERSIONS,
         Pending::Harness(HarnessCall::Update(_)) => AGENT_UPDATE,
         Pending::Setup(SetupCall::Status) => SETUP_STATUS,
@@ -84,6 +88,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::Setup(SetupCall::Answer { .. }) => SETUP_ANSWER,
         Pending::UsageRefresh => USAGE_REFRESH,
         Pending::PutFile { .. } => TERMINAL_PUT_FILE,
+        Pending::PutPart { .. } => TERMINAL_PUT_PART,
         Pending::Errors => ERRORS_LIST,
         Pending::Fire(method) => method,
     }

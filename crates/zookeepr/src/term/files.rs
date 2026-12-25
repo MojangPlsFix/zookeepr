@@ -14,6 +14,9 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::terminal::PUT_FILES_MAX;
+
+use crate::ipc::platform;
 
 /// The longest file name kept, in bytes (ASCII after [`clean`]).
 const MAX_NAME: usize = 96;
@@ -21,8 +24,8 @@ const MAX_NAME: usize = 96;
 const FALLBACK: &str = "file";
 /// Names tried before a put gives up (`a.png`, `a-2.png` … `a-1000.png`).
 const MAX_TRIES: usize = 1000;
-/// The most bytes one terminal's files hold (eight puts at the 8 MiB cap).
-pub const MAX_TOTAL: u64 = 64 << 20;
+/// The most bytes one terminal's files hold.
+pub const MAX_TOTAL: u64 = PUT_FILES_MAX;
 /// The dir under the files root where puts are written before they are published (never a terminal id).
 const STAGING: &str = ".staging";
 /// File names Windows takes as devices whatever their extension (`NUL.png` is `NUL`), compared case-insensitively.
@@ -118,13 +121,26 @@ fn create_new(path: &Path) -> io::Result<fs::File> {
 pub fn stage(root: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let dir = root.join(STAGING);
     fs::create_dir_all(&dir)?;
-    let (path, mut file) = create_first(|n| dir.join(format!("put-{}-{n}", std::process::id())), create_new)?;
+    let (path, mut file) = create_staged(&dir, create_new)?;
     if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
         drop(file);
         unstage(&path);
         return Err(err);
     }
     Ok(path)
+}
+
+/// A new file in the staging dir `dir`, made by `create`.
+fn create_staged(dir: &Path, create: impl FnMut(&Path) -> io::Result<fs::File>) -> io::Result<(PathBuf, fs::File)> {
+    create_first(|n| dir.join(format!("put-{}-{n}", std::process::id())), create)
+}
+
+/// An empty file in `root`'s staging dir, where files that come in parts are written. Only this user can read it, there
+/// and once published.
+pub fn stage_private(root: &Path) -> io::Result<(PathBuf, fs::File)> {
+    let dir = root.join(STAGING);
+    platform::sys_private_dir(&dir)?;
+    create_staged(&dir, platform::sys_create_private)
 }
 
 /// Removes a staged file a put will not publish (logged when it cannot; the next start's [`sweep`] removes it).
@@ -146,6 +162,15 @@ impl From<io::Error> for PutError {
     fn from(err: io::Error) -> PutError {
         PutError::Io(err)
     }
+}
+
+/// Whether `len` more bytes fit into terminal `id`'s files.
+pub fn fits(root: &Path, id: &TerminalId, len: u64) -> io::Result<bool> {
+    let used = match used(&dir(root, id)) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => 0,
+        used => used?,
+    };
+    Ok(used.saturating_add(len) <= MAX_TOTAL)
 }
 
 /// The bytes of the files in `dir`.
@@ -172,7 +197,8 @@ pub fn publish(root: &Path, id: &TerminalId, name: &str, staged: &Path) -> Resul
     published
 }
 
-fn place(root: &Path, id: &TerminalId, name: &str, staged: &Path) -> Result<PathBuf, PutError> {
+/// [`publish`] that leaves a refused file staged.
+pub(super) fn place(root: &Path, id: &TerminalId, name: &str, staged: &Path) -> Result<PathBuf, PutError> {
     let len = fs::metadata(staged)?.len();
     let dir = dir(root, id);
     fs::create_dir_all(&dir)?;

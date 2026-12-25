@@ -18,6 +18,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/update/**/*.rs",    # the app's update: release choice, "In short", checksum check
   "crates/zookeepr/src/git/**/*.rs",       # porcelain parsers, command table
   "crates/zookeepr/src/worktree/**/*.rs",  # create/reuse/remove decisions
+  "crates/zookeepr/src/ssh_ask/**/*.rs",   # who may ask, which question an answer belongs to
   "crates/zookeepr/src/cli/**/*.rs",       # envelope and error mapping
   "crates/zookeepr/src/store/**/*.rs",     # recovery table, migration ladder, debounce, publish sequencing
   "crates/zookeepr/src/env/**/*.rs",       # shell detection, terminal env, shell integration decisions
@@ -35,6 +36,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/term/flow.rs",      # attach stream flow: paint phases, 1 MiB credit window, 4 MiB backlog, markers, CLOSE
   "crates/zookeepr/src/term/owner.rs",     # size ownership: owner role, valid geometry, supersede/demote
   "crates/zookeepr/src/term/files.rs",     # per-terminal files: name sanitizing, unique candidates, removal and start sweep
+  "crates/zookeepr/src/term/uploads.rs",   # files that come in parts: their order, all or none, nothing left of a dropped one
   "crates/zookeepr/src/term/control.rs",   # terminal.send/close refusals, paste bytes, Enter delay
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
@@ -61,6 +63,8 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/ipc/resumer.rs",  # IO shell: resume start, launch thread, `terminal.resume`/`core.resume_all`; decisions live in resume/
   "crates/zookeepr/src/ipc/clock.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/conn.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/conn/perform.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/conn/projects.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/core_file.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/daemon.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/hub.rs",   # IO shell; decisions live in core/ and ipc/launch/
@@ -103,9 +107,12 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/usage/shell.rs",    # IO shell: sequences usage/ decisions, publishes, writes usage.json; decisions live in usage/{merge,manual,state,persist}.rs
   "crates/zookeepr/src/update/sys.rs",      # IO shell: release requests, downloaded files; rules live in update/mod.rs
   "crates/zookeepr-app/src/update_sys.rs",  # IO shell: `zookeepr update` calls, the installer process, the restart; decisions live in vm/update.rs
+  "crates/zookeepr-app/src/os_name.rs",     # IO shell: reads /etc/os-release or the Windows build number; the words are vm/about.rs's
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
   "crates/zookeepr-app/src/watch_sys.rs",  # inotify and Windows folder notifications; decisions in vm/config/load.rs
+  "crates/zookeepr-app/src/conn/ask.rs",  # IO shell: the `zookeepr ssh-ask` process and its pipes; decisions live in vm/ask.rs
+  "crates/zookeepr/src/ssh_ask/sys.rs",    # IO shell: the socket, a thread per caller, stdio; decisions live in ssh_ask/mod.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules
@@ -119,6 +126,9 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-app/src/e2e_control.rs",    # test-hooks control channel IO shell (stdin/stdout JSON lines); logic in vm/e2e_control.rs
   "crates/zookeepr-app/src/e2e_control/**",    # its query snapshot (IO shell over the app state)
   "crates/zookeepr-app/src/wsl_deploy.rs",    # WSL deploy IO shell (wsl.exe pipe, stdin bytes); plan in vm/deploy.rs
+  "crates/zookeepr-app/src/ssh_deploy.rs",    # IO shell: a server's `ssh`, its pipes and threads; decisions in vm/ssh_{args,deploy,end}.rs
+  "crates/zookeepr-app/src/ssh_hosts.rs",     # IO shell: reads ~/.ssh/config; its hosts in vm/ssh_config.rs
+  "crates/zookeepr-app/src/ssh_remove.rs",    # IO shell: the `ssh` that takes zookeepr off a server; its answer in vm/ssh_remove.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO (Shell_NotifyIconW, StatusNotifierItem over D-Bus); decisions live in vm/tray.rs and vm/autostart.rs
   "crates/zookeepr-app/src/notify_sys/**", # OS notification IO (WinRT toasts, org.freedesktop.Notifications over D-Bus); decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/conn/upgrade.rs", # unit tests only (the upgrade flow through a connection); decisions live in vm/upgrade.rs and conn/env/
@@ -131,10 +141,11 @@ exclude_re = [                         # out-of-scope code inside in-scope files
   "<impl Debug for .*>::fmt",              # formatting only, no behaviour contract
   "replace sys_[a-z0-9_]+ ",               # thin syscall wrappers named `sys_*` (platform code is otherwise confined to pty/ and ipc/platform/)
   "replace discover_app ",                 # wsl.rs IO shell over SystemHost (Windows only); constant empty elsewhere, logic lives in discover/rail_distros
-  'conn/mod\.rs:.*\b(Launch::start|Launch::distro_running|Link::spawn|pump|read_loop|forward_stderr)\b', # IO shell of the client engine: bridge spawn, its reader, writer and stderr threads, the `wsl.exe` liveness query; frame decoding stays in scope
+  'conn/(mod|launch)\.rs:.*\b(Launch::start|Launch::open|Launch::open_distro|Launch::server|Process::(of|pid|answered|end)|Launch::distro_running|Link::spawn|pump|read_loop|forward_stderr)\b', # IO shell of the client engine: bridge spawn, its process, its reader, writer and stderr threads, the `wsl.exe` liveness query; frame decoding stays in scope
+  'conn/mod\.rs:.*<impl Drop for CloseOnDrop>::drop', # ends a server's `ssh`, which the mutation suite does not start (tests/ssh_connect.rs)
   'replace EnvConn::(link_no|sync) ',       # compiled only with `ui-test` (the UI harness); the mutation suite builds without it
   'EnvConn::requests_pending',             # compiled only with `ui-test`, as above
-  'replace Inbox::is_empty ',              # compiled only with `ui-test`, as above
+  'replace Inbox::(is_empty|push_here) ',  # compiled only with `ui-test`, as above
   'conn/mod\.rs:.*replace << with >>$',     # equivalent mutant: a THREAD_STACK below the platform minimum is rounded up to it
   "replace distro_running ",              # wsl.rs IO shell over SystemHost (Windows only); constant None elsewhere, logic lives in distro_running_on
   "replace <impl UsageProvider for Offline>::credential_files ",  # equivalent mutant: an offline provider watches no file, so `vec![]` is its body

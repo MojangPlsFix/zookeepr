@@ -67,17 +67,17 @@ impl RootView {
                 "pending": s.pending.contains(id),
                 "attached": conn.plan.is_attached(id),
                 "mirror": self.terminal_view(id).is_some(),
+                "taken": s.taken().is_some(),
             })
         });
         let envs: Vec<Value> = s
             .envs
             .iter()
-            .enumerate()
-            .map(|(i, e)| {
+            .map(|e| {
                 json!({
                     "id": e.spec.id,
                     "phase": phase_name(e.state.phase()),
-                    "linked": s.linked[i],
+                    "linked": e.linked,
                     "attached": e.plan.attached().collect::<Vec<_>>(),
                     "app_view": e.state.sent_view().map(|v| json!({
                         "visible": v.visible,
@@ -94,6 +94,8 @@ impl RootView {
                 Action::Paste { terminal, .. } => ("paste", Some(terminal.as_str()), Some(Kind::Terminal)),
                 Action::QuitAndStop => ("quit_and_stop", None, None),
                 Action::Quit => ("quit", None, None),
+                Action::StayOpen => ("stay_open", None, None),
+                Action::RemoveServer { .. } => ("remove_server", None, None),
                 Action::Agents(_) => ("agents", None, None),
                 Action::UpdateFirst { .. } => ("update_first", None, None),
                 Action::RemoveWorktree(r) => ("remove_worktree", Some(r.id.as_str()), Some(Kind::Worktree)),
@@ -130,7 +132,7 @@ impl RootView {
         json!({
             "env": conn.spec.id,
             "phase": phase_name(conn.state.phase()),
-            "stale": s.stale[s.selected],
+            "stale": s.env().stale,
             "rail_selected": rail_selected,
             "env_projects": conn.projects().iter().map(|p| p.project.id.as_str()).collect::<Vec<_>>(),
             "env_worktrees": conn

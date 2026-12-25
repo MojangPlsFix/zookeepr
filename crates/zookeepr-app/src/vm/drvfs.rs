@@ -21,7 +21,10 @@ pub fn on_windows_drive(root: &str) -> bool {
 
 /// `copy.notice_drvfs` for `project`, just added to `env`: a git project on a Windows drive in a WSL distro.
 pub fn warning(env: &EnvId, project: &Project) -> Option<Notice> {
-    let wsl = matches!(env, EnvId::Wsl(_));
+    let wsl = match env {
+        EnvId::Wsl(_) => true,
+        EnvId::Native | EnvId::Ssh(_) => false,
+    };
     (wsl && project.kind == ProjectKind::Git && on_windows_drive(&project.root.0)).then(|| {
         Notice::new(
             NoticeKind::Info,

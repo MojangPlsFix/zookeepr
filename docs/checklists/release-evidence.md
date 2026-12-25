@@ -30,3 +30,30 @@ terminal closed and ends with `removed:true` or a "left behind" notice, never a 
 
 Real-distro scratch runs of the same rows need `ci/wsl/setup.ps1` (M3.B2, on `agent/s9` at the time of writing, not
 on `wave15`): once it lands, `just win-wsl-setup` provides the distro and these rows can run in it.
+
+## Website claims, 0.1.0-alpha.6 (2026-12-25)
+
+What backs `site/index.html`, for the release check of the page. Not evidence for a criterion. The page has no measured figure on
+purpose (DECISIONS "The website").
+
+| On the page | Backed by |
+|---|---|
+| Windows, WSL and servers; what goes on there | README "Environments", `docs/security.md` "Servers over SSH" |
+| Attention, notification, tray | README "Quit semantics", "Agents"; CHANGELOG alpha 5 |
+| What survives closing, an update and a reboot | README "Updates", "Auto-resume" |
+| What agents may do, and that it is no sandbox | `zookeepr skill` (`GUIDE.md`), `docs/security.md` "Trust boundary" |
+| Names and icons, own programs, settings, shortcuts, find, links, usage | README "Environments", "Keyboard", "Using Claude, Codex or Copilot usage" |
+| Pictures and files | README "Linux servers over SSH", "Files"; CHANGELOG alpha 6 |
+| Rust, no Electron, no web view | `Cargo.toml`, README |
+| Before you install | README "Install", "Status and roadmap", DECISIONS D3 |
+| The pictures | `just site-assets shots` (scenes `s-site`, `s-site-edit`, `s-resuming`); the window at the top, the notification and the commands are drawn in the page |
+
+The comparison, read on 2026-12-25:
+
+| Claim | Source |
+|---|---|
+| Orca: an IDE with chat, editor, diff review and browser | <https://orca.dev/docs> |
+| Herdr: panes, in a terminal | <https://herdr.dev/tui/docs/concepts/> |
+| Herdr: panes, in a desktop app whose layouts and mods can be changed | <https://github.com/herdrdev/herdr-app> |
+| tmux: runs in a terminal, panes, keeps programs running when detached | <https://github.com/tmux/tmux/wiki/Getting-Started> |
+| zookeepr: one layout, no panes, chat, editor or diff review | DECISIONS D2 |

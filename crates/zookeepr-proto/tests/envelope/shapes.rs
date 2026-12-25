@@ -82,6 +82,20 @@ fn events_shapes() {
         to_json(&Event { seq: 2, body: activate }),
         json!({"ev":"app.activate","seq":2,"terminal":"t_2"})
     );
+    assert_eq!(
+        to_json(&Event {
+            seq: 4,
+            body: EventBody::CoreStopped { removed: false }
+        }),
+        json!({"ev":"core.stopped","seq":4})
+    );
+    assert_eq!(
+        to_json(&Event {
+            seq: 5,
+            body: EventBody::CoreStopped { removed: true }
+        }),
+        json!({"ev":"core.stopped","seq":5,"removed":true})
+    );
     let notify = EventBody::Notify(Notify {
         terminal: None,
         title: None,

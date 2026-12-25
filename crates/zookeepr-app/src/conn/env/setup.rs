@@ -8,13 +8,9 @@ use zookeepr_proto::setup::{
 };
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus};
 
-use super::{EnvConn, Pending, Update};
+use super::{EnvConn, Pending, Update, params};
 use crate::vm::conn_state::Phase;
 use crate::vm::setup::{Known, SetupCall, skill_rows, skill_target};
-
-fn params(params: impl serde::Serialize) -> Value {
-    serde_json::to_value(params).unwrap_or(Value::Null)
-}
 
 /// `call` as a core with `setup.*` takes it.
 fn setup_request(call: &SetupCall) -> (&'static str, Value) {

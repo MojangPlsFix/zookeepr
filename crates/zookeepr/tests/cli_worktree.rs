@@ -219,11 +219,11 @@ fn create_survives_client_disconnect() {
 
 #[test]
 fn own_env_only() {
-    // AC-CLI-10: no `--env` anywhere and no `env` noun (usage errors), and no verb ever runs a `wsl` binary.
+    // AC-CLI-10: no `--env` anywhere (usage errors), what is another environment's is the app's to tell (AC-CLI-47), and no
+    // verb ever runs a `wsl` binary.
     let inst = instance();
     for argv in [
-        &["env", "list"][..],
-        &["project", "list", "--env", "ubuntu"],
+        &["project", "list", "--env", "ubuntu"][..],
         &["worktree", "list", "--env", "ubuntu"],
         &["group", "create", "G", "--env", "ubuntu"],
         &["status", "--env", "ubuntu"],
@@ -235,6 +235,10 @@ fn own_env_only() {
             "bad_request",
             "{argv:?}"
         );
+    }
+
+    for argv in [&["env", "list"][..], &["terminal", "new", "--program", "x"]] {
+        inst.cli().args(argv.iter().copied()).run().assert_err("not_available");
     }
 
     #[cfg(unix)]
@@ -594,6 +598,47 @@ fn worktree_current_by_terminal_and_cwd() {
         (1, &json!("not_in_worktree")),
         "{envelope}"
     );
+}
+
+/// AC-CLI-47: an app that does not say that it answers questions is one of before them: the command does not wait for it.
+#[test]
+fn an_app_that_answers_no_question_is_not_waited_for() {
+    let inst = instance();
+    let _app = TestApp::connect(&inst);
+    let refused = err(&inst, &["env", "list"], "not_available");
+    assert!(refused["message"].as_str().unwrap().contains("too old"), "{refused}");
+}
+
+/// AC-CLI-51: projects and worktrees take the place an agent gives them, whichever way it names them.
+#[test]
+fn projects_and_worktrees_are_moved() {
+    let inst = instance();
+    let (_repo, _) = project(&inst, "a");
+    let second = inst.path("src").join("second");
+    fs::create_dir_all(&second).unwrap();
+    ok(&inst, &["project", "add", &s(&second), "--folder"]);
+    let names = |args: &[&str]| -> Vec<String> {
+        let list = ok(&inst, args);
+        let name = |record: &Value| record["name"].as_str().unwrap().to_owned();
+        list.as_array().unwrap().iter().map(name).collect()
+    };
+    let projects = || names(&["project", "list"]);
+    assert_eq!(projects(), ["app", "second"]);
+    ok(&inst, &["project", "move", "second", "0"]);
+    assert_eq!(projects(), ["second", "app"]);
+
+    let one = create(&inst, "one", &["--branch", "feat/one"]);
+    create(&inst, "two", &["--branch", "feat/two"]);
+    let linked = || names(&["worktree", "list", "--project", "app"]).split_off(1);
+    assert_eq!(linked(), ["one", "two"]);
+    ok(&inst, &["worktree", "move", "app/feat/two", "--order", "1"]);
+    assert_eq!(linked(), ["two", "one"]);
+    // 0 is the main checkout's, which keeps it.
+    let dir = PathBuf::from(one["path"].as_str().unwrap());
+    ok_in(&inst, &dir, &[], &["worktree", "move", "current", "--order", "0"]);
+    assert_eq!(linked(), ["one", "two"]);
+    let main = id(&ok(&inst, &["worktree", "list", "--project", "app"])[0]);
+    err(&inst, &["worktree", "move", &main, "--order", "1"], "is_main_worktree");
 }
 
 #[test]

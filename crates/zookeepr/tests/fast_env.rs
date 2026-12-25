@@ -138,10 +138,14 @@ fn login_path_parses_through_noisy_shell() {
     let out = sys::login_output(queued, sh.to_str().unwrap(), Duration::from_secs(5)).expect("output");
     assert!(probe::parse_marker_output(&out).is_some_and(|p| !p.is_empty()));
     // The harness config dirs come from the same run (D41 session hooks); unset ones are absent.
-    assert_eq!(
-        probe::parse_vars(&out),
-        [("CODEX_HOME".to_owned(), "/x/co dex".to_owned())]
+    // The computer that runs the test may have others set.
+    let vars = probe::parse_vars(&out);
+    assert!(
+        vars.contains(&("CODEX_HOME".to_owned(), "/x/co dex".to_owned())),
+        "{vars:?}"
     );
+    let unset = ["CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CONFIG_DIR"];
+    assert!(vars.iter().all(|(name, _)| !unset.contains(&name.as_str())), "{vars:?}");
     let hang = dir.join("hangsh");
     std::fs::write(&hang, "#!/bin/sh\nsleep 5\n").unwrap();
     std::fs::set_permissions(&hang, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -177,6 +181,13 @@ fn interactive_run_falls_back_to_plain_login() {
         let queued = sys::login_shell(sh, timeout).expect("queued");
         sys::login_output(queued, sh.to_str().unwrap(), timeout).expect("an answer")
     };
+    // The computer that runs the test may have others of these variables set.
+    let codex_home = |out: &str| {
+        let vars = probe::parse_vars(out).into_iter();
+        vars.filter(|(name, _)| name == "CODEX_HOME")
+            .map(|(_, value)| value)
+            .collect::<Vec<_>>()
+    };
     // Interactive answers: its PATH, from a session leader without a terminal.
     let rc = bash(
         "rc",
@@ -188,26 +199,17 @@ fn interactive_run_falls_back_to_plain_login() {
         "{out}"
     );
     #[cfg(target_os = "linux")]
-    assert_eq!(
-        probe::parse_vars(&out),
-        [("CODEX_HOME".to_owned(), "/leader".to_owned())]
-    );
+    assert_eq!(codex_home(&out), ["/leader"]);
     // Hangs: killed at the timeout, then the plain login run answers.
     let hang = bash("hang", "exec sleep 5");
     let start = std::time::Instant::now();
     let out = probe_of(&hang, Duration::from_millis(50));
     assert!(start.elapsed() < Duration::from_secs(4), "the hung run was not killed");
-    assert_eq!(
-        probe::parse_vars(&out),
-        [("CODEX_HOME".to_owned(), "/plain".to_owned())]
-    );
+    assert_eq!(codex_home(&out), ["/plain"]);
     // No marker (an rc that execs another program): the plain login run answers.
     let gone = bash("gone", "echo tmux: not a terminal; exit 1");
     let out = probe_of(&gone, Duration::from_secs(5));
-    assert_eq!(
-        probe::parse_vars(&out),
-        [("CODEX_HOME".to_owned(), "/plain".to_owned())]
-    );
+    assert_eq!(codex_home(&out), ["/plain"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

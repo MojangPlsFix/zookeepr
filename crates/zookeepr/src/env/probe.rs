@@ -44,7 +44,7 @@ pub const VARS_MARKER: &str = "__ZOOKEEPR_VARS_7f3a__";
 
 /// The login environment's variables the daemon reads besides PATH: where the harnesses keep their config (their
 /// session hooks go there, D41).
-pub const VARS: [&str; 4] = crate::agent::hooks::CONFIG_VARS;
+pub const VARS: [&str; 6] = crate::agent::hooks::CONFIG_VARS;
 
 /// Shell command line (for `-c`) that prints `MARKER PATH MARKER`, then `VARS_MARKER` and each of [`VARS`] as
 /// `NAME=value` ended by a unit separator (0x1f), then `VARS_MARKER`. POSIX sh and fish read it alike.

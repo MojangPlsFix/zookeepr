@@ -1039,7 +1039,7 @@ Base `c3-main` means base-c3 with no steps. "+" adds steps or deltas. Each scena
 
 #### 7.2.1 `s-keyboard-walk`
 
-Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the scope review, ACCEPTANCE §Proposed and derived values) is: `rail.env:native` → `rail.env:wsl:Ubuntu` → `rail.env:wsl:Arch` → `rail.usage:claude` → `rail.usage:codex` → `rail.usage:copilot` → `rail.config` → `panel.head.hide` → `panel.search` → attention list → `panel.filter.input` (while it is open) → tree → agents list → tab strip → `tabs.add` → `tabs.ctl:min` → `tabs.ctl:max` → `tabs.ctl:close` → back to the rail. Each list (attention, tree, agents, tab strip) is one Tab stop with roving focus moved by arrows. The terminal is not in the cycle: `Tab` there goes to the PTY, and chrome focus is entered with an action chord.
+Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the scope review, ACCEPTANCE §Proposed and derived values) is: `rail.env:native` → `rail.env:wsl:Ubuntu` → `rail.env:wsl:Arch` → `rail.add` → `rail.usage:claude` → `rail.usage:codex` → `rail.usage:copilot` → `rail.config` → `panel.head.more` → `panel.head.hide` → `panel.search` → attention list → `panel.filter.input` (while it is open) → tree → agents list → tab strip → `tabs.add` → `tabs.ctl:min` → `tabs.ctl:max` → `tabs.ctl:close` → back to the rail. Each list (attention, tree, agents, tab strip) is one Tab stop with roving focus moved by arrows. The terminal is not in the cycle: `Tab` there goes to the PTY, and chrome focus is entered with an action chord.
 
 | # | Step | Focus after the step |
 |---|---|---|
@@ -1049,12 +1049,12 @@ Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the sc
 | 4 | `keys "tab"` | `tabs.tab:t_update_ui_plan` |
 | 5 | `keys "right"` ×2 | `tabs.tab:t_zsh`, then `tabs.tab:t_nvim` |
 | 6 | `keys "tab"` ×4 | `tabs.add`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close` |
-| 7 | `keys "tab"` ×9 | `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.hide`, `panel.search` |
+| 7 | `keys "tab"` ×11 | `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.add`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.more`, `panel.head.hide`, `panel.search` |
 | 8 | `keys "tab"` | `panel.attention.row:t_update_ui_plan` |
 | 9 | `keys "down"` | `panel.attention.row:t_zk_codex` |
 | 10 | `keys "tab"` | `panel.tree.row:w_ui_mockups` (cycle closed) |
 | 11 | `action panel.search`, `keys "tab"` | `panel.filter.input`, then `panel.tree.row:w_ui_mockups` (left empty, the line closes) |
-| 12 | `keys "shift-tab"` ×7 | back through attention, search, hide, config, copilot, codex to `rail.usage:claude` |
+| 12 | `keys "shift-tab"` ×8 | back through attention, search, hide, `⋯`, config, copilot, codex to `rail.usage:claude` |
 | 13 | `keys "enter"` | `usage.popover.refresh` (popover open) |
 | 14 | `keys "escape"` | `rail.usage:claude` (trigger) |
 | 15 | `action palette.open` | `palette.query.input` |
@@ -1069,7 +1069,7 @@ Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the sc
 | 24 | `keys "escape"` | `panel.tree.row:w_fix_pty`; no `worktree.remove` |
 | 25 | `keys "up"`, then the tree walk of §7.2.2 from step 2 | as listed there |
 
-`expect.focus_ids` (the set the walk must cover, AC-A11Y-04): `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.hide`, `panel.search`, `panel.filter.input`, `panel.attention.row:t_update_ui_plan`, `panel.attention.row:t_zk_codex`, `panel.tree.row:w_ui_mockups`, `panel.tree.row:w_fix_pty`, `panel.tree.row:w_login`, `panel.tree.row:g_experiments`, `panel.tree.row:p_herdr_app`, `panel.agents.row:t_zk_codex`, `panel.agents.row:t_update_ui_plan`, `tabs.tab:t_update_ui_plan`, `tabs.tab:t_zsh`, `tabs.tab:t_nvim`, `tabs.add`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close`, `usage.popover.refresh`, `palette.query.input`, `modal.name`, `modal.icon:owl`, `modal.icon:horse`, `modal.icon:duck`, `modal.color:clay`, `modal.color:sand`, `modal.btn:cancel`, `modal.btn:primary`, `dialog.btn:cancel`, `dialog.btn:action`.
+`expect.focus_ids` (the set the walk must cover, AC-A11Y-04): `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.add`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.more`, `panel.head.hide`, `panel.search`, `panel.filter.input`, `panel.attention.row:t_update_ui_plan`, `panel.attention.row:t_zk_codex`, `panel.tree.row:w_ui_mockups`, `panel.tree.row:w_fix_pty`, `panel.tree.row:w_login`, `panel.tree.row:g_experiments`, `panel.tree.row:p_herdr_app`, `panel.agents.row:t_zk_codex`, `panel.agents.row:t_update_ui_plan`, `tabs.tab:t_update_ui_plan`, `tabs.tab:t_zsh`, `tabs.tab:t_nvim`, `tabs.add`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close`, `usage.popover.refresh`, `palette.query.input`, `modal.name`, `modal.icon:owl`, `modal.icon:horse`, `modal.icon:duck`, `modal.color:clay`, `modal.color:sand`, `modal.btn:cancel`, `modal.btn:primary`, `dialog.btn:cancel`, `dialog.btn:action`.
 
 #### 7.2.2 `s-walk-tree`
 
@@ -1132,11 +1132,17 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-config-problem` | c3-main + `config = "[terminal]\nfont_size = \"big\"\n[notify]\nos_toast = false\n"` (the fixture key `config` is the text of `config.toml` at the start) | `term.banner:config` names line 2 and `+1 more`, with `Open config` and `Dismiss`; the terminal keeps its 13 px font (AC-CONFIG-01, 06) |
 | `s-settings` | c3-main + `config` with `font_size = 15`, `unix = "/home/daniel/.nix-profile/bin/fish"`, `hidden = ["wsl:Arch"]` and `"tab.new" = "Ctrl+Shift+Y"`; `click rail.config`, `click "settings.category:Terminal"` | The category `Terminal` with two changed keys, each with `Reset`; the shell's path cut in the middle (AC-CONFIG-14) |
 | `s-settings-search` | The `config` of `s-settings`; `click rail.config`, `click settings.search`, `type "claude"` | What the search finds, below the names of its categories; none is filled (AC-CONFIG-14, 16) |
+| `s-own-programs` | c3-main + `config` with the programs `lazygit` and `Dev server` and `"program.lazygit" = "Ctrl+Shift+6"`; `action tab.new` | The new-tab menu: Shell, then `lazygit` with its shortcut and `Dev server` without one, each with the terminal icon (AC-TABS-29, 30) |
+| `s-opencode` | c3-main + two agent tabs in `w_ui_mockups`: `t_opencode` (opencode, `OC \| Tab icons`, working) and `t_opencode_asks` (opencode, `OC \| Release notes`, blocked) | OpenCode's mark in the tabs and the Agents list, beside the other agents' (AC-TABS-32) |
+| `s-site` | base-site (`fixtures/base-site.toml`: `native`, `wsl:Ubuntu` and `ssh:build`, all connected, the server selected; invented names) + `config` with `[servers.build]` | For `ci/site-assets.sh`: the server is on the rail and its projects in the panel; Attention holds an OpenCode question and a finished Codex tab of the server |
+| `s-site-edit` | s-site + `dispatch env.edit`, `click "modal.icon:rocket"`, `click "modal.color:teal"` | For `ci/site-assets.sh`: the edit window over it, with the address, the name, the icon and the colour |
+| `s-site-usage` | s-site + `click rail.usage:claude` | For `ci/site-assets.sh`: Claude's limits with their bars, beside the rail's three providers |
 | `s-link` | c3-main with the screen `links` in `t_update_ui_plan`; `ctrl_hover [19, 6]` (Ctrl held, the pointer on that column and row of the terminal) | `PR #212` is underlined, its address and `Ctrl+click to open` in a tooltip below (AC-TERM-15, 16) |
 | `s-link-hover` | c3-main with the screen `links` in `t_update_ui_plan`; `hover [50, 6]` (the pointer on that column and row of the terminal, no key held) | The address is underlined, `Ctrl+click to open` in a tooltip below (AC-TERM-14, 21) |
 | `s-find` | c3-main; `action edit.find`, `type "px"`, `keys "enter enter"` | The matches are marked, the second newest outlined, the count reads `2 of 10`, the up and down buttons beside it (AC-TERM-17, 20) |
 | `s-settings-small` | `s-settings` at 420×420 + `keys "tab enter"`, `type "200"`, `keys "enter"` | The categories above the rows, controls below their names, the open field with `Enter a whole number from 6 to 96.` in view (AC-CONFIG-13, 14) |
 | `s-settings-broken` | c3-main + `config = "[terminal\n"`; `click rail.config` | `settings.broken` names line 1; no banner; every value faint (AC-CONFIG-10, 14) |
+| `s-settings-update` | c3-main + `click rail.config`, as an app of version `0.1.0-alpha.3`; the test answers its release check with `0.1.0-alpha.4` | `General`: `Version 0.1.0-alpha.3` with `Update now` and `Check now`, `rail.update`, and the version at the foot of the categories (AC-CONFIG-14, 18, 19) |
 | `s-settings-record` | The `config` of `s-settings`; `click rail.config`, `click "settings.category:Keyboard shortcuts"`, `keys "tab end enter ctrl-shift-w"` | The last shortcut reads `Press the keys`, below its action that `Ctrl+Shift+W` is the shortcut of `Close tab` (AC-CONFIG-12, 14) |
 
 ### 7.4 Statuses, Attention, Agents

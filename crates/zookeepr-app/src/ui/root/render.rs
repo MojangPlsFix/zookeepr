@@ -2,16 +2,16 @@
 //! connected work column.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    AnyElement, ClickEvent, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
     prelude::FluentBuilder as _, px,
 };
 
 use super::batch::Drawn;
 use super::{
-    COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
-    PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar, bar_action,
-    dim, search,
+    BANNER_HEIGHT, COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT,
+    ICON_BOX, PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar,
+    bar_action, dim, search,
 };
 use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
@@ -24,18 +24,24 @@ use crate::ui::window::dev_mark;
 use crate::ui::{fonts, panel, panel_search, press, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
-use crate::vm::env_chooser;
 use crate::vm::palette::NEW_TAB_PLACEHOLDER;
+use crate::vm::rail::TOOLTIP_ENV_MENU;
 use crate::vm::rail::env_label;
 use crate::vm::resume::{self, Bar, BarKind};
+use crate::vm::server_state::ServerBanner;
 use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
 
+/// Above and below the lines of a banner that wraps.
+const BANNER_PADDING_Y: f32 = 4.0;
 /// Between the line and the action of a work column without a project.
 const EMPTY_GAP: f32 = 4.0;
 
 impl RootView {
     /// The connection banner above the terminal (`term.banner:<key>`).
-    fn banner_row(&self, banner: &Banner, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn banner_row(&self, banner: &Banner, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Banner::Server(banner) = banner {
+            return self.server_banner(banner, window, cx).into_any_element();
+        }
         let actions: Vec<AnyElement> = banner
             .actions()
             .into_iter()
@@ -45,7 +51,7 @@ impl RootView {
                 bar_action(
                     id,
                     label,
-                    cx.listener(move |this, _, _, cx| this.banner_action(&action, cx)),
+                    cx.listener(move |this, _, window, cx| this.banner_action(&action, window, cx)),
                 )
             })
             .collect();
@@ -55,6 +61,44 @@ impl RootView {
                 .child(div().flex_1().text_color(theme::FG).child(banner.text()))
                 .children(actions),
             format!("term.banner:{}", banner.key()),
+        )
+        .into_any_element()
+    }
+
+    /// The banner of a server, whose text wraps: it has a reason and a next step.
+    fn server_banner(
+        &self,
+        banner: &ServerBanner,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let actions: Vec<AnyElement> = banner
+            .actions
+            .iter()
+            .map(|(label, act)| {
+                let act = act.clone();
+                bar_action(
+                    format!("term.banner.action:{label}"),
+                    (*label).to_owned(),
+                    cx.listener(move |this, _, window, cx| this.server_banner_act(&act, window, cx)),
+                )
+            })
+            .collect();
+        ui_id(
+            bar(window)
+                .h_auto()
+                .min_h(px(BANNER_HEIGHT))
+                .py(px(BANNER_PADDING_Y))
+                .child(banner_glyph())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(theme::FG)
+                        .child(banner.text.clone()),
+                )
+                .children(actions),
+            format!("term.banner:{}", banner.key),
         )
     }
 
@@ -102,7 +146,7 @@ impl RootView {
             term = term.child(self.banner_row(banner, window, cx));
         }
         term = term.children(self.config_banner(window, cx));
-        if let Some(notice) = &self.notice {
+        if let Some(notice) = self.notice() {
             term = term.child(self.notice_row(notice, window, cx));
         }
         term = term.children(self.setup_bar(s, window, cx));
@@ -160,12 +204,12 @@ impl RootView {
             body
         };
         // Frozen frames are dimmed under the banner; the banner itself keeps its glyph colour (AC-STATE-08).
-        let body = if s.env().state.frozen() {
+        let body = if s.env().state.frozen() || s.taken().is_some() {
             body.relative().child(dim())
         } else {
             body
         };
-        ui_id(term.child(body), "term")
+        ui_id(term.child(body.children(self.sending_row(s, window, cx))), "term")
     }
 
     /// `New tab` (`term.new_tab`): runs `tab.new`; the tooltip carries the chord (`copy.tooltip_new_tab`).
@@ -199,9 +243,8 @@ impl RootView {
         )
     }
 
-    /// The panel toggle (`panel.head.hide`, or `tabs.show_panel` while disconnected): one Tab stop, the 1 px ring
-    /// while focused, `Enter`/`Space` or a click toggles the panel.
-    fn tool(
+    /// The panel toggle (`panel.head.hide`, or `tabs.show_panel` while disconnected).
+    fn panel_toggle(
         &self,
         id: &'static str,
         width: f32,
@@ -209,15 +252,43 @@ impl RootView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let look = (id, width, tooltip, Icon::PanelToggle);
+        self.tool(look, &self.tool_focus, |this, _, cx| this.toggle_panel(cx), window, cx)
+    }
+
+    /// The selected environment's `⋯`, drawn like a tree row's only while the pointer is on the head or it has the focus.
+    fn env_menu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = ("panel.head.more", PANEL_TOOL, TOOLTIP_ENV_MENU, Icon::More);
+        let press = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(id) = this.selected_env().map(str::to_owned) {
+                this.open_env_menu(&id, window, cx);
+            }
+        };
+        let shown = self.menu_focus.is_focused(window) && window.last_input_was_keyboard();
+        div()
+            .flex_none()
+            .opacity(if shown { 1.0 } else { 0.0 })
+            .group_hover(panel::HEAD_GROUP, |d| d.opacity(1.0))
+            .child(self.tool(look, &self.menu_focus, press, window, cx))
+    }
+
+    /// A tool of the panel's head: one Tab stop, the 1 px ring while focused, `Enter`/`Space` or a click runs `press`.
+    fn tool(
+        &self,
+        (id, width, tooltip, glyph): (&'static str, f32, &'static str, Icon),
+        focus: &FocusHandle,
+        press: fn(&mut Self, &mut Window, &mut Context<Self>),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let name = Name::of(tooltip);
-        let focused = self.tool_focus.is_focused(window);
+        let focused = focus.is_focused(window);
         ui_focus_id(
-            div()
-                .id(id)
+            tabs::keep_focus(div().id(id))
                 .role(Role::Button)
                 .aria_label(name.label)
                 .when_some(name.chord, |d, chord| d.aria_keyshortcuts(chord))
-                .track_focus(&self.tool_focus)
+                .track_focus(focus)
                 .relative()
                 .w(px(width))
                 .h(px(PANEL_TOOL))
@@ -226,20 +297,20 @@ impl RootView {
                 .items_center()
                 .justify_center()
                 .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(icon(Icon::PanelToggle, ICON_BOX, theme::MUTED))
+                .child(icon(glyph, ICON_BOX, theme::MUTED))
                 .when(focused && window.last_input_was_keyboard(), |d| {
                     d.child(theme::focus_ring(window))
                 })
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
                         cx.stop_propagation();
-                        this.toggle_panel(cx);
+                        press(this, window, cx);
                     }
                 }))
                 // Enter and Space act on key down; GPUI's key-up click for them is ignored.
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     if !event.is_keyboard() {
-                        this.toggle_panel(cx);
+                        press(this, window, cx);
                     }
                 }))
                 .tooltip(move |_, cx| tabs::tooltip(tooltip, cx)),
@@ -264,9 +335,10 @@ impl RootView {
             self.shown_panel_width(),
             UiZoom::get(cx),
             panel::Head {
+                menu: env.is_some().then(|| self.env_menu(window, cx)),
                 name: env,
                 dev: dev_mark(cx).label(),
-                tool: self.tool("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
+                tool: self.panel_toggle("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
             },
             search,
             body,
@@ -303,7 +375,8 @@ impl RootView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = &s.env().spec.id;
-        let notice = s.rail_state(id, cx).and_then(|state| env_chooser::notice(id, state));
+        let now = self.now_ms_at(s, cx);
+        let notice = s.rail_state(id, cx).and_then(|state| s.env().panel_notice(state, now));
         let body = match notice {
             Some(notice) => {
                 let root = cx.entity().downgrade();
@@ -409,7 +482,7 @@ impl RootView {
                     .items_center()
                     .pl(px(COLLAPSED_LABEL_PADDING_LEFT))
                     .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
-                    .child(self.tool(
+                    .child(self.panel_toggle(
                         "tabs.show_panel",
                         COLLAPSED_TOGGLE_WIDTH,
                         TOOLTIP_SHOW_PANEL,
@@ -444,6 +517,13 @@ impl RootView {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
+            // Nor does a press on what has no focus of its own (a banner's button, an empty place) take the keys away.
+            // On the settings page it ends the typing in a field.
+            .on_any_mouse_down(cx.listener(|this, _, window, _| {
+                if this.settings.is_none() {
+                    window.prevent_default();
+                }
+            }))
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .bg(theme::BG)
@@ -536,7 +616,7 @@ impl RootView {
     ) -> AnyElement {
         let now = self.now_ms_at(s, cx);
         let state = &s.env().state;
-        let banner = state.banner(now, &s.env().spec.name);
+        let banner = s.banner(now);
         let frozen = state.frozen();
         let mut row = root
             .relative()
@@ -603,6 +683,7 @@ impl RootView {
         // follows covers the window and takes the pointer.
         let leaving = Leaving::drawn(&mut self.leaving, cx);
         let floated = frozen
+            || s.taken().is_some()
             || closing_over
             || !leaving.is_empty()
             || self.zoom_pill.is_some()
@@ -619,17 +700,19 @@ impl RootView {
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }
+        row = row.children(self.server_dialog().cloned());
         if let Some(dialog) = &self.dialog {
             row = row.child(dialog.clone());
         }
         if let Some(modal) = self.edit_modal() {
             row = row.child(modal.clone());
         }
+        row = row.children(self.ask_view().cloned());
         let row = row.children(self.drag_layer(cx));
         ui_id(row, "window.root").into_any_element()
     }
 
-    fn now_ms_at(&self, s: &Session, cx: &Context<Self>) -> u64 {
+    pub(super) fn now_ms_at(&self, s: &Session, cx: &gpui::App) -> u64 {
         let elapsed = cx.background_executor().now().saturating_duration_since(s.epoch);
         u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
     }

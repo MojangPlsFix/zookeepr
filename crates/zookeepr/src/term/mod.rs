@@ -30,6 +30,7 @@ pub mod queue;
 pub mod registry;
 pub mod session;
 pub mod spawn;
+pub mod uploads;
 
 pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
 
@@ -38,9 +39,8 @@ pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
 pub trait Host: Send + Sync {
     /// Publishes `body` to every subscriber.
     fn publish(&self, body: &EventBody);
-    /// Sends the app-only event `body` to the attached app; dropped when none is attached. Returns whether it was
-    /// sent.
-    fn to_app(&self, body: &EventBody) -> bool;
+    /// Sends the app-only event `body` to every attached app; dropped when none is attached. Returns whether one got it.
+    fn to_apps(&self, body: &EventBody) -> bool;
     /// The live-terminal count `running` changed: the host records it read under its own lock, so of concurrent
     /// changes (a start and an exit) the last to record it records the final count, never a stale one.
     fn set_live(&self, running: &AtomicU32);
@@ -48,12 +48,14 @@ pub trait Host: Send + Sync {
     fn flush_at(&self, key: u64, at: Instant);
     /// Wall-clock Unix ms on the daemon clock (virtual in tests).
     fn wall_ms(&self) -> u64;
-    /// Whether the app shows `terminal` in a focused window now (its results are seen as they come, D39).
+    /// Whether an app shows `terminal` in a focused window now (its results are seen as they come, D39).
     fn watched(&self, terminal: &TermId) -> bool;
-    /// Whether `terminal` is the app's visible tab, focused or not.
+    /// Whether `terminal` is an app's visible tab, focused or not.
     fn on_screen(&self, terminal: &TermId) -> bool {
         self.watched(terminal)
     }
+    /// Connection `conn` shows `terminal` no more: another app has it.
+    fn taken_from(&self, _conn: u64, _terminal: &TermId) {}
 }
 
 /// The terminals' records in `workspace.json` (the workspace model; nothing persists without one). Changes that

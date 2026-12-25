@@ -31,7 +31,9 @@ const UUID_V4: fn(&str) -> bool = |s| {
 };
 
 fn instance(builder: InstanceBuilder) -> Instance {
-    let inst = builder.fake_harnesses(&["claude", "codex", "pi", "omp"]).build();
+    let inst = builder
+        .fake_harnesses(&["claude", "codex", "pi", "omp", "opencode"])
+        .build();
     inst.start_daemon_direct();
     inst
 }
@@ -138,7 +140,27 @@ fn codex_launch_argv() {
     assert_eq!(argv(&launch_of(&without, &terminal_id(&r))), ["codex", "--", "P"]);
 }
 
-/// Prompts that look like options or subcommands reach the harness as its prompt, after `--`; what a harness
+/// AC-AGENT-56: OpenCode gets its prompt as an option, since its operand is a folder, and picks its session itself.
+#[test]
+fn opencode_launch_argv() {
+    let inst = instance(Instance::builder());
+    let cwd = src(&inst);
+    let r = spawn(
+        &inst,
+        &["opencode", "--cwd", &cwd, "--prompt", "P q", "--", "--model", "m"],
+    );
+    assert!(r.get("session_id").is_none(), "{r}");
+    assert_eq!(
+        (&r["prompt"], &r["terminal"]["title"]),
+        (&json!("argv"), &json!("opencode"))
+    );
+    assert_eq!(
+        argv(&launch_of(&inst, &terminal_id(&r))),
+        ["opencode", "--model", "m", "--prompt=P q"]
+    );
+}
+
+/// Prompts that look like options or subcommands reach the harness as its prompt, after `--` or in one word with its option; what a harness
 /// would still not read as a prompt (a Claude subcommand name, a Pi `@file`) fails closed and creates nothing;
 /// a one-word prompt that names no subcommand is a prompt.
 #[test]
@@ -151,6 +173,8 @@ fn option_and_subcommand_like_prompts_stay_prompts() {
         ("claude", "--dangerously-skip-permissions"),
         ("omp", "update"),
         ("pi", "--help"),
+        ("opencode", "--help"),
+        ("opencode", "upgrade"),
         ("claude", "hi"),
     ] {
         // `--prompt=…`: the CLI's own parser takes a dash-led value only so.
@@ -645,8 +669,9 @@ fn no_harness_config_written() {
     let claude = r#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}"#;
     let codex = "model = \"o3\"\n";
     let inst = Instance::builder()
-        .fake_harnesses(&["claude", "codex", "pi", "omp"])
+        .fake_harnesses(&["claude", "codex", "pi", "omp", "opencode"])
         .build();
+    let opencode = "{\n  \"plugin\": [\"theirs\"]\n}\n";
     for (file, text) in [
         ("claude/settings.json", claude),
         ("claude/CLAUDE.md", "mine\n"),
@@ -654,6 +679,7 @@ fn no_harness_config_written() {
         ("codex/AGENTS.md", "mine\n"),
         ("omp/agent/settings.json", "{}\n"),
         ("pi/agent/settings.json", "{}\n"),
+        ("opencode/tui.jsonc", opencode),
     ] {
         let path = inst.path("providers").join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -665,7 +691,7 @@ fn no_harness_config_written() {
     inst.start_daemon_direct();
     let cwd = src(&inst);
     let mut transcript = None;
-    for h in ["claude", "codex", "pi", "omp"] {
+    for h in ["claude", "codex", "pi", "omp", "opencode"] {
         let r = spawn(&inst, &[h, "--cwd", &cwd]);
         launch_of(&inst, &terminal_id(&r));
         if h == "claude" {
@@ -704,6 +730,10 @@ fn no_harness_config_written() {
         omp,
         "pi/agent/extensions",
         pi,
+        "opencode/plugins",
+        "opencode/plugins/zookeepr-session",
+        "opencode/plugins/zookeepr-session/tui.js",
+        "opencode/tui.jsonc",
     ]
     .into_iter()
     .map(str::to_owned)

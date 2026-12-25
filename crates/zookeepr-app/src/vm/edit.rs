@@ -10,17 +10,27 @@
 //! glyph whatever its name; the curated folder means "no icon" (R8's default).
 
 use std::ops::Range;
-use std::sync::OnceLock;
 
-use serde_json::{Value, json};
-use zookeepr_proto::model::{Icon, NONE, ProjectView, Worktree};
+use serde::Serialize;
+use serde_json::Value;
+use zookeepr_proto::model::{Choice, EnvPath, Icon, NONE, ProjectView, Worktree};
+use zookeepr_proto::workspace::{
+    GROUP_CREATE, GROUP_RENAME, GroupCreate, GroupRename, PROJECT_RENAME, ProjectRename, WORKTREE_RENAME,
+    WorktreeRename,
+};
 
-use crate::vm::filter::find;
+use crate::vm::env_look::{EnvEdit, Look};
+use crate::vm::rail::EnvIcon;
 use crate::vm::tree::{IconDraw, icon_draw, tint};
+
+mod glyphs;
+
+pub use glyphs::{GLYPHS, GlyphTable, Hit, glyph_named, search};
 
 /// `copy.*` of the modal.
 pub const EDIT_PROJECT: &str = "Edit project";
 pub const EDIT_GROUP: &str = "Edit group";
+pub const EDIT_ENVIRONMENT: &str = "Edit environment";
 pub const RENAME_WORKTREE: &str = "Rename worktree";
 pub const SAVE: &str = "Save";
 pub const CREATE_GROUP: &str = "Create group";
@@ -37,8 +47,6 @@ pub const NOT_IMAGE: &str = "Choose a PNG or SVG file";
 pub const ICON_COLUMNS: usize = 10;
 /// Glyph result rows shown at once (c3-edit-custom-icon draws five hits).
 pub const GLYPH_ROWS: usize = 6;
-/// Hits kept per search.
-const MAX_HITS: usize = 200;
 /// `metrics.picker.sv_width`, `sv_height`.
 pub const SV_WIDTH: f32 = 200.0;
 pub const SV_HEIGHT: f32 = 120.0;
@@ -46,10 +54,27 @@ pub const SV_HEIGHT: f32 = 120.0;
 /// What is being edited.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Project { id: String, name: String },
-    Group { project: String, name: String },
-    Worktree { id: String, dir: String },
-    NewGroup { project: String },
+    Project {
+        id: String,
+        name: String,
+    },
+    Group {
+        project: String,
+        name: String,
+    },
+    Worktree {
+        id: String,
+        dir: String,
+    },
+    NewGroup {
+        project: String,
+    },
+    /// `own` and `icon` are what it is called and looks like by itself.
+    Env {
+        id: String,
+        own: String,
+        icon: EnvIcon,
+    },
 }
 
 /// The line under the name (AC-MODAL-04, AC-MODAL-20).
@@ -59,12 +84,14 @@ pub enum Info {
     Path(String),
     /// A worktree's branch, after `icons.branch_info`.
     Branch(String),
+    /// What an environment is, whatever it is called.
+    Text(String),
 }
 
 /// The icon in effect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IconPick {
-    /// No icon: the default folder (R8).
+    /// No icon: the default folder (R8), or an environment's own icon.
     Folder,
     Glyph(char),
     /// A PNG or SVG file, drawn untinted.
@@ -82,6 +109,8 @@ pub enum ColorPick {
 /// A focus stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
+    /// A server's address.
+    Address,
     Name,
     Icons,
     /// The Custom icon search field (the hits move with ↑/↓ from it).
@@ -113,6 +142,13 @@ pub struct Request {
     pub params: Value,
 }
 
+impl Request {
+    pub fn new(method: &'static str, params: &impl Serialize) -> Request {
+        let params = serde_json::to_value(params).unwrap_or(Value::Null);
+        Request { method, params }
+    }
+}
+
 /// What a key or click did.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
@@ -121,118 +157,10 @@ pub enum Outcome {
     Close,
     /// Close and send.
     Save(Request),
+    /// The environment `id` changes so; the modal closes once that is saved.
+    SaveEnv(String, EnvEdit),
     /// Open the platform file chooser for a PNG or SVG (AC-MODAL-16).
     ChooseImage,
-}
-
-/// One full-set search hit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hit {
-    pub name: String,
-    pub glyph: char,
-    /// The matched characters of `name` (R4).
-    pub matched: Option<Range<usize>>,
-}
-
-/// The Symbols Nerd Font glyph-name table (`ci/glyph-table.py`): raw DEFLATE of `name<TAB>hex<LF>` lines, inflated on
-/// first use and kept for the session (AC-MODAL-15).
-pub struct GlyphTable {
-    packed: &'static [u8],
-    names: OnceLock<String>,
-}
-
-impl GlyphTable {
-    pub const fn new(packed: &'static [u8]) -> GlyphTable {
-        GlyphTable {
-            packed,
-            names: OnceLock::new(),
-        }
-    }
-
-    /// Whether the table was inflated.
-    pub fn is_loaded(&self) -> bool {
-        self.names.get().is_some()
-    }
-
-    /// The compressed size in bytes.
-    pub fn packed_len(&self) -> usize {
-        self.packed.len()
-    }
-
-    /// The lines, inflating them on the first call; a corrupt table reads as empty.
-    pub fn lines(&self) -> &str {
-        self.names.get_or_init(|| {
-            miniz_oxide::inflate::decompress_to_vec(self.packed)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .unwrap_or_default()
-        })
-    }
-}
-
-/// The bundled table (Symbols Nerd Font 3.5.1).
-pub static GLYPHS: GlyphTable = GlyphTable::new(include_bytes!("../../assets/glyphnames.deflate"));
-
-/// `name<TAB>hex` → (name, glyph).
-fn entry(line: &str) -> Option<(&str, char)> {
-    let (name, hex) = line.split_once('\t')?;
-    Some((name, char::from_u32(u32::from_str_radix(hex, 16).ok()?)?))
-}
-
-/// The codepoint a query names: `U+F1617`, `u+f1617` or `f1617` (4–6 hex digits).
-fn codepoint(query: &str) -> Option<char> {
-    let hex = query
-        .strip_prefix("U+")
-        .or_else(|| query.strip_prefix("u+"))
-        .unwrap_or(query);
-    let digits = (4..=6).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit());
-    digits
-        .then(|| char::from_u32(u32::from_str_radix(hex, 16).ok()?))
-        .flatten()
-}
-
-/// Full-set glyph search (AC-MODAL-14): a pasted codepoint first lists the glyphs at it; then names containing the
-/// query, those whose part after the prefix is the query first, then those where it starts a word (after `-` or
-/// `_`), then the rest, each tier in name order. At most [`MAX_HITS`].
-pub fn search(lines: &str, query: &str) -> Vec<Hit> {
-    let query = query.trim();
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let at = codepoint(query);
-    let mut hits: Vec<(u8, Hit)> = Vec::new();
-    for (name, glyph) in lines.lines().filter_map(entry) {
-        if Some(glyph) == at {
-            hits.push((
-                0,
-                Hit {
-                    name: name.to_owned(),
-                    glyph,
-                    matched: None,
-                },
-            ));
-            continue;
-        }
-        let Some(matched) = find(name, query) else { continue };
-        let rest = name.split_once('-').map_or(name, |(_, rest)| rest);
-        let tier = if rest.eq_ignore_ascii_case(query) {
-            1
-        } else if matched.start == 0 || matches!(name.as_bytes()[matched.start - 1], b'-' | b'_') {
-            2
-        } else {
-            3
-        };
-        hits.push((
-            tier,
-            Hit {
-                name: name.to_owned(),
-                glyph,
-                matched: Some(matched),
-            },
-        ));
-    }
-    hits.sort_by_key(|(tier, _)| *tier);
-    hits.into_iter().take(MAX_HITS).map(|(_, hit)| hit).collect()
 }
 
 /// Hue (degrees, 0–360), saturation and value (0–1) of the custom colour picker.
@@ -307,6 +235,9 @@ pub struct Edit {
     kind: Kind,
     title: String,
     info: Option<Info>,
+    /// A server's, and the one it had.
+    address: Option<(String, String)>,
+    address_error: Option<String>,
     /// Sibling group names a group may not take.
     taken: Vec<String>,
     initial_name: String,
@@ -322,7 +253,9 @@ pub struct Edit {
     grid: usize,
     /// The focused colour cell: 0 None, 1–8 the swatches, 9 Custom.
     swatch: usize,
-    /// The Custom icon view: its hits and the selected row (`hits.len()` is Choose image…).
+    /// Whether an image of this computer can be the icon (`Choose image…`).
+    images: bool,
+    /// The Custom icon view: its hits and the selected row (`hits.len()` is Choose image…, with [`Edit::images`]).
     glyphs: Option<(Vec<Hit>, usize)>,
     /// The custom colour picker, open.
     picker: Option<Hsv>,
@@ -360,6 +293,8 @@ impl Edit {
             kind,
             title,
             info,
+            address: None,
+            address_error: None,
             taken: Vec::new(),
             initial_name: name.to_owned(),
             name: name.to_owned(),
@@ -372,6 +307,7 @@ impl Edit {
             focus: Stop::Name,
             grid: 0,
             swatch: 0,
+            images: true,
             glyphs: None,
             picker: None,
             hex: String::new(),
@@ -428,6 +364,17 @@ impl Edit {
         Some(edit)
     }
 
+    /// The same without `Choose image…`: a server cannot read this computer's images.
+    pub fn without_images(mut self) -> Edit {
+        self.images = false;
+        self
+    }
+
+    /// Whether `Choose image…` is offered.
+    pub fn images(&self) -> bool {
+        self.images
+    }
+
     /// Rename worktree: its shown name, selected (AC-MODAL-20); the branch on the info line.
     pub fn worktree(worktree: &Worktree) -> Edit {
         let path = worktree.path.as_str().trim_end_matches(['/', '\\']);
@@ -458,6 +405,37 @@ impl Edit {
         edit
     }
 
+    /// Edit environment `id`, called `shown`: its name, `look` and, for a server, its `address`. `own` and `icon` are what
+    /// it has without them.
+    #[allow(clippy::too_many_arguments, reason = "what one environment is")]
+    pub fn environment(
+        id: &str,
+        own: &str,
+        shown: &str,
+        icon: EnvIcon,
+        look: &Look,
+        address: Option<&str>,
+        info: Option<String>,
+        curated: &'static [(&'static str, char)],
+        swatches: &'static [(&'static str, u32)],
+    ) -> Edit {
+        let kind = Kind::Env {
+            id: id.to_owned(),
+            own: own.to_owned(),
+            icon,
+        };
+        let (title, info) = (EDIT_ENVIRONMENT.into(), info.map(Info::Text));
+        let mut edit = Edit::new(kind, title, shown, info, None, look.color.as_deref(), curated, swatches);
+        edit.icon = match look.draw(swatches).icon {
+            Some(IconDraw::Glyph(c)) => IconPick::Glyph(c),
+            Some(IconDraw::Image(path)) => IconPick::Image(path),
+            None => IconPick::Folder,
+        };
+        edit.initial_icon = edit.icon.clone();
+        edit.address = address.map(|address| (address.to_owned(), address.to_owned()));
+        edit
+    }
+
     pub fn kind(&self) -> &Kind {
         &self.kind
     }
@@ -477,6 +455,48 @@ impl Edit {
     /// The name the field starts with.
     pub fn initial_name(&self) -> &str {
         &self.initial_name
+    }
+
+    /// A server's address, as it is typed.
+    pub fn address(&self) -> Option<&str> {
+        self.address.as_ref().map(|(_, now)| now.as_str())
+    }
+
+    pub fn address_error(&self) -> Option<&str> {
+        self.address_error.as_deref()
+    }
+
+    pub fn set_address(&mut self, text: &str) {
+        if let Some((_, now)) = &mut self.address
+            && now != text
+        {
+            text.clone_into(now);
+            self.address_error = None;
+        }
+    }
+
+    /// The change was not saved because of `why`: what was typed stays.
+    pub fn refuse(&mut self, why: String) {
+        if self.address.as_ref().is_some_and(|(before, now)| before != now) {
+            self.address_error = Some(why);
+            self.focus = Stop::Address;
+        } else {
+            self.error = Some(why);
+            self.focus = Stop::Name;
+        }
+    }
+
+    /// The icon an environment has by itself.
+    pub fn own_icon(&self) -> Option<EnvIcon> {
+        match self.kind {
+            Kind::Env { icon, .. } => Some(icon),
+            _ => None,
+        }
+    }
+
+    /// The icons of the grid.
+    pub fn curated(&self) -> &'static [(&'static str, char)] {
+        self.curated
     }
 
     /// Whether the field opens with its text selected (Rename worktree, AC-MODAL-20).
@@ -527,7 +547,7 @@ impl Edit {
     /// The cell outlined as the current icon (AC-MODAL-07): its curated glyph, the folder for none, else Custom….
     pub fn current_cell(&self) -> usize {
         let glyph = match &self.icon {
-            IconPick::Folder => self.curated.iter().position(|(n, _)| *n == "folder"),
+            IconPick::Folder => self.curated.iter().position(|(n, _)| no_icon(n)),
             IconPick::Glyph(c) => self.curated.iter().position(|(_, g)| g == c),
             IconPick::Image(_) => None,
         };
@@ -670,7 +690,8 @@ impl Edit {
 
     /// The stops in Tab order.
     fn stops(&self) -> Vec<Stop> {
-        let mut stops = vec![Stop::Name];
+        let mut stops: Vec<Stop> = self.address.iter().map(|_| Stop::Address).collect();
+        stops.push(Stop::Name);
         if self.styled() {
             stops.push(if self.glyphs.is_some() {
                 Stop::Glyphs
@@ -722,7 +743,7 @@ impl Edit {
     fn key_in(&mut self, key: ModalKey) -> Outcome {
         let activate = matches!(key, ModalKey::Enter | ModalKey::Space);
         match self.focus {
-            Stop::Name | Stop::Hex if key == ModalKey::Enter => self.save(),
+            Stop::Address | Stop::Name | Stop::Hex if key == ModalKey::Enter => self.save(),
             Stop::Icons if activate => self.pick_icon(),
             Stop::Icons => {
                 self.grid = grid_step(self.grid, self.custom_cell(), key);
@@ -743,10 +764,11 @@ impl Edit {
             }
             Stop::Glyphs if key == ModalKey::Enter => self.pick_glyph(),
             Stop::Glyphs => {
+                let rows = usize::from(self.images);
                 if let Some((hits, at)) = &mut self.glyphs {
                     *at = match key {
                         ModalKey::Up => at.saturating_sub(1),
-                        ModalKey::Down => (*at + 1).min(hits.len()),
+                        ModalKey::Down => (*at + 1).min((hits.len() + rows).saturating_sub(1)),
                         _ => *at,
                     };
                 }
@@ -762,7 +784,7 @@ impl Edit {
     /// view with its search focused.
     fn pick_icon(&mut self) -> Outcome {
         match self.curated.get(self.grid) {
-            Some(("folder", _)) => self.icon = IconPick::Folder,
+            Some((name, _)) if no_icon(name) => self.icon = IconPick::Folder,
             Some((_, glyph)) => self.icon = IconPick::Glyph(*glyph),
             None => {
                 self.glyphs = Some((Vec::new(), 0));
@@ -783,7 +805,8 @@ impl Edit {
                 self.close_glyphs();
                 Outcome::Stay
             }
-            None => Outcome::ChooseImage,
+            None if self.images => Outcome::ChooseImage,
+            None => Outcome::Stay,
         }
     }
 
@@ -809,6 +832,14 @@ impl Edit {
             self.hex_error = Some(BAD_HEX.to_owned());
             return Outcome::Stay;
         }
+        if let Kind::Env { id, own, .. } = &self.kind {
+            let change = self.env_edit(own);
+            return if change == EnvEdit::default() {
+                Outcome::Close
+            } else {
+                Outcome::SaveEnv(id.clone(), change)
+            };
+        }
         let name = self.name.trim().to_owned();
         if name.is_empty() {
             self.error = Some(EMPTY_NAME.to_owned());
@@ -824,57 +855,73 @@ impl Edit {
             return Outcome::Stay;
         }
         let renamed = name != self.initial_name;
-        let mut params = serde_json::Map::new();
-        let method = match &self.kind {
-            Kind::Project { id, name: own } => {
-                params.insert("id".into(), json!(id));
-                if renamed {
-                    let alias = if name == *own { "" } else { name.as_str() };
-                    params.insert("name".into(), json!(alias));
-                }
-                "project.rename"
+        let icon = (self.icon != self.initial_icon).then(|| icon_param(&self.icon));
+        let color = (self.color != self.initial_color).then(|| self.color_param());
+        let changed = renamed || icon.is_some() || color.is_some();
+        // The folder's own name is no alias.
+        let alias = |own: &str| if name == own { String::new() } else { name.clone() };
+        // An edit sends its id plus what changed; a new group always goes out.
+        Outcome::Save(match &self.kind {
+            Kind::Project { id, name: own } if changed => {
+                let (id, name) = (id.clone(), renamed.then(|| alias(own)));
+                Request::new(PROJECT_RENAME, &ProjectRename { id, name, icon, color })
             }
-            Kind::Group { project, name: own } => {
-                params.insert("project".into(), json!(project));
-                params.insert("group".into(), json!(own));
-                if renamed {
-                    params.insert("name".into(), json!(name));
-                }
-                "group.rename"
+            Kind::Group { project, name: own } if changed => {
+                let (project, group) = (project.clone(), own.clone());
+                let name = renamed.then(|| name.clone());
+                let rename = GroupRename {
+                    project,
+                    group,
+                    name,
+                    icon,
+                    color,
+                };
+                Request::new(GROUP_RENAME, &rename)
             }
-            Kind::Worktree { id, dir } => {
-                if !renamed {
-                    return Outcome::Close;
-                }
-                let alias = if name == *dir { "" } else { name.as_str() };
-                let params = json!({ "id": id, "name": alias });
-                return Outcome::Save(Request {
-                    method: "worktree.rename",
-                    params,
-                });
+            Kind::Worktree { id, dir } if renamed => {
+                let (id, name) = (id.clone(), alias(dir));
+                Request::new(WORKTREE_RENAME, &WorktreeRename { id, name })
             }
             Kind::NewGroup { project } => {
-                params.insert("project".into(), json!(project));
-                params.insert("name".into(), json!(name));
-                "group.create"
+                let (project, name) = (project.clone(), name.clone());
+                Request::new(
+                    GROUP_CREATE,
+                    &GroupCreate {
+                        project,
+                        name,
+                        icon,
+                        color,
+                    },
+                )
             }
-        };
-        let creating = matches!(self.kind, Kind::NewGroup { .. });
-        if self.icon != self.initial_icon {
-            params.insert("icon".into(), json!(icon_param(&self.icon)));
-        }
-        if self.color != self.initial_color {
-            params.insert("color".into(), json!(self.color_param()));
-        }
-        // An edit sends its id plus what changed; a new group always goes out.
-        let changed = params.len() > if group { 2 } else { 1 };
-        if !creating && !changed {
-            return Outcome::Close;
-        }
-        Outcome::Save(Request {
-            method,
-            params: Value::Object(params),
+            // An environment is saved above.
+            Kind::Project { .. } | Kind::Group { .. } | Kind::Worktree { .. } | Kind::Env { .. } => {
+                return Outcome::Close;
+            }
         })
+    }
+
+    /// What changed. No name, or the environment's own one, is no name of the user's.
+    fn env_edit(&self, own: &str) -> EnvEdit {
+        let name = self.name.trim();
+        let clear = |text: String| {
+            if text == NONE { Choice::Clear } else { Choice::Set(text) }
+        };
+        EnvEdit {
+            name: (name != self.initial_name)
+                .then(|| Some(name.to_owned()).filter(|name| !name.is_empty() && name != own)),
+            icon: (self.icon != self.initial_icon).then(|| match &self.icon {
+                IconPick::Folder => Choice::Clear,
+                IconPick::Glyph(_) => Choice::Set(Icon::Nf(icon_param(&self.icon))),
+                IconPick::Image(path) => Choice::Set(Icon::Image(EnvPath(path.clone()))),
+            }),
+            color: (self.color != self.initial_color).then(|| clear(self.color_param())),
+            address: self
+                .address
+                .as_ref()
+                .filter(|(before, now)| before != now)
+                .map(|(_, now)| now.clone()),
+        }
     }
 
     fn color_param(&self) -> String {
@@ -884,6 +931,11 @@ impl Edit {
             ColorPick::Custom(rgb) => hex(rgb),
         }
     }
+}
+
+/// Whether the curated cell `name` stands for no icon of the user's.
+pub fn no_icon(name: &str) -> bool {
+    matches!(name, "folder" | "default")
 }
 
 /// The wire form of an icon choice: `none`, `U+XXXX` or the image path.

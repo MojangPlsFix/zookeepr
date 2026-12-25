@@ -4,15 +4,17 @@
 use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
+use super::programs;
 use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
-use super::{RootEvent, RootView};
+use super::{RootEvent, RootView, native_host};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, Subject, TabClose, TabFacts, close_refused, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused, tab_close,
 };
+use crate::vm::config::CoreOs;
 use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
@@ -108,7 +110,7 @@ impl RootView {
                 name: resume::tab_title(&t.title, resume::resuming(t.state.as_ref())),
                 osc_title: None,
                 user_title: None,
-                status: tab_status(t),
+                status: tab_status(s.env(), t),
                 msg: tab_msg(t),
             })
             .chain(pending.into_iter().map(|key| TabInput {
@@ -152,8 +154,11 @@ impl RootView {
         let font = self.font;
         let Some(s) = self.session.as_mut() else { return };
         if let Some(id) = &id {
-            let open = s.envs[s.selected].state.accepts_input();
-            s.mirrors.ensure(id, &keymap, font, zoom, open, window, cx);
+            let env = &s.envs[s.selected];
+            let open = env.state.accepts_input();
+            let console_host = CoreOs::of(&env.spec.id, native_host(cx)) == CoreOs::Windows;
+            s.mirrors
+                .ensure(id, &keymap, font, zoom, open, console_host, window, cx);
         }
         let grid = s.attach_grid(font, zoom);
         let conn = &mut s.envs[s.selected];
@@ -177,12 +182,8 @@ impl RootView {
             .as_deref()
             .and_then(|id| conn.terminals.iter().find(|t| t.id.as_str() == id))
             .cloned();
-        if self.palette.is_none() && self.dialog.is_none() && self.settings.is_none() {
-            match &id {
-                Some(id) => s.mirrors.focus(id, window, cx),
-                // The focused view may be gone with its tab: global chords still reach the root.
-                None => window.focus(&self.focus, cx),
-            }
+        if self.settings.is_none() {
+            self.focus_shown(window, cx);
         }
         let worktree = self.projects.read(cx).tree().selected().cloned();
         if let (Some(tab), Some(worktree)) = (tab, worktree)
@@ -220,14 +221,20 @@ impl RootView {
         Some(path)
     }
 
-    /// `terminal.new` in `cwd` behind a pending tab, selected and focused at once: keys typed before the terminal
+    /// `terminal.new` of `argv` (empty: the shell) in `cwd` behind a pending tab, selected and focused at once: keys typed before the terminal
     /// exists wait in it and go out after its first paint, never to the previous tab. False when nothing was sent.
-    pub(super) fn open_tab(&mut self, cwd: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn open_tab(
+        &mut self,
+        cwd: Option<&str>,
+        argv: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let zoom = self.ui.zoom_state().terminal;
         let Some(s) = self.session.as_mut() else { return false };
         let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
-        let Some(request) = s.envs[env].new_terminal(cwd, grid) else {
+        let Some(request) = s.envs[env].new_terminal(cwd, argv, grid) else {
             return false;
         };
         let key = s.pending.open(env, request, s.active.clone());
@@ -337,7 +344,12 @@ impl RootView {
             }
             Action::QuitAndStop => self.quit_and_stop(cx),
             // As the tray's Quit.
-            Action::Quit => cx.emit(RootEvent::Quit),
+            Action::Quit => {
+                // What did not stop is left alone, and nothing that did is started again.
+                s.quit = Some(QuitStop::start(&[], |_| true));
+                cx.emit(RootEvent::Quit);
+            }
+            Action::StayOpen => self.stay_open(cx),
             Action::Paste { terminal, text } => {
                 if let Some(view) = s.mirrors.view(&terminal) {
                     view.update(cx, |v, cx| v.paste_confirmed(text, cx));
@@ -346,6 +358,7 @@ impl RootView {
             Action::RemoveWorktree(_)
             | Action::RemoveProject { .. }
             | Action::HideWorktree(_)
+            | Action::RemoveServer { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => {}
         }
@@ -378,6 +391,7 @@ impl RootView {
             match action {
                 Some(Action::Agents(reply)) => this.setup_reply(reply, Plan::All, window, cx),
                 Some(Action::UpdateFirst { update, named }) => this.update_first(update, named, cx),
+                Some(Action::RemoveServer { key, uninstall }) => this.remove_server(&key, uninstall, window, cx),
                 Some(action) => this.perform(action, &env, cx),
                 None => {}
             }
@@ -452,6 +466,8 @@ impl RootView {
                 self.refresh_tabs(window, cx);
             }
             TabsEvent::Close(id) => self.close_tab(&id, window, cx),
+            // The user's own programs make a menu of a shell alone.
+            TabsEvent::NewTab(_) if !programs::own(cx).is_empty() => self.choose_tab(window, cx),
             TabsEvent::NewTab(harness) => {
                 // A shell-only chooser is no chooser, but the programs on PATH are read again all the same.
                 if let Some(s) = self.session.as_mut() {
@@ -469,7 +485,7 @@ impl RootView {
                     .is_some_and(|s| s.tabs.read(cx).zoom_focused(window));
                 self.run_action("zoom.reset", window, cx);
                 if held {
-                    self.focus_terminal(window, cx);
+                    self.focus_shown(window, cx);
                 }
             }
             TabsEvent::CloseWindow => window.remove_window(),
@@ -477,13 +493,16 @@ impl RootView {
         }
     }
 
-    /// A tab moved in the strip (drag, `tab.move_left/right`): the environment's tab list takes the strip's order,
-    /// since the daemon sends no event for it and the next refresh rebuilds the strip from that list.
+    /// A tab moved in the strip (drag, `tab.move_left/right`): the environment's tab list takes the strip's order at
+    /// once: the next refresh rebuilds the strip from that list.
     fn follow_strip(&mut self, cx: &mut Context<Self>) {
         let ids = self.tab_ids(cx);
         if let Some(s) = self.session.as_mut() {
-            let terminals = &mut s.envs[s.selected].terminals;
-            tabs_vm::follow_strip(terminals, |t: &TerminalInfo| t.id.as_str(), &ids);
+            let env = &mut s.envs[s.selected];
+            tabs_vm::follow_strip(&mut env.terminals, |t: &TerminalInfo| t.id.as_str(), &ids);
+            if s.tab_wire.borrow().is_some() {
+                env.tab_moved(s.tab_request.get() - 1);
+            }
         }
     }
 
@@ -616,7 +635,7 @@ impl RootView {
             return;
         };
         if harness == Harness::Shell {
-            self.open_tab(Some(&path), window, cx);
+            self.open_tab(Some(&path), &[], window, cx);
             return;
         }
         let selected = self.projects.read(cx).tree().selected_id().map(str::to_owned);
@@ -633,10 +652,7 @@ impl RootView {
             self.start_tab(harness, window, cx);
             return;
         }
-        let entries = tabs_vm::chooser_entries(s.env().harnesses());
-        if let Some(chooser) = tabs_vm::Chooser::new(entries, self.ui.new_tab_kind()) {
-            self.open_chooser(chooser, window, cx);
-        }
+        self.choose_tab(window, cx);
     }
 
     /// Restart of an exited tab: a new shell where the tab belongs (its worktree), replacing the exited one.
@@ -646,7 +662,7 @@ impl RootView {
             return;
         };
         let cwd = tab_worktree(&info.worktree, &info.cwd).to_owned();
-        if self.open_tab(Some(&cwd), window, cx)
+        if self.open_tab(Some(&cwd), &[], window, cx)
             && let Some(s) = self.session.as_mut()
         {
             s.envs[s.selected].close_terminal(id);

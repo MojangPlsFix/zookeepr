@@ -83,6 +83,7 @@ fn main() {
 #[expect(clippy::print_stderr, reason = "there is no log to write to")]
 fn start_log() {
     let started = zookeepr_app::ui::window::state_dir().and_then(|dir| {
+        zookeepr_app::ui::window::prepare_state_dir(&dir).map_err(|e| e.to_string())?;
         let keep = zookeepr_app::ui::window::keep_errors(&dir);
         zookeepr_app::applog::init(&dir, Some(keep)).map_err(|e| e.to_string())
     });

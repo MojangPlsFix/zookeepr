@@ -65,7 +65,9 @@ pub fn sys_end_session(process: (u32, u64)) -> bool {
     for pid in members(leader).into_iter().chain([leader]) {
         end_if(pid, &ours);
     }
-    !members(leader).into_iter().chain([leader]).any(ours)
+    // What is on its way out has no environment to know it by, but still holds its files: it is waited for.
+    let runs = |pid: Pid| ours(pid) || stat(pid).is_some_and(|stat| runs_in(&stat, session) && exiting(&stat));
+    !members(leader).into_iter().chain([leader]).any(runs)
 }
 
 /// Kills `pid` when it is one of `ours`: the process that was looked at, and none that got its id since.
@@ -147,6 +149,15 @@ fn runs_in(stat: &str, session: i32) -> bool {
     !matches!(state, Some("Z" | "X")) && of == Some(session)
 }
 
+/// Whether the process of `/proc/<pid>/stat` text `stat` has given up its memory, the first thing an ending one does.
+fn exiting(stat: &str) -> bool {
+    // `vsize`, the 23rd field.
+    let size = stat
+        .rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_ascii_whitespace().nth(20));
+    size == Some("0")
+}
+
 /// Whether `file` is this user's to replace: the file and its folder belong to the user (`_own` is Windows').
 pub fn sys_is_own(file: &Path, _own: &[PathBuf]) -> bool {
     let me = rustix::process::geteuid().as_raw();
@@ -164,6 +175,14 @@ mod tests {
         assert!(!runs_in("12 (sh) S 7 7 12 0 -1", 7), "another session");
         assert!(!runs_in("12 (sh) Z 1 12 7 0 -1", 7), "a zombie");
         assert!(!runs_in("", 0) && !runs_in("12 (init) S 1", 0));
+    }
+
+    #[test]
+    fn a_process_without_memory_is_exiting() {
+        let stat = |size| format!("12 (a) b) R 1 12 7 0 -1 4 0 0 0 0 0 0 0 0 20 0 1 0 99 {size} 0 18");
+        assert!(exiting(&stat("0")));
+        assert!(!exiting(&stat("4096")) && !exiting("12 (sh) S 1"));
+        assert!(!exiting(&super::stat(rustix::process::getpid()).unwrap()));
     }
 
     fn sh(script: &str) -> Vec<String> {

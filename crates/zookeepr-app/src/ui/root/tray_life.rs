@@ -6,14 +6,15 @@
 
 use gpui::{AppContext as _, Context, Task, Window};
 
-use super::batch::Changes;
-use super::session::Focus;
+use super::batch::{Batch, Changes};
+use super::focus::Focus;
 use super::{
-    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, Update,
-    ViewInput, view_for,
+    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, ViewInput,
+    view_for,
 };
 use crate::ui::press::released;
 use crate::ui::terminal_view::yield_now;
+use crate::vm::trust::Asked;
 
 /// The strip's chrome before any window exists; the first bound window replaces it.
 pub(super) const DETACHED_CHROME: Chrome = if cfg!(windows) {
@@ -66,6 +67,7 @@ impl RootView {
         window.focus(&self.focus, cx);
         let mut subs = vec![
             cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx)),
+            cx.on_focus_lost(window, Self::focus_shown),
             cx.subscribe_in(&self.projects, window, |this, _, event: &ProjectsEvent, window, cx| {
                 this.tree_event(event, window, cx)
             }),
@@ -88,6 +90,9 @@ impl RootView {
                 // The focus trace `just perf-budget` reads: the unfocused-window idle rows (AC-BUD-03) hold only
                 // while the last record says `active=false`.
                 tracing::info!(target: "zookeepr::perf", active = window.is_window_active(), "window activation");
+                if window.is_window_active() {
+                    this.hurry_servers(cx);
+                }
                 this.push_views(window, cx)
             }));
             // Minimized or hidden: the working glyph stops turning (AC-PERF-02).
@@ -130,12 +135,18 @@ impl RootView {
         self.start_prompt = None;
         self.search = None;
         self.lists.jump.cancel();
+        // With the window its question about a stop closes, so the app stays.
+        if self.asks_unstopped(cx) {
+            self.stay_open(cx);
+        }
         self.dialog = None;
         self.take_settings(cx);
         self.skills = None;
         self.passing = None;
         self.errors.close();
         self.drop_edit_modal();
+        self.drop_server_dialog();
+        self.drop_question();
         self.drop_update_card();
         self.leaving.clear();
         if let Some(s) = self.session.as_mut() {
@@ -160,7 +171,7 @@ impl RootView {
     }
 
     /// `app.view{visible:false,focused:false}` on every connection.
-    fn push_hidden_views(&mut self) {
+    pub(super) fn push_hidden_views(&mut self) {
         let Some(s) = self.session.as_mut() else { return };
         let input = ViewInput {
             shown: false,
@@ -173,27 +184,42 @@ impl RootView {
     }
 
     fn on_batch_headless(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
+        let now = (self.now_ms(cx), self.clock.unix_ms());
         let mut changes = Changes::default();
-        for incoming in batch {
+        let mut batch = Batch::new(batch);
+        loop {
             let Some(s) = self.session.as_mut() else { return };
-            let Some(conn) = s.envs.get_mut(incoming.env) else {
-                continue;
+            let Some((env, updates)) = batch.next(s, now, &mut changes) else {
+                break;
             };
-            for update in conn.on_item(incoming.link, incoming.item, now) {
-                if let Some(update) = changes.note(incoming.env, update) {
+            for update in updates {
+                if let Some(update) = changes.note(env, update) {
                     self.keep_lists(&mut changes, cx);
-                    self.apply_headless(incoming.env, update, cx);
+                    self.apply(env, update, None, cx);
                 }
             }
         }
         self.keep_lists(&mut changes, cx);
+        self.settle_questions(cx);
+        self.settle_app_asks(cx);
         self.flush_deferred_toasts(false, cx);
+    }
+
+    /// The window shows `focus`. Without one it is asked for, unless only the tab gets a mark ([`RootView::heed`]).
+    pub(super) fn focus_asked(&mut self, focus: Focus, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Some(window) = window {
+            self.activate(focus, window, cx);
+            return;
+        }
+        if self.heed(&focus, false, cx) == Asked::Show {
+            self.lists.focus_jump = Some(focus);
+            cx.emit(RootEvent::ShowWindow);
+        }
     }
 
     /// The changed lists without a window: the rail, which the toasts and the title count read, the tree and the
     /// snapshots follow.
-    fn keep_lists(&mut self, changes: &mut Changes, cx: &mut Context<Self>) {
+    pub(super) fn keep_lists(&mut self, changes: &mut Changes, cx: &mut Context<Self>) {
         for (env, change) in changes.take_lists() {
             self.lists_changed(env, change, cx);
             if change.projects && self.session.as_ref().is_some_and(|s| s.selected == env) {
@@ -212,7 +238,7 @@ impl RootView {
             .and_then(|s| s.envs.get_mut(env))
             .map(|conn| conn.release_all_statuses(now));
         for update in released.into_iter().flatten() {
-            self.apply_headless(env, update, cx);
+            self.apply(env, update, None, cx);
         }
     }
 
@@ -220,63 +246,6 @@ impl RootView {
     pub(super) fn release_every_status(&mut self, cx: &mut Context<Self>) {
         for env in 0..self.session.as_ref().map_or(0, |s| s.envs.len()) {
             self.release_held_statuses(env, cx);
-        }
-    }
-
-    /// One update while tray-only. What only a window shows (phase, tabs, streams) is rebuilt when one is bound.
-    pub(super) fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
-        let Some(s) = self.session.as_mut() else { return };
-        let selected = env == s.selected;
-        match update {
-            Update::Subscribed => {
-                if selected {
-                    *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();
-                }
-                let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
-                s.envs[env].resync(grid);
-                self.push_hidden_views();
-                self.send_app_errors(Some(env));
-                self.read_setup(env);
-                self.refresh_rail(cx);
-            }
-            Update::Setup { call, result, void } => self.setup_answered(env, &call, &result, void, cx),
-            // A login start has shown no window yet (AC-NOTIF-08).
-            Update::Terminals | Update::Projects => {
-                let mut changes = Changes::default();
-                changes.note(env, update);
-                self.keep_lists(&mut changes, cx);
-            }
-            // Nothing paints a glyph: the held status shows at once.
-            Update::StatusDue(_) => self.release_held_statuses(env, cx),
-            Update::Lost { .. } => {
-                if selected {
-                    *s.tab_wire.borrow_mut() = None;
-                }
-                if s.quit.is_none() {
-                    self.schedule_retry(env, cx);
-                }
-                self.save(cx);
-                self.refresh_rail(cx);
-            }
-            // The tray menu shows the selected environment's limits, as the rail does.
-            Update::Usage if selected => self.refresh_rail(cx),
-            // It tells how many sessions wait for the user's answer.
-            Update::Versions => self.refresh_tray(&self.sessions_now(cx), cx),
-            Update::Stopped(result) => self.record_stop(env, result, cx),
-            // What it names is shown once the window it asks for is bound.
-            Update::Activate(target) => {
-                self.lists.focus_jump = Some(Focus::activate(env, target));
-                cx.emit(RootEvent::ShowWindow);
-            }
-            Update::FocusRequested(target) => {
-                self.lists.focus_jump = Some(Focus::requested(env, target));
-                cx.emit(RootEvent::ShowWindow);
-            }
-            Update::Errors(errors) => self.env_errors(env, errors, cx),
-            Update::ErrorsCleared => self.clear_app_errors(cx),
-            // Tray-only nothing is watched: every toast the vm allows is raised (AC-NOTIF-08).
-            update @ (Update::Notify(_) | Update::Attention(_)) => self.raise_toast(env, &update, false, cx),
-            _ => {}
         }
     }
 }

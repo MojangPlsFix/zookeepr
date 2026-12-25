@@ -1,10 +1,13 @@
 //! Worktree, project and usage operations over a live connection: replies, `op` progress and refusals.
 
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
-use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
+use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART};
+use zookeepr_proto::workspace::PROJECT_REMOVE;
+use zookeepr_proto::worktree::WORKTREE_CREATE;
 use zookeepr_proto::worktree::WORKTREE_REMOVE;
 
 use super::*;
+use crate::vm::paste::send::Part;
 use crate::vm::remove::NoticeKind;
 
 #[test]
@@ -118,7 +121,7 @@ fn project_remove_refusal_is_reported() {
     let req = last_request(&rx);
     assert_eq!(
         (req.m.as_str(), req.p.clone()),
-        (PROJECT_REMOVE, json!({"id": "p_00000001"}))
+        (PROJECT_REMOVE, json!({"id": "p_00000001", "force": false}))
     );
     let err = ErrorBody::new(ErrorCode::Busy, "busy");
     assert_eq!(
@@ -240,6 +243,59 @@ fn put_file_answers_with_the_path_or_why_not() {
         "{updates:?}"
     );
     assert!(!c.put_file("t_00000002", "image.png", "aGk=".to_owned()), "no link");
+}
+
+/// Files for a server go with `terminal.put_part`: the first part tells the total and the name, and the paths, the core's
+/// refusal or the link's end comes back for the terminal.
+#[test]
+fn put_part_answers_with_the_paths_or_why_not() {
+    let (mut c, rx, link) = live();
+    let part = |first: bool| Part {
+        total: first.then_some(5),
+        name: first.then(|| "a.png".to_owned()),
+        data: "aGk=".into(),
+        last: !first,
+    };
+    let answer = |result: Result<Vec<String>, String>| {
+        vec![Update::PartPut {
+            terminal: "t_00000001".into(),
+            result,
+        }]
+    };
+    assert!(c.put_part("t_00000001", part(true)));
+    let req = last_request(&rx);
+    assert_eq!(
+        (req.m.as_str(), req.p),
+        (
+            TERMINAL_PUT_PART,
+            json!({"id": "t_00000001", "total": 5, "name": "a.png", "data": "aGk=", "last": false})
+        )
+    );
+    assert_eq!(
+        c.on_item(link, ok(req.id, json!({"paths": []})), 2),
+        answer(Ok(Vec::new()))
+    );
+    assert!(c.put_part("t_00000001", part(false)));
+    let req = last_request(&rx);
+    assert_eq!(req.p, json!({"id": "t_00000001", "data": "aGk=", "last": true}));
+    assert_eq!(
+        c.on_item(link, ok(req.id, json!({"paths": ["/s/a.png"]})), 3),
+        answer(Ok(vec!["/s/a.png".into()]))
+    );
+    assert!(c.put_part("t_00000001", part(true)));
+    let req = last_request(&rx);
+    let refused = Item::Msg(DaemonMsg::Response(Response {
+        id: req.id,
+        reply: Reply::Err(ErrorBody::new(ErrorCode::Unavailable, "the disk is full")),
+    }));
+    assert_eq!(c.on_item(link, refused, 4), answer(Err("the disk is full".into())));
+    assert!(c.put_part("t_00000001", part(true)));
+    let updates = c.on_item(link, Item::Ended("gone".into()), 5);
+    assert!(
+        updates.contains(&answer(Err("the connection ended".into()))[0]),
+        "{updates:?}"
+    );
+    assert!(!c.put_part("t_00000001", part(true)), "no link");
 }
 
 /// `agent.mark_unread` is offered only with a core that lists the feature: an alpha 2 core does not.

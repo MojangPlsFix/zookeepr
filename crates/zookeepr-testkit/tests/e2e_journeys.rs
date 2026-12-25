@@ -62,8 +62,26 @@ mod e2e_36_update;
 // Agents updated before their sessions come back, and with them open (E2E-37).
 #[path = "journeys/e2e_37_update_first.rs"]
 mod e2e_37_update_first;
+// A server over SSH that goes away and comes back (E2E-39).
+#[cfg(target_os = "linux")]
+#[path = "journeys/e2e_38_server.rs"]
+mod e2e_38_server;
+#[cfg(target_os = "linux")]
+#[path = "journeys/e2e_39_server_away.rs"]
+mod e2e_39_server_away;
+// Two entries for one server, and the programs of a package (E2E-40).
+#[cfg(target_os = "linux")]
+#[path = "journeys/e2e_40_server_twice.rs"]
+mod e2e_40_server_twice;
+// Two computers on one server (E2E-41).
+#[cfg(target_os = "linux")]
+#[path = "journeys/e2e_41_two_computers.rs"]
+mod e2e_41_two_computers;
 #[path = "journeys/life_steps.rs"]
 mod life_steps;
+#[cfg(target_os = "linux")]
+#[path = "journeys/server_steps.rs"]
+mod server_steps;
 
 // batch B: overlays by mouse (E2E-31).
 #[path = "journeys/e2e_31_overlays.rs"]

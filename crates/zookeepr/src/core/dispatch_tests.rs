@@ -13,6 +13,7 @@ use zookeepr_proto::mgmt::StartClass;
 use zookeepr_proto::msg::{
     AutoBool, Reply, Response, Rgb, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
+use zookeepr_proto::workspace::{ProjectAdd, ProjectRemove, ProjectUpdate, WorktreeList};
 
 use super::*;
 use crate::core::info::{DaemonInfo, Live, env_info};
@@ -21,6 +22,8 @@ use crate::core::info::{DaemonInfo, Live, env_info};
 mod admission;
 #[path = "dispatch_params_tests.rs"]
 mod params;
+#[path = "dispatch_stop_tests.rs"]
+mod stops;
 
 const PROTO: u32 = 9;
 
@@ -33,6 +36,7 @@ fn info() -> DaemonInfo {
         env: env_info(Platform::Linux, None, "/home/u", Some("/bin/sh"), 1000),
         start_class: StartClass::Clean,
         safe_mode: false,
+        logout_ends: false,
         persistence: Persistence::Durable,
         features: Vec::new(),
         warnings: Vec::new(),
@@ -44,6 +48,7 @@ struct Harness {
     info: DaemonInfo,
     conn: Conn,
     live: Live,
+    now_ms: u64,
     draining: bool,
     test_clock: bool,
     /// The current app connection's view: `None` = no app attached, `Some(None)` = attached without a view.
@@ -58,6 +63,7 @@ impl Harness {
             info: info(),
             conn: Conn::default(),
             live: Live::default(),
+            now_ms: 0,
             draining: false,
             test_clock: false,
             app: None,
@@ -72,6 +78,7 @@ impl Harness {
         let ctx = Ctx {
             info: &self.info,
             live: self.live,
+            now_ms: self.now_ms,
             harnesses: &lookup,
             draining: self.draining,
             test_clock: self.test_clock,
@@ -80,6 +87,8 @@ impl Harness {
                 role: Some(Role::App),
                 subscribed: true,
                 view: view.as_ref(),
+                focused: 0,
+                place: Default::default(),
             }),
         };
         on_msg(&mut self.conn, decode_client_msg(&bytes), &ctx)
@@ -250,7 +259,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("errors.list"), Some(Method::ErrorsList));
     assert_eq!(Method::route("errors.clear"), Some(Method::ErrorsClear));
     assert_eq!(Method::route("errors.app"), Some(Method::ErrorsApp));
-    assert_eq!(METHODS.len(), 63);
+    assert_eq!(METHODS.len(), 67);
 }
 
 #[test]
@@ -440,7 +449,11 @@ fn mismatched_proto_is_refused_but_management_still_answers() {
     }
     assert_eq!(
         stop(&h.request(5, "core.stop", json!({})), 5).1,
-        StopKind::Stop { resume: false }
+        StopKind::Stop {
+            resume: false,
+            for_good: false,
+            removed: false
+        }
     );
     assert_eq!(
         stop(&h.request(6, "core.restart", json!({"if_idle":false})), 6).1,
@@ -520,6 +533,7 @@ fn core_status_reports_live_state() {
         app_attached: true,
         keeper_connected: false,
         safe_mode: false,
+        logout_ends: false,
     };
     let v = ok(&h.request(1, "core.status", json!({"extra":1})), 1);
     assert_eq!(
@@ -747,19 +761,6 @@ fn snapshot_carries_seq_and_empty_collections() {
     assert_eq!(v["core"]["safe_mode"], false);
     assert_eq!(v["core"]["resuming"], json!([TerminalId::from_u32(3)]));
     assert_eq!(v["core"]["persistence"], "durable");
-}
-
-#[test]
-fn core_stop_reports_stopped_terminals() {
-    let mut h = Harness::new();
-    h.hello(PROTO, "cli");
-    h.live.live_terminals = 2;
-    for (params, resume) in [(json!({}), false), (json!({"resume":true}), true)] {
-        let (v, kind) = stop(&h.request(1, "core.stop", params), 1);
-        assert_eq!(v, json!({"stopped":true,"terminals":2}));
-        assert_eq!(kind, StopKind::Stop { resume });
-    }
-    assert_eq!(err(&h.request(2, "core.stop", json!(5)), 2).code, ErrorCode::BadRequest);
 }
 
 #[test]

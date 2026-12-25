@@ -15,6 +15,7 @@ use super::update::version::Release;
 mod claude;
 mod codex;
 mod omp;
+mod opencode;
 mod pi;
 #[cfg(all(feature = "test-hooks", not(test)))]
 mod test_harness;
@@ -47,10 +48,22 @@ table! {
     Codex = codex::SPEC,
     Omp = omp::SPEC,
     Pi = pi::SPEC,
-    // The fifth harness that proves the seam, played by `zk-fake-harness`: in no release build, and in no unit test
-    // (those pin the four real ones).
+    OpenCode = opencode::SPEC,
+    // The extra harness that proves the seam, played by `zk-fake-harness`: in no release build, and in no unit test
+    // (those pin the real ones).
     #[cfg(all(feature = "test-hooks", not(test)))]
     Test = test_harness::SPEC,
+}
+
+/// Where the session id of an agent terminal comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionId {
+    /// zookeepr picks it at launch.
+    Launch,
+    /// The resume command the harness reports over OSC 7577 ([`crate::resume::program::codex_thread`]'s form).
+    ResumeCommand,
+    /// Its session hook alone reports it, once there is a session.
+    Hook,
 }
 
 /// What a lost agent terminal with no stored session id comes back as.
@@ -74,6 +87,8 @@ pub enum Hook {
     TrustedHooksJson,
     /// zookeepr's extension file in the extension dir.
     Extension,
+    /// zookeepr's plugin in a folder of its own, listed in `tui.jsonc` ([`super::hooks::plugin`]).
+    TuiPlugin,
 }
 
 /// The config dir a harness's hook goes to, among the roots; `None` when this instance keeps none there.
@@ -139,17 +154,23 @@ pub struct Spec {
     pub name: &'static str,
     /// The OSC 7501 `app` values it reports.
     pub app_ids: &'static [&'static str],
-    /// The first version that reports OSC 7501 (research/agents.md §2).
-    pub min_version: Version,
+    /// The first version that reports OSC 7501 (research/agents.md §2), itself or through its hook: one for each major
+    /// version line, oldest first.
+    pub min_versions: &'static [Version],
+    /// Whether it reports `done` at the end of a turn, so that `idle` after `working` is an interrupted one. Otherwise
+    /// `idle` is its only word for the end, and counts as a result.
+    pub reports_done: bool,
     /// The arguments that begin `start`, before the user's arguments and the prompt.
     pub launch: fn(Start<'_>, &Options<'_>) -> Vec<String>,
+    /// The arguments that give a new session its prompt, after the user's ([`operand_prompt`]). No prompt may be read as
+    /// an option; what else it may be read as is refused by [`super::prompt::check_text`].
+    pub prompt: fn(&str) -> Vec<String>,
     /// The arguments that resume a hand-typed session, by its id or (with [`Spec::resumes_by_path`]) its file.
     pub resume: fn(&str) -> Vec<String>,
     /// Whether a hand-typed session resumes from its session file too, not only from its id.
     pub resumes_by_path: bool,
-    /// Whether zookeepr picks a new session's id at launch. Otherwise it is read from the resume command the harness
-    /// reports over OSC 7577 ([`crate::resume::program::codex_thread`]'s form).
-    pub owns_session_id: bool,
+    /// Where the session id of its agent terminals comes from.
+    pub session_id: SessionId,
     /// Whether its session ids are UUIDs, not any plain word.
     pub uuid_sessions: bool,
     /// What a lost agent terminal with no stored session id comes back as.
@@ -177,9 +198,11 @@ pub struct Spec {
     pub updates: Option<Updates>,
 }
 
-/// Ends the options before the prompt, so no prompt is read as an option, nor as a Codex or omp subcommand (clap
-/// and omp match no subcommand after it). What `--` does not cover is refused by [`super::prompt::check_text`].
-const END_OF_OPTIONS: &str = "--";
+/// The prompt as an operand after `--`, so none is read as an option, nor as a Codex or omp subcommand (clap and omp
+/// match no subcommand after it).
+fn operand_prompt(prompt: &str) -> Vec<String> {
+    words(&["--", prompt])
+}
 
 impl Harness {
     /// The wire and CLI key, also the program name.
@@ -212,9 +235,11 @@ impl Harness {
         ALL.into_iter().find(|h| h.app_ids().contains(&app))
     }
 
-    /// [`Spec::min_version`].
-    pub fn min_version(self) -> Version {
-        self.spec().min_version
+    /// The first version that reports a status, of the major version line `major` belongs to ([`Spec::min_versions`]).
+    pub fn min_version(self, major: u32) -> Version {
+        let lines = self.spec().min_versions;
+        let line = lines.iter().rev().find(|first| first.0 <= major);
+        *line.unwrap_or(&lines[0])
     }
 
     /// [`Spec::operand_commands`].
@@ -222,9 +247,9 @@ impl Harness {
         self.spec().operand_commands
     }
 
-    /// [`Spec::owns_session_id`].
+    /// Whether zookeepr picks a new session's id ([`Spec::session_id`]).
     pub fn owns_session_id(self) -> bool {
-        self.spec().owns_session_id
+        self.spec().session_id == SessionId::Launch
     }
 
     /// [`Spec::resumes_by_path`].
@@ -243,10 +268,16 @@ impl Harness {
     }
 }
 
-/// Whether an agent of the harness `key` gets its session id from its own resume report
-/// ([`Spec::owns_session_id`]).
+/// Whether an agent of the harness `key` gets its session id from its own resume report ([`Spec::session_id`]).
 pub fn captures_session(key: &str) -> bool {
-    Harness::from_key(key).is_some_and(|harness| !harness.owns_session_id())
+    Harness::from_key(key).is_some_and(|harness| harness.spec().session_id == SessionId::ResumeCommand)
+}
+
+/// Whether the program that reports as `app` says `done` after a turn ([`Spec::reports_done`]); one the table does not know
+/// is taken by its word.
+pub fn reports_done(app: Option<&str>) -> bool {
+    let harness = app.and_then(Harness::from_app);
+    harness.is_none_or(|harness| harness.spec().reports_done)
 }
 
 /// A hand-typed agent's session, as its hook or extension reported it (D41, User decisions 2026-12-19).
@@ -311,7 +342,7 @@ pub fn argv(harness: Harness, start: Start<'_>, opts: &Options<'_>) -> Vec<Strin
         prompt: Some(prompt), ..
     } = start
     {
-        argv.extend([END_OF_OPTIONS.to_owned(), prompt.to_owned()]);
+        argv.extend((harness.spec().prompt)(prompt));
     }
     argv
 }

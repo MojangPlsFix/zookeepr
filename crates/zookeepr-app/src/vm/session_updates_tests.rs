@@ -133,6 +133,9 @@ fn a_starting_environment_is_waited_for_but_not_for_ever() {
     for state in [EnvState::Connected, EnvState::Stopped] {
         assert_eq!(asked_at(&with(state), 100, 100), None, "{state:?}");
     }
+    // A server may never answer.
+    let server = env("ssh:build", "Build box", EnvState::Starting, &none);
+    assert_eq!(asked_at(&[server], 100, 100), None);
 }
 
 /// A core that still reads a version may ask about that harness too: one question names both.
@@ -149,6 +152,8 @@ fn a_version_that_is_read_is_waited_for() {
     assert!(checking(&two(EnvState::Connected, &reads)));
     assert!(!checking(&two(EnvState::Connected, &asks)));
     assert!(!checking(&two(EnvState::Stopped, &reads)), "nothing comes from there");
+    let server = env("ssh:build", "Build box", EnvState::Connected, &reads);
+    assert!(!checking(&[server]), "a server holds up no question");
     assert!(!told(&[one("pi", "checking", 1)]).asks());
 }
 
@@ -335,4 +340,16 @@ fn copy_matches_the_ui_spec() {
         spec["motion"]["update_first_wait_ms"].as_integer(),
         i64::try_from(WAIT_MS).ok()
     );
+}
+
+/// With no window nobody is told, and a core may go on and on.
+#[test]
+fn only_the_latest_failures_wait_to_be_told() {
+    let mut sessions = SessionUpdates::default();
+    for n in 0..1_000 {
+        sessions.told(&[one(&format!("h{n}"), "failed", 1)]);
+    }
+    let told = sessions.take_failed();
+    assert_eq!((told.len(), told[0].harness.as_str()), (UNTOLD_MAX, "h968"));
+    assert!(sessions.take_failed().is_empty());
 }

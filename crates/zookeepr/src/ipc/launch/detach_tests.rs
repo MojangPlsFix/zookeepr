@@ -248,8 +248,144 @@ fn systemd_manager_detection() {
     assert_eq!(systemd_private(Platform::Wsl, &env), private);
     assert_eq!(systemd_private(Platform::Windows, &env), None);
     assert_eq!(systemd_private(Platform::Linux, &Env::new()), None);
-    assert_eq!(choose(true), Detach::Systemd);
-    assert_eq!(choose(false), Detach::Direct);
+    assert_eq!(choose(true, Login::default()), Detach::Systemd);
+    assert_eq!(choose(false, Login::default()), Detach::Direct);
+}
+
+/// `sshd` on a host with `$XDG_RUNTIME_DIR`, as `caller_env` has it.
+fn ssh_env() -> Env {
+    caller_env().with("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22")
+}
+
+#[test]
+fn only_an_ssh_login_to_a_linux_host_counts_and_what_it_starts_knows_it() {
+    assert!(from_ssh(Platform::Linux, &ssh_env()));
+    assert!(!from_ssh(Platform::Linux, &caller_env()), "a local caller");
+    assert!(!from_ssh(Platform::Wsl, &ssh_env()), "a distro's keeper decides");
+    assert!(!from_ssh(Platform::Windows, &ssh_env()));
+
+    // The core and its holders, and a `core restart` in one of its terminals, whose environment is the core's.
+    let started = |platform, caller: &Env| {
+        daemon_env(&layout(platform, None), caller, &[], no_init)
+            .iter()
+            .fold(Env::new(), |env, (key, value)| env.with(key, value))
+    };
+    let core = started(Platform::Linux, &ssh_env());
+    assert_eq!(core.get("SSH_CONNECTION"), None, "the client's address goes nowhere");
+    assert!(from_ssh(Platform::Linux, &core));
+    assert!(from_ssh(Platform::Linux, &started(Platform::Linux, &core)));
+    for (platform, caller) in [(Platform::Linux, caller_env()), (Platform::Wsl, ssh_env())] {
+        let core = started(platform, &caller);
+        assert!(!from_ssh(Platform::Linux, &core), "{platform:?}");
+    }
+}
+
+/// What logind answers on Rocky 10 and Debian 13 as they come.
+const KEEPS: &str = "b false\nas 0\nas 0\n";
+const KILLS: &str = "b true\nas 0\nas 0\n";
+
+/// The rule for a core started from an SSH login (`docs/spikes/f-ssh.md` section 2): a unit with linger, else in the login's
+/// own session, which the core reports as degraded exactly where logind ends it.
+#[test]
+fn an_ssh_login_starts_what_outlives_it() {
+    use Detach::{Direct, Systemd};
+    for (linger, answer, user, start, ends) in [
+        (false, KEEPS, "dev", Direct, false),
+        (false, KEEPS, "root", Direct, false),
+        (true, KEEPS, "dev", Systemd, false),
+        (true, KILLS, "dev", Systemd, false),
+        (false, KILLS, "dev", Direct, true),
+        (false, KILLS, "root", Direct, false),
+    ] {
+        let login = Login {
+            ssh: true,
+            linger,
+            in_unit: false,
+        };
+        let row = format!("linger={linger} {user} {answer:?}");
+        assert_eq!(choose(true, login), start, "{row}");
+        assert_eq!(start == Direct && kills_at_logout(user, answer), ends, "{row}");
+    }
+    // A child of a unit ends with it, so a caller in one starts another unit.
+    let in_unit = Login {
+        ssh: true,
+        linger: false,
+        in_unit: true,
+    };
+    assert_eq!(choose(true, in_unit), Systemd);
+    assert_eq!(choose(false, in_unit), Direct, "no manager to ask");
+}
+
+/// AC-SSH-86: only a user who has a runtime dir gets it in the place of another's.
+#[test]
+fn a_login_that_names_anothers_runtime_dir_gets_its_own() {
+    let (me, other) = (Some(1003), Some(1001));
+    for (named, own, wrong) in [
+        (other, me, true),
+        (None, me, true),
+        (me, me, false),
+        (other, None, false),
+        (other, other, false),
+    ] {
+        assert_eq!(others_runtime_dir(named, own, 1003), wrong, "{named:?} {own:?}");
+    }
+}
+
+#[test]
+fn logind_spares_and_names_users() {
+    let only_dev = "b false\nas 0\nas 1 \"dev\"\n";
+    assert!(
+        kills_at_logout("dev", only_dev),
+        "named, whatever KillUserProcesses says"
+    );
+    assert!(!kills_at_logout("eve", only_dev));
+    assert!(
+        !kills_at_logout("eve", "b true\nas 0\nas 1 \"dev\"\n"),
+        "not among the only ones"
+    );
+    let spares = "b true\nas 2 \"adm\" \"dev\"\nas 0\n";
+    assert!(!kills_at_logout("dev", spares));
+    assert!(
+        !kills_at_logout("dev", "b true\nas 1 \"dev\"\nas 1 \"dev\"\n"),
+        "spared wins"
+    );
+    assert!(
+        kills_at_logout("root", spares),
+        "root is spared only while nobody is named"
+    );
+    assert!(!kills_at_logout("dev", ""));
+}
+
+#[test]
+fn a_cgroup_tells_a_login_session_from_a_user_unit() {
+    let session = "0::/user.slice/user-1000.slice/session-c23.scope\n";
+    let unit = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/zookeepr-core-0badf00d.service\n";
+    let hybrid = "12:pids:/user.slice/user-0.slice/session-4.scope\n1:name=systemd:/user.slice/user-0.slice/session-4.scope\n0::/\n";
+    for (cgroup, manager, login) in [
+        (session, false, true),
+        (hybrid, false, true),
+        (unit, true, false),
+        ("0::/system.slice/sshd.service\n", false, false),
+        (
+            "0::/user.slice/user-1000.slice/user@1000.service/init.scope\n",
+            true,
+            false,
+        ),
+        ("0::/\n", false, false),
+        ("", false, false),
+    ] {
+        assert_eq!((in_manager(cgroup), in_session(cgroup)), (manager, login), "{cgroup}");
+    }
+
+    // The app came over SSH to a core somebody at the server had started.
+    let ssh = Login {
+        ssh: true,
+        ..Login::default()
+    };
+    assert!(needs_login(ssh, unit));
+    assert!(!needs_login(ssh, session), "the core is a login's own");
+    assert!(!needs_login(Login { linger: true, ..ssh }, unit));
+    assert!(!needs_login(Login::default(), unit), "a native caller");
 }
 
 #[test]

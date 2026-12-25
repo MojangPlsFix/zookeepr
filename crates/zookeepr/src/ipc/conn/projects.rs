@@ -1,0 +1,218 @@
+//! The `project.*`, `worktree.*` and `group.*` requests a connection carries out on the workspace model.
+
+use serde_json::Value;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::ProjectView;
+use zookeepr_proto::msg::Response;
+use zookeepr_proto::workspace::{ProjectAdd, ProjectRemoved};
+
+use crate::core::app;
+use crate::core::dispatch::{ProjectOp, aged, aged_one, result};
+use crate::git::resolve;
+use crate::ipc::server::{CLOSE_WAIT, Shared};
+use crate::model::{Choices, Outcome};
+use crate::term::{ExitWait, control};
+
+/// The answer to `project.add` once performed: the project plus `focused` (whether the attached app was asked to
+/// show it); its events were published by the caller, under the model lock.
+fn added(
+    request: u64,
+    params: &ProjectAdd,
+    done: Result<Outcome<ProjectView>, ErrorBody>,
+    shared: &Shared,
+) -> Response {
+    let done = match done {
+        Ok(done) => done,
+        Err(err) => return result::<Value>(request, Err(err)),
+    };
+    let focused = params.focus
+        && shared.hub.ask_focus(&app::focus_requested(
+            &shared.info.env.id,
+            Some(done.value.project.id.clone()),
+            None,
+            None,
+        ));
+    let value = serde_json::to_value(&done.value)
+        .map(|mut value| {
+            value["focused"] = Value::Bool(focused);
+            value
+        })
+        .map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()));
+    result(request, value)
+}
+
+/// Performs a `project.*` request on the workspace model; its events are published before the reply, so a
+/// subscriber sees the change no later than the caller.
+pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
+    // Git runs with no model lock held (M2.G2, G3); a WSL UNC path is refused on every daemon (R6).
+    if let ProjectOp::Add(params) = &op {
+        if let Some(refused) = resolve::refuse_wsl_unc(&params.path) {
+            return result::<Value>(request, Err(refused));
+        }
+        if !params.folder {
+            return added(
+                request,
+                params,
+                shared.git.add(shared, &params.path, params.name.as_deref()),
+                shared,
+            );
+        }
+    }
+    // A removed project's terminals end once its removal is durable (M2.P7).
+    let mut ended: Option<(String, Vec<TerminalId>)> = None;
+    // A hidden worktree's terminals end once the change is durable.
+    let mut hidden_closed: Vec<TerminalId> = Vec::new();
+    let mut guard = shared.projects.lock();
+    let Some(model) = guard.as_mut() else {
+        return result::<Value>(
+            request,
+            Err(ErrorBody::new(
+                ErrorCode::Internal,
+                "this server has no workspace model",
+            )),
+        );
+    };
+    let outcome = match op {
+        ProjectOp::List => return result(request, Ok(model.list_projects())),
+        ProjectOp::Add(params) => {
+            let mut done = model.add_project(&params.path, params.name.as_deref(), params.folder);
+            if let Ok(done) = &mut done {
+                shared.projects.publish(&std::mem::take(&mut done.events));
+            }
+            drop(guard);
+            return added(request, &params, done, shared);
+        }
+        ProjectOp::Remove(params) => model
+            .workspace()
+            .resolve(&params.id)
+            .map(|at| model.workspace().projects[at].root.as_str().to_owned())
+            .and_then(|root| Ok((root, model.remove_project(&params.id, params.force)?)))
+            .map(|(root, done)| {
+                ended = Some((root, done.value.clone()));
+                let removed = ProjectRemoved {
+                    removed: true,
+                    terminals_closed: done.value,
+                };
+                (serde_json::to_value(removed), done.events)
+            }),
+        ProjectOp::Update(params) => model
+            .update_project_order(&params.id, params.order)
+            .map(|done| (Ok(Value::Object(serde_json::Map::new())), done.events)),
+        ProjectOp::WorktreeList(params) => {
+            let now = shared.clock.wall_ms();
+            let terminals = &model.workspace().terminals;
+            return result(
+                request,
+                model
+                    .worktrees(params.project.as_deref())
+                    .map(|list| aged(&list, terminals, now)),
+            );
+        }
+        ProjectOp::WorktreeUpdate(params, caller) => model
+            .workspace()
+            .select_worktree(&params.id, &caller)
+            .and_then(|w| model.update_worktree_order(w.id.as_str(), params.order))
+            .map(|done| (Ok(Value::Object(serde_json::Map::new())), done.events)),
+        ProjectOp::Rename(params) => model
+            .rename_project(
+                &params.id,
+                params.name.as_deref(),
+                Choices {
+                    icon: params.icon.as_deref(),
+                    color: params.color.as_deref(),
+                },
+            )
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::WorktreeCurrent(caller) => {
+            let now = shared.clock.wall_ms();
+            return result(
+                request,
+                model
+                    .workspace()
+                    .select_worktree("current", &caller)
+                    .map(|w| aged_one(&w, &model.workspace().terminals, now)),
+            );
+        }
+        ProjectOp::WorktreeRename(params, caller) => model
+            .workspace()
+            .select_worktree(&params.id, &caller)
+            .and_then(|w| model.rename_worktree(w.id.as_str(), &params.name))
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::WorktreeMove(params, caller) => model
+            .workspace()
+            .select_worktree(&params.id, &caller)
+            .and_then(|w| model.move_worktree(w.id.as_str(), &params.group))
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::WorktreeHide(params, caller) => {
+            model.workspace().select_worktree(&params.id, &caller).and_then(|w| {
+                // Hiding stops the worktree's terminals: `busy` while one of its agents works or waits, unless
+                // `force`; checked in the lock that hides it, so the set it stops is the set it checked.
+                if params.hidden {
+                    control::removal_set(&model.workspace().terminals, &w.path, params.force)?;
+                }
+                let done = model.set_worktree_hidden(w.id.as_str(), params.hidden)?;
+                hidden_closed = done.value;
+                let record = model.worktrees(None)?.into_iter().find(|r| r.id == w.id);
+                Ok((serde_json::to_value(record), done.events))
+            })
+        }
+        ProjectOp::GroupCreate(params, caller) => model
+            .workspace()
+            .project_or_caller(&params.project, &caller)
+            .and_then(|project| {
+                model.create_group(
+                    &project,
+                    &params.name,
+                    Choices {
+                        icon: params.icon.as_deref(),
+                        color: params.color.as_deref(),
+                    },
+                )
+            })
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::GroupRename(params, caller) => model
+            .workspace()
+            .project_or_caller(&params.project, &caller)
+            .and_then(|project| {
+                model.rename_group(
+                    &project,
+                    &params.group,
+                    params.name.as_deref(),
+                    Choices {
+                        icon: params.icon.as_deref(),
+                        color: params.color.as_deref(),
+                    },
+                )
+            })
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::GroupRemove(params, caller) => model
+            .workspace()
+            .project_or_caller(&params.project, &caller)
+            .and_then(|project| model.remove_group(&project, &params.group))
+            .map(|done| (Ok(serde_json::json!({"removed": true})), done.events)),
+        ProjectOp::WorktreeBranches(params) => {
+            // Git runs with no model lock held.
+            drop(guard);
+            return result(request, shared.git.branches(shared, &params));
+        }
+    };
+    if let Ok((_, events)) = &outcome {
+        shared.projects.publish(events);
+    }
+    drop(guard);
+    if !hidden_closed.is_empty() {
+        shared.terminals.discard(&hidden_closed, ExitWait::real(CLOSE_WAIT));
+    }
+    if let Some((root, terminals)) = ended {
+        shared.terminals.discard(&terminals, ExitWait::real(CLOSE_WAIT));
+        shared.git.forget(shared, &root);
+    }
+    match outcome {
+        Ok((value, _)) => result(
+            request,
+            value.map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string())),
+        ),
+        Err(err) => result::<Value>(request, Err(err)),
+    }
+}

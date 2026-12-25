@@ -332,6 +332,23 @@ fn link_reconciled_without_redeploy() {
     }
 }
 
+/// A zookeepr that was installed in the distro itself keeps its command.
+#[test]
+fn a_command_that_is_no_link_of_ours_stays() {
+    let t = target!("own");
+    let file = t.bundle(&bundle_bytes());
+    let d = t.deploy(ROOT, &file);
+    let first = d.ensure().expect("deploy");
+    let command = q(&format!("{}/bin/zookeepr", first.root));
+    let manifest = q(&format!("{}/.install-manifest", first.root));
+    t.sh(&format!("rm {command}; echo mine > {command}"));
+    d.ensure().expect("a file stays");
+    assert_eq!(t.sh(&format!("cat {command}")), "mine");
+    t.sh(&format!("touch {manifest}; ln -sfn /bin/true {command}"));
+    d.ensure().expect("beside a manifest");
+    assert_eq!(t.sh(&format!("readlink {command}")), "/bin/true");
+}
+
 /// S5 cases 5 and 6, AC-WSL-04: an existing binary that is empty, random, truncated or has one flipped byte (same
 /// size, still executable) is `corrupt` and gets redeployed.
 #[test]

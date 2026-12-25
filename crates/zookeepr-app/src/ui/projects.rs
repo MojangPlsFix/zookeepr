@@ -21,20 +21,20 @@ use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
     HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement as _, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px, uniform_list,
+    StyledText, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 
 use crate::ui::scrollbar::scrollbar;
 use crate::{
     icons::Icon,
     ui::{
-        actions::chord_from_keystroke,
+        actions::{chord_from_keystroke, is_menu_key},
         fonts::{mono_font, ui_font},
         icons,
         panel_filter::{self, FilterEvent, PanelFilter},
         root::UiZoom,
         status,
-        tabs::{keep_focus, note_tooltip, tooltip},
+        tabs::{note_tooltip, tooltip},
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
     },
@@ -136,11 +136,6 @@ pub struct ProjectsView {
     /// The tree's keyboard focus (one stop; the cursor moves inside it).
     focus: FocusHandle,
     add_focus: FocusHandle,
-    /// The header's `+` (Add project): focusable but no Tab stop, drawn while it has keyboard focus or the header
-    /// is hovered.
-    header_add: FocusHandle,
-    /// The header's filter glyph, drawn like the `+` and while a filter is on.
-    header_filter: FocusHandle,
     header_hovered: bool,
     scroll: UniformListScrollHandle,
     /// Which chords are global and so pass the focused tree by (D29).
@@ -176,8 +171,6 @@ impl ProjectsView {
             // Focusable (a screen reader can focus it) but off the Tab cycle, which goes Attention → tree
             // (FIXTURES §7.2.1); the keyboard reaches Add project from the palette (`project.add`) and the filter by
             // its chord.
-            header_add: cx.focus_handle(),
-            header_filter: cx.focus_handle(),
             header_hovered: false,
             scroll: UniformListScrollHandle::new(),
             keymap: Keymap::defaults(),
@@ -316,6 +309,13 @@ impl ProjectsView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if is_menu_key(&event.keystroke)
+            && let Some(row) = self.tree.cursor().cloned()
+        {
+            cx.stop_propagation();
+            cx.emit(ProjectsEvent::Actions(row));
+            return;
+        }
         let Some(chord) = chord_from_keystroke(&event.keystroke) else {
             return;
         };
@@ -632,7 +632,7 @@ impl Render for ProjectsView {
             .flex()
             .flex_col()
             .when(self.tree.count().is_some(), |d| d.children(self.attention.clone()))
-            .child(self.header(zoom, window, cx))
+            .child(self.header(zoom, cx))
             .when(self.filter_shown(window, cx), |d| d.child(self.filter.clone()));
         if self.tree.count().is_none() {
             tree = tree.child(self.empty(zoom, window, cx));

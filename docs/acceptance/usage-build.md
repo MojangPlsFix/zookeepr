@@ -683,6 +683,13 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 ---
 
+#### AC-SEC-19 — The state dir is the user's alone
+- **Statement:** On Linux the core and the app make their state dir with mode `0700` whatever the umask is, with every folder above it that is missing, and give an existing one that mode. A folder that `ZOOKEEPR_STATE_DIR` names, a link, and the folders above it keep theirs. So another user of the computer or server reads neither `workspace.json` nor the logs.
+- **Verify:** unit; integration
+- **Test:** `crates/zookeepr/src/layout/sys.rs::tests::the_state_dir_is_made_the_users_alone_and_his_own_folders_stay`; `crates/zookeepr/tests/serve_lock.rs::fresh_home_is_private_under_umask_000`; `crates/zookeepr-app/src/ui/window/state_dir.rs::tests::the_app_closes_its_state_dir_to_others`
+- **Source:** DECISIONS "Questions of a server's ssh" (security review, 2026-12-24)
+- **Milestone:** Alpha 6
+
 ## BUILD — toolchain, crates and CI (D16–D18, D25 pin, D3)
 
 #### AC-BUILD-01 — Rust toolchain pin
@@ -780,8 +787,8 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - `int-e2e-linux` on `ubuntu-24.04` in the same image as `linux`, running the int suites, then the fast e2e tier (D18b) and the unit tier as `zk`, then `just test-root` as root (AC-SEC-03);
     - `int-e2e-windows` on `windows-2025`, the same two runs;
     - `test-policy` on `ubuntu-24.04` (M1: the no-retry check, the testkit boundary rule, and fails a `fast_*` target that imports `zookeepr_testkit`; from M2: also `just e2e-coverage`, `just ui-coverage` and the quarantine policy checks).
-    - From M3.B2, `e2e-wsl` on `windows-2025` (DECISIONS 2026-12-17): it imports its distros as WSL1 (`ci/wsl/setup.ps1 … -Version 1`, Ubuntu's WSL image pinned by SHA-256) and runs the WSL1 tests (`just e2e-wsl`, never `--wsl2`) over `test-bins-windows` and `musl-linux`'s `test-bins-wsl`, on a pull request only when `ci/changes.sh` reports a WSL-relevant change (`wsl=true`).
-    - All of the above are required checks (through `ci-passed`), none has `continue-on-error`, and `linux` and `windows` upload the nextest archives (`test-bins-linux`, `test-bins-windows`) that `int-e2e-*` consume. On a pull request that changes documentation only (`ci/changes.sh`), the build and test jobs are skipped and `ci-passed` accepts exactly those skips, and `e2e-wsl`'s skip only when the change is not WSL-relevant; `deny`, `test-policy` and the `mutants-pr*` jobs run on every change.
+    - From M3.B2, `e2e-wsl` on `windows-2025` (DECISIONS 2026-12-17): it imports its distros as WSL1 (`ci/wsl/setup.ps1 … -Version 1`, Ubuntu's WSL image pinned by SHA-256) and runs the WSL1 tests (`just e2e-wsl`, never `--wsl2`) over `test-bins-windows` and `musl-linux`'s `test-bins-wsl`, on a pull request only when `ci/affected.py` reports a WSL-relevant change (`wsl=true`).
+    - All of the above are required checks (through `ci-passed`), none has `continue-on-error`, and `linux` and `windows` upload the nextest archives (`test-bins-linux`, `test-bins-windows`) that `int-e2e-*` consume. What runs is decided by the job `changes` (`ci/affected.py`, DECISIONS 2026-12-25): on a pull request that changes documentation only, no build or test job; on a draft, the Linux jobs with the suites its changes select, and the Windows jobs only for platform code; everything on a pull request that is ready for review, a push to `main` and a dispatch, `e2e-wsl` on a pull request only when the change is WSL-relevant. `ci-passed` (`ci/ci-passed.sh`) accepts exactly the skips `changes` decided, and a draft's run reports `ci-draft` instead of it, one started by hand `ci-dispatch`. `deny` and `test-policy` run on every change, the `mutants-pr*` jobs on a pull request that is ready.
   - **Other workflows.**
     - `e2e-nightly.yml` (`schedule` and `workflow_dispatch` only, `fail-fast: false`) defines `build-linux`, `build-windows`, `int-linux-full`, `e2e-linux-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`, `int-windows-full`, `e2e-windows-full`, `e2e-wsl`, `flake-hunt` and `report`.
     - `e2e-wsl` runs on `windows-2025` with WSL1 distros, as in `ci.yml`; no job in any workflow names a self-hosted runner.
@@ -793,7 +800,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Pinned actions.** Every `uses:` reference is pinned to a 40-hex commit SHA.
   - **Concurrency.** Concurrency uses `cancel-in-progress: true`.
 - **Verify:** integration (`actionlint` plus a policy script in CI)
-- **Test:** `justfile::ci-lint` (run by `.github/workflows/ci.yml::deny/ci-lint`; rules `e2e-pr-shape`, `e2e-nightly-shape`, `e2e-gate`, `test-caps`, `no-retries`)
+- **Test:** `justfile::ci-lint` (run by `.github/workflows/ci.yml::deny/ci-lint`; rules `e2e-pr-shape`, `changes-gate`, `e2e-nightly-shape`, `e2e-gate`, `test-caps`, `no-retries`)
 - **Source:** D18, D18b; PLAN §CI matrix; RS-F16; `docs/testing/E2E.md` §5.1, §5.6, §8.2
 - **Milestone:** M0 (existing jobs, `mutants-pr`); M1 (PR int/e2e jobs and `test-policy` with the no-retry and boundary rules, M1.B1); M2 (`e2e-nightly.yml` including `flake-hunt`, `test-weekly.yml`, M2.B1; the `e2e-coverage`/`ui-coverage` lints and the quarantine policy checks in `test-policy`; `mutants-canary`, M2.X2); M3 (`e2e-wsl`, M3.B2); M5 (`e2e-gate`, M5.B6)
 
@@ -925,10 +932,10 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - `canary/untested` adds `pub fn clamp_port(p: u32) -> u16` and no test. `ci/mutants-gate.sh pr <(git diff main...)` exits non-zero and its output names a missed `clamp_port` mutant (for example `replace clamp_port -> u16 with 0`).
     - `canary/tested` adds the same function with a test asserting exact results for 0, 1, 65535, 65536 and `u32::MAX`. The gate exits 0 and `mutants.out/missed.txt` is empty.
     - `canary/docs-only` changes only a Markdown file. No mutants are generated and the gate exits 0.
-  - **Job shape.** `ci.yml` job `mutants-pr` runs only on `pull_request`, checks out with `fetch-depth: 0`, runs the same gate script with `<(git diff origin/main...)`, has no `continue-on-error`, and is not skipped when `crates/**` changes.
+  - **Job shape.** `ci.yml` job `mutants-pr` runs only on a pull request that is ready for review, checks out with `fetch-depth: 0`, runs the same gate script with the diff of `ci/mutants-critical-diff.sh` against the pull request's base commit (the modules of `ci/mutants-critical.txt`, DECISIONS 2026-12-25), and has no `continue-on-error`.
 - **Verify:** integration (CI)
 - **Test:** `justfile::ci-lint` (rule `mutants-pr-shape`); `ci/mutants-canary.sh`; `ci/tests/mutants_pr_lint.sh` (partly: see ci/test-pointer-allow.txt)
-- **Source:** D18a ("any missed mutant in changed code fails the PR job"); PLAN §CI matrix; M0.B10 (`mutants-pr` job and gate); M2.X2 (canary)
+- **Source:** D18a (a missed mutant in changed code of a critical module fails the PR job); PLAN §CI matrix; M0.B10 (`mutants-pr` job and gate); M2.X2 (canary)
 - **Milestone:** M0 (the `mutants-pr` job shape); M2 (the canary, M2.X2)
 
 #### AC-BUILD-23 — A timeout counts as caught
@@ -940,7 +947,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - unviable only: the gate exits 0, and the report excludes them from the ratio.
   - **Real run.** Branch `canary/hang` (from `patches/hang.patch`) adds `pub fn count_down(mut n: u32) -> u32 { let mut steps = 0; while n > 0 { n -= 1; steps += 1; } steps }` with a test `count_down(3) == 3`. Run with `CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=5`, its `n -= 1` → `n /= 1` mutant hangs: `mutants.out/timeout.txt` is non-empty, cargo-mutants exits 3, the gate exits 0, and the report shows 100 %.
 - **Verify:** unit (script matrix); integration (CI, real run)
-- **Test:** `ci/tests/mutants_gate.sh`; `ci/tests/mutants_report.sh`; `ci/mutants-canary.sh`; `.github/workflows/mutants-nightly.yml::mutants-canary/mutants-canary` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `ci/tests/mutants_gate.sh`; `ci/tests/mutants_report.sh`; `ci/mutants-canary.sh`; `.github/workflows/mutants-weekly.yml::mutants-canary/mutants-canary` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D18a ("a *timeout* counts as caught"); PLAN §Mutation testing (gate exit rules); M2.X2
 - **Milestone:** M2
 
@@ -954,16 +961,16 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D18a ("only with `#[mutants::skip]` plus a one-line reason comment, and every skip is listed in the report"); M2.X2
 - **Milestone:** M2 (until then skips are reviewed by hand)
 
-#### AC-BUILD-25 — The nightly report computes the caught ratio and gates the release at 90 %
+#### AC-BUILD-25 — The weekly report computes the caught ratio and gates the release at 90 %
 - **Statement:**
   - **Ratio.** `ci/mutants-report.sh` merges the `outcomes.json` of every shard directory it is given and computes `(caught + timeout) / (caught + timeout + missed)`; unviable mutants are excluded and zero mutants gives n/a and passes, except with `--full-tree N` (the whole tree's N shards): then it also fails unless there are N shard directories, each with a readable result whose baseline succeeded, and at least one mutant was judged. It exits non-zero when the ratio is below 90 %, checked as `100 × (caught + timeout) ≥ 90 × (caught + timeout + missed)`. Canned cases: 90 caught + 10 missed passes; 89 + 11 fails; 80 caught + 10 timeout + 10 missed passes; 88 caught + 1 timeout + 11 missed fails; adding 500 unviable changes neither result; two shards of 50/0 and 39/11 (caught/missed) merge to 89 % and fail.
   - **Outputs.** It writes `report.md` and `report.html` with the totals, the ratio, a per-file table, every missed mutant with its diff file, and every skip with `file:line` and reason.
-  - **Nightly shape.** `mutants-nightly.yml` has `schedule` and `workflow_dispatch`, a shard matrix whose `--shard k/N` denominator equals the matrix size with identical arguments in every shard, `fail-fast: false`, artifact upload with `if: always()`, and a `report` job (`needs: shard`, `if: always()`) that uploads `mutants-report` and appends `report.md` to the job summary.
-  - **Release gate.** `release.yml` has a `mutation-gate` job that the publishing job needs; it uses a nightly run of the tagged commit whose every shard job succeeded, judges its shards with `--full-tree` and fails below 90 %. A shard with missed mutants succeeds: the ratio judges them.
+  - **Weekly shape.** `mutants-weekly.yml` has `schedule` and `workflow_dispatch`, a shard matrix whose `--shard k/N` denominator equals the matrix size with identical arguments in every shard, `fail-fast: false`, artifact upload with `if: always()`, and a `report` job (`needs: shard`, `if: always()`) that uploads `mutants-report` and appends `report.md` to the job summary.
+  - **Release gate.** `release.yml` has a `mutation-gate` job that the publishing job needs; it uses a full run whose every shard job succeeded, the newest of the tagged commit, or else the last one of an ancestor, if its report is green and it is at most 10 days old (DECISIONS 2026-12-25), judges its shards with `--full-tree` and fails below 90 %. A shard with missed mutants succeeds: the ratio judges them.
 - **Verify:** unit (script matrix); integration (workflow lint); manual (first dispatch recorded in `docs/mutation-baseline.md`)
-- **Test:** `ci/tests/mutants_report.sh`; `justfile::ci-lint` (rules `mutants-nightly-shape`, `release-mutation-gate`); `.github/workflows/mutants-nightly.yml::report`; `.github/workflows/release.yml::mutation-gate`
-- **Source:** D18a ("a nightly full run (sharded) keeps the caught ratio … at or above 90 %, published as a report"); PLAN §Mutation testing; M2.X2, M5.X6
-- **Milestone:** M2 (report and nightly, M2.X2), M5 (release gate, M5.X6)
+- **Test:** `ci/tests/mutants_report.sh`; `justfile::ci-lint` (rules `mutants-weekly-shape`, `release-mutation-gate`); `.github/workflows/mutants-weekly.yml::report`; `.github/workflows/release.yml::mutation-gate`
+- **Source:** D18a ("a weekly full run on `main` (sharded) keeps the caught ratio … at or above 90 %, published as a report"); PLAN §Mutation testing; M2.X2, M5.X6
+- **Milestone:** M2 (report and full run, M2.X2), M5 (release gate, M5.X6)
 
 #### AC-BUILD-26 — The mutation test filter excludes e2e and UI pixel suites
 - **Statement:**
@@ -1158,7 +1165,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - its own PATH entry.
     
     It keeps `%APPDATA%\zookeepr` and `%LOCALAPPDATA%\zookeepr`.
-  - **Purge.** Interactive, it then asks "Also delete settings and history? [y/N]" (No by default; `-Quiet` and runs without a console never ask). Yes, or `-Purge`, removes both data directories as well (and the instance's `ZOOKEEPR_STATE_DIR`; for an isolated instance its `ZOOKEEPR_HOME` instead of both), and runs the script's purge in each distro whose core it found.
+  - **Purge.** Interactive, it then asks "Also delete settings and history? [y/N]" (No by default; `-Quiet` and runs without a console never ask). Yes, or `-Purge`, removes both data directories as well (and the instance's `ZOOKEEPR_STATE_DIR`; for an isolated instance its `ZOOKEEPR_HOME` instead of both), of a folder that `ZOOKEEPR_HOME`, `ZOOKEEPR_STATE_DIR` or a link puts elsewhere only what has a name of zookeepr's (AC-SSH-85), and runs the script's purge in each distro whose core it found.
   - **Hooks command.** `zookeepr agent hooks remove` removes the instance's whole agent setup: our session hooks from its harness config dirs (an isolated instance's `<h>/providers/<harness>`) and the skills the user did not edit, and the record of it (`setup.json`), so a reinstall asks again (User decisions 2026-12-22, AC-SKILL-27). It keeps everything else in the files, names each dir it changed, could not change or left to another instance (which dirs: AC-RESUME-36) and starts no daemon; a file it cannot change makes it exit 1.
 - **Verify:** windows (Pester, a stub `wsl.exe`); unit; integration
 - **Test:** `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`; `crates/zookeepr/src/agent/hooks/tests.rs::the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_change`; `crates/zookeepr/tests/fast_cli.rs::fast_cli_agent_hooks_remove_takes_out_only_ours`
@@ -1209,9 +1216,10 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Statement:**
   - **Registration.** With `app.start_at_login = true`, app start writes `$XDG_CONFIG_HOME/autostart/zookeepr.desktop` (default `~/.config/autostart/`), containing `Exec=<abs zookeepr-app> --background`, `X-GNOME-Autostart-enabled=true` and `X-Zookeepr-Managed=true`, and no `Hidden=true`.
   - **Toggle off.** Setting the key to false deletes the file.
+  - **Folder.** An entry whose folder the app made says so (`X-Zookeepr-Made-Folder=true`); `install.sh --uninstall` then removes that folder too when it is empty, and no other.
   - **User's own file.** A file at that path without the marker is never overwritten or deleted, and the app logs a warning.
 - **Verify:** unit; integration
-- **Test:** `crates/zookeepr-app/tests/autostart.rs::toggle_creates_and_removes_file`; `crates/zookeepr-app/src/vm/autostart.rs::xdg_autostart_marker_managed`; `crates/zookeepr-app/src/vm/autostart.rs::location_follows_isolation_and_xdg`; `crates/zookeepr-app/tests/tray_lifecycle.rs::login_launch_is_tray_only` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-app/tests/autostart.rs::toggle_creates_and_removes_file`; `crates/zookeepr-app/src/vm/autostart.rs::xdg_autostart_marker_managed`; `crates/zookeepr-app/src/vm/autostart.rs::location_follows_isolation_and_xdg`; `crates/zookeepr-app/src/vm/autostart.rs::the_entry_says_who_made_its_folder`; `dist/tests/install_sh.sh::case_purge_and_autostart`; `crates/zookeepr-app/tests/tray_lifecycle.rs::login_launch_is_tray_only` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D12; PLAN §Tray and login lifecycle; M1.U24
 - **Milestone:** M1
 
@@ -1312,18 +1320,18 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-30 — The app finds a newer release
 - **Statement:**
-  - **When.** At its start, 24 h after each answer or failure (the injected clock), and when a window gains focus with the last failure 5 min or the last answer 24 h ago, the app runs `zookeepr update check`, unless `[app] check_updates` is false. With `ZOOKEEPR_HOME` set it never does, unless `ZOOKEEPR_UPDATE_URL` names a server.
-  - **What is sent.** One `GET` of the public release list with `User-Agent: zookeepr/<version>` and no other header that could name the user or the machine.
+  - **When.** At its start and an hour after each answer or failure, later by a random part of 5 min (the injected clock), and when a window gains focus with the last failure 5 min or the last answer an hour ago, the app runs `zookeepr app-update check`, unless `[app] check_updates` is false; by hand (AC-CONFIG-18) always. No two at once. A refusal (429, or 403 with `Retry-After` or a used-up `X-RateLimit-Remaining`) holds the clock back for as long as it says, a day at most, and 5 min at least. With `ZOOKEEPR_HOME` set it never asks, unless `ZOOKEEPR_UPDATE_URL` names a server.
+  - **What is sent.** With the release the app knows as an argument, one `GET` of `github.com/…/releases/latest`; when that redirects to the same release, nothing more. Else, and while the app lacks its own version's "In short", one `GET` of the public release list. Both with `User-Agent: zookeepr/<version>` and no other header that could name the user or the machine.
   - **What counts.** The highest version above the running one by semver order. Drafts and entries that are no version are skipped; a pre-release (by its version or GitHub's mark) counts only while the running version is one.
-  - **What follows.** A newer version raises one notification, ever (none with `notify.os_toasts = false`), whose click opens the update card, and stays in the app until it runs, also offline and after a restart. The same, an older, a malformed answer and an unreachable server show nothing; a failure is a line in `app.log`.
+  - **What follows.** A newer version stays in the app until it runs, also offline and after a restart: on the rail (AC-RAIL-24), in the version's row on the settings page (AC-CONFIG-18) and in the tray menu (AC-TRAY-02). It raises no notification, opens nothing by itself and is no Attention entry (user, 2026-12-25). The same, an older, a malformed answer and an unreachable server show nothing; a failure is a line in `app.log` and in the version's row on the settings page.
 - **Verify:** unit; integration (a stand-in for GitHub)
-- **Test:** `crates/zookeepr/tests/app_update.rs::the_check_finds_a_newer_release_and_says_nothing_about_the_user`; `crates/zookeepr/tests/app_update.rs::a_check_that_fails_says_why_and_prints_no_answer`; `crates/zookeepr/src/update/tests.rs::the_newest_release_this_build_may_get_is_offered`; `crates/zookeepr/src/update/tests.rs::a_body_that_is_no_list_is_an_error`; `crates/zookeepr-proto/src/release.rs::an_own_home_asks_nobody_but_a_configured_server`; `crates/zookeepr-app/src/vm/update_tests.rs::a_newer_release_is_told_once_and_stays_until_it_runs`; `crates/zookeepr-app/src/vm/update_tests.rs::the_notification_is_told_apart`; `crates/zookeepr-app/tests/ui/update.rs::ac_rail_24_the_update_button_shows_while_there_is_a_newer_release`
-- **Source:** D55, D50, User decisions 2026-12-22 (update notice)
+- **Test:** `crates/zookeepr/tests/app_update.rs::the_check_finds_a_newer_release_and_says_nothing_about_the_user`; `crates/zookeepr/tests/app_update.rs::a_check_that_fails_says_why`; `crates/zookeepr/tests/app_update.rs::a_check_reads_the_list_only_for_another_release`; `crates/zookeepr/src/update/tests.rs::a_refusal_says_how_long_it_lasts`; `crates/zookeepr-app/src/vm/update_tests.rs::the_clock_asks_every_hour_and_after_a_failure_as_allowed`; `crates/zookeepr-app/src/vm/update_tests.rs::a_check_that_runs_answers_whoever_asks`; `crates/zookeepr-app/src/vm/update_tests.rs::an_unchanged_latest_release_keeps_what_is_known`; `crates/zookeepr/src/update/tests.rs::the_newest_release_this_build_may_get_is_offered`; `crates/zookeepr/src/update/tests.rs::a_body_that_is_no_list_is_an_error`; `crates/zookeepr-proto/src/release.rs::an_own_home_asks_nobody_but_a_configured_server`; `crates/zookeepr-app/src/vm/update_tests.rs::a_newer_release_stays_until_it_runs`; `crates/zookeepr-testkit/tests/journeys/e2e_36_update.rs::e2e_36_update_with_an_open_terminal`; `crates/zookeepr-app/tests/ui/update.rs::ac_rail_24_the_update_button_shows_while_there_is_a_newer_release`
+- **Source:** D55, D50, User decisions 2026-12-22 (update notice) and 2026-12-24 (every hour, and by hand), 2026-12-25 (no notification)
 - **Milestone:** M5
 
 #### AC-PKG-31 — An update replaces everything or nothing
 - **Statement:**
-  - **Download.** `zookeepr update fetch <version> <dir>` leaves the release's `SHA256SUMS`, installer and archive in `<dir>` only when both files have the listed SHA-256. A missing, cut short, changed or unlisted file ends with exit 1, one line saying which, and no `<dir>`. A `<dir>` that exists already is refused and left as it was. A `<dir>` made here holds the file `.zookeepr-update`; the app reads and deletes no `update` folder in its state dir without it.
+  - **Download.** `zookeepr app-update fetch <version> <dir>` leaves the release's `SHA256SUMS`, installer and archive in `<dir>` only when both files have the listed SHA-256. A missing, cut short, changed or unlisted file ends with exit 1, one line saying which, and no `<dir>`. A `<dir>` that exists already is refused and left as it was. A `<dir>` made here holds the file `.zookeepr-update`; the app reads and deletes no `update` folder in its state dir without it.
   - **Linux.** `install.sh --update <dir>` installs under the running app. A tarball with another hash, one whose `zookeepr-app --version` or `zookeepr --version` or, on a display, `zookeepr-app --smoke` fails on this system, a file that cannot be written, or a rename that fails, the manifest's included, exits non-zero with the reason and leaves every installed file as it was, with no copy beside it.
   - **Windows.** `install.ps1 -Update <dir> -InstallDir <install dir>` checks and unpacks the zip and runs both programs' `--version` while the app runs, writes `<dir>\ready`, waits up to 30 s until no process runs from the install dir, installs with the Start-menu folder and registry root of `install-options.json`, and starts `zookeepr-app.exe` with its own environment. The previous version is deleted once the new app has run for 10 s or ended with exit code 0; an app whose window does not open ends with 1. Before `ready` a failure leaves the app alone. After it, any failure (a folder that cannot be renamed, the shortcut, the Installed apps entry, a new app that ends with an error) puts the previous version and its entry back and starts it, also when the reason cannot be written; when the previous version cannot be put back, it is started from `<install dir>.old`. Either way the reason is in `<dir>\error.txt`. A folder without `install-options.json` is refused.
 - **Verify:** integration; windows (Pester)
@@ -1688,14 +1696,14 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `crates/zookeepr-testkit/` (`Cargo.toml`, harness unit tests, `tests/e2e_journeys.rs`, `tests/e2e_windows.rs`, `tests/e2e_wsl.rs`, `tests/int_storms.rs`, `QUARANTINE.toml`) | BUILD-02 (membership); the journeys' criteria are listed in `docs/testing/E2E.md` §7.2 | M1.X7 (M1 journeys: E2E-03, E2E-04 step 1, E2E-11; AppDriver and `QUARANTINE.toml`: M2; other journeys with the milestone where their features land: M2.X1, M3.X4, M4.X1, M5.X1) |
 | `.github/workflows/release.yml` | BUILD-10 (`e2e-gate`), BUILD-16, BUILD-19, BUILD-25 (`mutation-gate`), PKG-01 to PKG-06, BUD-16 | M5.B1, M5.X6, M5.B6 |
 | `.github/workflows/ci.yml` (job `mutants-pr`: the PR gate; its `scope-check`, `filter-check` and `skips-check` steps and the job `mutants-canary`) | BUILD-22 (job shape); BUILD-21, BUILD-23, BUILD-24, BUILD-26 (steps and canary) | M0.B10 (`mutants-pr` gate); M2.X2 (steps, `mutants-canary`) |
-| `.github/workflows/mutants-nightly.yml` | BUILD-25 | M2.X2 |
+| `.github/workflows/mutants-weekly.yml` | BUILD-25 | M2.X2 |
 | `.cargo/mutants.toml`, `.config/nextest.toml` (profile `mutants`) | BUILD-21 (config), BUILD-26 (profile) | M0.B10 |
 | `ci/mutants-gate.sh` | BUILD-22, BUILD-23 | M0.B10 (gate behind `mutants-diff` and `mutants-pr`); tested in M2.X2 |
 | `ci/mutants-report.sh`, `ci/mutants-scope.toml` | BUILD-21, BUILD-25 | M2.X2 |
 | `ci/tests/mutants_scope.sh`, `ci/tests/mutants_canary.sh`, `ci/tests/mutants_gate.sh`, `ci/tests/mutants_skips.sh`, `ci/tests/mutants_report.sh`, `ci/tests/mutants_filter.sh` | BUILD-21, BUILD-22, BUILD-23, BUILD-24, BUILD-25, BUILD-26 | M2.X2 |
 | `ci/mutants-fixture/` (one-crate workspace, `patches/{untested,tested,hang}.patch`, `tests/{fast_codec,e2e_survive,pty_probe}.rs`, `tests/ui/main.rs`), `ci/mutants-fixtures/{scope,outcomes,skips}/` | BUILD-21 to BUILD-26 | M2.X2 |
 | `justfile` recipe `mutants-diff` (the per-task gate) | BUILD-22 (gate); ACCEPTANCE.md Definition of done | M0.B10 |
-| `justfile` recipes `mutants`, `mutants-report`, `mutants-scope-check`, `mutants-skips-check`, `mutants-filter-check`, `mutants-canary`, and `ci-lint` rules `mutants-pr-shape`, `mutants-nightly-shape`, `release-mutation-gate` | BUILD-21 to BUILD-26 | M2.X2 (`release-mutation-gate`: M5.X6) |
+| `justfile` recipes `mutants`, `mutants-report`, `mutants-scope-check`, `mutants-skips-check`, `mutants-filter-check`, `mutants-canary`, and `ci-lint` rules `mutants-pr-shape`, `mutants-weekly-shape`, `release-mutation-gate` | BUILD-21 to BUILD-26 | M2.X2 (`release-mutation-gate`: M5.X6) |
 | `docs/mutation-baseline.md` | BUILD-25 (first nightly ratio, shard count, skip list) | M2.X2, M5.X6 |
 | `dist/tests/install_ps1.Tests.ps1` (Pester, windows-2025) | PKG-07, PKG-08, PKG-09, PKG-11, PKG-12, PKG-13, PKG-17, PKG-25 | M5.B2 |
 | `dist/tests/install_sh.sh` (clean `ubuntu:22.04` container) | PKG-14, PKG-15, PKG-25 | M5.B2 |

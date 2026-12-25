@@ -4,12 +4,12 @@
 //! at once: the members stay, unassigned, so nothing is destroyed and no dialog asks (AC-MODAL-30).
 
 use zookeepr_proto::model::{NONE, ProjectView, Worktree};
+use zookeepr_proto::workspace::{GROUP_REMOVE, GroupRemove, WORKTREE_MOVE, WorktreeMove};
 
 use crate::icons::Icon;
 use crate::vm::edit::Request;
 use crate::vm::palette::{Group, Lead, PaletteItem};
 use crate::vm::tree::{IconDraw, icon_draw};
-use serde_json::json;
 
 /// The key prefix of a group row.
 const GROUP_ROW: &str = "group:";
@@ -72,23 +72,27 @@ impl MoveToGroup {
         } else {
             key.strip_prefix(GROUP_ROW)?
         };
-        Some(Request {
-            method: "worktree.move",
-            params: json!({ "id": self.worktree, "group": group }),
-        })
+        let step = WorktreeMove {
+            id: self.worktree.clone(),
+            group: group.to_owned(),
+        };
+        Some(Request::new(WORKTREE_MOVE, &step))
     }
 }
 
 /// `Remove group`: `group.remove {project, group}`.
 pub fn remove_group(project: &str, group: &str) -> Request {
-    Request {
-        method: "group.remove",
-        params: json!({ "project": project, "group": group }),
-    }
+    let remove = GroupRemove {
+        project: project.to_owned(),
+        group: group.to_owned(),
+    };
+    Request::new(GROUP_REMOVE, &remove)
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn project() -> ProjectView {

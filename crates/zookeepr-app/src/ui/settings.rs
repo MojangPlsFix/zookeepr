@@ -1,19 +1,22 @@
 //! The settings page in the work column (AC-CONFIG-07..16): `Settings`, the search field over the categories
-//! (`settings/side.rs`), and beside them the rows in view of what `config.toml` holds, each with its control and
-//! `Reset`. In a narrow column the search and the categories stand above the rows.
+//! (`settings/side.rs`), and beside them the rows in view of what `config.toml` holds (`settings/row.rs`), each with its
+//! control and `Reset`. In a narrow column the search and the categories stand above the rows.
 //!
 //! Paints what a [`Shown`] has in view and decides nothing: the rows, what a control asks for, what a search finds and
 //! where the keys go are in `vm/settings.rs`. The view holds what is only here: the focus, a value being typed, the
 //! shortcut being recorded and why the last change was refused. It emits [`SettingsEvent`]; the root writes the file.
 
+mod foot;
+mod row;
 mod side;
 
 use std::collections::BTreeMap;
 
 use gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, point, prelude::FluentBuilder as _, px,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Task, Toggled, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use toml::Value;
 
@@ -31,7 +34,8 @@ use crate::vm::a11y::activates;
 use crate::vm::config::keys_path;
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
-use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, Step, TITLE, entered};
+use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, ServerAct, Step, TITLE, entered};
+use crate::vm::update;
 
 // The Agents page's sizes (`ui/skills.rs`), without its box.
 const WIDTH: f32 = 736.0;
@@ -55,6 +59,8 @@ const FIELD_WIDTH: f32 = 72.0;
 const EDIT_WIDTH: f32 = 176.0;
 /// The search field and the categories beside the rows, from the title's left edge to the rows'.
 const SIDE_WIDTH: f32 = 144.0;
+/// Below this width a row's widest control would lose its left end beside the room for `Reset`.
+const TIGHT: f32 = 2.0 * PADDING + EDIT_WIDTH + COLUMN_GAP + RESET_WIDTH;
 /// Below this width a row's controls would go under its names: the categories go above the rows first.
 const BESIDE: f32 = 2.0 * PADDING + SIDE_WIDTH + NAMES_WIDTH + CELLS_WIDTH + RESET_WIDTH + 2.0 * COLUMN_GAP;
 const CLOSE_SIZE: f32 = 24.0;
@@ -78,6 +84,13 @@ pub enum SettingsEvent {
         id: String,
         shown: bool,
     },
+    /// Do this about a newer zookeepr.
+    Update(update::Action),
+    /// Do this to the server `id`.
+    Server {
+        id: String,
+        what: ServerAct,
+    },
     Close,
 }
 
@@ -94,6 +107,8 @@ pub struct SettingsView {
     shown: Shown,
     /// Whether the categories stand above the rows.
     narrow: bool,
+    /// Not even a row's widest control and its `Reset` fit beside each other: `Reset` goes below.
+    tight: bool,
     search: Entity<TextInput>,
     /// The list of categories is one focus stop.
     categories: FocusHandle,
@@ -111,6 +126,9 @@ pub struct SettingsView {
     /// The row that has something to say scrolls into view.
     reveal: Option<String>,
     scroll: ScrollHandle,
+    side_scroll: ScrollHandle,
+    /// The version was copied a moment ago.
+    copied: Option<Task<()>>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -130,6 +148,7 @@ impl SettingsView {
         let mut view = Self {
             shown: Shown::new(page, last),
             narrow: false,
+            tight: false,
             search,
             categories: cx.focus_handle().tab_stop(true),
             stops: BTreeMap::new(),
@@ -140,6 +159,8 @@ impl SettingsView {
             refused: None,
             reveal: None,
             scroll: ScrollHandle::new(),
+            side_scroll: ScrollHandle::new(),
+            copied: None,
         };
         view.reveal = view.shown.problem().map(str::to_owned);
         view.sync_stops(cx);
@@ -157,9 +178,9 @@ impl SettingsView {
 
     /// The page gets `width` px: too few, and the categories go above the rows.
     pub fn fit(&mut self, width: f32, cx: &mut Context<Self>) {
-        let narrow = width < BESIDE;
-        if self.narrow != narrow {
-            self.narrow = narrow;
+        let (narrow, tight) = (width < BESIDE, width < TIGHT);
+        if (self.narrow, self.tight) != (narrow, tight) {
+            (self.narrow, self.tight) = (narrow, tight);
             cx.notify();
         }
     }
@@ -195,8 +216,12 @@ impl SettingsView {
         }
         self.stops.retain(|id, _| ids.contains(id));
         for id in ids {
-            // The close button is drawn first and comes last.
-            let index = isize::from(id == CLOSE_ID);
+            // The close button is drawn first and comes last, after the version, which may stand before the rows.
+            let index = match id.as_str() {
+                CLOSE_ID => 2,
+                id if id == self.page().foot.cell.id => 1,
+                _ => 0,
+            };
             let stop = || cx.focus_handle().tab_index(index).tab_stop(true);
             self.stops.entry(id).or_insert_with(stop);
         }
@@ -265,6 +290,15 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Brings the row `id` into view with its category.
+    pub fn show_row(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.shown.reveal(id) {
+            self.other_rows(cx);
+        }
+        self.reveal = Some(id.to_owned());
+        cx.notify();
+    }
+
     /// A click, Enter or Space on the control `id`.
     fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(act) = self.page().cell(id).and_then(|cell| cell.act.clone()) else {
@@ -278,6 +312,10 @@ impl SettingsView {
             Act::Run(action) => cx.emit(SettingsEvent::Run(action)),
             Act::Set { path, value } => cx.emit(SettingsEvent::Set { path, value }),
             Act::Show { id, shown } => cx.emit(SettingsEvent::Show { id, shown }),
+            Act::Copy(text) => self.copy(text, cx),
+            Act::Open(address) => cx.open_url(&address),
+            Act::Update(action) => cx.emit(SettingsEvent::Update(action)),
+            Act::Server { id, what } => cx.emit(SettingsEvent::Server { id, what }),
             Act::Edit { path, text } => self.edit(path, id, text, window, cx),
             Act::Record(action) => self.recording = Some(action),
         }
@@ -422,172 +460,6 @@ impl SettingsView {
         })
     }
 
-    /// The field of `cell` while its value is typed.
-    fn input(&self, cell: &Cell, window: &Window) -> Option<AnyElement> {
-        let edit = self.editing.as_ref().filter(|edit| edit.stop == cell.id)?;
-        let field = div()
-            .relative()
-            .w(px(EDIT_WIDTH))
-            .max_w_full()
-            .h(px(CELL_HEIGHT))
-            .px(px(COLUMN_GAP))
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .rounded(px(theme::RADIUS_MAX))
-            .child(edit.input.clone())
-            .hairline_frame(theme::FG_STRONG, window);
-        Some(ui_focus_id(field, cell.id.clone(), true).into_any_element())
-    }
-
-    fn cell(&self, cell: &Cell, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(input) = self.input(cell, window) {
-            return input;
-        }
-        let live = cell.act.is_some();
-        let recording =
-            self.recording.is_some() && matches!(cell.act, Some(Act::Record(id)) if self.recording == Some(id));
-        let (label, name) = if recording {
-            (RECORDING.to_owned(), format!("{RECORDING}, Escape cancels"))
-        } else {
-            (cell.label.clone(), cell.name.clone())
-        };
-        let ink = match cell.look {
-            _ if !live => theme::FAINT,
-            _ if recording => theme::FG_STRONG,
-            Look::Word { chosen: true } => theme::FG_STRONG,
-            Look::Switch(true) | Look::Field { set: true } | Look::Action => theme::FG,
-            _ => theme::MUTED,
-        };
-        let base = div()
-            .id(SharedString::from(cell.id.clone()))
-            .aria_label(name)
-            .relative()
-            .h(px(CELL_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(COLUMN_GAP))
-            .rounded(px(theme::RADIUS_MAX))
-            .text_color(ink)
-            .when(live, |d| {
-                d.hover(|s| s.bg(theme::FILL_HOVER).text_color(theme::FG_STRONG))
-            });
-        let toggled = |on: bool| if on { Toggled::True } else { Toggled::False };
-        let drawn = match cell.look {
-            Look::Switch(on) => base
-                .role(Role::Switch)
-                .aria_toggled(toggled(on))
-                .gap(px(COLUMN_GAP))
-                // Its frame ends where the fields' do.
-                .mr(px(-COLUMN_GAP))
-                .child(label)
-                .child(switch(on, if live { ink } else { theme::FAINT }, window)),
-            Look::Word { chosen } => base
-                .role(Role::RadioButton)
-                .aria_toggled(toggled(chosen))
-                .when(chosen, |d| d.bg(theme::FILL_SELECTED))
-                .child(label),
-            Look::Field { .. } | Look::Action => base
-                .role(Role::Button)
-                .min_w(px(FIELD_WIDTH))
-                .font(tabular_font(400))
-                .child(label)
-                .hairline_frame(
-                    if recording {
-                        theme::FG_STRONG
-                    } else {
-                        theme::LINE_STRONG
-                    },
-                    window,
-                ),
-            Look::Button => base.role(Role::Button).child(label),
-        };
-        let Some(handle) = self.stops.get(&cell.id).filter(|_| live) else {
-            return ui_id(drawn, cell.id.clone()).into_any_element();
-        };
-        let focused = handle.is_focused(window);
-        let id = cell.id.clone();
-        let drawn = drawn
-            .track_focus(handle)
-            .when(focused && !recording && window.last_input_was_keyboard(), |d| {
-                d.child(theme::focus_ring(window))
-            })
-            // Enter and Space act on key down; GPUI's key-up click for them is ignored.
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if !event.is_keyboard() {
-                    this.activate(&id, window, cx);
-                }
-            }));
-        ui_focus_id(drawn, cell.id.clone(), focused).into_any_element()
-    }
-
-    fn row(&self, row: &Row, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let small = |text: String, color: theme::Color| {
-            div()
-                .text_size(px(SMALL_SIZE))
-                .line_height(px(SMALL_LINE_HEIGHT))
-                .text_color(color)
-                .child(text)
-        };
-        let refused = self.refused.as_ref().filter(|(path, _)| *path == row.id);
-        let wrong = refused.map(|(_, why)| why.clone()).or_else(|| row.problem.clone());
-        let names = div()
-            .flex_grow_1()
-            .flex_basis(px(NAMES_WIDTH))
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .line_height(px(LINE_HEIGHT))
-                    .text_color(theme::FG)
-                    .child(row.title.clone()),
-            )
-            .children(row.about.clone().map(|about| small(about, theme::MUTED)))
-            .children(wrong.map(|why| ui_id(small(why, theme::BLOCKED.color), format!("settings.error:{}", row.id))));
-        let cells: Vec<AnyElement> = row.cells.iter().map(|cell| self.cell(cell, window, cx)).collect();
-        let reset = row.reset.as_ref().map(|cell| self.cell(cell, window, cx));
-        let controls = div()
-            .flex_none()
-            .max_w_full()
-            .flex()
-            .gap(px(COLUMN_GAP))
-            .child(
-                div()
-                    .w(px(CELLS_WIDTH))
-                    .min_w_0()
-                    .flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap(px(COLUMN_GAP / 2.0))
-                    .children(cells),
-            )
-            .child(
-                div()
-                    .w(px(RESET_WIDTH))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .children(reset),
-            );
-        let bare = row.cells.is_empty() && row.reset.is_none();
-        ui_id(
-            div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x(px(COLUMN_GAP))
-                .py(px(ROW_PADDING))
-                .child(names)
-                .when(!bare, |d| d.child(controls)),
-            format!("settings.row:{}", row.id),
-        )
-        .into_any_element()
-    }
-
     fn section_head(&self, section: &Section, first: bool) -> AnyElement {
         let title = section.title;
         let head = div()
@@ -660,16 +532,19 @@ impl SettingsView {
                     // The glyph last: the button's hover fill is under it.
                     .child(div().relative().size(px(CLOSE_SIZE)).child(close).child(glyph)),
             )
-            .children(self.page().broken.clone().map(|why| {
-                ui_id(
-                    div()
-                        .line_height(px(LINE_HEIGHT))
-                        .text_color(theme::BLOCKED.color)
-                        .child(format!("{why} Nothing can be changed here meanwhile.")),
-                    "settings.broken",
-                )
-            }))
+            .children(self.broken().filter(|_| !self.narrow))
             .into_any_element()
+    }
+
+    /// The mistake that makes the file unusable: below the title, in a narrow page the first line of the rows, whose
+    /// room it would take.
+    fn broken(&self) -> Option<AnyElement> {
+        let why = self.page().broken.as_ref()?;
+        let line = div()
+            .line_height(px(LINE_HEIGHT))
+            .text_color(theme::BLOCKED.color)
+            .child(format!("{why} Nothing can be changed here meanwhile."));
+        Some(ui_id(line, "settings.broken").into_any_element())
     }
 
     /// Follows the focus: it moves on from a control that is gone, abandoned typing or recording ends, and the row a key
@@ -706,31 +581,22 @@ impl SettingsView {
             self.shown.place(|row| row.id == id)
         } else if now.is_some() && now != self.focused && window.last_input_was_keyboard() {
             let focused = |cell: &Cell| Some(&cell.id) == now.as_ref();
-            self.shown.place(|row| row.cells.iter().chain(&row.reset).any(focused))
+            let mut at_foot = focused(&self.page().foot.cell);
+            if at_foot && !self.narrow {
+                self.side_scroll.scroll_to_item(side::FOOT);
+                at_foot = false;
+            }
+            let row = self.shown.place(|row| row.cells.iter().chain(&row.reset).any(focused));
+            row.or(at_foot.then(|| self.shown.lines_in_view()))
         } else {
             None
         };
         if let Some(place) = place {
-            self.scroll.scroll_to_item(place);
+            let above = usize::from(self.narrow && self.page().broken.is_some());
+            self.scroll.scroll_to_item(above + place);
         }
         self.focused = now.or(self.focused.take());
     }
-}
-
-/// The frame and knob of a switch.
-fn switch(on: bool, ink: theme::Color, window: &Window) -> impl IntoElement {
-    div()
-        .relative()
-        .flex_none()
-        .w(px(SWITCH.0))
-        .h(px(SWITCH.1))
-        .px(px(2.0))
-        .flex()
-        .items_center()
-        .when(on, |d| d.justify_end())
-        .rounded(px(theme::RADIUS_MAX))
-        .child(div().size(px(KNOB)).rounded(px(theme::HAIRLINE)).bg(ink))
-        .hairline_frame(if on { theme::MUTED } else { theme::LINE_STRONG }, window)
 }
 
 impl Render for SettingsView {
@@ -739,13 +605,17 @@ impl Render for SettingsView {
         let head = self.head(window, cx);
         let side = self.side(window, cx);
         // Every row is a child of the scrolling list, so that it can be scrolled to (`Shown::place`).
-        let mut children: Vec<AnyElement> = Vec::new();
+        let mut children: Vec<AnyElement> = self.broken().filter(|_| self.narrow).into_iter().collect();
+        let above = children.len();
         for (section, rows) in self.shown.sections() {
-            children.push(self.section_head(section, children.is_empty()));
+            children.push(self.section_head(section, children.len() == above));
             children.extend(rows.into_iter().map(|row| self.row(row, window, cx)));
         }
-        if children.is_empty() {
+        if children.len() == above {
             children.push(Self::nothing_found());
+        }
+        if self.narrow {
+            children.push(self.foot(window, cx));
         }
         let list = div()
             .id("settings.body")

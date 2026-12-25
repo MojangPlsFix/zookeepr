@@ -6,6 +6,8 @@ use zookeepr_proto::model::{AgentStatus, TermState, Word};
 use zookeepr_proto::msg::RecordKind;
 
 use super::*;
+use crate::ipc::platform;
+use crate::term::attach::Outlet as _;
 
 fn hub() -> (Hub, Receiver<Cmd<Deadline>>) {
     let (timer, rx) = mpsc::channel();
@@ -14,6 +16,16 @@ fn hub() -> (Hub, Receiver<Cmd<Deadline>>) {
         timer,
     };
     (Hub::with_idle(hook, 1, 0), rx)
+}
+
+fn frozen_clock() -> Arc<DaemonClock> {
+    Arc::new(DaemonClock::virtual_at(0))
+}
+
+/// A connected client: the other end of its socket, and its id.
+fn client(hub: &Hub) -> (platform::Stream, ClientId) {
+    let (peer, sock) = platform::Stream::pair().unwrap();
+    (peer, hub.add(Arc::new(ClientQueue::new(1 << 10, sock, frozen_clock()))))
 }
 
 /// Registers a waiter on `ids` giving up at `deadline` (as `wait_begin` does for a connected client).
@@ -170,7 +182,11 @@ fn admitted_work_is_pending_until_done_and_a_stop_closes_admission() {
         resuming: vec![TerminalId::from_u32(7)],
         ..Waiting::default()
     });
-    let admit = |admission| hub.decide(1, |live, closed, _| ((live.pending, closed), None, admission));
+    let (_peer, id) = client(&hub);
+    let admit = |admission| {
+        hub.decide(id, |live, closed, _| ((live.pending, closed), None, admission))
+            .expect("connected")
+    };
     let (seen, first) = admit(Admission::Work);
     assert_eq!(seen, (1, false));
     let (seen, second) = admit(Admission::Work);
@@ -192,6 +208,56 @@ fn admitted_work_is_pending_until_done_and_a_stop_closes_admission() {
     );
     drop(second);
     assert_eq!(hub.live().pending, 0);
+}
+
+/// What a logout ends is told as it is: the daemon's own session until linger is on, and a unit only while an app that came
+/// over SSH left its `keepalive`.
+#[test]
+fn a_logout_ends_a_session_always_and_a_unit_while_a_login_keeps_it() {
+    let hub = Arc::new(hub().0);
+    let told = |hub: &Hub| {
+        let live = hub.live().logout_ends;
+        assert_eq!(
+            hub.flags().logout_ends.load(Ordering::Acquire),
+            live,
+            "the records say the same"
+        );
+        live
+    };
+    let (_peer, keepalive) = client(&hub);
+    assert!(!hub.set_ends(|ends| ends.unit = true), "nobody came over SSH");
+    assert!(!told(&hub));
+    hub.decide(keepalive, |_, _, _| ((), Some(Role::Keepalive), Admission::None));
+    assert!(told(&hub));
+    assert!(hub.remove(keepalive), "its login ended");
+    assert!(!told(&hub));
+
+    assert!(hub.set_ends(|ends| ends.session = true));
+    let (_peer, other) = client(&hub);
+    assert!(!hub.remove(other), "another connection says nothing of it");
+    assert!(told(&hub));
+    assert!(hub.set_ends(|ends| *ends = Ends::default()));
+    assert!(!told(&hub));
+}
+
+/// "One app, one connection": from the moment an app's new connection said hello, a request its older one still had on the
+/// way is not even decided, and the older one, late, never takes over from the newer.
+#[test]
+fn nothing_an_apps_older_connection_still_sends_is_decided() {
+    let hub = Arc::new(hub().0);
+    let clients: Vec<_> = (0..4).map(|_| client(&hub)).collect();
+    let [old, other, new, late] = [0, 1, 2, 3].map(|n| clients[n].1);
+    let claim = |id, app| {
+        hub.claim(id, app)
+            .map(|older| older.into_iter().map(|(id, _)| id).collect::<Vec<_>>())
+    };
+    assert_eq!(claim(old, "laptop"), Some(vec![]));
+    assert_eq!(claim(other, "desktop"), Some(vec![]), "another app of the same user");
+    assert_eq!(claim(late, "laptop"), Some(vec![old]));
+    assert_eq!(claim(new, "laptop"), None, "its hello came after a newer connection's");
+    let decided = |id| hub.decide(id, |_, _, _| ((), None, Admission::Work)).is_some();
+    assert!(!decided(old));
+    assert!(decided(other) && decided(late));
 }
 
 #[test]
@@ -257,6 +323,7 @@ mod lists {
     use zookeepr_proto::frame::{Origin, read_frame};
     use zookeepr_proto::msg::{DaemonMsg, decode_daemon_msg};
 
+    use super::frozen_clock;
     use super::*;
     use crate::core::dispatch::done;
     use crate::core::list_order::LIST_BUILDS;
@@ -274,7 +341,7 @@ mod lists {
     /// A connected client, subscribed or not, with the other end of its socket.
     fn client(hub: &Hub, subscribed: bool) -> (ClientId, Arc<ClientQueue>, UnixStream) {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        let queue = Arc::new(ClientQueue::new(CLIENT_QUEUE_CAP, ours));
+        let queue = Arc::new(ClientQueue::new(CLIENT_QUEUE_CAP, ours, frozen_clock()));
         let id = hub.add(Arc::clone(&queue));
         if subscribed {
             hub.subscribe(id, |_, _, _| encode(&Outbound::Response(done(0))));
@@ -442,4 +509,84 @@ mod lists {
         assert_eq!(got(&watching), [Got::Activity(2)]);
         hub.remove(watcher);
     }
+}
+
+/// AC-SSH-76: a tab the user looks at on either of two computers is seen, whichever app is the current one.
+#[test]
+fn a_tab_is_watched_while_any_app_shows_it() {
+    let (hub, _rx) = hub();
+    let [(_a, desk), (_b, laptop), (_c, cli)] = [client(&hub), client(&hub), client(&hub)];
+    for id in [desk, laptop] {
+        hub.lock().clients.get_mut(&id).unwrap().role = Some(Role::App);
+    }
+    let view = |terminal, focused| AppView {
+        visible: true,
+        focused,
+        selected_project: None,
+        visible_terminal: Some(TerminalId::from_u32(terminal)),
+    };
+    hub.set_view(desk, view(1, true));
+    hub.set_view(laptop, view(2, false));
+    hub.set_view(cli, view(3, true));
+    let seen = |id| {
+        let id = TerminalId::from_u32(id);
+        (hub.watched(&id), hub.on_screen(&id))
+    };
+    assert_eq!(
+        [seen(1), seen(2), seen(3)],
+        [(true, true), (false, true), (false, false)]
+    );
+    hub.set_view(laptop, view(2, true));
+    assert_eq!([seen(1), seen(2)], [(true, true); 2]);
+}
+
+/// AC-SSH-81: an app that lost its tab to another, or has long left a terminal's output unanswered, looks at nothing: a
+/// sleeping computer cannot say so itself. The first thing heard from it shows its window again.
+#[test]
+fn an_app_that_sleeps_looks_at_nothing() {
+    let (hub, _rx) = hub();
+    let clock = frozen_clock();
+    let app = || {
+        let (peer, sock) = platform::Stream::pair().unwrap();
+        let queue = Arc::new(ClientQueue::new(1 << 10, sock, Arc::clone(&clock)));
+        let id = hub.add(Arc::clone(&queue));
+        hub.lock().clients.get_mut(&id).unwrap().role = Some(Role::App);
+        (peer, queue, id)
+    };
+    let (_desk_end, _desk_queue, desk) = app();
+    let (_laptop_end, laptop_queue, laptop) = app();
+    let [one, two] = [1, 2].map(TerminalId::from_u32);
+    let view = |terminal: &TerminalId, focused| AppView {
+        visible: true,
+        focused,
+        selected_project: None,
+        visible_terminal: Some(terminal.clone()),
+    };
+    hub.set_view(desk, view(&two, false));
+    hub.set_view(laptop, view(&one, true));
+    let current = || hub.lock().app().map(|app| app.id);
+    assert_eq!((hub.watched(&one), current()), (true, Some(laptop)));
+
+    laptop_queue.owes_credit();
+    clock.advance(9_000);
+    laptop_queue.owes_credit();
+    clock.advance(999);
+    assert!(hub.watched(&one), "a slow one");
+    clock.advance(1);
+    assert!(!hub.watched(&one) && !hub.on_screen(&one), "since the first output");
+    hub.set_view(desk, view(&two, true));
+    assert_eq!(current(), Some(desk));
+    assert!(laptop_queue.heard() && !laptop_queue.heard());
+    assert!(hub.watched(&one));
+
+    // A quiet terminal asks for no answer, and neither does a stream that ended.
+    laptop_queue.owes_credit();
+    laptop_queue.owes_nothing();
+    clock.advance(900_000);
+    assert!(hub.watched(&one));
+
+    hub.taken_from(laptop, &two);
+    assert!(hub.watched(&one), "another tab was taken");
+    hub.taken_from(laptop, &one);
+    assert!(!hub.on_screen(&one) && hub.view_of(laptop).is_some_and(|view| view.focused));
 }

@@ -68,7 +68,7 @@ break_it $wf $rule "report retention" 'flake-report' 's = s.replace("retention-d
 
 wf=.github/workflows/e2e-nightly.yml
 rule=test-caps
-break_it $wf $rule "job declares nothing" 'job .int-linux-full. runs tests without' 's = s.replace("      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,zsh,fish,xvfb,weston\n      ZOOKEEPR_TEST_SCALE", "      ZOOKEEPR_TEST_SCALE", 1)'
+break_it $wf $rule "job declares nothing" 'job .int-linux-full. runs tests without' 's = s.replace("      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston\n      ZOOKEEPR_TEST_SCALE", "      ZOOKEEPR_TEST_SCALE", 1)'
 break_it $wf $rule "a typo" 'unknown capability .fihs.' 's = s.replace("caps: unprivileged,zsh,fish\n", "caps: unprivileged,zsh,fihs\n", 1)'
 break_it $wf $rule "a test that runs nowhere" 'no CI job declares .pwsh.' 's = s.replace("zsh,fish,pwsh\n", "zsh,fish\n", 1)'
 break_it crates/x/tests/pwsh.rs $rule "wrong OS" 'no CI job on windows declares .pwsh.' 's = "#![cfg(windows)]\n" + s'

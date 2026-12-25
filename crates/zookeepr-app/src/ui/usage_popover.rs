@@ -8,7 +8,7 @@
 //! returns focus to the trigger (AC-USAGE-09). The view emits [`PopoverEvent`]s.
 
 use gpui::{
-    AppContext as _, ClickEvent, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
+    AppContext as _, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
@@ -96,11 +96,6 @@ impl UsagePopover {
             self.bottom = bottom;
             cx.notify();
         }
-    }
-
-    /// Keyboard focus to ↻ (on open).
-    pub fn focus_refresh(&self, window: &mut Window, cx: &mut gpui::App) {
-        self.refresh.focus(window, cx);
     }
 
     /// Whether ↻ has keyboard focus.
@@ -329,6 +324,13 @@ fn window_line(id: &str, i: usize, line: &Line) -> impl IntoElement {
         format!("usage.popover.bar:{id}:{i}"),
     );
     div().flex().flex_col().pl(px(LINE_INDENT)).child(row).child(bar)
+}
+
+impl Focusable for UsagePopover {
+    /// ↻, the only stop.
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.refresh.clone()
+    }
 }
 
 impl Render for UsagePopover {

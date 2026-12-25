@@ -26,7 +26,7 @@ pub fn final_state(kind: StopKind, state: &TermState, held: bool) -> Option<Term
     let live = matches!(state, TermState::Running | TermState::Pending | TermState::Backoff);
     match kind {
         StopKind::Restart | StopKind::Signal | StopKind::Idle if held && *state == TermState::Running => None,
-        StopKind::Stop { resume: false } if live || *state == TermState::Lost => Some(TermState::Stopped {
+        StopKind::Stop { resume: false, .. } if live || *state == TermState::Lost => Some(TermState::Stopped {
             reason: STOPPED_BY_USER.to_owned(),
         }),
         _ if live => Some(TermState::Lost),
@@ -38,8 +38,10 @@ pub fn final_state(kind: StopKind, state: &TermState, held: bool) -> Option<Term
 /// resumes nothing, `lost` for every other shutdown (their terminals come back with the next daemon).
 pub fn hang_up_reason(kind: StopKind) -> CloseReason {
     match kind {
-        StopKind::Stop { resume: false } => CloseReason::Killed,
-        StopKind::Stop { resume: true } | StopKind::Restart | StopKind::Signal | StopKind::Idle => CloseReason::Lost,
+        StopKind::Stop { resume: false, .. } => CloseReason::Killed,
+        StopKind::Stop { resume: true, .. } | StopKind::Restart | StopKind::Signal | StopKind::Idle => {
+            CloseReason::Lost
+        }
     }
 }
 
@@ -133,9 +135,17 @@ mod tests {
 
     use super::*;
 
-    const STOP: StopKind = StopKind::Stop { resume: false };
+    const STOP: StopKind = StopKind::Stop {
+        resume: false,
+        for_good: false,
+        removed: false,
+    };
     /// "Quit and stop all terminals".
-    const STOP_RESUME: StopKind = StopKind::Stop { resume: true };
+    const STOP_RESUME: StopKind = StopKind::Stop {
+        resume: true,
+        for_good: true,
+        removed: false,
+    };
     const KINDS: [StopKind; 5] = [STOP, STOP_RESUME, StopKind::Restart, StopKind::Signal, StopKind::Idle];
 
     #[test]

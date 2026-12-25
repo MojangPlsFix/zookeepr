@@ -10,10 +10,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
+use zookeepr_app::vm::config::servers::Entry;
 use zookeepr_app::vm::config::{
     CodexNoDaemon, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, FileStamp, LineHeight, Problem,
-    Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
+    Program, Reload, Section, Stamp, TEMPLATE, Trigger, Unparsable, UpdateFirst, check, should_reload,
 };
+use zookeepr_app::vm::env_look::Look;
 use zookeepr_app::vm::metrics::TerminalFont;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
@@ -22,10 +24,14 @@ use zookeepr_proto::msg::{
 
 #[path = "fast_config/change.rs"]
 mod change;
+#[path = "fast_config/core_os.rs"]
+mod core_os;
 #[path = "fast_config/edit.rs"]
 mod edit;
 #[path = "fast_config/problems.rs"]
 mod problems;
+#[path = "fast_config/programs.rs"]
+mod programs;
 #[path = "fast_config/std_fs.rs"]
 mod std_fs;
 #[path = "fast_config/template.rs"]
@@ -187,6 +193,19 @@ fn mutators() -> Vec<Mutator> {
         (Section::ShellIntegration, |c| c.shell_integration.enabled = false),
         (Section::Environments, |c| {
             c.environments.hidden = vec!["wsl:Arch".to_owned(), "native".to_owned()]
+        }),
+        (Section::Servers, |c| {
+            let entry = Entry {
+                destination: "dev@build.example".to_owned(),
+                look: Look::default(),
+            };
+            c.servers.insert("build".to_owned(), entry);
+        }),
+        (Section::Programs, |c| {
+            c.programs.push(Program {
+                name: "Dev server".to_owned(),
+                command: ["npm", "run", "dev"].map(str::to_owned).to_vec(),
+            });
         }),
         (Section::Resume, |c| c.resume.enabled = false),
         (Section::Resume, |c| c.resume.max_parallel_agents = 7),

@@ -4,6 +4,7 @@
 
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -13,7 +14,7 @@ use rustix::io::Errno;
 use rustix::path::Arg;
 use zookeepr_proto::layout::{Env, Platform};
 
-use super::{Stream, sys_spawn_daemon};
+use super::{Stream, sys_euid, sys_login, sys_spawn_daemon};
 use crate::core::boot::{BootFacts, parse_btime_ms, parse_linux_boot_id};
 use crate::ipc::launch::detach::{self, Detach};
 use crate::ipc::launch::{DaemonCommand, SpawnError};
@@ -46,7 +47,8 @@ pub fn sys_running_exes() -> io::Result<Vec<PathBuf>> {
 }
 
 /// Starts `cmd` detached from this process: as the transient user service `unit` where `caller` has a user systemd
-/// manager (which gives it its own log and working directory), else, or without `systemd-run`, by [`sys_spawn_daemon`].
+/// manager that outlives its login (it gives the service its own log and working directory), else, or without
+/// `systemd-run`, by [`sys_spawn_daemon`].
 pub fn sys_start_detached(unit: &str, caller: &Env, cmd: &DaemonCommand) -> Result<(), SpawnError> {
     if !user_manager(caller) {
         return sys_spawn_daemon(cmd);
@@ -82,10 +84,12 @@ pub fn sys_service_busy(unit_prefix: &str, caller: &Env) -> io::Result<bool> {
     }
 }
 
-/// Whether a user systemd manager runs for `caller`.
+/// Whether what `caller` starts goes to its user systemd manager: one runs, and outlives the login. Another user's
+/// (`$XDG_RUNTIME_DIR` after `su`) refuses the caller.
 fn user_manager(caller: &Env) -> bool {
     let private = detach::systemd_private(Platform::Linux, caller);
-    detach::choose(private.is_some_and(|path| path.exists())) == Detach::Systemd
+    let ours = |path: PathBuf| std::fs::metadata(path).is_ok_and(|md| md.uid() == sys_euid());
+    private.is_some_and(ours) && detach::choose(true, sys_login(caller)) == Detach::Systemd
 }
 
 /// Runs `systemctl`/`systemd-run`, which reach the user manager through the caller's runtime dir.

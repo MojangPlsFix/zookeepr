@@ -61,7 +61,13 @@ fn ac_tray_24_start_at_login_registers_a_tray_only_launch() {
             let step = autostart::reconcile(&mut store, OS, &at, defaults.app.start_at_login, exe).expect("write");
             assert_eq!(step, Step::Write);
             let text = std::fs::read_to_string(file).expect("the registration exists");
-            assert_eq!(text, autostart::entry(OS, exe));
+            // The folder is new here, which the Linux entry notes for the uninstaller.
+            let made = if cfg!(windows) {
+                String::new()
+            } else {
+                format!("{}\n", autostart::MADE_FOLDER)
+            };
+            assert_eq!(text, autostart::entry(OS, exe) + &made);
             let launch = text
                 .lines()
                 .find(|l| l.starts_with("Exec=") || l.contains(exe))

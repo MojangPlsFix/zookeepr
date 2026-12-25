@@ -21,7 +21,7 @@
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::worktree::{BranchKept, WorktreeRemoved};
 
-use crate::vm::close::{Action, Alternate, Dialog, TITLE_BLOCKED, TITLE_RUNNING, TITLE_WORKING};
+use crate::vm::close::{Action, Alternate, Choice, Dialog, TITLE_BLOCKED, TITLE_RUNNING, TITLE_WORKING};
 use crate::vm::status::counts_blocked;
 use crate::vm::tabs::{Harness, TabStatus};
 
@@ -132,7 +132,7 @@ pub fn worktree_dialog(facts: &WorktreeFacts<'_>) -> Dialog {
             }),
         })),
         decline: None,
-        option,
+        option: option.map(|label| Choice { label, body: None }),
     }
 }
 
@@ -297,12 +297,6 @@ pub fn spawn_failed(agent: bool, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not {what}: {message}"))
 }
 
-/// "Quit and stop all terminals" stays open: these cores did not stop, each with the reason.
-pub fn not_stopped(failed: &[(String, String)]) -> Notice {
-    let failed: Vec<String> = failed.iter().map(|(env, why)| format!("{env}: {why}")).collect();
-    Notice::new(NoticeKind::Error, format!("Could not stop {}", failed.join("; ")))
-}
-
 /// `copy.notice_remove_failed`: a project or worktree the core did not remove.
 pub fn remove_failed(name: &str, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not remove {name}: {message}"))
@@ -458,7 +452,10 @@ mod tests {
                 action: Action::HideWorktree(hide(false)),
             }))
         );
-        assert_eq!(d.option.as_deref(), Some("Also delete branch feat/login"));
+        assert_eq!(
+            d.option.as_ref().map(|choice| choice.label.as_str()),
+            Some("Also delete branch feat/login")
+        );
         // The checkbox applies to Delete only.
         assert_eq!(
             d.action_for(Resolution::Confirmed, true),
@@ -747,11 +744,6 @@ mod tests {
         assert_eq!(
             spawn_failed(false, "no pty").text,
             "Could not open the terminal: no pty"
-        );
-        let stopped = not_stopped(&[("native".into(), "busy".into()), ("wsl:A".into(), "gone".into())]);
-        assert_eq!(
-            (stopped.kind, stopped.text.as_str()),
-            (NoticeKind::Error, "Could not stop native: busy; wsl:A: gone")
         );
     }
 

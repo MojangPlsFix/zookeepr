@@ -1,7 +1,7 @@
 ---
 name: zk-add-harness
 description: >-
-  Add a coding-agent harness to zookeepr (a new `agent spawn` program beside Claude Code, Codex, omp and Pi): the
+  Add a coding-agent harness to zookeepr (a new `agent spawn` program beside Claude Code, Codex, omp, Pi and OpenCode): the
   harness table entry, its session hook, the fake that tests it, its app icon, and what to check against the real
   program. Use when adding, removing or changing support for a harness, or when the `harness-names` test-policy rule
   fails because code needs a fact about one.
@@ -18,6 +18,7 @@ Use a throwaway `HOME`, never the user's harness config. Record the answers and 
 `docs/research/agents.md`.
 
 - The `app` value of its OSC 7501 reports, and the first version that sends them.
+- Does it say `done` at the end of a turn, or only `idle` (`reports_done`)?
 - New session: can zookeepr choose the id, and with which flag? Is `--` the end of options? Does a prompt that equals a
   subcommand still run the subcommand? Is a leading `@` a file reference?
 - Resume by id, by session file, and "continue the latest". Never a permission-bypass flag.
@@ -29,7 +30,9 @@ Use a throwaway `HOME`, never the user's harness config. Record the answers and 
   install (npm, native) and channel. Read its source or docs; never run a real updater. An answer over 256 KiB or behind
   a redirect does not work.
 - What `--version` prints: the first `x.y.z` in it is the version.
-- Windows: a real `.exe`, or an npm `.cmd` shim around a node entry point?
+- Windows: a real `.exe`, or an npm `.cmd` shim around a node entry point or an `.exe`?
+- Two major versions under one name (OpenCode): one entry, as long as the arguments are the same. `min_versions` has one
+  per major, and `updates.source` sees the installed version.
 
 ## 2. The table entry
 
@@ -48,10 +51,12 @@ That is enough for launch, status, `agent list`, resume, versions and updates (`
   `hooks::CONFIG_VARS`. A new way to install one: a `Hook` variant and its arms in `hooks::sys` (install, remove,
   inspect). The setup (`agent/setup.rs`) then has it by itself. The hook input
   read by `agent/report.rs` is the Claude Code and Codex `SessionStart` JSON; the extension asset
-  `crates/zookeepr/assets/hooks/zookeepr-session.ts` uses the omp and Pi extension API.
-- `owns_session_id: false`: the id is read from its OSC 7577 `resume <uuid>` command
-  (`resume::program::codex_thread`); another form needs its own parser.
-- Ids that are not UUIDs: agent terminals still resume UUIDs only (`resume/plan.rs`, `decide`).
+  `crates/zookeepr/assets/hooks/zookeepr-session.ts` uses the omp and Pi extension API, `zookeepr-session.tui.js` is a
+  plugin of OpenCode's interface. `agent/hooks/ext_run_tests.rs` runs both in node and bun.
+- `session_id`: `Launch` where zookeepr chooses the id, `ResumeCommand` where it is read from the OSC 7577
+  `resume <uuid>` command (`resume::program::codex_thread`; another form needs its own parser), `Hook` where only the
+  session hook tells it. With `Hook` a tab without the setup comes back as `unrecorded` says.
+- `prompt`: `operand_prompt` (`-- <prompt>`), or an option of its own as one word (`--prompt=<prompt>`).
 - `--settings` (`statusline`) and `--no-daemon` (`shared_daemon`, `[agents] codex_no_daemon`) reuse Claude Code's and
   Codex's settings.
 
@@ -73,7 +78,7 @@ For its own icon and quick launch: a variant in `vm/tabs.rs` with its arms in `v
 
 ## 6. Also name it
 
-`crates/zookeepr/src/skill/GUIDE.md` and `SKILL.md`, `docs/PLAN.md` §Harness table, `CHANGELOG.md`. A usage rail entry is
+`crates/zookeepr/src/skill/GUIDE.md` and `SKILL.md`, `changes/<name>.md`. A usage rail entry is
 separate work (`usage/`, a usage provider).
 
 ## Checks

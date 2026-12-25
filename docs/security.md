@@ -10,7 +10,47 @@ zookeepr trusts **everything that runs as you** and nobody else.
 - **Agents are not isolated from one another.** Every agent runs as you inside a terminal that has the socket's address in its environment (`ZOOKEEPR_SOCKET`), so one agent can read or drive another agent's terminal, answer its permission prompts, or start new terminals. The `zookeepr` command and the agent guide say agents should not do this to terminals they did not create, but nothing enforces it. Do not run an agent you do not trust next to ones holding secrets.
 - **Client roles are not security.** The `client` name a connection gives in its handshake (`app`, `cli`, `keepalive`, `reporter`, …) only tells the core whether to count the connection when deciding to exit after 60 idle seconds. Any local client can claim any role.
 - **Other users are refused.** On Linux, a connection whose peer user id (`SO_PEERCRED`) is not yours is closed, and the socket's folder must be owned by you with mode `0700`. On Windows, the folder is created with a user-only ACL and the socket file's ACL is checked as well. Root and Administrators can still read anything of yours; that is outside this model.
+- **Agents and your environments.** An agent on this computer can list the environments of the window, add, change, connect and remove servers, and hide and move environments (`zookeepr env`), as it could by editing `config.toml`. It answers no question for you: passwords, passphrases, codes, a new or changed fingerprint and the change that keeps programs running after a logout stay yours, and what it starts lets `ssh` ask nothing. The window tells you when a command added or removed a server or changed its address, and keeps each such line until you dismiss it or quit zookeepr. The terminal it names is what the command says of itself, and a command can say something else: do not rely on it. What counts is the address in the question when you sign in. Look at it before you answer.
+- **Agents and your settings.** An agent on this computer can read the settings and change some of them (`zookeepr config`): looks and amounts, and shortcuts. Refused is what starts programs, uses a login, goes to the internet or answers a question for you; you change that yourself. The window tells you every change with the old value, until you dismiss it. This is not a wall: a program that runs as you can edit `config.toml` too.
 - **Sandboxes.** An agent whose sandbox forbids connecting to the socket gets `sandbox_denied` from the `zookeepr` command and nothing is started for it. Letting it through (escalating permissions) gives it everything above.
+
+## Servers over SSH
+
+A WSL distro belongs to you like the rest of the computer. A server may be shared, or somebody may have taken it over. So zookeepr trusts a server less than a distro, by one rule: **what a server sends is shown, and decides nothing on this computer.** The other direction has no such rule: whoever controls a server controls the terminals and agents that run on it, and sees what you type into them.
+
+**Who is meant.** A server that sends whatever it likes over the connection (taken over, or a changed core); somebody between you and the server; another user of the server; another user of your computer. Not meant: programs that run as you on your own computer, and root on the server, who can read everything there. A server's terminals are drawn by the same code as every other terminal, so a fault in that code would be open to a server as it is to any program you run.
+
+**What a server could try, and what stops it.** The numbers are the criteria in `docs/acceptance/`.
+
+| Attempt | What happens | Criterion |
+|---|---|---|
+| Send a path that is a program, or a network share that asks for your Windows sign-in | No path of a server is opened or loaded here: not in the file manager, not as a project icon | AC-ENV-25, AC-SSH-33, AC-SSH-60 |
+| Bring its terminal to the front while you type a password in another environment | It gets a mark. While you have that server selected and nothing is open over its terminal, a program there can change the tab and raise the window, also from the tray and over another program, once in 30 s | AC-SSH-34 |
+| Claim to be another environment, or use the id of a terminal that you have elsewhere | The connection says what belongs to whom, never the server. An id that is in use already is not shown | AC-ENV-24, AC-SSH-36 |
+| Send without end, or thousands of notifications | What waits is limited and the server has to wait. Notifications are limited per server, and each names it | AC-SSH-35, AC-SSH-37, AC-SSH-38 |
+| Write a link or a title that looks like something else | As for every terminal: control characters are removed, only `http(s)` links open, on `Ctrl`+click, and a link that reads differently shows its address first | |
+| Lead you to a page on your own `localhost` | No defence, only against confusion: a link that says `localhost`, `127.*`, `0.0.0.0` or `[::1]` does not open, and the text says where the address is. Other spellings, names that lead there and pages that redirect do open, as in every browser | AC-SSH-59 |
+| Read your clipboard | Programs in a terminal cannot (see [Clipboard](#clipboard)) | |
+| Ask the window about your other machines, or change its list or your settings (`zookeepr env`, `zookeepr config`) | Refused as a whole, by the connection it came over | AC-SSH-74 |
+| Speak to an agent on this computer | What `zookeepr env` tells an agent about a server holds no word that the server may have written | AC-CLI-48 |
+| Learn about this computer | It gets none of the app's kept errors and none of your `[shell]` paths | AC-ERR-07, AC-SSH-45 |
+| Use your keys to go on to other machines | Your SSH agent is never forwarded and no port is, also where your SSH config asks for it. Kerberos tickets are, where your config sets `GSSAPIDelegateCredentials yes`: homes on some servers need them | AC-SSH-18 |
+| Ask for a passphrase in the name of `ssh` | Only `ssh`'s own question about a key file is shown as one. Everything else reads "*name* asks:". An `ssh` older than 8.5, which does not mark a server's question, is not used | AC-SSH-20, AC-SSH-30 |
+| Write what looks like a message of `ssh`, or name a command for you to run | A message of the connection is shown as one of the connection to *name*. What the window says of your SSH config, and the commands it offers to copy, come from this computer (`ssh -G`) and never from the server. A server can still claim that its identity has changed; the command then forgets only the key of that server | AC-SSH-22, AC-SSH-29, AC-SSH-55 |
+
+**The connection.** The system's own `ssh` makes it, with your keys, agent, config and known hosts. zookeepr adds no listening port to the server or to this computer.
+
+- An unknown server is accepted only by you, after you see its fingerprint. A server whose key has changed cannot be accepted in the window at all: remove the old key with `ssh-keygen -R` once you know why it changed (AC-SSH-28, AC-SSH-29).
+- A password, passphrase or second factor goes from the window to `ssh` once. zookeepr does not keep it, log it or offer it again (AC-SSH-27, AC-SSH-32). On the way it passes a socket that only your user can open, with a token for this one connection (AC-SSH-31).
+- zookeepr asks only after you click. A connection that it makes by itself fails instead of asking (AC-SSH-21).
+- What zookeepr sends to a server runs only when it arrived whole. When you remove zookeepr there, it deletes its own folders; of a folder that a link or an XDG variable of yours leads to only the files that have a name of zookeepr's (AC-SSH-84, AC-SSH-85). `install.sh --purge` and `install.ps1 -Purge` keep to the same rules.
+- An address can never be read as an option of `ssh`, which could start a program here (AC-SSH-19).
+
+**What a server learns.** The app's version, the size and colours of the terminals, the settings of `[resume]`, `[agents]`, `[usage]` and `[shell_integration]`, the limits of the scrollback, everything you type, paste or drop into its terminals with the names of the files, and, as with every use of `ssh`, your public keys, your address and what your own config sends (`SendEnv`). Logins of agents and providers are not copied: an agent on a server uses its own login there, and its usage is read there.
+
+**On the server** the core is the same as in a distro: it listens on a socket that only your user there can open, and installs itself in your home without root. Another user of the server can do as little as another user of this computer: neither reach the core nor read its files (AC-SEC-02, AC-SEC-03, AC-SEC-19).
+
+**As root.** You can sign in as root; the core does not refuse it, as many home servers have no other user. The agents there can then change everything on that server, and the window says so once. A user of its own is the better choice.
 
 ## Elevated processes
 
@@ -20,14 +60,14 @@ On Windows the core refuses to run elevated (as Administrator). A core run that 
 
 | What | Linux (and inside WSL) | Windows |
 |---|---|---|
-| Socket `core.sock` | `$ZOOKEEPR_SOCKET`, else `$XDG_RUNTIME_DIR/zookeepr/` if that folder is yours with mode `0700` and not under `/mnt/wslg` (WSLg shares it between distros), else `~/.local/state/zookeepr/run/` (checked the same way) | `%LOCALAPPDATA%\zookeepr\run\` |
+| Socket `core.sock` | `$ZOOKEEPR_SOCKET`, else `$XDG_RUNTIME_DIR/zookeepr/` if that folder is yours with mode `0700` and not under `/mnt/wslg` (WSLg shares it between distros), else `~/.local/state/zookeepr/run/` (checked the same way). In an SSH login the order of the last two is the other way round, because `$XDG_RUNTIME_DIR` is deleted at logout; not with linger, nor where the home is on a network drive. A core that runs stays where it is | `%LOCALAPPDATA%\zookeepr\run\` |
 | State: `workspace.json`, `core.json`, `usage.json`, `agent-versions.json`, `setup.json`, `ui.json`, `errors.json`, `app-errors.json`, `envs\`, locks, logs | `$XDG_STATE_HOME/zookeepr/` (`~/.local/state/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
 | Settings `config.toml` | `$XDG_CONFIG_HOME/zookeepr/` (`~/.config/zookeepr/`) | `%APPDATA%\zookeepr\` |
 | Core programs `core/<version>-<hash>/` | `$XDG_DATA_HOME/zookeepr/` (`~/.local/share/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
 | Agent setup, only after you agree: the skill | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | the same under `%USERPROFILE%` |
-| Agent setup, only after you agree: the session hook | an entry in `~/.claude/settings.json`, in `~/.codex/hooks.json` and `config.toml`, a file `zookeepr-session.ts` in the `extensions` folder of omp and Pi (or where `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the like point) | the same under `%USERPROFILE%` |
+| Agent setup, only after you agree: the session hook | an entry in `~/.claude/settings.json`, in `~/.codex/hooks.json` and `config.toml`, a file `zookeepr-session.ts` in the `extensions` folder of omp and Pi, a file `plugins/zookeepr-session/tui.js` and an entry in `tui.jsonc` in `~/.config/opencode` (or where `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the like point) | the same under `%USERPROFILE%` |
 
-With `ZOOKEEPR_HOME=<folder>` everything moves under that folder. A WSL distro keeps its own copies of the Linux rows; the Windows app only writes a cached copy of each distro's project list (`envs\wsl-*.json`).
+With `ZOOKEEPR_HOME=<folder>` everything moves under that folder. A WSL distro keeps its own copies of the Linux rows; the Windows app only writes a cached copy of each distro's project list (`envs\wsl-*.json`), and one of each server's (`envs\ssh-*.json`).
 
 zookeepr writes into an agent's own config only after you agree: it asks once, and the `Agents` page shows per environment what is set up and removes it again. It changes only its own entries, never overwrites a skill you edited, and keeps your choice in `setup.json` (which agents are set up, nothing about them). The session hook runs `zookeepr agent report-session` inside zookeepr's terminals, which tells the core the id of the session; elsewhere it does nothing. `[resume] harness_hooks = false` lets no hook in at all.
 
@@ -52,7 +92,7 @@ zookeepr keeps its own errors and crashes in `errors.json` and `app-errors.json`
 
 **Never written:** screen contents, scrollback, the text you type, terminal environment variables, and provider credentials or tokens. Scrollback (10,000 lines or 8 MiB per terminal by default) lives in the core's memory and goes away with it. After a restart, a resumed terminal starts fresh.
 
-Files are replaced atomically (temp file, sync, rename), with a `.bak` of the previous version for `workspace.json` and `core.json`. They are readable by your user like the rest of your profile; zookeepr does not encrypt them.
+Files are replaced atomically (temp file, sync, rename), with a `.bak` of the previous version for `workspace.json` and `core.json`. On Linux the folder is yours alone (mode `0700`), whatever the rest of your home allows, unless you named it yourself with `ZOOKEEPR_STATE_DIR` or made it a link; on Windows it is as private as the rest of your profile. zookeepr does not encrypt the files.
 
 ## Credentials and tokens
 
@@ -68,9 +108,9 @@ A program in a terminal cannot read or write your clipboard: OSC 52 clipboard wr
 
 ## Network
 
-Besides the usage requests above, the app and core make two kinds of network connections of their own. There is no telemetry.
+Besides the usage requests above, the app and core make three kinds of network connections of their own. There is no telemetry.
 
-**The check for a newer zookeepr.** At its start and then every 24 hours the app asks `api.github.com` for zookeepr's public release list, with `User-Agent: zookeepr/<version>` and nothing else: no account, no id, nothing about your machine or projects. GitHub sees your IP address, as with any visit. `[app] check_updates = false` in `config.toml` turns it off. An instance with its own `ZOOKEEPR_HOME` never asks, unless `ZOOKEEPR_UPDATE_URL` names a server.
+**The check for a newer zookeepr.** At its start, then every hour, and when you click **Check now** or an agent runs `zookeepr update check`, the app asks `github.com` which release is the latest, and `api.github.com` for zookeepr's public release list when that is one it does not know yet, both with `User-Agent: zookeepr/<version>` and nothing else: no account, no id, nothing about your machine or projects. GitHub sees your IP address, as with any visit. `[app] check_updates = false` in `config.toml` turns the checks at the start and every hour off; your click and an agent's `zookeepr update check` still ask. An instance with its own `ZOOKEEPR_HOME` never asks, unless `ZOOKEEPR_UPDATE_URL` names a server.
 
 **Update now** downloads the release from `github.com`, checks every file against the release's `SHA256SUMS`, and runs the release's own installer as you, never elevated. Nothing is downloaded or installed without that click. What this does and does not protect:
 
@@ -78,8 +118,10 @@ Besides the usage requests above, the app and core make two kinds of network con
 - The connection is HTTPS, checked against your system's certificates.
 - `ZOOKEEPR_UPDATE_URL` makes the app look at, download and install from another server, plain HTTP included. Any program running as you could set it, and could as well replace zookeepr's files itself; do not set it for normal use.
 
-**The version check of your installed agents.** While an app shows an environment, or when you run `zookeepr agent update`, its core asks each installed agent's publisher (`downloads.claude.ai`, `releases.openai.com`, `pi.dev` or `registry.npmjs.org`) for the newest version, at most once a day (after a failed request again after an hour at the earliest). The request is a plain `GET` of a public address with `User-Agent: zookeepr/<version>`: no account, token or installed version. Which address is asked depends only on how the agent was installed (npm or not) and its release channel. `[agents] check_updates = false` in `config.toml` turns it off. There is no telemetry and no check for zookeepr's own updates.
+**The version check of your installed agents.** While an app shows an environment, or when you run `zookeepr agent update`, its core asks each installed agent's publisher (`downloads.claude.ai`, `releases.openai.com`, `pi.dev`, `opencode.ai` or `registry.npmjs.org`) for the newest version, at most once a day (after a failed request again after an hour at the earliest). The request is a plain `GET` of a public address with `User-Agent: zookeepr/<version>`: no account, token or installed version. Which address is asked depends only on how the agent was installed (npm or not), its release channel and, for OpenCode, its major version: version 1 is looked up at `registry.npmjs.org`, version 2 at OpenCode's own update service, `opencode.ai`. `[agents] check_updates = false` in `config.toml` turns it off.
 
-`zookeepr agent update <agent>` runs that agent's own updater (`claude update`, `codex update`, `omp update`, `pi update`) as you, with your login environment; what it downloads and installs is the agent's maker's business. zookeepr never replaces an agent's files itself, never uses `sudo`, and shows the command instead for an install that belongs to root or a package manager. Any program running as you can start such an update, as it could run the updater itself. After a restart zookeepr offers to run it before your sessions come back, and with `[agents] update_before_resume = "always"` it runs it then without asking; `"never"` turns that off. The last lines of a failed updater are shown with tokens, passwords and address credentials removed; the removal goes by names and known forms, so look before you share them.
+`zookeepr agent update <agent>` runs that agent's own updater (`claude update`, `codex update`, `omp update`, `pi update`, `opencode upgrade`, which stays on the major version you have) as you, with your login environment; what it downloads and installs is the agent's maker's business. zookeepr never replaces an agent's files itself, never uses `sudo`, and shows the command instead for an install that belongs to root or a package manager. Any program running as you can start such an update, as it could run the updater itself. After a restart zookeepr offers to run it before your sessions come back, and with `[agents] update_before_resume = "always"` it runs it then without asking; `"never"` turns that off. The last lines of a failed updater are shown with tokens, passwords and address credentials removed; the removal goes by names and known forms, so look before you share them.
 
-The Linux core is a static program and the app talks to the core over standard input and output, through `zookeepr core connect`. Under WSL the Windows app starts the Linux core with `wsl.exe` and copies it into the distro (`~/.local/share/zookeepr/core/…`) after checking its length and SHA-256.
+**Servers over SSH.** For each server you add, the app runs the system's `ssh` to the address you typed, at its start and again after a lost connection (see [Servers over SSH](#servers-over-ssh)). It opens no port on either side.
+
+The Linux core is a static program and the app talks to the core over standard input and output, through `zookeepr core connect`. Under WSL the Windows app starts the Linux core with `wsl.exe` and copies it into the distro (`~/.local/share/zookeepr/core/…`) after checking its length and SHA-256; on a server it does the same through the one `ssh` connection.

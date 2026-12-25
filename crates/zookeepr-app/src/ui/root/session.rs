@@ -1,16 +1,16 @@
 //! The root's connections (M1.U12, M1.U15, M1.U21): building the root, starting the session with one [`EnvConn`]
 //! per environment, which of them connect at start (the D42 boot rule, M3.A13), adding discovered distros after a
-//! config reload, link spawn and reconnect backoff, applying each environment's updates, and refreshing the phase
+//! config reload, applying each environment's updates, and refreshing the phase
 //! banner and the rail.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Window};
-use zookeepr_proto::msg::{Activate, FocusRequested, Settings};
+use zookeepr_proto::msg::Settings;
 
-use super::batch::Changes;
 use super::editing;
 use super::envs::setting_up;
 use super::layout;
@@ -18,7 +18,7 @@ use super::mirrors::Mirrors;
 use super::tray_life;
 use super::{DEFAULT_GRID, RootView, Session, TabUpdates, UiZoom, bind_text_keys, discovered, to_u16};
 use crate::conn::Inbox;
-use crate::conn::env::{EnvConn, EnvSpec, TAB_UPDATE_IDS, Update};
+use crate::conn::env::{EnvConn, EnvSpec, TAB_UPDATE_IDS};
 use crate::ui::press::released;
 use crate::ui::projects::ProjectsView;
 use crate::ui::rail::Rail;
@@ -27,49 +27,11 @@ use crate::ui::window::AppConfig;
 use crate::ui::{actions, theme, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
-use crate::vm::rail::{Distro, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
+use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailInput, RailModel, ServerEntry, wsl_env_id};
 use crate::vm::saver::Saver;
-use crate::vm::session::focus_worktree;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
 use crate::vm::{boot, env_chooser, panel as panel_vm};
-
-/// What an `app.activate` or `focus_requested` from environment `env` (index into the session's) asks to show.
-pub(super) struct Focus {
-    env: usize,
-    project: Option<String>,
-    worktree: Option<String>,
-    terminal: Option<String>,
-}
-
-impl Focus {
-    pub(super) fn activate(env: usize, target: Activate) -> Focus {
-        Focus {
-            env,
-            project: target.project.map(|p| p.as_str().to_owned()),
-            worktree: target.worktree.map(|w| w.as_str().to_owned()),
-            terminal: target.terminal.map(|t| t.as_str().to_owned()),
-        }
-    }
-
-    /// Its `env` field is the core's own name for itself; the connection it came on is what the rail selects.
-    pub(super) fn requested(env: usize, target: FocusRequested) -> Focus {
-        let FocusRequested {
-            project,
-            worktree,
-            terminal,
-            ..
-        } = target;
-        Focus::activate(
-            env,
-            Activate {
-                project,
-                worktree,
-                terminal,
-            },
-        )
-    }
-}
 
 impl RootView {
     /// `ui` is the loaded `ui.json`; `store` is `None` where nothing may be persisted (fixtures, tests).
@@ -122,15 +84,20 @@ impl RootView {
             dialog: None,
             skills: None,
             errors: super::errors::Errors::watch(cx),
+            servers: Default::default(),
+            app_asks: Default::default(),
             settings: None,
             settings_category: None,
             setup_run: None,
+            asking: Default::default(),
             update_first: None,
             chooser: None,
+            menu_env: None,
             search: None,
             start_prompt: None,
             notice_focus: cx.focus_handle(),
             tool_focus: cx.focus_handle().tab_stop(true),
+            menu_focus: cx.focus_handle().tab_stop(true),
             search_focus: cx.focus_handle().tab_stop(true),
             invoker: None,
             config_generation,
@@ -144,6 +111,7 @@ impl RootView {
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
             notice: None,
+            agent_notices: Vec::new(),
             passing: None,
             panel_slide: None,
             leaving: Vec::new(),
@@ -154,6 +122,7 @@ impl RootView {
             updates: None,
             zoom_pill: None,
             image_paste: Default::default(),
+            sends: super::send::Sends::new(cx),
             drawn: Default::default(),
             was_covered: false,
             os_title: None,
@@ -187,7 +156,7 @@ impl RootView {
     #[cfg(feature = "ui-test")]
     pub fn deliver(&self, env: usize, item: crate::conn::Item) {
         if let Some(s) = self.session.as_ref() {
-            s.inbox.push(crate::conn::Incoming {
+            s.inbox.push_here(crate::conn::Incoming {
                 env,
                 link: s.envs[env].link_no(),
                 item,
@@ -242,9 +211,10 @@ impl RootView {
             .map(|(i, spec)| EnvConn::new(i, spec, settings.clone(), theme::display(cell, DEFAULT_GRID)))
             .collect();
         let tab_wire = Rc::new(RefCell::new(None));
+        let tab_request = Rc::new(Cell::new(TAB_UPDATE_IDS));
         let requests = TabUpdates {
             wire: tab_wire.clone(),
-            next: Rc::new(Cell::new(TAB_UPDATE_IDS)),
+            next: tab_request.clone(),
         };
         let strip = StripInput::new(chrome);
         let tabs = cx.new(|cx| Tabs::new(strip.clone(), Box::new(requests), cx));
@@ -252,10 +222,6 @@ impl RootView {
         tabs.update(cx, |tabs, cx| tabs.set_zoom(zoom, cx));
         let rail = cx.new(|cx| Rail::new(RailModel::build(&RailInput::default()), cx));
         let pump = tray_life::pump(inbox.clone(), cx);
-        let retry = conns.iter().map(|_| None).collect();
-        let count = conns.len();
-        // Decided below by the boot rule, once the snapshots and the selection are known.
-        let linked = vec![false; count];
         self.session = Some(Session {
             inbox,
             envs: conns,
@@ -266,21 +232,21 @@ impl RootView {
             tabs,
             rail,
             tab_wire,
+            tab_request,
             strip,
             active: None,
-            retry,
+            retry: BTreeMap::new(),
             fallback: None,
             activations: 0,
             quit: None,
-            linked,
             pending: PendingTabs::default(),
             snapshots: None,
-            stale: vec![false; count],
             snapshot_task: None,
             strip_worktree: None,
             _pump: pump,
         });
         self.add_distro_envs(cx);
+        self.add_server_envs(cx);
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.open_snapshots(0..count, cx);
         let Some(s) = self.session.as_mut() else { return };
@@ -288,10 +254,10 @@ impl RootView {
         s.selected = self.ui.start_env(s.envs.iter().map(|e| e.spec.id.as_str()));
         let (selected, count) = (s.selected, s.envs.len());
         // D42: running environments, distros whose snapshot had live agents, and the selected one.
-        for (env, conn) in s.envs.iter().enumerate() {
+        for (env, conn) in s.envs.iter_mut().enumerate() {
             let id = conn.spec.id.as_str();
             let live = s.snapshots.as_ref().is_some_and(|snaps| snaps.had_live_agents(id));
-            s.linked[env] = boot::connects_at_start(discovered(id, cx), live, env == selected) && !setting_up(id, cx);
+            conn.linked = boot::connects_at_start(discovered(id, cx), live, env == selected) && !setting_up(id, cx);
         }
         self.feed_tree(selected, cx);
         for env in 0..count {
@@ -306,32 +272,32 @@ impl RootView {
     /// Every discovered distro gets a connection, hidden ones included, so a reload that shows one again can
     /// select it; one without a deployed core (M1.W2) never connects.
     pub(super) fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
-        let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
         let Some(config) = cx.try_global::<AppConfig>() else {
             return;
         };
-        let Some(s) = self.session.as_mut() else { return };
-        for distro in config.distros() {
+        for distro in config.distros().to_vec() {
+            let linked = env_chooser::connects(distro.state, false);
             let id = wsl_env_id(&distro.name);
-            if s.envs.iter().any(|e| e.spec.id == id) {
-                continue;
-            }
-            let settings = config.settings_for(&id);
-            let spec = EnvSpec {
-                id,
-                name: distro.name.clone(),
-                launch: None,
-            };
-            s.envs.push(EnvConn::new(
-                s.envs.len(),
-                spec,
-                settings,
-                theme::display(cell, DEFAULT_GRID),
-            ));
-            s.retry.push(None);
-            s.linked.push(env_chooser::connects(distro.state, false));
-            s.stale.push(false);
+            let name = AppConfig::get(cx).config().name_of(&id, &distro.name);
+            self.add_env(id, name, linked, cx);
         }
+    }
+
+    /// The environment `id`, without a launch, unless it is there already.
+    pub(super) fn add_env(&mut self, id: String, name: String, linked: bool, cx: &mut Context<Self>) {
+        let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
+        let settings = AppConfig::get(cx).settings_for(&id);
+        let Some(s) = self
+            .session
+            .as_mut()
+            .filter(|s| !s.envs.iter().any(|e| e.spec.id == id))
+        else {
+            return;
+        };
+        let spec = EnvSpec { id, name, launch: None };
+        let mut conn = EnvConn::new(s.envs.len(), spec, settings, theme::display(cell, DEFAULT_GRID));
+        conn.linked = linked;
+        s.envs.push(conn);
     }
 
     /// A reload put new settings in force: the keymap follows `[keys]` (AC-PAL-07, AC-STATE-26) and the rail
@@ -361,9 +327,11 @@ impl RootView {
         }
         let known = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.add_distro_envs(cx);
+        self.add_server_envs(cx);
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         self.open_snapshots(known..count, cx);
         self.follow_hidden(cx);
+        self.refresh_chooser(cx);
         self.updates_config_changed(cx);
         self.refresh_rail(cx);
         self.sync_settings(cx);
@@ -377,301 +345,11 @@ impl RootView {
         })
     }
 
-    /// One `core connect` attempt for environment `env`; a failed spawn schedules the next.
-    pub(super) fn spawn_link(&mut self, env: usize, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
-        let Some(s) = self.session.as_mut() else { return };
-        s.retry[env] = None;
-        if s.envs[env].spec.launch.is_none() || !s.linked[env] {
-            return;
-        }
-        if let Err(e) = s.envs[env].connect(&s.inbox, now) {
-            tracing::error!(error = e, "a connection did not start");
-            self.schedule_retry(env, cx);
-        }
-    }
-
-    /// `env`'s link ended: a real distro's running state is asked first (one `wsl.exe -l --running -q`, off the UI
-    /// thread); a distro that stopped is drawn stopped and not booted again until a confirmed start, anything else
-    /// reconnects at its backoff time.
-    fn after_loss(&mut self, env: usize, cx: &mut Context<Self>) {
-        let Some(s) = self.session.as_mut() else { return };
-        let Some(launch) = s.envs[env].spec.launch.clone().filter(|l| l.deploy.is_some()) else {
-            self.schedule_retry(env, cx);
-            return;
-        };
-        let name = s.envs[env].spec.name.clone();
-        s.retry[env] = Some(cx.spawn(async move |this, cx| {
-            let running = cx
-                .background_executor()
-                .spawn(async move { launch.distro_running() })
-                .await;
-            released(cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if env_chooser::reconnects_after_loss(running) {
-                    this.schedule_retry(env, cx);
-                    return;
-                }
-                this.distro_stopped(env, &name, cx);
-            });
-        }));
-    }
-
-    /// Arms the reconnect of `env` at its backoff time; it runs with or without a window (tray-only).
-    pub(super) fn schedule_retry(&mut self, env: usize, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
-        let Some(s) = self.session.as_mut() else { return };
-        let Some(at) = s.envs[env].state.retry_at(now) else {
-            return;
-        };
-        if at <= now {
-            self.spawn_link(env, cx);
-            return;
-        }
-        let wait = Duration::from_millis(at - now);
-        s.retry[env] = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            // The root may be gone; nothing is left to reconnect then.
-            let _ = this.update(cx, |this, cx| this.spawn_link(env, cx));
-        }));
-    }
-
-    pub(super) fn apply(&mut self, env: usize, update: Update, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = self.session.as_mut() else { return };
-        let selected = env == s.selected;
-        match update {
-            Update::Phase => {
-                if selected && !s.envs[env].state.accepts_input() {
-                    self.dismiss_unreachable_dialog(window, cx);
-                }
-                self.refresh_phase(window, cx);
-            }
-            Update::Subscribed => {
-                self.send_app_errors(Some(env));
-                let Some(s) = self.session.as_mut() else { return };
-                if selected {
-                    *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();
-                }
-                let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
-                let freed = s.envs[env].resync(grid);
-                s.mirrors.drop_ids(&freed);
-                // The visible tab's stream may have ended with the old core (a `core restart` closes it before the
-                // link goes): its plan forgot it, so the resync attached nothing. It attaches again here; waiting for
-                // its `Relaunched` misses it when that arrives before the new link.
-                let lost = s
-                    .active
-                    .clone()
-                    .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a));
-                if lost.is_some() {
-                    self.show_tab(lost, window, cx);
-                }
-                self.push_views(window, cx);
-                self.read_setup(env);
-            }
-            Update::Usage => self.usage_changed(env, window, cx),
-            Update::Versions => {
-                self.versions_changed(env, cx);
-                self.refresh_tray(&self.sessions_now(cx), cx);
-            }
-            Update::Harnesses => {
-                if selected {
-                    self.refresh_tabs(window, cx);
-                    self.refresh_chooser(cx);
-                }
-            }
-            Update::StatusDue(due) => self.arm_status_release(env, due, cx),
-            Update::Terminals | Update::Projects => {
-                let mut changes = Changes::default();
-                changes.note(env, update);
-                self.show_lists(&mut changes, window, cx);
-            }
-            Update::Relaunched(terminal) => {
-                // The visible tab's program started again (an early-exit retry, a resume): its stream ended with
-                // the old one, so it attaches again (a hidden one attaches when it is next shown).
-                if selected
-                    && s.active.as_deref() == Some(terminal.as_str())
-                    && !s.envs[env].plan.is_attached(&terminal)
-                {
-                    self.show_tab(Some(terminal), window, cx);
-                }
-            }
-            Update::TerminalCreated { request, terminal } => {
-                // The pending tab becomes the terminal's: its view, focus and held keys stay.
-                if let Some(pending) = s.pending.take(env, request) {
-                    // Start fresh: the failed tab it replaces goes now that the new agent exists.
-                    if let Some(old) = pending.replaces.as_deref()
-                        && s.envs[env].terminals.iter().any(|t| t.id.as_str() == old && !t.running)
-                    {
-                        s.envs[env].close_terminal(old);
-                    }
-                    s.mirrors.rename(&pending.key, &terminal);
-                    if s.active.as_deref() == Some(pending.key.as_str()) {
-                        s.active = Some(terminal.clone());
-                    }
-                }
-                if selected {
-                    self.show_tab(Some(terminal), window, cx);
-                    self.refresh_tabs(window, cx);
-                }
-            }
-            Update::TerminalNewFailed { request, message } => {
-                if let Some(pending) = s.pending.take(env, request) {
-                    // The notice belongs to the selected environment (cleared when another is selected).
-                    if selected {
-                        self.notice = Some(crate::vm::remove::spawn_failed(pending.agent, &message));
-                    }
-                    self.drop_pending(vec![pending], window, cx);
-                }
-            }
-            Update::ProjectAdded(id) => {
-                if selected {
-                    self.feed_tree(env, cx);
-                    self.projects.update(cx, |p, cx| p.select_project(&id, cx));
-                }
-            }
-            Update::ProjectNotice(notice) => {
-                if selected {
-                    self.notice = Some(notice);
-                    cx.notify();
-                }
-            }
-            Update::ProjectAddFailed { path, message } => self.add_project_failed(&path, &message, window, cx),
-            Update::Branches { project, branches } => self.branches_arrived(env, &project, &branches, window, cx),
-            Update::BranchesFailed { project, message } => {
-                if let Some(view) = &self.palette {
-                    view.update(cx, |view, cx| view.branches_failed(&project, &message, cx));
-                }
-            }
-            // Keyed by the typed text, whichever environment answered (P3-2): a stale answer is dropped there.
-            Update::Completed { prefix, paths } => {
-                if let Some(view) = &self.palette {
-                    view.update(cx, |view, cx| view.complete(&prefix, &paths, cx));
-                }
-            }
-            Update::Attached { terminal, stream } => {
-                let open = s.envs[env].state.accepts_input();
-                if let Some(wire) = s.envs[env].wire().cloned() {
-                    s.mirrors.attached(&terminal, wire, stream, open);
-                }
-                let plan = s.envs[env].plan.clone();
-                s.mirrors.show(&plan, cx);
-            }
-            Update::Stream { terminal, frame } => s.mirrors.frame(&terminal, frame, cx),
-            Update::Closed { terminal, .. } => s.mirrors.detached(&terminal),
-            Update::Lost { freed } => {
-                s.mirrors.drop_ids(&freed);
-                // The mirrors are the selected environment's tabs.
-                if selected {
-                    s.mirrors.lost_all(cx);
-                    *s.tab_wire.borrow_mut() = None;
-                }
-                // Stored are the newest statuses, not those the glyphs were still to change from.
-                let now = self.now_ms(cx);
-                let Some(s) = self.session.as_mut() else { return };
-                for update in s.envs[env].release_all_statuses(now) {
-                    self.apply(env, update, window, cx);
-                }
-                self.save(cx);
-                let Some(s) = self.session.as_mut() else { return };
-                // No answer comes for the lost link's `terminal.new`: its pending tabs and their keys go.
-                let lost = s.pending.take_env(env);
-                // A stopped core is not restarted while the app quits.
-                if s.quit.is_none() {
-                    self.after_loss(env, cx);
-                }
-                if !lost.is_empty() {
-                    self.drop_pending(lost, window, cx);
-                }
-                self.flows_lost();
-            }
-            Update::Stopped(result) => self.record_stop(env, result, cx),
-            Update::Activate(target) => self.activate(Focus::activate(env, target), window, cx),
-            Update::FocusRequested(target) => self.activate(Focus::requested(env, target), window, cx),
-            Update::CloseChecked(id) => {
-                if selected {
-                    self.decide_close(&id, window, cx);
-                }
-            }
-            Update::CloseRefused(id) => {
-                if selected {
-                    self.ask_refused_close(&id, window, cx);
-                }
-            }
-            Update::Setup { call, result, void } => self.setup_answered(env, &call, &result, void, cx),
-            Update::Refused(notice) => {
-                if selected {
-                    self.notice = Some(notice);
-                    cx.notify();
-                }
-            }
-            Update::Errors(errors) => self.env_errors(env, errors, cx),
-            Update::ErrorsCleared => self.clear_app_errors(cx),
-            Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
-            // OS notifications (M3.U9); the attention badges follow the status records instead.
-            update @ (Update::Notify(_) | Update::Attention(_)) => {
-                let focused = window.is_window_active();
-                self.raise_toast(env, &update, focused, cx);
-            }
-            update @ (Update::WorktreeCreated { .. }
-            | Update::WorktreeCreateFailed { .. }
-            | Update::WorktreeRemoved { .. }
-            | Update::WorktreeRemoveFailed { .. }
-            | Update::ProjectRemoveFailed { .. }
-            | Update::RemovalChecked(_)
-            | Update::WorktreeShown(_)
-            | Update::WorktreeHideFailed { .. }) => self.flow_update(env, update, window, cx),
-        }
-    }
-
-    /// Raises and focuses the window (`app.activate`, `focus_requested`), showing what `focus` names.
-    fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = self.session.as_mut() {
-            s.activations += 1;
-        }
-        window.activate_window();
-        self.show_focus(focus, window, cx);
-        self.push_views(window, cx);
-    }
-
-    /// Shows what `focus` names: its environment (the one that asked), then its worktree (else its project's first)
-    /// and its terminal. A bare `app.activate` (a second launch) names nothing and changes nothing.
-    pub(super) fn show_focus(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
-        let Focus {
-            env,
-            project,
-            worktree,
-            terminal,
-        } = focus;
-        if project.is_none() && worktree.is_none() && terminal.is_none() {
-            return;
-        }
-        let Some(id) = self
-            .session
-            .as_ref()
-            .and_then(|s| s.envs.get(env))
-            .map(|c| c.spec.id.clone())
-        else {
-            return;
-        };
-        let worktree = focus_worktree(worktree, terminal.as_deref(), &id, &self.sessions_now(cx));
-        self.rail_action(RailAction::SelectEnv(id), window, cx);
-        match (worktree, project) {
-            // As a tree click: remembered at once, so the worktree the switch restored does not come back when the
-            // tree's `Selected` events are delivered.
-            (Some(worktree), _) => self.open_worktree(&worktree, window, cx),
-            (None, Some(project)) => self.projects.update(cx, |p, cx| p.select_project(&project, cx)),
-            (None, None) => {}
-        }
-        if let Some(id) = terminal {
-            self.select_tab(Some(id), window, cx);
-            self.refresh_tabs(window, cx);
-        }
-    }
-
     /// Title, rail, banner timer and input gating after a phase change.
     pub(super) fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         self.refresh_rail(cx);
+        self.sync_settings(cx);
         self.refresh_title(window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
@@ -694,8 +372,8 @@ impl RootView {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_ref() else { return };
         let state = |id: &str| {
-            let i = s.envs.iter().position(|e| e.spec.id == id)?;
-            Some(env_chooser::env_state(s.envs[i].state.phase(), s.linked[i]))
+            let conn = s.envs.iter().find(|e| e.spec.id == id)?;
+            Some(conn.rail_state())
         };
         let config = cx.try_global::<AppConfig>();
         let input = RailInput {
@@ -710,13 +388,32 @@ impl RootView {
                     })
                     .collect()
             }),
+            servers: config.map_or_else(Vec::new, |c| {
+                let servers = c.config().servers().into_iter();
+                servers
+                    .map(|server| {
+                        let id = server.env_id().to_string();
+                        ServerEntry {
+                            name: server.name().to_owned(),
+                            state: state(&id).unwrap_or(EnvState::Stopped),
+                            id,
+                        }
+                    })
+                    .collect()
+            }),
+            add_server: config.is_some(),
             hidden: config.map_or_else(Vec::new, |c| c.hidden().to_vec()),
+            looks: config.map_or_else(BTreeMap::new, |c| {
+                let ids = s.envs.iter().map(|e| &e.spec.id);
+                ids.map(|id| (id.clone(), c.config().look(id).draw(&theme::SWATCHES)))
+                    .collect()
+            }),
             order: self.ui.env_order.clone(),
             selected: Some(s.env().spec.id.clone()),
             notes: s
                 .envs
                 .iter()
-                .filter_map(|e| Some((e.spec.id.clone(), e.state.note(now, &e.spec.name)?)))
+                .filter_map(|e| Some((e.spec.id.clone(), e.note(now)?)))
                 .collect(),
             blocked: self.blocked_per_env(),
             done: self.done_per_env(),

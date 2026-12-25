@@ -36,6 +36,25 @@ fn env_id_round_trips_as_a_string() {
         EnvId::Wsl("Arch".into())
     );
     assert_eq!(EnvId::Wsl("a:b".into()).to_string(), "wsl:a:b");
+    let build = EnvId::Ssh(ServerKey::new("build-2").unwrap());
+    assert_eq!(serde_json::to_value(&build).unwrap(), json!("ssh:build-2"));
+    assert_eq!(serde_json::from_value::<EnvId>(json!("ssh:build-2")).unwrap(), build);
+    let longest = "a".repeat(SERVER_KEY_MAX);
+    assert_eq!(ServerKey::new(&longest).unwrap().as_str(), longest);
+    let long = format!("ssh:{longest}a");
+    for bad in [
+        "ssh:",
+        "ssh",
+        "ssh:Build",
+        "ssh:a.b",
+        "ssh:../x",
+        "ssh:a/b",
+        "ssh:a b",
+        "ssh:ä",
+        &long,
+    ] {
+        assert!(bad.parse::<EnvId>().is_err(), "{bad:?}");
+    }
     for bad in ["", "Native", "wsl:", "wsl", "windows", "native "] {
         assert!(bad.parse::<EnvId>().is_err(), "{bad:?}");
         assert!(serde_json::from_value::<EnvId>(json!(bad)).is_err(), "{bad:?}");

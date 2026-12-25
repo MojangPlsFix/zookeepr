@@ -12,71 +12,50 @@
 //! layout: both ship side by side). A WSL environment's link first runs the deploy's `check` (and, when the binary
 //! is missing or corrupt, `deploy`) call on its starter thread, then `wsl.exe -d <distro> --exec <root>/core/
 //! <ver>-<hash8>/zookeepr core connect` (M1.W2, `wsl_deploy.rs`); a failed deploy ends the link like a lost bridge.
+//! A server's link runs one `ssh`, which puts the binary there and then is the bridge (`ssh_deploy.rs`).
 //!
 //! Every bridge (and the `app.activate` helper) starts through [`Launch::start`]: its stderr lines go to `app.log`
 //! as `bridge[<env>] <line>` (M1.D2), and on Windows it runs windowless in the app's bridge job (M1.T13).
 
+pub mod ask;
 pub mod env;
+mod inbox;
 pub mod instance;
+mod launch;
+pub mod local_files;
 pub mod mirror;
 pub mod paste_path;
 #[cfg(test)]
 mod upgrade;
 
-use std::collections::VecDeque;
-use std::ffi::OsString;
-use std::future::poll_fn;
-use std::io::{BufRead as _, BufReader, BufWriter, Write as _};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::hash::{BuildHasher as _, RandomState};
+use std::io::{BufReader, BufWriter, Write as _};
+use std::process::{ChildStdin, ChildStdout};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Poll, Waker};
+use std::sync::{Arc, LazyLock};
 use std::thread;
 
+use zookeepr_proto::app_ask::ANSWERS;
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Origin, PaintBegin, Payload, SizeMsg, encode_msg, read_frame};
-use zookeepr_proto::handshake::{Handshake, Hello, PROTO, Role};
+use zookeepr_proto::handshake::{Handshake, Hello, LOCAL_APP, PROTO, Role, SSH_APP};
+use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{DaemonMsg, Request, decode_daemon_msg};
 
-use crate::wsl_deploy::{Deploy, FileMemo};
+use crate::ssh_deploy::Session;
+use crate::vm::server::End;
+pub use inbox::Inbox;
+pub use launch::{Before, Launch, bin_name, locate_zookeepr, wsl_launch};
+use launch::{Opened, Process, native_build};
 
 /// The `build` this app reports in `hello`: its product version. What a link's core is held against is the build
 /// of the `zookeepr` its bridge runs ([`Item::Build`]).
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
+/// Makes the id in an environment's `hello`s, another one in every run of the app: a core closes the older connection that
+/// said the same. Two environments can reach one core (a server listed under two addresses), so each has its own.
+static RUN: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 /// Reader and writer threads (PLAN §Threading model).
 const THREAD_STACK: usize = 128 << 10;
-
-/// The build a native link's bridge starts: `<ver>+<hash8>` of `zookeepr`, the key its launcher names the
-/// versioned copy after (D11), hashed once per file version for the app's life. `None` (logged) when it cannot be
-/// read.
-fn native_build(zookeepr: &Path) -> Option<String> {
-    static BUILDS: FileMemo<String> = FileMemo::new();
-    BUILDS
-        .get(zookeepr, |path| crate::wsl_deploy::core_build_of(path, BUILD))
-        .inspect_err(|err| tracing::warn!(target: "bridge", "cannot read {} for its build: {err}", zookeepr.display()))
-        .ok()
-}
-
-/// The `zookeepr` executable's file name on this OS.
-pub fn bin_name() -> &'static str {
-    if cfg!(windows) { "zookeepr.exe" } else { "zookeepr" }
-}
-
-/// The `zookeepr` binary: next to the app's executable, else the first on `path` (`PATH`).
-pub fn locate_zookeepr(app_exe: Option<&Path>, path: Option<OsString>) -> Option<PathBuf> {
-    let beside = app_exe
-        .and_then(Path::parent)
-        .map(|dir| dir.join(bin_name()))
-        .filter(|p| p.is_file());
-    beside.or_else(|| {
-        path.and_then(|path| {
-            std::env::split_paths(&path)
-                .map(|dir| dir.join(bin_name()))
-                .find(|p| p.is_file())
-        })
-    })
-}
 
 /// The environment id and path an "Add project…" path goes to (M2.P7): a WSL UNC path to its distro with the Linux
 /// path, other Windows paths to the native core, anything else to `selected` ([`crate::wsl::project_target`]).
@@ -86,33 +65,14 @@ pub fn project_target(path: &str, selected: &str) -> (String, String) {
 
 /// A file the app chose (the Edit modal's `Choose image…`, M2.U5) as environment `env` reads it: a WSL distro gets
 /// its Linux path over the distro's reported `automount_root` (`C:\x.png` → `/mnt/c/x.png`,
-/// [`crate::wsl::windows_to_linux`]); a path it cannot map, and any path for the native environment, stay as they are.
+/// [`crate::wsl::windows_to_linux`]); a path it cannot map, and any path for another environment, stay as they are
+/// (a server cannot read a file of this computer, so its icon is not chosen this way).
 pub fn env_file_path(path: &str, env: &str, automount_root: Option<&str>) -> String {
     let root = automount_root.unwrap_or(crate::vm::wsl_id::DEFAULT_AUTOMOUNT_ROOT);
-    match crate::vm::wsl_id::distro_of(env) {
-        Some(distro) => crate::wsl::windows_to_linux(path, distro, root).unwrap_or_else(|_| path.to_owned()),
-        None => path.to_owned(),
+    match env.parse() {
+        Ok(EnvId::Wsl(distro)) => crate::wsl::windows_to_linux(path, &distro, root).unwrap_or_else(|_| path.to_owned()),
+        Ok(EnvId::Native | EnvId::Ssh(_)) | Err(_) => path.to_owned(),
     }
-}
-
-/// A distro's launch (M1.W2): deploy the bundled `linux/zookeepr` beside this executable, then bridge. With
-/// `ZOOKEEPR_HOME` set, under the distro's isolated instance root for that (absolute) home (D52).
-pub fn wsl_launch(distro: &str) -> Launch {
-    let exe = std::env::current_exe().ok();
-    wsl_launch_in(distro, exe.as_deref(), std::env::var_os("ZOOKEEPR_HOME"))
-}
-
-/// [`wsl_launch`] of the app at `exe` run with `ZOOKEEPR_HOME` = `home`.
-fn wsl_launch_in(distro: &str, exe: Option<&Path>, home: Option<OsString>) -> Launch {
-    let home = home
-        .filter(|h| !h.is_empty())
-        .map(|h| std::path::absolute(&h).unwrap_or_else(|_| PathBuf::from(h)));
-    let home = home.as_deref().map(|h| h.to_string_lossy());
-    Launch::wsl(Deploy::wsl(
-        distro,
-        crate::wsl_deploy::bundled_core(exe),
-        home.as_deref(),
-    ))
 }
 
 /// Whether distro `name` runs now ([`crate::wsl::distro_running`]: boots nothing), `None` when that cannot be told.
@@ -122,111 +82,6 @@ pub fn distro_running(name: &str) -> Option<bool> {
 
 /// The WSL registrations, now and after every change of them (read from the registry, which boots nothing).
 pub use crate::wsl::watch_app as watch_distros;
-
-/// How to start one environment's bridge.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Launch {
-    /// The environment's name in `app.log` (`bridge[<label>]`): `native` or the distro.
-    pub label: String,
-    pub program: PathBuf,
-    pub args: Vec<OsString>,
-    /// Variables set on top of (or, with `clear_env`, instead of) the app's environment.
-    pub env: Vec<(OsString, OsString)>,
-    pub clear_env: bool,
-    /// WSL: deploy the core first (M1.W2); `program` then runs with the deploy's bridge argv.
-    pub deploy: Option<Deploy>,
-    /// Native: the `zookeepr` the bridge runs, whose build its core's `welcome.build` is held against (M5.D1).
-    /// `None` for a bridge that is no `zookeepr` (a test's stand-in): no build is known, so never a restart.
-    pub zookeepr: Option<PathBuf>,
-}
-
-impl Launch {
-    /// For a distro's launch (one that deploys), whether that distro runs now (one `wsl.exe -l --running -q`, which
-    /// boots nothing); `None` for any other launch or when the query fails. Asked off the UI thread when the bridge
-    /// ended, so a terminated distro is not booted again by the reconnect (D37).
-    pub fn distro_running(&self) -> Option<bool> {
-        self.deploy.as_ref().and_then(|d| distro_running(&d.label))
-    }
-
-    /// `<zookeepr> core connect` for the native environment.
-    pub fn native(zookeepr: PathBuf) -> Launch {
-        Launch {
-            label: "native".to_owned(),
-            program: zookeepr.clone(),
-            args: vec!["core".into(), "connect".into()],
-            env: Vec::new(),
-            clear_env: false,
-            deploy: None,
-            zookeepr: Some(zookeepr),
-        }
-    }
-
-    /// A distro's bridge: `deploy` runs first (check, deploy when needed), then `wsl.exe -d <distro> --exec
-    /// [env ZOOKEEPR_HOME=<root>] <root>/core/<ver>-<hash8>/zookeepr core connect`.
-    pub fn wsl(deploy: Deploy) -> Launch {
-        Launch {
-            label: deploy.label.clone(),
-            program: deploy.program.clone(),
-            args: Vec::new(),
-            env: Vec::new(),
-            clear_env: false,
-            deploy: Some(deploy),
-            zookeepr: None,
-        }
-    }
-
-    /// The command, with piped stdio.
-    pub fn command(&self) -> Command {
-        let mut cmd = Command::new(&self.program);
-        cmd.args(&self.args);
-        if self.clear_env {
-            cmd.env_clear();
-        }
-        // A core started through the bridge, or a distro's Windows programs, would inherit the modules of the
-        // PowerShell that started the app (`zookeepr`'s `term::spawn::is_stripped`).
-        cmd.env_remove("PSModulePath");
-        cmd.envs(self.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        cmd
-    }
-
-    /// Starts the bridge: windowless in the app's bridge job on Windows (M1.T13), its stderr forwarded line by line
-    /// to `app.log` as `bridge[<label>]` until the bridge (and every process holding its stderr) is gone.
-    pub fn start(&self) -> std::io::Result<Child> {
-        let mut cmd = self.command();
-        #[cfg(windows)]
-        let mut child = crate::win_job::spawn(&mut cmd)?;
-        #[cfg(not(windows))]
-        let mut child = cmd.spawn()?;
-        if let Some(stderr) = child.stderr.take() {
-            let label = self.label.clone();
-            let forwarded = thread::Builder::new()
-                .name(format!("zk-conn-e-{label}"))
-                .stack_size(THREAD_STACK)
-                .spawn(move || forward_stderr(&label, stderr));
-            if let Err(err) = forwarded {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err);
-            }
-        }
-        Ok(child)
-    }
-}
-
-/// Logs each line of a bridge's stderr (lossy UTF-8) at `warn` under the `bridge` target.
-fn forward_stderr(label: &str, stderr: std::process::ChildStderr) {
-    let mut reader = BufReader::new(stderr);
-    let mut line = Vec::new();
-    while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-        if let Some(text) = crate::applog::bridge_line(label, &String::from_utf8_lossy(&line)) {
-            tracing::warn!(target: "bridge", "{text}");
-        }
-        line.clear();
-    }
-}
 
 /// One frame on an attach stream, decoded on the reader thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,6 +101,10 @@ pub enum Item {
         stream: u32,
         frame: StreamFrame,
     },
+    /// The program is being sent to a server: how much of it is, in percent.
+    Installing(u8),
+    /// Why the link of a server is about to end, just before [`Item::Ended`]: whether it is tried again depends on it.
+    Why(End),
     /// EOF, a read error or a frame that breaks the protocol: the link is over.
     Ended(String),
     /// An event this build cannot read (a newer core's); it is skipped.
@@ -269,71 +128,30 @@ pub struct Incoming {
     pub item: Item,
 }
 
-#[derive(Default)]
-struct InboxState {
-    items: VecDeque<Incoming>,
-    waker: Option<Waker>,
-}
-
-/// Items from every reader thread, for the UI thread. Pushing wakes the one waiting task; the UI drains whole
-/// batches, so a burst of output costs one wake.
-#[derive(Clone, Default)]
-pub struct Inbox(Arc<Mutex<InboxState>>);
-
-impl Inbox {
-    fn lock(&self) -> std::sync::MutexGuard<'_, InboxState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub fn push(&self, item: Incoming) {
-        let waker = {
-            let mut state = self.lock();
-            state.items.push_back(item);
-            state.waker.take()
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-
-    /// Whether nothing waits for the UI.
-    #[cfg(feature = "ui-test")]
-    pub fn is_empty(&self) -> bool {
-        self.lock().items.is_empty()
-    }
-
-    /// Everything queued, without waiting.
-    pub fn drain(&self) -> Vec<Incoming> {
-        self.lock().items.drain(..).collect()
-    }
-
-    /// The next non-empty batch.
-    pub async fn next(&self) -> Vec<Incoming> {
-        poll_fn(|cx| {
-            let mut state = self.lock();
-            if state.items.is_empty() {
-                state.waker = Some(cx.waker().clone());
-                Poll::Pending
-            } else {
-                Poll::Ready(state.items.drain(..).collect())
-            }
-        })
-        .await
-    }
-}
-
 /// The sending half of a link: frames queued for its writer thread. Sending on a link that ended is a no-op.
 #[derive(Clone, Debug)]
-pub struct Wire(Sender<Vec<u8>>);
+pub struct Wire {
+    tx: Sender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+}
 
 impl Wire {
     pub fn new(tx: Sender<Vec<u8>>) -> Wire {
-        Wire(tx)
+        Wire {
+            tx,
+            queued: Arc::default(),
+        }
+    }
+
+    /// The bytes no writer has taken off the queue yet: a server that stops reading makes them grow.
+    pub fn queued(&self) -> usize {
+        self.queued.load(Ordering::Relaxed)
     }
 
     fn send(&self, bytes: Vec<u8>) {
+        self.queued.fetch_add(bytes.len(), Ordering::Relaxed);
         // The writer is gone only when the link ended; the reader reports that.
-        let _ = self.0.send(bytes);
+        let _ = self.tx.send(bytes);
     }
 
     fn frame(&self, frame: Frame) {
@@ -348,13 +166,27 @@ impl Wire {
         }
     }
 
+    /// The `hello` of a connection that is not an environment's link.
     pub fn hello(&self, role: Role) {
+        self.say_hello(role, None, Vec::new());
+    }
+
+    /// The `hello` of environment `env`'s link.
+    pub fn hello_app(&self, env: &str) {
+        let app = format!("{:016x}", RUN.hash_one(env));
+        let local = matches!(env.parse(), Ok(EnvId::Native | EnvId::Wsl(_)));
+        let features = [ANSWERS, if local { LOCAL_APP } else { SSH_APP }];
+        self.say_hello(Role::App, Some(app), features.map(str::to_owned).to_vec());
+    }
+
+    fn say_hello(&self, client: Role, app: Option<String>, features: Vec<String>) {
         self.msg(&Handshake::Hello(Hello {
             proto: PROTO,
-            client: role,
+            client,
             build: BUILD.to_owned(),
-            features: Vec::new(),
+            features,
             caller: None,
+            app,
         }));
     }
 
@@ -393,6 +225,18 @@ pub struct Link {
     pub wire: Wire,
     /// The bridge's pid; 0 until it started (a WSL link starts it after the deploy, on its starter thread).
     pid: Arc<AtomicU32>,
+    /// A server's `ssh`.
+    _ssh: Option<CloseOnDrop>,
+}
+
+/// Ends a server's `ssh` that is still signing in or installing when its link is dropped.
+#[derive(Debug)]
+struct CloseOnDrop(Arc<Session>);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 impl Link {
@@ -401,6 +245,7 @@ impl Link {
         Link {
             wire,
             pid: Arc::default(),
+            _ssh: None,
         }
     }
 
@@ -409,82 +254,94 @@ impl Link {
         Some(self.pid.load(Ordering::Acquire)).filter(|&pid| pid != 0)
     }
 
-    /// Spawns `launch` and its reader and writer threads; items reach `inbox` tagged `env`/`link`. A WSL launch
+    /// Spawns `launch` and its reader and writer threads; items reach `inbox` tagged `env`/`link`. A WSL or server launch
     /// deploys first on a starter thread (no pid until its bridge starts): frames sent meanwhile wait for the
-    /// bridge, and a failed deploy or start arrives as [`Item::Ended`].
+    /// bridge, and a failed deploy or start arrives as [`Item::Ended`], a server's after its [`Item::Why`].
     pub fn spawn(launch: &Launch, inbox: &Inbox, env: usize, link: u64) -> std::io::Result<Link> {
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let wire = Wire::new(tx);
+        let queued = Queued {
+            rx,
+            bytes: Arc::clone(&wire.queued),
+        };
         let pid = Arc::new(AtomicU32::new(0));
-        let Some(deploy) = launch.deploy.clone() else {
-            let child = launch.start()?;
-            pid.store(child.id(), Ordering::Release);
+        let Some(before) = &launch.deploy else {
+            let (stdin, stdout, process) = Process::of(launch.start()?)?;
+            pid.store(process.pid().unwrap_or_default(), Ordering::Release);
             let zookeepr = launch.zookeepr.clone();
-            pump(child, rx, inbox, env, link, move || {
+            pump((stdin, stdout, process), queued, inbox, env, link, move || {
                 zookeepr.as_deref().and_then(native_build)
             })?;
-            return Ok(Link {
-                wire: Wire::new(tx),
-                pid,
-            });
+            return Ok(Link { wire, pid, _ssh: None });
         };
-        let mut bridge = launch.clone();
+        let session = Session::new(&launch.label);
+        let ssh = matches!(before, Before::Server(_)).then(|| CloseOnDrop(Arc::clone(&session)));
+        let launch = launch.clone();
         let inbox = inbox.clone();
         let started_pid = pid.clone();
         thread::Builder::new()
             .name(format!("zk-conn-p{env}"))
             .stack_size(THREAD_STACK)
             .spawn(move || {
-                let started = deploy.ensure().and_then(|outcome| {
-                    bridge.deploy = None;
-                    bridge.args = deploy.bridge_args(&outcome);
-                    let child = bridge
-                        .start()
-                        .map_err(|e| format!("cannot start {}: {e}", bridge.program.display()))?;
-                    started_pid.store(child.id(), Ordering::Release);
-                    tracing::info!(target: "deploy", "bridge[{}] link {link} started, pid {}", bridge.label, child.id());
-                    pump(child, rx, &inbox, env, link, move || Some(outcome.build)).map_err(|e| e.to_string())
-                });
-                if let Err(why) = started {
-                    tracing::warn!(target: "deploy", "{why}");
-                    inbox.push(Incoming {
-                        env,
-                        link,
-                        item: Item::Ended(why),
+                let push = |item| inbox.push(Incoming { env, link, item });
+                let started = launch
+                    .open(&session, |percent| push(Item::Installing(percent)))
+                    .and_then(|opened| {
+                        let Opened {
+                            stdin,
+                            stdout,
+                            process,
+                            build,
+                        } = opened;
+                        let pid = process.pid().unwrap_or_default();
+                        started_pid.store(pid, Ordering::Release);
+                        tracing::info!(target: "deploy", "bridge[{}] link {link} started, pid {pid}", launch.label);
+                        pump((stdin, stdout, process), queued, &inbox, env, link, move || Some(build))
+                            .map_err(|e| e.to_string().into())
                     });
+                if let Err(failed) = started {
+                    tracing::warn!(target: "deploy", "{}", failed.text);
+                    if let Some(end) = failed.end {
+                        push(Item::Why(end));
+                    }
+                    push(Item::Ended(failed.text));
                 }
             })?;
-        Ok(Link {
-            wire: Wire::new(tx),
-            pid,
-        })
+        Ok(Link { wire, pid, _ssh: ssh })
     }
 }
 
-/// The writer and reader threads of a started bridge `child`: frames from `rx` to its stdin, frames from its
+/// The frames of a [`Wire`], for its writer.
+struct Queued {
+    rx: mpsc::Receiver<Vec<u8>>,
+    bytes: Arc<AtomicUsize>,
+}
+
+/// The writer and reader threads of a started bridge: frames from `queued` to its stdin, frames from its
 /// stdout to `inbox`, after the [`Item::Build`] that `build` (run on the reader thread) knows.
 fn pump(
-    mut child: Child,
-    rx: mpsc::Receiver<Vec<u8>>,
+    (stdin, stdout, process): (ChildStdin, ChildStdout, Process),
+    queued: Queued,
     inbox: &Inbox,
     env: usize,
     link: u64,
     build: impl FnOnce() -> Option<String> + Send + 'static,
 ) -> std::io::Result<()> {
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(std::io::Error::other("the bridge has no stdio pipes"));
-    };
     thread::Builder::new()
         .name(format!("zk-conn-w{env}"))
         .stack_size(THREAD_STACK)
         .spawn(move || {
             let mut out = BufWriter::new(stdin);
-            while let Ok(bytes) = rx.recv() {
-                let mut ok = out.write_all(&bytes).is_ok();
+            let write = |out: &mut BufWriter<ChildStdin>, bytes: Vec<u8>| {
+                let ok = out.write_all(&bytes).is_ok();
+                queued.bytes.fetch_sub(bytes.len(), Ordering::Relaxed);
+                ok
+            };
+            while let Ok(bytes) = queued.rx.recv() {
+                let mut ok = write(&mut out, bytes);
                 // Coalesce what is already queued into one flush.
-                while ok && let Ok(more) = rx.try_recv() {
-                    ok = out.write_all(&more).is_ok();
+                while ok && let Ok(more) = queued.rx.try_recv() {
+                    ok = write(&mut out, more);
                 }
                 if !ok || out.flush().is_err() {
                     break;
@@ -503,27 +360,38 @@ fn pump(
                     item: Item::Build(build),
                 });
             }
-            read_loop(child, stdout, &inbox, env, link);
+            read_loop(process, stdout, &inbox, env, link);
         })?;
     Ok(())
 }
 
-fn read_loop(mut child: Child, stdout: std::process::ChildStdout, inbox: &Inbox, env: usize, link: u64) {
+fn read_loop(mut process: Process, stdout: ChildStdout, inbox: &Inbox, env: usize, link: u64) {
     let mut reader = BufReader::with_capacity(64 << 10, stdout);
+    let mut answered = false;
     let why = loop {
         match read_frame(&mut reader, Origin::Daemon) {
-            Ok(Some(frame)) => match decode(&frame) {
-                Ok(item) => inbox.push(Incoming { env, link, item }),
-                Err(why) => break why,
-            },
+            Ok(Some(frame)) => {
+                if !answered {
+                    answered = true;
+                    process.answered();
+                }
+                match decode(&frame) {
+                    Ok(item) => inbox.push(Incoming { env, link, item }),
+                    Err(why) => break why,
+                }
+            }
             Ok(None) => break "the bridge closed its output".to_owned(),
             Err(err) => break err.to_string(),
         }
     };
     drop(reader);
-    // The bridge exits on its own once either side closed; reap it so no zombie is left.
-    let _ = child.kill();
-    let _ = child.wait();
+    if let Some(end) = process.end() {
+        inbox.push(Incoming {
+            env,
+            link,
+            item: Item::Why(end),
+        });
+    }
     inbox.push(Incoming {
         env,
         link,
@@ -573,24 +441,37 @@ fn decode_msg(bytes: &[u8]) -> Result<Item, String> {
 mod tests {
     use super::*;
 
+    /// A core closes the older `app` connection with the same id, so this app says one on every link of an environment and
+    /// another for the next, which may be the same core. Its management connections, which must not end the link, say none.
     #[test]
-    fn locate_prefers_the_binary_beside_the_app() {
-        let root = std::env::temp_dir().join(format!("zk-locate-{}", std::process::id()));
-        let (app_dir, path_dir) = (root.join("app"), root.join("path"));
-        std::fs::create_dir_all(&app_dir).unwrap();
-        std::fs::create_dir_all(&path_dir).unwrap();
-        let exe = app_dir.join("zookeepr-app");
-        let path = std::env::join_paths([root.join("missing"), path_dir.clone()]).unwrap();
-        assert_eq!(locate_zookeepr(Some(&exe), Some(path.clone())), None);
-        std::fs::write(path_dir.join(bin_name()), b"").unwrap();
+    fn every_link_of_an_environment_says_the_same_id() {
+        let said = |hello: &dyn Fn(&Wire)| {
+            let (tx, rx) = mpsc::channel();
+            hello(&Wire::new(tx));
+            let bytes: Vec<u8> = rx.recv().unwrap();
+            let frame = read_frame(&mut &bytes[..], Origin::Client).unwrap().unwrap();
+            let msg: serde_json::Value = serde_json::from_slice(frame.payload()).unwrap();
+            msg["hello"].clone()
+        };
+        let app = |hello: &dyn Fn(&Wire)| said(hello)["app"].as_str().map(str::to_owned);
+        let features = |hello: &dyn Fn(&Wire)| said(hello)["features"].clone();
+        let first = app(&|wire| wire.hello_app("ssh:box"));
+        assert!(first.as_ref().is_some_and(|id| !id.is_empty()), "{first:?}");
+        assert_eq!(app(&|wire| wire.hello_app("ssh:box")), first);
+        assert_ne!(app(&|wire| wire.hello_app("ssh:box-2")), first);
+        assert_eq!(app(&|wire| wire.hello(Role::Cli)), None);
+        // Only such a link is asked what a terminal wants of the app.
         assert_eq!(
-            locate_zookeepr(Some(&exe), Some(path.clone())),
-            Some(path_dir.join(bin_name()))
+            features(&|wire| wire.hello_app("ssh:box")),
+            serde_json::json!([ANSWERS, SSH_APP])
         );
-        std::fs::write(app_dir.join(bin_name()), b"").unwrap();
-        assert_eq!(locate_zookeepr(Some(&exe), Some(path)), Some(app_dir.join(bin_name())));
-        assert_eq!(locate_zookeepr(None, None), None);
-        let _ = std::fs::remove_dir_all(&root);
+        for env in ["native", "wsl:Ubuntu"] {
+            assert_eq!(
+                features(&|wire| wire.hello_app(env)),
+                serde_json::json!([ANSWERS, LOCAL_APP])
+            );
+        }
+        assert_eq!(features(&|wire| wire.hello(Role::Cli)), serde_json::json!([]));
     }
 
     /// The parent pid of a live process `pid` (`/proc/<pid>/stat`: the field after the state).
@@ -605,6 +486,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn link_reports_the_bridge_pid_once_it_runs() {
+        use std::ffi::OsString;
+
+        use crate::wsl_deploy::Deploy;
+
         let dir = std::env::temp_dir().join(format!("zk-link-pid-{}", std::process::id()));
         let home = dir.join("home");
         std::fs::create_dir_all(&home).unwrap();
@@ -652,21 +537,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// What no writer takes off the queue is counted, in bytes.
     #[test]
-    fn a_distro_launch_is_isolated_only_under_a_set_zookeepr_home() {
-        let exe = Path::new("/app/zookeepr-app");
-        let bundled = crate::wsl_deploy::bundled_core(Some(exe));
-        let home = std::env::temp_dir().join("zk-home");
-        for (set, isolated) in [
-            (None, None),
-            (Some(OsString::new()), None),
-            (Some(home.clone().into_os_string()), Some(home.to_string_lossy())),
-        ] {
-            assert_eq!(
-                wsl_launch_in("Ubuntu", Some(exe), set),
-                Launch::wsl(Deploy::wsl("Ubuntu", bundled.clone(), isolated.as_deref()))
-            );
-        }
+    fn a_wire_counts_what_waits_on_it() {
+        let (tx, rx) = mpsc::channel();
+        let wire = Wire::new(tx);
+        assert_eq!(wire.queued(), 0);
+        wire.data(3, &[0; 5000]);
+        wire.close(3);
+        let waiting: usize = rx.try_iter().map(|bytes| bytes.len()).sum();
+        assert!(waiting > 5000);
+        assert_eq!(wire.queued(), waiting);
     }
 
     #[test]
@@ -678,49 +559,6 @@ mod tests {
         assert_eq!(
             project_target("/srv/repo", "wsl:Arch"),
             ("wsl:Arch".into(), "/srv/repo".into())
-        );
-    }
-
-    #[test]
-    fn a_native_bridge_build_names_the_binary_it_runs() {
-        assert_eq!(bin_name(), if cfg!(windows) { "zookeepr.exe" } else { "zookeepr" });
-        let file = std::env::temp_dir().join(format!("zk-build-{}", std::process::id()));
-        std::fs::write(&file, b"core").unwrap();
-        let build = native_build(&file).expect("a readable binary");
-        assert!(build.starts_with(&format!("{BUILD}+")), "{build}");
-        assert_eq!(native_build(&file.join("missing")), None);
-        let _ = std::fs::remove_file(&file);
-    }
-
-    #[test]
-    fn wsl_launch_execs_the_deployed_core() {
-        let deploy = Deploy::wsl("Ubuntu", "/app/linux/zookeepr".into(), None);
-        let launch = Launch::wsl(deploy.clone());
-        assert_eq!(launch.label, "Ubuntu");
-        assert_eq!(launch.program, crate::wsl_deploy::wsl_exe());
-        assert_eq!(launch.deploy, Some(deploy.clone()));
-        let outcome = crate::wsl_deploy::Outcome {
-            root: "/home/u/.local/share/zookeepr".into(),
-            key: "0.1.0-af6482d3".into(),
-            build: "0.1.0+af6482d3".into(),
-            deployed: false,
-        };
-        assert_eq!(
-            deploy.bridge_args(&outcome),
-            [
-                "-d",
-                "Ubuntu",
-                "--exec",
-                "/home/u/.local/share/zookeepr/core/0.1.0-af6482d3/zookeepr",
-                "core",
-                "connect"
-            ]
-            .map(OsString::from)
-        );
-        assert_eq!(Launch::native("/z".into()).deploy, None);
-        assert_eq!(
-            Launch::native("/z".into()).args,
-            ["core", "connect"].map(OsString::from)
         );
     }
 
@@ -751,44 +589,5 @@ mod tests {
             decode(&Frame::new(0, Kind::Msg, br#"{"id":1,"ok":{}}"#.to_vec()).unwrap()),
             Ok(Item::Msg(DaemonMsg::Response(_)))
         ));
-    }
-
-    /// Runs `future` on this thread, parked between polls: a push that wakes nobody hangs the test.
-    fn block_on<T>(future: impl Future<Output = T>) -> T {
-        struct Unpark(thread::Thread);
-        impl std::task::Wake for Unpark {
-            fn wake(self: Arc<Self>) {
-                self.0.unpark();
-            }
-        }
-        let waker = Waker::from(Arc::new(Unpark(thread::current())));
-        let mut context = std::task::Context::from_waker(&waker);
-        let mut future = std::pin::pin!(future);
-        loop {
-            if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
-                return value;
-            }
-            thread::park();
-        }
-    }
-
-    #[test]
-    fn inbox_batches_and_wakes() {
-        let inbox = Inbox::default();
-        let item = |link| Incoming {
-            env: 0,
-            link,
-            item: Item::Ended(String::new()),
-        };
-        inbox.push(item(1));
-        inbox.push(item(2));
-        let batch = block_on(inbox.next());
-        assert_eq!(batch.len(), 2);
-        let other = inbox.clone();
-        let t = thread::spawn(move || other.push(item(3)));
-        let batch = block_on(inbox.next());
-        t.join().unwrap();
-        assert_eq!(batch, vec![item(3)]);
-        assert!(inbox.drain().is_empty());
     }
 }

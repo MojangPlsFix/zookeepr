@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use serde_json::json;
 
+use super::glyphs::{codepoint, entry};
 use super::*;
 
 /// 48 cells like `[icons] curated`: owl, horse, …; `folder` at 30 as in the real set; duck at 11.
@@ -445,6 +446,22 @@ fn ac_modal_13_14_custom_icon_searches_and_picks() {
     assert_eq!(edit.click_glyph(3), Outcome::ChooseImage, "no hits: only Choose image…");
 }
 
+/// AC-SSH-60: on a server the last hit is the last row, and no key or click asks for an image.
+#[test]
+fn without_images_the_glyphs_are_all_there_is() {
+    let mut edit = zk().without_images();
+    assert!(!edit.images() && zk().images());
+    edit.click_icon(48);
+    assert_eq!(edit.handle(ModalKey::Enter), Outcome::Stay, "no hits");
+    keys(&mut edit, &[ModalKey::Down]);
+    assert_eq!(edit.glyphs().map(|(_, at)| at), Some(0));
+    edit.set_query(RUST_GLYPHS, "rust");
+    let last = edit.glyphs().map_or(0, |(hits, _)| hits.len()) - 1;
+    keys(&mut edit, &[ModalKey::Down; 9]);
+    assert_eq!(edit.glyphs().map(|(_, at)| at), Some(last));
+    assert_eq!(edit.click_glyph(last + 1), Outcome::Stay);
+}
+
 #[test]
 fn ac_modal_14_search_ranks_codepoints_whole_names_word_starts_then_the_rest() {
     let lines = "a-bar\tf001\nb-foobar\tf002\nc-foo_bar\tf003\nd-bar\tf004\ne-x\tf1617\nf-bard\tf005\nbad\nz-y\tzz\n";
@@ -630,4 +647,93 @@ fn icon_params() {
     assert_eq!(icon_param(&IconPick::Glyph('\u{e7a8}')), "U+E7A8");
     assert_eq!(icon_param(&IconPick::Glyph('A')), "U+0041");
     assert_eq!(icon_param(&IconPick::Image("/i/a.png".into())), "/i/a.png");
+}
+
+/// The cells of an environment: its own icon first.
+const OWN: &[(&str, char)] = &[("default", '\0'), ("owl", '\u{f0000}'), ("cat", '\u{f0001}')];
+
+fn environment(look: &Look, address: Option<&str>) -> Edit {
+    let shown = look.name.as_deref().unwrap_or("Ubuntu");
+    let id = if address.is_some() { "ssh:box" } else { "wsl:Ubuntu" };
+    Edit::environment(id, "Ubuntu", shown, EnvIcon::Ubuntu, look, address, None, OWN, SWATCHES)
+}
+
+fn enter(edit: &mut Edit) -> Outcome {
+    edit.set_focus(Stop::Name);
+    edit.handle(ModalKey::Enter)
+}
+
+#[test]
+fn an_environment_sends_only_what_changed() {
+    let mut edit = environment(&Look::default(), None);
+    assert_eq!((edit.icon(), edit.current_cell()), (&IconPick::Folder, 0));
+    assert_eq!((edit.own_icon(), edit.curated()), (Some(EnvIcon::Ubuntu), OWN));
+    assert_eq!(edit.address(), None);
+    assert_eq!(enter(&mut edit), Outcome::Close);
+    edit.click_icon(2);
+    let icon = EnvEdit {
+        icon: Some(Choice::Set(Icon::Nf("U+F0001".into()))),
+        ..EnvEdit::default()
+    };
+    assert_eq!(enter(&mut edit), Outcome::SaveEnv("wsl:Ubuntu".into(), icon));
+    // Back on its own icon nothing changed.
+    edit.click_icon(0);
+    assert_eq!(enter(&mut edit), Outcome::Close);
+    edit.set_image("C:\\bee.png");
+    let picture = EnvEdit {
+        icon: Some(Choice::Set(Icon::Image(EnvPath("C:\\bee.png".into())))),
+        ..EnvEdit::default()
+    };
+    assert_eq!(enter(&mut edit), Outcome::SaveEnv("wsl:Ubuntu".into(), picture));
+}
+
+#[test]
+fn defaults_take_the_look_of_an_environment_back() {
+    let look = Look {
+        name: Some("Work".into()),
+        icon: Some("U+F0000".into()),
+        color: Some("teal".into()),
+    };
+    // Its own name typed again is no name of the user's, nor is none.
+    for name in ["Ubuntu", "  "] {
+        let mut edit = environment(&look, None);
+        assert_eq!((edit.initial_name(), edit.current_cell()), ("Work", 1));
+        edit.set_name(name);
+        edit.click_icon(0);
+        edit.click_color(0);
+        let gone = EnvEdit {
+            name: Some(None),
+            icon: Some(Choice::Clear),
+            color: Some(Choice::Clear),
+            address: None,
+        };
+        assert_eq!(enter(&mut edit), Outcome::SaveEnv("wsl:Ubuntu".into(), gone));
+    }
+}
+
+#[test]
+fn a_server_is_refused_at_the_field_that_changed() {
+    let mut edit = environment(&Look::default(), Some("dev@box"));
+    assert_eq!(edit.focus(), Stop::Name);
+    edit.handle(ModalKey::Prev);
+    assert_eq!(edit.focus(), Stop::Address);
+    edit.set_address("dev@other");
+    assert_eq!(edit.address(), Some("dev@other"));
+    let moved = EnvEdit {
+        address: Some("dev@other".into()),
+        ..EnvEdit::default()
+    };
+    assert_eq!(edit.handle(ModalKey::Enter), Outcome::SaveEnv("ssh:box".into(), moved));
+    edit.refuse("Taken.".into());
+    assert_eq!(
+        (edit.address_error(), edit.error(), edit.focus()),
+        (Some("Taken."), None, Stop::Address)
+    );
+    // The view's echo of the same text leaves the reason.
+    edit.set_address("dev@other");
+    assert!(edit.address_error().is_some());
+    edit.set_address("dev@box");
+    assert_eq!(edit.address_error(), None);
+    edit.refuse("Not saved.".into());
+    assert_eq!((edit.error(), edit.focus()), (Some("Not saved."), Stop::Name));
 }

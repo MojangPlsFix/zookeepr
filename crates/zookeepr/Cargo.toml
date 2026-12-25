@@ -7,6 +7,12 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+# `main.rs` hands over to the library: no tests there, so no test binary to link.
+[[bin]]
+name = "zookeepr"
+path = "src/main.rs"
+test = false
+
 [lints]
 workspace = true
 

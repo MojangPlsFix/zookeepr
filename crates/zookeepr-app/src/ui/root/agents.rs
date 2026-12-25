@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Entity, MouseButton, MouseMoveEvent, Subscription, Task, Window};
 
-use super::session::Focus;
+use super::focus::Focus;
 use super::{Errand, RootView, UiZoom};
 use crate::ui::agents::{AgentsView, AttentionView, PanelAgents, PanelEvent};
 use crate::ui::projects::ProjectsView;
@@ -124,6 +124,7 @@ impl RootView {
                     id: &e.spec.id,
                     label,
                     stale: *stale,
+                    known_ms: e.known_ms(),
                     projects: e.projects(),
                     worktrees: e.worktrees(),
                     terminals: &e.terminals,
@@ -227,7 +228,7 @@ impl RootView {
                 let shown = self.lists.model.read(cx).layout().attention_rows;
                 self.open_more_attention(shown, window, cx);
             }
-            PanelEvent::Leave => self.focus_terminal(window, cx),
+            PanelEvent::Leave => self.focus_shown(window, cx),
             PanelEvent::Reset(split) => self.set_caps(sections::reset(self.caps(), split), cx),
         }
     }
@@ -269,7 +270,7 @@ impl RootView {
         };
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(target.env.clone()), window, cx);
         match state {
-            EnvState::Stopped => {
+            EnvState::Stopped | EnvState::Away => {
                 self.ask_to_start(window, cx);
                 self.lists.jump.ask(target);
             }
@@ -282,7 +283,7 @@ impl RootView {
     pub(super) fn finish_jump(&mut self, env: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
         // The snapshot's lists are not the core's: only the connected environment's lists count, each once it came.
-        if env != s.selected || s.stale[env] {
+        if env != s.selected || s.envs[env].stale {
             return;
         }
         let conn = s.env();
@@ -309,7 +310,7 @@ impl RootView {
             self.select_tab(Some(tab.clone()), window, cx);
         }
         self.refresh_tabs(window, cx);
-        self.focus_terminal(window, cx);
+        self.focus_shown(window, cx);
         self.push_views(window, cx);
     }
 

@@ -8,6 +8,17 @@ re-checks every row on the PLAN profiles: `just perf-budget` writes one dated re
 with shown terminals, tray-only, an unfocused window with usage readings, the terminal's frame trace
 (`ZOOKEEPR_LOG=info,zookeepr::perf::frames=debug`), the CLI round trip and binary sizes.
 
+## 0.1.0-alpha.6
+
+The [Linux report](perf/2026-12-25-linux.md) of 2026-12-25 (commit 18ef979, the P3 development PC, for reference only) ran on
+a private Xvfb instead of the PC's own display, so that no window opened on it, while other work ran on the PC. Its frame rows
+say `WSLg Wayland` and `XWayland`, but both are that Xvfb with a software renderer: their 21 fps say nothing about a real
+display. No window manager gave the window the focus or took it, which the rows for an unfocused window need; they count as
+failed with 0.00 wakeups/s. The timed wait in the timer rows is the software renderer's swapchain thread.
+
+Over budget for real: the binaries (`zookeepr` 11.61 MB of 10, `zookeepr-app` 41.19 MB of 40) and the warm first frame (p95
+303 ms of 300). Windows was not measured again: its numbers are those of alpha 1 below.
+
 ## 0.1.0-alpha.1
 
 The [Linux](perf/2026-12-21-linux.md) and [Windows](perf/2026-12-21-windows.md) reports are reference measurements

@@ -51,8 +51,12 @@ use crate::vm::config::{
 use crate::vm::dev_mark::DevMark;
 use crate::vm::distro_list::{Changes, DistroList, Registered};
 use crate::vm::keymap::Keymap;
+use crate::vm::programs;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
+
+pub use servers::{ServerLaunch, SshHosts};
+pub use state_dir::prepare_state_dir;
 
 /// `copy.window_title` (D30).
 pub const WINDOW_TITLE: &str = "zookeepr";
@@ -212,6 +216,10 @@ impl autostart::Store for LoginStore {
         }
     }
 
+    fn has_folder(&self, at: &Location) -> bool {
+        matches!(at, Location::File(path) if path.parent().is_some_and(Path::is_dir))
+    }
+
     fn write(&mut self, at: &Location, contents: &str) -> io::Result<()> {
         match at {
             Location::File(path) => {
@@ -325,6 +333,10 @@ pub struct AppConfig {
     distro_launch: Box<dyn Fn(&str) -> Launch>,
     /// Whether a distro runs now ([`conn::distro_running`]; a test answers itself).
     distro_query: DistroQuery,
+    /// How a server is connected; true: `ssh` may ask ([`Launch::server`], a test names its stand-in).
+    server_launch: ServerLaunch,
+    /// Reads the host names of `~/.ssh/config` ([`crate::ssh_hosts`]).
+    ssh_hosts: SshHosts,
 }
 
 /// Whether the named distro runs now, `None` when that cannot be told. Asked off the UI thread.
@@ -347,6 +359,8 @@ impl AppConfig {
             on_applied: None,
             distro_launch: Box::new(wsl_launch),
             distro_query: Arc::new(conn::distro_running),
+            server_launch: Box::new(Launch::server),
+            ssh_hosts: Arc::new(crate::ssh_hosts::read),
         }
     }
 
@@ -417,10 +431,11 @@ impl AppConfig {
         self.generation
     }
 
-    /// `[keys]` over the default bindings; `known` is every action id of the registry.
+    /// `[keys]` over the default bindings; `known` is every action id of the registry, beside the file's own programs.
     pub fn keymap(&self, known: impl IntoIterator<Item = &'static str>) -> Keymap {
         // What it warns about is among the problems of the load.
-        Keymap::from_config(&self.config().keys, known).0
+        let own = self.config().programs.iter().map(programs::action);
+        Keymap::from_config(&self.config().keys, known.into_iter().chain(own)).0
     }
 
     /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start, or as a
@@ -459,18 +474,21 @@ impl AppConfig {
             .collect()
     }
 
-    /// The environments to connect to: `native` (launching its core) first, then the visible distros.
+    /// The environments to connect to: `native` (launching its core) first, then the visible distros and servers.
     pub fn environments(&self, native: Launch) -> Vec<EnvSpec> {
-        environments(native, &self.visible_distros())
+        let mut environments = environments(native, &self.visible_distros());
+        environments.extend(self.server_environments());
+        for spec in &mut environments {
+            spec.name = self.config().name_of(&spec.id, &spec.name);
+        }
+        environments
     }
 
-    /// `core.settings` for environment `env_id`: the native core uses this OS's `[shell]` entry, a distro `unix`.
+    /// `core.settings` for environment `env_id`: the native core uses this OS's `[shell]` entry, a distro `unix`, a
+    /// server neither.
     /// `None` from a start with an unusable file until it is fixed (AC-CONFIG-03).
     pub fn settings_for(&self, env_id: &str) -> Option<Settings> {
-        let os = match NativeOs::CURRENT {
-            NativeOs::Windows if env_id == NATIVE_ID => CoreOs::Windows,
-            _ => CoreOs::Unix,
-        };
+        let os = CoreOs::of(env_id, NativeOs::CURRENT);
         self.loader.usable().then(|| self.config().core_settings(os))
     }
 
@@ -498,8 +516,15 @@ impl AppConfig {
         path: &str,
         edit: impl Fn(&Config) -> Result<Edit, String>,
     ) -> (bool, Result<(), ChangeError>) {
+        Self::changed(cx, |loader| loader.change(path, edit))
+    }
+
+    fn changed(
+        cx: &mut App,
+        change: impl FnOnce(&ConfigLoader<Box<dyn ConfigFs>>) -> Result<bool, ChangeError>,
+    ) -> (bool, Result<(), ChangeError>) {
         let config = cx.global_mut::<AppConfig>();
-        let result = config.loader.change(path, edit);
+        let result = change(&config.loader);
         let applied = config.check(if result == Ok(true) {
             Trigger::Action
         } else {
@@ -768,5 +793,7 @@ fn second_launch() -> ! {
     }
 }
 
+mod servers;
+mod state_dir;
 #[cfg(test)]
 mod tests;

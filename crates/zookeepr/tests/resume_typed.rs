@@ -98,9 +98,15 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     }
     .to_string_lossy()
     .into_owned();
+    // OpenCode keeps its sessions in a database.
+    let path = if harness == "opencode" {
+        Value::Null
+    } else {
+        json!(file)
+    };
     wait_for("the session on the record", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
-        (typed["harness"] == harness && typed["session_id"] == U && typed["path"] == file.as_str()).then_some(())
+        (typed["harness"] == harness && typed["session_id"] == U && typed["path"] == path).then_some(())
     });
 
     lose(&inst);
@@ -227,6 +233,12 @@ fn hand_typed_codex_resumes_inside_its_shell() {
 #[test]
 fn hand_typed_omp_resumes_inside_its_shell() {
     hand_typed_agent_resumes_inside_its_shell("omp", "omp", &["--resume={file}"]);
+}
+
+/// AC-RESUME-41
+#[test]
+fn hand_typed_opencode_resumes_inside_its_shell() {
+    hand_typed_agent_resumes_inside_its_shell("opencode", "opencode", &["--session", U]);
 }
 
 #[test]

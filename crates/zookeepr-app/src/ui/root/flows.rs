@@ -19,6 +19,7 @@ use crate::vm::remove::{
     self, DISMISS, HideWorktree, HostOs, Notice, NoticeKind, Refusal, RemoveWorktree, RunningTab, WorktreeFacts,
     delete_step, hide_step, on_hide_error, on_remove_error, on_removed,
 };
+use crate::vm::tray::menu::MORE;
 use crate::vm::tree::RowKey;
 
 /// "Open in Explorer" on the tree's cursor worktree, else the current one.
@@ -47,10 +48,17 @@ impl RootView {
         }
     }
 
+    /// Whether a folder of the selected environment can be opened here.
+    fn reveals(&self) -> bool {
+        let env = self.session.as_ref().map(|s| s.env().spec.id.as_str());
+        env.is_some_and(crate::reveal_plan::offered)
+    }
+
     /// Whether flow action `id` runs now (connected, with a row to act on).
     pub(super) fn flow_handles(&self, id: &str, cx: &gpui::App) -> bool {
         matches!(id, WORKTREE_REMOVE | PROJECT_REMOVE | WORKTREE_REVEAL)
             && self.session.is_some()
+            && (id != WORKTREE_REVEAL || self.reveals())
             && self.flow_target(id, cx).is_some()
     }
 
@@ -173,7 +181,9 @@ impl RootView {
             Action::CloseTab { .. }
             | Action::QuitAndStop
             | Action::Quit
+            | Action::StayOpen
             | Action::Paste { .. }
+            | Action::RemoveServer { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => return,
         };
@@ -199,12 +209,19 @@ impl RootView {
     }
 
     /// The end of a create or remove from environment `env`. The notice and the dialogs belong to the selected
-    /// environment: a result from another one (its notice was cleared when the user moved away) shows nothing.
-    pub(super) fn flow_update(&mut self, env: usize, update: Update, window: &mut Window, cx: &mut Context<Self>) {
+    /// environment: a result from another one (its notice was cleared when the user moved away) shows nothing. Without a
+    /// window the notice waits for the next one, and what a dialog would ask or a tab would show is dropped.
+    pub(super) fn flow_update(
+        &mut self,
+        env: usize,
+        update: Update,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let selected = self.session.as_ref().is_some_and(|s| s.selected == env);
         if !selected {
             // A removal was confirmed: it still goes to its own core when nothing runs there.
-            if let Update::RemovalChecked(removal) = update {
+            if let (Update::RemovalChecked(removal), Some(window)) = (update, window) {
                 self.removal_checked(env, removal, window, cx);
             }
             return;
@@ -213,32 +230,49 @@ impl RootView {
             Update::WorktreeCreated { worktree, created } => {
                 self.notice = None;
                 self.feed_tree(env, cx);
+                let Some(window) = window else { return };
                 self.open_worktree(worktree.id.as_str(), window, cx);
                 // A new worktree opens one focused shell tab (user 2026-12-14); a reused one is only opened.
                 if created {
-                    self.open_tab(Some(worktree.path.as_str()), window, cx);
+                    self.open_tab(Some(worktree.path.as_str()), &[], window, cx);
                 } else {
-                    self.focus_terminal(window, cx);
+                    self.focus_shown(window, cx);
                 }
             }
             Update::WorktreeCreateFailed { branch, message } => {
                 self.notice = Some(remove::create_failed(&branch, &message));
             }
-            Update::WorktreeRemoved { request, result } => self.notice = on_removed(&request, &result),
+            Update::WorktreeRemoved { request, result } => {
+                let reveals = self.reveals();
+                self.notice = on_removed(&request, &result).map(|notice| Notice {
+                    reveal: notice.reveal.filter(|_| reveals),
+                    ..notice
+                });
+            }
             Update::WorktreeRemoveFailed { request, code, message } => {
                 self.notice = None;
                 match on_remove_error(&request, code, &message) {
-                    Refusal::Confirm(dialog) => self.open_dialog(dialog, window, cx),
+                    Refusal::Confirm(dialog) => {
+                        if let Some(window) = window {
+                            self.open_dialog(dialog, window, cx);
+                        }
+                    }
                     Refusal::Notice(notice) => self.notice = Some(notice),
                 }
             }
             Update::ProjectRemoveFailed { name, message } => {
                 self.notice = Some(remove::remove_failed(&name, &message));
             }
-            Update::RemovalChecked(removal) => self.removal_checked(env, removal, window, cx),
+            Update::RemovalChecked(removal) => {
+                if let Some(window) = window {
+                    self.removal_checked(env, removal, window, cx);
+                }
+            }
             Update::WorktreeShown(id) => {
                 self.feed_tree(env, cx);
-                self.open_worktree(&id, window, cx);
+                if let Some(window) = window {
+                    self.open_worktree(&id, window, cx);
+                }
             }
             Update::WorktreeHideFailed { name, code, message } => {
                 self.notice = Some(on_hide_error(&name, code, &message));
@@ -318,12 +352,23 @@ impl RootView {
 
     /// The notice for tests and the e2e control channel.
     pub fn notice(&self) -> Option<&Notice> {
-        self.notice.as_ref()
+        self.notice.as_ref().or(self.agent_notices.first())
+    }
+
+    /// How many more notices wait behind the one that shows.
+    pub fn notices_behind(&self) -> usize {
+        self.agent_notices.len() - usize::from(self.notice.is_none() && !self.agent_notices.is_empty())
     }
 
     /// The open confirmation dialog.
     pub fn dialog<'a>(&self, cx: &'a gpui::App) -> Option<&'a Dialog> {
         self.dialog.as_ref().map(|view| view.read(cx).dialog())
+    }
+
+    /// Its sentence, as its checkbox has it.
+    pub fn dialog_body<'a>(&self, cx: &'a gpui::App) -> Option<&'a str> {
+        let view = self.dialog.as_ref()?.read(cx);
+        Some(view.dialog().body(view.state().checked()))
     }
 
     fn reveal_worktree(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
@@ -360,7 +405,11 @@ impl RootView {
     }
 
     fn notice_action(&mut self, label: &str, cx: &mut Context<Self>) {
-        let Some(notice) = self.notice.take() else { return };
+        let notice = match self.notice.take() {
+            Some(notice) => notice,
+            None if self.agent_notices.is_empty() => return,
+            None => self.agent_notices.remove(0),
+        };
         if label != DISMISS
             && let Some(path) = &notice.reveal
         {
@@ -398,6 +447,14 @@ impl RootView {
         } else {
             theme::FG
         };
+        let behind = self.notices_behind();
+        let more = (behind > 0).then(|| {
+            let count = div().flex_none().text_color(theme::MUTED);
+            ui_id(
+                count.child(MORE.replace("{n}", &behind.to_string())),
+                "term.notice.more",
+            )
+        });
         ui_id(
             row.child(
                 div()
@@ -409,6 +466,7 @@ impl RootView {
                     .child(notice.text.clone())
                     .tooltip(move |_, cx| tabs::tooltip(&whole, cx)),
             )
+            .children(more)
             .children(actions),
             "term.notice",
         )

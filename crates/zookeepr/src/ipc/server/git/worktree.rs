@@ -209,7 +209,7 @@ impl Git {
             _ => None,
         };
         let focused = params.focus
-            && shared.hub.to_app(&app::focus_requested(
+            && shared.hub.ask_focus(&app::focus_requested(
                 &shared.info.env.id,
                 Some(project),
                 Some(worktree.id.clone()),

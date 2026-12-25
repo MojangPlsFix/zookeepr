@@ -39,6 +39,7 @@ fn hello(proto: u32, client: Role) -> Hello {
         build: "0.4.0+1a2b3c4d".into(),
         features: vec![],
         caller: None,
+        app: None,
     }
 }
 
@@ -153,6 +154,10 @@ fn request_response_shapes() {
         "input_overflow",
         "usage_disabled",
         "update_failed",
+        "not_available",
+        "env_not_found",
+        "not_connected",
+        "needs_user",
         "timeout",
         "proto_mismatch",
         "breakaway_denied",
@@ -616,7 +621,8 @@ fn unknown_fields_ignored() {
             client: Role::Cli,
             build: "b".into(),
             features: vec![],
-            caller: None
+            caller: None,
+            app: None,
         }))
     );
     let welcome = decode_daemon_msg(&msg(&json!({"welcome": to_json(&w)})));
@@ -672,10 +678,11 @@ fn unknown_fields_ignored() {
             p: json!({"force":true})
         }
         .params::<CoreStopParams>(),
-        Ok(CoreStopParams { resume: false })
+        Ok(CoreStopParams::default())
     );
     // "Quit and stop all terminals" (2026-12-24).
-    tolerant::<CoreStopParams>(json!({"resume":true}), json!({}), &[]);
+    tolerant::<CoreStopParams>(json!({"resume":true,"for_good":true,"fresh_ms":5000}), json!({}), &[]);
+    tolerant::<CoreStopParams>(json!({"resume":false,"removed":true}), json!({}), &[]);
 
     for reply in [
         json!({"id":1,"ok":{"a":1}}),

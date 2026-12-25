@@ -1,0 +1,73 @@
+//! Where the keyboard focus goes. Without a focused view that is drawn no key reaches the window's root, and so no shortcut
+//! works (AC-KEY-17): whoever cannot say where the focus goes leaves it to [`RootView::focus_shown`], and so does GPUI once
+//! the focused view is not drawn any more.
+//!
+//! What opens over the page remembers its invoker, the [`RootView::chrome_focus`] of that moment. A press with the pointer
+//! gives a button of the chrome no focus (`ui::tabs::keep_focus`), so what it opened returns the keys to where they were;
+//! only a button reached with the keyboard gets them back.
+
+use gpui::{Context, FocusHandle, Focusable as _, Window};
+
+use super::RootView;
+
+impl RootView {
+    /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
+    pub(super) fn chrome_focus(&self, window: &Window, cx: &gpui::App) -> Option<FocusHandle> {
+        let focused = window.focused(cx)?;
+        let terminal = self
+            .active_tab()
+            .and_then(|id| self.terminal_view(id))
+            .is_some_and(|view| view.focus_handle(cx) == focused);
+        (!terminal && focused != self.focus).then_some(focused)
+    }
+
+    /// Where the keys belong while something is open over the page: in the topmost of it, as it is drawn.
+    fn overlay_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
+        let of = |handle: FocusHandle| Some(handle);
+        None.or_else(|| of(self.ask_view()?.focus_handle(cx)))
+            .or_else(|| of(self.edit_modal()?.focus_handle(cx)))
+            .or_else(|| of(self.dialog.as_ref()?.focus_handle(cx)))
+            .or_else(|| of(self.server_dialog()?.focus_handle(cx)))
+            .or_else(|| of(self.palette.as_ref()?.focus_handle(cx)))
+            .or_else(|| of(self.errors.view()?.focus_handle(cx)))
+            .or_else(|| of(self.skills.as_ref()?.focus_handle(cx)))
+            .or_else(|| of(self.usage_popover()?.focus_handle(cx)))
+    }
+
+    /// The focus to what the user has in front: the topmost thing open, else the settings page, else the visible
+    /// terminal, else the window itself, where the shortcuts work.
+    pub(super) fn focus_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handle) = self.overlay_focus(cx) {
+            window.focus(&handle, cx);
+            return;
+        }
+        if let Some(page) = self.settings().cloned() {
+            page.update(cx, |page, cx| page.refocus(window, cx));
+            return;
+        }
+        let terminal = self.session.as_ref().is_some_and(|s| {
+            let active = s.active.as_deref();
+            active.is_some_and(|id| s.mirrors.focus(id, window, cx))
+        });
+        if !terminal {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Focus back to `invoker` (AC-TERM-08, AC-KEY-07) while it is still drawn and nothing else is open, else to what is
+    /// shown.
+    pub(super) fn refocus(&mut self, invoker: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        match invoker.filter(|handle| handle.is_rendered(window) && self.overlay_focus(cx).is_none()) {
+            Some(handle) => window.focus(&handle, cx),
+            None => self.focus_shown(window, cx),
+        }
+    }
+
+    /// Focus back to the invoker of the closed palette, dialog or page: the chrome stop it was opened from, else the
+    /// terminal, which it no longer covers. One that was open over a page returns to that page.
+    pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.push_views(window, cx);
+        let invoker = if self.page_open() { None } else { self.invoker.take() };
+        self.refocus(invoker, window, cx);
+    }
+}

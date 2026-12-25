@@ -28,11 +28,12 @@ sha2 = "0.11"
 [target.'cfg(unix)'.dependencies]
 # Process identity and cleanup without `unsafe`: `/proc` start times are read as files, but SIGKILL, the child
 # subreaper, `waitpid` of reparented orphans, FIFOs (`mknodat`) and the fake harness's raw mode need syscalls.
+# `net`: the small receive buffer of the relay's sockets (`src/relay.rs`).
 # `pty`: the raw PTY ceiling of the `cat` 100 MB perf row (`tests/perf_m1.rs`); the daemon enables it already.
-rustix = { version = "1.1", features = ["fs", "process", "pty", "termios"] }
+rustix = { version = "1.1", features = ["fs", "net", "process", "pty", "termios"] }
 # `zk-test-block` and the fake harness exit 0 on SIGTERM/SIGHUP and ignore SIGHUP with `--ignore-hup`: safe signal
 # registration (the registry it wraps is already in the tree through the daemon).
-signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 
 # `FakeSessionBus` (`src/bus.rs`, testing/E2E.md §2.1): the fake StatusNotifierWatcher and the tray-menu clicks on a
 # private session bus, blocking (no async runtime); the same zbus and features as the app's tray (already in the tree).
@@ -52,30 +53,37 @@ uds_windows = "=1.2.1"
 [[bin]]
 name = "zk-test-block"
 path = "src/bin/zk-test-block.rs"
+test = false
 
 [[bin]]
 name = "zk-test-serve"
 path = "src/bin/zk-test-serve.rs"
+test = false
 
 [[bin]]
 name = "zk-emit"
 path = "src/bin/zk-emit.rs"
+test = false
 
 [[bin]]
 name = "zk-fake-harness"
 path = "src/bin/zk-fake-harness.rs"
+test = false
 
 [[bin]]
 name = "git-shim"
 path = "src/bin/git-shim.rs"
+test = false
 
 [[bin]]
 name = "zk-probe"
 path = "src/bin/zk-probe.rs"
+test = false
 
 [[bin]]
 name = "zk-holder-audit"
 path = "src/bin/zk-holder-audit.rs"
+test = false
 
 # The kit's own helper programs against real pipes and PTY-less stdio (no daemon).
 [[test]]
@@ -86,6 +94,22 @@ path = "tests/helpers.rs"
 [[test]]
 name = "fake_harness"
 path = "tests/fake_harness.rs"
+
+# The SSH test bed: a local `sshd` and the relay (no daemon; needs the `sshd` capability).
+[[test]]
+name = "sshd_relay"
+path = "tests/sshd_relay.rs"
+
+# A server that restarts, reached over `ssh` (needs the `sshd` capability).
+[[test]]
+name = "ssh_reboot"
+path = "tests/ssh_reboot.rs"
+required-features = ["test-hooks"]
+
+# What outlives the last login on a real server (needs the `ssh-server` capability and `just e2e-build-wsl`).
+[[test]]
+name = "ssh_lifetime"
+path = "tests/ssh_lifetime.rs"
 
 # The kit itself against the `test-hooks` daemon of `target/e2e/bin/` (an int suite: `just test-int`).
 [[test]]

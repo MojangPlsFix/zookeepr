@@ -71,7 +71,7 @@ impl RootView {
             self.relaunch(env, None, window.as_deref_mut(), cx);
             if let Some(s) = self.session.as_mut() {
                 s.envs[env].forget();
-                s.stale[env] = false;
+                s.envs[env].stale = false;
             }
         }
         self.add_distro_envs(cx);
@@ -90,7 +90,7 @@ impl RootView {
             if self
                 .session
                 .as_ref()
-                .is_some_and(|s| !s.linked[env] && s.envs[env].spec.launch.is_some())
+                .is_some_and(|s| !s.envs[env].linked && s.envs[env].spec.launch.is_some())
             {
                 self.connect_shown(env, name, cx);
             }
@@ -99,7 +99,7 @@ impl RootView {
         cx.notify();
     }
 
-    fn env_index(&self, id: &str) -> Option<usize> {
+    pub(super) fn env_index(&self, id: &str) -> Option<usize> {
         self.session.as_ref()?.envs.iter().position(|e| e.spec.id == id)
     }
 }

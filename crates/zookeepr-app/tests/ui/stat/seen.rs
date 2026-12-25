@@ -7,7 +7,11 @@ use zookeepr_app::vm::{status::shown, tabs::TabStatus};
 
 use super::{assert_glyph, focus, status, token};
 use crate::{
-    harness::{Scenario, Spec, case, fake_core::real_id, render::Driver},
+    harness::{
+        Scenario, Spec, case,
+        fake_core::{Extra, real_id},
+        render::Driver,
+    },
     tree::root_of,
 };
 
@@ -85,35 +89,41 @@ fn ac_stat_10_leaving_the_settings_for_another_worktree_does_not_see_the_covered
     );
 }
 
+/// A finished agent beside t_zk_codex whose tab is shown in the unfocused window of `s-unfocused` (the seeded one
+/// stays unseen for the cases after this one).
+fn shown_unfocused() -> (Driver, Extra, String) {
+    let mut d = Scenario::new("s-unfocused").open();
+    assert!(!d.window_active());
+    let extra = d.add_agent("t_zk_codex", "Finished agent", &[("done", "All tests pass")]);
+    let id = extra.id.clone();
+    wait(&mut d, "the app to list the new tab", |d| glyph_of(d, &id).is_some());
+    assert_eq!(
+        glyph_of(&mut d, &id),
+        Some(TabStatus::Done),
+        "an unseen result shows done"
+    );
+
+    // Show the tab in the unfocused window.
+    let worktree = real_id("base-c3", "w_zk_main");
+    d.click(&format!("panel.tree.row:{worktree}"));
+    let tab = format!("tabs.tab:{id}");
+    wait(&mut d, "the tab in the strip", |d| d.capture().has_id(&tab));
+    d.click(&tab);
+    (d, extra, id)
+}
+
 /// AC-STAT-10 (s-unfocused): a finished agent's tab is shown while the window is unfocused: its glyph stays
 /// `done`, and the core is told `focused:false`. Focusing the window sends `focused:true` for the same tab and the
 /// glyph turns idle.
 #[test]
-fn ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window() {
+fn ac_stat_10_a_result_stays_unseen_while_unfocused_or_under_a_page() {
     case(
-        "ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window",
+        "ac_stat_10_a_result_stays_unseen_while_unfocused_or_under_a_page",
         Some("AC-STAT-10"),
         "s-unfocused",
         "interact",
         || {
-            let mut d = Scenario::new("s-unfocused").open();
-            assert!(!d.window_active());
-            // A finished agent beside t_zk_codex (the seeded one stays unseen for the cases after this one).
-            let mut extra = d.add_agent("t_zk_codex", "Finished agent", &[("done", "All tests pass")]);
-            let id = extra.id.clone();
-            wait(&mut d, "the app to list the new tab", |d| glyph_of(d, &id).is_some());
-            assert_eq!(
-                glyph_of(&mut d, &id),
-                Some(TabStatus::Done),
-                "an unseen result shows done"
-            );
-
-            // Show the tab in the unfocused window.
-            let worktree = real_id("base-c3", "w_zk_main");
-            d.click(&format!("panel.tree.row:{worktree}"));
-            let tab = format!("tabs.tab:{id}");
-            wait(&mut d, "the tab in the strip", |d| d.capture().has_id(&tab));
-            d.click(&tab);
+            let (mut d, mut extra, id) = shown_unfocused();
             wait(&mut d, "app.view to name the tab", |_| {
                 extra.app_view() == (Some(id.clone()), false)
             });
@@ -136,6 +146,23 @@ fn ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window(
                     extra.app_view() == (Some(id.clone()), false)
                 });
             }
+        },
+    );
+}
+
+#[test]
+fn ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window() {
+    case(
+        "ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window",
+        Some("AC-STAT-10"),
+        "s-unfocused",
+        "interact",
+        || {
+            let (mut d, mut extra, id) = shown_unfocused();
+            wait(&mut d, "app.view to name the tab", |_| {
+                extra.app_view() == (Some(id.clone()), false)
+            });
+            let glyph = format!("tabs.tab.glyph:{id}");
 
             // Focus the window: the same tab, now focused, is seen.
             focus(&mut d);

@@ -19,6 +19,7 @@ fn agent(tab: &str, status: TabStatus, since_ms: u64) -> Session {
         markable: false,
         msg: None,
         since_ms: Some(since_ms),
+        known_ms: 0,
     }
 }
 
@@ -95,7 +96,7 @@ fn ac_tray_02_the_whole_menu() {
         (Kind::Separator, "", None),
         (Kind::Default, "Open zookeepr", command(TrayCommand::Open)),
         (Kind::Item, "Settings", Some(Action::Settings)),
-        (Kind::Item, "Update to 0.2.0", Some(Action::Update)),
+        (Kind::Item, "Update to 0.2.0…", Some(Action::Update)),
         (Kind::Separator, "", None),
         (Kind::Item, "Quit (terminals keep running)", command(TrayCommand::Quit)),
         (

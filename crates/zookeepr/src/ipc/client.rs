@@ -40,8 +40,13 @@ const POLL: Duration = Duration::from_millis(10);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoreCmd {
     Status,
-    Stop,
-    Restart { if_idle: bool },
+    /// `removed`: zookeepr leaves this computer, which the apps are told.
+    Stop {
+        removed: bool,
+    },
+    Restart {
+        if_idle: bool,
+    },
 }
 
 /// One management connection.
@@ -234,7 +239,11 @@ fn stop_records(layout: &Layout) -> Result<(), String> {
     let Some(mut model) = model else {
         return Ok(());
     };
-    let stop = StopKind::Stop { resume: false };
+    let stop = StopKind::Stop {
+        resume: false,
+        for_good: false,
+        removed: false,
+    };
     model
         .set_terminal_states(|rec| final_state(stop, &rec.state, false))
         .map(drop)
@@ -252,6 +261,7 @@ pub fn clear_errors(layout: &Layout) -> Option<ErrorsCleared> {
 
 /// Runs a management command against the instance at `layout`; returns the exit code.
 pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
+    let stops = matches!(cmd, CoreCmd::Stop { .. });
     let env = launch::caller_env();
     let mut mgmt = match Mgmt::connect(&env, &layout.socket) {
         Ok(mgmt) => mgmt,
@@ -259,14 +269,14 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
         Err(err) if err.kind() == io::ErrorKind::InvalidData => return transport(err.to_string()),
         // Terminals a PTY holder kept after its core died: a core adopts them first, so they stop like any other
         // (their records say `stopped`, never resumed).
-        Err(_) if cmd == CoreCmd::Stop && holder::any_live(layout) => match start_own_build(layout)
+        Err(_) if stops && holder::any_live(layout) => match start_own_build(layout)
             .map_err(io::Error::other)
             .and_then(|()| Mgmt::connect(&env, &layout.socket))
         {
             Ok(mgmt) => mgmt,
             Err(err) => return transport(format!("cannot start a core to stop the held terminals ({err})")),
         },
-        Err(err) if cmd == CoreCmd::Stop && blocked(&env, layout, &err).is_none() => match stop_idle(&env, layout) {
+        Err(err) if stops && blocked(&env, layout, &err).is_none() => match stop_idle(&env, layout) {
             Some(mgmt) => mgmt,
             None => return unreachable_core(&env, layout, cmd, &err),
         },
@@ -274,7 +284,8 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
     };
     let (method, params) = match cmd {
         CoreCmd::Status => (CORE_STATUS, json!({})),
-        CoreCmd::Stop => (CORE_STOP, json!({})),
+        CoreCmd::Stop { removed: false } => (CORE_STOP, json!({})),
+        CoreCmd::Stop { removed: true } => (CORE_STOP, json!({"removed":true})),
         CoreCmd::Restart { if_idle } => (CORE_RESTART, json!({"if_idle":if_idle})),
     };
     let result = match mgmt.call(method, params) {
@@ -290,9 +301,7 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
     if !wait_lock_free(layout) {
         return transport("the core did not exit");
     }
-    if cmd != CoreCmd::Stop
-        && let Err(err) = start_own_build(layout)
-    {
+    if !stops && let Err(err) = start_own_build(layout) {
         return transport(format!("cannot start the new core: {err}"));
     }
     print_ok(&result)
@@ -335,7 +344,7 @@ mod tests {
         });
         // Status would say `running:false` (exit 0) for no core at all.
         assert_eq!(run(&layout, CoreCmd::Status), EXIT_TRANSPORT);
-        assert_eq!(run(&layout, CoreCmd::Stop), EXIT_TRANSPORT);
+        assert_eq!(run(&layout, CoreCmd::Stop { removed: false }), EXIT_TRANSPORT);
         let err = Mgmt::connect(&env, &layout.socket).err().expect("refused").to_string();
         assert!(err.ends_with(r#"reply: {"hi":1}"#), "{err}");
         let _ = std::fs::remove_dir_all(&dir);

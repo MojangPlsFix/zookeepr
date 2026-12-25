@@ -7,9 +7,11 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{Agent, AgentList, AgentSpawned, AgentWait};
+use zookeepr_proto::app_ask::{AppAsk, EnvRow, UpdateChecked};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Hello, Refused, Welcome};
+use zookeepr_proto::linger::LingerResult;
 use zookeepr_proto::mgmt::CoreStatus;
 use zookeepr_proto::model::{ProjectView, TerminalRec};
 use zookeepr_proto::msg::{DaemonMsg, Event, Reply, Settings, StatusResult, TerminalInfo, decode_daemon_msg};
@@ -20,10 +22,23 @@ use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
 use zookeepr_proto::worktree::WorktreeRemoved;
 
 /// Enums read from the wire that need no unknown case, and why.
-const EXEMPT: [(&str, &str); 5] = [
+const EXEMPT: [(&str, &str); 9] = [
+    (
+        "Checked",
+        "`zookeepr app-update check` of the app's own installation prints it",
+    ),
+    (
+        "CheckFailure",
+        "`zookeepr app-update check` of the app's own installation prints it",
+    ),
     ("Handshake", "which message this is: the protocol itself"),
     ("Reply", "which message this is: the protocol itself"),
     ("OpOutcome", "ok or err: the reply shape, the protocol itself"),
+    (
+        "FromAsk",
+        "which message this is, between the app and the `zookeepr` of its own bridge",
+    ),
+    ("ToAsk", "as `FromAsk`"),
     ("EnvId", "an id: a client names the environment it connects to"),
     ("Raw", "the private reader of `AutoBool`"),
 ];
@@ -180,6 +195,7 @@ fn table() -> Vec<Message> {
             ],
         ),
         message::<SetupAnswer>(json!({"answer":"not_now"}), &[("Answer", "/answer")]),
+        message::<LingerResult>(json!({"state":"kept"}), &[("LingerState", "/state")]),
         message::<Reading>(
             json!({"provider":"claude","env":"native","windows":[{"kind":"weekly","used_pct":1.0,"window_min":1}],
                 "status":"error","failure":"network","source":"codex_http","observed_at_ms":1,"checked_at_ms":2}),
@@ -220,6 +236,19 @@ fn table() -> Vec<Message> {
         message::<SessionUpdateParams>(
             json!({"op":"start","harnesses":[{"harness":"x","round":1}]}),
             &[("SessionUpdateOp", "/op")],
+        ),
+        message::<AppAsk>(json!({"op":{"do":"env_list"}}), &[("AppOp", "/op/do")]),
+        event(
+            json!({"ev":"app.asked","seq":1,"ask":1,"op":{"do":"env_list"}}),
+            &[("AppOp", "/op/do")],
+        ),
+        message::<UpdateChecked>(
+            json!({"installed":"1.0.0","state":"newer"}),
+            &[("UpdateState", "/state")],
+        ),
+        message::<EnvRow>(
+            json!({"id":"native","name":"Linux","kind":"native","state":"connected","shown":true}),
+            &[("EnvRowKind", "/kind"), ("EnvRowState", "/state")],
         ),
         message::<Settings>(
             json!({"agents":{"codex_no_daemon":"auto","update_before_resume":"ask"}}),

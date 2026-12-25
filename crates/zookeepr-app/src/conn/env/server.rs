@@ -1,0 +1,131 @@
+//! What is different about an environment that is a server over SSH: which states it has, what they say, and the one change
+//! the user can have made there (`core.linger`). The decisions are `vm/server_state.rs`.
+
+use serde_json::{Value, json};
+use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::linger::{CORE_LINGER, LingerResult};
+use zookeepr_proto::model::EnvId;
+
+use super::refusal::refused;
+use super::{EnvConn, Pending, Update};
+use crate::conn::Before;
+use crate::vm::conn_state::{Banner, Phase};
+use crate::vm::env_chooser::{self, Notice};
+use crate::vm::rail::EnvState;
+use crate::vm::server::{Destination, Server};
+use crate::vm::server_state::{self, Linger, Link};
+
+impl EnvConn {
+    /// The server this environment is.
+    fn server(&self) -> Option<Server> {
+        let Ok(EnvId::Ssh(key)) = self.spec.id.parse() else {
+            return None;
+        };
+        let deploy = self.spec.launch.as_ref().and_then(|launch| launch.deploy.as_ref());
+        let destination = match deploy {
+            Some(Before::Server(ssh)) => ssh.destination.clone(),
+            Some(Before::Distro(_)) | None => Destination::new(key.as_str()).ok()?,
+        };
+        Some(Server {
+            key,
+            destination,
+            name: Some(self.spec.name.clone()),
+        })
+    }
+
+    fn server_link<'a>(&'a self, server: &'a Server) -> Link<'a> {
+        Link {
+            server,
+            phase: self.state.phase(),
+            reason: self.state.reason(),
+            asked: self.state.asked(),
+            asking: self.state.asked() && self.link.is_some() && !self.answered,
+            installing: self.installing,
+        }
+    }
+
+    /// The rail's state.
+    pub fn rail_state(&self) -> EnvState {
+        if self.state.is_stopped() {
+            return EnvState::Stopped;
+        }
+        match self.server() {
+            Some(server) => server_state::rail_state(&self.server_link(&server), self.linked),
+            None => env_chooser::env_state(self.state.phase(), self.linked),
+        }
+    }
+
+    /// The banner above the terminal at `now`.
+    pub fn banner(&self, now: u64) -> Option<Banner> {
+        let banner = self.state.banner(now, &self.spec.name);
+        let Some(server) = self.server() else { return banner };
+        match banner {
+            Some(Banner::Degraded { .. }) => {
+                let core = self.welcome.as_ref();
+                let offered = core.is_some_and(|core| core.features.iter().any(|f| f == CORE_LINGER));
+                Some(Banner::Server(server_state::logout_banner(
+                    &server,
+                    offered,
+                    &self.linger,
+                )))
+            }
+            Some(Banner::Disconnected | Banner::NotRunning) => {
+                server_state::banner(&self.server_link(&server)).map(Banner::Server)
+            }
+            Some(Banner::Stopped) if self.state.is_removed() => {
+                Some(Banner::Server(server_state::gone_banner(&server)))
+            }
+            Some(Banner::Stopped) => Some(Banner::Server(server_state::stopped_banner(&server))),
+            Some(Banner::Update { .. } | Banner::SafeMode | Banner::Taken { .. } | Banner::Server(_)) | None => banner,
+        }
+    }
+
+    /// The muted second line of the rail's tooltip at `now`.
+    pub fn note(&self, now: u64) -> Option<String> {
+        let Some(server) = self.server() else {
+            return self.state.note(now, &self.spec.name);
+        };
+        if self.state.is_stopped() {
+            return None;
+        }
+        if self.state.phase() == Phase::Connected {
+            return self.state.degraded().then(|| server_state::ends(&server));
+        }
+        server_state::note(&self.server_link(&server))
+    }
+
+    /// The panel's line while the environment is in rail state `state` and cannot be used.
+    pub fn panel_notice(&self, state: EnvState, now: u64) -> Option<Notice> {
+        if !self.on_server() {
+            return env_chooser::notice(&self.spec.id, &self.spec.name, state);
+        }
+        let told = matches!(self.banner(now), Some(Banner::Server(_)));
+        server_state::panel_notice(&self.spec.name, state, self.installing, told)
+    }
+
+    /// `core.linger`: the server keeps the user's programs after he disconnects. Only for his click; one at a time.
+    pub fn keep_running(&mut self) -> bool {
+        if !self.on_server() || self.linger == Linger::Asked || !self.request(CORE_LINGER, json!({}), Pending::Linger) {
+            return false;
+        }
+        self.linger = Linger::Asked;
+        true
+    }
+
+    /// The answer to [`EnvConn::keep_running`]. That it worked came as a `core` event before, which ends the banner.
+    pub(super) fn lingers(&mut self, reply: Result<Value, &ErrorBody>) -> Vec<Update> {
+        let mut updates = vec![Update::Phase];
+        self.linger = match reply.map(serde_json::from_value::<LingerResult>) {
+            Ok(Ok(LingerResult { state })) => Linger::Told(state),
+            Ok(Err(error)) => {
+                tracing::error!(%error, "an answer about linger that cannot be read");
+                Linger::Untold
+            }
+            Err(error) => {
+                updates.extend(refused(CORE_LINGER, error));
+                Linger::Untold
+            }
+        };
+        updates
+    }
+}

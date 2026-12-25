@@ -320,9 +320,11 @@ mod imp {
         }
     }
 
+    /// The home above `exe`, which is in its `fakebin/` or, behind an npm shim, in a package there.
     fn home_of(exe: &Path) -> Option<PathBuf> {
-        let dir = exe.parent()?;
-        (dir.file_name()? == "fakebin").then(|| dir.parent().map(Path::to_path_buf))?
+        let mut dirs = exe.ancestors().skip(1);
+        dirs.find(|dir| dir.file_name().is_some_and(|name| name == "fakebin"))?;
+        dirs.next().map(Path::to_path_buf)
     }
 
     fn start(args: &[String]) -> Result<i32, String> {

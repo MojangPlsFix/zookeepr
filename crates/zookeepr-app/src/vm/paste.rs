@@ -7,9 +7,11 @@
 //! src/terminal/drag_paths.rs `quote_paths`/`validate_paths`, Apache-2.0) and Orca (`sanitizeBracketedPasteText`,
 //! the image-path rule of `terminal-drop-path-writer.ts`); see DECISIONS "Paste, image paste and drops".
 
+use zookeepr_proto::model::EnvId;
+
 use crate::vm::close::{Action, Dialog};
 use crate::vm::tabs::Harness;
-use crate::vm::wsl_id::{self, DEFAULT_AUTOMOUNT_ROOT};
+use crate::vm::wsl_id::DEFAULT_AUTOMOUNT_ROOT;
 
 /// What ESC becomes in pasted text: the visible SYMBOL FOR ESCAPE (Orca), so no pasted sequence (a nested
 /// `ESC[20ESC[201~1~` included) can end the bracketed paste early or drive the terminal.
@@ -43,6 +45,8 @@ pub struct PasteTarget {
     pub shell: ShellKind,
     /// Set for a terminal in a WSL distro: the app's Windows paths are translated into it.
     pub wsl: Option<WslTarget>,
+    /// The name of the server a terminal runs on, which has none of this computer's files and addresses.
+    pub server: Option<String>,
     /// The harness in front ([`crate::vm::status::harness_of`]): its input box takes paths its own way.
     pub harness: Option<Harness>,
     /// The terminal's core takes `terminal.put_file`.
@@ -50,7 +54,7 @@ pub struct PasteTarget {
 }
 
 impl PasteTarget {
-    /// The target of a terminal in environment `env` (`native`, `wsl:<distro>`) whose core reports default shell
+    /// The target of a terminal in environment `env` whose core reports default shell
     /// `shell` and, for a distro, `automount_root` (default `/mnt/`). `host_windows`: the app runs on Windows, so the
     /// native environment's shell is PowerShell or cmd.
     pub fn new(
@@ -61,18 +65,23 @@ impl PasteTarget {
         harness: Option<Harness>,
         takes_files: bool,
     ) -> PasteTarget {
-        let wsl = wsl_id::distro_of(env).map(|distro| WslTarget {
-            distro: distro.to_owned(),
-            automount_root: automount_root.unwrap_or(DEFAULT_AUTOMOUNT_ROOT).to_owned(),
-        });
-        let shell = if wsl.is_some() || !host_windows {
-            ShellKind::Posix
-        } else {
-            windows_shell(shell)
+        let mut server = None;
+        let (shell, wsl) = match env.parse() {
+            Ok(EnvId::Wsl(distro)) => {
+                let automount_root = automount_root.unwrap_or(DEFAULT_AUTOMOUNT_ROOT).to_owned();
+                (ShellKind::Posix, Some(WslTarget { distro, automount_root }))
+            }
+            Ok(EnvId::Ssh(key)) => {
+                server = Some(key.to_string());
+                (ShellKind::Posix, None)
+            }
+            Ok(EnvId::Native) | Err(_) if host_windows => (windows_shell(shell), None),
+            Ok(EnvId::Native) | Err(_) => (ShellKind::Posix, None),
         };
         PasteTarget {
             shell,
             wsl,
+            server,
             harness,
             takes_files,
         }
@@ -97,21 +106,21 @@ pub enum Clip {
     /// Its text, as a text paste.
     Text(String),
     /// Copied files (Explorer `Ctrl+C`, `CF_HDROP`), pasted like a drop of them.
-    Files(Vec<String>),
+    Files,
     /// An image and nothing else: [`image_route`] decides.
     Image,
     /// Nothing pasteable: the chord goes to the program as its own key.
     Nothing,
 }
 
-/// What a paste chord pastes from a clipboard of text entries `texts`, copied `files` and (`image`) an image:
+/// What a paste chord pastes from a clipboard of text entries `texts`, copied files (`files`) and an image (`image`):
 /// the text, else the files, else the image (DECISIONS 2026-12-18 and 2026-12-19).
-pub fn clip<'a>(texts: impl IntoIterator<Item = &'a str>, files: Vec<String>, image: bool) -> Clip {
+pub fn clip<'a>(texts: impl IntoIterator<Item = &'a str>, files: bool, image: bool) -> Clip {
     let text: String = texts.into_iter().collect();
     if !text.is_empty() {
         Clip::Text(text)
-    } else if !files.is_empty() {
-        Clip::Files(files)
+    } else if files {
+        Clip::Files
     } else if image {
         Clip::Image
     } else {
@@ -354,8 +363,8 @@ pub enum ImageError {
     Unsupported,
     /// The bytes do not decode.
     Decode(String),
-    /// Larger than the core takes once PNG.
-    TooLarge,
+    /// Larger than this many bytes once PNG.
+    TooLarge(usize),
 }
 
 impl std::fmt::Display for ImageError {
@@ -363,11 +372,7 @@ impl std::fmt::Display for ImageError {
         match self {
             ImageError::Unsupported => f.write_str("Can't paste this kind of image."),
             ImageError::Decode(err) => write!(f, "Can't read the image on the clipboard: {err}"),
-            ImageError::TooLarge => write!(
-                f,
-                "Can't paste the image: it is larger than {} MiB.",
-                zookeepr_proto::terminal::PUT_FILE_MAX >> 20
-            ),
+            ImageError::TooLarge(max) => write!(f, "Can't paste the image: it is larger than {} MiB.", max >> 20),
         }
     }
 }
@@ -397,11 +402,13 @@ pub fn png_bytes(format: ImageFormat, bytes: Vec<u8>, max: usize) -> Result<Vec<
         }
     };
     if png.len() > max {
-        return Err(ImageError::TooLarge);
+        return Err(ImageError::TooLarge(max));
     }
     Ok(png)
 }
 
+pub mod send;
+pub mod sends;
 pub mod uploads;
 
 #[cfg(test)]

@@ -65,6 +65,13 @@ impl<D: Document> Saver<D> {
         lock(&self.0.waiting).as_ref().is_some_and(|waiting| waiting.failed)
     }
 
+    /// Deletes the file, after a write under way on another thread, and drops what waits.
+    pub fn delete(&self) -> std::io::Result<()> {
+        let _writing = lock(&self.0.writing);
+        lock(&self.0.waiting).take();
+        self.0.store.delete()
+    }
+
     /// Writes the document that waits, after a write under way on another thread. One that could not be written waits
     /// again unless a newer one does; one the store refuses is dropped.
     pub fn write(&self) -> Result<(), SaveError> {

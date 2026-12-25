@@ -17,6 +17,7 @@ use crate::vm::close;
 use crate::vm::rail::{EnvState, NATIVE_ID};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::setup::{self, Env, Known, Offer, Plan, RUNNING, Reply, Run, SUMMARY_MS, SetupCall};
+use crate::vm::trust;
 
 /// The state of an environment for what is asked of its core: a connected one that is being restarted into this app's
 /// build takes no request yet, so it is starting.
@@ -25,6 +26,18 @@ pub(super) fn serving(rail: EnvState, conn: Option<&EnvConn>) -> EnvState {
         EnvState::Connected if conn.is_some_and(|conn| !conn.admits()) => EnvState::Starting,
         state => state,
     }
+}
+
+/// Whether what environment `id` offers may open over the window: a question takes the keys, so a server's comes only
+/// while it is selected.
+pub(super) fn may_ask(s: &Session, id: &str) -> bool {
+    s.env().spec.id == id || !trust::is_server(id)
+}
+
+/// Of `envs`, those that may ask now.
+fn asking<'a>(s: &Session, mut envs: Vec<Env<'a>>) -> Vec<Env<'a>> {
+    envs.retain(|env| may_ask(s, &env.id));
+    envs
 }
 
 /// The rail's environments with what each core told of its setup.
@@ -46,6 +59,12 @@ fn envs_of<'a>(s: &'a Session, cx: &gpui::App) -> Vec<Env<'a>> {
 impl RootView {
     fn setup_envs(&self, cx: &gpui::App) -> Vec<Env<'_>> {
         self.session.as_ref().map_or_else(Vec::new, |s| envs_of(s, cx))
+    }
+
+    /// The environments that may ask now ([`may_ask`]).
+    fn asking_envs(&self, cx: &gpui::App) -> Vec<Env<'_>> {
+        let s = self.session.as_ref();
+        s.map_or_else(Vec::new, |s| asking(s, envs_of(s, cx)))
     }
 
     /// Sends `call` to environment `id`; false when its core cannot take it.
@@ -121,11 +140,17 @@ impl RootView {
 
     /// Whether something that opens on its own has to wait: there is no window, or something else is open in it.
     pub(super) fn covered(&self) -> bool {
+        self.ask_view().is_some() || self.covered_for_question()
+    }
+
+    /// Whether a question of `ssh` has to wait: it comes before everything else that opens on its own.
+    pub(super) fn covered_for_question(&self) -> bool {
         self.window.is_none()
             || self.palette.is_some()
             || self.dialog.is_some()
             || self.terminal_covered()
             || self.edit_modal().is_some()
+            || self.typing_server()
             || self.usage.is_some()
             || self.update_card().is_some()
     }
@@ -133,6 +158,10 @@ impl RootView {
     /// After every change of the root: once what covered the window is gone, however it closed, what waited for it opens,
     /// unless the close itself opens something else.
     pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_given_up(window, cx);
+        self.settle_app_asks(cx);
+        self.follow_unstopped(window, cx);
+        self.follow_question(window, cx);
         let covered = self.covered();
         if std::mem::replace(&mut self.was_covered, covered) && !covered {
             cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
@@ -142,6 +171,7 @@ impl RootView {
     /// Opens what waited for a window with nothing else open: the question sessions wait for first, then the setup's, else
     /// what the update notice has to say.
     pub(super) fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_question(window, cx);
         self.was_covered = self.covered();
         self.tell_failed_updates(cx);
         self.ask_update_first(window, cx);
@@ -158,7 +188,7 @@ impl RootView {
         if !asked && (self.setup_run.is_some() || self.update_first.is_some() || self.covered()) {
             return;
         }
-        let question = match setup::offer(&self.setup_envs(cx), NATIVE_ID) {
+        let question = match self.setup_offer(cx) {
             None => return,
             Some(Offer::Question { hooks }) => Some(setup::question(hooks)),
             Some(Offer::Bar(_)) => None,
@@ -276,7 +306,7 @@ impl RootView {
 
     /// The bar that offers what appeared after the first answer (`term.setup`).
     pub(super) fn setup_bar(&self, s: &Session, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(Offer::Bar(text)) = setup::offer(&envs_of(s, cx), NATIVE_ID) else {
+        let Some(Offer::Bar(text)) = setup::offer(&asking(s, envs_of(s, cx)), NATIVE_ID) else {
             return None;
         };
         let actions = Reply::ALL.map(|reply| {
@@ -284,7 +314,7 @@ impl RootView {
                 format!("term.setup.action:{}", reply.label()),
                 reply.label().to_owned(),
                 cx.listener(move |this, _, window, cx| {
-                    let plan = Plan::Offered(setup::offered(&this.setup_envs(cx)));
+                    let plan = Plan::Offered(setup::offered(&this.asking_envs(cx)));
                     this.setup_reply(reply, plan, window, cx);
                 }),
             )
@@ -303,6 +333,6 @@ impl RootView {
 
     /// What is offered and whether a "Set up all" runs, for tests and the e2e control channel.
     pub fn setup_offer(&self, cx: &gpui::App) -> Option<Offer> {
-        setup::offer(&self.setup_envs(cx), NATIVE_ID)
+        setup::offer(&self.asking_envs(cx), NATIVE_ID)
     }
 }

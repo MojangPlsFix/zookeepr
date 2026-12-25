@@ -3,9 +3,11 @@ use std::sync::mpsc::{self, Receiver};
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::frame::{Decoder, Frame, Kind, Origin, Payload};
 use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, Persistence};
+use zookeepr_proto::msg::EVENTS_SUBSCRIBE;
 use zookeepr_proto::msg::{
     CORE_SETTINGS, ClientMsg, DISPLAY_SET, DaemonMsg, Event, EventBody, RecordKind, Reply, Response, decode_client_msg,
 };
+use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE};
 
 use super::*;
 use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
@@ -43,7 +45,7 @@ fn methods(frames: &[Frame]) -> Vec<(u64, String)> {
         .filter(|f| f.kind() == Kind::Msg)
         .map(|f| match decode_client_msg(f.payload()).expect("client msg") {
             ClientMsg::Hello(h) => {
-                assert_eq!((h.proto, h.client), (PROTO, Role::App));
+                assert_eq!((h.proto, h.client), (PROTO, zookeepr_proto::handshake::Role::App));
                 (0, "hello".to_owned())
             }
             ClientMsg::Request(r) => (r.id, r.m),
@@ -272,36 +274,6 @@ fn no_welcome_within_45s_ends_attempt() {
     assert_eq!(c.state.phase(), Phase::Connected);
 }
 
-/// The deadline thread of a spawned attempt queues `NoWelcome` for its link once the deadline passes; a
-/// `welcome` stops it, so a connected app keeps no deadline running.
-#[test]
-fn the_deadline_thread_queues_no_welcome_or_stops() {
-    let spec = EnvSpec {
-        id: "native".into(),
-        name: "Linux".into(),
-        launch: None,
-    };
-    let mut c = EnvConn::new(3, spec, Settings::default(), display((8, 17), (80, 24)));
-    let inbox = Inbox::default();
-    c.state.attempt(0);
-    c.link_no = 7;
-    c.watch(&inbox, CONNECT_TIMEOUT_MS);
-    let got = loop {
-        let mut batch = inbox.drain();
-        if let Some(got) = batch.pop() {
-            break got;
-        }
-        thread::sleep(Duration::from_millis(1));
-    };
-    assert_eq!((got.env, got.link, got.item), (3, 7, Item::NoWelcome));
-
-    let (mut c, _rx, link) = conn();
-    c.watch(&inbox, 0);
-    assert!(c.watchdog.is_some());
-    c.on_item(link, welcome(Persistence::Durable), 1);
-    assert!(c.watchdog.is_none(), "the welcome stops the deadline thread");
-}
-
 /// Attach with LRU: the plan's steps go out as `terminal.attach` and `CLOSE`; frames are routed by stream.
 #[test]
 fn attach_routes_frames_and_detaches_overflow() {
@@ -492,7 +464,7 @@ fn only_hello_goes_out_before_the_core_answers() {
 fn requests_need_a_live_connection() {
     let (mut c, rx, link) = conn();
     sent(&rx);
-    assert_eq!(c.new_terminal(None, None), None, "not welcomed yet");
+    assert_eq!(c.new_terminal(None, &[], None), None, "not welcomed yet");
     c.show(Some("t_a"), (80, 24));
     assert!(sent(&rx).is_empty(), "attach waits for the connection");
     c.on_item(link, welcome(Persistence::Durable), 1);
@@ -503,7 +475,7 @@ fn requests_need_a_live_connection() {
         methods(&sent(&rx)).last().map(|(_, m)| m.clone()),
         Some(TERMINAL_ATTACH.to_owned())
     );
-    let request = c.new_terminal(Some("/srv"), Some((122, 41))).expect("sent");
+    let request = c.new_terminal(Some("/srv"), &[], Some((122, 41))).expect("sent");
     let frames = sent(&rx);
     let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
         panic!()
@@ -527,12 +499,12 @@ fn requests_need_a_live_connection() {
     );
     assert_eq!(c.terminals.len(), 1);
     // A refused `terminal.new` names its request too.
-    let request = c.new_terminal(None, None).expect("sent");
+    let request = c.new_terminal(None, &["x".into()], None).expect("sent");
     let frames = sent(&rx);
     let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
         panic!()
     };
-    assert_eq!(req.p, json!({}), "no size before the terminal area was measured");
+    assert_eq!(req.p, json!({"argv": ["x"]}), "no size before the area was measured");
     let refused = DaemonMsg::Response(Response {
         id: request,
         reply: Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("no shell")),

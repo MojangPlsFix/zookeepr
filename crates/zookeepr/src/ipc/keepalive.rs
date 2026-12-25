@@ -1,10 +1,10 @@
 //! `zookeepr core keepalive` (D7, PLAN §WSL step 4, §Command table): the keeper's Linux half. Its daemon launches
 //! it through `wsl.exe` on the Windows side, and that `wsl.exe` keeps the distro running while this process
-//! lives. It connects to the instance socket (never autostarting a daemon), says `hello` as `keepalive`, and blocks
-//! until the daemon closes the connection, then exits 0, unless a PTY holder of the instance still runs: then it
-//! waits up to 15 s for the next core (a restart hands the terminals over) and keeps the distro up for it. A daemon
-//! that already has a keeper answers `{"refused":{"code":"already",…}}`, printed on stdout; that and no reachable
-//! daemon exit 3.
+//! lives. On a Linux server reached over SSH it keeps a login's session instead (`launch::keep_login`). It connects to
+//! the instance socket (never autostarting a daemon), says `hello` as `keepalive`, and blocks until the daemon closes
+//! the connection, then exits 0, unless a PTY holder of the instance still runs: then it waits up to 15 s for the next
+//! core (a restart hands the terminals over) and keeps the distro up for it. A daemon that already has a keeper answers
+//! `{"refused":{"code":"already",…}}`, printed on stdout; that and no reachable daemon exit 3.
 
 use serde_json::json;
 use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};

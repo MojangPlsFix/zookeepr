@@ -149,8 +149,13 @@ fn status_notify_skill_and_core_map() {
     );
     assert_eq!(wired(&["skill", "remove"]), ("skill.remove", json!({})));
     assert_eq!(planned(&["core", "status"]), Plan::Core(CoreCmd::Status));
-    assert_eq!(planned(&["core", "stop"]), Plan::Stop { force: false });
-    assert_eq!(planned(&["core", "stop", "--force"]), Plan::Stop { force: true });
+    for (args, force, removed) in [
+        (&["core", "stop"][..], false, false),
+        (&["core", "stop", "--force"], true, false),
+        (&["core", "stop", "--removed"], false, true),
+    ] {
+        assert_eq!(planned(args), Plan::Stop { force, removed });
+    }
     assert_eq!(
         planned(&["core", "restart"]),
         Plan::Core(CoreCmd::Restart { if_idle: false })
@@ -212,6 +217,14 @@ fn worktree_and_group_verbs_map() {
     assert_eq!(
         wired(&["worktree", "move", "w_1", "--group", "g"]),
         ("worktree.move", json!({"id":"w_1","group":"g"}))
+    );
+    assert_eq!(
+        wired(&["worktree", "move", "w_1", "--order", "2"]),
+        ("worktree.update", json!({"id":"w_1","order":2}))
+    );
+    assert_eq!(
+        wired(&["project", "move", "app", "0"]),
+        ("project.update", json!({"id":"app","order":0}))
     );
     assert_eq!(
         wired(&["worktree", "remove", "w_1"]),
@@ -316,6 +329,14 @@ fn terminal_verbs_map() {
     assert_eq!(
         wired(&["terminal", "read", "t_1", "--lines", "2000"]),
         ("terminal.read", json!({"id":"t_1","lines":2000}))
+    );
+    assert_eq!(
+        wired(&["terminal", "rename", "t_1", ""]),
+        ("terminal.update", json!({"id":"t_1","title":""}))
+    );
+    assert_eq!(
+        wired(&["terminal", "move", "t_1", "3"]),
+        ("terminal.update", json!({"id":"t_1","order":3}))
     );
     assert_eq!(
         wired(&["terminal", "close", "t_1"]),
@@ -436,7 +457,6 @@ fn usage_errors_are_rejected_by_the_grammar() {
         &["project", "rename", "p_1"],
         &["project", "list", "--env", "native"],
         &["status", "--env", "wsl:Ubuntu"],
-        &["env", "list"],
         &["usage", "report-claude"],
         &["core"],
         &["core", "frobnicate"],
@@ -461,6 +481,10 @@ fn usage_errors_are_rejected_by_the_grammar() {
         &["worktree", "create", "x", "--existing", "y", "--from", "z"],
         &["worktree", "create", "x", "--prompt", "p"],
         &["worktree", "move", "w_1"],
+        &["worktree", "move", "w_1", "--group", "g", "--order", "1"],
+        &["project", "move", "app"],
+        &["terminal", "move", "t_1", "left"],
+        &["terminal", "rename", "t_1"],
         &["group", "rename", "g"],
         &["skill", "install", "--target", "codex"],
         &["skill", "install", "--target"],
@@ -489,7 +513,8 @@ fn help_lists_every_public_noun_and_nothing_internal() {
     // AC-CLI-15 (text half).
     let help = Cli::command().render_long_help().to_string();
     for noun in [
-        "status", "project", "worktree", "group", "terminal", "agent", "notify", "skill", "core",
+        "status", "project", "worktree", "group", "terminal", "agent", "env", "config", "update", "notify", "skill",
+        "core",
     ] {
         assert!(
             help.lines().any(|line| line.trim_start().starts_with(noun)),
@@ -498,7 +523,7 @@ fn help_lists_every_public_noun_and_nothing_internal() {
     }
     for line in help.lines() {
         let word = line.trim_start();
-        assert!(!word.starts_with("env ") && !word.starts_with("usage "), "{line}");
+        assert!(!word.starts_with("usage "), "{line}");
     }
     assert!(!help.contains("report-claude"));
 }

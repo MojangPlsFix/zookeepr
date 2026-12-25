@@ -21,7 +21,7 @@ impl RootView {
     pub(super) fn feed_tree(&mut self, env: usize, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
         let conn = &s.envs[env];
-        let stale = s.stale[env];
+        let stale = s.envs[env].stale;
         let remembered = self.ui.env_selection(&conn.spec.id).and_then(|e| e.worktree.as_deref());
         self.projects.update(cx, |view, cx| {
             view.refresh(conn.projects(), &conn.listed_worktrees(), cx);
@@ -56,7 +56,7 @@ impl RootView {
         // of the same batch would otherwise make the previous worktree current again.
         self.remember_worktree(worktree, cx);
         self.leave_settings(window, cx);
-        self.focus_terminal(window, cx);
+        self.focus_shown(window, cx);
     }
 
     /// One [`ProjectsEvent`] of the tree.
@@ -73,9 +73,9 @@ impl RootView {
             }
             ProjectsEvent::Opened(_) => {
                 self.leave_settings(window, cx);
-                self.focus_terminal(window, cx);
+                self.focus_shown(window, cx);
             }
-            ProjectsEvent::Leave => self.focus_terminal(window, cx),
+            ProjectsEvent::Leave => self.focus_shown(window, cx),
             ProjectsEvent::Remove(key) => {
                 let action = if matches!(key, RowKey::Project(_)) {
                     PROJECT_REMOVE

@@ -41,15 +41,27 @@ env)
 cd '$root/$slot'
 . "\$HOME/.cargo/env"
 unset CARGO_TARGET_DIR
+# Set by coding agents' shells; cargo then compiles without incremental compilation.
+unset CI
 export GHOSTTY_VT_LIB_DIR='$repo/target/ghostty-vt'
 export RUSTC_WRAPPER='$repo/ci/rustc-slot.sh' ZK_RUSTC_INNER=\$(command -v sccache || true) ZK_RUSTC_SLOTS=14
 export SCCACHE_BASEDIRS='$basedirs' SCCACHE_CACHE_SIZE=25G
 export SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
-export CARGO_BUILD_JOBS=4 NEXTEST_TEST_THREADS=6
+export NEXTEST_TEST_THREADS=10
 export WIN_CLONE='C:\\dev\\zk-$slot' WIN_BARE='C:\\dev\\zk-$slot.git'
-# The shared sccache server keeps the TMPDIR of whoever starts it: start it from a directory no slot deletes, and
-# never let it idle out (a compile in a slot would restart it with the TMPDIR of that slot, which done deletes).
-mkdir -p '$root/.tmp/sccache' && SCCACHE_IDLE_TIMEOUT=0 TMPDIR='$root/.tmp/sccache' "\${ZK_RUSTC_INNER:-true}" --start-server >/dev/null 2>&1 || true
+# aws-lc's C code goes through the cache too: a minute and a half of a new slot's first build. The mutation gate sets
+# CARGO_INCREMENTAL, with which sccache refuses even C unless told otherwise.
+[ -z "\$ZK_RUSTC_INNER" ] || export CC_x86_64_unknown_linux_gnu="\$ZK_RUSTC_INNER cc"
+export SCCACHE_ALLOW_INCREMENTAL=1
+# One sccache server for every slot, as a user service: started from a shell it dies with the agent's command that started
+# it, in the middle of other agents' builds. It keeps the TMPDIR it starts with, so that is one no slot deletes.
+mkdir -p '$root/.tmp/sccache'
+if [ -n "\$ZK_RUSTC_INNER" ] && ! systemctl --user is-active --quiet zk-sccache 2>/dev/null; then
+    "\$ZK_RUSTC_INNER" --stop-server >/dev/null 2>&1 || true
+    systemd-run --user --quiet --collect --unit=zk-sccache -E SCCACHE_START_SERVER=1 -E SCCACHE_NO_DAEMON=1 \\
+        -E SCCACHE_IDLE_TIMEOUT=0 -E TMPDIR='$root/.tmp/sccache' -E SCCACHE_BASEDIRS -E SCCACHE_CACHE_SIZE \\
+        -E SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS "\$ZK_RUSTC_INNER" >/dev/null 2>&1 || true
+fi
 export TMPDIR='$root/.tmp/$slot' SCCACHE_IDLE_TIMEOUT=0
 mkdir -p "\$TMPDIR"
 EOF

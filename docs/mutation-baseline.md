@@ -1,6 +1,6 @@
 # Mutation baseline (D18a, AC-BUILD-25)
 
-First full nightly run of `mutants-nightly.yml` (M2.X2) on the logic modules built so far. The ratio is
+First full nightly run of `mutants-weekly.yml` (M2.X2) on the logic modules built so far. The ratio is
 `(caught + timeout) / (caught + timeout + missed)`, computed by `ci/mutants-report.sh`; the threshold is 90 %.
 
 | Item | Value |
@@ -38,9 +38,9 @@ the unviable count).
 ## Release gate (M5.X6)
 
 `release.yml` job `mutation-gate` holds the 90 % threshold for every release. It checks that every skip has its reason
-(`ci/check-mutants-skips.sh`), finds the `mutants-nightly.yml` run of the tagged commit (`ci/release-gate.py mutants`:
-a `schedule` or `workflow_dispatch` run whose artifacts hold all eight `mutants-shard-k`; with no run of that commit it
-dispatches the workflow on the tag and waits), downloads the shards and lets `ci/mutants-report.sh` judge them, the one
+(`ci/check-mutants-skips.sh`), finds the `mutants-weekly.yml` run to judge (`ci/release-gate.py mutants`:
+a `schedule` or `workflow_dispatch` run of the tagged commit whose artifacts hold every `mutants-shard-k`, or since
+2026-12-25 the last one of an ancestor, if it is green and at most 10 days old; with neither it dispatches the workflow on the tag and waits), downloads the shards and lets `ci/mutants-report.sh` judge them, the one
 place the ratio and the threshold live. The release run's `mutation-gate` artifact and job summary hold that report:
 the release numbers, the missed mutants (none allowed to drop the ratio below 90 %) and the skip list. The table above
 is the first nightly; the numbers of a release are in its own report, because a fresh nightly takes about two hours
@@ -48,8 +48,8 @@ on hosted runners and cannot be made at the desk.
 
 Scope at the start of the M5 gate (`cargo mutants --list`, nothing run): **7 838 mutants in 160 files**, 980 per shard
 at 8 shards (the first run had 3 309 in 72 files). At 4–8 s per mutant a shard now takes roughly 65–130 min, past the
-90 min line above and inside the 240 min job limit; raise the shard count (`mutants-nightly.yml`, the lint rule
-`mutants-nightly-shape` checks that the denominator equals the matrix) when the report shows a shard over 90 min.
+90 min line above and inside the 240 min job limit; raise the shard count (`mutants-weekly.yml`, the lint rule
+`mutants-weekly-shape` checks that the denominator equals the matrix) when the report shows a shard over 90 min.
 
 Skips at the same point: none. `ci/check-mutants-skips.sh` passes, `ci/check-mutants-skips.sh --list` prints nothing,
 no `#[mutants::skip]` or `exclude_re` attribute exists in `crates/`, and every `exclude_globs` entry of

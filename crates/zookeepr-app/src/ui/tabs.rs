@@ -53,6 +53,7 @@ use crate::{
     },
 };
 
+use crate::vm::tabs::DragEnd;
 pub use crate::vm::tabs::TabsEvent;
 use tooltip::tab_tooltip;
 pub(crate) use tooltip::{link_tooltip, note_tooltip, tooltip};
@@ -68,11 +69,12 @@ const PADDING_SHRINK: f32 = 1000.0;
 /// puts them after every other chrome stop, so Tab goes tabs → `+` → min → max → close (FIXTURES §7.2.1).
 const AFTER_TABS: isize = 1;
 
-/// A press on a strip stop leaves keyboard focus where it was (GPUI would focus a pressed `track_focus` element):
-/// a click on a tab, `+` or a caption button never takes the terminal's keys, and an overlay it opens returns focus
-/// to the terminal when cancelled (AC-TERM-08).
+/// A press on `el`, or on anything in it, leaves keyboard focus where it was (GPUI would focus a pressed `track_focus`
+/// element): a click on a tab, `+` or a caption button never takes the terminal's keys, and an overlay it opens returns
+/// focus to the terminal when cancelled (AC-TERM-08, AC-KEY-17). What focuses by itself, as a text field does, still can.
 pub(crate) fn keep_focus<E: gpui::InteractiveElement>(el: E) -> E {
-    el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+    // On the way down to what was pressed, before that is focused.
+    el.capture_any_mouse_down(|_, window, _| window.prevent_default())
 }
 
 fn tone_color(tone: Tone) -> Color {
@@ -293,10 +295,14 @@ impl Tabs {
         sent
     }
 
-    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+    /// The button came up, `on_strip` or beside it. GPUI takes a press that travels a few px for a drag and drops its
+    /// click, so one that ends on its own tab activates it like a click.
+    fn finish_drag(&mut self, on_strip: bool, cx: &mut Context<Self>) {
         if self.model.dragging() {
-            if self.model.end_drag(&mut *self.requests) {
-                cx.emit(TabsEvent::Moved);
+            match self.model.end_drag(&mut *self.requests) {
+                DragEnd::Moved => cx.emit(TabsEvent::Moved),
+                DragEnd::OnItself(id) if on_strip => cx.emit(TabsEvent::Activate(id)),
+                DragEnd::OnItself(_) | DragEnd::Back => {}
             }
             cx.notify();
         }
@@ -343,6 +349,8 @@ impl Tabs {
                         theme::FG_STRONG,
                     ))
                     .id(SharedString::from(format!("tabs.tab.close:{id}")))
+                    // A press here is none on the tab: it neither drags nor activates it.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         cx.emit(TabsEvent::Close(close_id.clone()));
@@ -775,8 +783,11 @@ impl Render for Tabs {
                         cx.notify();
                     }
                 }))
-                .on_drop(cx.listener(|this, _: &DraggedTab, _, cx| this.finish_drag(cx)))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_drag(cx)))
+                .on_drop(cx.listener(|this, _: &DraggedTab, _, cx| this.finish_drag(true, cx)))
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.finish_drag(false, cx)),
+                )
                 .child(strip),
             "tabs",
         )

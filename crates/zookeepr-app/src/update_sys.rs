@@ -10,12 +10,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 
-use zookeepr_proto::release::{Answer, MARK, Version};
+use zookeepr_proto::release::{CheckFailure, Checked, MARK, Version};
 
-use crate::vm::update::{Installation, reason};
+use crate::vm::update::{Installation, Unanswered, reason};
 
 /// The download's folder in the app state dir. It exists only while an update runs, and is ours only with [`MARK`] in it:
 /// the state dir may be one the user keeps other things in.
@@ -50,10 +50,10 @@ fn writable(dir: &Path) -> bool {
     made == Some(true)
 }
 
-/// `zookeepr update <args>`; what it printed, or the reason it gave.
-fn update(zookeepr: &Path, args: &[&std::ffi::OsStr]) -> Result<String, String> {
+/// `zookeepr app-update <args>`; what it printed.
+fn update(zookeepr: &Path, args: &[&std::ffi::OsStr]) -> Result<Output, String> {
     let mut cmd = Command::new(zookeepr);
-    cmd.arg("update")
+    cmd.arg("app-update")
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -62,20 +62,37 @@ fn update(zookeepr: &Path, args: &[&std::ffi::OsStr]) -> Result<String, String> 
     let child = crate::win_job::spawn(&mut cmd);
     #[cfg(not(windows))]
     let child = cmd.spawn();
-    let out = child
+    child
         .and_then(std::process::Child::wait_with_output)
-        .map_err(|e| format!("cannot run {}: {e}", zookeepr.display()))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
-    }
-    let why = reason(&String::from_utf8_lossy(&out.stderr));
-    Err(why.unwrap_or_else(|| format!("zookeepr update ended with {}", out.status)))
+        .map_err(|e| format!("cannot run {}: {e}", zookeepr.display()))
 }
 
-/// The release check.
-pub fn check(zookeepr: &Path) -> Result<Answer, String> {
-    let printed = update(zookeepr, &["check".as_ref()])?;
-    serde_json::from_str(&printed).map_err(|e| format!("zookeepr update check: {e}"))
+/// The reason a `zookeepr app-update` that failed gave.
+fn why(out: &Output) -> String {
+    reason(&String::from_utf8_lossy(&out.stderr))
+        .unwrap_or_else(|| format!("zookeepr app-update ended with {}", out.status))
+}
+
+/// The release check of an app that knows all about the release `known`.
+pub fn check(zookeepr: &Path, known: Option<&Version>) -> Result<Checked, Unanswered> {
+    let known = known.map(Version::to_string);
+    let args: Vec<&std::ffi::OsStr> = std::iter::once("check")
+        .chain(known.as_deref())
+        .map(AsRef::as_ref)
+        .collect();
+    let local = |detail| Unanswered {
+        why: CheckFailure::Local,
+        detail,
+    };
+    let out = update(zookeepr, &args).map_err(local)?;
+    if !out.status.success() {
+        return Err(Unanswered {
+            // One that ended before it could say so did not run.
+            why: serde_json::from_slice(&out.stdout).unwrap_or(CheckFailure::Local),
+            detail: why(&out),
+        });
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| local(format!("zookeepr app-update check: {e}")))
 }
 
 /// Downloads release `version` into `dir` and checks it against its `SHA256SUMS`.
@@ -84,7 +101,8 @@ pub fn fetch(zookeepr: &Path, version: &Version, dir: &Path) -> Result<(), Strin
     // An empty one is what is left when an end came between two steps; `fetch` refuses any other.
     let _ = fs::remove_dir(dir);
     let version = version.to_string();
-    update(zookeepr, &["fetch".as_ref(), version.as_ref(), dir.as_ref()]).map(drop)
+    let out = update(zookeepr, &["fetch".as_ref(), version.as_ref(), dir.as_ref()])?;
+    if out.status.success() { Ok(()) } else { Err(why(&out)) }
 }
 
 /// Runs the release's installer from `dir`. `Ok`: the app quits now, and is started again.

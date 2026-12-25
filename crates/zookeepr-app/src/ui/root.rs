@@ -32,6 +32,7 @@
 //! whose program exited non-zero keeps its screen under an `Exited with code N` bar with Restart and Close tab.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -71,6 +72,10 @@ use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
 use crate::vm::ui_state::UiState;
 
 mod agents;
+mod app_asks;
+mod app_config;
+mod apply;
+mod ask;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
 mod commands;
@@ -83,18 +88,27 @@ mod distros;
 mod e2e_facts;
 /// The Edit modal's actions, keys and saves (M2.U5).
 mod editing;
+mod env_edit;
 mod envs;
 /// The kept errors: the count at the gear and the list.
 mod errors;
 mod flows;
+mod focus;
+mod keyboard;
 mod keys;
 mod layout;
+mod links;
 mod overlays;
 mod paste;
+/// The user's own programs in the new-tab menu and the palette.
+mod programs;
 /// `Quit and stop all terminals`: the question, the stop and its answers.
 mod quit_stop;
 mod render;
 mod search;
+mod send;
+/// Linux servers over SSH: their dialog and what it does.
+mod servers;
 mod session;
 /// The settings page (AC-CONFIG-07).
 mod settings;
@@ -274,7 +288,7 @@ impl TabUpdates {
         if let Some(wire) = self.wire.borrow().as_ref() {
             let id = self.next.get();
             self.next.set(id + 1);
-            wire.request(id, crate::conn::env::TERMINAL_UPDATE, params);
+            wire.request(id, zookeepr_proto::terminal::TERMINAL_UPDATE, params);
         }
     }
 }
@@ -304,28 +318,24 @@ struct Session {
     tabs: Entity<Tabs>,
     rail: Entity<Rail>,
     tab_wire: Rc<RefCell<Option<Wire>>>,
+    /// The id of the strip's next request.
+    tab_request: Rc<Cell<u64>>,
     /// What the strip shows.
     strip: StripInput,
     /// The visible tab.
     active: Option<String>,
-    /// Pending reconnect per environment.
-    retry: Vec<Option<Task<()>>>,
+    /// The armed reconnects, by environment.
+    retry: BTreeMap<usize, Task<()>>,
     /// The banner's "Core not running" fallback.
     fallback: Option<Task<()>>,
     /// `app.activate` and `focus_requested` handled.
     activations: u64,
     /// A running "Quit and stop all terminals": no reconnects; the app exits once every core answered.
     quit: Option<QuitStop>,
-    /// Per environment: whether the app connects its core ([`env_chooser::connects`]); a stopped distro only
-    /// after its confirmed start.
-    linked: Vec<bool>,
     /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.
     pending: PendingTabs,
     /// The environments' `envs/*.json` (M2.D2); `None` where nothing is persisted.
     snapshots: Option<crate::vm::env_snapshot::Snapshots>,
-    /// Per environment: its projects and worktrees come from its snapshot, not (yet) from its core. Its terminals come in a
-    /// list of their own ([`EnvConn::terminals_live`]).
-    stale: Vec<bool>,
     /// The armed debounced snapshot write.
     snapshot_task: Option<Task<()>>,
     /// The worktree the strip was last built for (AC-RAIL-19: the first one shows its remembered tab).
@@ -336,6 +346,16 @@ struct Session {
 impl Session {
     fn env(&self) -> &EnvConn {
         &self.envs[self.selected]
+    }
+
+    /// The banner over the terminal at `now`.
+    fn banner(&self, now: u64) -> Option<Banner> {
+        self.env().banner_over(self.active.as_deref(), now)
+    }
+
+    /// The visible tab, while another app shows it.
+    fn taken(&self) -> Option<&str> {
+        self.active.as_deref().filter(|id| self.env().is_taken(id))
     }
 
     /// The grid a terminal view fits into the terminal area at `font` and terminal zoom `zoom`: what a new terminal
@@ -421,16 +441,24 @@ pub struct RootView {
     skills: Option<Entity<SkillsView>>,
     /// The kept errors and their open list.
     errors: errors::Errors,
+    /// The dialog that adds or changes a server, and what it began.
+    servers: servers::Servers,
+    /// What terminals asked of the app and wait for.
+    app_asks: app_asks::AppAsks,
     /// The open settings page, in the terminal's place.
     settings: Option<settings::OpenSettings>,
     /// The category the settings page last showed.
     settings_category: Option<&'static str>,
     /// The "Set up all" that waits for its environments.
     setup_run: Option<crate::vm::setup::Run>,
+    /// What `ssh` asks for a connection the user started.
+    asking: ask::Asking,
     /// Since when `Update agents before they resume?` is due, and whether a timer asks it.
     update_first: Option<(u64, bool)>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
+    /// The environment whose menu is the open palette.
+    menu_env: Option<String>,
     /// Where the rows of the open search go.
     search: Option<Search>,
     /// The open palette confirmation to start a stopped distro.
@@ -439,6 +467,8 @@ pub struct RootView {
     notice_focus: FocusHandle,
     /// The panel toggle of the panel head (`panel.head.hide`) or, while disconnected, of the strip.
     tool_focus: FocusHandle,
+    /// The panel head's `⋯`.
+    menu_focus: FocusHandle,
     /// The panel's search row.
     search_focus: FocusHandle,
     /// The chrome focus stop the open palette or dialog was opened from (the tree, a rail button, …): closing it
@@ -464,6 +494,8 @@ pub struct RootView {
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::remove::Notice>,
+    /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.
+    agent_notices: Vec<crate::vm::remove::Notice>,
     /// The notice that goes by itself, and the timer that ends it, while it shows.
     passing: Option<(crate::vm::remove::Notice, Task<()>)>,
     /// The panel's collapse or expand slide while it runs (`motion.panel_slide_ms`).
@@ -485,6 +517,8 @@ pub struct RootView {
     zoom_pill: Option<zoom::ZoomPill>,
     /// The image paste in flight.
     image_paste: paste::ImagePaste,
+    /// The files on their way to servers.
+    sends: send::Sends,
     /// What the last frame showed of the lists, but for what the views draw.
     drawn: batch::Drawn,
     /// Whether something covered what opens on its own when last looked ([`RootView::follow_cover`]).
@@ -529,7 +563,7 @@ impl RootView {
     /// The banner shown now, if any.
     pub fn banner(&self, cx: &Context<Self>) -> Option<Banner> {
         let s = self.session.as_ref()?;
-        s.env().state.banner(self.now_ms(cx), &s.env().spec.name)
+        s.banner(self.now_ms(cx))
     }
 
     /// The visible tab.

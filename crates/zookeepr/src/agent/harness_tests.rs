@@ -20,6 +20,7 @@ fn app_to_harness_mapping() {
         ("pi", Some(Harness::Pi)),
         ("omp", Some(Harness::Omp)),
         ("oh-my-pi", Some(Harness::Omp)),
+        ("opencode", Some(Harness::OpenCode)),
         ("vim", None),
         ("", None),
         ("claude", None),
@@ -32,7 +33,7 @@ fn app_to_harness_mapping() {
 
 #[test]
 fn keys_name_the_programs_in_chooser_order() {
-    assert_eq!(ALL.map(Harness::key), ["claude", "codex", "omp", "pi"]);
+    assert_eq!(ALL.map(Harness::key), ["claude", "codex", "omp", "pi", "opencode"]);
     for h in ALL {
         assert_eq!(Harness::from_key(h.key()), Some(h));
         assert_eq!(h.program(), h.key());
@@ -44,7 +45,7 @@ fn keys_name_the_programs_in_chooser_order() {
 #[test]
 fn descriptors_list_every_harness_with_its_name() {
     let listed: Vec<(String, String)> = descriptors().into_iter().map(|d| (d.key, d.name)).collect();
-    let names = ["Claude Code", "Codex", "omp", "Pi"];
+    let names = ["Claude Code", "Codex", "omp", "Pi", "OpenCode"];
     let table: Vec<(String, String)> = ALL
         .iter()
         .zip(names)
@@ -55,11 +56,17 @@ fn descriptors_list_every_harness_with_its_name() {
 
 #[test]
 fn minimum_versions_and_session_id_ownership() {
-    assert_eq!(Harness::Claude.min_version(), Version(2, 1, 295));
-    assert_eq!(Harness::Codex.min_version(), Version(0, 163, 0));
-    assert_eq!(Harness::Omp.min_version(), Version(18, 10, 3));
-    assert_eq!(Harness::Pi.min_version(), Version(1, 1, 0));
-    assert_eq!(ALL.map(Harness::owns_session_id), [true, false, true, true]);
+    for major in [1, 2, 3] {
+        assert_eq!(Harness::Claude.min_version(major), Version(2, 1, 295));
+    }
+    assert_eq!(Harness::Codex.min_version(0), Version(0, 163, 0));
+    assert_eq!(Harness::Omp.min_version(18), Version(18, 10, 3));
+    assert_eq!(Harness::Pi.min_version(1), Version(1, 1, 0));
+    // Two programs of one name, each with a first version of its own.
+    let opencode = [0, 1, 2, 3].map(|major| Harness::OpenCode.min_version(major));
+    assert_eq!(opencode[..2], [Version(1, 15, 0); 2]);
+    assert_eq!(opencode[2..], [Version(2, 1, 0); 2]);
+    assert_eq!(ALL.map(Harness::owns_session_id), [true, false, true, true, false]);
 }
 
 #[test]
@@ -91,6 +98,10 @@ fn new_session_argv_per_harness() {
     assert_eq!(
         argv(Harness::Codex, new(None, p), &no_daemon),
         s(&["codex", "--no-daemon", "--", "fix it"])
+    );
+    assert_eq!(
+        argv(Harness::OpenCode, new(None, p), &no_daemon),
+        s(&["opencode", "--prompt=fix it"])
     );
     assert_eq!(
         argv(Harness::Claude, new(Some(U), None), &no_daemon),
@@ -131,6 +142,14 @@ fn settings_and_extra_arguments() {
     assert_eq!(
         argv(Harness::Codex, Start::Resume(U), &opts),
         s(&["codex", "--no-daemon", "resume", U, "--model", "opus"])
+    );
+    assert_eq!(
+        argv(Harness::OpenCode, new(None, Some("go")), &opts),
+        s(&["opencode", "--model", "opus", "--prompt=go"])
+    );
+    assert_eq!(
+        argv(Harness::OpenCode, Start::Resume("ses_1"), &opts),
+        s(&["opencode", "--session", "ses_1", "--model", "opus"])
     );
 }
 
@@ -175,23 +194,32 @@ fn resume_argv_table() {
     );
     assert_eq!(argv(Harness::Pi, Start::Continue, &opts), s(&["pi", "--continue"]));
     assert_eq!(argv(Harness::Omp, Start::Continue, &opts), s(&["omp", "--continue"]));
+    assert_eq!(
+        argv(Harness::OpenCode, Start::Continue, &opts),
+        s(&["opencode", "--continue"])
+    );
 }
 
 #[test]
 fn only_claude_has_subcommands_after_the_end_of_options() {
     assert!(Harness::Claude.operand_commands().contains(&"mcp"));
-    for h in [Harness::Codex, Harness::Omp, Harness::Pi] {
+    for h in [Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode] {
         assert!(h.operand_commands().is_empty(), "{h:?}");
     }
 }
 
 #[test]
-fn option_and_subcommand_like_prompts_come_after_the_end_of_options() {
+fn option_and_subcommand_like_prompts_stay_prompts() {
     let opts = Options::default();
     for prompt in ["--help", "--dangerously-skip-permissions", "resume", "-c", "--"] {
         for h in ALL {
             let argv = argv(h, new(Some(U), Some(prompt)), &opts);
-            assert_eq!(argv[argv.len() - 2..], s(&["--", prompt]), "{h:?}: {argv:?}");
+            let want = match h {
+                // Its operand is a folder.
+                Harness::OpenCode => vec![format!("--prompt={prompt}")],
+                _ => s(&["--", prompt]),
+            };
+            assert!(argv.ends_with(&want), "{h:?}: {argv:?}");
         }
     }
 }
@@ -237,7 +265,7 @@ fn uuid_v4_sets_version_and_variant_bits() {
 
 #[test]
 fn available_lists_found_harnesses_in_chooser_order() {
-    assert_eq!(available(|h| h != Harness::Codex), ["claude", "omp", "pi"]);
+    assert_eq!(available(|h| h != Harness::Codex), ["claude", "omp", "pi", "opencode"]);
     assert!(available(|_| false).is_empty());
 }
 
@@ -292,7 +320,7 @@ fn claude_resume_argv_keeps_statusline() {
         argv(Harness::Claude, Start::Continue, &opts),
         s(&["claude", "--continue", "--settings", &json])
     );
-    for h in [Harness::Codex, Harness::Omp, Harness::Pi] {
+    for h in [Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode] {
         assert!(
             !argv(h, Start::Resume(U), &opts).contains(&"--settings".to_owned()),
             "{h:?}"
@@ -338,9 +366,23 @@ fn claude_session_file_follows_its_project_store_name() {
     let at_most = format!("/{}", "a".repeat(199));
     assert!(file(&at_most).is_some());
     assert_eq!(file(&format!("{at_most}b")), None, "a shortened name is not derived");
-    for other in [Harness::Codex, Harness::Omp, Harness::Pi] {
+    for other in [Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode] {
         assert_eq!(session_file(other, dir, "/w", U), None, "{other:?}");
     }
+}
+
+/// D38: `idle` ends a turn of a harness that never says `done`; a program the table does not know is taken by its word.
+#[test]
+fn a_harness_that_never_says_done_ends_its_turn_idle() {
+    let says = [
+        None,
+        Some("vim"),
+        Some("claude-code"),
+        Some("oh-my-pi"),
+        Some("opencode"),
+    ]
+    .map(reports_done);
+    assert_eq!(says, [true, true, true, true, false]);
 }
 
 #[test]
@@ -348,9 +390,13 @@ fn facts_the_core_asks_instead_of_naming_a_harness() {
     // Only Claude Code writes a transcript zookeepr can miss; only Codex names its session itself.
     assert_eq!(
         ALL.map(Harness::missing_transcript_is_fresh),
-        [true, false, false, false]
+        [true, false, false, false, false]
     );
-    assert_eq!(ALL.map(|h| captures_session(h.key())), [false, true, false, false]);
+    // OpenCode's session comes from its hook alone: a `codex resume` that a Codex inside it reports is not its session.
+    assert_eq!(
+        ALL.map(|h| captures_session(h.key())),
+        [false, true, false, false, false]
+    );
     assert!(!captures_session("vim"));
     assert_eq!(
         ALL.map(Harness::unrecorded),
@@ -358,9 +404,10 @@ fn facts_the_core_asks_instead_of_naming_a_harness() {
             Unrecorded::Fresh,
             Unrecorded::Latest,
             Unrecorded::Invalid,
-            Unrecorded::Invalid
+            Unrecorded::Invalid,
+            Unrecorded::Fresh
         ]
     );
     let by_path = ALL.map(|h| typed_argv(h, SessionRef::Path("/s.jsonl")).is_some());
-    assert_eq!(by_path, [false, false, true, true]);
+    assert_eq!(by_path, [false, false, true, true, false]);
 }

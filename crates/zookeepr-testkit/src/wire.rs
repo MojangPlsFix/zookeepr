@@ -533,7 +533,10 @@ impl TestApp {
         );
         let stream = u32::try_from(v["stream"].as_u64().must("attach stream")).must("stream");
         assert_ne!(stream, 0, "attach returned stream 0");
-        self.mirrors.insert(stream, Mirror::new(stream));
+        let mut mirror = Mirror::new(stream);
+        // Only a Windows core has no uid.
+        mirror.console_host = self.welcome["env"]["uid"].is_null();
+        self.mirrors.insert(stream, mirror);
         self.terminals.insert(stream, id.to_owned());
         stream
     }
