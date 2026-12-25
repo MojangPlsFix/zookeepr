@@ -100,6 +100,8 @@ struct Entry {
     app: Option<String>,
     /// An app that answers what a terminal asks ([`ANSWERS`]).
     answers: bool,
+    /// An app of this computer ([`zookeepr_proto::handshake::LOCAL_APP`]).
+    local: bool,
 }
 
 #[derive(Default)]
@@ -372,6 +374,7 @@ impl Hub {
                 prefs: Prefs::default(),
                 app: None,
                 answers: false,
+                local: false,
             },
         );
         reg.retime();

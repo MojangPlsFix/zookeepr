@@ -71,11 +71,24 @@ impl Hub {
         before
     }
 
-    /// What the current app pushed while its window has the focus; `None` when the user is at none.
-    pub(crate) fn focused_prefs(&self) -> Option<Prefs> {
+    /// Client `id` said that it runs on this computer.
+    pub(crate) fn local(&self, id: ClientId) {
+        if let Some(entry) = self.lock().clients.get_mut(&id) {
+            entry.local = true;
+        }
+    }
+
+    /// What the app pushed whose settings are to be in force: this computer's, wherever the user is, else the current one
+    /// while its window has the focus. `None` when neither is there.
+    pub(crate) fn leading_prefs(&self) -> Option<Prefs> {
         let reg = self.lock();
-        let app = reg.app()?;
-        app.view.filter(|view| view.visible && view.focused)?;
+        let local = reg
+            .apps()
+            .filter(|app| reg.clients.get(&app.id).is_some_and(|e| e.local));
+        let app = app::current(local).or_else(|| {
+            reg.app()
+                .filter(|app| app.view.is_some_and(|view| view.visible && view.focused))
+        })?;
         reg.clients.get(&app.id).map(|entry| entry.prefs.clone())
     }
 

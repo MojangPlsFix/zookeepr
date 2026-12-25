@@ -19,6 +19,10 @@ pub const PROTO: u32 = 2;
 /// terminals.
 pub const PTY_HOLDER: &str = "pty_holder";
 
+/// What an app says in `hello.features` to a core of its own computer (its native environment, a WSL distro): its settings are
+/// in force there. One that says nothing came over SSH or predates the word.
+pub const LOCAL_APP: &str = "app.local";
+
 /// The connecting client's role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

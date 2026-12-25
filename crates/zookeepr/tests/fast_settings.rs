@@ -23,7 +23,7 @@ use zookeepr::ipc::server::{Config, CoreLock, Lifecycle, Server};
 use zookeepr::layout::{RealFacts, current_platform, prepare_run_dir};
 use zookeepr::store::{self, RealFs, Schema, Writer};
 use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};
-use zookeepr_proto::handshake::{PROTO, Persistence};
+use zookeepr_proto::handshake::{LOCAL_APP, PROTO, Persistence};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::{Env, Inputs, Layout, resolve};
 use zookeepr_proto::mgmt::StartClass;
@@ -139,10 +139,14 @@ impl Home {
     }
 
     fn client(&self, role: &str) -> Client {
+        self.client_with(role, &[])
+    }
+
+    fn client_with(&self, role: &str, features: &[&str]) -> Client {
         let sock = UnixStream::connect(&self.layout.socket).expect("connect");
         sock.set_read_timeout(Some(Duration::from_secs(20))).expect("timeout");
         let mut client = Client { sock };
-        client.send(&json!({"hello":{"proto":PROTO,"client":role,"build":"t"}}));
+        client.send(&json!({"hello":{"proto":PROTO,"client":role,"build":"t","features":features}}));
         assert!(matches!(client.recv(), Some(DaemonMsg::Welcome(_))));
         client
     }
@@ -541,4 +545,35 @@ fn an_app_without_the_focus_leaves_the_settings_in_force() {
     status_until(&mut cli, |status| status["app"]["focused"] == false);
     assert_eq!(in_force(&server), (2500, 2500), "the one left was not looked at");
     drop(desk);
+}
+
+/// AC-SSH-89: the app of the core's own computer always sets, in the tray too and with a file that changed while it was
+/// closed; another computer's app never does while it is there.
+#[test]
+fn the_app_of_this_computer_always_sets() {
+    let home = Home::new();
+    let mut server = home.serve_persisted();
+    let tray = |features: &[&str], lines: u32| {
+        let mut app = home.client_with("app", features);
+        app.ok(1, "core.settings", json!({"scrollback": {"lines": lines}}));
+        app.subscribe();
+        app.ok(2, "app.view", json!({"visible": false, "focused": false}));
+        app
+    };
+    let lines = |server: &Server| server.settings().scrollback.lines;
+    let here = [LOCAL_APP];
+    drop(tray(&here, 1000));
+    drop(server);
+    server = home.serve_persisted();
+    let mut laptop = tray(&[], 2000);
+    laptop.ok(3, "app.view", json!({"visible": true, "focused": true}));
+    assert_eq!(lines(&server), 2000, "no app of this computer runs");
+    let mut desk = tray(&here, 1500);
+    assert_eq!(lines(&server), 1500);
+    laptop.ok(4, "app.view", json!({"visible": true, "focused": false}));
+    laptop.ok(5, "app.view", json!({"visible": true, "focused": true}));
+    laptop.ok(6, "core.settings", json!({"scrollback": {"lines": 2500}}));
+    assert_eq!(lines(&server), 1500, "the laptop's window");
+    desk.ok(3, "core.settings", json!({"scrollback": {"lines": 1600}}));
+    assert_eq!(lines(&server), 1600);
 }

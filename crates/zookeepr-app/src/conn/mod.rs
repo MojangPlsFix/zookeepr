@@ -38,7 +38,7 @@ use std::thread;
 
 use zookeepr_proto::app_ask::ANSWERS;
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Origin, PaintBegin, Payload, SizeMsg, encode_msg, read_frame};
-use zookeepr_proto::handshake::{Handshake, Hello, PROTO, Role};
+use zookeepr_proto::handshake::{Handshake, Hello, LOCAL_APP, PROTO, Role};
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{DaemonMsg, Request, decode_daemon_msg};
 
@@ -174,7 +174,9 @@ impl Wire {
     /// The `hello` of environment `env`'s link.
     pub fn hello_app(&self, env: &str) {
         let app = format!("{:016x}", RUN.hash_one(env));
-        self.say_hello(Role::App, Some(app), vec![ANSWERS.to_owned()]);
+        let local = matches!(env.parse(), Ok(EnvId::Native | EnvId::Wsl(_)));
+        let features = [ANSWERS].into_iter().chain(local.then_some(LOCAL_APP));
+        self.say_hello(Role::App, Some(app), features.map(str::to_owned).collect());
     }
 
     fn say_hello(&self, client: Role, app: Option<String>, features: Vec<String>) {
@@ -463,6 +465,12 @@ mod tests {
             features(&|wire| wire.hello_app("ssh:box")),
             serde_json::json!([ANSWERS])
         );
+        for env in ["native", "wsl:Ubuntu"] {
+            assert_eq!(
+                features(&|wire| wire.hello_app(env)),
+                serde_json::json!([ANSWERS, LOCAL_APP])
+            );
+        }
         assert_eq!(features(&|wire| wire.hello(Role::Cli)), serde_json::json!([]));
     }
 
