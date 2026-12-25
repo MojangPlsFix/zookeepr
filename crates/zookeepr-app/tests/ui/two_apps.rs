@@ -25,8 +25,11 @@ fn open(home: &mut Home, key: &str, native: &Home) -> App {
     app
 }
 
+/// The banner over the terminal. On Windows the runner's job makes the core say that its terminals end with it, which is
+/// no matter here.
 fn banner(app: &mut App) -> Option<&'static str> {
-    app.banner().map(|banner| banner.key())
+    let banner = app.banner().map(|banner| banner.key());
+    banner.filter(|key| *key != "server_logout")
 }
 
 fn line(app: &mut App, text: &str) -> bool {
