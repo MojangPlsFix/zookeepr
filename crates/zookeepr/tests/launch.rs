@@ -46,6 +46,9 @@ impl LaunchIo for Counting<'_> {
         self.spawns.fetch_add(1, Ordering::SeqCst);
         self.io.spawn()
     }
+    fn spawn_failure(&mut self) -> Option<String> {
+        self.io.spawn_failure()
+    }
     fn now(&self) -> Duration {
         self.io.now()
     }

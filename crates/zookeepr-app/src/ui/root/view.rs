@@ -18,7 +18,9 @@ impl RootView {
     pub(super) fn seen_terminal(&self) -> Option<(usize, &str)> {
         let s = self.session.as_ref()?;
         let id = s.active.as_deref()?;
-        (!self.terminal_covered() && !s.pending.contains(id)).then_some((s.selected, id))
+        // One that another app shows is not in front of him here.
+        let shown = !s.pending.contains(id) && s.taken().is_none();
+        (!self.terminal_covered() && shown).then_some((s.selected, id))
     }
 
     /// Whether [`Self::seen_terminal`] is `terminal` of environment `env`.

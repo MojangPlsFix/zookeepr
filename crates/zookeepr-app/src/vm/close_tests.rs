@@ -338,7 +338,7 @@ fn quit_stop_reports_failures_only_after_everyone_answered() {
     );
     assert_eq!(
         q.record("wsl:Ubuntu", StopResult::Stopped),
-        QuitProgress::Failed(vec![("native".into(), Some("busy".into()))])
+        QuitProgress::Failed(vec![("native".into(), StopResult::Failed("busy".into()))])
     );
     // No connected core: nothing to wait for.
     assert_eq!(
@@ -359,10 +359,14 @@ fn quit_stop_asks_once_about_a_silent_server() {
     q.record("native", StopResult::Stopped);
     assert_eq!(
         q.record("ssh:build", StopResult::Silent),
-        QuitProgress::Failed(vec![("ssh:build".into(), None)])
+        QuitProgress::Failed(vec![("ssh:build".into(), StopResult::Silent)])
     );
     assert!(!q.ask(), "not asked before");
     assert!(q.ask());
+    assert_eq!(
+        q.record("ssh:build", StopResult::Unconfirmed),
+        QuitProgress::Failed(vec![("ssh:build".into(), StopResult::Unconfirmed)])
+    );
     // It answers after all.
     assert_eq!(q.record("ssh:build", StopResult::Stopped), QuitProgress::Exit);
 }
@@ -374,7 +378,7 @@ fn quit_stop_never_waits_for_a_request_that_was_not_sent() {
         env("native", EnvState::Connected),
         env("wsl:Ubuntu", EnvState::Connected),
     ];
-    let unsent = |env: &str| (env.to_owned(), Some(NOT_SENT.to_owned()));
+    let unsent = |env: &str| (env.to_owned(), StopResult::Failed(NOT_SENT.to_owned()));
     let mut q = QuitStop::start(&envs, |env| env == "native");
     assert_eq!(q.progress(), QuitProgress::Waiting, "native was asked");
     assert_eq!(

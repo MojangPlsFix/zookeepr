@@ -18,7 +18,7 @@ use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::Welcome;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::mgmt::{CORE_STATUS, CORE_STOP};
+use zookeepr_proto::mgmt::CORE_STATUS;
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
     APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH,
@@ -83,6 +83,8 @@ mod server;
 mod settings;
 mod setup;
 mod statuses;
+mod stop;
+mod taken;
 mod twin;
 
 /// What an environment is and how to reach it.
@@ -152,6 +154,8 @@ enum Pending {
     Close {
         terminal: String,
     },
+    /// The sign of life a server gives before it is sent the `core.stop` (`stop.rs`).
+    StopAsk,
     /// `core.stop` of "Quit and stop all terminals".
     Stop,
     /// `worktree.create` of the new-worktree step (a long operation).
@@ -377,10 +381,10 @@ pub struct EnvConn {
     /// Every project's worktrees, by project order, then worktree order.
     worktrees: Vec<Worktree>,
     pub welcome: Option<Welcome>,
+    /// The core that answered last, and where ([`twin`]).
+    led: Option<twin::Led>,
     /// The build of a core that refused the current link.
     refused_build: Option<String>,
-    /// The core that answered last ([`twin`]).
-    core: Option<twin::Core>,
     /// The current link's core against the build its bridge starts: what may be sent, and the update banner (M5.D1).
     upgrade: Upgrade,
     /// The view to tell the core of once it takes requests ([`EnvConn::push_view`]).
@@ -412,6 +416,8 @@ pub struct EnvConn {
     setup: Option<Result<SetupStatus, String>>,
     /// The first request id under the `harness_hooks` of now: an answer about the setup to an older one is void.
     setup_from: u64,
+    /// The visible tab, once another app shows it (`taken.rs`).
+    taken: Option<String>,
 }
 
 impl EnvConn {
@@ -437,8 +443,8 @@ impl EnvConn {
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,
+            led: None,
             refused_build: None,
-            core: None,
             upgrade: Upgrade::Current,
             held_view: None,
             link_build: None,
@@ -455,6 +461,7 @@ impl EnvConn {
             versions: HarnessVersions::default(),
             setup: None,
             setup_from: 0,
+            taken: None,
         }
     }
 
@@ -468,6 +475,7 @@ impl EnvConn {
         };
         self.state = ConnState::new(launch.is_some());
         self.spec.launch = launch;
+        self.taken = None;
         updates
     }
 
@@ -680,12 +688,6 @@ impl EnvConn {
         self.live_request(USAGE_REFRESH, json!({}), Pending::UsageRefresh)
     }
 
-    /// `core.stop {resume}`: the core stops every terminal, to come back at the next start
-    /// ([`EnvConn::resumes_stopped`]), and exits; the answer comes as [`Update::Stopped`].
-    pub fn stop_core(&mut self) -> bool {
-        self.request(CORE_STOP, json!({ "resume": true }), Pending::Stop)
-    }
-
     /// `app.view`, when it differs from the last one on this connection.
     pub fn push_view(&mut self, view: EnvView) {
         if !self.upgrade.connects() {
@@ -709,6 +711,7 @@ impl EnvConn {
     /// Makes `terminal` the visible tab (or none): attaches it as the size owner at `grid`, detaches the LRU's
     /// overflow. Returns the tabs whose mirrors are to be dropped.
     pub fn show(&mut self, terminal: Option<&str>, grid: (u16, u16)) -> Vec<String> {
+        self.taken = None;
         let step = match terminal {
             Some(id) => self.plan.show(id),
             None => self.plan.hide(),
@@ -732,6 +735,7 @@ impl EnvConn {
     /// a fresh mirror (D8: the app attaches only to the terminals it shows). Returns the tabs whose mirrors are to
     /// be dropped.
     pub fn detach_all(&mut self) -> Vec<String> {
+        self.taken = None;
         let attached: Vec<String> = self.plan.attached().map(str::to_owned).collect();
         for id in &attached {
             if let Some(stream) = self.stream_of(id) {

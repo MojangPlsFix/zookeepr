@@ -76,6 +76,7 @@ impl FakeCore {
         let ctx = Ctx {
             info: &self.info,
             live: self.gate.live(),
+            now_ms: 0,
             harnesses: &lookup,
             draining: self.gate.closed(),
             test_clock: false,

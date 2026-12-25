@@ -8,7 +8,7 @@
 
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 
-use crate::vm::close::{Action, Alternate, Dialog};
+use crate::vm::close::{Action, Alternate, Dialog, StopResult};
 use crate::vm::status;
 use crate::vm::tabs::TabStatus;
 
@@ -51,6 +51,11 @@ const TITLE_UNSTOPPED: &str = "Quit zookeepr?";
 const SILENT: Forms = [
     "{name} does not answer. What runs there goes on.",
     "{name} do not answer. What runs there goes on.",
+];
+/// `copy.confirm_unstopped_unconfirmed`.
+const UNCONFIRMED: Forms = [
+    "{name} did not confirm the stop. What runs there may go on.",
+    "{name} did not confirm the stop. What runs there may go on.",
 ];
 const FAILED: &str = "Could not stop {failed}.";
 const QUIT: &str = "Quit";
@@ -192,18 +197,22 @@ pub fn dialog(stake: &Stake) -> Dialog {
     }
 }
 
-/// The dialog after a stop that these environments, by name, did not follow: each with the reason, or `None` for a server
-/// that does not answer. Everything else has stopped, so Quit is what the user wanted.
-pub fn unstopped(failed: &[(String, Option<String>)]) -> Dialog {
-    let told = failed.iter().filter_map(|(name, why)| {
-        let why = why.as_deref()?;
-        Some(format!("{name}: {}", why.trim_end_matches('.')))
+/// The dialog after a stop that these environments, by name, did not follow or did not confirm. Everything else has
+/// stopped, so Quit is what the user wanted.
+pub fn unstopped(failed: &[(String, StopResult)]) -> Dialog {
+    let told = failed.iter().filter_map(|(name, answer)| match answer {
+        StopResult::Failed(why) => Some(format!("{name}: {}", why.trim_end_matches('.'))),
+        _ => None,
     });
     let told = told.collect::<Vec<_>>().join("; ");
-    let silent = failed.iter().filter(|(_, why)| why.is_none());
-    let silent: Vec<String> = silent.map(|(name, _)| name.clone()).collect();
     let told = (!told.is_empty()).then(|| FAILED.replace("{failed}", &told));
-    let body: Vec<String> = told.into_iter().chain(about(SILENT, &silent)).collect();
+    let named = |forms, which: &StopResult| {
+        let names = failed.iter().filter(|(_, answer)| answer == which);
+        about(forms, &names.map(|(name, _)| name.clone()).collect::<Vec<_>>())
+    };
+    let silent = named(SILENT, &StopResult::Silent);
+    let unconfirmed = named(UNCONFIRMED, &StopResult::Unconfirmed);
+    let body: Vec<String> = [told, silent, unconfirmed].into_iter().flatten().collect();
     Dialog {
         title: TITLE_UNSTOPPED.to_owned(),
         body: body.join(" "),
@@ -398,22 +407,30 @@ mod tests {
     /// AC-SSH-56.
     #[test]
     fn what_did_not_stop_is_named_and_quit_is_a_key_away() {
-        let said = |failed: &[(&str, Option<&str>)]| {
-            let named = failed
-                .iter()
-                .map(|&(name, why)| (name.to_owned(), why.map(str::to_owned)));
+        use StopResult::{Failed, Silent, Unconfirmed};
+        let said = |failed: &[(&str, StopResult)]| {
+            let named = failed.iter().map(|(name, answer)| ((*name).to_owned(), answer.clone()));
             unstopped(&named.collect::<Vec<_>>()).body
         };
-        assert_eq!(said(&[("cut", None)]), "cut does not answer. What runs there goes on.");
         assert_eq!(
-            said(&[("a", None), ("b", None), ("c", None)]),
+            said(&[("cut", Silent)]),
+            "cut does not answer. What runs there goes on."
+        );
+        assert_eq!(
+            said(&[("a", Silent), ("b", Silent), ("c", Silent)]),
             "a, b and c do not answer. What runs there goes on."
         );
         assert_eq!(
-            said(&[("native", Some("busy.")), ("cut", None), ("wsl:A", Some("gone"))]),
-            "Could not stop native: busy; wsl:A: gone. cut does not answer. What runs there goes on."
+            said(&[
+                ("late", Unconfirmed),
+                ("native", Failed("busy.".into())),
+                ("cut", Silent),
+                ("wsl:A", Failed("gone".into()))
+            ]),
+            "Could not stop native: busy; wsl:A: gone. cut does not answer. What runs there goes on. late did not \
+             confirm the stop. What runs there may go on."
         );
-        let dialog = unstopped(&[("cut".to_owned(), None)]);
+        let dialog = unstopped(&[("cut".to_owned(), Silent)]);
         assert_eq!(DialogState::of(&dialog).focus(), Button::Confirm);
         assert_eq!(dialog.action_for(Resolution::Confirmed, false), Some(Action::Quit));
         assert_eq!(dialog.action_for(Resolution::Cancelled, false), Some(Action::StayOpen));
@@ -450,6 +467,7 @@ mod tests {
             ("quit_stop_rest", [REST, REST_ALL]),
             ("quit_stop_away", AWAY),
             ("unstopped_silent", SILENT),
+            ("unstopped_unconfirmed", UNCONFIRMED),
         ] {
             let theirs: Vec<&str> = copy[&format!("confirm_{key}")]
                 .as_array()

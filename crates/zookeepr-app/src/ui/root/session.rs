@@ -382,7 +382,8 @@ impl RootView {
                 let lost = s
                     .active
                     .clone()
-                    .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a));
+                    .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a))
+                    .filter(|a| !s.envs[env].is_taken(a));
                 if lost.is_some() {
                     self.show_tab(lost, window, cx);
                 }
@@ -413,6 +414,7 @@ impl RootView {
                 if selected
                     && s.active.as_deref() == Some(terminal.as_str())
                     && !s.envs[env].plan.is_attached(&terminal)
+                    && !s.envs[env].is_taken(&terminal)
                 {
                     self.show_tab(Some(terminal), window, cx);
                 }
@@ -479,7 +481,13 @@ impl RootView {
                 s.mirrors.show(&plan, cx);
             }
             Update::Stream { terminal, frame } => s.mirrors.frame(&terminal, frame, cx),
-            Update::Closed { terminal, .. } => s.mirrors.detached(&terminal),
+            Update::Closed { terminal, .. } => {
+                s.mirrors.detached(&terminal);
+                if s.envs[env].is_taken(&terminal) {
+                    // The user sees it no more.
+                    self.push_views(window, cx);
+                }
+            }
             Update::Lost { freed } => {
                 s.mirrors.drop_ids(&freed);
                 // The mirrors are the selected environment's tabs.

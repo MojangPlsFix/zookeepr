@@ -76,12 +76,12 @@ fn a_wrong_entry_is_told_and_the_others_work() {
 fn an_address_may_have_a_port_and_never_a_password() {
     for (text, saved) in [
         ("dev@build.example", "dev@build.example"),
-        ("build:2222", "ssh://build:2222"),
-        ("dev@build.example:2222", "ssh://dev@build.example:2222"),
+        ("build:2222", "build:2222"),
+        ("dev@build.example:2222", "dev@build.example:2222"),
         ("ssh://dev@build.example:2222", "ssh://dev@build.example:2222"),
-        ("dev@[2001:db8::1]:2222", "ssh://dev@[2001:db8::1]:2222"),
+        ("dev@[2001:db8::1]:2222", "dev@[2001:db8::1]:2222"),
         ("dev@2001:db8::1", "dev@2001:db8::1"),
-        ("dev@h:65535", "ssh://dev@h:65535"),
+        ("dev@h:65535", "dev@h:65535"),
     ] {
         assert_eq!(destination(text).as_ref().map(Destination::as_str), Ok(saved));
     }
@@ -140,7 +140,7 @@ fn a_new_server_gets_a_free_key_and_a_name_that_tells_it_apart() {
     ] {
         assert_eq!(add(address, name), Ok((key.to_owned(), shown.to_owned())), "{address}");
     }
-    for again in ["dev@BUILD.example", "ssh://dev@build.example"] {
+    for again in ["dev@BUILD.example", "ssh://dev@build.example", "dev@[build.example]"] {
         assert_eq!(add(again, ""), Err("This server is there already: build.".to_owned()));
     }
     // Another port may be another machine.

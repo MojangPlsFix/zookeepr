@@ -190,7 +190,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 
 **Signing in.** zookeepr uses the SSH program of your PC, with your keys and settings. The first time it shows the server's fingerprint, and you decide whether it is the right one. If SSH needs a password, a passphrase or a code, a window asks for it. zookeepr never stores the answer and only asks after you click. With a key that needs no question it connects by itself, at its start and after a lost connection.
 
-**What it puts there.** One program of about 11 MB, in `~/.local/share/zookeepr`, and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
+**What it puts there.** One program of about 11 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
 
 **What keeps running:**
 
@@ -200,6 +200,8 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 | The connection drops | keep running; zookeepr connects again and shows them as they are now. What you type meanwhile is not sent |
 | You log out of the server | keep running, unless the server ends them ([see below](#when-terminals-will-not-survive-persistence-degraded)) |
 | The server restarts | end; agents and shells come back once zookeepr is connected again, not before |
+
+**From two computers.** Both show the same projects and terminals, and both get the notifications. A terminal is open on one of them at a time: open it on the other and the first one says so, with **Show it here**. **Quit and stop all terminals** on one stops them for both; the other shows that and offers **Start again**.
 
 **Files.** Paste a picture or drop files into a terminal there: zookeepr sends them and types their path. Each file may have up to 8 MiB, at most 32 files and 64 MiB at once, and no folders. They are deleted when you close the terminal.
 

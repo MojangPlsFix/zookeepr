@@ -11,6 +11,7 @@ fn conn(id: u64, role: Option<Role>, subscribed: bool) -> AppConn<'static> {
         role,
         subscribed,
         view: None,
+        focused: 0,
     }
 }
 
@@ -32,6 +33,28 @@ fn the_newest_subscribed_app_connection_is_current() {
     assert_eq!(current(unsubscribed).map(|c| c.id), Some(4));
     assert_eq!(current([conn(4, Some(Role::Cli), true), conn(6, None, true)]), None);
     assert_eq!(current([]), None);
+}
+
+/// AC-SSH-76: of two apps on one core, what asks for a window goes where the user was last.
+#[test]
+fn the_app_the_user_looked_at_last_is_current() {
+    let looked = |id, subscribed, focused| AppConn {
+        focused,
+        ..conn(id, Some(Role::App), subscribed)
+    };
+    let of = |conns: [AppConn<'static>; 3]| current(conns).map(|c| c.id);
+    assert_eq!(
+        of([looked(1, true, 7), looked(2, true, 4), looked(3, true, 0)]),
+        Some(1)
+    );
+    assert_eq!(
+        of([looked(1, true, 7), looked(2, true, 9), looked(3, true, 0)]),
+        Some(2)
+    );
+    assert_eq!(
+        of([looked(1, true, 0), looked(2, true, 0), looked(3, false, 9)]),
+        Some(2)
+    );
 }
 
 #[test]

@@ -196,7 +196,7 @@ ssh -T -a -x -o ClearAllForwardings=yes -o RemoteCommand=none -o SessionType=def
   `ssh box cat` fails on both systems; with these options the 8-bit test passes, also through a jump host. [run, without
   `ConnectTimeout`]
 - `StrictHostKeyChecking`, `UserKnownHostsFile` and `UpdateHostKeys` stay the user's own.
-- **One field in the GUI**: `user@host`, an alias, or `ssh://user@host:2222`, which `ssh` takes itself. [read]
+- **One field in the GUI**: `user@host`, an alias, or `ssh://user@host:2222`, which `ssh` takes itself. [read] (Since 2026-12-25 `ssh` gets `-p` and `user@host`: it takes no IPv6 address in that form.)
 - **A name that starts with `-` is an attack**: `-oProxyCommand=…` as the host ran that command on Linux and on Windows. After
   `--` both refuse it (`hostname contains invalid characters`). [run] So always `--`, and the app refuses a destination that is
   empty, starts with `-`, or has white space or control characters.

@@ -28,8 +28,8 @@ impl Server {
 /// The longest [`Destination`], in bytes: a name, a host of 253 and room for `ssh://` and a port.
 pub const DESTINATION_MAX: usize = 512;
 
-/// Whatever `ssh` takes as its destination: `user@host`, a name of the user's `~/.ssh/config`, `ssh://user@host:port`.
-/// It still goes behind `--`: `ssh` runs a program that an option names (`-oProxyCommand=…`).
+/// What the user may type: `user@host`, `user@host:port`, an IPv6 address in brackets, a name of his `~/.ssh/config`, and
+/// `ssh://user@host:port`. `ssh` gets it in its own form (`vm/config/servers.rs`, `login`), behind `--`: it runs a program that an option names (`-oProxyCommand=…`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Destination(String);
 

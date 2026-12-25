@@ -131,7 +131,7 @@ impl Host for Events {
         lock(&self.bodies).push(body.clone());
     }
 
-    fn to_app(&self, body: &EventBody) -> bool {
+    fn to_apps(&self, body: &EventBody) -> bool {
         self.publish(body);
         true
     }

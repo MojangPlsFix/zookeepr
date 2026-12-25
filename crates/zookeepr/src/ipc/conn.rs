@@ -172,6 +172,7 @@ fn read_frames(
                 info: &shared.info,
                 harnesses: &|| shared.agents.harnesses(),
                 live,
+                now_ms: shared.clock.mono_ms(),
                 draining,
                 test_clock: shared.test_clock(),
                 app,
@@ -354,7 +355,7 @@ fn perform(
             reply(queue, done(request))
         }
         Action::Notify { id: request, notify } => {
-            let shown = shared.hub.to_app(&EventBody::Notify(notify));
+            let shown = shared.hub.to_apps_but(None, &EventBody::Notify(notify));
             reply(queue, notify_reply(request, shown))
         }
         Action::Status {
@@ -389,7 +390,7 @@ fn perform(
             true
         }
         Action::Stop { reply: response, kind } => {
-            let sent = reply(queue, shared.before_stop(kind, response));
+            let sent = reply(queue, shared.before_stop(id, kind, response));
             shared.request_stop(kind);
             sent
         }

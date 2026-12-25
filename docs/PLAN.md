@@ -293,7 +293,7 @@ The app sends nothing before the answer to the step before. Installing times out
 
 **Why a connection ended** is one value (`vm/server.rs` `End`), and it decides what follows: `Unreachable` and `Lost` are tried again with the usual backoff (0, 1, 2, 5, 10, 30 s), once they have been away for 10 min every 5 min, and at once when the user comes back to the window; a refused sign-in, an unknown or changed host key, a system without a core, a failed installation, an unusable `ssh` here and a newer core of another protocol wait for the user, because servers lock out an address that keeps failing. `ServerAliveInterval` and `ServerAliveCountMax` end a dead connection within 20 s.
 
-**One connection per app.** `hello.app` is the id of the app instance and its environment. A new `hello` with the same id first closes that app's older connection, so input and requests from before a cut are dropped with it. Another id closes nothing: two computers can use one server.
+**One connection per app.** `hello.app` is the id of the app instance and its environment. A new `hello` with the same id first closes that app's older connection, so input and requests from before a cut are dropped with it. Another id closes nothing: two computers can use one server. A terminal is attached in one of them at a time, by the last who asked; the other says so and takes it back only when the user wants it. What tells something goes to both, what asks for a window to the one the user looked at last.
 
 **Lifetime.** A server has no keeper. A core started by a login over SSH (`SSH_CONNECTION`) outlives that login:
 
@@ -476,7 +476,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 |---|---|---|
 | `status` | `{}` → the CLI `status` shape (see the [command table](#command-table)): `{core, caller, app?, ops}`. A distinct request from `core.status`, **outside** the management envelope: a client of a mismatched `proto` cannot use it. `core` is the `core.status` result; `caller` comes from the handshake; `app` from the attached app's `app.view`; `ops` = long operations of the last 10 min | CLI `status`, tests |
 | `core.status` | management envelope → `{running:true, build, proto, pid, env, started_ms, start_class, safe_mode, live_terminals, persistence, app_attached, warnings, paths}` | app, `core status` |
-| `core.stop` | management envelope: `{resume?}` → `{stopped, terminals}` (terminals `Stopped{user}`; `Lost`, so resumed at the next start, with `resume:true`, which `welcome.features` announces as `core.stop.resume`) | `core stop`, "Quit and stop all terminals" (D12) |
+| `core.stop` | management envelope: `{resume?, for_good?, fresh_ms?}` → `{stopped, terminals}` (`for_good`: the other apps get `core.stopped`; `fresh_ms`: refused with `timeout` when it comes later than that after this connection's last `core.status`; terminals `Stopped{user}`; `Lost`, so resumed at the next start, with `resume:true`, which `welcome.features` announces as `core.stop.resume`) | `core stop`, "Quit and stop all terminals" (D12) |
 | `core.restart` | management envelope, `{if_idle}` → ok (draining; terminals `Lost`) \| `busy {live_terminals, pending}` | app upgrade flow (`if_idle:true`), `core restart`, restart banner (`if_idle:false`) (D11) |
 | `core.settings` | `{shell, shell_integration, scrollback, resume, agents, usage}` → ok | app on connect and on change (D9, D50) |
 | `skill.status` | `{}` → `{targets:[{target:"claude"\|"agents", path, state:"not_installed"\|"installed"\|"update_available"\|"modified"}]}` for the daemon's own environment; read-only | `skill install\|remove`; the Agents page with a core that has no `setup.status` (D47) |
@@ -513,11 +513,11 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.resume` | `{id}` of an agent → record (`conflict` if running, `not_an_agent` for a shell or command) | app Resume button, `agent resume <id>` |
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
-| `notify` | `{title?, body}` → `{shown}`; routed to the attached app as a `notify` event tagged with the caller's terminal; `shown:false` (dropped) with no app | CLI |
+| `notify` | `{title?, body}` → `{shown}`; routed to every attached app as a `notify` event tagged with the caller's terminal; `shown:false` (dropped) with no app | CLI |
 | `usage.show` / `usage.refresh` | `show` = cached readings; `refresh` = long operation, throttled | app (↻, palette), no CLI verb |
 | `usage.claude_statusline` | `{terminal, config_dir?, five_hour?, seven_day?}` → ok | reporter (D48) |
 
-Requests that create entities accept `focus:bool`; on success with `focus:true` the daemon routes a `focus_requested` event to the attached app.
+Requests that create entities accept `focus:bool`; on success with `focus:true` the daemon routes a `focus_requested` event to the current app: the attached one whose window had the focus last, else the newest.
 
 ### Events (stream 0, no `id`, monotonically increasing `seq`)
 
@@ -530,9 +530,10 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `status` | `{terminal, status}` | OSC 7501 root record + display state + generations (D38, D39) |
 | `activity` | `{terminal}` | unseen output, ≤ 1 Hz |
 | `notify` | `{terminal?, title?, body}` | OSC 9/777, `zookeepr notify` |
-| `attention` | `{terminal, reason:"blocked"\|"error"\|"done"}` | an agent entered blocked, or has a new result (`completion_gen` advanced), while its terminal is not watched (visible in a focused window per `app.view`); at most one per terminal per 5 s; sent only to the current app connection, dropped when none is attached (M3.A11). The app's OS notifications follow it (D30) |
+| `attention` | `{terminal, reason:"blocked"\|"error"\|"done"}` | an agent entered blocked, or has a new result (`completion_gen` advanced), while its terminal is not watched (visible in a focused window per `app.view`); at most one per terminal per 5 s; sent to every app connection, dropped when none is attached (M3.A11). The app's OS notifications follow it (D30) |
 | `focus_requested` | `{env, project?, worktree?, terminal?}` | sent only to the current app connection; dropped (result `shown:false`) when no app is attached, never queued for later |
 | `app.activate` | `{project?, worktree?, terminal?}` | native core → attached app: raise and focus the window |
+| `core.stopped` | `{}` | another app ended everything here on purpose (`core.stop {for_good}`): sent to the apps that did not ask, before the connection ends; they connect again only when the user says so |
 | `app.asked` | `{ask, by?, op}` | a terminal asks the app (`app.ask`); to one app connection. The app refuses it by the link when the core is on a server |
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
 | `op.done` | `{op, ok\|err}` | final result of a long operation |

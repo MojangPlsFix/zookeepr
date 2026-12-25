@@ -504,3 +504,32 @@ mod lists {
         hub.remove(watcher);
     }
 }
+
+/// AC-SSH-76: a tab the user looks at on either of two computers is seen, whichever app is the current one.
+#[test]
+fn a_tab_is_watched_while_any_app_shows_it() {
+    let (hub, _rx) = hub();
+    let [(_a, desk), (_b, laptop), (_c, cli)] = [client(&hub), client(&hub), client(&hub)];
+    for id in [desk, laptop] {
+        hub.lock().clients.get_mut(&id).unwrap().role = Some(Role::App);
+    }
+    let view = |terminal, focused| AppView {
+        visible: true,
+        focused,
+        selected_project: None,
+        visible_terminal: Some(TerminalId::from_u32(terminal)),
+    };
+    hub.set_view(desk, view(1, true));
+    hub.set_view(laptop, view(2, false));
+    hub.set_view(cli, view(3, true));
+    let seen = |id| {
+        let id = TerminalId::from_u32(id);
+        (hub.watched(&id), hub.on_screen(&id))
+    };
+    assert_eq!(
+        [seen(1), seen(2), seen(3)],
+        [(true, true), (false, true), (false, false)]
+    );
+    hub.set_view(laptop, view(2, true));
+    assert_eq!([seen(1), seen(2)], [(true, true); 2]);
+}

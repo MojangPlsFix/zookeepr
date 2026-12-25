@@ -543,7 +543,7 @@ impl App {
         self.read(|r, _| r.phase())
     }
 
-    fn banner(&mut self) -> Option<Banner> {
+    pub(crate) fn banner(&mut self) -> Option<Banner> {
         let root = self.root.clone();
         self.driver
             .cx

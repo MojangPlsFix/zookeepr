@@ -2108,7 +2108,8 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
     start; hiding is what keeps a server off for good.
   - *Whoever edits the file by hand* gets the same without a question. An entry taken out there ends the connection and keeps the
     snapshot, since the line may come back; Remove in the window deletes order, selection and snapshot.
-  - *An address with a port* is saved as `ssh://user@host:port`. One with a password is refused, and what a wrong entry says is
+  - *An address is saved as it was typed*, and `ssh` gets `user@host` and `-p`: it takes no IPv6 address in an `ssh://` one, and no
+    user name with an `@`. Entries that have one go on working. One with a password is refused, and what a wrong entry says is
     not repeated on the settings page.
   - *One core, one connection.* A core is told from every other by its pid, start and home in `welcome`; that needs no new field, and
     another server cannot know them. A second entry for it ends its own link and names the first. This computer's own
@@ -2123,6 +2124,29 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
     with a short script. It touches only zookeepr's folder, state, command link and what the agent setup added. An installation of
     the server's own (`install.sh` was there) stays, and so does everything when the core does not end or the agents' files
     cannot be cleaned; the entry stays then too, and the window says why.
+
+- **Two computers on one server are a supported use** (user, 2026-12-25; how, agent). The same holds for two installations on one
+  computer.
+  - *A terminal is shown in one app*, the last that opened it, as its size can only fit one window. The other says "This terminal was
+    opened on another computer." over the dimmed screen, with "Show it here"; Enter does the same. The window's focus and a new
+    connection do not take it back, or two open apps would take it from each other. Choosing the tab or its environment does.
+  - *What tells something goes to every app*: notifications, an agent's question or result, the errors. An answer on one leaves the
+    notification on the other. A tab counts as seen while any app shows it in a focused window, and one that another app took is
+    not shown. *What asks for a window* (`--focus`, a second start of the app) goes to the app whose window had the focus last.
+  - *"Quit and stop all terminals" holds for all of them.* `core.stop {for_good:true}` makes the core tell the other apps
+    (`core.stopped`) before it goes. They say that everything was stopped from another computer, with "Start again", and wait for
+    that. Any other end connects again as before: a restart, an update, a signal, and `zookeepr core stop`, which is how
+    a core is replaced by hand. An older app does not know the event and starts the core again, as today; an older core does not
+    send it. The next start of any app starts the core, too.
+- **A stop does not arrive after the user changed his mind** (agent, 2026-12-25). A server is first asked for a sign of life
+  (`core.status`, which every core knows) and gets the stop only after it. So "What runs there goes on." is true for one that is
+  silent, whatever its version. The stop carries `fresh_ms`: the core refuses it later than 5 s after that sign on the same
+  connection, measured on its own clock, so the clocks of the two need not agree. Between the two nobody can know: one that was
+  sent the stop and does not answer "did not confirm the stop. What runs there may go on."
+- **A core that cannot start says why** (agent, 2026-12-25): who starts it reads the line it leaves in `core.log` and ends at once,
+  instead of after 15 s with "did not answer". The terminals' own program (`state/terminal-bin`) is a hard link to the core's where
+  both lie on one Linux file system: a versioned program is never written again, only removed, and a link outlives that. Windows
+  keeps the copy, as it removes no name of a program that runs.
 
 ## Questions of a server's ssh (agent, 2026-12-24)
 

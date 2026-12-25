@@ -86,10 +86,23 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Fills `tmp`, which it creates, with the executable (and the sidecars next to it).
+/// Whether a second name for the executable `source` is as good as a copy of it. It is for one in a versioned dir, which
+/// is written once and only ever renamed or removed, so its bytes stay. Not on Windows, which removes no name of an
+/// executable while it runs: the old build would stay as long as a terminal's copy does.
+fn linkable(source: &Path) -> bool {
+    let dir = source.parent().and_then(Path::file_name).and_then(|name| name.to_str());
+    cfg!(unix) && dir.is_some_and(versions::is_version_dir)
+}
+
+/// Fills `tmp`, which it creates, with the executable (and the sidecars next to it); the executable takes no room of its
+/// own where it can be the same file.
 pub(crate) fn fill(tmp: &Path, source: &Path) -> io::Result<()> {
     fs::create_dir(tmp)?;
-    copy_tree(source, &tmp.join(exe_name()))?;
+    let exe = tmp.join(exe_name());
+    // Another file system, or one without hard links: a copy.
+    if !linkable(source) || fs::hard_link(source, &exe).is_err() {
+        copy_tree(source, &exe)?;
+    }
     if let Some(src_dir) = source.parent() {
         for name in SIDECARS {
             let from = src_dir.join(name);

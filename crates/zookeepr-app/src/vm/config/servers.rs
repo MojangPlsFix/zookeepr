@@ -18,6 +18,8 @@ use crate::vm::server::{Destination, Server};
 
 const DESTINATION: &str = "destination";
 const NAME: &str = "name";
+/// Before an address in the form `ssh://user@host:port`, which an entry may have.
+const URI: &str = "ssh://";
 const ICON: &str = "icon";
 const COLOR: &str = "color";
 /// What applies in place of a wrong entry.
@@ -60,7 +62,7 @@ struct Address<'a> {
 
 impl<'a> Address<'a> {
     fn of(text: &'a str) -> Address<'a> {
-        let uri = text.strip_prefix("ssh://");
+        let uri = text.strip_prefix(URI);
         let rest = uri.map_or(text, |rest| rest.split('/').next().unwrap_or(rest));
         let (user, host) = match rest.rsplit_once('@') {
             Some((user, host)) => (Some(user), host),
@@ -83,7 +85,42 @@ impl<'a> Address<'a> {
     }
 }
 
-/// The address `text` as an entry holds it: what `ssh` takes, so `user@host:2222` becomes `ssh://user@host:2222`.
+/// `%40` and the like in the user of an `ssh://` address, as `ssh` reads them; anything else stays as it is.
+fn decoded(user: &str) -> String {
+    let mut bytes = Vec::with_capacity(user.len());
+    let mut rest = user;
+    while let Some((before, after)) = rest.split_once('%') {
+        bytes.extend_from_slice(before.as_bytes());
+        let hex = after.get(..2).filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()));
+        match hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &after[2..];
+            }
+            None => {
+                bytes.push(b'%');
+                rest = after;
+            }
+        }
+    }
+    bytes.extend_from_slice(rest.as_bytes());
+    String::from_utf8(bytes).unwrap_or_else(|_| user.to_owned())
+}
+
+/// How `ssh` takes `destination`: `user@host`, and the port for its `-p`. Never as an `ssh://` address, in which it takes
+/// no IPv6 address, and no user with an `@` in the name.
+pub fn login(destination: &Destination) -> (String, Option<&str>) {
+    let text = destination.as_str();
+    let Address { user, host, port } = Address::of(text);
+    let name = match user {
+        Some(user) if text.starts_with(URI) => format!("{}@{host}", decoded(user)),
+        Some(user) => format!("{user}@{host}"),
+        None => host.to_owned(),
+    };
+    (name, port)
+}
+
+/// The address `text` as an entry holds it, when it is one.
 pub fn destination(text: &str) -> Result<Destination, &'static str> {
     let given = Destination::new(text)?;
     let address = Address::of(given.as_str());
@@ -99,10 +136,7 @@ pub fn destination(text: &str) -> Result<Destination, &'static str> {
     if !port.bytes().all(|b| b.is_ascii_digit()) || !port.parse::<u16>().is_ok_and(|port| port > 0) {
         return Err("The port must be a number from 1 to 65535.");
     }
-    if given.as_str().starts_with("ssh://") {
-        return Ok(given);
-    }
-    Destination::new(&format!("ssh://{}", given.as_str()))
+    Ok(given)
 }
 
 /// The user the address names.
@@ -184,7 +218,7 @@ impl Listed {
             let label = if first.as_ref() == Some(&key) {
                 label
             } else {
-                destination.as_str().trim_start_matches("ssh://")
+                destination.as_str().trim_start_matches(URI)
             };
             (label != key.as_str()).then(|| label.to_owned())
         });

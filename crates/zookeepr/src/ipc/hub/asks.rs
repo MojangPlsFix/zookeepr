@@ -49,7 +49,7 @@ impl Registry {
         self.asks.last += 1;
         let ask = self.asks.last;
         let (answer, told) = mpsc::channel();
-        if self.push_event(app, &EventBody::AppAsked(AppAsked { ask, by, op })) {
+        if self.send_event(&[app], &EventBody::AppAsked(AppAsked { ask, by, op })) {
             self.asks.open.insert(ask, Ask { from, app, answer });
         }
         Some(Asked { ask, app, told })

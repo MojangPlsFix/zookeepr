@@ -1,0 +1,95 @@
+//! The apps among the hub's clients (`core::app`): their views, and the events only they get. What asks for one window
+//! goes to the current app; what tells something goes to every app, whichever computer it runs on.
+
+use std::sync::Arc;
+
+use zookeepr_proto::handshake::Role;
+use zookeepr_proto::msg::{AppView, EventBody};
+
+use super::super::conn::encode;
+use super::{ClientId, EventRef, Hub, Registry};
+use crate::core::app::{self, AppConn};
+
+impl Registry {
+    fn apps(&self) -> impl Iterator<Item = AppConn<'_>> {
+        let conns = self.clients.iter().map(|(&id, e)| AppConn {
+            id,
+            role: e.role,
+            subscribed: e.subscribed,
+            view: e.view.as_ref(),
+            focused: e.focused,
+        });
+        conns.filter(|conn| conn.role == Some(Role::App))
+    }
+
+    /// The current app connection.
+    pub(super) fn app(&self) -> Option<AppConn<'_>> {
+        app::current(self.apps())
+    }
+}
+
+impl Hub {
+    /// The current app connection's last `app.view`; `None` with no app or before its first.
+    pub(crate) fn app_view(&self) -> Option<AppView> {
+        self.lock().app().and_then(|app| app.view.cloned())
+    }
+
+    /// Whether `shows` holds for the view of any app.
+    pub(crate) fn any_view(&self, shows: impl Fn(&AppView) -> bool) -> bool {
+        self.lock().apps().any(|app| app.view.is_some_and(&shows))
+    }
+
+    /// Keeps `view` as client `id`'s `app.view` until it sends another or disconnects.
+    pub(crate) fn set_view(&self, id: ClientId, view: AppView) {
+        let mut reg = self.lock();
+        reg.views += 1;
+        let order = reg.views;
+        if let Some(entry) = reg.clients.get_mut(&id) {
+            if view.focused {
+                entry.focused = order;
+            }
+            entry.view = Some(view);
+        }
+    }
+
+    /// Sends an app-only event to the current app ([`app::target`]) under the next `seq`. Returns whether it was
+    /// queued; otherwise it is dropped, never kept for a later app.
+    pub(crate) fn to_app(&self, body: &EventBody) -> bool {
+        let mut reg = self.lock();
+        let Some(id) = app::target(reg.app().as_ref()) else {
+            return false;
+        };
+        reg.send_event(&[id], body)
+    }
+
+    /// Sends an app-only event to every subscribed app but `but`, under one `seq`. Returns whether any was sent it.
+    pub(crate) fn to_apps_but(&self, but: Option<ClientId>, body: &EventBody) -> bool {
+        let mut reg = self.lock();
+        let ids = reg.apps().filter(|app| app.subscribed && Some(app.id) != but);
+        let ids: Vec<ClientId> = ids.map(|app| app.id).collect();
+        reg.send_event(&ids, body)
+    }
+}
+
+impl Registry {
+    /// Queues `body` under the next `seq` for the clients `ids`, encoded once; unsubscribes one whose queue refuses.
+    /// Returns whether any took it.
+    pub(super) fn send_event(&mut self, ids: &[ClientId], body: &EventBody) -> bool {
+        let seq = self.seq + 1;
+        if ids.is_empty() {
+            return false;
+        }
+        let Some(frame) = encode(&EventRef { seq, body }) else {
+            return false;
+        };
+        self.seq = seq;
+        let mut taken = false;
+        for id in ids {
+            if let Some(entry) = self.clients.get_mut(id) {
+                entry.subscribed = entry.queue.push(Arc::clone(&frame));
+                taken |= entry.subscribed;
+            }
+        }
+        taken
+    }
+}

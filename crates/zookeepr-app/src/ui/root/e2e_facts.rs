@@ -67,6 +67,7 @@ impl RootView {
                 "pending": s.pending.contains(id),
                 "attached": conn.plan.is_attached(id),
                 "mirror": self.terminal_view(id).is_some(),
+                "taken": s.taken().is_some(),
             })
         });
         let envs: Vec<Value> = s

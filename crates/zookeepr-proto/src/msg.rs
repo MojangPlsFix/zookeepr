@@ -140,6 +140,10 @@ pub enum EventBody {
     /// Banner state.
     #[serde(rename = "core")]
     Core(CoreEvent),
+    /// Another app ended everything here for good ([`crate::mgmt::CoreStopParams::for_good`]); app-only. The connection
+    /// ends next, and the app that reads this makes no new one by itself.
+    #[serde(rename = "core.stopped")]
+    CoreStopped,
     /// The kept errors changed; app-only. The app reads them with `errors.list`.
     #[serde(rename = "errors")]
     Errors(ErrorsChanged),

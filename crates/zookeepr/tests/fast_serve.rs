@@ -238,7 +238,13 @@ fn management_envelope_after_refused() {
         ok(&c.call(4, "core.stop", json!({}))),
         &json!({"stopped":true,"terminals":0})
     );
-    assert_eq!(server.wait_stop(), StopKind::Stop { resume: false });
+    assert_eq!(
+        server.wait_stop(),
+        StopKind::Stop {
+            resume: false,
+            for_good: false
+        }
+    );
     server.shutdown();
     assert!(c.recv().is_none(), "drained client gets EOF");
     assert!(
@@ -523,4 +529,64 @@ fn restart_request_stops_the_server() {
     let mut c = Client::welcomed(&home, "cli");
     assert_eq!(ok(&c.call(1, "core.status", json!({})))["pid"], PID);
     drop(again);
+}
+
+fn next_event(c: &mut Client) -> EventBody {
+    match c.recv() {
+        Some(DaemonMsg::Event(event)) => event.body,
+        other => panic!("an event, got {other:?}"),
+    }
+}
+
+/// AC-SSH-76: two apps on one core are both told what there is to tell; what asks for a window reaches the one the user
+/// looked at last, although the other connected later.
+#[test]
+fn every_app_is_told_and_one_is_asked_for_its_window() {
+    let home = Home::new();
+    let server = home.serve(CLIENT_QUEUE_CAP);
+    let [mut desk, mut laptop] = ["desk", "laptop"].map(|_| Client::welcomed(&home, "app"));
+    desk.subscribe(1);
+    laptop.subscribe(1);
+    let mut cli = Client::welcomed(&home, "cli");
+    assert_eq!(ok(&cli.call(1, "notify", json!({"body": "hi"})))["shown"], true);
+    for app in [&mut desk, &mut laptop] {
+        assert!(matches!(next_event(app), EventBody::Notify(told) if told.body == "hi"));
+    }
+    let look = |app: &mut Client, focused: bool| {
+        ok(&app.call(2, "app.view", json!({"visible": true, "focused": focused})));
+    };
+    look(&mut desk, true);
+    look(&mut laptop, false);
+    assert_eq!(ok(&cli.call(2, "app.activate", json!({})))["shown"], true);
+    assert!(matches!(next_event(&mut desk), EventBody::AppActivate(_)));
+    look(&mut laptop, true);
+    look(&mut desk, false);
+    assert_eq!(ok(&cli.call(3, "app.activate", json!({})))["shown"], true);
+    assert!(matches!(next_event(&mut laptop), EventBody::AppActivate(_)));
+    drop(server);
+}
+
+/// AC-SSH-77: a stop for good tells the other apps before the core goes, and not the one that asked; any other stop, a
+/// restart too, tells nobody, so that they connect again.
+#[test]
+fn the_other_apps_are_told_of_a_stop_for_good() {
+    for (m, params, told) in [
+        ("core.stop", json!({"resume": true, "for_good": true}), true),
+        ("core.stop", json!({"resume": true}), false),
+        ("core.restart", json!({}), false),
+    ] {
+        let home = Home::new();
+        let server = home.serve(CLIENT_QUEUE_CAP);
+        let [mut asks, mut other] = ["asks", "other"].map(|_| Client::welcomed(&home, "app"));
+        asks.subscribe(1);
+        other.subscribe(1);
+        ok(&asks.call(2, m, params.clone()));
+        server.wait_stop();
+        server.shutdown();
+        assert!(asks.recv().is_none(), "{m} {params}: nothing but its answer");
+        if told {
+            assert_eq!(next_event(&mut other), EventBody::CoreStopped);
+        }
+        assert!(other.recv().is_none(), "{m} {params}");
+    }
 }

@@ -455,7 +455,7 @@ impl Host for Events {
         self.0.lock().unwrap().push(body.clone());
     }
 
-    fn to_app(&self, _: &EventBody) -> bool {
+    fn to_apps(&self, _: &EventBody) -> bool {
         false
     }
 

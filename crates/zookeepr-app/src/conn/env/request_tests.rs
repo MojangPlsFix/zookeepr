@@ -393,5 +393,8 @@ fn a_stop_brings_back_only_what_its_core_says_and_the_settings_allow() {
     assert!(c.resumes_stopped());
     assert!(c.stop_core());
     let request = last_request(&rx);
-    assert_eq!((request.m.as_str(), request.p), ("core.stop", json!({"resume": true})));
+    assert_eq!(
+        (request.m.as_str(), request.p),
+        ("core.stop", json!({"resume": true, "for_good": true}))
+    );
 }

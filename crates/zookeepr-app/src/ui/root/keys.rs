@@ -81,6 +81,15 @@ impl RootView {
         }
         let Some(s) = self.session.as_ref() else { return false };
         let Some(id) = s.active.as_deref() else { return false };
+        // Another app shows it: the banner says so, and what is typed has nowhere to go but Enter, its button.
+        if s.taken().is_some()
+            && event.keystroke.key == "enter"
+            && !event.keystroke.modifiers.modified()
+            && s.mirrors.is_focused(id, window, cx)
+        {
+            self.take_back(window, cx);
+            return true;
+        }
         s.mirrors.key(id, event, s.pending.contains(id), window, cx)
     }
 

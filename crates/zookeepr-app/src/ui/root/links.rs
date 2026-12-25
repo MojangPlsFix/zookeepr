@@ -8,7 +8,7 @@ use gpui::{ClipboardItem, Context, Window};
 use super::RootView;
 use crate::conn::{Before, Launch};
 use crate::ui::press::released;
-use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
+use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL, SHOW_HERE};
 use crate::vm::env_chooser;
 use crate::vm::rail::RailAction;
 use crate::vm::server::End;
@@ -119,12 +119,30 @@ impl RootView {
             }
             Act::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
         }
+        // The press took the keys from the terminal.
+        self.focus_shown(window, cx);
+    }
+
+    /// The visible tab, which another app shows, is shown here again, with the keys.
+    pub(super) fn take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let taken = self.session.as_ref().and_then(|s| s.taken()).map(str::to_owned);
+        if taken.is_some() {
+            self.show_tab(taken, window, cx);
+            self.push_views(window, cx);
+            cx.notify();
+        }
     }
 
     /// The banner's action `label`: "Restart core" retries at once (spawn-if-absent), "Open logs folder" opens
     /// the state dir, the update banner's action restarts the core: a refusing one, or (the user's confirmation,
     /// D11) a connected one of another build.
-    pub(super) fn banner_action(&mut self, label: &str, cx: &mut Context<Self>) {
+    pub(super) fn banner_action(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // The press took the keys from the terminal.
+        self.focus_shown(window, cx);
+        if label == SHOW_HERE {
+            self.take_back(window, cx);
+            return;
+        }
         if label == OPEN_LOGS {
             self.open_logs(cx);
             return;

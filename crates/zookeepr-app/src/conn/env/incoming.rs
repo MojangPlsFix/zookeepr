@@ -18,7 +18,6 @@ use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemov
 
 use super::features;
 use super::refusal::{log_refusal, refused};
-use super::twin::Core;
 use super::{
     EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update, WORKTREE_HIDE,
     WORKTREE_LIST,
@@ -54,7 +53,7 @@ impl EnvConn {
                 };
                 if let StreamFrame::Close(reason) = frame {
                     self.streams.remove(&stream);
-                    self.plan.forget(&terminal);
+                    self.stream_closed(&terminal, reason.as_ref());
                     return vec![Update::Closed { terminal, reason }];
                 }
                 vec![Update::Stream { terminal, frame }]
@@ -82,11 +81,12 @@ impl EnvConn {
 
     /// The current link is over: every stream and request with it.
     pub(super) fn end_link(&mut self, now: u64) -> Vec<Update> {
-        let stopping = self.pending.values().any(|p| *p == Pending::Stop);
         let unanswered: Vec<Update> = self
             .pending
             .values()
             .filter_map(|p| match p {
+                Pending::Stop => Some(Update::Stopped(StopResult::Unreachable)),
+                Pending::StopAsk => Some(Update::Stopped(StopResult::Silent)),
                 Pending::PutFile { terminal } => Some(Update::FilePut {
                     terminal: terminal.clone(),
                     result: Err(LINK_ENDED.to_owned()),
@@ -132,9 +132,6 @@ impl EnvConn {
             },
             Update::Phase,
         ];
-        if stopping {
-            updates.push(Update::Stopped(StopResult::Unreachable));
-        }
         updates.extend(unanswered);
         updates
     }
@@ -165,7 +162,7 @@ impl EnvConn {
                 };
                 self.upgrade = upgrade;
                 Harness::describe(&welcome.harness_descriptors);
-                self.core = Some(Core::of(&welcome));
+                self.lead_to(&welcome);
                 self.welcome = Some(*welcome);
                 match next {
                     Welcomed::Connect => self.connect_sequence(),
@@ -253,7 +250,7 @@ impl EnvConn {
                         }
                         refused(TERMINAL_ATTACH, &err)
                     }
-                    Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
+                    Pending::Stop | Pending::StopAsk => vec![Update::Stopped(StopResult::Failed(err.message))],
                     Pending::TerminalNew { request } | Pending::AgentSpawn { request } => {
                         vec![Update::TerminalNewFailed {
                             request,
@@ -475,6 +472,7 @@ impl EnvConn {
                 vec![Update::Completed { prefix: typed, paths }]
             }
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
+            Pending::StopAsk => self.answers_stop(),
             Pending::Linger => self.lingers(Ok(value)),
             Pending::WorktreeCreate { branch } => match self.read::<WorktreeCreated>(value) {
                 Ok(done) => {
@@ -651,6 +649,7 @@ impl EnvConn {
             EventBody::AppAsked(asked) => self.app_asked(asked),
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
+            EventBody::CoreStopped => self.stopped_elsewhere(),
             EventBody::OpDone(done) => self.on_op_done(done),
             EventBody::Errors(changed) => {
                 self.read_errors();

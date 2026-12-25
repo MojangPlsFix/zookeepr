@@ -848,7 +848,10 @@ mod tests {
         )
         .expect("start");
         server.shared.request_stop(StopKind::Restart);
-        server.shared.request_stop(StopKind::Stop { resume: false });
+        server.shared.request_stop(StopKind::Stop {
+            resume: false,
+            for_good: false,
+        });
         assert_eq!(server.wait_stop(), StopKind::Restart);
         server.shutdown();
     }
