@@ -109,10 +109,7 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
     // Off: only ours goes.
     assert_eq!(done(&remove(&roots)), vec![Done::Removed; 5]);
     assert_eq!(settings_of(), theirs);
-    assert!(
-        !opencode.parent().unwrap().exists(),
-        "OpenCode 2 loads every folder there"
-    );
+    assert!(!roots.opencode.join("plugins").exists(), "it was not there before");
     assert_eq!(
         fs::read_to_string(roots.claude.join("settings.json")).unwrap(),
         settings
@@ -149,6 +146,27 @@ fn half_a_plugin_is_completed_or_removed() {
     assert_eq!(done(&remove(&roots)), [Done::Removed]);
     assert!(!settings.exists(), "it held nothing else");
     assert_eq!(remove(&roots), []);
+
+    // A file and a folder that were there stay, the folder also when it is a link to an empty one.
+    let plugins = roots.opencode.join("plugins");
+    let own = plugins.join("own.js");
+    fs::create_dir(&plugins).unwrap();
+    fs::write(&own, "mine").unwrap();
+    fs::write(&settings, "{}").unwrap();
+    install_all(&roots, Os::Unix, opencode);
+    assert_eq!(done(&remove(&roots)), [Done::Removed]);
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "{}");
+    assert!(own.is_file() && !file.parent().unwrap().exists());
+    fs::remove_dir_all(&plugins).unwrap();
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&elsewhere, &plugins).unwrap();
+    #[cfg(windows)]
+    super::super::super::scratch::junction(&plugins, &elsewhere);
+    install_all(&roots, Os::Unix, opencode);
+    assert_eq!(done(&remove(&roots)), [Done::Removed]);
+    assert!(plugins.is_dir() && fs::read_dir(&elsewhere).unwrap().next().is_none());
 
     // The user's own file beside ours stays, and so do settings zookeepr cannot read, with the plugin they list.
     install_all(&roots, Os::Unix, opencode);

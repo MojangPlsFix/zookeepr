@@ -19,6 +19,14 @@ pub const CONFIG: &str = "tui.jsonc";
 const LIST: &str = "plugin";
 const ENTRY: &str = "./plugins/zookeepr-session/tui.js";
 
+/// The first line of a [`CONFIG`] we made: such a file goes again when nothing else is in it.
+const MADE: &str = "// made by zookeepr for its plugin\n";
+
+/// A list we made: on one line, as an entry added to an empty list of the user's never is.
+fn made_list() -> String {
+    format!("[{}]", json!(ENTRY))
+}
+
 /// Where our entry is in the list: a name, or a name with options.
 fn position(list: &Node) -> Option<usize> {
     let named = |item: &Node| item.as_str().or_else(|| item.items().first()?.as_str()) == Some(ENTRY);
@@ -27,19 +35,24 @@ fn position(list: &Node) -> Option<usize> {
 
 /// The settings `text` (`None`: no file) with our plugin in the list: `Ok(None)` when it is there already.
 pub fn list(text: Option<&str>) -> Result<Option<String>, Malformed> {
-    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
-        let fresh = serde_json::to_string_pretty(&json!({LIST: [ENTRY]})).unwrap_or_default();
-        return Ok(Some(format!("{fresh}\n")));
+    let text = match text {
+        None => format!("{MADE}{{}}\n"),
+        Some(text) if text.trim().is_empty() => "{}\n".to_owned(),
+        Some(text) => text.to_owned(),
     };
-    let root = jsonc::parse(text)?;
+    let root = jsonc::parse(&text)?;
     if !matches!(root, Node::Object { .. }) {
         return Err(Malformed);
     }
     match root.get(LIST).map(|member| &member.value) {
         Some(list @ Node::Array { .. }) if position(list).is_some() => Ok(None),
-        Some(list @ Node::Array { .. }) => Ok(Some(jsonc::append(text, list, None, &json!(ENTRY)))),
+        Some(list @ Node::Array { .. }) => Ok(Some(jsonc::append(&text, list, None, &json!(ENTRY)))),
         Some(_) => Err(Malformed),
-        None => Ok(Some(jsonc::append(text, &root, Some(LIST), &json!([ENTRY])))),
+        None => {
+            let text = jsonc::append(&text, &root, Some(LIST), &json!([]));
+            let span = jsonc::parse(&text)?.get(LIST).ok_or(Malformed)?.value.span();
+            Ok(Some(jsonc::replace(&text, span, &made_list())))
+        }
     }
 }
 
@@ -50,12 +63,11 @@ pub enum Unlisted {
     Absent,
     /// The new text.
     Text(String),
-    /// Nothing: the file goes.
+    /// Nothing but what we made: the file goes.
     Empty,
 }
 
-/// The settings `text` without our plugin, and without the list and the object it leaves empty (one with a comment of the
-/// user's stays).
+/// The settings `text` without our plugin, and without the list and the file when we made them for it.
 pub fn unlist(text: &str) -> Result<Unlisted, Malformed> {
     if text.trim().is_empty() {
         return Ok(Unlisted::Absent);
@@ -71,12 +83,15 @@ pub fn unlist(text: &str) -> Result<Unlisted, Malformed> {
     let Some(entry) = position(list) else {
         return Ok(Unlisted::Absent);
     };
-    Ok(if !jsonc::holds_only(text, list, entry) {
-        Unlisted::Text(jsonc::remove(text, list, entry))
-    } else if !jsonc::holds_only(text, &root, at) {
-        Unlisted::Text(jsonc::remove(text, &root, at))
+    let left = if text[list.span()] == made_list() {
+        jsonc::remove(text, &root, at)
     } else {
-        Unlisted::Empty
+        jsonc::remove(text, list, entry)
+    };
+    Ok(match left.strip_prefix(MADE) {
+        Some(rest) if rest.trim() == "{}" => Unlisted::Empty,
+        Some(rest) => Unlisted::Text(rest.to_owned()),
+        None => Unlisted::Text(left),
     })
 }
 
@@ -91,8 +106,7 @@ mod tests {
     #[test]
     fn a_fresh_file_lists_the_plugin_and_goes_with_it() {
         let fresh = listed(None);
-        assert_eq!(fresh, format!("{{\n  \"plugin\": [\n    \"{ENTRY}\"\n  ]\n}}\n"));
-        assert_eq!(listed(Some(" \n")), fresh);
+        assert_eq!(fresh, format!("{MADE}{{\n  \"plugin\": [\"{ENTRY}\"]\n}}\n"));
         assert_eq!(list(Some(&fresh)), Ok(None));
         assert_eq!(unlist(&fresh), Ok(Unlisted::Empty));
     }
@@ -103,15 +117,30 @@ mod tests {
             "{\n  // mine\n  \"theme\": \"nord\"\n}\n",
             "{\n  \"plugin\": [\"theirs\", [\"other\", {\"a\": 1}]]\n}\n",
             "{\n  \"plugin\": [\n    // none yet\n  ]\n}\n",
+            "{}",
+            "{}\n",
+            "// mine\n{}\n",
+            "{\"theme\": \"nord\", \"plugin\": []}",
+            "{\n  \"plugin\": [\n    \"./x.js\", // mine\n  ]\n}\n",
+            "{\n  \"plugin\": [\n    \"./x.js\" // mine\n  ]\n}\n",
+            "{\r\n  \"plugin\": [\r\n    \"./x.js\", // mine\r\n  ],\r\n}\r\n",
+            "{\n  \"theme\": \"nord\", /* a */ // mine\n}\n",
+            "{\"theme\": \"nord\",}",
         ] {
             let with = listed(Some(text));
             assert!(with.contains(ENTRY), "{with}");
+            assert!(
+                !text.contains("// mine\n  ]") || with.contains("\"./x.js\", // mine\n"),
+                "{with}"
+            );
             assert_eq!(list(Some(&with)), Ok(None), "once: {with}");
             assert_eq!(unlist(&with), Ok(Unlisted::Text(text.to_owned())), "{with}");
         }
-        // An empty list of the user's goes with ours, the rest stays.
-        let with = listed(Some("{\"theme\": \"nord\", \"plugin\": []}"));
-        assert_eq!(unlist(&with), Ok(Unlisted::Text("{\"theme\": \"nord\"}".to_owned())));
+        // What the user added to the file we made stays.
+        let more = listed(None).replace("]\n", "],\n  \"theme\": \"nord\"\n");
+        let left = "{\n  \"theme\": \"nord\"\n}\n";
+        assert_eq!(unlist(&more), Ok(Unlisted::Text(left.to_owned())));
+        assert_eq!(unlist(&listed(Some(" \n"))), Ok(Unlisted::Text("{}\n".to_owned())));
         // The user gave it options.
         let options = format!("{{\"plugin\": [[\"{ENTRY}\", {{}}], \"theirs\"]}}");
         assert_eq!(list(Some(&options)), Ok(None));

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::agent::launch::Resolved;
+use crate::agent::scratch::junction;
 
 /// A scratch directory, removed on drop (a junction inside is removed as itself, never followed).
 struct Scratch(PathBuf);
@@ -15,16 +16,6 @@ impl Drop for Scratch {
         let _ = fs::remove_dir(self.0.join("npm").join("node_modules").join("x"));
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-fn junction(link: &Path, target: &Path) {
-    let made = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "mklink /J: {made:?}");
 }
 
 #[test]
