@@ -11,7 +11,7 @@
 //!
 //! Pure: the client registry (`ipc::hub`) describes its connections as [`AppConn`]s and performs the result.
 
-use zookeepr_proto::handshake::Role;
+use zookeepr_proto::handshake::{LOCAL_APP, Role, SSH_APP};
 use zookeepr_proto::ids::{ProjectId, TerminalId, WorktreeId};
 use zookeepr_proto::msg::{AppStatus, AppView, EventBody, FocusRequested};
 
@@ -25,6 +25,45 @@ pub struct AppConn<'a> {
     pub view: Option<&'a AppView>,
     /// The higher, the later its window last said that it has the focus; 0 before it did.
     pub focused: u64,
+    pub place: Place,
+}
+
+/// Where an app runs, as it says in `hello.features`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// It says nothing: it is older than the words.
+    #[default]
+    Unsaid,
+    /// On the core's own computer.
+    Here,
+    OverSsh,
+}
+
+impl Place {
+    pub fn of(features: &[String]) -> Place {
+        let says = |word| features.iter().any(|feature| feature == word);
+        match (says(LOCAL_APP), says(SSH_APP)) {
+            (true, _) => Place::Here,
+            (_, true) => Place::OverSsh,
+            _ => Place::Unsaid,
+        }
+    }
+}
+
+/// The app whose settings are to be in force: this computer's, wherever the user is; else the current one while its window
+/// has the focus; else one that does not say where it runs, while it is the only one. `None`: what is in force stays. That
+/// is so for one alone over SSH too: of two that come back, one is first, and nothing tells it from the only one.
+pub fn leading<'a>(conns: impl IntoIterator<Item = AppConn<'a>>) -> Option<AppConn<'a>> {
+    let apps: Vec<AppConn<'a>> = conns.into_iter().filter(|conn| conn.role == Some(Role::App)).collect();
+    let here = apps.iter().copied().filter(|app| app.place == Place::Here);
+    let focused = |app: &AppConn<'_>| app.view.is_some_and(|view| view.visible && view.focused);
+    let alone = || match apps[..] {
+        [app] if app.place == Place::Unsaid => Some(app),
+        _ => None,
+    };
+    current(here)
+        .or_else(|| current(apps.iter().copied()).filter(focused))
+        .or_else(alone)
 }
 
 /// The current app connection: of the subscribed ones with the `app` role the one whose window last got the focus, else

@@ -2549,15 +2549,18 @@ app needs of the core, research/refactor-2026-12.md W3.)
   ask once.
 - **An app of the core's own computer always sets** the settings and display facts of its native core and its WSL distros, as before:
   as soon as it is there, in the tray too, and also while another computer's window is at that core. It says so with `app.local` in
-  `hello.features`, since `Hello.app` is a random id that tells neither the environment nor the installation. An app without the
-  word, also one of alpha 6, counts as one over SSH.
+  `hello.features`, and one at a server says `app.over_ssh`: `Hello.app` is a random id that tells neither the environment nor
+  the installation.
+- **An app that says neither is older**, on whichever computer. While it is the only app it sets too, so that one of this computer is
+  not stuck after a downgrade with the settings of an app that is gone. Beside another app it counts as one over SSH.
 - **Between apps over SSH they are those of the app the user is at**: the one whose window had the focus last, as for `--focus`.
   Before, the last push won, so a laptop that merely connected again changed the shell, the scrollback, the usage switches and the
   session hooks of whoever sat at the desk. Each app's values are kept with its connection and come into force when he goes there.
   While no window has the focus (every app in the tray, or at another environment) what is in force stays, whichever app connects,
   leaves or comes back first after a restart of the core. The first app ever sets them, and the app whose values they are can
   change them from there. The price: what is changed on a computer he is not at, or while its app is closed, takes effect on
-  a server only once he looks at that server there.
+  a server only once he looks at that server there. That is so for the only app too: of two that come back after a restart of
+  the core one is first, and it would change everything until the other is there.
 - **A terminal's size in pixels is told with the cells of the app that shows it**, whoever's settings are in force.
 - **Seen by the user is seen**, on whichever screen. So there is one state in the core and none per app: a result to read twice
   would be the same work twice. A mark he sets himself ends when he goes to the tab, on either computer, and not because the other
@@ -2567,4 +2570,4 @@ app needs of the core, research/refactor-2026-12.md W3.)
   sends its (empty) view, and is `true` as before.
 - **Only an app may push settings and colours**; any other connection is refused, as for `app.view`. Nothing but the app ever sent
   them. A client without a window that is to change neither leaves them out, and marks what was read with `terminal.update {seen}`.
-- **Old and new mix**: the word `app.local` is all that is new on the wire, and an older core ignores it. An older core takes the last push as before.
+- **Old and new mix**: the words `app.local` and `app.over_ssh` are all that is new on the wire, and an older core ignores them. An older core takes the last push as before.

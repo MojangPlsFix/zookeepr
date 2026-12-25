@@ -9,7 +9,7 @@ use zookeepr_proto::msg::{AppView, Display, EventBody};
 
 use super::super::conn::encode;
 use super::{ClientId, EventRef, Hub, Registry};
-use crate::core::app::{self, AppConn};
+use crate::core::app::{self, AppConn, Place};
 use crate::core::settings::{Prefs, Push};
 
 impl Registry {
@@ -23,6 +23,7 @@ impl Registry {
                 subscribed: e.subscribed,
                 view: e.view.as_ref().filter(|_| !silent),
                 focused: if silent { 0 } else { e.focused },
+                place: e.place,
             }
         });
         conns.filter(|conn| conn.role == Some(Role::App))
@@ -71,25 +72,18 @@ impl Hub {
         before
     }
 
-    /// Client `id` said that it runs on this computer.
-    pub(crate) fn local(&self, id: ClientId) {
+    /// Client `id`, an app, runs at `place`.
+    pub(crate) fn set_place(&self, id: ClientId, place: Place) {
         if let Some(entry) = self.lock().clients.get_mut(&id) {
-            entry.local = true;
+            entry.place = place;
         }
     }
 
-    /// What the app pushed whose settings are to be in force: this computer's, wherever the user is, else the current one
-    /// while its window has the focus. `None` when neither is there.
+    /// What the app pushed whose settings are to be in force ([`app::leading`]).
     pub(crate) fn leading_prefs(&self) -> Option<Prefs> {
         let reg = self.lock();
-        let local = reg
-            .apps()
-            .filter(|app| reg.clients.get(&app.id).is_some_and(|e| e.local));
-        let app = app::current(local).or_else(|| {
-            reg.app()
-                .filter(|app| app.view.is_some_and(|view| view.visible && view.focused))
-        })?;
-        reg.clients.get(&app.id).map(|entry| entry.prefs.clone())
+        let id = app::leading(reg.apps())?.id;
+        reg.clients.get(&id).map(|entry| entry.prefs.clone())
     }
 
     /// The display client `id` pushed.

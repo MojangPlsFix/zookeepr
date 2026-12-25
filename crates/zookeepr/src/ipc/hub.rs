@@ -33,7 +33,7 @@ use super::agent_verbs;
 use super::clock::DaemonClock;
 use super::conn::{ClientQueue, encode};
 use crate::agent::wait::Change;
-use crate::core::app::{self, AppConn};
+use crate::core::app::{self, AppConn, Place};
 use crate::core::dispatch::{Admission, Outbound};
 use crate::core::idle::{IdleTimer, Load, counted};
 use crate::core::info::{DaemonInfo, Live, Waiting};
@@ -100,8 +100,8 @@ struct Entry {
     app: Option<String>,
     /// An app that answers what a terminal asks ([`ANSWERS`]).
     answers: bool,
-    /// An app of this computer ([`zookeepr_proto::handshake::LOCAL_APP`]).
-    local: bool,
+    /// Where it runs, for an app.
+    place: Place,
 }
 
 #[derive(Default)]
@@ -374,7 +374,7 @@ impl Hub {
                 prefs: Prefs::default(),
                 app: None,
                 answers: false,
-                local: false,
+                place: Place::default(),
             },
         );
         reg.retime();

@@ -88,6 +88,7 @@ impl Harness {
                 subscribed: true,
                 view: view.as_ref(),
                 focused: 0,
+                place: Default::default(),
             }),
         };
         on_msg(&mut self.conn, decode_client_msg(&bytes), &ctx)

@@ -23,7 +23,7 @@ use zookeepr::ipc::server::{Config, CoreLock, Lifecycle, Server};
 use zookeepr::layout::{RealFacts, current_platform, prepare_run_dir};
 use zookeepr::store::{self, RealFs, Schema, Writer};
 use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};
-use zookeepr_proto::handshake::{LOCAL_APP, PROTO, Persistence};
+use zookeepr_proto::handshake::{LOCAL_APP, PROTO, Persistence, SSH_APP};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::{Env, Inputs, Layout, resolve};
 use zookeepr_proto::mgmt::StartClass;
@@ -445,7 +445,7 @@ fn the_settings_follow_the_user_to_another_app() {
     let home = Home::new();
     let server = home.serve_persisted();
     let app = |lines: u32, bg: &str| {
-        let mut app = home.client("app");
+        let mut app = home.client_with("app", &[SSH_APP]);
         app.ok(1, "core.settings", json!({"scrollback": {"lines": lines}}));
         let mut display = display();
         display["bg"] = json!(bg);
@@ -504,7 +504,7 @@ fn an_app_without_the_focus_leaves_the_settings_in_force() {
         app.ok(id + 1, "display.set", display);
     };
     let tray = |lines: u32| {
-        let mut app = home.client("app");
+        let mut app = home.client_with("app", &[SSH_APP]);
         push(&mut app, 1, lines);
         app.subscribe();
         app.ok(3, "app.view", json!({"visible": false, "focused": false}));
@@ -565,7 +565,7 @@ fn the_app_of_this_computer_always_sets() {
     drop(tray(&here, 1000));
     drop(server);
     server = home.serve_persisted();
-    let mut laptop = tray(&[], 2000);
+    let mut laptop = tray(&[SSH_APP], 2000);
     laptop.ok(3, "app.view", json!({"visible": true, "focused": true}));
     assert_eq!(lines(&server), 2000, "no app of this computer runs");
     let mut desk = tray(&here, 1500);
@@ -576,4 +576,36 @@ fn the_app_of_this_computer_always_sets() {
     assert_eq!(lines(&server), 1500, "the laptop's window");
     desk.ok(3, "core.settings", json!({"scrollback": {"lines": 1600}}));
     assert_eq!(lines(&server), 1600);
+}
+
+/// AC-SSH-89: an app older than the words, as after a downgrade, is not stuck with the settings of an app that is gone. It
+/// sets while it is the only one, and changes nothing beside another.
+#[test]
+fn an_older_app_alone_sets() {
+    let home = Home::new();
+    let server = home.serve_persisted();
+    let tray = |features: &[&str], lines: u32| {
+        let mut app = home.client_with("app", features);
+        app.ok(1, "core.settings", json!({"scrollback": {"lines": lines}}));
+        app.subscribe();
+        app.ok(2, "app.view", json!({"visible": false, "focused": false}));
+        app
+    };
+    let until = |lines: u32| {
+        let start = Instant::now();
+        while server.settings().scrollback.lines != lines {
+            assert!(start.elapsed() < Duration::from_secs(5), "{lines}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let newer = tray(&[LOCAL_APP], 1000);
+    let older = tray(&[], 2000);
+    assert_eq!(server.settings().scrollback.lines, 1000);
+    drop(newer);
+    until(2000);
+    let laptop = tray(&[], 3000);
+    assert_eq!(server.settings().scrollback.lines, 2000, "one of two");
+    drop(older);
+    until(3000);
+    drop(laptop);
 }
