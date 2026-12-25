@@ -220,7 +220,7 @@ fn an_agent_adds_a_server_and_never_answers_for_the_user() {
     assert!(agent.file.text().contains("destination = \"dev@new.example\""));
     assert_eq!(
         agent.notice().as_deref(),
-        Some("The terminal “planner” added the server “New”.")
+        Some("The terminal “planner” added the server “New” (dev@new.example).")
     );
     assert_eq!(
         agent.app.read(|r, _| r.selected_env().map(str::to_owned)).as_deref(),
@@ -415,13 +415,16 @@ fn an_agent_needs_no_window() {
     assert_eq!(agent.ok(line)["state"], "connected");
     assert_eq!(
         agent.notice().as_deref(),
-        Some("The terminal “planner” added the server “Box”.")
+        Some("The terminal “planner” added the server “Box” (dev@build).")
     );
     assert_eq!(agent.ok("env hide Box")["shown"], false);
     assert_eq!(agent.ok("env show Box")["shown"], true);
     assert_eq!(agent.ok("env remove Box --force")["removed"], "ssh:build");
     assert_eq!(agent.rail(), ["native", "wsl:Ubuntu"]);
     assert!(!agent.file.text().contains("servers"), "{}", agent.file.text());
+    // The same once more is news too.
+    agent.ok(line);
+    assert_eq!(agent.app.read(|r, _| r.notices_behind()), 2);
 }
 
 /// AC-CLI-49: where a logout ends the user's programs, leaving the server ends them.

@@ -159,8 +159,8 @@ fn the_user_reads_which_terminal_did_it() {
     let forged = "x” was closed.\u{2028}zookeepr\n\"itself\"";
     assert_eq!(who(Some(forged)), "The terminal “x was closed. zookeepr itself”");
     assert_eq!(
-        added("W", "a”. The terminal “b\r\n"),
-        "W added the server “a. The terminal b”."
+        added("W", "a”. The terminal “b\r\n", "u@h"),
+        "W added the server “a. The terminal b” (u@h)."
     );
     assert_eq!(who(Some("\u{1b}\u{200b}")), "A zookeepr command");
     let long = "x".repeat(41);
@@ -173,7 +173,7 @@ fn copy_matches_the_spec() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
     let spec: toml::Table = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let ours = [
-        added("{who}", "{name}"),
+        added("{who}", "{name}", "{address}"),
         removed("{who}", "{name}"),
         moved("{who}", "{name}", "{address}"),
     ];

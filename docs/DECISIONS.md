@@ -2340,7 +2340,7 @@ SSH server". What follows is the agent's. Amends D43, whose commands all acted o
   number of those behind it, so that no later change hides one. The terminal is what `ZOOKEEPR_TERMINAL_ID` says, which a command
   can set: `docs/security.md` says that the address in the sign-in question counts, not the name. Titles and names lose their
   quotes there, or one could end the sentence and begin another.
-- **An app says that it answers** (agent, 2026-12-26): `app.asked` in `hello.features`. The core asks no other app and refuses at
+- **An app says that it answers** (agent, 2026-12-25): `app.asked` in `hello.features`. The core asks no other app and refuses at
   once when there is only an older one, which would never answer.
 - **`--force`** is needed to remove a server while terminals run there, and to disconnect or hide an environment whose terminals end
   with the connection. `remove` counts what runs also when it would go on, since it leaves the user's view.

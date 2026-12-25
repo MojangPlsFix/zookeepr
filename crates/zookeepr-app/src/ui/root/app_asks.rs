@@ -129,7 +129,7 @@ impl RootView {
                 let Some(server) = added.map_err(refused)? else {
                     return Err(ErrorBody::new(ErrorCode::Internal, "the server is not in the list"));
                 };
-                self.tell_change(app_asks::added(&who, server.name()));
+                self.tell_change(app_asks::added(&who, server.name(), server.destination.as_str()));
                 Ok(Done::Later(id_of(&server.key), Waits::Connect { added: true }))
             }
             AppOp::EnvConnect { env } => {
@@ -376,7 +376,7 @@ impl RootView {
     /// The user reads what an agent did, each change until he dismisses it: no other notice takes its place.
     fn tell_change(&mut self, text: String) {
         let notice = Notice::new(NoticeKind::Info, text);
-        if !self.agent_notices.contains(&notice) {
+        if self.agent_notices.last() != Some(&notice) {
             self.agent_notices.push(notice);
         }
     }

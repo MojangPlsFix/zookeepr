@@ -230,8 +230,8 @@ pub fn not_removed(server: &Server, kept: &Kept) -> ErrorBody {
 }
 
 /// `copy.agent_servers`: the user reads what an agent did to his servers.
-pub fn added(who: &str, name: &str) -> String {
-    format!("{who} added the server “{}”.", quoted(name))
+pub fn added(who: &str, name: &str, address: &str) -> String {
+    format!("{who} added the server “{}” ({address}).", quoted(name))
 }
 
 pub fn removed(who: &str, name: &str) -> String {
