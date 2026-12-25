@@ -236,7 +236,7 @@ active = true
 [[usage]]
 env = "ssh:build"
 provider = "claude"
-account = "okafor@example.com"
+account = "n.okafor@fastmail.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [
   { key = "five_hour", label = "5-hour", used_pct = 42, resets_at = "2026-12-13T16:45:00+00:00" },
@@ -246,7 +246,7 @@ windows = [
 [[usage]]
 env = "ssh:build"
 provider = "codex"
-account = "okafor@example.com"
+account = "n.okafor@fastmail.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [
   { key = "five_hour", label = "5-hour", used_pct = 82, resets_at = "2026-12-13T15:10:00+00:00" },
@@ -256,7 +256,7 @@ windows = [
 [[usage]]
 env = "ssh:build"
 provider = "copilot"
-account = "okafor"
+account = "mojangplsfix"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [
   { key = "premium", label = "Premium requests", used_pct = 61, resets_at = "2027-01-01T00:00:00+00:00" },
