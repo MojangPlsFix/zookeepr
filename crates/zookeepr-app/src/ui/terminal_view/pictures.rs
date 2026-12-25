@@ -50,7 +50,7 @@ impl TerminalView {
             return Vec::new();
         };
         source.shown = !frame.pictures.is_empty();
-        if !source.shown {
+        if !source.shown && source.store.read(cx).pixel_bytes() == 0 {
             return Vec::new();
         }
         let cell = (cells.metrics.advance, cells.metrics.height);

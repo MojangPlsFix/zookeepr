@@ -31,6 +31,9 @@ pub const PIXELS_MAX: usize = 96 << 20;
 /// A picture the core did not have is asked for again after this, when it is painted again: the program may have sent it.
 pub const ASK_AGAIN: Duration = Duration::from_secs(2);
 
+/// How long pixels are kept that no paint needs, for a tab one comes back to.
+pub const REST_AFTER: Duration = Duration::from_secs(30);
+
 /// The most pictures a paint waits for: the ones after them have their turn at the next.
 const WANTED_MAX: usize = 256;
 /// The most pictures known by name; what is only known not to be there goes first.
@@ -258,6 +261,17 @@ impl<I: Clone> Pictures<I> {
         }
         let gone = gone.iter().filter_map(|at| self.pixels.remove(at));
         gone.map(|pixels| pixels.image).collect()
+    }
+
+    /// Whether pixels are kept that the last paint did not need.
+    pub fn idle(&self) -> bool {
+        self.pixels.values().any(|pixels| pixels.used < self.paint)
+    }
+
+    /// Lets go of the pixels the last paint did not need: their files make them again.
+    pub fn rest(&mut self) -> Vec<I> {
+        let idle = self.pixels.extract_if(|_, pixels| pixels.used < self.paint);
+        idle.map(|(_, pixels)| pixels.image).collect()
     }
 
     /// The bytes of pixels kept.

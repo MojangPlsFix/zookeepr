@@ -13,7 +13,7 @@ mod handover;
 mod store;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -545,10 +545,9 @@ impl Pictures {
             _ => {}
         }
         if free {
-            for id in images {
-                if !self.state.screens[screen].shows(id) {
-                    self.forget(screen, id);
-                }
+            let shown = self.state.screens[screen].shown();
+            for id in images.into_iter().filter(|id| !shown.contains(id)) {
+                self.forget(screen, id);
             }
         }
         self.drop_unnamed(screen);
@@ -593,8 +592,9 @@ impl Pictures {
     /// Images without a name that show nowhere are out of reach.
     fn drop_unnamed(&mut self, screen: usize) {
         let on = &self.state.screens[screen];
+        let shown = on.shown();
         let unnamed = on.images.iter().filter(|(_, image)| image.unnamed);
-        let gone: Vec<u32> = unnamed.map(|(&id, _)| id).filter(|&id| !on.shows(id)).collect();
+        let gone: Vec<u32> = unnamed.map(|(&id, _)| id).filter(|id| !shown.contains(id)).collect();
         for id in gone {
             self.forget(screen, id);
         }
@@ -670,19 +670,15 @@ impl Loading {
 }
 
 impl Screen {
-    /// Whether image `id` shows anywhere.
-    fn shows(&self, id: u32) -> bool {
-        self.stamps.values().any(|shown| shown.image == id) || self.in_text.iter().any(|(image, _)| *image == id)
+    /// The images that show anywhere.
+    fn shown(&self) -> HashSet<u32> {
+        let at_cells = self.stamps.values().map(|shown| shown.image);
+        at_cells.chain(self.in_text.iter().map(|(image, _)| *image)).collect()
     }
 
     /// The image to give up first: the oldest that shows nowhere, else the oldest.
     fn oldest(&self) -> Option<u32> {
-        let shown: BTreeSet<u32> = self
-            .stamps
-            .values()
-            .map(|shown| shown.image)
-            .chain(self.in_text.iter().map(|(image, _)| *image))
-            .collect();
+        let shown = self.shown();
         let oldest = self
             .images
             .iter()

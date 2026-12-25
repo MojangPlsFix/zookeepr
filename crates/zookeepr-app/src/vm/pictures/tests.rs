@@ -199,6 +199,22 @@ fn what_the_last_paint_needs_stays() {
 }
 
 #[test]
+fn what_no_paint_needs_goes_after_a_rest() {
+    let mut pictures = Pictures::default();
+    show(&mut pictures, 1, SIZE, 1);
+    show(&mut pictures, 2, SIZE, 2);
+    assert!(pictures.idle());
+    assert_eq!(pictures.rest(), [1]);
+    assert!(!pictures.idle());
+    assert_eq!(paint(&mut pictures, 0, &[(1, SIZE), (2, SIZE)]), [None, Some(2)]);
+    assert_eq!(asked(&mut pictures, Instant::now()), [], "its file is still here");
+    paint(&mut pictures, 0, &[]);
+    assert!(pictures.idle());
+    assert_eq!(pictures.rest(), [2]);
+    assert_eq!(pictures.pixel_bytes(), 0);
+}
+
+#[test]
 fn files_used_longest_ago_go_first() {
     let (mut pictures, now) = (Pictures::default(), Instant::now());
     let data = vec![0; FILES_MAX / 2];

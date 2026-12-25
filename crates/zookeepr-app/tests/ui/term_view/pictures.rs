@@ -10,6 +10,7 @@ use zookeepr_app::ui::pictures::{Ask, PictureStore};
 use zookeepr_app::ui::theme;
 use zookeepr_app::vm::keymap::Keymap;
 use zookeepr_app::vm::metrics::{TerminalFont, ZoomStep};
+use zookeepr_app::vm::pictures::REST_AFTER;
 use zookeepr_proto::base64;
 use zookeepr_proto::picture::{self, CELL_PARTS, PictureFormat, PictureKey, PicturePart, Place, Stamp};
 
@@ -198,6 +199,12 @@ fn ac_term_23_a_picture_fills_its_cells() {
                 assert!(bytes <= 402 * 402 * 4, "{bytes} bytes: one size at a time");
                 rig.t.feed("\x1b[1;1Hmore");
                 assert_eq!(rig.settle(), 0);
+                // Off the screen its pixels go after a while.
+                rig.t.feed("\x1b[2J");
+                rig.settle();
+                assert_eq!(rig.t.driver.cx.update(|cx| store.read(cx).pixel_bytes()), bytes);
+                rig.t.driver.advance(REST_AFTER);
+                assert_eq!(rig.t.driver.cx.update(|cx| store.read(cx).pixel_bytes()), 0);
             }
         },
     );

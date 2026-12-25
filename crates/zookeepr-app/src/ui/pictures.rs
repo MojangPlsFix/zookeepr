@@ -8,7 +8,7 @@ use image::{Frame, RgbaImage};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 
 pub use crate::vm::pictures::Ask;
-use crate::vm::pictures::{Pictures, Size, decode, framed};
+use crate::vm::pictures::{Pictures, REST_AFTER, Size, decode, framed};
 
 /// A picture in a frame of the grid, in window coordinates.
 pub struct Drawn {
@@ -26,6 +26,8 @@ pub struct Drawn {
 pub struct PictureStore {
     pictures: Pictures<Arc<RenderImage>>,
     making: Option<Task<()>>,
+    /// Runs while pixels are kept that no paint needs.
+    rest: Option<Task<()>>,
 }
 
 impl EventEmitter<Ask> for PictureStore {}
@@ -45,6 +47,17 @@ impl PictureStore {
             .map(|(key, size)| self.pictures.want(env, terminal, key, size))
             .collect();
         self.go_on(cx);
+        if self.rest.is_none() && self.pictures.idle() {
+            self.rest = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(REST_AFTER).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.rest = None;
+                    for gone in this.pictures.rest() {
+                        cx.drop_image(gone, None);
+                    }
+                });
+            }));
+        }
         there
     }
 
