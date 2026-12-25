@@ -55,8 +55,7 @@ A missed mutant is a reason for a test only if the mutant changes behavior. Asse
 - `path::test` and the bug it would catch, or why it catches none.
 - What still proves the contract, by `path::test`, after reading that test's assertions.
 - AC ids that point to it (`docs/acceptance/`, `docs/ui/ACCEPTANCE.md`, `ci/test-pointer-allow.txt`).
-- Whether it is the only killer of a mutant. `just mutants-diff` sees changed product code only, so after removing a test
-  run cargo-mutants on the owner's file.
+- Whether it is the only killer of a mutant: `just mutants-file <owner's file>` after removing it.
 - Why it was added (`git log -S`), and which product seam or fixture its removal frees.
 
 Give each one a mark: **R** retain, **F** keep the contract but repair the assertion, **C** merge into a named test,

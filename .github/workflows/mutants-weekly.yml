@@ -1,21 +1,23 @@
-# Nightly mutation run (ROADMAP M2.X2; PLAN §Mutation testing "CI", D18a).
+# Weekly full mutation run on `main` (ROADMAP M2.X2; PLAN §Mutation testing "CI", D18a; weekly since DECISIONS 2026-12-25
+# "Development speed"). A release uses the last good one (ci/release-gate.py); dispatch it by hand when that is too old.
 # The whole in-scope tree is mutated in 16 shards (`--shard k/16 --sharding round-robin --no-shuffle`, the same arguments
 # everywhere), each shard uploads its `mutants.out` as `mutants-shard-k`, and `report` merges them with
 # ci/mutants-report.sh: report.md + report.html (job summary and the `mutants-report` artifact), red below 90 %.
 # The shards share their rust cache with ci.yml's mutants-pr* jobs (one `shared-key`), saved from `main` only.
-# `mutants-canary` runs the gate selftests and the seeded-mutant fixture (a green nightly means the gate can fail).
-# `just ci-lint` guards this file's shape (rule `mutants-nightly-shape`). The pins mirror ci.yml's and are checked
+# `mutants-canary` runs the gate selftests and the seeded-mutant fixture (a green run means the gate can fail).
+# `just ci-lint` guards this file's shape (rule `mutants-weekly-shape`). The pins mirror ci.yml's and are checked
 # against the justfile by the same rules.
-name: mutants-nightly
+name: mutants-weekly
 
 on:
   schedule:
-    - cron: "37 2 * * *"
+    - cron: "7 7 * * 6"
   workflow_dispatch:
 
 concurrency:
-  group: mutants-nightly-${{ github.ref }}
-  cancel-in-progress: true
+  group: mutants-weekly-${{ github.ref }}
+  # A scheduled run waits for the one in progress, and ends at once if that was green.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 permissions:
   contents: read
@@ -32,11 +34,32 @@ defaults:
     shell: bash
 
 jobs:
+  # A commit with a green run already is not mutated again on schedule; the gate then uses that run.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.due.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: anything new since the last green run
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci/scheduled-run.sh mutants-weekly.yml | tee -a "$GITHUB_OUTPUT"
+
   shard:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     strategy:
       fail-fast: false
+      # On schedule most of the account's 20 runners stay free for pull requests.
+      max-parallel: ${{ github.event_name == 'schedule' && 6 || 16 }}
       matrix:
         k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     env:
@@ -55,7 +78,7 @@ jobs:
       - uses: ./.github/actions/cargo-tools
         with:
           crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         with:
           # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
           cache-bin: "false"
@@ -79,8 +102,8 @@ jobs:
           if-no-files-found: error
 
   report:
-    needs: shard
-    if: always()
+    needs: [plan, shard]
+    if: ${{ always() && needs.plan.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -99,7 +122,7 @@ jobs:
           shopt -s nullglob
           dirs=(shards/mutants-shard-*)
           if [[ ${#dirs[@]} -ne 16 ]]; then
-            echo "mutants-nightly: ${#dirs[@]} of 16 shard artifacts downloaded (shard job: $SHARD_RESULT)" >&2
+            echo "mutants-weekly: ${#dirs[@]} of 16 shard artifacts downloaded (shard job: $SHARD_RESULT)" >&2
             mkdir -p report
             echo "**FAIL**: ${#dirs[@]} of 16 shard artifacts, the ratio would not cover the whole tree." >report/report.md
             exit 1
@@ -123,11 +146,13 @@ jobs:
           SHARD_RESULT: ${{ needs.shard.result }}
         run: |
           if [[ $SHARD_RESULT != success ]]; then
-            echo "mutants-nightly: the shard job is $SHARD_RESULT" >&2
+            echo "mutants-weekly: the shard job is $SHARD_RESULT" >&2
             exit 1
           fi
 
   mutants-canary:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -146,7 +171,7 @@ jobs:
       - uses: ./.github/actions/cargo-tools
         with:
           crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         with:
           cache-bin: "false"
           shared-key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}

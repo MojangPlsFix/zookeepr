@@ -130,6 +130,7 @@ embed-resource = "3"
 name = "zookeepr-app"
 path = "src/main.rs"
 required-features = ["gui"]
+test = false
 
 # The pixel/UI suite: one binary, one shared GPU device (TEST-PLAN §2.1). `just ui-test` runs it.
 [[test]]

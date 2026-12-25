@@ -24,7 +24,8 @@ on:
 
 concurrency:
   group: e2e-nightly-${{ github.ref }}
-  cancel-in-progress: true
+  # A scheduled run waits for the one in progress, and ends at once if that was green.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 permissions:
   contents: read
@@ -47,11 +48,17 @@ defaults:
     shell: bash
 
 jobs:
-  # The quarantine filterset every test job splits its runs with.
+  # The quarantine filterset every test job splits its runs with, and whether a scheduled run has anything to test: a
+  # commit that was green already ends the run here. A scheduled run takes one runner per matrix, so a pull request finds
+  # free ones (the account has 20).
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      run: ${{ steps.due.outputs.run }}
       quarantine: ${{ steps.q.outputs.quarantine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,8 +69,15 @@ jobs:
           q=$(python3 ci/quarantine.py expr)
           echo "quarantined: ${q:-none}"
           echo "quarantine=$q" >> "$GITHUB_OUTPUT"
+      - name: anything new since the last green run
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci/scheduled-run.sh e2e-nightly.yml | tee -a "$GITHUB_OUTPUT"
 
   build-linux:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     container:
       image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
@@ -92,12 +106,19 @@ jobs:
         with:
           tool: just@1.59.0,cargo-nextest@0.9.152
       # ci.yml's `linux` key: the nightly reuses its warm cache.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         with:
           key: linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
+      # Both of libghostty's Zig builds, out of ci.yml's cache: 5 to 8 minutes of this job.
+      - uses: ./.github/actions/vt-lib
+        with:
+          target: x86_64-linux-gnu
+      - uses: ./.github/actions/vt-lib
+        with:
+          target: x86_64-linux-musl
       - name: e2e-build
         run: just e2e-build
       - name: nextest archive
@@ -123,6 +144,8 @@ jobs:
           if-no-files-found: error
 
   build-windows:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 60
     env:
@@ -134,7 +157,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.59.0,cargo-nextest@0.9.152
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         with:
           key: windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -161,6 +184,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || 20 }}
       matrix:
         shard: [1, 2, 3, 4]
     env:
@@ -223,6 +247,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || 20 }}
       matrix:
         shard: [1, 2, 3, 4]
     env:
@@ -281,6 +306,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || 20 }}
       matrix:
         seed: [1, 2, 3, 4, 5]
     env:
@@ -465,10 +491,13 @@ jobs:
 
   # Git from the kernel.org tarball (ci/images/git/Dockerfile, SHA-256 pinned), one per pinned version.
   git-build:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || 20 }}
       matrix:
         git: [2.31.8, 2.36.6, latest]
     steps:
@@ -500,6 +529,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || 20 }}
       matrix:
         git: [2.31.8, 2.36.6, distro, latest]
     env:
@@ -584,6 +614,8 @@ jobs:
 
   # The pinned latest bash, zsh, fish and pwsh (ci/images/linux/Dockerfile.latest, SHA-256 pinned).
   shell-build:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -605,12 +637,13 @@ jobs:
   shell-matrix:
     needs: [plan, build-linux, build-windows, shell-build]
     # A set whose bundle or shells failed to build fails at its download; the other sets still run.
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.outputs.run == 'true' }}
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || 20 }}
       matrix:
         set: [linux-distro, linux-latest, windows]
         include:
@@ -852,7 +885,7 @@ jobs:
 
   report:
     needs: [plan, build-linux, build-windows, int-linux-full, e2e-linux-full, flake-hunt, systemd-linux, offline-guard, git-build, git-matrix, shell-build, shell-matrix, int-windows-full, e2e-windows-full, e2e-wsl]
-    if: always()
+    if: ${{ always() && needs.plan.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

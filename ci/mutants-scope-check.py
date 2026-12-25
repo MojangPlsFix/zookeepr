@@ -12,7 +12,8 @@ Fails when
   * cargo-mutants lists a file matching a `must_exclude` glob,
   * an existing file matching `must_include` (and no `must_exclude`) is not listed,
   * a top-level module of an in-scope crate (a crate with an examine glob in .cargo/mutants.toml) matches neither list,
-  * a file of the app's `src/vm/` has a `use gpui` line or a `gpui::` path (view models stay GPUI-free).
+  * a file of the app's `src/vm/` has a `use gpui` line or a `gpui::` path (view models stay GPUI-free),
+  * a glob of ci/mutants-critical.txt matches no listed file (a renamed module would silently leave the PR gate).
 """
 import argparse
 import json
@@ -121,6 +122,11 @@ def main() -> int:
         for no, line in enumerate(vm.read_text().splitlines(), 1):
             if GPUI.search(line):
                 errors.append(f"{vm.relative_to(root).as_posix()}:{no}: a view model imports gpui (vm/ stays GPUI-free)")
+
+    for line in (root / "ci/mutants-critical.txt").read_text().splitlines():
+        glob = line.split("#")[0].strip()
+        if glob and not any(glob_re(glob).match(path) for path in listed):
+            errors.append(f"{glob}: ci/mutants-critical.txt names no file that cargo-mutants mutates")
 
     for e in errors:
         print(f"mutants-scope: {e}", file=sys.stderr)

@@ -3,17 +3,20 @@
 # the runtime baseline stays glibc 2.35): ci/images/linux/Dockerfile, published to ghcr.io by ci-image.yml and pinned
 # here by digest. `just ci-lint` guards this file's shape.
 # `linux` and `windows` build once and upload the nextest bundles (`test-bins-linux`, `test-bins-windows`: the archive
-# plus target/e2e/bin/); `int-e2e-linux` and `int-e2e-windows` only unpack and run them (ci/run-archived.sh).
-# `changes` decides whether a pull request needs the build and test jobs (ci/changes.sh: not for a documentation-only
-# change); `ci-passed` accepts their skips only then. It also says whether the change is WSL-relevant (`wsl`): only then
-# does a pull request run `e2e-wsl`, the WSL1 journeys on windows-2025 (DECISIONS 2026-12-17; e2e-nightly.yml runs it
-# every night). Rust caches are saved on `main` only; pull requests restore them.
+# plus target/e2e/bin/); `int-e2e-linux`, `int-e2e-windows` and `ui-windows` only unpack and run them (ci/run-archived.sh).
+# `changes` says what runs (ci/affected.py; DECISIONS 2026-12-25 "Development speed"): on a **draft** pull request the
+# tests of what changed, on Linux, and Windows for platform code; everything once it is ready for review, on `main` and on
+# a dispatch; no build for a documentation-only change. A draft's last job is called `ci-draft`, so the required check
+# `ci-passed` only ever comes from a full run. `e2e-wsl`, the WSL1 journeys on windows-2025, runs on a pull request for
+# WSL-relevant code (DECISIONS 2026-12-17; e2e-nightly.yml runs it every night). Rust caches are saved on `main` only;
+# pull requests restore them.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -73,32 +76,33 @@ jobs:
       - name: icons-check
         run: just icons-check
 
-  # Pull requests: `code` is false for a documentation-only change (ci/changes.sh), and every job that needs `changes`
-  # and tests on its output is skipped. Pushes and dispatches always build.
+  # What runs: every job below that tests one of these outputs is skipped where it is false (`int` and `e2e`: `all`,
+  # `none` or names).
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       code: ${{ steps.changes.outputs.code }}
+      full: ${{ steps.changes.outputs.full }}
+      windows: ${{ steps.changes.outputs.windows }}
       wsl: ${{ steps.changes.outputs.wsl }}
+      ui: ${{ steps.changes.outputs.ui }}
+      mutants: ${{ steps.changes.outputs.mutants }}
+      int: ${{ steps.changes.outputs.int }}
+      e2e: ${{ steps.changes.outputs.e2e }}
     steps:
       # The pull_request checkout is the merge commit; its first parent is the base branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: selftest
-        run: ci/changes.sh --selftest
+        run: python3 ci/affected.py --selftest
       - name: changes
         id: changes
         env:
           EVENT: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [[ $EVENT == pull_request ]]; then
-            ci/changes.sh HEAD^1 HEAD
-          else
-            printf 'code=true\nwsl=true\n' | tee -a "$GITHUB_OUTPUT"
-          fi
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: python3 ci/affected.py ci HEAD^1 HEAD --event "$EVENT" --draft "$DRAFT"
       # Every change a user can notice has its line in changes/ (AC-BUILD-30).
       - name: changelog lines
         if: github.event_name == 'pull_request'
@@ -144,7 +148,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.59.0,cargo-nextest@0.9.152
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         id: cache
         with:
           key: linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
@@ -172,7 +176,7 @@ jobs:
         run: ci/run-archived.sh test-bins test-unit
       # nextest does not run doctests. The archive's features (ci/nextest-archive.sh), so the libraries are reused.
       - name: doctests
-        run: cargo test --locked --workspace --doc --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests
+        run: just test-doc
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -203,7 +207,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.59.0,cargo-about@0.9.3
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         id: cache
         with:
           key: lint-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
@@ -239,7 +243,7 @@ jobs:
 
   release-linux:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
@@ -270,7 +274,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.59.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         id: cache
         with:
           key: release-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
@@ -301,7 +305,7 @@ jobs:
 
   musl-linux:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
@@ -330,7 +334,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.59.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         id: cache
         with:
           key: musl-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
@@ -383,7 +387,7 @@ jobs:
 
   smoke-2204:
     needs: [changes, release-linux, musl-linux]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.full == 'true'
     permissions:
       contents: read
       actions: read
@@ -429,7 +433,7 @@ jobs:
 
   windows:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
@@ -444,7 +448,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.59.0,cargo-nextest@0.9.152
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         id: cache
         with:
           key: windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
@@ -470,12 +474,12 @@ jobs:
       - name: test-unit
         run: ci/run-archived.sh test-bins test-unit
       - name: doctests
-        run: cargo test --locked --workspace --doc --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests
+        run: just test-doc
 
   # The Windows release build of both binaries, beside `windows` (PR profile as in release-linux).
   release-windows:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.full == 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     env:
@@ -487,7 +491,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.59.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         with:
           key: release-windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -541,11 +545,17 @@ jobs:
         with:
           name: test-bins-linux
           path: test-bins
+      # `all`, or on a draft the names of what the change can break.
       - name: int
-        run: ci/as-user.sh zk ci/run-archived.sh test-bins test-int
+        if: needs.changes.outputs.int != 'none'
+        env:
+          INT: ${{ needs.changes.outputs.int }}
+        run: ci/as-user.sh zk ci/run-archived.sh test-bins test-int "$INT"
       - name: e2e
-        if: ${{ !cancelled() }}
-        run: ci/as-user.sh zk ci/run-archived.sh test-bins e2e --tier fast
+        if: ${{ !cancelled() && needs.changes.outputs.e2e != 'none' }}
+        env:
+          E2E: ${{ needs.changes.outputs.e2e }}
+        run: ci/as-user.sh zk ci/run-archived.sh test-bins e2e --tier fast "$E2E"
       # The unit tier again, unprivileged: `linux` runs it as root, which ignores the permissions some tests rely on.
       - name: unit (unprivileged)
         if: ${{ !cancelled() }}
@@ -573,7 +583,7 @@ jobs:
   # (AC-CORE-48, AC-SEC-11): the release `zookeepr` of musl-linux, which test-policy's no-test-hooks also checks.
   release-allowlist:
     needs: [changes, linux, musl-linux]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
@@ -607,7 +617,7 @@ jobs:
 
   int-e2e-windows:
     needs: [changes, windows]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
@@ -650,7 +660,7 @@ jobs:
   # instance untouched. Beside int-e2e-linux, over the same bundle; as `zk`, with its own Xvfb for the dev app.
   dogfood-linux:
     needs: [changes, linux]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
@@ -688,7 +698,7 @@ jobs:
   # The dogfooding canary natively on Windows (AC-ENV-21), beside int-e2e-windows over the same bundle.
   dogfood-windows:
     needs: [changes, windows]
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.full == 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
@@ -769,11 +779,12 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # The UI suite (docs/ui/TEST-PLAN.md §7): the app's views against real cores (FakeCore), built with `ui-test`, which
-  # the test bundles leave out. ui-linux renders on lavapipe in linux's image and asserts that adapter.
+  # The UI suite (docs/ui/TEST-PLAN.md §7): the app's views against real cores (FakeCore). ui-linux renders on lavapipe in
+  # linux's image and asserts that adapter. It compares whole frames in its own code, so it has a build of its own with
+  # the workspace's crates optimized: four slow cores do not finish the bundle's within the budgets of a case and the suite.
   ui-linux:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:32900fc2bb82397484ec437a9fd0504389b4a617d86b0b1fb85f5800e103a25e
@@ -788,6 +799,7 @@ jobs:
       packages: read
     env:
       ZOOKEEPR_TEST_CAPS: pixels
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
@@ -800,7 +812,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.59.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         id: cache
         with:
           key: ui-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
@@ -828,41 +840,36 @@ jobs:
           if-no-files-found: ignore
 
   # The Windows runner has no headless renderer for the harness: every method but the pixel ones runs (no-gpu,
-  # asserted), against real cores over ConPTY; pixel methods record `skipped(backend)`.
+  # asserted), against real cores over ConPTY; pixel methods record `skipped(backend)`. Out of windows' bundle.
   ui-windows:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, windows]
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
     env:
       ZOOKEEPR_TEST_CAPS: ""
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: just@1.59.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        id: cache
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          key: ui-windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: fetch
-        run: just fetch
+          name: test-bins-windows
+          path: test-bins
       - name: ui-test (no-gpu)
         env:
           ZOOKEEPR_TEST_UI_REPORT: "1"
           ZOOKEEPR_TEST_UI_BACKEND: no-gpu
-        run: just ui-test
+        run: ci/run-archived.sh test-bins ui-test
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ci/budget.sh ui-windows 900 "${{ steps.cache.outputs.cache-hit }}"
+        run: ci/budget.sh windows 900 "${{ needs.windows.outputs.warm }}"
       - name: upload ui-report
         if: failure() || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -872,13 +879,14 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Runs on every change (its lints read the docs). With `code` true it also inspects linux's bundle and the release
-  # binaries, so it waits for those jobs and stays skipped (failing ci-passed) when one of them did not succeed.
+  # Runs on every change (its lints read the docs). With `code` true it also inspects linux's bundle, with `full` the
+  # release binaries, so it waits for those jobs and stays skipped (failing ci-passed) when one of them did not succeed.
   test-policy:
     needs: [changes, linux, release-linux, musl-linux]
     if: >-
       !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.code != 'true' ||
-      (needs.linux.result == 'success' && needs.release-linux.result == 'success' && needs.musl-linux.result == 'success'))
+      (needs.linux.result == 'success' && (needs.changes.outputs.full != 'true' ||
+      (needs.release-linux.result == 'success' && needs.musl-linux.result == 'success'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -927,11 +935,16 @@ jobs:
         run: bash ci/tests/hooks.sh
       - name: budget clock
         run: bash ci/tests/budget.sh
+      # What a draft leaves out never counts as passed, and the cache key follows the dependencies alone.
+      - name: changes gate and cache key
+        run: |
+          bash ci/tests/changes_gate_lint.sh
+          ci/cache-key.sh --selftest
       - name: ci-failures selftest
         run: python3 ci/ci-failures.py --selftest
       # The int + e2e quarantine policy (testing/E2E.md §5.6, M2.B1) and the selftests of the nightly tooling
       # (e2e-nightly.yml, test-weekly.yml). With entries, the 2 % cap counts the int + e2e tests of linux's bundle
-      # (with entries, ci/changes.sh never reports a documentation-only change).
+      # (with entries, ci/affected.py never reports a documentation-only change).
       - name: quarantine entries
         id: quarantine
         run: python3 ci/quarantine.py has-entries >> "$GITHUB_OUTPUT"
@@ -968,30 +981,32 @@ jobs:
       # The release binaries release-linux and musl-linux built: no test-hook name in them, no release feature graph
       # enables a test feature.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.full == 'true'
         with:
           pattern: linux-bins-*
           merge-multiple: true
       - name: no-test-hooks
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.full == 'true'
         run: |
           tar -xzf linux-bins-app.tar.gz
           tar -xzf linux-bins-cli.tar.gz
           just no-test-hooks bin/zookeepr bin/zookeepr-app
       - name: budget
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.full == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: ci/budget.sh linux 600 "${{ needs.release-linux.outputs.warm }}"
 
-  # The PR mutation gate (D18a) is four jobs: `mutants-pr-checks` (the script checks), `mutants-pr-plan` (counts the mutants
-  # of the diff and sizes the matrix), `mutants-pr-shard` (`cargo mutants --in-diff --shard k/n`, so a big PR spreads
-  # over runners instead of hitting the job timeout) and `mutants-pr` (the gate: any missed mutant, or any job that did
-  # not succeed, fails it). The diff is computed once, against the PR's base commit, and shared as an artifact. They run
-  # on every pull request (a diff without mutants passes in a minute). Their rust cache is mutants-nightly.yml's (one
-  # shared key; these jobs never run on `main`, so they could not save one of their own).
+  # The PR mutation gate (D18a) covers the modules where a wrong decision hurts (ci/mutants-critical.txt); the rest waits
+  # for mutants-weekly.yml. Four jobs: `mutants-pr-checks` (the script checks), `mutants-pr-plan` (counts the mutants of
+  # the diff and sizes the matrix), `mutants-pr-shard` (`cargo mutants --in-diff --shard k/n`, small enough to end with
+  # the other jobs) and `mutants-pr` (the gate: any missed mutant, or any job that did not succeed, fails it). The diff
+  # is computed once, against the PR's base commit, and shared as an artifact. They run on a pull request that is ready
+  # for review (a diff without mutants passes in a minute). Their rust cache is mutants-weekly.yml's (one shared key;
+  # these jobs never run on `main`, so they could not save one of their own).
   mutants-pr-checks:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: needs.changes.outputs.mutants == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -1012,7 +1027,7 @@ jobs:
       - uses: ./.github/actions/cargo-tools
         with:
           crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         with:
           # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
           cache-bin: "false"
@@ -1024,7 +1039,8 @@ jobs:
         run: just mutants-skips-check mutants-scope-check mutants-filter-check mutants-selftest
 
   mutants-pr-plan:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: needs.changes.outputs.mutants == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -1038,10 +1054,10 @@ jobs:
       - uses: ./.github/actions/cargo-tools
         with:
           crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
-      - name: diff of the PR
+      - name: diff of the PR in the critical modules
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: git diff "$BASE"...HEAD > mutants-pr.diff
+        run: ci/mutants-critical-diff.sh "$BASE"...HEAD > mutants-pr.diff
       - name: plan
         id: plan
         run: ci/mutants-pr-plan.sh mutants-pr.diff
@@ -1052,8 +1068,8 @@ jobs:
           path: mutants-pr.diff
 
   mutants-pr-shard:
-    needs: mutants-pr-plan
-    if: github.event_name == 'pull_request'
+    needs: [changes, mutants-pr-plan]
+    if: needs.changes.outputs.mutants == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -1078,7 +1094,7 @@ jobs:
       - uses: ./.github/actions/cargo-tools
         with:
           crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-cache
         with:
           # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
           cache-bin: "false"
@@ -1108,8 +1124,8 @@ jobs:
           if-no-files-found: ignore
 
   mutants-pr:
-    needs: [mutants-pr-checks, mutants-pr-plan, mutants-pr-shard]
-    if: always() && github.event_name == 'pull_request'
+    needs: [changes, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard]
+    if: always() && needs.changes.outputs.mutants == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -1142,34 +1158,26 @@ jobs:
           exit "$status"
 
   # The one required check of the `main` ruleset (a PR is required, 0 approvals): green only when every job above is.
-  # Skipped by design: the four `mutants-pr*` jobs on push to `main` (they run on pull requests only), the jobs in
-  # SKIPPABLE (every job gated on `needs.changes.outputs.code`) when `changes` found a documentation-only change, and
-  # e2e-wsl (WSL_SKIPPABLE) when it found no WSL-relevant change. Any other skip is a failure.
+  # GATES names the output of `changes` that lets a job run; its skip counts only where that output is `false`, and any
+  # other skip is a failure. On a draft the check has another name, so that a run of the affected tests alone never
+  # satisfies the ruleset, also not in the moment between "ready for review" and the full run's start.
   ci-passed:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'ci-draft' || 'ci-passed' }}
     if: always()
     needs: [deny, changes, linux, lint-linux, release-linux, musl-linux, smoke-2204, windows, release-windows, release-allowlist, int-e2e-linux, int-e2e-windows, dogfood-linux, dogfood-windows, e2e-wsl, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: selftest
+        run: ci/ci-passed.sh --selftest
       - name: every job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
-          CODE: ${{ needs.changes.outputs.code }}
-          SKIPPABLE: linux lint-linux release-linux musl-linux smoke-2204 windows release-windows release-allowlist int-e2e-linux int-e2e-windows dogfood-linux dogfood-windows ui-linux ui-windows
-          WSL: ${{ needs.changes.outputs.wsl }}
-          WSL_SKIPPABLE: e2e-wsl
-        run: |
-          set -euo pipefail
-          echo "changes: code=${CODE:-unknown}"
-          jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<<"$NEEDS" | column -t
-          status=0
-          while IFS=$'\t' read -r job result; do
-            if [[ $result == success ]]; then continue; fi
-            if [[ $result == skipped && $job == mutants-pr* && $EVENT != pull_request ]]; then continue; fi
-            if [[ $result == skipped && $CODE == false && " $SKIPPABLE " == *" $job "* ]]; then continue; fi
-            if [[ $result == skipped && $WSL != true && " $WSL_SKIPPABLE " == *" $job "* ]]; then continue; fi
-            echo "ci-passed: $job is $result" >&2
-            status=1
-          done < <(jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<<"$NEEDS")
-          exit "$status"
+          GATES: >-
+            linux=code lint-linux=code int-e2e-linux=code ui-linux=ui
+            windows=windows int-e2e-windows=windows ui-windows=windows e2e-wsl=wsl
+            release-linux=full musl-linux=full smoke-2204=full release-windows=full release-allowlist=full
+            dogfood-linux=full dogfood-windows=full
+            mutants-pr-checks=mutants mutants-pr-plan=mutants mutants-pr-shard=mutants mutants-pr=mutants
+        run: ci/ci-passed.sh

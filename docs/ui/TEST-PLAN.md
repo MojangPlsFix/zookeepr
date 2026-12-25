@@ -473,7 +473,7 @@ Each job uploads `target/ui-report/` as an artifact on failure and on `workflow_
 ## 8. Runtime budget and flake policy
 
 **Runtime.**
-- The full UI suite takes < `suite_budget_s` (60 s) on `ui-linux`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s). CI fails a test that exceeds its budget with "slow", which is not a retry.
+- The full UI suite takes < `suite_budget_s` (60 s) on `ui-linux`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s) in `ui-linux`'s optimized build, three times that in an unoptimized one (`just ui-test` on a PC, `ui-windows`). CI fails a test that exceeds its budget with "slow", which is not a retry.
 - How the budget is met:
   - one test binary shares one wgpu device (`WgpuContext::new_headless` caches it, `src/wgpu_context.rs:188-204`);
   - shots are memoized (§2.2);
@@ -481,7 +481,7 @@ Each job uploads `target/ui-report/` as an artifact on failure and on `workflow_
   - one app is connected to a FakeCore at a time, so a data base many cases wait for gets up to three copies (`fake_core/pool.rs`); a case stays on one copy, whose ids it looks up;
   - the text system, its glyph bounds and rasters, and the renderers' pipelines are kept from one context to the next (`render.rs`, `Kit`);
   - the binaries the suite starts are stripped: every core start hashes and copies its own;
-  - the UI recipes build the workspace crates with `opt-level = 1`;
+  - `ui-linux` builds the workspace crates with `opt-level = 1`; elsewhere the suite uses the everyday build, a few seconds slower to run and minutes faster to compile;
   - a frame is read back only where its pixels are looked at: waits and element lookups lay out and paint;
   - 200 % scale renders are limited to the `s-scale-*` scenarios.
 

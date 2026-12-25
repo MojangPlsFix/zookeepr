@@ -17,7 +17,8 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    modules and `#[test]` functions) sleeps a literal over 100 ms (AGENTS.md: use an injected clock)
   test-areas       ci/test-areas.txt (the suites of `just test-int`) matches the targets: every integration target that
                    is not `fast_*`, an `e2e_*` journey or `ui` is in an area (a line not named `INT-nn`), every pattern
-                   matches a target, and every area ci/affected.sh picks is declared
+                   matches a target, and every suite ci/affected.py picks is declared or a target; the targets it reads
+                   from the manifests are cargo's
   harness-names    no production Rust source names a harness of the core's table (`Harness::Claude`, or its key or
                    OSC 7501 app id compared or matched as a string) outside the core's `agent/` and the app's icon
                    table (HARNESS_OWNERS): other code asks the harness's `Spec` for the fact it needs
@@ -41,6 +42,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import affected
 from e2e_acs import block_end
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,7 +57,6 @@ DURATION = r"(?:std::time::)?Duration::from_(secs|millis)\(\s*([\d_]+)\s*\)"
 LONG_SLEEP = re.compile(rf"sleep\(\s*{DURATION}")
 DURATION_CONST = re.compile(rf"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*(?:std::time::)?Duration\s*=\s*{DURATION}")
 SLEEP_NAMED = re.compile(r"sleep\(\s*([A-Z][A-Z0-9_]*)\s*\)")
-AFFECTED_AREA = re.compile(r"\bint\[([\w-]+)\]=1")
 ACTIONS = "crates/zookeepr-app/src/ui/actions.rs"
 ACTION_DEF = re.compile(r'^    def\(\s*(?:"([^"]+)"|([\w:]+))', re.M)
 AGENT_COMMANDS = "ci/agent-commands.txt"
@@ -334,7 +335,7 @@ def check_fast_no_testkit(metadata: dict) -> list[str]:
     return problems
 
 
-def check_test_areas(root: Path, metadata: dict) -> list[str]:
+def check_test_areas(root: Path, metadata: dict, picked: set[str]) -> list[str]:
     targets = {t["name"] for pkg in metadata["packages"] for t in pkg["targets"] if "test" in t["kind"]}
     problems, declared, in_area = [], set(), set()
     for i, line in enumerate((root / "ci/test-areas.txt").read_text(encoding="utf-8").splitlines(), 1):
@@ -359,9 +360,17 @@ def check_test_areas(root: Path, metadata: dict) -> list[str]:
             problems.append(
                 f"test-areas: test target `{target}` is in no area of ci/test-areas.txt, so `just test-affected` never "
                 "picks it: add it to one")
-    for name in sorted(set(AFFECTED_AREA.findall((root / "ci/affected.sh").read_text(encoding="utf-8"))) - declared - {"all"}):
-        problems.append(f"test-areas: ci/affected.sh picks `{name}`, which ci/test-areas.txt does not declare")
+    for name in sorted(picked - declared):
+        if not fnmatch.filter(targets, name):
+            problems.append(f"test-areas: ci/affected.py picks `{name}`, which is no suite of ci/test-areas.txt and no test target")
     return problems
+
+
+def check_affected_targets(root: Path, metadata: dict) -> list[str]:
+    cargo = {(Path(t["src_path"]).relative_to(root).as_posix(), t["name"])
+             for pkg in metadata["packages"] for t in pkg["targets"] if "test" in t["kind"]}
+    wrong = cargo ^ {(src, name) for src, _, name in affected.test_targets(root)}
+    return [f"test-areas: ci/affected.py and cargo disagree on the test target `{name}` ({src})" for src, name in sorted(wrong)]
 
 
 def check_agent_commands(root: Path) -> list[str]:
@@ -520,20 +529,20 @@ def selftest() -> int:
             failures.append(f"agent-commands: got {got}")
 
         areas = root / "ci/test-areas.txt"
-        (root / "ci/affected.sh").write_text("int[core]=1; int[INT-07]=1\n")
+        picked = {"core", "INT-07", "cli_*"}
         meta = {"packages": [{"targets": [target("cli_a"), target("cli_b"), target("lonely"), target("fast_x"),
                                           target("e2e_x"), target("ui"), target("not_a_test", "lib")]}]}
         areas.write_text("# comment\ncore cli_* lonely\nINT-07 fast_x\n")
-        if got := check_test_areas(root, meta):
+        if got := check_test_areas(root, meta, picked):
             failures.append(f"a complete area map reported {got}")
         # A target in no area: a named suite does not count.
         areas.write_text("core cli_*\nINT-07 lonely\n")
-        got = check_test_areas(root, meta)
+        got = check_test_areas(root, meta, picked)
         if len(got) != 1 or "`lonely` is in no area" not in got[0]:
             failures.append(f"a target in no area: got {got}")
-        # A name that resolves to no target, in an area, a suite and ci/affected.sh.
+        # A name that resolves to no target, in an area, a suite and ci/affected.py.
         areas.write_text("core cli_* lonely gone\nINT-09 old_*\n")
-        got = check_test_areas(root, meta)
+        got = check_test_areas(root, meta, picked)
         want = ["`gone` matches no test target", "`old_*` matches no test target", "picks `INT-07`"]
         if len(got) != len(want) or not all(w in p for w, p in zip(want, got)):
             failures.append(f"unresolved names: got {got}")
@@ -634,7 +643,8 @@ def main() -> int:
     problems = check_no_retries(ROOT) + check_fast_no_testkit(metadata)
     problems += check_unit_root_safe(ROOT, unit_tier_files(ROOT, metadata))
     problems += check_no_long_sleep(ROOT, test_sources(ROOT))
-    problems += check_test_areas(ROOT, metadata)
+    problems += check_test_areas(ROOT, metadata, affected.suites())
+    problems += check_affected_targets(ROOT, metadata)
     problems += check_agent_commands(ROOT)
     problems += check_harness_names(ROOT, test_sources(ROOT))
     problems += check_silent_skip(ROOT, test_sources(ROOT))

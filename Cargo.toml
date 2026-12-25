@@ -34,6 +34,11 @@ unimplemented = "warn"
 redundant_clone = "warn"
 undocumented_unsafe_blocks = "warn"
 
+# File and line of every backtrace, without the variables: half the link time and half the size of the full debug info
+# (docs/research/dev-speed.md). CARGO_PROFILE_DEV_DEBUG=2 for a debugger.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

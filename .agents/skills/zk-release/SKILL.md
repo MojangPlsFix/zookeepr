@@ -20,13 +20,14 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 - [ ] `just lint`, `just notices-check`, `just licenses-check`, `just installers-check`, `just icons-check`.
 - [ ] Manual and `human-pending` evidence is in `docs/checklists/release-evidence.md`. Budget misses stay visible in
       `docs/perf.md`.
-- [ ] The PR is green and merged.
+- [ ] The PR is marked ready for review, green (`ci-passed`) and merged.
 - [ ] CI on `main` is green for the merge commit. Watch it too, not only the slow gates.
-- [ ] Then start both slow gates on `main`: `gh workflow run e2e-nightly.yml --ref main` and
-      `gh workflow run mutants-nightly.yml --ref main`. The release reuses runs of the tagged commit. Mutation takes about
-      two hours, and together they take every hosted runner, so other CI queues behind them.
-- [ ] Merge nothing until the tag is pushed, or tag the exact commit those runs tested.
-- [ ] Both green: tag that commit (annotated), push the tag, watch `release.yml`.
+- [ ] Then start the nightly on `main`: `gh workflow run e2e-nightly.yml --ref main`. The release reuses a run of the tagged
+      commit.
+- [ ] The last Saturday's `mutants-weekly.yml` on `main` is green and at most 10 days old. If not, start it too: about two hours
+      on every hosted runner, so other CI queues behind it.
+- [ ] Merge nothing until the tag is pushed, or tag the exact commit the nightly tested.
+- [ ] Green: tag that commit (annotated), push the tag, watch `release.yml`.
 - [ ] Verify what users get: the release is the latest, its files match `SHA256SUMS`, and both one-line install URLs
       serve the new version.
 
@@ -37,7 +38,7 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 | `linux`, `windows` | `just dist`, `just no-test-hooks`, the artifact manifest; on Windows the import check and `--smoke` |
 | `smoke-linux` | The package runs on Ubuntu 22.04 with the documented packages |
 | `e2e-gate` | The tagged commit's nightly jobs are green (`e2e-*`, `int-*-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`; not `flake-hunt`), and a stable tag has its WSL2 record |
-| `mutation-gate` | Every mutation shard job succeeded and has a result with a good baseline, at least 90 % of mutants are caught, plus the skips check |
+| `mutation-gate` | The last good weekly mutation run (an ancestor of the tag, at most 10 days old) or one of the tagged commit: every shard job succeeded and has a result with a good baseline, at least 90 % of mutants are caught, plus the skips check |
 
 ## When it fails
 

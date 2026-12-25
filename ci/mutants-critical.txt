@@ -1,0 +1,54 @@
+# The modules where a wrong decision hurts: the mutation run of a pull request (`mutants-pr` in ci.yml) and of
+# `just mutants-diff` covers these, and a missed mutant in their changed lines fails it (DECISIONS 2026-12-25 "Development
+# speed"). The rest of the scope of .cargo/mutants.toml is judged by the weekly full run (mutants-weekly.yml, 90 %).
+# One glob per line, read by ci/mutants-critical-diff.sh; what .cargo/mutants.toml excludes stays excluded.
+# `just mutants-scope-check` fails on a glob that names no mutated file.
+
+# Protocol: what crosses a process or a machine.
+crates/zookeepr-proto/src/frame.rs
+crates/zookeepr-proto/src/handshake.rs
+crates/zookeepr-proto/src/msg.rs
+crates/zookeepr/src/core/holder.rs
+crates/zookeepr/src/core/holder_proto.rs
+
+# State files: written, migrated, recovered.
+crates/zookeepr-proto/src/statefile.rs
+crates/zookeepr-proto/src/atomic.rs
+crates/zookeepr/src/store/**/*.rs
+crates/zookeepr/src/core/startup.rs
+crates/zookeepr/src/core/restart.rs
+crates/zookeepr/src/serving.rs
+crates/zookeepr/src/ipc/launch/versions.rs
+crates/zookeepr-app/src/vm/ui_state.rs
+crates/zookeepr-app/src/vm/env_snapshot.rs
+crates/zookeepr-app/src/vm/config/edit.rs
+
+# Deletion, and what ends a user's programs.
+crates/zookeepr/src/worktree/**/*.rs
+crates/zookeepr/src/term/files.rs
+crates/zookeepr/src/term/uploads.rs
+crates/zookeepr/src/term/control.rs
+crates/zookeepr-app/src/vm/remove.rs
+crates/zookeepr-app/src/vm/close.rs
+crates/zookeepr-app/src/vm/quit_stop.rs
+crates/zookeepr-app/src/vm/server_remove.rs
+crates/zookeepr-app/src/vm/ssh_remove.rs
+
+# Resume: the right conversation, once.
+crates/zookeepr/src/resume/**/*.rs
+crates/zookeepr/src/term/registry_resume.rs
+
+# Security: who may connect or ask, secrets, what is run with which words, the user's own files.
+crates/zookeepr-proto/src/layout.rs
+crates/zookeepr-proto/src/ssh_ask.rs
+crates/zookeepr-proto/src/errors/scrub.rs
+crates/zookeepr/src/layout/**/*.rs
+crates/zookeepr/src/ssh_ask/**/*.rs
+crates/zookeepr/src/update/**/*.rs
+crates/zookeepr/src/usage/creds.rs
+crates/zookeepr/src/usage/http.rs
+crates/zookeepr/src/pty/win_plan.rs
+crates/zookeepr/src/agent/hooks/**/*.rs
+crates/zookeepr-app/src/vm/ssh_args.rs
+crates/zookeepr-app/src/vm/ssh_deploy.rs
+crates/zookeepr-app/src/vm/trust.rs

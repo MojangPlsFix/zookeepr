@@ -787,8 +787,8 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - `int-e2e-linux` on `ubuntu-24.04` in the same image as `linux`, running the int suites, then the fast e2e tier (D18b) and the unit tier as `zk`, then `just test-root` as root (AC-SEC-03);
     - `int-e2e-windows` on `windows-2025`, the same two runs;
     - `test-policy` on `ubuntu-24.04` (M1: the no-retry check, the testkit boundary rule, and fails a `fast_*` target that imports `zookeepr_testkit`; from M2: also `just e2e-coverage`, `just ui-coverage` and the quarantine policy checks).
-    - From M3.B2, `e2e-wsl` on `windows-2025` (DECISIONS 2026-12-17): it imports its distros as WSL1 (`ci/wsl/setup.ps1 … -Version 1`, Ubuntu's WSL image pinned by SHA-256) and runs the WSL1 tests (`just e2e-wsl`, never `--wsl2`) over `test-bins-windows` and `musl-linux`'s `test-bins-wsl`, on a pull request only when `ci/changes.sh` reports a WSL-relevant change (`wsl=true`).
-    - All of the above are required checks (through `ci-passed`), none has `continue-on-error`, and `linux` and `windows` upload the nextest archives (`test-bins-linux`, `test-bins-windows`) that `int-e2e-*` consume. On a pull request that changes documentation only (`ci/changes.sh`), the build and test jobs are skipped and `ci-passed` accepts exactly those skips, and `e2e-wsl`'s skip only when the change is not WSL-relevant; `deny`, `test-policy` and the `mutants-pr*` jobs run on every change.
+    - From M3.B2, `e2e-wsl` on `windows-2025` (DECISIONS 2026-12-17): it imports its distros as WSL1 (`ci/wsl/setup.ps1 … -Version 1`, Ubuntu's WSL image pinned by SHA-256) and runs the WSL1 tests (`just e2e-wsl`, never `--wsl2`) over `test-bins-windows` and `musl-linux`'s `test-bins-wsl`, on a pull request only when `ci/affected.py` reports a WSL-relevant change (`wsl=true`).
+    - All of the above are required checks (through `ci-passed`), none has `continue-on-error`, and `linux` and `windows` upload the nextest archives (`test-bins-linux`, `test-bins-windows`) that `int-e2e-*` consume. What runs is decided by the job `changes` (`ci/affected.py`, DECISIONS 2026-12-25): on a pull request that changes documentation only, no build or test job; on a draft, the Linux jobs with the suites its changes select, and the Windows jobs only for platform code; everything on a pull request that is ready for review, a push to `main` and a dispatch, `e2e-wsl` on a pull request only when the change is WSL-relevant. `ci-passed` (`ci/ci-passed.sh`) accepts exactly the skips `changes` decided, and a draft's run reports `ci-draft` instead of it. `deny` and `test-policy` run on every change, the `mutants-pr*` jobs on a pull request that is ready.
   - **Other workflows.**
     - `e2e-nightly.yml` (`schedule` and `workflow_dispatch` only, `fail-fast: false`) defines `build-linux`, `build-windows`, `int-linux-full`, `e2e-linux-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`, `int-windows-full`, `e2e-windows-full`, `e2e-wsl`, `flake-hunt` and `report`.
     - `e2e-wsl` runs on `windows-2025` with WSL1 distros, as in `ci.yml`; no job in any workflow names a self-hosted runner.
@@ -800,7 +800,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Pinned actions.** Every `uses:` reference is pinned to a 40-hex commit SHA.
   - **Concurrency.** Concurrency uses `cancel-in-progress: true`.
 - **Verify:** integration (`actionlint` plus a policy script in CI)
-- **Test:** `justfile::ci-lint` (run by `.github/workflows/ci.yml::deny/ci-lint`; rules `e2e-pr-shape`, `e2e-nightly-shape`, `e2e-gate`, `test-caps`, `no-retries`)
+- **Test:** `justfile::ci-lint` (run by `.github/workflows/ci.yml::deny/ci-lint`; rules `e2e-pr-shape`, `changes-gate`, `e2e-nightly-shape`, `e2e-gate`, `test-caps`, `no-retries`)
 - **Source:** D18, D18b; PLAN §CI matrix; RS-F16; `docs/testing/E2E.md` §5.1, §5.6, §8.2
 - **Milestone:** M0 (existing jobs, `mutants-pr`); M1 (PR int/e2e jobs and `test-policy` with the no-retry and boundary rules, M1.B1); M2 (`e2e-nightly.yml` including `flake-hunt`, `test-weekly.yml`, M2.B1; the `e2e-coverage`/`ui-coverage` lints and the quarantine policy checks in `test-policy`; `mutants-canary`, M2.X2); M3 (`e2e-wsl`, M3.B2); M5 (`e2e-gate`, M5.B6)
 
@@ -932,10 +932,10 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - `canary/untested` adds `pub fn clamp_port(p: u32) -> u16` and no test. `ci/mutants-gate.sh pr <(git diff main...)` exits non-zero and its output names a missed `clamp_port` mutant (for example `replace clamp_port -> u16 with 0`).
     - `canary/tested` adds the same function with a test asserting exact results for 0, 1, 65535, 65536 and `u32::MAX`. The gate exits 0 and `mutants.out/missed.txt` is empty.
     - `canary/docs-only` changes only a Markdown file. No mutants are generated and the gate exits 0.
-  - **Job shape.** `ci.yml` job `mutants-pr` runs only on `pull_request`, checks out with `fetch-depth: 0`, runs the same gate script with `<(git diff origin/main...)`, has no `continue-on-error`, and is not skipped when `crates/**` changes.
+  - **Job shape.** `ci.yml` job `mutants-pr` runs only on a pull request that is ready for review, checks out with `fetch-depth: 0`, runs the same gate script with the diff of `ci/mutants-critical-diff.sh` against the pull request's base commit (the modules of `ci/mutants-critical.txt`, DECISIONS 2026-12-25), and has no `continue-on-error`.
 - **Verify:** integration (CI)
 - **Test:** `justfile::ci-lint` (rule `mutants-pr-shape`); `ci/mutants-canary.sh`; `ci/tests/mutants_pr_lint.sh` (partly: see ci/test-pointer-allow.txt)
-- **Source:** D18a ("any missed mutant in changed code fails the PR job"); PLAN §CI matrix; M0.B10 (`mutants-pr` job and gate); M2.X2 (canary)
+- **Source:** D18a (a missed mutant in changed code of a critical module fails the PR job); PLAN §CI matrix; M0.B10 (`mutants-pr` job and gate); M2.X2 (canary)
 - **Milestone:** M0 (the `mutants-pr` job shape); M2 (the canary, M2.X2)
 
 #### AC-BUILD-23 — A timeout counts as caught
@@ -947,7 +947,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - unviable only: the gate exits 0, and the report excludes them from the ratio.
   - **Real run.** Branch `canary/hang` (from `patches/hang.patch`) adds `pub fn count_down(mut n: u32) -> u32 { let mut steps = 0; while n > 0 { n -= 1; steps += 1; } steps }` with a test `count_down(3) == 3`. Run with `CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=5`, its `n -= 1` → `n /= 1` mutant hangs: `mutants.out/timeout.txt` is non-empty, cargo-mutants exits 3, the gate exits 0, and the report shows 100 %.
 - **Verify:** unit (script matrix); integration (CI, real run)
-- **Test:** `ci/tests/mutants_gate.sh`; `ci/tests/mutants_report.sh`; `ci/mutants-canary.sh`; `.github/workflows/mutants-nightly.yml::mutants-canary/mutants-canary` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `ci/tests/mutants_gate.sh`; `ci/tests/mutants_report.sh`; `ci/mutants-canary.sh`; `.github/workflows/mutants-weekly.yml::mutants-canary/mutants-canary` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D18a ("a *timeout* counts as caught"); PLAN §Mutation testing (gate exit rules); M2.X2
 - **Milestone:** M2
 
@@ -961,16 +961,16 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D18a ("only with `#[mutants::skip]` plus a one-line reason comment, and every skip is listed in the report"); M2.X2
 - **Milestone:** M2 (until then skips are reviewed by hand)
 
-#### AC-BUILD-25 — The nightly report computes the caught ratio and gates the release at 90 %
+#### AC-BUILD-25 — The weekly report computes the caught ratio and gates the release at 90 %
 - **Statement:**
   - **Ratio.** `ci/mutants-report.sh` merges the `outcomes.json` of every shard directory it is given and computes `(caught + timeout) / (caught + timeout + missed)`; unviable mutants are excluded and zero mutants gives n/a and passes, except with `--full-tree N` (the whole tree's N shards): then it also fails unless there are N shard directories, each with a readable result whose baseline succeeded, and at least one mutant was judged. It exits non-zero when the ratio is below 90 %, checked as `100 × (caught + timeout) ≥ 90 × (caught + timeout + missed)`. Canned cases: 90 caught + 10 missed passes; 89 + 11 fails; 80 caught + 10 timeout + 10 missed passes; 88 caught + 1 timeout + 11 missed fails; adding 500 unviable changes neither result; two shards of 50/0 and 39/11 (caught/missed) merge to 89 % and fail.
   - **Outputs.** It writes `report.md` and `report.html` with the totals, the ratio, a per-file table, every missed mutant with its diff file, and every skip with `file:line` and reason.
-  - **Nightly shape.** `mutants-nightly.yml` has `schedule` and `workflow_dispatch`, a shard matrix whose `--shard k/N` denominator equals the matrix size with identical arguments in every shard, `fail-fast: false`, artifact upload with `if: always()`, and a `report` job (`needs: shard`, `if: always()`) that uploads `mutants-report` and appends `report.md` to the job summary.
-  - **Release gate.** `release.yml` has a `mutation-gate` job that the publishing job needs; it uses a nightly run of the tagged commit whose every shard job succeeded, judges its shards with `--full-tree` and fails below 90 %. A shard with missed mutants succeeds: the ratio judges them.
+  - **Weekly shape.** `mutants-weekly.yml` has `schedule` and `workflow_dispatch`, a shard matrix whose `--shard k/N` denominator equals the matrix size with identical arguments in every shard, `fail-fast: false`, artifact upload with `if: always()`, and a `report` job (`needs: shard`, `if: always()`) that uploads `mutants-report` and appends `report.md` to the job summary.
+  - **Release gate.** `release.yml` has a `mutation-gate` job that the publishing job needs; it uses a full run whose every shard job succeeded, of the tagged commit, or the last one with a green report of an ancestor at most 10 days old (DECISIONS 2026-12-25), judges its shards with `--full-tree` and fails below 90 %. A shard with missed mutants succeeds: the ratio judges them.
 - **Verify:** unit (script matrix); integration (workflow lint); manual (first dispatch recorded in `docs/mutation-baseline.md`)
-- **Test:** `ci/tests/mutants_report.sh`; `justfile::ci-lint` (rules `mutants-nightly-shape`, `release-mutation-gate`); `.github/workflows/mutants-nightly.yml::report`; `.github/workflows/release.yml::mutation-gate`
-- **Source:** D18a ("a nightly full run (sharded) keeps the caught ratio … at or above 90 %, published as a report"); PLAN §Mutation testing; M2.X2, M5.X6
-- **Milestone:** M2 (report and nightly, M2.X2), M5 (release gate, M5.X6)
+- **Test:** `ci/tests/mutants_report.sh`; `justfile::ci-lint` (rules `mutants-weekly-shape`, `release-mutation-gate`); `.github/workflows/mutants-weekly.yml::report`; `.github/workflows/release.yml::mutation-gate`
+- **Source:** D18a ("a weekly full run on `main` (sharded) keeps the caught ratio … at or above 90 %, published as a report"); PLAN §Mutation testing; M2.X2, M5.X6
+- **Milestone:** M2 (report and full run, M2.X2), M5 (release gate, M5.X6)
 
 #### AC-BUILD-26 — The mutation test filter excludes e2e and UI pixel suites
 - **Statement:**
@@ -1696,14 +1696,14 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `crates/zookeepr-testkit/` (`Cargo.toml`, harness unit tests, `tests/e2e_journeys.rs`, `tests/e2e_windows.rs`, `tests/e2e_wsl.rs`, `tests/int_storms.rs`, `QUARANTINE.toml`) | BUILD-02 (membership); the journeys' criteria are listed in `docs/testing/E2E.md` §7.2 | M1.X7 (M1 journeys: E2E-03, E2E-04 step 1, E2E-11; AppDriver and `QUARANTINE.toml`: M2; other journeys with the milestone where their features land: M2.X1, M3.X4, M4.X1, M5.X1) |
 | `.github/workflows/release.yml` | BUILD-10 (`e2e-gate`), BUILD-16, BUILD-19, BUILD-25 (`mutation-gate`), PKG-01 to PKG-06, BUD-16 | M5.B1, M5.X6, M5.B6 |
 | `.github/workflows/ci.yml` (job `mutants-pr`: the PR gate; its `scope-check`, `filter-check` and `skips-check` steps and the job `mutants-canary`) | BUILD-22 (job shape); BUILD-21, BUILD-23, BUILD-24, BUILD-26 (steps and canary) | M0.B10 (`mutants-pr` gate); M2.X2 (steps, `mutants-canary`) |
-| `.github/workflows/mutants-nightly.yml` | BUILD-25 | M2.X2 |
+| `.github/workflows/mutants-weekly.yml` | BUILD-25 | M2.X2 |
 | `.cargo/mutants.toml`, `.config/nextest.toml` (profile `mutants`) | BUILD-21 (config), BUILD-26 (profile) | M0.B10 |
 | `ci/mutants-gate.sh` | BUILD-22, BUILD-23 | M0.B10 (gate behind `mutants-diff` and `mutants-pr`); tested in M2.X2 |
 | `ci/mutants-report.sh`, `ci/mutants-scope.toml` | BUILD-21, BUILD-25 | M2.X2 |
 | `ci/tests/mutants_scope.sh`, `ci/tests/mutants_canary.sh`, `ci/tests/mutants_gate.sh`, `ci/tests/mutants_skips.sh`, `ci/tests/mutants_report.sh`, `ci/tests/mutants_filter.sh` | BUILD-21, BUILD-22, BUILD-23, BUILD-24, BUILD-25, BUILD-26 | M2.X2 |
 | `ci/mutants-fixture/` (one-crate workspace, `patches/{untested,tested,hang}.patch`, `tests/{fast_codec,e2e_survive,pty_probe}.rs`, `tests/ui/main.rs`), `ci/mutants-fixtures/{scope,outcomes,skips}/` | BUILD-21 to BUILD-26 | M2.X2 |
 | `justfile` recipe `mutants-diff` (the per-task gate) | BUILD-22 (gate); ACCEPTANCE.md Definition of done | M0.B10 |
-| `justfile` recipes `mutants`, `mutants-report`, `mutants-scope-check`, `mutants-skips-check`, `mutants-filter-check`, `mutants-canary`, and `ci-lint` rules `mutants-pr-shape`, `mutants-nightly-shape`, `release-mutation-gate` | BUILD-21 to BUILD-26 | M2.X2 (`release-mutation-gate`: M5.X6) |
+| `justfile` recipes `mutants`, `mutants-report`, `mutants-scope-check`, `mutants-skips-check`, `mutants-filter-check`, `mutants-canary`, and `ci-lint` rules `mutants-pr-shape`, `mutants-weekly-shape`, `release-mutation-gate` | BUILD-21 to BUILD-26 | M2.X2 (`release-mutation-gate`: M5.X6) |
 | `docs/mutation-baseline.md` | BUILD-25 (first nightly ratio, shard count, skip list) | M2.X2, M5.X6 |
 | `dist/tests/install_ps1.Tests.ps1` (Pester, windows-2025) | PKG-07, PKG-08, PKG-09, PKG-11, PKG-12, PKG-13, PKG-17, PKG-25 | M5.B2 |
 | `dist/tests/install_sh.sh` (clean `ubuntu:22.04` container) | PKG-14, PKG-15, PKG-25 | M5.B2 |
