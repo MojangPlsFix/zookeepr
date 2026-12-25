@@ -2,6 +2,8 @@ use std::io::Write as _;
 
 use proptest::prelude::*;
 
+use zookeepr_proto::picture::PICTURE_MAX_SIDE;
+
 use super::*;
 
 /// The pixels of `file` at `to`, without the border, which is right.
@@ -120,6 +122,7 @@ fn a_smaller_picture_has_the_mean_of_its_pixels() {
     let small = rows(&[[0, 90, 240], [30, 120, 60]]);
     assert_eq!(greys(&small, (1, 1)), [90]);
     assert_eq!(greys(&small, (3, 1)), [15, 105, 150]);
+    assert_eq!(greys(&rows(&[[0, 0, 2]]), (1, 1)), [1], "the nearest");
     // One and a half pixels each.
     assert_eq!(greys(&small, (2, 2)), [30, 190, 60, 80]);
     assert_eq!(

@@ -153,6 +153,11 @@ fn a_lost_link_starts_over() {
     pictures.asks(now);
     pictures.link_lost(0);
     assert_eq!(asked(&mut pictures, now), [(0, 1, 0)], "the other link goes on");
+    pictures.arrived(1, key(1), Some(&part(4, &[3, 4])), now);
+    let job = pictures.next_job().expect("the other link's");
+    assert_eq!((job.id.env, &job.file.data[..]), (1, &[1, 2, 3, 4][..]));
+    pictures.link_lost(1);
+    pictures.made(&job, None);
     // Late: its answer came with the old link.
     pictures.link_lost(0);
     pictures.arrived(0, key(1), Some(&part(2, &[1, 2])), now);
@@ -171,6 +176,26 @@ fn pixels_used_longest_ago_go_first() {
     assert_eq!(show(&mut pictures, 4, size, 4), [2]);
     assert_eq!(pictures.pixel_bytes(), 3 * 2002 * 4002 * 4);
     assert!(pictures.pixel_bytes() <= PIXELS_MAX);
+}
+
+#[test]
+fn as_many_go_as_must() {
+    let mut pictures = Pictures::default();
+    show(&mut pictures, 1, (2000, 2500), 1);
+    show(&mut pictures, 2, (2000, 2500), 2);
+    show(&mut pictures, 3, (2000, 4000), 3);
+    assert_eq!(show(&mut pictures, 4, (2000, 6500), 4), [1, 2]);
+}
+
+/// A file that is here stays when the link goes.
+#[test]
+fn a_lost_link_keeps_what_came() {
+    let mut pictures = Pictures::default();
+    show(&mut pictures, 1, SIZE, 1);
+    pictures.link_lost(0);
+    paint(&mut pictures, 0, &[(1, (5, 5))]);
+    assert_eq!(asked(&mut pictures, Instant::now()), []);
+    assert!(pictures.next_job().is_some());
 }
 
 /// More than fits at once: what does not is left out, and nothing is made and dropped in turns.
@@ -242,15 +267,31 @@ fn files_used_longest_ago_go_first() {
 #[test]
 fn a_flood_of_names_is_forgotten() {
     let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
-    for n in 0..3 * KNOWN_MAX as u32 {
-        pictures.begin_paint();
+    let mut most = 0;
+    let mut name = |pictures: &mut Pictures<u32>, n: u32, envs: usize| {
         let mut name = [0; 16];
         name[..4].copy_from_slice(&n.to_be_bytes());
-        pictures.want(0, "t", PictureKey(name), SIZE);
+        pictures.begin_paint();
+        for env in 0..envs {
+            pictures.want(env, "t", PictureKey(name), SIZE);
+        }
         pictures.asks(now);
-        pictures.arrived(0, PictureKey(name), None, now);
+        for env in 0..envs {
+            pictures.arrived(env, PictureKey(name), None, now);
+        }
+        most = most.max(pictures.files.len());
+        most
+    };
+    for n in 0..3 * KNOWN_MAX as u32 {
+        name(&mut pictures, n, 1);
     }
-    assert!(pictures.files.len() <= KNOWN_MAX + 1);
+    assert_eq!(name(&mut pictures, 0, 1), KNOWN_MAX + 1);
+    // Two at a time from an odd number on.
+    pictures.files.clear();
+    name(&mut pictures, 0, 1);
+    for n in 1..2 * KNOWN_MAX as u32 {
+        assert!(name(&mut pictures, n, 2) <= KNOWN_MAX + 2);
+    }
     pictures.begin_paint();
     for n in 0..=255 {
         pictures.want(0, "t", key(n), SIZE);

@@ -223,9 +223,7 @@ impl Pictures {
             Output::Graphics(command) => self.command(vt, &command, &mut Io { out: &mut out, reply }),
             Output::TooLong(start) => self.too_long(&start, &mut Io { out: &mut out, reply }),
         });
-        if self.state.screens.iter().any(|screen| !screen.images.is_empty()) {
-            self.look(vt, false);
-        }
+        self.look(vt, false);
         match (whole, out.is_empty()) {
             (true, true) => Cow::Borrowed(bytes),
             // `bytes` only ended a command.
@@ -362,7 +360,7 @@ impl Pictures {
             ..Subject::of(keys)
         };
         let action = keys.letter(b'a', b't');
-        if action != b'f' && subject.id > 0 {
+        if action != b'f' {
             // One of the same number goes, also when nothing takes its place.
             self.remove(vt, screen, subject.id, io);
         }
@@ -507,7 +505,7 @@ impl Pictures {
         match what.to_ascii_lowercase() {
             b'i' | b'n' => {
                 let named = match what.to_ascii_lowercase() {
-                    b'i' => Some(keys.get(b'i')).filter(|&id| id > 0),
+                    b'i' => Some(keys.get(b'i')),
                     _ => self.find(screen, keys),
                 };
                 if let Some(id) = named {
@@ -610,7 +608,7 @@ impl Pictures {
             return BTreeSet::new();
         }
         self.placed = 0;
-        if generation == 0 && was > 0 {
+        if generation == 0 {
             // A full reset; it leaves the alternate screen too.
             self.state.screens[screen..].fill_with(Screen::default);
             self.drop_unkept();
@@ -750,8 +748,7 @@ impl Spot {
             (0, _) => ((box_h * wide / high).max(1), box_h),
             _ => (box_w, box_h),
         };
-        let cells = |given: u64, len: u64, cell: u64| if given > 0 { given } else { len.div_ceil(cell) };
-        let (cols, rows) = (cells(cols, shown_w + left, cell_w), cells(rows, shown_h + top, cell_h));
+        let (cols, rows) = ((shown_w + left).div_ceil(cell_w), (shown_h + top).div_ceil(cell_h));
         if cols.max(rows) > u64::from(PICTURE_MAX_CELLS) {
             return Err(command::TOO_LARGE);
         }

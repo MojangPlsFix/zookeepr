@@ -239,28 +239,25 @@ impl<I: Clone> Pictures<I> {
             bytes: bytes(job.size),
             used: self.paint,
         };
-        self.pixels.insert((job.id, job.size), made);
         // Those of another size stood in for it.
-        let mut gone: Vec<(Id, Size)> = (self.pixels.iter())
-            .filter(|((id, _), pixels)| *id == job.id && pixels.used < self.paint)
-            .map(|(at, _)| *at)
-            .collect();
-        let mut old: Vec<(u64, usize, (Id, Size))> = (self.pixels.iter())
-            .filter(|(at, pixels)| pixels.used < self.paint && !gone.contains(at))
-            .map(|(at, pixels)| (pixels.used, pixels.bytes, *at))
-            .collect();
-        old.sort_unstable_by_key(|(used, ..)| *used);
-        let gone_bytes: usize = gone.iter().map(|at| self.pixels[at].bytes).sum();
-        let mut left = self.pixel_bytes() - gone_bytes;
-        for (_, bytes, at) in old {
+        let stood_in = |(id, _): &(Id, Size), pixels: &mut Pixels<I>| *id == job.id && pixels.used < self.paint;
+        let gone = self.pixels.extract_if(stood_in);
+        let mut gone: Vec<I> = gone.map(|(_, pixels)| pixels.image).collect();
+        self.pixels.insert((job.id, job.size), made);
+        // Last in line is what this paint needs, which fits: it was asked before the job began.
+        let mut old: Vec<(u64, (Id, Size))> = self.pixels.iter().map(|(at, pixels)| (pixels.used, *at)).collect();
+        old.sort_unstable_by_key(|(used, _)| *used);
+        let mut left = self.pixel_bytes();
+        for (_, at) in old {
             if left <= PIXELS_MAX {
                 break;
             }
-            left -= bytes;
-            gone.push(at);
+            if let Some(pixels) = self.pixels.remove(&at) {
+                left -= pixels.bytes;
+                gone.push(pixels.image);
+            }
         }
-        let gone = gone.iter().filter_map(|at| self.pixels.remove(at));
-        gone.map(|pixels| pixels.image).collect()
+        gone
     }
 
     /// Whether pixels are kept that the last paint did not need.

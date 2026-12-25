@@ -8,7 +8,7 @@ use std::io::Cursor;
 
 use miniz_oxide::inflate::stream::{InflateState, inflate};
 use miniz_oxide::{DataFormat, MZFlush};
-use zookeepr_proto::picture::{PICTURE_MAX_PIXELS, PICTURE_MAX_SIDE, PictureFormat};
+use zookeepr_proto::picture::{PictureFormat, fits};
 
 use super::Size;
 
@@ -30,9 +30,8 @@ pub struct File {
 /// GPUI's texture is another picture. `None` when it is no picture of its size.
 pub fn decode(file: &File, to: Size) -> Option<Vec<u8>> {
     let (width, height) = file.size;
-    let pixels = u64::from(width) * u64::from(height);
-    let fits = |side: u32, own: u32| (1..=own).contains(&side) && own <= PICTURE_MAX_SIDE;
-    if !(fits(to.0, width) && fits(to.1, height) && pixels <= PICTURE_MAX_PIXELS) {
+    let within = (1..=width).contains(&to.0) && (1..=height).contains(&to.1);
+    if !(within && fits(width, height)) {
         return None;
     }
     let mut out = Shrink::new(file.size, to);

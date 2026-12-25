@@ -71,17 +71,17 @@ impl Pictures {
             return Vec::new();
         }
         for (key, picture) in store().of(self.terminal) {
-            // The base64 and the few numbers around it.
-            if out.len() + picture.data.len() / 3 * 4 + 256 > max {
-                continue;
-            }
             let record = Record::Picture {
                 key,
                 format: picture.format,
                 width: picture.width,
                 height: picture.height,
             };
+            let before = out.len();
             write(&mut out, &record, &picture.data);
+            if out.len() > max {
+                out.truncate(before);
+            }
         }
         out
     }

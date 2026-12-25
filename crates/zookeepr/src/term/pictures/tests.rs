@@ -153,6 +153,9 @@ fn the_cells_a_picture_takes() {
         ("x=10,y=10,w=35,h=25", [4, 2], [3.5, 1.25]),
         ("x=90,w=50", [1, 3], [1.0, 3.0]),
         ("w=1,h=60,r=1", [1, 1], [0.1, 1.0]),
+        ("w=0,h=0", [10, 3], [10.0, 3.0]),
+        ("X=9,Y=19", [11, 4], [10.0, 3.0]),
+        ("c=2000,r=1", [2000, 1], [2000.0, 1.0]),
     ] {
         let mut rig = Rig::new();
         rig.send(&format!("a=T,f=100,i=1,{keys}"), &png(100, 60));
@@ -215,6 +218,7 @@ fn answers_go_out_as_the_program_wants_them() {
         rig.send("a=f,i=1,s=1,v=1", b"AAAA"),
         [format!("i=1;{}", command::ANIMATION)]
     );
+    assert_eq!(rig.send("a=p,i=1", b""), ["i=1;OK"], "its first picture stays");
     assert_eq!(rig.send("a=c,i=1", b""), [format!("i=1;{}", command::ANIMATION)]);
     assert_eq!(rig.send("a=a,i=1,s=3", b""), [""; 0]);
     assert_eq!(rig.send("i=xx", b""), [""; 0]);
@@ -248,6 +252,12 @@ fn a_picture_in_parts_is_one_answered_once() {
             "{next}"
         );
     }
+    let mut rig = Rig::new();
+    rig.send("a=T,f=100,i=7,m=1", &data[..9]);
+    assert_eq!(
+        rig.send("a=T,f=100,i=7,t=f", b"x"),
+        [format!("i=7;{}", command::MEDIUM)]
+    );
     // One that failed takes the rest of its parts with it and answers at the end.
     let mut rig = Rig::new();
     assert_eq!(rig.send("a=T,f=100,i=7,t=f,m=1", b"x"), [""; 0]);
@@ -258,12 +268,12 @@ fn a_picture_in_parts_is_one_answered_once() {
 #[test]
 fn parts_without_end_stop_being_kept() {
     let mut rig = Rig::new();
-    let part = vec![0; 12 << 20];
+    let part = vec![0; PICTURE_MAX_BYTES / 2];
     rig.send("a=T,i=7,s=9,v=9,m=1", &part);
     rig.send("m=1", &part);
     let bytes = |rig: &Rig| rig.pictures.state.loading.as_ref().map(|loading| loading.data.len());
-    assert_eq!(bytes(&rig), Some(24 << 20));
-    rig.send("m=1", &part);
+    assert_eq!(bytes(&rig), Some(PICTURE_MAX_BYTES));
+    rig.send("m=1", b"x");
     assert_eq!(bytes(&rig), Some(0));
     assert_eq!(rig.send("m=0", b""), [format!("i=7;{}", command::TOO_LARGE)]);
 }
@@ -348,6 +358,7 @@ fn what_each_deletion_takes() {
         ("d=r,x=2,y=9", vec![10, 10], 3),
         ("d=r,x=9,y=2", vec![10, 10, 20], 3),
         ("d=n,I=1", vec![10, 10, 20], 3),
+        ("d=n", vec![10, 10, 20], 3),
         ("d=f,i=1", vec![10, 10, 20], 3),
     ] {
         let mut rig = scene();
@@ -359,6 +370,14 @@ fn what_each_deletion_takes() {
     rig.send("a=T,f=100,I=6", &png(20, 20));
     rig.send("a=d,d=N,I=6", b"");
     assert_eq!((rig.widths(), rig.kept()), (vec![10], 1), "the newest of the number");
+    rig.send("a=d,d=I,I=6", b"");
+    assert_eq!(rig.kept(), 1, "a number is no id");
+    // The newest is not the one with the highest id.
+    rig.send("a=T,f=100,I=6", &png(20, 20));
+    rig.send("a=d,d=I,i=1", b"");
+    rig.send("a=T,f=100,I=6", &png(30, 20));
+    rig.send("a=d,d=N,I=6", b"");
+    assert_eq!(rig.widths(), [20]);
 }
 
 #[test]
@@ -450,6 +469,9 @@ fn a_programs_number_that_is_one_of_ours_is_its_own() {
     rig.pictures.state.next_stamp = ours;
     rig.send("a=p,i=1", b"");
     assert_eq!(rig.widths(), [10, 20]);
+    let stamp = *rig.pictures.state.screens[0].stamps.keys().next().expect("a stamp");
+    rig.send(&format!("a=d,d=I,i={stamp}"), b"");
+    assert_eq!(rig.widths(), [10, 20], "a stamp's number is none of the program's");
     rig.pictures.state.next_stamp = *STAMP_IDS.end();
     rig.send("a=p,i=1", b"");
     rig.send("a=p,i=1", b"");
@@ -524,6 +546,27 @@ fn a_picture_given_up_is_missing() {
 }
 
 #[test]
+fn a_terminal_that_ends_keeps_nothing() {
+    let mut rig = Rig::new();
+    rig.send("a=t,f=100,i=4", &png(10, 20));
+    assert_eq!(rig.kept(), 1);
+    let terminal = rig.pictures.terminal;
+    drop(rig);
+    assert_eq!(store().of(terminal).count(), 0);
+}
+
+#[test]
+fn a_cell_of_no_size_is_not_known() {
+    let mut rig = Rig::new();
+    for unknown in [(0, 0), (0, 5), (5, 0)] {
+        rig.pictures.set_cell(unknown);
+        assert_eq!(rig.pictures.cell(), (10, 20));
+    }
+    rig.pictures.set_cell((20, 40));
+    assert_eq!(rig.pictures.cell(), (20, 40));
+}
+
+#[test]
 fn text_without_pictures_is_passed_on_as_it_is() {
     let mut rig = Rig::new();
     let bytes = b"text \x1b[1mbold\x1b]0;title\x07";
@@ -578,8 +621,12 @@ fn the_next_core_goes_on_with_the_pictures() {
     let mut rig = Rig::new();
     rig.send("a=T,f=100,i=4", &png(10, 20));
     let all = rig.pictures.hand_over(&rig.vt, usize::MAX).len();
-    let mut next = handed_over(&rig, all / 2);
+    assert_eq!(handed_over(&rig, all).kept(), 1);
+    let mut next = handed_over(&rig, all - 1);
     assert_eq!((next.widths(), next.kept()), (vec![10], 0));
+    let state = rig.pictures.hand_over(&rig.vt, all - 1).len();
+    assert_eq!(rig.pictures.hand_over(&rig.vt, state).len(), state);
+    assert_eq!(rig.pictures.hand_over(&rig.vt, state - 1), b"");
     let mut next = handed_over(&rig, 9);
     assert_eq!((next.widths(), next.kept()), (vec![10], 0));
     assert_eq!(Rig::new().pictures.hand_over(&terminal(), 9999), b"");

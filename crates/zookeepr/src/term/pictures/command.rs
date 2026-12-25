@@ -162,7 +162,7 @@ impl Picture {
 /// The two bytes a zlib stream starts with: deflate, and their sum (RFC 1950).
 fn zlib_header(data: &[u8]) -> Result<(), Refusal> {
     match *data {
-        [method, flags, _, ..] if method & 0xf == 8 && (u16::from(method) << 8 | u16::from(flags)) % 31 == 0 => Ok(()),
+        [method, flags, _, ..] if method & 0xf == 8 && u16::from_be_bytes([method, flags]) % 31 == 0 => Ok(()),
         [_, _, _, ..] => Err(BAD_DATA),
         _ => Err(TOO_SHORT),
     }

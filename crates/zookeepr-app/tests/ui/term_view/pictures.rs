@@ -20,17 +20,20 @@ use crate::harness::{Spec, case, render::Shot, spec::Rgb};
 const RED: Rgb = Rgb([255, 0, 0]);
 const GREEN: Rgb = Rgb([0, 255, 0]);
 const BLUE: Rgb = Rgb([0, 0, 255]);
+/// Width, height, and red, green and blue of each pixel.
+type Pixels = (u32, u32, Vec<u8>);
+
 const WHITE: Rgb = Rgb([255, 255, 255]);
 
 struct Rig {
     t: Term,
     store: Entity<PictureStore>,
     asks: Rc<RefCell<Vec<Ask>>>,
-    core: HashMap<PictureKey, (u32, u32, Vec<u8>)>,
+    core: HashMap<PictureKey, Pixels>,
 }
 
 /// Red and green over blue and white, `width` × `height` pixels.
-fn quarters(width: u32, height: u32) -> (u32, u32, Vec<u8>) {
+fn quarters(width: u32, height: u32) -> Pixels {
     let of = |x: u32, y: u32| match (x < width / 2, y < height / 2) {
         (true, true) => RED,
         (false, true) => GREEN,
@@ -46,7 +49,7 @@ fn key(n: u8) -> PictureKey {
 }
 
 impl Rig {
-    fn open(scale: f32, pictures: &[(u8, (u32, u32, Vec<u8>))]) -> Rig {
+    fn open(scale: f32, pictures: &[(u8, Pixels)]) -> Rig {
         let mut t = Term::open(scale, SMALL, Keymap::defaults(), false);
         let asks = Rc::<RefCell<Vec<Ask>>>::default();
         let view = t.view.clone();
