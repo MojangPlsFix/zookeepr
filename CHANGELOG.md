@@ -7,6 +7,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0-alpha.7] - 2026-12-25
+
+### In short
+
+- OpenCode 1 and 2 as an agent, like Claude Code.
+- Files up to 1 GiB can be sent to a server, with progress and Cancel.
+- Agents can change settings, such as the font size. You see each change.
+- Two computers on one server no longer change each other's settings, and "Mark as unread" stays.
+
+### New
+
+- Agents can read and change settings with `zookeepr config`, such as the font size or a shortcut. You see each change.
+- OpenCode 1 and 2 as an agent, like Claude Code: new tab, status, image paste, updates, and back in its session after a restart.
+- Files you send to a server show their progress and can be cancelled, and may now be up to 1 GiB.
+
+### Fixed
+
+- With two computers on one server, both keep fresh Git state, and a computer that reconnects no longer changes the other's settings.
+- "Mark as unread" is no longer undone by what you do in zookeepr on another computer.
+- A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
+
 ## [0.1.0-alpha.6] - 2026-12-25
 
 ### In short
