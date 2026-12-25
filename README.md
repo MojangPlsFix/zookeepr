@@ -83,7 +83,8 @@ Screenshots come from the UI test harness at 2x, with its fixture data (`just si
 
 OpenCode needs version 1.15.0 or 2.1.0, or newer. zookeepr learns its session, and the status of version 1, from the plugin
 that **Set up your agents?** adds. Without it a tab comes back with a new session, and version 1 shows no status. An
-interrupted turn of OpenCode counts as a finished one, since it tells no difference.
+interrupted turn of OpenCode counts as a finished one, since it tells no difference. All terminals share the background
+service of version 2; on native Windows it ends with the tab that started it, and the other tabs start it again.
 
 Status uses [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status), the open Program Status Protocol
 [written by Mitchell Hashimoto](https://mitchellh.com/writing/program-status-osc7501). zookeepr shows valid root

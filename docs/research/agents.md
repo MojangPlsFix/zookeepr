@@ -232,8 +232,8 @@ docs; the addresses were fetched on that day.
 
 One program name, two programs: OpenCode 1 (npm `opencode-ai`) and OpenCode 2 (npm `@opencode/cli`), of which the one
 found first on the `PATH` runs. Read from the sources of 1.19.6 and 2.6.7
-([anomalyco/opencode](https://github.com/anomalyco/opencode)) and tried on Linux with throwaway homes and a scripted model
-server. The plugin was tried on 1.15.0, 1.17.0, 1.18.0, 1.19.6, 2.1.0 and 2.6.7.
+([anomalyco/opencode](https://github.com/anomalyco/opencode)) and tried on Linux and native Windows with throwaway homes and a
+scripted model server. The plugin was tried on 1.15.0, 1.17.0, 1.18.0, 1.19.6, 2.1.0 and 2.6.7.
 
 | | OpenCode 1 | OpenCode 2 |
 |---|---|---|
@@ -254,15 +254,21 @@ server. The plugin was tried on 1.15.0, 1.17.0, 1.18.0, 1.19.6, 2.1.0 and 2.6.7.
   a result.
 - **The service of 2 keeps the terminals apart.** Its interface uploads the environment of its terminal for each session, so
   the commands of an agent see their own `ZOOKEEPR_TERMINAL_ID` (seen with two terminals on one service). The service
-  itself, and the MCP servers it starts, have the environment of the terminal that started it first. It is in a session of
-  its own and lives on when that tab closes or zookeepr stops. `--standalone` would give every terminal a server of its
-  own; Herdr does not use it and neither do we.
+  itself, and the MCP servers it starts, have the environment of the terminal that started it first. `--standalone` would
+  give every terminal a server of its own; Herdr does not use it and neither do we.
+- **On Linux and WSL the service lives on** when the tab that started it closes or zookeepr stops, being in a session of its
+  own. **On native Windows it ends with that tab**, whose job object ends every program started in it (Herdr's does too).
+  The other tabs start a new one within seconds; a message sent right then stayed in the input field, unsent, and a turn
+  underway in them stops [INFERENCE].
 - **2 removes `OSC7577_TOKEN` and does not report how to resume itself**, so the plugin is the only source of the session.
 - **The config folder** is `$OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`, on Windows too.
 - **Herdr** ([`herdr-tui-session.js`](https://github.com/herdrdev/herdr-app), fc0f99a5) solves the session the same way: a plugin in
   the interface's process, one plain object for both versions, that polls the route. Orca starts a server of its own only
   for accounts it manages.
 - **Windows:** the npm packages install a `.cmd` shim whose target is a real `opencode.exe`, which zookeepr starts directly.
+- **`OPENCODE_CONFIG_DIR` and version 1:** with a plugin of the interface it installs its npm package `@opencode-ai/plugin` in
+  that folder at the first start, and the screen can stay empty until that is done (once up to a minute on a busy Windows
+  computer). It does not do so in the usual config folder.
 - **Seen without our plugin too:** 1 sometimes drops an Enter that comes within the first second.
 
 ### 3. Agent launch
