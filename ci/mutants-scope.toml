@@ -78,6 +78,8 @@ must_exclude = [
   "crates/zookeepr/src/ipc/agent_ops.rs", # IO shell: `agent.spawn` placement and prompt file read; decisions in agent/
   "crates/zookeepr/src/ipc/clock.rs",
   "crates/zookeepr/src/ipc/conn.rs",
+  "crates/zookeepr/src/ipc/conn/perform.rs",
+  "crates/zookeepr/src/ipc/conn/projects.rs",
   "crates/zookeepr/src/ipc/core_file.rs",
   "crates/zookeepr/src/ipc/daemon.rs",
   "crates/zookeepr/src/ipc/hub.rs",

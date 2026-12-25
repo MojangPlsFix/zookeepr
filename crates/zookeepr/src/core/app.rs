@@ -2,8 +2,8 @@
 //! `status` reports from its `app.view`, and where app-only events (`app.activate`, `focus_requested`) go.
 //!
 //! - The current app connection is the newest subscribed connection whose `hello` was accepted with the `app`
-//!   role, the one whose window last got the focus before the others, else the newest such connection. Two computers may
-//!   show one core: what the user asks for in a terminal happens where he is. A second `zookeepr-app` launch (an `app` connection that only sends
+//!   role, the one whose window last got the focus before the others, else one that sent an `app.view`, else the newest.
+//!   Two computers may show one core: what the user asks for in a terminal happens where he is, and with his settings. A second `zookeepr-app` launch (an `app` connection that only sends
 //!   `app.activate`, never subscribing) therefore never displaces the running app.
 //! - `app.view` is connection-scoped: it lives with the connection's registry entry, so EOF clears it.
 //! - An app-only event that asks for a window goes to the current app connection once it has subscribed (its events carry `seq`s
@@ -27,13 +27,13 @@ pub struct AppConn<'a> {
     pub focused: u64,
 }
 
-/// The current app connection: of the subscribed ones with the `app` role the one whose window last got the focus,
-/// else the newest, else the newest with that role.
+/// The current app connection: of the subscribed ones with the `app` role the one whose window last got the focus, else
+/// the newest that said what it shows, else the newest, else the newest with that role.
 pub fn current<'a>(conns: impl IntoIterator<Item = AppConn<'a>>) -> Option<AppConn<'a>> {
     conns
         .into_iter()
         .filter(|conn| conn.role == Some(Role::App))
-        .max_by_key(|conn| (conn.subscribed, conn.focused, conn.id))
+        .max_by_key(|conn| (conn.subscribed, conn.focused, conn.view.is_some(), conn.id))
 }
 
 /// The connections that `id`, which just said hello, replaces, out of all of its app's (`same`): the older ones. A cut
@@ -75,7 +75,7 @@ pub fn status(current: Option<&AppConn<'_>>) -> Option<AppStatus> {
     })
 }
 
-/// Whether a connection of `role` may push `app.view`.
+/// Whether a connection of `role` may push `app.view`, `core.settings` and `display.set`.
 pub fn may_view(role: Option<Role>) -> bool {
     role == Some(Role::App)
 }

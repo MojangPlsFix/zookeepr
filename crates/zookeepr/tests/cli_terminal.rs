@@ -278,6 +278,7 @@ fn terminal_new_list_shapes() {
     // With an app attached, `--focus` asks it to show the new tab.
     let mut app = TestApp::connect(&inst);
     app.subscribe();
+    app.ok("app.view", json!({"visible": true, "focused": true}));
     let focused = ok(&inst, &["terminal", "new", "--worktree", &w, "--focus"]);
     assert_eq!(focused["focused"], true);
     let t = id_of(&focused);

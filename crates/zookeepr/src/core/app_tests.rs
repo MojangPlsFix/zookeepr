@@ -55,6 +55,13 @@ fn the_app_the_user_looked_at_last_is_current() {
         of([looked(1, true, 0), looked(2, true, 0), looked(3, false, 9)]),
         Some(2)
     );
+    // One that never said what it shows comes last, however new.
+    let tray = AppView::default();
+    let hidden = AppConn {
+        view: Some(&tray),
+        ..looked(1, true, 0)
+    };
+    assert_eq!(current([hidden, looked(2, true, 0)]).map(|c| c.id), Some(1));
 }
 
 #[test]

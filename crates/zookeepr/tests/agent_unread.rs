@@ -247,6 +247,43 @@ fn an_unseen_result_outlives_a_restart_and_a_loss_and_is_told_once() {
     }
 }
 
+/// AC-SSH-90: a result the user reads on one computer is seen on both. A mark holds against the other's window, which goes
+/// its own ways, and ends when the user goes to the tab there.
+#[test]
+fn what_was_read_on_one_computer_is_seen_on_both() {
+    let inst = instance();
+    let (t, ctl) = agent(&inst, &[]);
+    let (mut desk, mut laptop) = (app(&inst), app(&inst));
+    show(&mut desk, OTHER);
+    show(&mut laptop, OTHER);
+    turn(&inst, &ctl, "done");
+    assert!(!seen(&inst));
+    show(&mut laptop, &t);
+    assert!(seen(&inst));
+    let told = |e: &zookeepr_proto::msg::Event| {
+        let e = serde_json::to_value(e).unwrap();
+        e["ev"] == "status" && e["status"]["completion"] == "done" && e["status"]["seen"] == true
+    };
+    desk.until("the desk is told", |app| app.events.iter().any(told));
+
+    marked(&mut laptop, &t);
+    view(&mut desk, true, false, OTHER);
+    show(&mut desk, OTHER);
+    show(&mut laptop, &t);
+    assert!(!seen(&inst), "the desk's window says nothing about the laptop's tab");
+    show(&mut desk, &t);
+    assert!(seen(&inst), "the user goes to it on the desk");
+
+    // A client without a window says it itself.
+    show(&mut desk, OTHER);
+    show(&mut laptop, OTHER);
+    marked(&mut laptop, &t);
+    assert!(!seen(&inst));
+    let mut bare = app(&inst);
+    bare.ok("terminal.update", json!({"id": t, "seen": true}));
+    assert!(seen(&inst));
+}
+
 /// AC-SSH-81: two computers on one core. The one that sleeps, its app connected and its last view focused on the agent's
 /// tab, keeps nobody from being told: not once the other took the tab, and not when it left the agent's output
 /// unanswered. Awake again, it looks at its tab.

@@ -135,7 +135,7 @@ pub fn spawn(shared: &Shared, params: AgentSpawn, by: Creator, caller: &Caller) 
     )?;
     let terminal = start(shared, harness, &plan, new, params.quiet, by)?;
     let focused = params.focus
-        && shared.hub.to_app(&app::focus_requested(
+        && shared.hub.ask_focus(&app::focus_requested(
             &shared.info.env.id,
             None,
             None,

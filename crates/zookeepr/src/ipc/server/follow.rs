@@ -3,12 +3,15 @@
 use std::sync::Arc;
 
 use super::Shared;
-use crate::core::settings::Push;
+use crate::core::settings::{self, Prefs, Push};
 use crate::ipc::hub::ClientId;
 
 impl Shared {
-    /// The attached app's `app.view` changed, or a connection left (its end clears its view).
+    /// An app's `app.view` changed, or a connection left (its end clears its view).
     pub(crate) fn view_changed(self: &Arc<Self>) {
+        if let Err(err) = self.follow_app() {
+            tracing::warn!(%err, "cannot keep the settings of the app the user went to");
+        }
         self.git.view_changed(self);
         self.usage_view_changed();
         self.agents_viewed();
@@ -18,16 +21,42 @@ impl Shared {
     /// Client `id` answers again after it was silent, which hid what it shows: that is looked at from now on.
     pub(crate) fn looks_again(self: &Arc<Self>, id: ClientId) {
         if let Some(view) = self.hub.view_of(id) {
-            self.terminals.viewed(&view);
+            self.terminals.viewed(Some(&view), &view);
             self.view_changed();
         }
     }
 
-    /// [`Shared::apply_prefs`], and what waits for the app or its settings follows: every app pushes them when it
-    /// connects.
-    pub(crate) fn take_prefs(self: &Arc<Self>, push: Push) -> Result<(), String> {
-        let applied = self.apply_prefs(push);
+    /// Client `id` pushed `push`; what waits for the app or its settings follows: every app pushes them when it connects.
+    /// Another computer's app that only connects again changes nothing: its values wait until the user is there.
+    pub(crate) fn take_prefs(self: &Arc<Self>, id: ClientId, push: Push) -> Result<(), String> {
+        self.hub.keep_prefs(id, push);
+        let applied = self.follow_app();
         self.resumer.follow(self);
         applied
+    }
+
+    /// Puts what the current app pushed in force; a change is committed to `core.json` before this returns. With no app
+    /// the last one's stays.
+    fn follow_app(&self) -> Result<(), String> {
+        // Before the hub is read, so of two threads the later one also has the newer answer. Lock order: prefs → registry.
+        let mut prefs = self.lock_prefs();
+        let changed = self.hub.app_prefs().is_some_and(|app| prefs.adopt(app));
+        if changed { self.apply(&prefs) } else { Ok(()) }
+    }
+
+    fn apply(&self, prefs: &Prefs) -> Result<(), String> {
+        let settings = prefs.effective_settings();
+        self.usage.switches(settings.usage);
+        self.setup.sync(settings.resume.harness_hooks);
+        match &self.core_file {
+            Some(file) => file.update(|record| prefs.store(&mut record.rest)),
+            None => Ok(()),
+        }
+    }
+
+    /// The cell size in px for the size reports of a terminal that client `id` shows: its own, else that in force.
+    pub(crate) fn cell(&self, id: ClientId) -> (u32, u32) {
+        let own = self.hub.display_of(id);
+        settings::cell_px(own.as_ref().or(self.lock_prefs().display.as_ref()))
     }
 }
