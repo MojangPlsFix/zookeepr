@@ -697,10 +697,6 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
 
 - [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
   added on 2026-12-25 (SolidJS, QR code, no cloud).
-- [ ] **Pictures in a terminal** (user, 2026-12-25: "I don't see the image you just now posted in zookeepr"). omp and other
-  programs send them with the kitty graphics protocol, which D23 turned off for weak machines; libghostty reads it. Decide
-  the memory a terminal may use, what a repaint and a restart bring back, servers over SSH, and what a hostile program
-  can do with it; then the app draws them. D23 changes with it.
 
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 
