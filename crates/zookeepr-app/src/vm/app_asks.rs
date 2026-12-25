@@ -164,6 +164,10 @@ pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
             ErrorCode::NeedsUser,
             format!("{name} runs a newer zookeepr: the user has to update zookeepr on this computer"),
         ),
+        End::Gone => error(
+            ErrorCode::NeedsUser,
+            format!("zookeepr was removed from {name}: only the user installs it there again, in zookeepr"),
+        ),
         End::Unsupported(_) => error(
             ErrorCode::NotConnected,
             format!("{name} is no Linux x86_64 system, and zookeepr runs on no other server"),

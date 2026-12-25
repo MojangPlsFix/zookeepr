@@ -85,6 +85,8 @@ pub enum End {
     NewerCore,
     /// This entry leads to the core that environment `id`, called `name`, is connected to: one connection is enough.
     Same { id: String, name: String },
+    /// zookeepr was removed from it, by another app or by hand: it is installed again only when the user connects.
+    Gone,
     /// It was connected; the bridge or the core ended.
     Lost,
 }
@@ -105,7 +107,8 @@ impl End {
             | End::Unsupported(_)
             | End::NotInstalled(_)
             | End::Same { .. }
-            | End::NewerCore => false,
+            | End::NewerCore
+            | End::Gone => false,
         }
     }
 }

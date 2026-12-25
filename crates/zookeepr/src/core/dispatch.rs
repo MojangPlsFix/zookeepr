@@ -311,8 +311,13 @@ impl Method {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopKind {
     /// `core.stop`: every program ends; terminals become `Stopped{user}`, or `Lost` to `resume` with the next daemon.
-    /// `for_good`: the other apps are told, so that none starts the next one by itself.
-    Stop { resume: bool, for_good: bool },
+    /// `for_good`: the other apps are told, so that none starts the next one by itself; `removed`: and that zookeepr
+    /// leaves this computer.
+    Stop {
+        resume: bool,
+        for_good: bool,
+        removed: bool,
+    },
     /// `core.restart` (also an accepted `if_idle`): terminals become `Lost` and are resumed by the next daemon.
     Restart,
     /// SIGTERM: a planned resumable shutdown, like a restart; not `core.stop`.

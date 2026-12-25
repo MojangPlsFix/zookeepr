@@ -38,6 +38,8 @@ const LATER: &str =
     "What is open on {name} now still ends when you disconnect. What you start from now on keeps running.";
 /// `copy.server_stopped`: from another app.
 const STOPPED: &str = "All terminals on {name} were stopped from another computer.";
+/// `copy.server_gone_action`; its text is [`server_words::failure`]'s.
+const INSTALL_AGAIN: &str = "Install again";
 /// `copy.server_actions`.
 const TRY_NOW: &str = "Try now";
 const TRY_AGAIN: &str = "Try again";
@@ -171,12 +173,22 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         End::Failed(_) => ("server_failed", failed(server, end)),
         End::NotInstalled(_) => ("server_not_installed", failed(server, end)),
         End::NewerCore => ("server_newer", failed(server, end)),
+        End::Gone => return Some(gone_banner(server)),
     };
     Some(ServerBanner {
         key,
         text,
         actions: vec![(label, Act::Connect)],
     })
+}
+
+/// The banner of a server from which another app removed zookeepr, whether this one was connected then or not.
+pub fn gone_banner(server: &Server) -> ServerBanner {
+    ServerBanner {
+        key: "server_gone",
+        text: server_words::failure(server, &End::Gone),
+        actions: vec![(INSTALL_AGAIN, Act::Connect)],
+    }
 }
 
 /// The banner of a server on which another app stopped everything.
@@ -298,7 +310,7 @@ mod tests {
         }
     }
 
-    fn every_end() -> [End; 14] {
+    fn every_end() -> [End; 15] {
         [
             End::SignIn,
             End::UnknownHost,
@@ -313,6 +325,7 @@ mod tests {
             End::Unsupported("Linux aarch64".into()),
             End::NotInstalled("The server runs no programs from /h.".into()),
             End::NewerCore,
+            End::Gone,
             End::Lost,
         ]
     }
@@ -445,12 +458,18 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
         let spec: toml::Table = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let list = |ours: &[&str]| toml::Value::from(ours.to_vec());
+        let any = Server {
+            name: Some("{name}".into()),
+            ..server()
+        };
         for (key, ours) in [
             ("server_connecting", toml::Value::from(CONNECTING)),
             ("server_installing", toml::Value::from(INSTALLING)),
             ("server_away", list(&[AWAY, NOT_FOUND, CLOSED, LOST])),
             ("server_waits", list(&[SIGN_IN, UNKNOWN])),
             ("server_stopped", toml::Value::from(STOPPED)),
+            ("server_gone", toml::Value::from(gone_banner(&any).text)),
+            ("server_gone_action", toml::Value::from(INSTALL_AGAIN)),
             ("server_changed", toml::Value::from(CHANGED)),
             ("server_return", toml::Value::from(RETURN)),
             ("server_logout", list(&[ENDS, CHANGING, NOT_ALLOWED, CANNOT, LATER])),

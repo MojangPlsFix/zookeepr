@@ -73,6 +73,9 @@ pub struct Run<'a> {
     pub crc: u32,
     pub rank: u64,
     pub isolated: bool,
+    /// The app was connected there before, and nobody has just asked for this connection: zookeepr that is gone from
+    /// there stays gone ([`Answer::Gone`]).
+    pub known: bool,
     /// [`super::deploy::FORWARDED_FLAGS`] that are on.
     pub flags: &'a [&'a str],
 }
@@ -80,7 +83,7 @@ pub struct Run<'a> {
 /// What goes to the server first: the script with its settings in front.
 pub fn script(run: &Run<'_>) -> String {
     let flags: Vec<String> = run.flags.iter().map(|flag| format!("{flag}=1")).collect();
-    let settings: [(&str, &str); 9] = [
+    let settings: [(&str, &str); 10] = [
         ("id", run.id),
         ("root", run.root),
         ("key", &run.bundle.key),
@@ -90,6 +93,7 @@ pub fn script(run: &Run<'_>) -> String {
         ("crc", &run.crc.to_string()),
         ("isolated", if run.isolated { "1" } else { "0" }),
         ("flags", &flags.join(" ")),
+        ("known", if run.known { "1" } else { "0" }),
     ];
     let mut text = String::with_capacity(SCRIPT.len() + 512);
     for (name, value) in settings {
@@ -100,14 +104,23 @@ pub fn script(run: &Run<'_>) -> String {
     text
 }
 
-/// The command `ssh` gives the login shell: `/bin/sh` reads `script` from the connection and runs it. One line without
-/// anything a shell of another family (fish, csh) reads differently; in a list of processes it goes by its last word.
+/// The command `ssh` gives the login shell: `/bin/sh` reads `script` from the connection and runs it when it arrived
+/// whole. A login script there may read a part of the input, and what is left of a script could do anything. One line
+/// without anything a shell of another family (fish, csh) reads differently; in a list of processes it goes by its last
+/// word.
 pub fn command(script: &str) -> String {
+    let len = script.len();
+    let mut sum = Cksum::default();
+    sum.update(script.as_bytes());
+    let crc = sum.finish(len as u64);
+    // `$(…)` drops the last line breaks, so a dot stands behind them.
     format!(
-        r#"exec /bin/sh -c 'eval "$(head -c {})"' zookeepr-connect"#,
-        script.len()
+        r#"exec /bin/sh -c 't=$(head -c {len}; echo .); test "$(printf %s "${{t%.}}" | cksum)" = "{crc} {len}" || {{ echo "{NOT_WHOLE}" >&2; exit 1; }}; eval "${{t%.}}"' zookeepr-connect"#
     )
 }
+
+/// What the server says when the script did not arrive as it was sent.
+const NOT_WHOLE: &str = "The script of zookeepr did not arrive whole. A login script there may read standard input.";
 
 /// An answer of the script.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +137,8 @@ pub enum Answer {
     CannotRun { root: String },
     /// `Linux aarch64`.
     Unsupported(String),
+    /// [`Run::known`], and zookeepr is not there any more.
+    Gone,
     /// Nothing this build knows.
     Unknown(String),
 }
@@ -190,6 +205,7 @@ fn answer(line: &str) -> Answer {
         ("ready", Some((key, root))) => Answer::Ready { key, root },
         ("installed", Some((key, root))) => Answer::Installed { key, root },
         ("missing", _) => Answer::Missing,
+        ("gone", _) => Answer::Gone,
         ("damaged", _) => Answer::Damaged { bytes: rest.to_owned() },
         ("cannot-run", _) => Answer::CannotRun { root: rest.to_owned() },
         ("unsupported", _) => Answer::Unsupported(sanitize_msg(rest)),
@@ -218,6 +234,7 @@ pub fn next(sent: bool, answer: Answer, bytes: u64) -> Step {
         Answer::Installed { key, root } if sent => Step::Bridge { key, root },
         Answer::Missing if !sent => Step::Send,
         Answer::Unsupported(system) => Step::End(End::Unsupported(system)),
+        Answer::Gone if !sent => Step::End(End::Gone),
         Answer::Damaged { bytes: got } => failed(format!("The copy arrived damaged ({got} of {bytes} bytes).")),
         Answer::CannotRun { root } => failed(format!("The server runs no programs from {root}.")),
         other => failed(format!("Unexpected answer: {other:?}")),
@@ -323,16 +340,20 @@ mod tests {
             crc: 7,
             rank: 9,
             isolated: true,
+            known: true,
             flags: &["ZOOKEEPR_ALLOW_REAL_HOME", "ZOOKEEPR_ALLOW_NETWORK"],
         };
         let text = script(&run);
         let expected = format!(
             "id='n1'\nroot='.zookeepr-home/01234567'\nkey='0.1.0-af6482d3'\nrank='9'\nbytes='11'\nsha256='{}'\n\
-             crc='7'\nisolated='1'\nflags='ZOOKEEPR_ALLOW_REAL_HOME=1 ZOOKEEPR_ALLOW_NETWORK=1'\n",
+             crc='7'\nisolated='1'\nflags='ZOOKEEPR_ALLOW_REAL_HOME=1 ZOOKEEPR_ALLOW_NETWORK=1'\nknown='1'\n",
             "ab".repeat(32)
         );
         assert_eq!(text.strip_suffix(SCRIPT), Some(expected.as_str()));
-        assert!(command(&text).contains(&format!("head -c {})", text.len())));
+        let command = command(&text);
+        assert!(command.contains(&format!("head -c {};", text.len())), "{command}");
+        assert_eq!(command.matches('\'').count(), 2, "one word for every login shell");
+        assert!(!command.contains(['\n', '!', '\\']), "{command}");
         assert!(!SCRIPT.contains('\r'));
     }
 
@@ -388,6 +409,7 @@ mod tests {
             assert!(matches!(place(bad), Answer::Unknown(_)), "{bad:?}");
         }
         assert_eq!(answer("missing"), Answer::Missing);
+        assert_eq!(answer("gone"), Answer::Gone);
         assert_eq!(answer("damaged 3"), Answer::Damaged { bytes: "3".into() });
         assert_eq!(answer("cannot-run /a b"), Answer::CannotRun { root: "/a b".into() });
         assert_eq!(
@@ -412,11 +434,13 @@ mod tests {
         assert_eq!(next(false, ready(), 5), bridge);
         assert_eq!(next(false, Answer::Missing, 5), Step::Send);
         assert_eq!(next(true, installed(), 5), bridge);
+        assert_eq!(next(false, Answer::Gone, 5), Step::End(End::Gone));
         // Out of order: the server does not run our script.
         for (sent, answer) in [
             (true, ready()),
             (true, Answer::Missing),
             (false, installed()),
+            (true, Answer::Gone),
             (false, Answer::Unknown("x".into())),
         ] {
             assert!(

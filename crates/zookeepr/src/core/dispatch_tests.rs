@@ -449,7 +449,8 @@ fn mismatched_proto_is_refused_but_management_still_answers() {
         stop(&h.request(5, "core.stop", json!({})), 5).1,
         StopKind::Stop {
             resume: false,
-            for_good: false
+            for_good: false,
+            removed: false
         }
     );
     assert_eq!(

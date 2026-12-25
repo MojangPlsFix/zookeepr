@@ -240,6 +240,13 @@ fn programs_are_kept_after_a_logout_by_a_click() {
                 .cx
                 .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
             assert_eq!(copied.as_deref(), Some("sudo loginctl enable-linger \"$USER\""));
+            // AC-SSH-82: the question before the server leaves the list does not promise that its programs go on.
+            assert!(app.run("server.remove"));
+            let body = app.read(|root, cx| root.dialog(cx).map(|dialog| dialog.body(false).to_string()));
+            assert_eq!(
+                body.as_deref(),
+                Some("Programs on Build box end when you disconnect. You can add the server again.")
+            );
         },
     );
 }

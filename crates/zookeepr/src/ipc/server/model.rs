@@ -49,8 +49,13 @@ impl Shared {
             .lock()
             .as_mut()
             .map(|model| model.set_terminal_states(|rec| final_state(kind, &rec.state, false)));
-        if matches!(kind, StopKind::Stop { for_good: true, .. }) {
-            self.hub.to_apps_but(Some(id), &EventBody::CoreStopped);
+        if let StopKind::Stop {
+            for_good: true,
+            removed,
+            ..
+        } = kind
+        {
+            self.hub.to_apps_but(Some(id), &EventBody::CoreStopped { removed });
         }
         match committed {
             Some(Err(err)) => Response {

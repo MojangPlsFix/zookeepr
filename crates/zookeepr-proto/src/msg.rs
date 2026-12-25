@@ -143,7 +143,11 @@ pub enum EventBody {
     /// Another app ended everything here for good ([`crate::mgmt::CoreStopParams::for_good`]); app-only. The connection
     /// ends next, and the app that reads this makes no new one by itself.
     #[serde(rename = "core.stopped")]
-    CoreStopped,
+    CoreStopped {
+        /// zookeepr is being removed there ([`crate::mgmt::CoreStopParams::removed`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
     /// The kept errors changed; app-only. The app reads them with `errors.list`.
     #[serde(rename = "errors")]
     Errors(ErrorsChanged),

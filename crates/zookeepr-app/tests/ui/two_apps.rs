@@ -129,6 +129,31 @@ fn a_stop_for_good_is_not_undone_by_the_other_app() {
     });
 }
 
+/// AC-SSH-83: a server from which one app removes zookeepr is not connected again by the other, until its user says so.
+#[test]
+fn a_removal_is_not_undone_by_the_other_app() {
+    let mut home = Home::new();
+    let native = Home::beside(&home);
+    let mut desk = open(&mut home, "build", &native);
+    desk.new_tab_and_run("echo from-desk", "from-desk");
+    // What the script of the removal runs there.
+    let stopped = std::process::Command::new(crate::harness::zookeepr_bin())
+        .args(["core", "stop", "--removed"])
+        .env_clear()
+        .envs(home.env())
+        .output()
+        .expect("core stop");
+    assert!(stopped.status.success(), "{stopped:?}");
+    desk.wait("the banner", |a| banner(a) == Some("server_gone"));
+    desk.driver.advance(std::time::Duration::from_secs(120));
+    assert_eq!(banner(&mut desk), Some("server_gone"));
+    assert!(!desk.read(|r, _| r.bridge_pids().iter().any(|(id, _)| id == "ssh:build")));
+    desk.driver.click("term.banner.action:Install again");
+    desk.wait("the core", |a| {
+        a.phase() == Some(Phase::Connected) && banner(a).is_none()
+    });
+}
+
 /// After a click on the banner of a server that is away, the keys are in its terminal again once it is connected.
 #[test]
 fn the_keys_come_back_with_the_server() {

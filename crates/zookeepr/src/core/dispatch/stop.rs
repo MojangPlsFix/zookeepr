@@ -35,7 +35,8 @@ pub(super) fn on_stop(req: &Request, live: Live, told_ms: Option<u64>, now_ms: u
             ok,
             StopKind::Stop {
                 resume: params.resume,
-                for_good: params.for_good,
+                for_good: params.for_good || params.removed,
+                removed: params.removed,
             },
         ),
         Err(err) => send(req.id, Err(err)),

@@ -7,7 +7,7 @@ set -eu
 # - `deploy` reads exactly <bytes> bytes from stdin into a temp file, verifies length and SHA-256, publishes it
 #   (chmod 755, rename), reconciles the link and prints `deployed`. On any failure it deletes its temp file,
 #   publishes nothing and exits non-zero with the reason on stderr.
-mode=$1 root=$2 key=$3 n=$4 s=$5
+mode=${1:?} root=${2:?} key=${3:?} n=${4:?} s=${5:?}
 case $root in /*) ;; *) root=$HOME/$root ;; esac
 d=$root/core/$key
 b=$d/zookeepr
@@ -16,7 +16,7 @@ link() {
     mkdir -p "$root/bin"
     l=$root/bin/zookeepr.tmp.$$
     ln -sfn "$b" "$l"
-    mv -Tf "$l" "$root/bin/zookeepr" || { rm -f "$l"; exit 1; }
+    mv -Tf "$l" "$root/bin/zookeepr" || { rm -f -- "${l:?}"; exit 1; }
 }
 verified() {
     test -f "$1" && test -x "$1" && test "$(wc -c <"$1")" -eq "$n" &&
@@ -38,7 +38,7 @@ deploy)
     # Temps of a deploy killed with SIGKILL (no trap runs); the age limit spares a concurrent deploy's temp.
     find "$d" -maxdepth 1 -name '.z.*' -mmin +10 -exec rm -f {} +
     t=$(mktemp "$d/.z.XXXXXX")
-    trap 'rm -f "$t"' EXIT
+    trap 'rm -f -- "${t:?}"' EXIT
     trap 'exit 1' HUP INT TERM PIPE
     head -c "$n" >"$t"
     chmod 755 "$t"

@@ -6,13 +6,14 @@ use super::server_words;
 use super::ssh_end::{self, Local, Said, Stage};
 use super::status::sanitize_msg;
 
-/// The script (`assets/ssh-remove.sh`); [`script`] puts its settings in front.
+/// The script (`assets/ssh-remove.sh`): functions, which [`script`] calls in its last line.
 pub const SCRIPT: &str = include_str!("../../assets/ssh-remove.sh");
 
-/// The script with its settings: `id` marks its answer, `root` is the folder below the home there.
+/// The script with its call: `id` marks its answer, `root` is the folder below the home there. The call comes last, so
+/// that no part of the text does anything without the rest.
 pub fn script(id: &str, root: &str, isolated: bool) -> String {
     let isolated = u8::from(isolated);
-    format!("id='{id}'\nroot='{root}'\nisolated='{isolated}'\n{SCRIPT}")
+    format!("{SCRIPT}\nzookeepr_leaves '{id}' '{root}' '{isolated}'\n")
 }
 
 /// Why zookeepr is still on the server.
@@ -118,11 +119,10 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_stand_in_front_of_the_script() {
-        assert!(
-            script("a1", ".local/share/zookeepr", false)
-                .starts_with("id='a1'\nroot='.local/share/zookeepr'\nisolated='0'\n# zookeepr removes itself")
-        );
-        assert!(script("a1", "r", true).contains("\nisolated='1'\n"));
+    fn the_last_line_is_what_runs_it() {
+        let text = script("a1", ".local/share/zookeepr", false);
+        assert!(text.ends_with("}\n\nzookeepr_leaves 'a1' '.local/share/zookeepr' '0'\n"));
+        assert!(script("a1", "r", true).ends_with(" 'a1' 'r' '1'\n"));
+        assert!(!SCRIPT.contains('\r'));
     }
 }
