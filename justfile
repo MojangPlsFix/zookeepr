@@ -918,6 +918,13 @@ notices-check:
         exit 1
     fi
 
+# What is pinned and has a newer release, with age and kind: crates, Cargo.lock, toolchain, libraries, fonts, actions,
+# CI tools and images (ci/deps-check.py). Changes nothing; needs the network and `gh` signed in.
+[group('release')]
+deps-check:
+    {{ python }} ci/deps-check.py --selftest
+    {{ python }} ci/deps-check.py
+
 # Licence texts and hashes: LICENSE + crate licences, licenses/SHA256SUMS, licenses/fonts.toml vs assets/fonts/, allowlists.
 [group('release')]
 licenses-check:
