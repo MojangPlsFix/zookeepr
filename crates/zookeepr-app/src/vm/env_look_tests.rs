@@ -119,7 +119,7 @@ fn a_server_keeps_its_look_in_its_entry() {
     };
     let (text, now) = changed(&text, "ssh:build", &moved);
     assert_eq!((now.icon.is_some(), now.name.as_deref()), (true, Some("Hive")));
-    assert!(text.contains("destination = \"ssh://dev@build:2222\""), "{text}");
+    assert!(text.contains("destination = \"dev@build:2222\""), "{text}");
     // It goes with the entry.
     let now = config(&text);
     let gone = [Step::Remove(ServerKey::new("build").expect("a key"))];

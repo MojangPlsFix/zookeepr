@@ -55,7 +55,7 @@ More commands:
     zookeepr worktree rename W NAME  |  worktree move W --group G  |  worktree remove W [--force] [--delete-branch]
     zookeepr group create|rename|remove ...      folders that group worktrees in the app
     zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME  |  project remove P [--force]
-    zookeepr env add user@server [--name N]      add a Linux server and connect it; `ssh://user@server:2222` for a port
+    zookeepr env add user@server [--name N]      add a Linux server and connect it; `user@server:2222` for a port
     zookeepr env connect|disconnect E  |  env show|hide E  |  env move E PLACE      E is an id or a name, PLACE 0 the top
     zookeepr env edit E [--name N] [--icon I] [--color C] [--address A]
     zookeepr env remove E [--uninstall] [--force]    take a server out of the app; --uninstall takes zookeepr off it too
