@@ -667,6 +667,8 @@ fn enter(edit: &mut Edit) -> Outcome {
 fn an_environment_sends_only_what_changed() {
     let mut edit = environment(&Look::default(), None);
     assert_eq!((edit.icon(), edit.current_cell()), (&IconPick::Folder, 0));
+    assert_eq!((edit.own_icon(), edit.curated()), (Some(EnvIcon::Ubuntu), OWN));
+    assert_eq!(edit.address(), None);
     assert_eq!(enter(&mut edit), Outcome::Close);
     edit.click_icon(2);
     let icon = EnvEdit {
@@ -716,6 +718,7 @@ fn a_server_is_refused_at_the_field_that_changed() {
     edit.handle(ModalKey::Prev);
     assert_eq!(edit.focus(), Stop::Address);
     edit.set_address("dev@other");
+    assert_eq!(edit.address(), Some("dev@other"));
     let moved = EnvEdit {
         address: Some("dev@other".into()),
         ..EnvEdit::default()

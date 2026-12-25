@@ -199,6 +199,26 @@ color = \"mauve\"
 }
 
 #[test]
+fn every_kind_of_look_stands_in_the_file() {
+    let file = "\
+[environments]
+native = { name = \" Desk \" }
+[environments.\"wsl:Arch\"]
+icon = '\\\\pc\\pics\\a.png'
+[environments.\"wsl:Ubuntu\"]
+icon = 'C:/pics/a.svg'
+[servers.b]
+destination = \"dev@b\"
+icon = \"/pics/a.png\"
+";
+    let config = config(file);
+    assert_eq!(config.name_of("native", "Linux"), "Desk");
+    assert_eq!(config.name_of("wsl:Arch", "Arch"), "Arch");
+    let icons = ["wsl:Arch", "wsl:Ubuntu", "ssh:b"].map(|id| config.look(id).icon.expect("an icon"));
+    assert_eq!(icons, ["\\\\pc\\pics\\a.png", "C:/pics/a.svg", "/pics/a.png"]);
+}
+
+#[test]
 fn a_look_is_drawn_by_name_codepoint_or_picture() {
     let draw = |icon: &str| {
         let look = Look {
