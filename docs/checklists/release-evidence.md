@@ -33,27 +33,27 @@ on `wave15`): once it lands, `just win-wsl-setup` provides the distro and these 
 
 ## Website claims, 0.1.0-alpha.6 (2026-12-25)
 
-What backs `site/index.html`, for the release check of the page. Not evidence for a criterion.
+What backs `site/index.html`, for the release check of the page. Not evidence for a criterion. The page has no measured figure on
+purpose (DECISIONS "The website").
 
 | On the page | Backed by |
 |---|---|
-| Servers, WSL, what keeps running, limits of servers | README "Environments", `docs/security.md` "Servers over SSH" |
-| Updates of zookeepr and of agents, resuming, asking before a hook | README "Updates", "Auto-resume"; CHANGELOG alpha 4 and 5 |
-| Attention, notifications, tray | README "Quit semantics", "Agents"; CHANGELOG alpha 5 |
-| What agents may do and not | `zookeepr skill` (`GUIDE.md`), `docs/security.md` "Trust boundary" |
-| Names and icons, own programs, settings, shortcuts, find, links | README "Environments", "Keyboard"; CHANGELOG alpha 4 to 6 |
-| Usage, files up to 1 GiB | README "Using Claude, Codex or Copilot usage", "Linux servers over SSH"; `usage/copilot.rs` |
-| The four numbers and the app's size | [`docs/perf/2026-12-25-linux.md`](../perf/2026-12-25-linux.md), conditions in [`docs/perf.md`](../perf.md) |
-| Pictures and film | `just site-assets` (scenes `s-site*`, `s-resuming`, `s-all-statuses`, `f3-palette`; the film is the real app with stand-in agents) |
+| Windows, WSL and servers; what goes on there | README "Environments", `docs/security.md` "Servers over SSH" |
+| Attention, notification, tray | README "Quit semantics", "Agents"; CHANGELOG alpha 5 |
+| What survives closing, an update and a reboot | README "Updates", "Auto-resume" |
+| What agents may do, and that it is no sandbox | `zookeepr skill` (`GUIDE.md`), `docs/security.md` "Trust boundary" |
+| Names and icons, own programs, settings, shortcuts, find, links, usage | README "Environments", "Keyboard", "Using Claude, Codex or Copilot usage" |
+| Pictures and files | README "Linux servers over SSH", "Files"; CHANGELOG alpha 6 |
+| Rust, no Electron, no web view | `Cargo.toml`, README |
+| Before you install | README "Install", "Status and roadmap", DECISIONS D3 |
+| The pictures | `just site-assets shots` (scenes `s-site`, `s-site-edit`, `s-resuming`); the window at the top, the notification and the commands are drawn in the page |
 
 The comparison, read on 2026-12-25:
 
 | Claim | Source |
 |---|---|
-| Orca: IDE with chat view, editor, diff review, browser | <https://orca.dev/docs> |
-| Orca: macOS, Windows, Linux; phone app | <https://orca.dev/download> |
-| Orca: SSH and WSL hosts | <https://orca.dev/docs/ssh>, <https://orca.dev/docs/wsl-hosts> |
-| Herdr: terminal program with panes, SSH machines, plugins | <https://herdr.dev/tui/docs/concepts/>, <https://herdr.dev/tui/docs/connecting-machines/>, <https://herdr.dev/tui/docs/plugins/> |
-| Herdr: desktop app with panes, SSH machines, mods | <https://github.com/herdrdev/herdr-app> |
-| Herdr: ideas and code in zookeepr | `THIRD-PARTY-NOTICES`, DECISIONS D1, D19 |
-| tmux: runs in a terminal, panes, detach, SSH drops | <https://github.com/tmux/tmux/wiki/Getting-Started> |
+| Orca: an IDE with chat, editor, diff review and browser | <https://orca.dev/docs> |
+| Herdr: panes, in a terminal | <https://herdr.dev/tui/docs/concepts/> |
+| Herdr: panes, in a desktop app whose layouts and mods can be changed | <https://github.com/herdrdev/herdr-app> |
+| tmux: runs in a terminal, panes, keeps programs running when detached | <https://github.com/tmux/tmux/wiki/Getting-Started> |
+| zookeepr: one layout, no panes, chat, editor or diff review | DECISIONS D2 |

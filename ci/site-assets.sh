@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `just site-assets`: regenerates the README and landing-page assets from the real app. Asset generation only; the
-# build and the tests never need any of this. Needs Xvfb, ffmpeg (libvpx-vp9, libwebp), gifsicle, python3, a Vulkan
+# build and the tests never need any of this. Needs Xvfb, ffmpeg, cwebp, gifsicle, python3, a Vulkan
 # driver (lavapipe) and the repo's build setup (GHOSTTY_VT_LIB_DIR):
 #   Fedora: sudo dnf install xorg-x11-server-Xvfb ffmpeg-free gifsicle xdotool libwebp-tools mesa-vulkan-drivers
 #   Debian/Ubuntu: sudo apt install xvfb ffmpeg gifsicle xdotool webp mesa-vulkan-drivers
@@ -9,13 +9,13 @@
 #   ci/site-assets.sh repos                      the demo's git repos only, in $HOME/src (ci/tests/site_assets_repos.sh)
 #
 # shots  UI harness scenes (docs/ui/FIXTURES.md data) rendered at 2x by `just ui-shots`, whole and as crops,
-#        to site/assets/ (WebP) and, those the README shows, to docs/assets/ (PNG).
+#        those the site shows to site/assets/ (WebP), those the README shows to docs/assets/ (PNG).
 # demo   the real zookeepr-app and core under a private Xvfb at 2x, in a throwaway HOME and ZOOKEEPR_HOME with demo
 #        git repos and scripted stand-in agents (ci/site-demo/agent, speaking OSC 7501 like the real harnesses).
 #        The journey: an agent works, needs input, is answered, finishes; another finishes; then every process of
 #        the instance is killed and the app started again in the next boot and login, as after a reboot: the core reads
 #        another boot id (its test hook), the app another desktop session. That resumes the agents.
-#        Recorded with ffmpeg x11grab: docs/assets/demo.gif, site/assets/demo.webm (+ poster).
+#        Recorded with ffmpeg x11grab: docs/assets/demo.gif, for the README.
 # fonts  the site's WOFF2 files from the release archives pinned in licenses/fonts.toml (hash-checked).
 #
 # Never touches the user's own display, home or sessions: the display is a fresh Xvfb on an abstract socket, and
@@ -35,7 +35,7 @@ need() { for t in "$@"; do command -v "$t" >/dev/null || { echo "site-assets: $t
 # ---------------------------------------------------------------------------------------------------------------
 # Scenes rendered; FULL ones are copied whole (`scene:name`), CROPS are `name:scene:w:h:x:y` in device pixels of the
 # 2x render (2560×1600).
-SCENES=(s-site s-site-edit s-site-settings f3-palette s-resuming s-all-statuses s-site-usage)
+SCENES=(s-site s-site-edit f3-palette s-resuming s-all-statuses s-site-usage)
 FULL=(s-site:app)
 CROPS=(
     app-narrow:s-site:1120:1000:0:0
@@ -43,13 +43,12 @@ CROPS=(
     agents-list:s-all-statuses:438:590:90:1000
     usage-popover:s-site-usage:752:470:0:780
     palette-crop:f3-palette:1120:720:720:120
-    resuming-crop:s-resuming:1072:580:528:0
-    env-edit:s-site-edit:840:944:660:319
-    settings:s-site-settings:1430:600:88:64
+    resuming-crop:s-resuming:1252:580:528:0
+    env-edit:s-site-edit:1430:944:365:319
 )
 
-publish() { # publish <png> <name>: WebP for the site, and the PNG for the README when it shows that picture
-    cwebp -quiet -lossless -z 9 "$1" -o "$site/$2.webp"
+publish() { # publish <png> <name>: WebP for the site, PNG for the README, where they show that picture
+    if grep -qF "assets/$2.webp" site/index.html; then cwebp -quiet -lossless -z 9 "$1" -o "$site/$2.webp"; fi
     if grep -qF "docs/assets/$2.png" README.md; then cp "$1" "$docs/$2.png"; fi
 }
 
@@ -119,7 +118,7 @@ demo_repos() {
 }
 
 demo() {
-    need Xvfb dbus-daemon ffmpeg gifsicle xdotool cwebp python3
+    need Xvfb dbus-daemon ffmpeg gifsicle xdotool python3
     # The core's test hooks: the boot it reads from a file, for the reboot.
     cargo build --locked -p zookeepr -p zookeepr-app --features zookeepr/test-hooks
     local bin=$root/target/debug
@@ -236,12 +235,13 @@ demo() {
     keys mousemove 266 312 click 1 mousemove 2540 1580
     sleep 1
 
+    zk agent spawn claude --cwd "$HOME/src/zookeepr.worktrees/landing-page" --title "Landing page" --focus
+    until_agent claude:working # it starts with an agent at work, not with an empty window
     # Record at 2x; scaled down once at the end.
     ffmpeg -loglevel error -y -f x11grab -draw_mouse 0 -framerate 15 -video_size 2560x1600 -i ":$n" \
         -c:v utvideo "$d/raw.mkv" &
     rec=$!
     sleep 0.8
-    zk agent spawn claude --cwd "$HOME/src/zookeepr.worktrees/landing-page" --title "Landing page" --focus
     zk agent spawn codex --cwd "$HOME/src/ledgerline.worktrees/invoice-export" --prompt "Add CSV export to the invoice list"
     until_agent claude:blocked
     until_agent codex:done
@@ -271,16 +271,11 @@ demo() {
     kept=$("$bin/zookeepr" errors)
     [[ $kept == *"No errors"* ]] || { echo "site-assets: the app reports errors in the film:"; echo "$kept"; exit 1; } >&2
 
-    ffmpeg -loglevel error -y -i "$d/raw.mkv" -vf "scale=1280:800:flags=lanczos" -c:v libvpx-vp9 -b:v 0 -crf 34 \
-        -row-mt 1 -an "$site/demo.webm"
-    ffmpeg -loglevel error -y -i "$d/raw.mkv" -vf "select=eq(n\,150),scale=1280:800:flags=lanczos" -frames:v 1 \
-        "$d/poster.png"
-    cwebp -quiet -q 90 "$d/poster.png" -o "$site/demo-poster.webp"
     ffmpeg -loglevel error -y -i "$d/raw.mkv" \
         -vf "fps=10,scale=1280:800:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none" \
         "$d/demo.gif"
     gifsicle -O3 "$d/demo.gif" -o "$docs/demo.gif"
-    ls -l "$site/demo.webm" "$docs/demo.gif"
+    ls -l "$docs/demo.gif"
 }
 
 case $what in
