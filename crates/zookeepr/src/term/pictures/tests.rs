@@ -198,6 +198,7 @@ fn answers_go_out_as_the_program_wants_them() {
         "it is told its id"
     );
     assert_eq!(rig.send("a=t,f=100,I=5", &picture), ["i=2,I=5;OK"]);
+    assert_eq!(rig.send("a=t,f=100,i=8", &picture), ["i=8;OK"]);
     assert_eq!(rig.send("a=p,I=5", b""), ["i=2,I=5;OK"], "the newest of the number");
     assert_eq!(rig.send("a=t,f=100", &picture), [""; 0], "nobody could tell whose");
     assert_eq!(rig.send("a=t,f=100,i=3,q=1", &picture), [""; 0]);
