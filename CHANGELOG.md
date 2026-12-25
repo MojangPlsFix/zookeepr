@@ -47,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Linux, other users of the computer can no longer read zookeepr's state files and logs.
 - Shortcuts such as Ctrl+Shift+T work right after you add the first project with the mouse, without another click.
 - A Windows terminal keeps its lines in place when the window grows, so the next command is no longer drawn over old output.
+- Uninstalling with --purge or -Purge deletes only what is zookeepr's, also where its folders are links or lie elsewhere.
 
 ## [0.1.0-alpha.5] - 2026-12-24
 
