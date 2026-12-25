@@ -227,15 +227,6 @@ pub fn env_state(phase: Phase, linked: bool) -> EnvState {
     }
 }
 
-/// [`env_state`] of a server; `waits`: its last connection ended for a reason only the user can change, so none comes
-/// about by itself.
-pub fn server_state(phase: Phase, linked: bool, waits: bool) -> EnvState {
-    if waits && phase != Phase::Connected {
-        return EnvState::Stopped;
-    }
-    env_state(phase, linked)
-}
-
 /// Something the app does to an environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvOp {

@@ -397,9 +397,12 @@ mod tests {
         assert_eq!(state(Some(&End::SignIn), false, true), EnvState::Stopped);
         assert_eq!(state(Some(&End::Lost), true, true), EnvState::Starting);
         assert_eq!(state(Some(&End::Lost), false, false), EnvState::Stopped);
-        let mut connected = link(&server, None, false);
+        // Once it is connected neither the last reason nor a link that is being ended counts.
+        let mut connected = link(&server, Some(&End::Lost), false);
         connected.phase = Phase::Connected;
-        assert_eq!(rail_state(&connected, true), EnvState::Connected);
+        for linked in [true, false] {
+            assert_eq!(rail_state(&connected, linked), EnvState::Connected);
+        }
     }
 
     #[test]

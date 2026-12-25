@@ -102,7 +102,9 @@ fn a_new_server_is_connected_in_front_of_the_user() {
         (Some("No answer."), Some(RETRY), Stop::Address)
     );
     assert_eq!((d.address(), d.name()), ("dev@build", "Box"));
-    assert!(d.offered().0.is_empty(), "the reason is not covered");
+    let mut half = dialog("dev@web");
+    half.refuse("No answer.".into(), true);
+    assert!(half.offered().0.is_empty(), "the reason is not covered");
     d.set_address("dev@build");
     assert!(d.error().is_some());
     d.set_address("dev@build2");
