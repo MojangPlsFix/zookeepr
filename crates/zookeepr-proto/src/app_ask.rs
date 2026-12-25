@@ -95,6 +95,17 @@ pub enum AppOp {
     Program { name: String },
     /// Asks for zookeepr's newest release now → [`UpdateChecked`]. Nothing is installed.
     UpdateCheck,
+    /// → `[`[`ConfigRow`]`]`: the settings whose key starts with `section`; without one all but the shortcuts (`keys`).
+    ConfigList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section: Option<String>,
+    },
+    /// → [`ConfigRow`]. A `key` is the dotted path in `config.toml`.
+    ConfigGet { key: String },
+    /// `value` as it is written in `config.toml`, a word also without quotes → [`ConfigRow`].
+    ConfigSet { key: String, value: String },
+    /// Back to the default → [`ConfigRow`].
+    ConfigReset { key: String },
     /// One that a newer build asks: refused, never sent.
     #[serde(other)]
     Unknown,
@@ -216,6 +227,30 @@ pub enum UpdateState {
     /// There was no answer, or this app never asks.
     #[serde(other)]
     Unknown,
+}
+
+/// A setting of `config.toml`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConfigRow {
+    pub key: String,
+    /// In force now.
+    pub value: Value,
+    pub default: Value,
+    /// Whether the file sets it.
+    pub set: bool,
+    /// The values it takes, or `{min, max}`, or a sentence.
+    pub allowed: Value,
+    /// Its name and explanation on the settings page.
+    pub title: String,
+    pub about: String,
+    /// What is wrong with it in the file, where it does not count then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// Whether a command may change it.
+    pub changeable: bool,
+    /// Why not, and who does it how.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead: Option<String>,
 }
 
 /// [`AppOp::Program`]'s result.

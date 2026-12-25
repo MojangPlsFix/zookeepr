@@ -96,7 +96,7 @@ pub(super) fn update_check() -> Plan {
     Plan::Wire(ask(AppOp::UpdateCheck, Some(CHECK_TIMEOUT_S)))
 }
 
-fn ask(op: AppOp, timeout_s: Option<u64>) -> Call {
+pub(super) fn ask(op: AppOp, timeout_s: Option<u64>) -> Call {
     Call {
         method: APP_ASK,
         params: to_value(&AppAsk { op, timeout_s }),
@@ -218,6 +218,27 @@ mod tests {
                 None,
             ),
             ("update check", json!({"do": "update_check"}), Some(60)),
+            ("config list", json!({"do": "config_list"}), None),
+            (
+                "config list keys",
+                json!({"do": "config_list", "section": "keys"}),
+                None,
+            ),
+            (
+                "config get log.level",
+                json!({"do": "config_get", "key": "log.level"}),
+                None,
+            ),
+            (
+                "config set terminal.font_size -1",
+                json!({"do": "config_set", "key": "terminal.font_size", "value": "-1"}),
+                None,
+            ),
+            (
+                "config reset keys.tab.new",
+                json!({"do": "config_reset", "key": "keys.tab.new"}),
+                None,
+            ),
             (
                 "env move box 2",
                 json!({"do": "env_move", "env": "box", "order": 2}),
@@ -253,6 +274,8 @@ mod tests {
             "env rename box x",
             "update",
             "update install",
+            "config",
+            "config set terminal.font_size",
             "terminal new --program lazygit -- sh",
         ] {
             let argv = std::iter::once("zookeepr").chain(argv.split(' '));

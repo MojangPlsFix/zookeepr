@@ -3,6 +3,7 @@
 //! changes of one key at a time ([`Act::Set`], [`Act::Show`]). What of it is in view, one category or what a search
 //! finds, is [`shown::Shown`]'s; `ui/settings.rs` paints that and `ui/root/settings.rs` runs what a control asks for.
 
+pub mod agent;
 pub mod catalog;
 pub mod shortcuts;
 pub mod shown;

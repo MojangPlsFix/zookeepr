@@ -66,7 +66,12 @@ struct Asked {
 /// What to do about `op` once nobody waits for its answer any more.
 fn after_timeout(op: &AppOp) -> &'static str {
     match op {
-        AppOp::EnvList | AppOp::Program { .. } | AppOp::UpdateCheck | AppOp::Unknown => {
+        AppOp::EnvList
+        | AppOp::Program { .. }
+        | AppOp::UpdateCheck
+        | AppOp::ConfigList { .. }
+        | AppOp::ConfigGet { .. }
+        | AppOp::Unknown => {
             "nothing was changed: run it again, and if that does not help, the user has to look at the zookeepr window"
         }
         AppOp::EnvAdd { .. }
@@ -76,6 +81,9 @@ fn after_timeout(op: &AppOp) -> &'static str {
         | AppOp::EnvDisconnect { .. }
         | AppOp::EnvShow { .. }
         | AppOp::EnvMove { .. } => "it may still go on: zookeepr env list shows how it stands",
+        AppOp::ConfigSet { .. } | AppOp::ConfigReset { .. } => {
+            "it may have been changed: zookeepr config get KEY shows how it stands"
+        }
     }
 }
 
@@ -235,6 +243,7 @@ mod tests {
             (AppOp::EnvList, false),
             (AppOp::UpdateCheck, false),
             (AppOp::Program { name: "x".into() }, false),
+            (AppOp::ConfigReset { key: "x".into() }, false),
             (connect, true),
         ] {
             let late = hub.ask_app(from, None, &op, Duration::from_millis(1)).unwrap_err();
