@@ -16,8 +16,9 @@ pub struct Source {
     env: usize,
     /// The terminal's id, once it has one.
     terminal: Rc<RefCell<String>>,
-    /// The last frame had pictures.
+    /// The last frame had pictures, and how many of them were there to draw.
     shown: bool,
+    drawn: usize,
     _made: Subscription,
 }
 
@@ -40,8 +41,14 @@ impl TerminalView {
             env,
             terminal,
             shown: false,
+            drawn: 0,
             _made: made,
         });
+    }
+
+    /// How many pictures the last paint drew.
+    pub fn pictures_drawn(&self) -> usize {
+        self.pictures.as_ref().map_or(0, |source| source.drawn)
     }
 
     /// The pictures of `frame` that are there, from low to high. What is still on its way stays empty.
@@ -50,6 +57,7 @@ impl TerminalView {
             return Vec::new();
         };
         source.shown = !frame.pictures.is_empty();
+        source.drawn = 0;
         if !source.shown && source.store.read(cx).pixel_bytes() == 0 {
             return Vec::new();
         }
@@ -73,6 +81,8 @@ impl TerminalView {
                 z: frame.pictures[*n].z,
             })
         };
-        places.iter().zip(images).filter_map(drawn).collect()
+        let drawn: Vec<Drawn> = places.iter().zip(images).filter_map(drawn).collect();
+        source.drawn = drawn.len();
+        drawn
     }
 }

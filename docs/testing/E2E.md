@@ -461,6 +461,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-39 | A Linux server that goes away: a cut, a PC that slept, a laptop without its network, a restart of the server, and 20 MB over a slow connection | APP D | L | full | M5 |
 | E2E-40 | One server in the list twice, and the program the Linux package puts on a server | APP D | L | fast | M5 |
 | E2E-41 | Two computers on one server: a tab that moves between them, a notification for both, a stop that does not reach the server, and one that the other computer does not undo | APP D | L | fast | M5 |
+| E2E-42 | A program's pictures in a distro and on a server over SSH: drawn, and again after another environment, a restart of the core and one of the app | APP BR D CLI | L (pseudo-WSL) | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -962,6 +963,15 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   4. **Stopped for good.** The laptop stops everything and quits: the desk says so, starts nothing for 700 s nor when its window gets the focus, and with its button has the core and the shell again (AC-SSH-77).
 - **ACs:** AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77, AC-SSH-78.
 
+#### E2E-42 · A program's pictures
+
+- **Setup:** Linux. Two instances as in E2E-30, `lib` in the pseudo distro; and the testkit's `sshd` (§2.15) with the project `~/work`. Each folder has a file with a picture of 3.75 MB as a program sends it.
+- **Steps** (`e2e_42_pictures_in_a_distro`, `e2e_42_pictures_over_ssh`):
+  1. **Shown.** `cat` prints it with the shell's echo off, as programs do; what is typed meanwhile runs, and the window's last paint drew one picture (AC-TERM-26).
+  2. **Another environment and back**, `core restart` and a relaunch of the app: it is drawn again each time (AC-TERM-26, AC-CORE-63).
+  3. **Cleared**, none is drawn.
+- **ACs:** AC-CORE-63, AC-TERM-26.
+
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
 These run from the Windows side (`crates/zookeepr-testkit/tests/e2e_wsl.rs`) against throwaway distros imported fresh by `ci/wsl/setup.ps1` (§5.3) and named by `ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_WSL_SECOND` and `ZOOKEEPR_TEST_WSL_NOINTEROP` (CI: `zk-e2e-ubuntu`, `zk-e2e-second`, `zk-e2e-nointerop`). The testkit refuses any distro whose name does not start with `zk-e2e-` or `zk-ci-`. The app sees only those distros: a `ZOOKEEPR_TEST_ENVS` entry `{"id": "wsl:<distro>", "real": true}` (§2.10) keeps the production deploy and `wsl.exe` bridge and the real discovery of that distro, and hides every other one.
@@ -1426,6 +1436,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56 |
 | E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73 |
 | E2E-41 | AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77, AC-SSH-78 |
+| E2E-42 | AC-CORE-63, AC-TERM-26 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

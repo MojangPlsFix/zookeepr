@@ -77,6 +77,10 @@ mod e2e_40_server_twice;
 #[cfg(target_os = "linux")]
 #[path = "journeys/e2e_41_two_computers.rs"]
 mod e2e_41_two_computers;
+// A program's pictures, in a distro and over SSH (E2E-42).
+#[cfg(target_os = "linux")]
+#[path = "journeys/e2e_42_pictures.rs"]
+mod e2e_42_pictures;
 #[path = "journeys/life_steps.rs"]
 mod life_steps;
 #[cfg(target_os = "linux")]

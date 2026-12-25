@@ -62,6 +62,8 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 
 **Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (inside WSL for a WSL tab, on the server for a server's) and pastes the path, which Claude Code, Codex, omp, Pi and OpenCode attach. Dropped files paste as paths, quoted for the shell or agent in front.
 
+**Pictures in the terminal.** Pictures that omp, Pi and other programs show appear between the text, on Windows, in WSL and on a server ([more](#pictures-in-the-terminal)).
+
 **Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 290 ms (warm, p50, without a GPU).
 
 **Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr env` adds, connects and removes your Linux servers; passwords and fingerprints stay with you. `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
@@ -321,6 +323,14 @@ After a reboot, zookeepr starts at login (tray only) and resumes your agents wit
 `zookeepr` is on `PATH` inside every terminal that zookeepr opens (and only there, unless you pick a global install). Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Manage agents** or **Set up all agents** in the palette, or `zookeepr skill install` for the skill alone.
 
 Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear when an agent that you are not looking at is blocked, fails or finishes; clicking one opens its tab. Turn them off with `os_toasts = false` under `[notify]`.
+
+### Pictures in the terminal
+
+Programs that use the kitty graphics protocol show their pictures in zookeepr: omp and Pi, `yazi`, `kitten icat`, `chafa --format kitty` and others. They stay in place while you scroll and zoom, and are still there after zookeepr restarts. There is nothing to set up. Three things to know:
+
+- **tmux inside zookeepr** keeps pictures to itself: a program there leaves an empty place. For omp, put `set -g allow-passthrough on` in `~/.tmux.conf`. To get text instead, set `PI_FORCE_IMAGE_PROTOCOL=none` for omp or `PI_IMAGE_PROTOCOL=none` for Pi before you start it in tmux.
+- **`ssh` typed into a terminal:** omp and Pi on the other side do not know that zookeepr shows pictures and write text. Add the server to zookeepr instead, or set `PI_FORCE_IMAGE_PROTOCOL=kitty` and `PI_KITTY_PLACEHOLDERS=1` (omp) or `PI_IMAGE_PROTOCOL=kitty` (Pi) there.
+- **Limits:** a picture has up to 32 MiB and 40 million pixels, and a terminal keeps 32 MiB of them; older ones go first and leave their place empty. Of an animation you see the first picture. Pictures a program names by a file are refused; it then sends them itself.
 
 ## Files and settings
 
