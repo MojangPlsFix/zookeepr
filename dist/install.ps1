@@ -435,7 +435,8 @@ main() {
             for path in "$root"/core/* "$root"/core/.[!.]*; do
                 if ours "core/${path##*/}" && [ -e "$path" ]; then drop "$path" || exit 1; fi
             done
-            [ ! -L "$bin" ] || drop "$bin"
+            # What the app of an older version put in the place of its command.
+            case $(readlink "$bin") in "$root/core"/*) drop "$bin" ;; esac
         else
             clear_out "$root"
         fi ;;
@@ -767,7 +768,8 @@ function Remove-Tree([string]$Path) {
     $item.Delete()
 }
 
-function Test-Link($Item) { [bool]($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+# By the kind of link: every folder in OneDrive is a reparse point too, and leads nowhere else.
+function Test-Link($Item) { $Item.LinkType -in 'Junction', 'SymbolicLink' }
 
 # What a release and this script put into an install dir: one that holds something else and no zookeepr is a folder of
 # yours, given as -InstallDir by mistake.
@@ -799,18 +801,18 @@ $OwnNames = 'core.json*', 'workspace.json*', 'usage.json*', 'agent-versions.json
     'core\[0-9]*.[0-9]*.[0-9]*-????????', 'bin\zookeepr*', 'autostart\zookeepr*'
 
 # Takes zookeepr's folder $Dir away. In one that ZOOKEEPR_HOME, ZOOKEEPR_STATE_DIR or a link puts elsewhere only what has
-# a name of zookeepr's goes, and the folder itself when nothing else was in it.
-function Clear-Owned([string]$Dir, $Loc) {
+# one of $Names goes, and the folder itself when nothing else was in it.
+function Clear-Owned([string]$Dir, $Loc, [string[]]$Names = $OwnNames) {
     if (-not (Test-Path -LiteralPath $Dir)) { return }
     $item = Get-Item -LiteralPath $Dir -Force
     $link = Test-Link $item
     if (-not $link -and ($Dir -in $Loc.AppData, $Loc.LocalData)) { Remove-IfPresent $Dir; return }
-    foreach ($sub in '', 'core', 'bin', 'files', 'hooks', 'resume', 'envs', 'run', 'update', 'autostart') {
+    foreach ($sub in @('') + @($Names | Where-Object { $_ -like '*\*' } | ForEach-Object { $_.Split('\')[0] } | Select-Object -Unique)) {
         $at = if ($sub) { Join-Path $Dir $sub } else { $Dir }
         if (-not (Test-Path -LiteralPath $at -PathType Container)) { continue }
         foreach ($child in @(Get-ChildItem -LiteralPath $at -Force)) {
             $name = if ($sub) { "$sub\$($child.Name)" } else { $child.Name }
-            if (@($OwnNames | Where-Object { $name -like $_ })) { Remove-IfPresent $child.FullName -Silent }
+            if (@($Names | Where-Object { $name -like $_ })) { Remove-IfPresent $child.FullName -Silent }
         }
         if ($sub -and -not @(Get-ChildItem -LiteralPath $at -Force)) { Remove-IfPresent $at -Silent }
     }
@@ -992,8 +994,11 @@ function Invoke-Uninstall($Loc) {
     if ($purge) {
         if ($inst.ZOOKEEPR_HOME) {
             foreach ($sub in 'state', 'config') { Clear-Owned (Join-Path $inst.ZOOKEEPR_HOME $sub) $Loc }
+            # zookeepr writes nothing else beside those two.
+            Clear-Owned $inst.ZOOKEEPR_HOME $Loc @($OwnNames | Where-Object { $_ -match '^(core|run|bin|autostart)\\' })
+        } else {
+            foreach ($dir in $data) { Clear-Owned $dir $Loc }
         }
-        foreach ($dir in $data) { Clear-Owned $dir $Loc }
         foreach ($d in $distros) {
             if ((Invoke-InDistro $d 'purge' $inst) -eq 0) { Say "[$d] removed the zookeepr state" }
             else { Write-Warning "[$d] the zookeepr state could not be removed" }

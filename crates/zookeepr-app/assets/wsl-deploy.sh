@@ -11,8 +11,11 @@ mode=${1:?} root=${2:?} key=${3:?} n=${4:?} s=${5:?}
 case $root in /*) ;; *) root=$HOME/$root ;; esac
 d=$root/core/$key
 b=$d/zookeepr
-# Always reconciled, also when the binary already existed. A per-process temp name keeps concurrent deploys apart.
+# Always reconciled, also when the binary already existed, but never in the place of a zookeepr that somebody installed in
+# the distro. A per-process temp name keeps concurrent deploys apart.
 link() {
+    if test -e "$root/.install-manifest"; then return; fi
+    if test -e "$root/bin/zookeepr" && test ! -L "$root/bin/zookeepr"; then return; fi
     mkdir -p "$root/bin"
     l=$root/bin/zookeepr.tmp.$$
     ln -sfn "$b" "$l"

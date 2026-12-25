@@ -532,9 +532,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M0
 
 #### AC-WSL-05 · The link is reconciled even when the binary exists
-- **Statement:** With a valid binary in place and (a) `bin/zookeepr` missing, (b) `bin/` missing, or (c) `bin/zookeepr` pointing to an older `<ver>-<hash8>`, connect leaves `bin/zookeepr` as a symlink to the current versioned binary, with 0 binary bytes piped (spawn recorder: no deploy step ran).
+- **Statement:** With a valid binary in place and (a) `bin/zookeepr` missing, (b) `bin/` missing, or (c) `bin/zookeepr` pointing to an older `<ver>-<hash8>`, connect leaves `bin/zookeepr` as a symlink to the current versioned binary, with 0 binary bytes piped (spawn recorder: no deploy step ran). A zookeepr installed in the distro itself keeps its `bin/zookeepr`: beside an `.install-manifest`, or where that is a file, no link is made.
 - **Verify:** integration
-- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::link_reconciled_without_redeploy`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::link_reconciled_without_redeploy`; `crates/zookeepr-app/tests/int_wsl_deploy.rs::a_command_that_is_no_link_of_ours_stays`
 - **Source:** D54; ROADMAP S5 gate, M1.W2; RA-F7; RS-F1
 - **Milestone:** M0
 

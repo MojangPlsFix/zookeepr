@@ -1216,9 +1216,10 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Statement:**
   - **Registration.** With `app.start_at_login = true`, app start writes `$XDG_CONFIG_HOME/autostart/zookeepr.desktop` (default `~/.config/autostart/`), containing `Exec=<abs zookeepr-app> --background`, `X-GNOME-Autostart-enabled=true` and `X-Zookeepr-Managed=true`, and no `Hidden=true`.
   - **Toggle off.** Setting the key to false deletes the file.
+  - **Folder.** An entry whose folder the app made says so (`X-Zookeepr-Made-Folder=true`); `install.sh --uninstall` then removes that folder too when it is empty, and no other.
   - **User's own file.** A file at that path without the marker is never overwritten or deleted, and the app logs a warning.
 - **Verify:** unit; integration
-- **Test:** `crates/zookeepr-app/tests/autostart.rs::toggle_creates_and_removes_file`; `crates/zookeepr-app/src/vm/autostart.rs::xdg_autostart_marker_managed`; `crates/zookeepr-app/src/vm/autostart.rs::location_follows_isolation_and_xdg`; `crates/zookeepr-app/tests/tray_lifecycle.rs::login_launch_is_tray_only` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-app/tests/autostart.rs::toggle_creates_and_removes_file`; `crates/zookeepr-app/src/vm/autostart.rs::xdg_autostart_marker_managed`; `crates/zookeepr-app/src/vm/autostart.rs::location_follows_isolation_and_xdg`; `crates/zookeepr-app/src/vm/autostart.rs::the_entry_says_who_made_its_folder`; `dist/tests/install_sh.sh::case_purge_and_autostart`; `crates/zookeepr-app/tests/tray_lifecycle.rs::login_launch_is_tray_only` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D12; PLAN §Tray and login lifecycle; M1.U24
 - **Milestone:** M1
 
