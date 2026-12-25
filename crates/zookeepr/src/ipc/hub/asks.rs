@@ -132,7 +132,11 @@ mod tests {
     /// A client in `role`, an app subscribed; the other end of its socket keeps it.
     fn client(hub: &Arc<Hub>, role: Role) -> (Stream, ClientId) {
         let (peer, sock) = Stream::pair().unwrap();
-        let id = hub.add(Arc::new(ClientQueue::new(1 << 16, sock)));
+        let id = hub.add(Arc::new(ClientQueue::new(
+            1 << 16,
+            sock,
+            Arc::new(crate::ipc::clock::DaemonClock::virtual_at(0)),
+        )));
         hub.decide(id, |_, _, _| ((), Some(role), Admission::None));
         if role == Role::App {
             hub.subscribe(id, |_, _, _| Some(Arc::from(&b"x"[..])));

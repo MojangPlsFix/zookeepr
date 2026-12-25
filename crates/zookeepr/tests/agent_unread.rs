@@ -246,3 +246,37 @@ fn an_unseen_result_outlives_a_restart_and_a_loss_and_is_told_once() {
         assert_eq!((row(&inst)["state"].clone(), seen(&inst)), (json!("idle"), true));
     }
 }
+
+/// AC-SSH-81: two computers on one core. The one that sleeps, its app connected and its last view focused on the agent's
+/// tab, keeps nobody from being told: not once the other took the tab, and not when it left the agent's output
+/// unanswered. Awake again, it looks at its tab.
+#[test]
+fn a_sleeping_computer_does_not_see_the_result() {
+    let inst = instance();
+    let clock = inst.clock();
+    let (t, ctl) = agent(&inst, &[]);
+    let mut laptop = app(&inst);
+    laptop.attach(&t, 80, 24, true);
+    show(&mut laptop, &t);
+    turn(&inst, &ctl, "done");
+    assert!(seen(&inst), "both are awake");
+
+    let mut desk = app(&inst);
+    show(&mut desk, OTHER);
+    report(&inst, &ctl, "working");
+    clock.advance(Duration::from_secs(11));
+    report(&inst, &ctl, "done");
+    assert!(!seen(&inst), "the laptop sleeps");
+    assert_eq!(attention(&mut desk), ["done"]);
+    assert_eq!(attention(&mut laptop), ["done"], "it wakes and takes what waited");
+    wait_for("its window is looked at again", PATIENCE, || seen(&inst).then_some(()));
+
+    // The desk opens the tab, goes elsewhere, and the laptop never says that it lost it.
+    desk.attach(&t, 80, 24, true);
+    show(&mut desk, &t);
+    show(&mut desk, OTHER);
+    clock.advance(Duration::from_secs(6));
+    turn(&inst, &ctl, "done");
+    assert!(!seen(&inst));
+    assert_eq!(attention(&mut desk), ["done", "done"]);
+}

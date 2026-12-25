@@ -54,6 +54,8 @@ pub trait Host: Send + Sync {
     fn on_screen(&self, terminal: &TermId) -> bool {
         self.watched(terminal)
     }
+    /// Connection `conn` shows `terminal` no more: another app has it.
+    fn taken_from(&self, _conn: u64, _terminal: &TermId) {}
 }
 
 /// The terminals' records in `workspace.json` (the workspace model; nothing persists without one). Changes that

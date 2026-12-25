@@ -52,7 +52,7 @@ const READ_BUF: usize = 64 << 10;
 pub(crate) fn spawn(stream: Stream, shared: &Arc<Shared>) -> std::io::Result<()> {
     let read_half = platform::sys_try_clone(&stream)?;
     let write_half = platform::sys_try_clone(&stream)?;
-    let queue = Arc::new(ClientQueue::new(shared.cap, stream));
+    let queue = Arc::new(ClientQueue::new(shared.cap, stream, Arc::clone(&shared.clock)));
     let id = shared.hub.add(Arc::clone(&queue));
     // `just dogfood-check` counts these: a canary core must see no connection while dev workflows run beside it.
     tracing::debug!(client = id, "client connected");
@@ -157,9 +157,13 @@ fn read_frames(
                 return;
             }
         };
+        let back = queue.heard();
         if frame.kind() != Kind::Msg {
             // DATA, CREDIT, RESIZE, FOCUS and CLOSE address this connection's attach streams.
             shared.terminals.frame(id, frame, shared.cell());
+            if back {
+                shared.looks_again(id);
+            }
             continue;
         }
         let msg = decode(frame.payload());
@@ -198,6 +202,9 @@ fn read_frames(
         if !perform(id, conn.role(), action, work, queue, shared) {
             queue.kill();
             return;
+        }
+        if back {
+            shared.looks_again(id);
         }
         if keepalive {
             super::linger::login_came(shared);

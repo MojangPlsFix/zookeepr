@@ -1,12 +1,15 @@
 //! What waits for one client: its outbound queue and the socket it goes to. A queue past its cap shuts the socket down,
 //! which also unblocks a writer stuck on a full socket buffer.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 use zookeepr_proto::frame::encode_msg;
 
+use crate::core::app::silent;
 use crate::core::queue::{OutQueue, Pop, Push};
+use crate::ipc::clock::DaemonClock;
 use crate::ipc::platform::{self, Stream};
 use crate::term::attach::Outlet;
 
@@ -47,15 +50,32 @@ pub(crate) struct ClientQueue {
     queue: Mutex<OutQueue<Out>>,
     ready: Condvar,
     sock: Stream,
+    clock: Arc<DaemonClock>,
+    /// Since when (monotonic ms, plus 1) the client owes the credit of live output; 0 while it owes none.
+    owed: AtomicU64,
 }
 
 impl ClientQueue {
-    pub(crate) fn new(cap: usize, sock: Stream) -> Self {
+    pub(crate) fn new(cap: usize, sock: Stream, clock: Arc<DaemonClock>) -> Self {
         Self {
             queue: Mutex::new(OutQueue::new(cap)),
             ready: Condvar::new(),
             sock,
+            clock,
+            owed: AtomicU64::new(0),
         }
+    }
+
+    /// Whether the client left live output unanswered for so long that nobody can be looking at it.
+    pub(crate) fn silent(&self) -> bool {
+        silent(self.owed.load(Ordering::Relaxed).checked_sub(1), self.clock.mono_ms())
+    }
+
+    /// Something came from the client. Whether it was silent until now.
+    pub(crate) fn heard(&self) -> bool {
+        let was = self.silent();
+        self.owed.store(0, Ordering::Relaxed);
+        was
     }
 
     fn lock(&self) -> MutexGuard<'_, OutQueue<Out>> {
@@ -127,5 +147,17 @@ impl Outlet for ClientQueue {
 
     fn after_written(&self, done: Box<dyn FnOnce() + Send>) -> bool {
         self.push_free(Out::Written(done))
+    }
+
+    fn owes_credit(&self) {
+        // The oldest debt counts.
+        let since = self.clock.mono_ms() + 1;
+        let _ = self
+            .owed
+            .compare_exchange(0, since, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    fn owes_nothing(&self) {
+        self.owed.store(0, Ordering::Relaxed);
     }
 }

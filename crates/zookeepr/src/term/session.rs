@@ -554,8 +554,8 @@ impl Session {
     /// Attaches stream `key`, whose frames go to `outlet`. A size owner ([`owner::is_owner`]) first sets the
     /// terminal to `size` when it is valid and differs; the other streams get `SIZE_APPLIED {seq:0}` for it. The
     /// paint (full history) goes out now if the VT is at a boundary, else after the chunk that reaches one.
-    /// `cell` is the cell size in px, for the VT's size reports.
-    pub fn attach(&self, key: Key, outlet: Arc<dyn Outlet>, owner: bool, size: Size, cell: (u32, u32)) {
+    /// `cell` is the cell size in px, for the VT's size reports. Returns the connections it was taken from.
+    pub fn attach(&self, key: Key, outlet: Arc<dyn Outlet>, owner: bool, size: Size, cell: (u32, u32)) -> Vec<u64> {
         let mut vt = self.shared.vt();
         if owner
             && owner::valid(size.cols, size.rows)
@@ -568,7 +568,7 @@ impl Session {
             };
             self.apply_size(&mut vt, applied, cell);
         }
-        self.shared.streams().attach(&vt, key, outlet, owner);
+        self.shared.streams().attach(&vt, key, outlet, owner)
     }
 
     /// A `RESIZE` on stream `key`: applied only when `key` owns the size and the size is valid. The PTY and the VT
