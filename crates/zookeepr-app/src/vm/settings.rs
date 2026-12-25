@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use toml::Value;
 
-use crate::vm::about::{About, NEWS};
+use crate::vm::about::{About, COPY, NEWS};
 use crate::vm::config::keys::{self, Kind, Word};
 use crate::vm::config::{Config, Problem, Section as Table, keys_path, same_env, servers};
 use crate::vm::env_chooser::CONNECT;
@@ -209,8 +209,16 @@ pub struct Page {
     pub broken: Option<String>,
     pub close: Cell,
     pub sections: Vec<Section>,
-    /// This zookeepr, to copy, and what is new in it.
-    pub footer: [Cell; 2],
+    pub foot: Foot,
+}
+
+/// Which zookeepr this is, a control that copies more of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Foot {
+    /// Its label is the one line below the rows of a narrow page.
+    pub cell: Cell,
+    /// The two below the categories.
+    pub lines: [String; 2],
 }
 
 /// The value at the dotted `path` of `config`.
@@ -377,7 +385,7 @@ impl Page {
                 act: Some(Act::Close),
             },
             sections,
-            footer: footer(input.about),
+            foot: foot(input.about),
         }
     }
 
@@ -388,33 +396,26 @@ impl Page {
     /// The control with element id `stop`.
     pub fn cell(&self, stop: &str) -> Option<&Cell> {
         let rows = self.rows().flat_map(Row::stops);
-        std::iter::once(&self.close)
-            .chain(&self.footer)
+        [&self.close, &self.foot.cell]
+            .into_iter()
             .chain(rows)
             .find(|cell| cell.id == stop)
     }
 }
 
-/// The page's last line, which a broken file leaves as it is.
-fn footer(about: &About) -> [Cell; 2] {
-    let cell = |id: &str, label: String, name: String, act| Cell {
-        id: id.to_owned(),
-        label,
-        name,
-        look: Look::Button,
-        act: Some(act),
-    };
-    let shown = about.shown();
-    let name = format!("Copy version: {shown}");
-    [
-        cell("settings.about", shown, name, Act::Copy(about.copied())),
-        cell(
-            "settings.news",
-            NEWS.to_owned(),
-            NEWS.to_owned(),
-            Act::Open(about.news_url()),
-        ),
-    ]
+/// A broken file leaves it as it is.
+fn foot(about: &About) -> Foot {
+    let copied = about.copied();
+    Foot {
+        cell: Cell {
+            id: "settings.about".to_owned(),
+            label: about.line(),
+            name: format!("{COPY}: {copied}"),
+            look: Look::Button,
+            act: Some(Act::Copy(copied)),
+        },
+        lines: about.lines(),
+    }
 }
 
 /// The control that runs `action`, with a broken file too.
@@ -523,6 +524,14 @@ impl Builder<'_> {
             look: Look::Action,
             act: Some(Act::Update(what)),
         });
+        // Beside a newer release it would seem to be about that one.
+        let news = (!line.newer).then(|| Cell {
+            id: format!("settings.news:{VERSION_ROW}"),
+            label: NEWS.to_owned(),
+            name: NEWS.to_owned(),
+            look: Look::Button,
+            act: Some(Act::Open(self.input.about.news_url())),
+        });
         let check = line.checks.then(|| Cell {
             id: format!("settings.control:{VERSION_ROW}"),
             ..action_cell(action)
@@ -531,7 +540,7 @@ impl Builder<'_> {
             id: VERSION_ROW.to_owned(),
             title: format!("{} {}", action.title, line.version),
             about: Some(line.about.clone()),
-            cells: newer.into_iter().chain(check).collect(),
+            cells: newer.or(news).into_iter().chain(check).collect(),
             ..action_row(action)
         }
     }
@@ -562,7 +571,7 @@ impl Builder<'_> {
         Row {
             id: format!("{SERVER_ADD}:{id}"),
             title: name.clone(),
-            about: Some(format!("{address}. {state}.")),
+            about: Some(self.with_core(id, format!("{address}. {state}."))),
             keys: None,
             problem: self.problems.get(servers::path(key).as_str()).cloned(),
             cells: link
@@ -570,6 +579,15 @@ impl Builder<'_> {
                 .chain([cell(ServerAct::Edit, EDIT, false), shown])
                 .collect(),
             reset: Some(cell(ServerAct::Remove, REMOVE, false)),
+        }
+    }
+
+    /// `about` of the environment `id`, with the version of its core when that is another one.
+    fn with_core(&self, id: &str, about: String) -> String {
+        match self.input.about.other_core(id) {
+            Some(core) if about.is_empty() => core,
+            Some(core) => format!("{about} {core}"),
+            None => about,
         }
     }
 
@@ -693,10 +711,11 @@ impl Builder<'_> {
                 let title = self.input.config.name_of(id, own);
                 // Called something else, it says which distro it is.
                 let about = about.or_else(|| (title != own).then(|| format!("{own}.")));
+                let about = self.with_core(id, about.unwrap_or_default());
                 let is_hidden = environments.is_hidden(id);
                 Row {
                     id: format!("{HIDDEN}:{id}"),
-                    about,
+                    about: (!about.is_empty()).then_some(about),
                     keys: None,
                     problem: self.problems.get(servers::look_path(id).as_str()).cloned(),
                     cells: vec![self.shown_switch(id, &title, is_hidden)],

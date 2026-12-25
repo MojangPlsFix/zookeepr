@@ -441,13 +441,13 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
         );
         // The fixtures' reset times read in UTC ("resets Thu 09:00"), whatever the machine's zone.
         zookeepr_app::ui::clock::set_test_zone(cx, 0);
-        // The settings page's last line: no picture follows the version, the build or the computer.
+        // The version on the settings page: no picture follows the version, the build or the computer.
         zookeepr_app::ui::about::set_test_own(
             cx,
             zookeepr_app::vm::about::Own {
                 version: "0.1.0-alpha.3".into(),
                 build: Some("583a4657".into()),
-                system: "Ubuntu 24.04 in WSL".into(),
+                system: zookeepr_app::vm::about::windows(Some("26100")),
             },
         );
         // A capture right after an open or a toggle reads the end state; the motion tests turn slides on.

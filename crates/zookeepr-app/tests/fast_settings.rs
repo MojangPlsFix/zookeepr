@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use toml::Value;
-use zookeepr_app::vm::about::{About, COPIED, Core, NEWS, OLD_CORE, OTHER_CORE, Own, Place};
+use zookeepr_app::vm::about::{About, COPIED, COPY, Core, NEWS, OLD_CORE, OTHER_CORE, Own, Place, windows};
 use zookeepr_app::vm::config::{Config, Edit, Environments, Unparsable, check, keys::SETTINGS};
 use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
 use zookeepr_app::vm::settings::catalog::{Item, SECTIONS};
@@ -73,6 +73,7 @@ fn version() -> Line {
     Line {
         version: "0.1.0-alpha.6".to_owned(),
         about: "0.1.0-alpha.7 is available.".to_owned(),
+        newer: true,
         action: Some(update::Action::Update),
         checks: true,
     }
@@ -83,11 +84,11 @@ fn about() -> About {
         own: Own {
             version: "0.1.0-alpha.6".to_owned(),
             build: Some("583a4657".to_owned()),
-            system: "Windows 11 26100".to_owned(),
+            system: windows(Some("26100")),
         },
         dev: false,
         cores: vec![Core {
-            name: "daniels-box".to_owned(),
+            env: "wsl:arch".to_owned(),
             place: Place::Wsl,
             build: "0.1.0-alpha.5+00000001".to_owned(),
             restart: true,
@@ -123,6 +124,7 @@ fn the_page_says_what_the_spec_says() {
     assert_eq!(copy("settings_search"), Value::from(SEARCH_PLACEHOLDER));
     assert_eq!(copy("settings_news"), Value::from(NEWS));
     assert_eq!(copy("settings_copied"), Value::from(COPIED));
+    assert_eq!(copy("settings_copy_version"), Value::from(COPY));
     assert_eq!(copy("settings_other_core"), Value::from(vec![OTHER_CORE, OLD_CORE]));
     for (key, text) in [
         ("update_checking", update::CHECKING),
@@ -454,9 +456,11 @@ fn environments_show_as_switches() {
     let ids: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, ["wsl:Ubuntu", "wsl:Arch", "wsl:Gone"]);
     let missing = Some("Not found on this computer.");
+    // The core of Arch is of another version.
+    let old = Some("Runs zookeepr 0.1.0-alpha.5 until Restart core.");
     for ((id, row), (title, shown, about)) in
         rows.into_iter()
-            .zip([("Ubuntu", true, None), ("Arch", false, None), ("Gone", false, missing)])
+            .zip([("Ubuntu", true, None), ("Arch", false, old), ("Gone", false, missing)])
     {
         let cell = &row.cells[0];
         assert_eq!((row.title.as_str(), row.about.as_deref()), (title, about));
@@ -530,9 +534,14 @@ fn a_broken_file_leaves_nothing_to_change() {
         ("Keyboard shortcuts", &[]),
     ] {
         shown.choose(title);
-        let always = ["settings.about", "settings.news", "settings.close"];
+        let always = ["settings.about", "settings.close"];
         assert!(shown.controls().eq(controls.iter().copied().chain(always)), "{title}");
-        assert_eq!(shown.first_control(), controls.first().copied());
+        // In `General` the file itself comes first.
+        let first = controls
+            .iter()
+            .find(|id| id.ends_with("config.open"))
+            .or(controls.first());
+        assert_eq!(shown.first_control(), first.copied());
     }
     assert_eq!(page.close.act, Some(Act::Close));
     assert_eq!(labels(row(&page, "app.start_at_login")), ["On"], "still readable");

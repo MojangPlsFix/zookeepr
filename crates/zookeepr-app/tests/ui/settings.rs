@@ -496,7 +496,7 @@ fn ac_config_13_every_control_is_reached_and_named() {
 fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext) {
     use std::collections::BTreeSet;
     use zookeepr_app::ui::{actions, settings::SettingsView};
-    use zookeepr_app::vm::about::{About, Own};
+    use zookeepr_app::vm::about::{About, Own, windows};
     use zookeepr_app::vm::update::{Action, Line};
     use zookeepr_app::vm::{config::Config, keymap::Keymap, settings};
 
@@ -511,6 +511,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         actions: &titles,
         keymap: &Keymap::defaults(),
         version: &Line {
+            newer: true,
             action: Some(Action::Update),
             checks: true,
             ..Line::development("0.1.0-alpha.6")
@@ -519,7 +520,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             own: Own {
                 version: "0.1.0-alpha.6".into(),
                 build: None,
-                system: "Windows 11 26100".into(),
+                system: windows(Some("26100")),
             },
             dev: false,
             cores: Vec::new(),
@@ -574,8 +575,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             (title, "Heading"),
             ("Search settings", "TextInput"),
             ("Categories", "ListBox"),
-            ("Copy version: zookeepr 0.1.0-alpha.6 · Windows 11 26100", "Button"),
-            ("What's new", "Link"),
+            ("Copy version info: zookeepr 0.1.0-alpha.6 · Windows 11 26100", "Button"),
             ("Close settings", "Button"),
         ];
         for (name, role) in controls.iter().copied().chain(page) {

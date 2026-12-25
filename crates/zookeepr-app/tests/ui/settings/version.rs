@@ -1,4 +1,4 @@
-//! The version on the settings page: its row with `Check now` (AC-CONFIG-18) and the last line (AC-CONFIG-19), over
+//! The version on the settings page: its row with `Check now` (AC-CONFIG-18) and the foot of the page (AC-CONFIG-19), over
 //! checks the test answers (`crate::update`).
 
 use std::sync::atomic::Ordering;
@@ -11,6 +11,7 @@ use crate::update::{Script, card_open, offer, until, watch};
 const CHECK: &str = "settings.control:app.check_updates:version";
 const UPDATE: &str = "settings.update:app.check_updates:version";
 const SWITCH: &str = "settings.control:app.check_updates";
+const VERSION: &str = "settings.about";
 
 /// What the row says.
 fn about(d: &mut Driver) -> String {
@@ -58,7 +59,7 @@ fn ac_config_18_check_now_says_what_came_out() {
             assert_eq!(label(&mut d, SWITCH), "Off");
             let hold = script.answer.clone();
             let held = hold.lock().expect("answer");
-            d.keys("down");
+            d.keys("down right");
             assert!(on(&mut d, CHECK));
             d.keys("enter enter");
             d.click(CHECK);
@@ -156,42 +157,131 @@ fn ac_config_18_a_development_build_says_so() {
     );
 }
 
+/// The focus on the version, from the categories by `Tab`.
+fn tab_to_version(d: &mut Driver) {
+    let stops = super::shown::stops(d);
+    let at = |id: &str| stops.iter().position(|stop| stop.starts_with(id)).expect("a stop");
+    for _ in at("settings.category:")..at(VERSION) {
+        d.keys("tab");
+    }
+    assert!(on(d, VERSION));
+}
+
+fn copied(d: &mut Driver) -> Option<String> {
+    d.cx.update(|cx| cx.read_from_clipboard().and_then(|clip| clip.text()))
+}
+
 #[test]
-fn ac_config_19_the_last_line_copies_the_version() {
+fn ac_config_19_the_version_stands_at_the_foot_of_the_categories() {
     case(
-        "ac_config_19_the_last_line_copies_the_version",
+        "ac_config_19_the_version_stands_at_the_foot_of_the_categories",
+        Some("AC-CONFIG-19"),
+        "s-settings",
+        "interact, layout, text",
+        || {
+            for (size, scale) in [((1280.0, 800.0), 1.0), ((1280.0, 800.0), 1.5), ((1017.0, 360.0), 1.0)] {
+                let mut d = Scenario::new("s-settings")
+                    .size(size.0, size.1)
+                    .scale(scale)
+                    .backend(Backend::NoGpu)
+                    .open();
+                let shot = d.capture();
+                let what = format!("{size:?} at {scale}");
+                let (version, page) = (shot.bounds_of(VERSION), shot.bounds_of("settings.page"));
+                let (list, body) = (shot.bounds_of("settings.categories"), shot.bounds_of("settings.body"));
+                assert!(
+                    version.y >= list.bottom() && version.right() < body.x + 16.0,
+                    "{what}: {version:?}"
+                );
+                let tol = shot.layout_tolerance();
+                assert!(
+                    (page.bottom() - version.bottom() - 12.0).abs() <= tol,
+                    "{what}: {version:?}"
+                );
+                assert!((version.x - list.x).abs() <= tol, "{what}: {version:?} {list:?}");
+                // Whole, in the narrow column too.
+                let text = d.text_dump();
+                for line in ["zookeepr 0.1.0-alpha.3", "583a4657 · Windows 11"] {
+                    assert!(text.has(line), "{what}: {line:?} in {:?}", text.strings());
+                }
+                if scale != 1.0 {
+                    continue;
+                }
+                // `Copied` stands in for the first line and moves nothing.
+                tab_to_version(&mut d);
+                d.keys("enter");
+                let text = "zookeepr 0.1.0-alpha.3 · build 583a4657 · Windows 11 26100";
+                assert_eq!(copied(&mut d).as_deref(), Some(text));
+                let dump = d.text_dump();
+                assert!(dump.has("Copied") && dump.has("583a4657 · Windows 11"));
+                assert!(!dump.has("zookeepr 0.1.0-alpha.3"));
+                assert_eq!(d.capture().bounds_of(VERSION), version, "{what}");
+                d.advance(std::time::Duration::from_secs(3));
+                assert!(!d.text_dump().has("Copied"));
+                d.hover(VERSION);
+                d.advance(std::time::Duration::from_millis(600));
+                assert!(d.text_dump().has("Copy version info"), "the tooltip");
+            }
+        },
+    );
+}
+
+/// `DEV` is not cut; in a window too low for the column, over a broken file, the focus brings the version into view.
+#[test]
+fn ac_config_19_the_version_of_a_dev_build_is_whole() {
+    case(
+        "ac_config_19_the_version_of_a_dev_build_is_whole",
+        Some("AC-CONFIG-19"),
+        "s-settings-broken",
+        "interact, layout, text",
+        || {
+            let mut d = Scenario::new("s-settings-broken")
+                .size(1017.0, 360.0)
+                .backend(Backend::NoGpu)
+                .open();
+            d.cx.update(|cx| cx.set_global(zookeepr_app::vm::dev_mark::DevMark(true)));
+            d.click("settings.close");
+            d.click(GEAR);
+            show(&mut d, "Terminal");
+            let below = |shot: &crate::harness::render::Shot| {
+                shot.id(VERSION).expect("the version").bounds.bottom() > shot.bounds_of("settings.page").bottom()
+            };
+            assert!(below(&d.capture()), "the window is not too low");
+            tab_to_version(&mut d);
+            let shot = d.capture();
+            assert!(!below(&shot));
+            assert!(d.text_dump().has("zookeepr 0.1.0-alpha.3 DEV"));
+        },
+    );
+}
+
+/// In a narrow page it ends the rows, so it takes no room from them, and never wraps.
+#[test]
+fn ac_config_19_the_version_ends_the_rows_of_a_narrow_page() {
+    case(
+        "ac_config_19_the_version_ends_the_rows_of_a_narrow_page",
         Some("AC-CONFIG-19"),
         "s-settings-small",
         "interact, layout",
         || {
             let mut d = scene("s-settings-small");
             d.keys("escape");
-            // Below the rows of every category, whole in the narrowest window.
             for title in ["Log", "General"] {
                 show(&mut d, title);
-                let stops = super::shown::stops(&mut d);
-                let list = stops.iter().position(|id| id.starts_with("settings.category:"));
-                let line = stops.iter().position(|id| id == "settings.about");
-                for _ in list.expect("the list")..line.expect("the last line") {
-                    d.keys("tab");
-                }
-                assert!(on(&mut d, "settings.about"), "{title}");
+                tab_to_version(&mut d);
                 let shot = d.capture();
-                shot.assert_inside("settings.about", "settings.body");
-                let line = shot.bounds_of("settings.about");
-                assert!(line.h > 2.0 * 16.0, "it wraps: {line:?}");
-                assert!(shot.bounds_of("settings.footer").y >= last_row(&shot), "{title}");
+                shot.assert_inside(VERSION, "settings.body");
+                let (version, body) = (shot.bounds_of(VERSION), shot.bounds_of("settings.body"));
+                assert_eq!(version.h, 24.0, "{title}: one line");
+                assert!(
+                    (version.center().0 - body.center().0).abs() <= 1.0,
+                    "{title}: {version:?} {body:?}"
+                );
+                assert!(version.y >= last_row(&shot), "{title}");
+                assert!(d.text_dump().has("zookeepr 0.1.0-alpha.3 · 583a4657"), "{title}");
             }
-            assert!(!d.capture().has_id("settings.copied"));
-            d.keys("enter");
-            let copied = d.cx.update(|cx| cx.read_from_clipboard().and_then(|clip| clip.text()));
-            assert_eq!(
-                copied.as_deref(),
-                Some("zookeepr 0.1.0-alpha.3 · build 583a4657 · Ubuntu 24.04 in WSL")
-            );
-            assert!(d.capture().has_id("settings.copied"));
-            d.advance(std::time::Duration::from_secs(3));
-            assert!(!d.capture().has_id("settings.copied"));
+            d.click(VERSION);
+            assert!(copied(&mut d).is_some_and(|text| text.ends_with("Windows 11 26100")));
         },
     );
 }
