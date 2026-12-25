@@ -129,6 +129,8 @@ fn removing_keeps_the_comments_around_the_entry() {
     let trailing = "[1, 2,]";
     assert_eq!(remove(trailing, &parse(trailing).unwrap(), 1), "[1, ]");
     assert_eq!(remove("[ 1, ]", &parse("[ 1, ]").unwrap(), 0), "[]");
+    let noted = "[1,\n  2, /* c */]";
+    assert_eq!(remove(noted, &parse(noted).unwrap(), 1), "[1,\n  /* c */]");
     let crlf = "[\r\n  // c\r\n  1\r\n]";
     assert_eq!(remove(crlf, &parse(crlf).unwrap(), 0), "[\r\n  // c\r\n]");
 }
