@@ -27,8 +27,8 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 - Set up once: `just install-tools`, `just fetch`, `just vt-lib`, then `export GHOSTTY_VT_LIB_DIR=$PWD/target/ghostty-vt`.
   Needs `rustup`, `zig` and a C toolchain; `rust-toolchain.toml` pins Rust.
 - `just build`, `just dev` (the app with an isolated `.dev-home`), `just fmt`, `just lint`.
-- `just test-affected` lists what your change needs tested; `just precheck` is every check that needs no test run,
-  Windows clippy included. `just --list` shows the rest.
+- `just test-affected` once after the last edit: the tests of what you changed, under a minute. More only as the `zk-verify`
+  skill says; the pull request and the release run everything. `just --list` shows the rest.
 - Git hooks run the fast checks on commit and `just precheck` on push. Any `just` recipe installs them. Don't skip them
   to get a push through: CI runs the same checks.
 

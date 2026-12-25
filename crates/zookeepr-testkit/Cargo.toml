@@ -53,30 +53,37 @@ uds_windows = "=1.2.1"
 [[bin]]
 name = "zk-test-block"
 path = "src/bin/zk-test-block.rs"
+test = false
 
 [[bin]]
 name = "zk-test-serve"
 path = "src/bin/zk-test-serve.rs"
+test = false
 
 [[bin]]
 name = "zk-emit"
 path = "src/bin/zk-emit.rs"
+test = false
 
 [[bin]]
 name = "zk-fake-harness"
 path = "src/bin/zk-fake-harness.rs"
+test = false
 
 [[bin]]
 name = "git-shim"
 path = "src/bin/git-shim.rs"
+test = false
 
 [[bin]]
 name = "zk-probe"
 path = "src/bin/zk-probe.rs"
+test = false
 
 [[bin]]
 name = "zk-holder-audit"
 path = "src/bin/zk-holder-audit.rs"
+test = false
 
 # The kit's own helper programs against real pipes and PTY-less stdio (no daemon).
 [[test]]

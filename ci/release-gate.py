@@ -5,10 +5,10 @@
   python3 ci/release-gate.py mutants --sha SHA --ref REF --out DIR
   python3 ci/release-gate.py --selftest
 
-Both gates judge the nightly run of the tagged commit SHA (`gh`, GH_TOKEN and GH_REPO from the environment):
-  - a completed `e2e-nightly.yml` / `mutants-nightly.yml` run of SHA that qualifies is used (newest first); otherwise a
-    run still in progress is watched until it ends; with no run at all the workflow is dispatched on REF (once) and
-    its run watched. Only `schedule` and `workflow_dispatch` runs count.
+Both gates judge a run of e2e-nightly.yml / mutants-weekly.yml (`gh`, GH_TOKEN and GH_REPO from the environment):
+  - a completed run of the tagged commit SHA that qualifies is used (newest first); otherwise a run still in progress is
+    watched until it ends; with no run at all the workflow is dispatched on REF (once) and its run watched. Only
+    `schedule` and `workflow_dispatch` runs count.
   - e2e: a run qualifies when every group of REQUIRED_E2E has every job the nightly workflow declares for it (a
     matrix group is one job `<group> (<values>)` per leg; needs `yq`) and all of them succeeded: the e2e journeys and, since DECISIONS 2026-12-22, the nightly's int, systemd, offline,
     git and shell jobs (not `flake-hunt` or `report`). A group with a leg missing, skipped or cancelled has no
@@ -19,8 +19,11 @@ Both gates judge the nightly run of the tagged commit SHA (`gh`, GH_TOKEN and GH
     in its release notes, and a `fail` record (or one of another commit) fails every tag. Writes DIR/e2e-report.md
     (the gate result over the nightly's report) and DIR/notes-e2e.md (its line of the release body: the result, a link
     and the warning, never the report).
-  - mutants: a run qualifies when every shard job `shard (k)` succeeded (a shard with missed mutants succeeds: the
-    ratio judges them) and its artifacts hold every `mutants-shard-k` (the shard count is read from the nightly
+  - mutants: the last good weekly run counts too (DECISIONS 2026-12-25): one of an ancestor of SHA, at most
+    MUTANTS_MAX_AGE_DAYS old, whose `report` job is green as well. What changed since then passed `mutants-pr` in the
+    modules of ci/mutants-critical.txt. A run of SHA itself comes first.
+    A run qualifies when every shard job `shard (k)` succeeded (a shard with missed mutants succeeds: the
+    ratio judges them) and its artifacts hold every `mutants-shard-k` (the shard count is read from the weekly
     workflow). They are downloaded to DIR/shards; ci/mutants-report.sh `--full-tree`, the one place the 90 %
     threshold lives, judges them in the next step of the job and fails a shard without a readable result or a
     successful baseline, and a run that judged no mutant.
@@ -33,11 +36,14 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 E2E_WORKFLOW = "e2e-nightly.yml"
-MUTANTS_WORKFLOW = "mutants-nightly.yml"
+MUTANTS_WORKFLOW = "mutants-weekly.yml"
+# A week between two runs, and three days for a late or red one to be repeated.
+MUTANTS_MAX_AGE_DAYS = 10
 REQUIRED_E2E = ("e2e-linux-full", "e2e-windows-full", "e2e-wsl", "int-linux-full", "int-windows-full",
                 "systemd-linux", "offline-guard", "git-matrix", "shell-matrix")
 # The local WSL2 run's record (ci/win.sh wsl2-record): JSON with `commit` and `result` (`pass` | `fail`).
@@ -185,9 +191,25 @@ def shard_count(workflow_text: str) -> int:
     return int(counts.pop())
 
 
-def judge_mutants(jobs: list, artifact_names: list, shards: int) -> dict:
-    """{"ok", "problems": [str]} for one nightly mutation run: every shard job succeeded and uploaded its results."""
+def recent_runs(runs: list, sha: str, now: datetime, is_ancestor) -> list:
+    """The completed runs of other commits that may stand for SHA, newest first: of an ancestor of it whose last run is
+    young enough (a scheduled run of a commit that was green already ends at once, and stands for the older one)."""
+    oldest = (now - timedelta(days=MUTANTS_MAX_AGE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    done = [r for r in runs if r.get("event") in EVENTS and r.get("status") == "completed" and r.get("headSha") != sha]
+    young = {r["headSha"] for r in done if r.get("createdAt", "") >= oldest}
+    mine = [r for r in done if r["headSha"] in young]
+    mine.sort(key=lambda r: r["createdAt"], reverse=True)
+    return [r for r in mine if is_ancestor(r["headSha"])]
+
+
+def judge_mutants(jobs: list, artifact_names: list, shards: int, reported: bool = False) -> dict:
+    """{"ok", "problems": [str]} for one full mutation run: every shard job succeeded and uploaded its results, and with
+    `reported` its own `report` job (the 90 %) is green too."""
     problems = []
+    if reported:
+        state, detail = group_state(jobs, "report", ["report"])
+        if state != "green":
+            problems.append(f"report: {detail}")
     for k in range(shards):
         state, detail = group_state(jobs, f"shard ({k})", [f"shard ({k})"])
         if state != "green":
@@ -207,9 +229,17 @@ def gh(*args: str) -> str:
     return done.stdout
 
 
-def list_runs(workflow: str, sha: str) -> list:
+def list_runs(workflow: str, sha: str | None) -> list:
+    """The runs of `workflow`, of the commit SHA or (None) of any."""
     fields = "databaseId,status,conclusion,event,headSha,createdAt,url"
-    return json.loads(gh("run", "list", "--workflow", workflow, "--commit", sha, "--limit", "50", "--json", fields))
+    commit = ("--commit", sha) if sha else ()
+    return json.loads(gh("run", "list", "--workflow", workflow, *commit, "--limit", "50", "--json", fields))
+
+
+def is_ancestor(old: str, new: str) -> bool:
+    """Whether the commit `old` is in the history of `new` (GitHub's compare: the job's checkout is shallow)."""
+    repo = os.environ["GH_REPO"]
+    return gh("api", f"repos/{repo}/compare/{old}...{new}?per_page=1", "--jq", ".status").strip() in ("ahead", "identical")
 
 
 def run_jobs(run_id: int) -> list:
@@ -302,16 +332,23 @@ def gate_e2e(sha: str, ref: str, prerelease: bool, out: Path, evidence_url: str)
 def gate_mutants(sha: str, ref: str, out: Path) -> int:
     shards = shard_count((ROOT / ".github/workflows" / MUTANTS_WORKFLOW).read_text())
 
-    def judge(run):
-        return judge_mutants(run_jobs(run["databaseId"]), run_artifacts(run["databaseId"]), shards)
+    def judge(run, reported=False):
+        return judge_mutants(run_jobs(run["databaseId"]), run_artifacts(run["databaseId"]), shards, reported)
 
     try:
-        run, _ = acquire(MUTANTS_WORKFLOW, sha, ref, judge)
+        run = None
+        if not eligible(list_runs(MUTANTS_WORKFLOW, sha), sha):
+            recent = recent_runs(list_runs(MUTANTS_WORKFLOW, None), sha, datetime.now(timezone.utc),
+                                 lambda old: is_ancestor(old, sha))
+            run = next((r for r in recent if judge(r, reported=True)["ok"]), None)
+        if run is None:
+            run, _ = acquire(MUTANTS_WORKFLOW, sha, ref, judge)
         gh("run", "download", str(run["databaseId"]), "--pattern", "mutants-shard-*", "--dir", str(out / "shards"))
     except GateError as e:
         print(f"release-gate: mutation-gate FAILED: {e}", file=sys.stderr)
         return 1
-    print(f"release-gate: mutation shards of {run.get('url')} downloaded to {out / 'shards'}")
+    print(f"release-gate: mutation shards of {run.get('url')} ({run['headSha']}, {run['createdAt']}) downloaded to "
+          f"{out / 'shards'}")
     return 0
 
 
@@ -444,6 +481,18 @@ def selftest() -> int:
     v = judge_mutants(shards + others, names[:3] + names[4:], 8)
     check(v["problems"] == ["no artifact: mutants-shard-3"], f"a missing shard artifact: {v}")
     check(not judge_mutants(shards, names, 9)["ok"], "more shards than jobs and artifacts")
+    # the last good weekly run of an ancestor: its own verdict must be green too
+    check(judge_mutants(shards + [job("report")], names, 8, reported=True)["ok"], "a good weekly run")
+    v = judge_mutants(shards + others, names, 8, reported=True)
+    check(v["problems"] == ["report: failed: report"], f"a weekly run below the threshold: {v}")
+    check(not judge_mutants(shards, names, 8, reported=True)["ok"], "a weekly run without a report")
+    now = datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
+    weekly = [run(1, sha="old", at="2026-12-15T11:59:59Z"), run(2, sha="a", at="2026-12-19T02:37:00Z"),
+              run(3, sha="b", at="2026-12-20T02:37:00Z"), run(4, sha="side", at="2026-12-21T02:37:00Z"),
+              run(5, sha="c", status="in_progress", at="2026-12-22T02:37:00Z"), run(6, sha="d", event="push"),
+              run(7, sha="s1", at="2026-12-23T02:37:00Z"), run(8, sha="a", at="2026-12-05T02:37:00Z")]
+    got = recent_runs(weekly, "s1", now, lambda old: old != "side")
+    check([r["databaseId"] for r in got] == [3, 2, 8], f"recent runs: {got}")
 
     for f in failures:
         print(f"release-gate selftest: FAIL: {f}", file=sys.stderr)

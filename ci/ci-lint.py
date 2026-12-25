@@ -2,7 +2,7 @@
 """Workflow-shape lints (`just ci-lint`; ROADMAP M0.B6, AC-BUILD-10, AC-BUILD-22 job shape).
 
 Checks .github/workflows/*.yml and .github/actions/*/action.yml. Later tasks extend RULES (M2.B1: e2e-nightly-shape,
-M2.X2: mutants-nightly-shape, M5.B1/B4: release-shape and ui-smoke in ci/ci_lint_release.py, M5.B6: e2e-gate, M5.X6:
+M2.X2: mutants-weekly-shape, M5.B1/B4: release-shape and ui-smoke in ci/ci_lint_release.py, M5.B6: e2e-gate, M5.X6:
 release-mutation-gate, test-caps in ci/ci_lint_caps.py). Every violation prints `ci-lint: <rule>: <message>`.
 Needs python3 and `yq` (mikefarah, preinstalled on GitHub runners) to read YAML; runs `actionlint` when installed
 (CI_LINT_REQUIRE_ACTIONLINT=1 makes a missing actionlint or shellcheck an error; CI's deny job and `just precheck` set it).
@@ -12,7 +12,9 @@ Rules:
   pinned-actions         every `uses:` is owner/repo[/path]@<40 hex> (local ./ paths and digest-pinned docker:// excepted)
   no-continue-on-error   no workflow or action uses `continue-on-error` (M0.B5b removed the windows job's)
   no-22.04-runner        no job runs on ubuntu-22.04
-  concurrency            every workflow cancels in-progress runs
+  concurrency            every workflow cancels in-progress runs, a scheduled test run waits for them
+  scheduled-run          e2e-nightly.yml and mutants-weekly.yml end at once on schedule when a green run covered the commit
+                         (ci/scheduled-run.sh in `plan`, which every job needs) and take few runners (`max-parallel`)
   no-retries             no `--retries` flag, no nextest profile with retries > 0
   test-hooks-kept        after a job built `zookeepr` with `test-hooks`, no later `cargo build|test|run -p zookeepr` (debug)
                          drops the feature
@@ -20,22 +22,23 @@ Rules:
   ci-jobs                ci.yml defines deny, changes, linux, smoke-2204, windows, release-windows and the mutants-pr jobs on
                          the documented runners; the Linux build and test jobs run in one digest-pinned ghcr.io `ci-linux`
                          image, smoke-2204 in the `ci-linux-smoke` image of the same repository
-  cache-key              every Swatinem/rust-cache key (or shared-key) names the Zig and ghostty versions (Windows jobs:
-                         ghostty only) and the workflow's GHOSTTY_VT_VERSION equals the justfile's
+  cache-key              Rust caches go through ./.github/actions/rust-cache (its key ignores our own manifests), whose key
+                         (or shared-key) names the Zig and ghostty versions (Windows jobs: ghostty only); the workflow's
+                         GHOSTTY_VT_VERSION equals the justfile's
   cache-save             every rust-cache step saves on `main` only (`save-if: ${{ github.ref == 'refs/heads/main' }}`) or
                          never (`save-if: "false"`): pull requests restore main's caches instead of evicting them
   zig-pin                ci.yml ZIG_VERSION/ZIG_SHA256 are set and the setup-zig action verifies the hash
   tool-pins              cargo-tools crates pin cargo-nextest and cargo-mutants to the justfile's versions
-  mutants-pr-shape       pull_request only, no paths filter, no continue-on-error; the sharded PR gate: `mutants-pr-checks`
+  mutants-pr-shape       gated on `mutants`, no paths filter, no continue-on-error; the sharded PR gate: `mutants-pr-checks`
                          runs `just mutants-skips-check`, `mutants-scope-check`, `mutants-filter-check` and `mutants-selftest`;
-                         `mutants-pr-plan` diffs against `github.event.pull_request.base.sha`, runs ci/mutants-pr-plan.sh (shard
-                         count from the mutant count) and uploads `mutants-pr-diff`; `mutants-pr-shard` (`fail-fast: false`,
+                         `mutants-pr-plan` runs ci/mutants-critical-diff.sh against `github.event.pull_request.base.sha`,
+                         ci/mutants-pr-plan.sh (shard count from the mutant count) and uploads `mutants-pr-diff`;
+                         `mutants-pr-shard` (`fail-fast: false`,
                          matrix `k` from the plan, <= 60 min) runs `ci/mutants-gate.sh pr <diff> --shard k/n --sharding
                          round-robin --no-shuffle` and uploads `mutants-pr-shard-k` under `if: always()`; `mutants-pr` (the gate:
                          `if: always()`, needs the other three) runs ci/mutants-pr-merge.sh and fails on any needed job that
-                         did not succeed. ci-passed lists all four (the `ci-passed` rule). The mutants jobs never depend on
-                         `changes`
-  mutants-nightly-shape  (AC-BUILD-25, M2.X2) mutants-nightly.yml: `schedule` + `workflow_dispatch` only; job `shard`: ubuntu-24.04,
+                         did not succeed. ci-passed lists all four (the `ci-passed` rule)
+  mutants-weekly-shape  (AC-BUILD-25, M2.X2) mutants-weekly.yml: `schedule` + `workflow_dispatch` only; job `shard`: ubuntu-24.04,
                          `fail-fast: false`, matrix `k` = 0..N-1, every shard runs `ci/mutants-gate.sh shard --shard k/N
                          --sharding round-robin --no-shuffle` with N = the matrix size and uploads `mutants.out` as
                          `mutants-shard-k` under `if: always()`; job `report`: `needs: shard`, `if: always()`, downloads
@@ -56,18 +59,19 @@ Rules:
                          musl-linux, and every Linux job ends with `ci/budget.sh linux 600`; test-policy: ubuntu-24.04, runs
                          ci/test-policy.py, `just boundary-check` and `just no-test-hooks`; no job in any workflow names a
                          self-hosted runner
-  changes-gate           (#9) `changes` runs ci/changes.sh and exports `code` and `wsl`; every job whose `if` is
-                         `needs.changes.outputs.code == 'true'` needs `changes`, and exactly those jobs are ci-passed's
-                         SKIPPABLE (accepted as skipped only when CODE is false); `e2e-wsl` is the one job gated with
-                         `needs.changes.outputs.wsl == 'true'` (ci-passed's WSL_SKIPPABLE, accepted as skipped only when WSL
-                         is not true), runs on windows-2025, imports its distros with `ci/wsl/setup.ps1 … -Version 1` and
-                         runs `ci/run-archived.sh test-bins e2e-wsl` (never `--wsl2`); deny, test-policy and the mutants jobs
-                         are never gated; test-policy runs under `!cancelled()` and needs `changes` successful
+  changes-gate           (#9, DECISIONS 2026-12-25) `changes` runs ci/affected.py (its selftest first) with the event and the
+                         draft state and exports its outputs; every gated job tests exactly the output JOB_GATES names and
+                         needs `changes`; deny, changes and test-policy always run (test-policy under `!cancelled()`,
+                         `changes` successful); int-e2e-linux passes `int` and `e2e` on; e2e-wsl runs on windows-2025,
+                         imports its distros with `ci/wsl/setup.ps1 … -Version 1` and runs `ci/run-archived.sh test-bins
+                         e2e-wsl` (never `--wsl2`); the workflow also runs on `ready_for_review`
   ui-suite               (M1.U0, ui/TEST-PLAN.md §7) ui-linux: ubuntu-24.04, linux's pinned container, runs `just ui-soft-vk`
-                         (lavapipe, adapter asserted); ui-windows: windows-2025, runs `just ui-test` with
-                         `ZOOKEEPR_TEST_UI_BACKEND: no-gpu`; both end with `ci/budget.sh <job> <limit> …` and upload
+                         (lavapipe, adapter asserted); ui-windows: windows-2025, runs `ui-test` out of windows' bundle with
+                         `ZOOKEEPR_TEST_UI_BACKEND: no-gpu`; both end with `ci/budget.sh <since> <limit> …` and upload
                          target/ui-report on failure
-  ci-passed              the `ci-passed` job (the `main` ruleset's required check) has `if: always()` and lists every other ci.yml job in `needs`
+  ci-passed              the `ci-passed` job (the `main` ruleset's required check) has `if: always()`, lists every other ci.yml
+                         job in `needs`, runs ci/ci-passed.sh with GATES equal to JOB_GATES, and is called `ci-draft` on a
+                         draft, whose partial run must not satisfy the ruleset
   smoke-packages         smoke-2204 (and release.yml's smoke-linux) runs `ci/smoke-2204.sh cli` (the static `zookeepr
                          --version`) before it installs ci/runtime-packages.txt (ci/ci_lint_release.py)
   release-shape, ui-smoke  release.yml and the `--smoke` runs (M5.B1, M5.B4): see ci/ci_lint_release.py
@@ -95,6 +99,16 @@ CONTAINER = re.compile(r"^ubuntu:22\.04@sha256:[0-9a-f]{64}$")
 CI_IMAGE = re.compile(r"^(ghcr\.io/[a-z0-9_.-]+/[a-z0-9_.-]+)/ci-linux@sha256:[0-9a-f]{64}$")
 SMOKE_IMAGE = re.compile(r"^(ghcr\.io/[a-z0-9_.-]+/[a-z0-9_.-]+)/ci-linux-smoke@sha256:[0-9a-f]{64}$")
 SAVE_IF_MAIN = "${{ github.ref == 'refs/heads/main' }}"
+CACHE_ACTION = "./.github/actions/rust-cache"
+# The output of ci.yml's `changes` job that lets each job run; the jobs not named here run on every change.
+JOB_GATES = {
+    "linux": "code", "lint-linux": "code", "int-e2e-linux": "code", "ui-linux": "ui",
+    "windows": "windows", "int-e2e-windows": "windows", "ui-windows": "windows", "e2e-wsl": "wsl",
+    "release-linux": "full", "musl-linux": "full", "smoke-2204": "full", "release-windows": "full",
+    "release-allowlist": "full", "dogfood-linux": "full", "dogfood-windows": "full",
+    "mutants-pr-checks": "mutants", "mutants-pr-plan": "mutants", "mutants-pr-shard": "mutants", "mutants-pr": "mutants",
+}
+CI_PASSED_NAME = "${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'ci-draft' || 'ci-passed' }}"
 errors: list[str] = []
 
 
@@ -187,12 +201,33 @@ def check_test_hooks_kept(rel: str, name: str, job: dict) -> None:
                                        "earlier step built: add `--features test-hooks`")
 
 
+# A scheduled run gives way: it waits for the one in progress, starts only on a commit no green run covers, and takes few
+# runners, so a pull request does not queue behind it.
+NOT_ON_SCHEDULE = "${{ github.event_name != 'schedule' }}"
+
+
+def check_scheduled(rel: str, doc) -> None:
+    """scheduled-run: e2e-nightly.yml and mutants-weekly.yml."""
+    jobs = doc.get("jobs") or {}
+    if not re.search(rf"^ci/scheduled-run\.sh {re.escape(Path(rel).name)} \| tee -a \"\$GITHUB_OUTPUT\"$", job_runs(jobs.get("plan", {})), re.M):
+        err("scheduled-run", f"{rel}: job `plan` must run `ci/scheduled-run.sh {Path(rel).name}` into $GITHUB_OUTPUT")
+    for name, job in jobs.items():
+        needs, cond = needs_list(job), str(job.get("if", ""))
+        gated = "needs.plan.outputs.run" in cond
+        if name != "plan" and ("plan" not in needs or not (gated or (not cond and len(needs) > 1) or "build-linux.result" in cond)):
+            err("scheduled-run", f"{rel}: job `{name}` must need `plan` and start only when its output `run` allows it")
+        if "strategy" in job and not re.fullmatch(r"\$\{\{ github\.event_name == 'schedule' && [1-6] \|\| \d+ \}\}",
+                                                  str(job["strategy"].get("max-parallel"))):
+            err("scheduled-run", f"{rel}: job `{name}` needs `max-parallel` of at most 6 on `schedule`")
+
+
 def check_workflow_generic(rel: str, text: str, doc, recipes: set) -> None:
     check_uses(rel, doc)
     check_continue_on_error(rel, doc)
     conc = doc.get("concurrency")
-    cancel = False if rel == ".github/workflows/ci-failures.yml" else True
-    if not isinstance(conc, dict) or conc.get("cancel-in-progress") is not cancel:
+    cancel = {".github/workflows/ci-failures.yml": False, ".github/workflows/e2e-nightly.yml": NOT_ON_SCHEDULE,
+              ".github/workflows/mutants-weekly.yml": NOT_ON_SCHEDULE}.get(rel, True)
+    if not isinstance(conc, dict) or conc.get("cancel-in-progress") != cancel:
         err("concurrency", f"{rel}: needs top-level `concurrency` with `cancel-in-progress: {str(cancel).lower()}`")
     for name, job in (doc.get("jobs") or {}).items():
         if "ubuntu-22.04" in runs_on(job):
@@ -229,6 +264,8 @@ def check_toolchain_pins(rel: str, doc, pins: dict) -> None:
             w = (s.get("with") or {}) if isinstance(s, dict) else {}
             key = str(w.get("key", "")) + str(w.get("shared-key", ""))
             if u.startswith("Swatinem/rust-cache@"):
+                err("cache-key", f"{rel}: job {name}: use {CACHE_ACTION}, whose key a new test target does not change")
+            if u == CACHE_ACTION:
                 if str(w.get("save-if")) not in (SAVE_IF_MAIN, "false", "False"):
                     err("cache-save", f"{rel}: job {name}: rust-cache needs `save-if: {SAVE_IF_MAIN}` (or \"false\"), found {w.get('save-if')!r}")
                 if "GHOSTTY_VT_VERSION" not in key:
@@ -336,7 +373,9 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
     if isinstance(on, dict) and "pull_request" not in on:
         err("mutants-pr-shape", f"{rel}: the workflow must trigger on pull_request")
     if isinstance(pr, dict) and ("paths" in pr or "paths-ignore" in pr):
-        err("mutants-pr-shape", f"{rel}: pull_request must not filter on paths (mutants-pr runs for every change)")
+        err("mutants-pr-shape", f"{rel}: pull_request must not filter on paths (ci/affected.py decides what runs)")
+    if not isinstance(pr, dict) or not {"opened", "synchronize", "reopened", "ready_for_review"} <= set(pr.get("types") or []):
+        err("changes-gate", f"{rel}: pull_request must also run on `ready_for_review` (the full run of a draft that becomes ready)")
     check_mutants_pr(rel, jobs)
 
 
@@ -346,58 +385,55 @@ def needs_list(job: dict) -> list:
 
 
 def check_changes_gate(rel: str, jobs: dict) -> None:
-    """changes-gate (#9): documentation-only pull requests skip the build and test jobs, and only those."""
+    """changes-gate (#9, DECISIONS 2026-12-25): what runs is ci/affected.py's decision, and ci-passed knows it."""
     rule = "changes-gate"
     changes = jobs.get("changes")
     if changes is None:
         err(rule, f"{rel}: job `changes` is missing")
         return
-    if not re.search(r"^\s*ci/changes\.sh HEAD\^1 HEAD\s*$", job_runs(changes), re.M):
-        err(rule, f"{rel}: job `changes` must run `ci/changes.sh HEAD^1 HEAD` on pull requests")
-    for output in ("code", "wsl"):
+    runs = job_runs(changes)
+    if 'python3 ci/affected.py ci HEAD^1 HEAD --event "$EVENT" --draft "$DRAFT"' not in runs:
+        err(rule, f"{rel}: job `changes` must run `python3 ci/affected.py ci HEAD^1 HEAD --event \"$EVENT\" --draft \"$DRAFT\"`")
+    if "ci/affected.py --selftest" not in runs:
+        err(rule, f"{rel}: job `changes` must run `ci/affected.py --selftest`")
+    if "github.event.pull_request.draft" not in json.dumps(changes.get("steps")):
+        err(rule, f"{rel}: job `changes` must take DRAFT from `github.event.pull_request.draft`")
+    for output in sorted(set(JOB_GATES.values()) | {"int", "e2e"}):
         if f"steps.changes.outputs.{output}" not in str((changes.get("outputs") or {}).get(output)):
             err(rule, f"{rel}: job `changes` must export `{output}` from its `changes` step")
-    gated = [n for n, j in jobs.items() if str(j.get("if", "")).strip() == "needs.changes.outputs.code == 'true'"]
-    wsl_gated = [n for n, j in jobs.items() if str(j.get("if", "")).strip() == "needs.changes.outputs.wsl == 'true'"]
-    if wsl_gated != ["e2e-wsl"]:
-        err(rule, f"{rel}: exactly job `e2e-wsl` is gated with `if: needs.changes.outputs.wsl == 'true'`, found {wsl_gated}")
-    for name in gated + wsl_gated:
-        if "changes" not in needs_list(jobs[name]):
-            err(rule, f"{rel}: job `{name}` tests `needs.changes.outputs` but does not need `changes`")
     for name, job in jobs.items():
-        if name not in gated + wsl_gated and name != "test-policy" and "needs.changes" in str(job.get("if", "")):
-            err(rule, f"{rel}: job `{name}` must be gated with exactly `if: needs.changes.outputs.code == 'true'`")
+        cond, output = str(job.get("if", "")).strip(), JOB_GATES.get(name)
+        if output is None:
+            if name != "test-policy" and "needs.changes" in cond:
+                err(rule, f"{rel}: job `{name}` is gated on `changes` but not in JOB_GATES of ci/ci-lint.py")
+            continue
+        # The mutation gate judges its shards also when one failed.
+        want = ("always() && " if name == "mutants-pr" else "") + f"needs.changes.outputs.{output} == 'true'"
+        if cond != want:
+            err(rule, f"{rel}: job `{name}` must be gated with exactly `if: {want}`")
+        if "changes" not in needs_list(job):
+            err(rule, f"{rel}: job `{name}` tests `needs.changes.outputs` but does not need `changes`")
     wsl_job = jobs.get("e2e-wsl", {})
     wruns = job_runs(wsl_job)
     if runs_on(wsl_job) != "windows-2025" or not re.search(r"ci/wsl/setup\.ps1 .*-Version 1\b", wruns):
         err(rule, f"{rel}: e2e-wsl must run on windows-2025 and import WSL1 distros (`ci/wsl/setup.ps1 … -Version 1`)")
     if "ci/run-archived.sh test-bins e2e-wsl" not in wruns or "--wsl2" in wruns:
         err(rule, f"{rel}: e2e-wsl must run `ci/run-archived.sh test-bins e2e-wsl` (the WSL1 tests, never --wsl2)")
-    for name in ("deny", "changes", "test-policy", "mutants-pr-checks", "mutants-pr-plan", "mutants-pr-shard", "mutants-pr"):
-        if name in gated:
-            err(rule, f"{rel}: job `{name}` runs on every change; it must not be gated on `changes`")
-    for name in ("mutants-pr-checks", "mutants-pr-plan", "mutants-pr-shard", "mutants-pr"):
-        if "changes" in needs_list(jobs.get(name, {})):
-            err(rule, f"{rel}: job `{name}` must not need `changes` (mutants-pr runs for every change)")
     policy = jobs.get("test-policy", {})
     pif = str(policy.get("if", ""))
     if "changes" not in needs_list(policy) or "!cancelled()" not in pif or "needs.changes.result == 'success'" not in pif:
         err(rule, f"{rel}: test-policy must need `changes` and run under `!cancelled() && needs.changes.result == 'success'`")
     gate = jobs.get("ci-passed", {})
-    step = next((s for s in steps_of(gate) if isinstance(s, dict) and "SKIPPABLE" in (s.get("env") or {})), None)
-    if step is None:
-        err(rule, f"{rel}: ci-passed needs a step with env SKIPPABLE (the jobs a documentation-only change skips)")
-        return
-    env = step.get("env") or {}
-    skippable = str(env.get("SKIPPABLE", "")).split()
-    if sorted(skippable) != sorted(gated):
-        err(rule, f"{rel}: ci-passed SKIPPABLE {sorted(skippable)} != the jobs gated on `changes` {sorted(gated)}")
-    if "needs.changes.outputs.code" not in str(env.get("CODE")) or "$CODE == false" not in str(step.get("run", "")):
-        err(rule, f"{rel}: ci-passed must accept a SKIPPABLE skip only when CODE (needs.changes.outputs.code) is false")
-    if sorted(str(env.get("WSL_SKIPPABLE", "")).split()) != sorted(wsl_gated):
-        err(rule, f"{rel}: ci-passed WSL_SKIPPABLE must be the jobs gated on `needs.changes.outputs.wsl` {sorted(wsl_gated)}")
-    if "needs.changes.outputs.wsl" not in str(env.get("WSL")) or "$WSL != true" not in str(step.get("run", "")):
-        err(rule, f"{rel}: ci-passed must accept a WSL_SKIPPABLE skip only when WSL (needs.changes.outputs.wsl) is not true")
+    step = next((s for s in steps_of(gate) if isinstance(s, dict) and "GATES" in (s.get("env") or {})), {})
+    pairs = str((step.get("env") or {}).get("GATES", "")).split()
+    if sorted(pairs) != sorted(f"{job}={output}" for job, output in JOB_GATES.items()):
+        err(rule, f"{rel}: ci-passed GATES must be the pairs of JOB_GATES in ci/ci-lint.py, found {pairs}")
+    if "ci/ci-passed.sh" not in str(step.get("run", "")) or "toJSON(needs)" not in str((step.get("env") or {}).get("NEEDS")):
+        err(rule, f"{rel}: ci-passed must judge `toJSON(needs)` with ci/ci-passed.sh")
+    if "ci/ci-passed.sh --selftest" not in job_runs(gate):
+        err(rule, f"{rel}: ci-passed must run `ci/ci-passed.sh --selftest`")
+    if gate.get("name") != CI_PASSED_NAME:
+        err(rule, f"{rel}: ci-passed must be called `{CI_PASSED_NAME}`: a draft's partial run must not satisfy the ruleset")
 
 
 def check_mutants_pr(rel: str, jobs: dict) -> None:
@@ -409,8 +445,6 @@ def check_mutants_pr(rel: str, jobs: dict) -> None:
         if job is None:
             err(rule, f"{rel}: job `{name}` is missing")
             continue
-        if "pull_request" not in str(job.get("if", "")):
-            err(rule, f"{rel}: {name} needs `if: ... github.event_name == 'pull_request'`")
         if "continue-on-error" in job:
             err(rule, f"{rel}: {name} must not set continue-on-error")
     if any(n not in jobs for n in names):
@@ -435,8 +469,8 @@ def check_mutants_pr(rel: str, jobs: dict) -> None:
 
     # plan: one diff against the PR's base commit, shared with every shard; the matrix comes from the mutant count.
     pruns = job_runs(plan)
-    if not re.search(r'git diff "\$BASE"\.\.\.HEAD', pruns) or "github.event.pull_request.base.sha" not in json.dumps(plan):
-        err(rule, f"{rel}: mutants-pr-plan must diff against `github.event.pull_request.base.sha` (`git diff \"$BASE\"...HEAD`), not a moving ref")
+    if not re.search(r'ci/mutants-critical-diff\.sh "\$BASE"\.\.\.HEAD', pruns) or "github.event.pull_request.base.sha" not in json.dumps(plan):
+        err(rule, f"{rel}: mutants-pr-plan must diff against `github.event.pull_request.base.sha` (`ci/mutants-critical-diff.sh \"$BASE\"...HEAD`), not a moving ref")
     if not re.search(r"ci/mutants-pr-plan\.sh\b", pruns):
         err(rule, f"{rel}: mutants-pr-plan must run ci/mutants-pr-plan.sh")
     outs = plan.get("outputs") or {}
@@ -518,7 +552,7 @@ def check_ui_suite(rel: str, jobs: dict) -> None:
     linux_container = container_of(jobs.get("linux", {}))
     for name, recipe, budget, env in (
         ("ui-linux", "just ui-soft-vk", "ci/budget.sh ui-linux 600 ", {}),
-        ("ui-windows", "just ui-test", "ci/budget.sh ui-windows 900 ", {"ZOOKEEPR_TEST_UI_BACKEND": "no-gpu"}),
+        ("ui-windows", "ci/run-archived.sh test-bins ui-test", "ci/budget.sh windows 900 ", {"ZOOKEEPR_TEST_UI_BACKEND": "no-gpu"}),
     ):
         job = jobs.get(name)
         if job is None:
@@ -592,8 +626,6 @@ def check_e2e_pr_shape(rel: str, jobs: dict) -> None:
         n = job.get("needs")
         return [n] if isinstance(n, str) else list(n or [])
 
-    am = re.search(r"--features (\S+)", (ROOT / "ci/nextest-archive.sh").read_text())
-    archive_features = am.group(1) if am else "<ci/nextest-archive.sh --features>"
     for name, os_name, bundle, budget in (
         ("linux", "linux", "test-bins-linux", None),
         ("windows", "windows", "test-bins-windows", None),
@@ -602,14 +634,13 @@ def check_e2e_pr_shape(rel: str, jobs: dict) -> None:
         if job is None:
             continue
         runs = job_runs(job)
-        # The unit tier out of the archive just built, and the doctests with the archive's features: nothing builds twice.
-        doctest = f"cargo test --locked --workspace --doc --features {archive_features}"
-        for cmd in ("ci/run-archived.sh test-bins test-unit", "just e2e-build", "ci/nextest-archive.sh", doctest):
+        # The unit tier out of the archive just built, and the doctests with the archive's build: nothing builds twice.
+        for cmd in ("ci/run-archived.sh test-bins test-unit", "just e2e-build", "ci/nextest-archive.sh", "just test-doc"):
             if not re.search(rf"^\s*{re.escape(cmd)}(\s|$)", runs, re.M):
                 err(rule, f"{rel}: job `{name}` must run `{cmd}`")
         if bundle not in job_artifacts(job, "upload"):
             err(rule, f"{rel}: job `{name}` must upload the `{bundle}` artifact")
-        cache = [s for s in steps_of(job) if isinstance(s, dict) and str(s.get("uses", "")).startswith("Swatinem/rust-cache@")]
+        cache = [s for s in steps_of(job) if isinstance(s, dict) and s.get("uses") == CACHE_ACTION]
         cache_id = cache[0].get("id") if cache else None
         if not cache_id or f"steps.{cache_id}.outputs.cache-hit" not in str((job.get("outputs") or {}).get("warm", "")):
             err(rule, f"{rel}: job `{name}` must export `outputs.warm` from its rust-cache step's `cache-hit`")
@@ -629,12 +660,13 @@ def check_e2e_pr_shape(rel: str, jobs: dict) -> None:
         # The Linux job is a root container: the suites run as `zk` (permission tests mean nothing as root).
         as_user = "ci/as-user.sh zk " if linux else ""
         steps = [s for s in steps_of(job) if isinstance(s, dict)]
-        for recipe in ("test-int", "e2e --tier fast"):
+        # A draft's selection reaches the Linux suites (`all` on a full run); Windows runs all of them or none.
+        for recipe in ('test-int "$INT"', 'e2e --tier fast "$E2E"') if linux else ("test-int", "e2e --tier fast"):
             want = f"{as_user}ci/run-archived.sh test-bins {recipe}"
             found = [s for s in steps if re.search(rf"^\s*{re.escape(want)}\s*$", str(s.get("run", "")), re.M)]
             if not found:
                 err(rule, f"{rel}: job `{name}` must run `{want}`")
-            elif recipe != "test-int" and "!cancelled()" not in str(found[0].get("if", "")):
+            elif not recipe.startswith("test-int") and "!cancelled()" not in str(found[0].get("if", "")):
                 err(rule, f"{rel}: job `{name}` must run `{recipe}` under `if: ${{{{ !cancelled() }}}}` (it runs when the int suites fail)")
         if not re.search(rf"ci/budget\.sh {build} {limit} \"\$\{{\{{ needs\.{build}\.outputs\.warm \}}\}}\"", job_runs(job)):
             err(rule, f"{rel}: job `{name}` must run `ci/budget.sh {build} {limit} \"${{{{ needs.{build}.outputs.warm }}}}\"` (runtime budget)")
@@ -712,9 +744,9 @@ def check_ci_image(linux_image) -> None:
             err(rule, f"ci-image.yml must publish on a push that changes {path} (an image input)")
 
 
-def check_mutants_nightly(rel: str, doc, pins: dict) -> None:
-    """mutants-nightly-shape (AC-BUILD-25, M2.X2)."""
-    rule = "mutants-nightly-shape"
+def check_mutants_weekly(rel: str, doc, pins: dict) -> None:
+    """mutants-weekly-shape (AC-BUILD-25, M2.X2)."""
+    rule = "mutants-weekly-shape"
     jobs = doc.get("jobs") or {}
     check_toolchain_pins(rel, doc, pins)
 
@@ -819,8 +851,8 @@ def main() -> int:
     actions = sorted((ROOT / ".github/actions").glob("*/action.yml"))
     if not (ROOT / ".github/workflows/ci.yml").exists():
         err("ci-jobs", ".github/workflows/ci.yml does not exist")
-    if not (ROOT / ".github/workflows/mutants-nightly.yml").exists():
-        err("mutants-nightly-shape", ".github/workflows/mutants-nightly.yml does not exist")
+    if not (ROOT / ".github/workflows/mutants-weekly.yml").exists():
+        err("mutants-weekly-shape", ".github/workflows/mutants-weekly.yml does not exist")
     for path in workflows:
         rel = str(path.relative_to(ROOT))
         text = path.read_text()
@@ -831,8 +863,10 @@ def main() -> int:
         if path.name == "ci.yml":
             check_ci_yml(rel, text, doc, pins)
             ci_doc = doc
-        if path.name == "mutants-nightly.yml":
-            check_mutants_nightly(rel, doc, pins)
+        if path.name == "mutants-weekly.yml":
+            check_mutants_weekly(rel, doc, pins)
+        if path.name in ("mutants-weekly.yml", "e2e-nightly.yml"):
+            check_scheduled(rel, doc)
     for path in actions:
         doc = load_yaml(path)
         if doc is not None:

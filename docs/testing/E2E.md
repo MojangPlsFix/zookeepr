@@ -34,7 +34,7 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 | Tier | PR Linux (`ubuntu-24.04`, pinned `ubuntu:22.04` container) | PR Windows (`windows-2025`) | Nightly Linux | Nightly Windows | Nightly Windows + WSL1 (`e2e-wsl`, also PRs that change WSL code) | Release (`release.yml`) |
 |---|---|---|---|---|---|---|
 | unit + integration-fast | all | all | — (PR covers it) | — | — | via the release builds' test step |
-| mutation (D18a) | `mutants-pr` on changed code (M0.B10) | — | `mutants-nightly.yml` (16 shards; M2.X2) | — | — | `mutation-gate` (M2.X2) |
+| mutation (D18a) | `mutants-pr` on changed code of the critical modules (M0.B10) | — | — (`mutants-weekly.yml`, 16 shards on Saturdays; M2.X2) | — | — | `mutation-gate` (M2.X2) |
 | int | `pr` scale, all Linux suites | Windows suites at `pr` scale (INT-16, Windows parts of INT-03/05/07) | `nightly` scale, 4 shards, plus `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix` | `nightly` scale, all Windows suites | real-WSL legs of INT-13 | — |
 | e2e | fast tier: E2E-01 … E2E-12, E2E-14 (10 MB), E2E-15 (pseudo-WSL), E2E-16, E2E-17 (M1 runs only E2E-03, E2E-04 step 1 and E2E-11, see the milestone note below) | fast subset: E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | full tier, all Linux journeys, 4 shards; `flake-hunt` (fast tier × 5 seeds, M2) | full: every journey with a Windows column, E2E-13 complete | the `wsl` tests of E2E-20 … E2E-23 and the WSL variants of E2E-03, E2E-04, E2E-14, E2E-15 | `e2e-gate`: the tagged commit's nightly results must be green, and a stable tag needs the local WSL2 record (§5.3) |
 | manual | — | — | — | — | automated *prechecks* of some manual WSL criteria (§3.3) | M5.X3, M5.X4 checklists |
@@ -45,10 +45,12 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 
 ### 1.3 Runtime budget for the PR fast tier
 
+The PR columns are those of a PR that is ready for review. A draft runs the part `ci/affected.py` picks for its changes, on Windows only for platform code (DECISIONS 2026-12-25 "Development speed").
+
 Push to all required Linux checks green: **≤ 10 min** with a warm cache. `ci/budget.sh` counts the time from the start of the build job, without a job's own wait for a runner: that depends on what else is running, not on the tests.
-- `linux` builds once: workspace (default features) plus the `test-hooks` binaries, the app with `ui-test,test-hooks`, the testkit helper binaries, and a nextest archive (`cargo nextest archive`). Target ≤ 4 min warm.
+- `linux` builds once: the workspace with all features (the justfile's `TEST_BUILD`), its binaries and a nextest archive (`cargo nextest archive`). Target ≤ 4 min warm.
 - Warm includes `libghostty-vt.a`. Every Linux job restores it from the Actions cache (`.github/actions/vt-lib`, keyed on the source and deps pins, the `vt-lib` recipe, `ci/fetch.sh` and the Zig version) before it builds. rust-cache does not keep the ghostty-vt-sys build script's own Zig build, and that build takes 160 to 270 s per job, up to half of `linux`.
-- Then, in parallel, each reusing the archive: `int-e2e-linux` (the int suites, then the fast e2e tier), `ui-linux-*`, `mutants-pr`. Each ≤ 5 min.
+- Then `int-e2e-linux` reuses the archive (the int suites, then the fast e2e tier): ≤ 5 min. `ui-linux` and `mutants-pr` build for themselves beside it.
 - Windows PR: ≤ 15 min wall clock (MSVC builds are slower), test time ≤ 6 min. It is required as well (D18b).
 
 A job over budget fails with `budget exceeded` (not a retry). The fix is sharding, moving a check to its lowest tier, or moving a journey to nightly with the user's agreement. Assertions are never removed to save time.
@@ -1219,7 +1221,7 @@ These hold the integration criteria that no journey and no named suite above cov
 **`test-weekly.yml`** (Mondays 06:00 UTC):
 - `flake-review` builds `flake-report.md` from the last 7 nightlies and the `main` PR runs (§5.6).
 
-**`ci.yml`** also runs `e2e-wsl` (the same job, `pr` scale) on a pull request when `ci/changes.sh` reports a WSL-relevant change (`wsl=true`: the app's WSL and connection code, the daemon's IPC, keeper, environment and layout code, the protocol, the WSL tests and `ci/wsl/`); `ci-passed` accepts its skip only then.
+**`ci.yml`** also runs `e2e-wsl` (the same job, `pr` scale) on a pull request that is ready for review when `ci/affected.py` reports a WSL-relevant change (`wsl=true`: the app's WSL and connection code, the daemon's IPC, keeper, environment and layout code, the protocol, the WSL tests and `ci/wsl/`); `ci-passed` accepts its skip only then.
 
 **`macos-spike.yml`** (`workflow_dispatch` only, required by nothing): builds libghostty-vt and the core crates on an Apple Silicon runner, then runs the PTY and daemon smoke as far as they get. macOS is not supported (D3); see `docs/research/darwin-port.md`.
 
@@ -1321,11 +1323,13 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 ## 6. Self-validation loop for the implementation agent
 
+**After the last edit** `just test-affected` runs what `ci/affected.py` picks for the changed files; this table is for work in progress and for new entries of that map.
+
 **Which tier for which change:**
 
 | Change touches | Run while working | Before hand-off |
 |---|---|---|
-| Pure logic (`core/`, `agent/`, `usage/`, `git/` parsers, `worktree/` decisions, `cli/` mapping, `zookeepr-proto`, app `vm/`) | `just test-unit <crate>` | `just mutants-diff` (no missed mutants), plus the journeys that list the task's ACs |
+| Pure logic (`core/`, `agent/`, `usage/`, `git/` parsers, `worktree/` decisions, `cli/` mapping, `zookeepr-proto`, app `vm/`) | `just test-unit <crate>` | `just mutants-diff` for a module of `ci/mutants-critical.txt`, plus the journeys that list the task's ACs |
 | Frame codec or protocol | `just test-unit zookeepr-proto`, `just test-int INT-01` | `just test-int INT-03`, `just e2e E2E-03` |
 | Daemon lifecycle, persistence, resume | `just test-int core` | `just e2e E2E-04 E2E-05 E2E-16` (+ E2E-06 for upgrade code) |
 | PTY, VT, attach, input | `just test-int pty` | `just test-int INT-03`, `just e2e E2E-03 E2E-14` |
@@ -1452,7 +1456,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 | INT-15 App-side integration | AC-PKG-16, AC-PKG-17, AC-PKG-18, AC-PROJ-32 |
 | INT-16 Windows platform | AC-ENV-09, AC-PKG-27, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-PTY-35, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52 |
 | † `linux`, `smoke-2204`, `windows`, `deny`, `test-policy`/`ci-lint` jobs | AC-BUD-16, AC-PKG-28, AC-BUILD-01, AC-BUILD-02, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-08, AC-BUILD-09, AC-BUILD-10, AC-BUILD-12, AC-BUILD-13, AC-BUILD-14, AC-BUILD-15, AC-BUILD-16, AC-BUILD-18, AC-BUILD-20, AC-BUILD-27, AC-BUILD-28, AC-BUILD-29, AC-BUILD-30, AC-CORE-35, AC-LIC-01, AC-LIC-02, AC-LIC-04, AC-LIC-05, AC-LIC-06, AC-LIC-08, AC-LIC-09, AC-PTY-03, AC-VT-01, AC-VT-05, AC-VT-08, AC-VT-10, AC-VT-11, AC-PKG-29 |
-| † `mutants-pr` and `mutants-canary` jobs, `mutants-nightly.yml` (D18a, §5.5) | AC-BUILD-21, AC-BUILD-22, AC-BUILD-23, AC-BUILD-24, AC-BUILD-25, AC-BUILD-26 |
+| † `mutants-pr` and `mutants-canary` jobs, `mutants-weekly.yml` (D18a, §5.5) | AC-BUILD-21, AC-BUILD-22, AC-BUILD-23, AC-BUILD-24, AC-BUILD-25, AC-BUILD-26 |
 | † `release.yml` jobs | AC-BUILD-19, AC-LIC-03, AC-PKG-01, AC-PKG-02, AC-PKG-03, AC-PKG-04, AC-PKG-05, AC-PKG-06, AC-PKG-14, AC-PKG-15, AC-PKG-22 |
 | `dogfood-linux`, `dogfood-windows` jobs (`just dogfood-check`, `docs/dogfooding.md`) | AC-CLI-44, AC-ENV-21, AC-ENV-22 |
 | `just perf` / `just perf-win` (perf harness, `docs/perf.md`) | AC-BUD-09, AC-BUD-10, AC-BUD-11, AC-BUD-14, AC-BUD-19, AC-BUD-23, AC-WSL-07, AC-WSL-44 |
