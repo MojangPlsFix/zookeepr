@@ -1,5 +1,5 @@
-//! The search field and the categories of the settings page (AC-CONFIG-15, AC-CONFIG-16): a column at its left, in a
-//! narrow page a line of words above the rows that wraps.
+//! The search field and the categories of the settings page (AC-CONFIG-15, AC-CONFIG-16): a column at its left with
+//! the version at its foot, in a narrow page a line of words above the rows that wraps.
 
 use gpui::{
     AnyElement, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Role,
@@ -21,19 +21,38 @@ const CATEGORIES: &str = "Categories";
 /// The project filter's line (`ui/panel_filter.rs`).
 pub(super) const SEARCH_HEIGHT: f32 = 28.0;
 const SEARCH_MARGIN: f32 = 4.0;
+/// How far the version reaches into the gap before the rows: `DEV` still fits.
+const INTO_GAP: f32 = 12.0;
+/// The version among the column's parts.
+pub(super) const FOOT: usize = 3;
 
 impl SettingsView {
-    /// Its text starts where the title's does, its fills and the field's line a gap before that.
+    /// Its text starts where the title's does, its fills and the field's line a gap before that. The version may go on into
+    /// the gap before the rows. A window too low for the column scrolls it.
     pub(super) fn side(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let search = self.search_field(window, cx);
+        let list = self.category_list(window, cx);
         let side = div().flex_none().flex().flex_col();
-        let side = if self.narrow {
-            side.w_full().px(px(PADDING - COLUMN_GAP)).pb(px(COLUMN_GAP))
-        } else {
-            side.w(px(SIDE_WIDTH - PADDING + COLUMN_GAP))
-                .ml(px(PADDING - COLUMN_GAP))
-        };
-        side.child(self.search_field(window, cx))
-            .child(self.category_list(window, cx))
+        if self.narrow {
+            return side
+                .w_full()
+                .px(px(PADDING - COLUMN_GAP))
+                .pb(px(COLUMN_GAP))
+                .child(search)
+                .child(list)
+                .into_any_element();
+        }
+        let part = || div().flex_none().w(px(SIDE_WIDTH - PADDING + COLUMN_GAP));
+        side.id("settings.side")
+            .w(px(SIDE_WIDTH - PADDING + COLUMN_GAP + INTO_GAP))
+            .ml(px(PADDING - COLUMN_GAP))
+            .mr(px(-INTO_GAP))
+            .overflow_y_scroll()
+            .track_scroll(&self.side_scroll)
+            .child(part().child(search))
+            .child(part().child(list))
+            .child(div().flex_1().min_h(px(COLUMN_GAP)))
+            .child(self.foot(window, cx))
             .into_any_element()
     }
 

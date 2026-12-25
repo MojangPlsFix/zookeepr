@@ -2365,8 +2365,15 @@ On 2026-12-25, after a Windows notification of a new version: annoying. Amends "
 
 (The user: a footer with the version info, in gray, as other apps have. AC-CONFIG-19. The rest is the agent's.)
 
-- **It ends the scrolled rows of every category**, so it takes no room from them in a small window. ↑/↓ and `End` stay among the
-  rows; `Tab` reaches it.
+- **Its shape** **[user, 2026-12-25]** ("new footer looks shit", of a line below the rows with an underlined link, which grew with
+  every core of another version): as in Discord, two small quiet lines at the foot of the categories' column, `zookeepr <version>` and
+  `<build> · <system>`, and nothing else. A click copies the whole text as before. `What's new` is a quiet button in the version's
+  row, and a core of another version is told in its environment's row.
+- **In a narrow page** **[user, 2026-12-25]** one centred line ends the scrolled rows, so it takes no room from them. ↑/↓ and `End` stay
+  among the rows; `Tab` reaches it after them in both shapes.
+- (agent) The lines are `colors.muted`: `colors.faint` is for icons and has too little contrast for text. `What's new` gives way to
+  `Update now`, beside which it would seem to be about the newer release. This computer's own core has no row there; the banner above
+  its terminals tells it, and the copied text.
 - **The build is the hash of `zookeepr --version`**, known once the native environment's link has started. Windows 11 calls itself
   Windows 10 in the registry, so its build number decides.
 - **What is copied names nobody**: a distro and a server can be called after a person or a company, so the text has only their kind.
