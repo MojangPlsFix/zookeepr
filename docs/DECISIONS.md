@@ -1004,6 +1004,8 @@ From the user's request for commit rules "so things like lint do not fail on Git
   and each device's access can be taken back.
 - **No cloud** (user, 2026-12-25): no relay, account or server of ours. zookeepr serves the app itself, off until the
   user turns it on. Away from home the user brings an own VPN (Tailscale, WireGuard); the guide says how.
+- **What was planned as alpha 7 ships in alpha 6** (user, 2026-12-25): one release instead of two in a day. Where a section of that day
+  says "alpha 7", it means alpha 6; the web app is the next one.
 - **The page is built with SolidJS and TypeScript** (user, 2026-12-25: "maybe we should use some framework", "ok plan that in"),
   not by hand as in the trial of `spikes/w-web.md`, whose other findings stand: libghostty on the PC sends rows of text, no
   xterm.js. (Agent) Vite builds it into the program, so a user needs nothing; no Tailwind, colours and sizes come from

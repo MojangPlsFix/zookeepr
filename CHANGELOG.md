@@ -7,36 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0-alpha.7] - 2026-12-25
-
-### In short
-
-- OpenCode 1 and 2 as an agent, like Claude Code.
-- Files up to 1 GiB can be sent to a server, with progress and Cancel.
-- Agents can change settings, such as the font size. You see each change.
-- Two computers on one server no longer change each other's settings, and "Mark as unread" stays.
-
-### New
-
-- Agents can read and change settings with `zookeepr config`, such as the font size or a shortcut. You see each change.
-- OpenCode 1 and 2 as an agent, like Claude Code: new tab, status, image paste, updates, and back in its session after a restart.
-- Files you send to a server show their progress and can be cancelled, and may now be up to 1 GiB.
-
-### Fixed
-
-- With two computers on one server, both keep fresh Git state, and a computer that reconnects no longer changes the other's settings.
-- "Mark as unread" is no longer undone by what you do in zookeepr on another computer.
-- A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
-
 ## [0.1.0-alpha.6] - 2026-12-25
 
 ### In short
 
 - Linux servers over SSH: click + on the left and type user@server. Your terminals and agents there keep running when you disconnect.
+- OpenCode 1 and 2 as an agent, like Claude Code.
 - Right-click Windows, a WSL distro or a server on the left to give it a name, an icon and a colour.
 - Add your own programs to the + menu, for example lazygit.
 - zookeepr looks for updates every hour, without a Windows notification. "Check now" is in the settings.
-- Agents can add and manage servers with `zookeepr env`. Passwords and fingerprints always stay with you.
+- Agents can manage servers and change settings for you. Passwords and fingerprints always stay with you.
 
 ### New
 
@@ -48,11 +28,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Your own programs in the new-tab menu and the palette: add them as [[programs]] with a name and a command in config.toml.
 - Agents can start your own programs by name with `zookeepr terminal new --program`.
 - When a server is away, zookeepr says why, keeps trying, and shows its projects meanwhile. Nothing you type is sent late.
-- Pictures and files pasted or dropped into a terminal on a server are sent there, and their path is typed.
 - The settings page ends with zookeepr's version, build and system; a click copies them for a bug report.
 - When you connect to a server, zookeepr shows its password question and its fingerprint in the window.
 - Use a server from two computers: a terminal moves to where you open it, and what you stop on one is not started by the other.
 - zookeepr looks for a new version every hour, and at once with Check now on the settings page or Check for updates in the palette.
+- Agents can read and change settings with `zookeepr config`, such as the font size or a shortcut. You see each change.
+- OpenCode 1 and 2 as an agent, like Claude Code: new tab, status, image paste, updates, and back in its session after a restart.
+- Pictures and files up to 1 GiB pasted or dropped into a terminal on a server are sent there, with progress and Cancel, and their path is typed.
 
 ### Changed
 
@@ -70,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A Windows terminal keeps its lines in place when the window grows, so the next command is no longer drawn over old output.
 - Uninstalling with --purge or -Purge deletes only what is zookeepr's, also where its folders are links or lie elsewhere.
 - With the window closed, zookeepr no longer starts a WSL distro again that you stopped, for example with `wsl --shutdown`.
+- A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
 
 ## [0.1.0-alpha.5] - 2026-12-24
 
