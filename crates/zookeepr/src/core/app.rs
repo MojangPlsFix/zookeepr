@@ -52,6 +52,15 @@ pub fn older(id: u64, same: impl IntoIterator<Item = u64>) -> Option<Vec<u64>> {
     Some(older)
 }
 
+/// How long an app may owe an answer to a terminal's output before nobody is taken to look at its window. A healthy one
+/// answers within a frame; a computer that sleeps, a frozen window or a dead network does not.
+pub const SILENT_MS: u64 = 10_000;
+
+/// Whether a client that owes its answer since `owed_ms` is silent at `now_ms`.
+pub fn silent(owed_ms: Option<u64>, now_ms: u64) -> bool {
+    owed_ms.is_some_and(|owed| now_ms.saturating_sub(owed) >= SILENT_MS)
+}
+
 /// Where an app-only event that asks for a window goes: the current app connection, once it has subscribed.
 pub fn target(current: Option<&AppConn<'_>>) -> Option<u64> {
     current.filter(|conn| conn.subscribed).map(|conn| conn.id)

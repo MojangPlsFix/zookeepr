@@ -2133,6 +2133,11 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   - *What tells something goes to every app*: notifications, an agent's question or result, the errors. An answer on one leaves the
     notification on the other. A tab counts as seen while any app shows it in a focused window, and one that another app took is
     not shown. *What asks for a window* (`--focus`, a second start of the app) goes to the app whose window had the focus last.
+  - *A computer that sleeps looks at nothing.* Its connection stays for many minutes, and with it its last `app.view`. So the core
+    takes a tab out of that view when another app opens it, and passes over an app that has left live output unanswered for
+    10 s: a healthy one credits it within a frame. The first thing heard from it shows its window again. No timer and no question to
+    the app: a terminal that prints nothing asks for no answer, so an app that froze less than 10 s before the result still
+    counts, and so does one whose agent printed nothing between the freeze and the result.
   - *"Quit and stop all terminals" holds for all of them.* `core.stop {for_good:true}` makes the core tell the other apps
     (`core.stopped`) before it goes. They say that everything was stopped from another computer, with "Start again", and wait for
     that. Any other end connects again as before: a restart, an update, a signal, and `zookeepr core stop`, which is how

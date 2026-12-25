@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use zookeepr_proto::handshake::Role;
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{AppView, EventBody};
 
 use super::super::conn::encode;
@@ -11,13 +12,17 @@ use super::{ClientId, EventRef, Hub, Registry};
 use crate::core::app::{self, AppConn};
 
 impl Registry {
+    /// The app connections. One that is silent shows nothing: its last view is from before it went to sleep.
     fn apps(&self) -> impl Iterator<Item = AppConn<'_>> {
-        let conns = self.clients.iter().map(|(&id, e)| AppConn {
-            id,
-            role: e.role,
-            subscribed: e.subscribed,
-            view: e.view.as_ref(),
-            focused: e.focused,
+        let conns = self.clients.iter().map(|(&id, e)| {
+            let silent = e.queue.silent();
+            AppConn {
+                id,
+                role: e.role,
+                subscribed: e.subscribed,
+                view: e.view.as_ref().filter(|_| !silent),
+                focused: if silent { 0 } else { e.focused },
+            }
         });
         conns.filter(|conn| conn.role == Some(Role::App))
     }
@@ -49,6 +54,20 @@ impl Hub {
                 entry.focused = order;
             }
             entry.view = Some(view);
+        }
+    }
+
+    /// Client `id`'s last `app.view`.
+    pub(crate) fn view_of(&self, id: ClientId) -> Option<AppView> {
+        self.lock().clients.get(&id).and_then(|entry| entry.view.clone())
+    }
+
+    /// Another app has `terminal` now: client `id` shows it no more, also when it sleeps and cannot say so.
+    pub(crate) fn unshow(&self, id: ClientId, terminal: &TerminalId) {
+        let mut reg = self.lock();
+        let view = reg.clients.get_mut(&id).and_then(|entry| entry.view.as_mut());
+        if let Some(view) = view.filter(|view| view.visible_terminal.as_ref() == Some(terminal)) {
+            view.visible_terminal = None;
         }
     }
 

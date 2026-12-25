@@ -23,6 +23,10 @@ pub trait Outlet: Send + Sync {
     /// Runs `done` on the client's writer once everything queued before it is written to the socket; `false`
     /// (and `done` dropped) once the client is gone.
     fn after_written(&self, done: Box<dyn FnOnce() + Send>) -> bool;
+    /// Live bytes went out: the client answers with their `CREDIT` once it has taken them.
+    fn owes_credit(&self) {}
+    /// A stream ended, and with it the credit still due on it.
+    fn owes_nothing(&self) {}
 }
 
 /// One attachment: the client connection and the stream id the daemon gave it there.
@@ -63,7 +67,9 @@ impl Streams {
 
     /// Attaches `key` (`owner` as [`owner::is_owner`] decided): a stale owner on another connection is superseded,
     /// one on the same connection demoted. The paint goes out now if `vt` is at a boundary, else at the next one.
-    pub fn attach(&mut self, vt: &Terminal, key: Key, outlet: Arc<dyn Outlet>, owner: bool) {
+    /// Returns the connections it was taken from.
+    pub fn attach(&mut self, vt: &Terminal, key: Key, outlet: Arc<dyn Outlet>, owner: bool) -> Vec<u64> {
+        let mut taken = Vec::new();
         for old in &mut self.list {
             match owner::displace(key.conn, owner, old.key.conn, old.owner) {
                 Displace::Keep => {}
@@ -71,6 +77,7 @@ impl Streams {
                 Displace::Supersede => {
                     let emit = old.flow.abort(CloseReason::Superseded);
                     send(old, emit.into_iter().collect());
+                    taken.push(old.key.conn);
                 }
             }
         }
@@ -86,6 +93,7 @@ impl Streams {
         paint(vt, &mut new, &self.on_written);
         self.list.push(new);
         self.prune();
+        taken
     }
 
     /// `bytes` were just parsed into `vt`: live streams get them within their window; waiting streams are painted
@@ -97,6 +105,7 @@ impl Streams {
                 let mut frames = Vec::with_capacity(n + n.div_ceil(DATA_CHUNK) * HEADER_LEN);
                 encode_data(&mut frames, att.key.stream, &bytes[..n]);
                 push(att, frames);
+                att.outlet.owes_credit();
             }
             paint(vt, att, &self.on_written);
         }
@@ -194,14 +203,26 @@ fn send(att: &mut Attachment, emits: Vec<Emit>) {
     }
     let stream = att.key.stream;
     let mut frames = Vec::new();
+    let (mut live, mut closed) = (false, false);
     for emit in emits {
         match emit {
-            Emit::Data(bytes) => encode_data(&mut frames, stream, &bytes),
+            Emit::Data(bytes) => {
+                live = true;
+                encode_data(&mut frames, stream, &bytes);
+            }
             Emit::Size(size) => Frame::size_applied(stream, size).encode_into(&mut frames),
-            Emit::Close(reason) => Frame::close(stream, Some(&reason)).encode_into(&mut frames),
+            Emit::Close(reason) => {
+                closed = true;
+                Frame::close(stream, Some(&reason)).encode_into(&mut frames);
+            }
         }
     }
     push(att, frames);
+    if closed {
+        att.outlet.owes_nothing();
+    } else if live {
+        att.outlet.owes_credit();
+    }
 }
 
 /// Paints `att` if a paint is due and `vt` is at a boundary with a continuation (or the program ended): an initial
