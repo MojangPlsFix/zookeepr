@@ -335,6 +335,15 @@ case_purge_and_autostart() {
     run "$rel/install.sh" >/dev/null 2>&1; run "$rel/install.sh" --uninstall --purge >/dev/null 2>&1 || bad "purge failed"
     [[ ! -e $home/.local/state/zookeepr && ! -e $home/.config/zookeepr && ! -e $home/$share/zookeepr ]] || bad "purge left data"
     [[ -f $home/.config/autostart/zookeepr.desktop ]] || bad "purge removed the user's own autostart file"
+    # An empty autostart folder goes only when the app made it.
+    local made
+    for made in true false; do
+        printf 'X-Zookeepr-Managed=true\nX-Zookeepr-Made-Folder=%s\n' "$made" >"$home/.config/autostart/zookeepr.desktop"
+        run "$rel/install.sh" >/dev/null 2>&1; run "$rel/install.sh" --uninstall >/dev/null 2>&1 || bad "uninstall failed"
+        [[ -d $home/.config/autostart ]] && now=false || now=true
+        [[ $now == "$made" ]] || bad "the autostart folder, made by the app: $made, gone: $now"
+        mkdir -p "$home/.config/autostart"
+    done
 }
 
 # AC-SSH-85: a folder that a link or an XDG variable puts elsewhere loses what is zookeepr's and nothing else.

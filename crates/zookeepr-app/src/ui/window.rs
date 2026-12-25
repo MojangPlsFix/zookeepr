@@ -216,6 +216,10 @@ impl autostart::Store for LoginStore {
         }
     }
 
+    fn has_folder(&self, at: &Location) -> bool {
+        matches!(at, Location::File(path) if path.parent().is_some_and(Path::is_dir))
+    }
+
     fn write(&mut self, at: &Location, contents: &str) -> io::Result<()> {
         match at {
             Location::File(path) => {

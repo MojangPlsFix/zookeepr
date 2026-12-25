@@ -28,6 +28,8 @@ pub const RUN_VALUE: &str = "zookeepr";
 pub const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 /// The line that marks an autostart entry as the app's own.
 pub const MARKER: &str = "X-Zookeepr-Managed=true";
+/// The line that says that the app made the folder of the entry too: `install.sh --uninstall` removes it when it is empty.
+pub const MADE_FOLDER: &str = "X-Zookeepr-Made-Folder=true";
 /// The isolated home's registration directory.
 pub const ISOLATED_DIR: &str = "autostart";
 
@@ -143,6 +145,8 @@ pub fn plan(os: Os, want: bool, existing: Option<&str>, desired: &str) -> Step {
 /// The registration storage: files and the Run value.
 pub trait Store {
     fn read(&self, at: &Location) -> io::Result<Option<String>>;
+    /// Whether the entry's folder is there; there is none to make for a Run value.
+    fn has_folder(&self, at: &Location) -> bool;
     /// Creates parent directories as needed.
     fn write(&mut self, at: &Location, contents: &str) -> io::Result<()>;
     fn remove(&mut self, at: &Location) -> io::Result<()>;
@@ -150,8 +154,16 @@ pub trait Store {
 
 /// Makes the registration at `at` follow `want` for the app at `exe`, returning what was done.
 pub fn reconcile(store: &mut dyn Store, os: Os, at: &Location, want: bool, exe: &str) -> io::Result<Step> {
-    let desired = entry(os, exe);
+    let mut desired = entry(os, exe);
     let existing = store.read(at)?;
+    let made = match &existing {
+        Some(entry) => entry.lines().any(|line| line == MADE_FOLDER),
+        None => !store.has_folder(at),
+    };
+    if os == Os::Linux && made {
+        desired.push_str(MADE_FOLDER);
+        desired.push('\n');
+    }
     let step = plan(os, want, existing.as_deref(), &desired);
     match step {
         Step::Write => store.write(at, &desired)?,
@@ -171,6 +183,7 @@ mod tests {
     struct Mem {
         entries: BTreeMap<String, String>,
         fail: bool,
+        no_folder: bool,
     }
 
     fn key(at: &Location) -> String {
@@ -187,7 +200,11 @@ mod tests {
             }
             Ok(self.entries.get(&key(at)).cloned())
         }
+        fn has_folder(&self, _: &Location) -> bool {
+            !self.no_folder
+        }
         fn write(&mut self, at: &Location, contents: &str) -> io::Result<()> {
+            self.no_folder = false;
             self.entries.insert(key(at), contents.to_owned());
             Ok(())
         }
@@ -278,6 +295,29 @@ mod tests {
             Step::Foreign
         );
         assert_eq!(fs.entries[&key(&at)], own);
+    }
+
+    /// Only a folder that the app made is noted, and a rewritten entry keeps the note.
+    #[test]
+    fn the_entry_says_who_made_its_folder() {
+        let at = Location::File("/home/u/.config/autostart/zookeepr.desktop".into());
+        for no_folder in [true, false] {
+            let mut fs = Mem {
+                no_folder,
+                ..Mem::default()
+            };
+            for (exe, step) in [(EXE, Step::Write), (EXE, Step::Keep), ("/new/app", Step::Write)] {
+                assert_eq!(reconcile(&mut fs, Os::Linux, &at, true, exe).expect("on"), step);
+                let noted = fs.entries[&key(&at)].lines().any(|line| line == MADE_FOLDER);
+                assert_eq!(noted, no_folder, "{exe}");
+            }
+        }
+        let mut registry = Mem {
+            no_folder: true,
+            ..Mem::default()
+        };
+        reconcile(&mut registry, Os::Windows, &Location::RunValue, true, EXE).expect("on");
+        assert_eq!(registry.entries[&key(&Location::RunValue)], entry(Os::Windows, EXE));
     }
 
     #[test]

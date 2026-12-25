@@ -2140,6 +2140,15 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   disk, `XDG_STATE_HOME`, `ZOOKEEPR_HOME` on Windows. The folder there may hold the user's own files, or be a project of his that is
   called zookeepr. The link goes, and the folder too when nothing else is in it. "Removed" and "purged" are said only of what is
   gone. A new state file needs its name in these rules, or a removal leaves it in such a folder.
+  - Beside `state` and `config` in a `ZOOKEEPR_HOME` only `core`, `run`, `bin` and `autostart` are looked at: zookeepr writes nothing
+    else there.
+  - On a server the core's own copy in `$XDG_DATA_HOME/zookeepr/core` goes too. An installation there (`.install-manifest`) is the
+    user's own, as one below the home is.
+  - A link is a junction or a symbolic link. A folder in OneDrive is a reparse point as well, and is none.
+- **The app leaves a zookeepr alone that was installed in a distro** (agent, 2026-12-26): beside an `.install-manifest`, or where
+  `bin/zookeepr` is a file, the deployment makes no link. A link to somewhere else is still replaced (AC-WSL-05).
+- **`~/.config/autostart` goes when the app made it and nothing else is in it** (agent, 2026-12-26): the app notes in its entry that it
+  made the folder (`X-Zookeepr-Made-Folder=true`). One from before has no note, and its folder stays.
 - **`install.ps1` takes no folder of the user's as its own** (agent, 2026-12-26). `-InstallDir`, and the `.old` and `.new` beside it,
   must be missing, empty, or a zookeepr; anything else is refused before something changes. Before, such a folder was moved aside
   and deleted.

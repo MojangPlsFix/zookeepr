@@ -10,6 +10,9 @@
 # One line for the app: removed, own (installed by hand, so it stays) or kept with the reason.
 say() { printf '\n%s %s\n' "$id" "$*"; }
 
+# Whether nobody holds the lock $1 any more. BusyBox has no `-w`; `core stop` has waited already.
+ended() { flock -w 10 "$1" true 2>/dev/null || flock -n "$1" true; }
+
 zookeepr_leaves() {
     set -eu
     id=${1:?} root=${2:?} isolated=${3:?}
@@ -43,17 +46,20 @@ zookeepr_leaves() {
     root=$HOME/$root
     state=${XDG_STATE_HOME:-} run=${XDG_RUNTIME_DIR:-}
     case $state in /*) ;; *) state=$HOME/.local/state ;; esac
-    state=$state/zookeepr run=$run/zookeepr
+    # A core there keeps its copy of itself where XDG_DATA_HOME says; the app installs below the home.
+    data=${XDG_DATA_HOME:-}
+    case $data in /*) ;; *) data=$HOME/.local/share ;; esac
+    state=$state/zookeepr run=$run/zookeepr data=$data/zookeepr
     if test "$isolated" = 1; then
         export ZOOKEEPR_HOME="$root"
-        state=$root/state run=$root/run
+        state=$root/state run=$root/run data=$root
     fi
 
     # The installer leaves this list, and what the app puts here is only a link into $root/core. Anything else is yours:
     # then zookeepr is a program of this computer too, with a window of its own perhaps.
     program=$root/bin/zookeepr
     own=no
-    if test -e "$root/.install-manifest"; then own=yes; fi
+    if test -e "$root/.install-manifest" || test -e "$data/.install-manifest"; then own=yes; fi
     if test -L "$program"; then
         case $(readlink "$program") in "$root/core"/*) ;; *) own=yes ;; esac
     elif test -e "$program"; then
@@ -76,7 +82,7 @@ zookeepr_leaves() {
                 ;;
         esac
         # The core holds this lock until it has ended.
-        if test -f "$state/core.lock" && command -v flock >/dev/null && ! flock -w 10 "$state/core.lock" true; then
+        if test -f "$state/core.lock" && command -v flock >/dev/null && ! ended "$state/core.lock"; then
             say kept 'its core is still running'
             return
         fi
@@ -84,6 +90,16 @@ zookeepr_leaves() {
             say kept 'its setup could not be taken out of your agents'
             return
         fi
+    fi
+
+    if test "$data" != "$root"; then
+        for path in "$data"/core/* "$data"/core/.[!.]*; do
+            if ours "core/${path##*/}" && test -e "$path" && ! drop "$path"; then
+                say kept "$path could not be deleted"
+                return
+            fi
+        done
+        rmdir -- "$data/core" "$data" 2>/dev/null || :
     fi
 
     # The programs last: a removal that breaks off before can be repeated.

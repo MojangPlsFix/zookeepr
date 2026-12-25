@@ -153,8 +153,12 @@ remove_files() {
     # The login entry the app wrote for itself (marker `X-Zookeepr-Managed=true`, AC-PKG-18) would start a deleted app.
     local autostart=$config/autostart/zookeepr.desktop
     if [[ -f $autostart ]] && grep -qx 'X-Zookeepr-Managed=true' "$autostart"; then
+        # The app notes there that it made the folder.
+        local made=0
+        if grep -qx 'X-Zookeepr-Made-Folder=true' "$autostart"; then made=1; fi
         rm -f -- "${autostart:?}"
         note "removed $autostart"
+        if ((made)); then rmdir -- "${autostart%/*}" 2>/dev/null || true; fi
     fi
     if ((purge)); then
         purge_folders

@@ -384,6 +384,47 @@ fn another_place_loses_only_zookeeprs_names() {
     assert_eq!(bed.mine(), mine);
 }
 
+/// What a core of a server with `XDG_DATA_HOME` put there goes too, and nothing beside it. An installation there is its
+/// user's own.
+#[test]
+fn the_cores_own_copy_goes_from_the_data_folder() {
+    let bed = Bed::new();
+    let mine = bed.mine();
+    let copy = bed.at("projects/zookeepr/core").join(KEY).join("zookeepr");
+    put(&copy, "");
+    let run = || {
+        let mut sh = bed.sh();
+        sh.env("XDG_DATA_HOME", bed.at("projects")).arg("-c").arg(bed.removal());
+        answer(&sh.output().must("sh"))
+    };
+    let manifest = bed.at("projects/zookeepr/.install-manifest");
+    put(&manifest, "");
+    assert_eq!(run(), "k7 own");
+    assert!(copy.exists() && bed.at(STATE).exists());
+    fs::remove_file(manifest).must("no installation");
+    assert_eq!(run(), "k7 removed");
+    assert!(!copy.exists());
+    assert_eq!(bed.mine(), mine);
+}
+
+/// BusyBox' `flock` knows no `-w`: a free lock is free there too, and a held one keeps everything.
+#[test]
+fn a_lock_is_read_without_the_option_that_busybox_lacks() {
+    let bed = Bed::new();
+    put(&bed.at(STATE).join("core.lock"), "");
+    let flock = |free: bool| {
+        script_file(
+            &bed.0.join("bin/flock"),
+            &format!("#!/bin/sh\ntest \"$1\" = -n && {free}\n"),
+        );
+    };
+    flock(false);
+    assert_eq!(answer(&bed.run(&bed.removal())), "k7 kept its core is still running");
+    assert!(bed.at(STATE).exists());
+    flock(true);
+    assert_eq!(answer(&bed.run(&bed.removal())), "k7 removed");
+}
+
 #[test]
 fn what_cannot_be_deleted_is_not_called_gone() {
     let bed = Bed::new();
