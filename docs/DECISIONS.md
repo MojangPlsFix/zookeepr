@@ -1004,6 +1004,13 @@ From the user's request for commit rules "so things like lint do not fail on Git
   and each device's access can be taken back.
 - **No cloud** (user, 2026-12-25): no relay, account or server of ours. zookeepr serves the app itself, off until the
   user turns it on. Away from home the user brings an own VPN (Tailscale, WireGuard); the guide says how.
+- **The page is built with SolidJS and TypeScript** (user, 2026-12-25: "maybe we should use some framework", "ok plan that in"),
+  not by hand as in the trial of `spikes/w-web.md`, whose other findings stand: libghostty on the PC sends rows of text, no
+  xterm.js. (Agent) Vite builds it into the program, so a user needs nothing; no Tailwind, colours and sizes come from
+  `ui-spec.toml`; few packages, pinned, none younger than 7 days.
+- **Planned until the user says otherwise before it is built** (agent's proposals, told to him on 2026-12-25): a signed-in phone may
+  answer agents; at home without a VPN the page says that it is safe from listeners, not from an attacker in the Wi-Fi;
+  notifications through Google's or Apple's service only when he turns them on; it works while the PC runs.
 
 ## Scope review (user, 2026-12-14)
 
