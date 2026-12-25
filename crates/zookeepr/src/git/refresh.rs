@@ -185,17 +185,12 @@ pub fn status_targets(scope: &Scope, listed: Option<&[Worktree]>) -> Vec<String>
 pub const DEBOUNCE_MS: u64 = 300;
 /// Focus refreshes of one project are at least this far apart.
 pub const FOCUS_GAP_MS: u64 = 5_000;
-/// Period of the selected project's fallback refresh while the window is focused.
+/// Period of the fallback refresh of the project a focused window shows.
 pub const FALLBACK_MS: u64 = 60_000;
 
-/// The attached app's `app.view`, reduced to what the triggers use.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Focus {
-    /// The window is visible and focused.
-    pub focused: bool,
-    /// The selected project's root, when it is a git project.
-    pub selected: Option<String>,
-}
+/// The windows the user may be at: per app connection whose window is visible and focused, the root of its selected project
+/// when that is a git project. Two computers on one core have one each.
+pub type Focus = BTreeMap<u64, Option<String>>;
 
 /// Refreshes to start now: project roots with their scopes, one entry per root.
 pub type Due = Vec<(String, Scope)>;
@@ -215,17 +210,17 @@ fn hold(map: &mut BTreeMap<String, Scope>, root: &str, scope: Scope) {
     map.insert(root.to_owned(), merged);
 }
 
-/// The refresh triggers over one millisecond clock (D36, PLAN "Refresh policy", R5). While focused, an event
-/// refreshes its scope [`DEBOUNCE_MS`] after the first event of its project's burst; gaining focus, or selecting
-/// another project while focused, refreshes the selected project unless it had a focus refresh less than
-/// [`FOCUS_GAP_MS`] ago, and the selected project is refreshed every [`FALLBACK_MS`] after that. While unfocused,
-/// invisible or without an app, events only mark their scope stale, and the stale set is refreshed in one pass on
+/// The refresh triggers over one millisecond clock (D36, PLAN "Refresh policy", R5). While a window is focused, an event
+/// refreshes its scope [`DEBOUNCE_MS`] after the first event of its project's burst; a window that gains the focus, or
+/// selects another project while focused, refreshes its project unless that had a focus refresh less than
+/// [`FOCUS_GAP_MS`] ago, and the project is refreshed every [`FALLBACK_MS`] after that. With no focused window, events only mark their scope stale, and the stale set is refreshed in one pass on
 /// the next focus; nothing else runs. Explicit requests and mutations bypass the triggers.
 #[derive(Debug, Default)]
 pub struct Triggers {
     focus: Focus,
     focus_refreshed: HashMap<String, u64>,
-    fallback_at: Option<u64>,
+    /// When each project of `focus` has its next fallback refresh.
+    fallback_at: BTreeMap<String, u64>,
     debounced: BTreeMap<String, (Scope, u64)>,
     stale: BTreeMap<String, Scope>,
 }
@@ -233,7 +228,7 @@ pub struct Triggers {
 impl Triggers {
     /// An event (OSC 133 D, OSC 7, agent state) asks for `scope` of the project at `root`.
     pub fn event(&mut self, now: u64, root: &str, scope: Scope) {
-        if !self.focus.focused {
+        if self.focus.is_empty() {
             hold(&mut self.stale, root, scope);
             return;
         }
@@ -246,34 +241,36 @@ impl Triggers {
         }
     }
 
-    /// The app's view is now `focus` (an app leaving is the default, unfocused view). Returns what to refresh now.
+    /// The focused windows are now `focus`. Returns what to refresh now.
     pub fn view(&mut self, now: u64, focus: Focus) -> Due {
         let was = std::mem::replace(&mut self.focus, focus);
         let mut due = Due::new();
-        if !self.focus.focused {
-            self.fallback_at = None;
+        if self.focus.is_empty() {
+            self.fallback_at.clear();
             for (root, (scope, _)) in std::mem::take(&mut self.debounced) {
                 hold(&mut self.stale, &root, scope);
             }
             return due;
         }
-        if !was.focused {
+        if was.is_empty() {
             for (root, scope) in std::mem::take(&mut self.stale) {
                 add(&mut due, &root, scope);
             }
         }
-        if !was.focused || was.selected != self.focus.selected {
-            self.fallback_at = Some(now.saturating_add(FALLBACK_MS));
-            if let Some(root) = &self.focus.selected
-                && self
-                    .focus_refreshed
-                    .get(root)
-                    .is_none_or(|&at| now.saturating_sub(at) >= FOCUS_GAP_MS)
-            {
+        for (app, selected) in &self.focus {
+            let Some(root) = selected.as_ref().filter(|_| was.get(app) != Some(selected)) else {
+                continue;
+            };
+            self.fallback_at.insert(root.clone(), now.saturating_add(FALLBACK_MS));
+            let last = self.focus_refreshed.get(root);
+            if last.is_none_or(|&at| now.saturating_sub(at) >= FOCUS_GAP_MS) {
                 self.focus_refreshed.insert(root.clone(), now);
                 add(&mut due, root, Scope::Project);
             }
         }
+        let focus = &self.focus;
+        self.fallback_at
+            .retain(|root, _| focus.values().flatten().any(|shown| shown == root));
         due
     }
 
@@ -287,11 +284,9 @@ impl Triggers {
             add(&mut due, root, scope.clone());
             false
         });
-        if let (Some(at), Some(root)) = (self.fallback_at, &self.focus.selected)
-            && at <= now
-        {
-            let periods = (now - at) / FALLBACK_MS + 1;
-            self.fallback_at = Some(at.saturating_add(periods.saturating_mul(FALLBACK_MS)));
+        for (root, at) in self.fallback_at.iter_mut().filter(|(_, at)| **at <= now) {
+            let periods = (now - *at) / FALLBACK_MS + 1;
+            *at = at.saturating_add(periods.saturating_mul(FALLBACK_MS));
             add(&mut due, root, Scope::Project);
         }
         due
@@ -300,11 +295,11 @@ impl Triggers {
     /// When [`Triggers::due`] next has something; `None` leaves the timer unarmed.
     #[must_use]
     pub fn deadline(&self) -> Option<u64> {
-        let fallback = self.fallback_at.filter(|_| self.focus.selected.is_some());
-        self.debounced.values().map(|(_, at)| *at).chain(fallback).min()
+        let events = self.debounced.values().map(|(_, at)| *at);
+        events.chain(self.fallback_at.values().copied()).min()
     }
 
-    /// The view the triggers act on.
+    /// The focused windows the triggers act on.
     #[must_use]
     pub fn focus(&self) -> &Focus {
         &self.focus
@@ -315,8 +310,9 @@ impl Triggers {
         self.debounced.remove(root);
         self.stale.remove(root);
         self.focus_refreshed.remove(root);
-        if self.focus.selected.as_deref() == Some(root) {
-            self.focus.selected = None;
+        self.fallback_at.remove(root);
+        for selected in self.focus.values_mut() {
+            selected.take_if(|shown| shown == root);
         }
     }
 }
@@ -455,17 +451,7 @@ mod tests {
     }
 
     fn focused(selected: Option<&str>) -> Focus {
-        Focus {
-            focused: true,
-            selected: selected.map(str::to_owned),
-        }
-    }
-
-    fn unfocused(selected: Option<&str>) -> Focus {
-        Focus {
-            focused: false,
-            selected: selected.map(str::to_owned),
-        }
+        Focus::from([(1, selected.map(str::to_owned))])
     }
 
     fn one(root: &str, scope: Scope) -> Due {
@@ -548,7 +534,7 @@ mod tests {
 
         // Unfocused: no timer; events only mark stale.
         t.event(260_000, "/p", wt("/p/a"));
-        assert!(t.view(261_000, unfocused(Some("/p"))).is_empty());
+        assert!(t.view(261_000, Focus::default()).is_empty());
         assert_eq!(t.deadline(), None, "the pending event and the timer are dropped");
         t.event(300_000, "/p", wt("/p/b"));
         t.event(400_000, "/q", wt("/q/c"));
@@ -579,7 +565,7 @@ mod tests {
 
         // Focused without a selection: nothing is armed and nothing runs.
         let mut idle = Triggers::default();
-        assert!(!idle.focus().focused);
+        assert!(idle.focus().is_empty());
         assert!(idle.view(0, focused(None)).is_empty());
         assert_eq!(idle.focus(), &focused(None));
         assert_eq!(idle.deadline(), None);
@@ -595,9 +581,35 @@ mod tests {
         let mut m = Triggers::default();
         assert_eq!(m.view(0, focused(Some("/p"))), one("/p", Scope::Project));
         m.event(100, "/q", wt("/q/x"));
-        assert!(m.view(200, unfocused(Some("/p"))).is_empty());
+        assert!(m.view(200, Focus::default()).is_empty());
         assert!(m.due(1_000).is_empty());
         assert_eq!(m.view(1_100, focused(Some("/p"))), one("/q", wt("/q/x")));
+    }
+
+    /// AC-SSH-88: two computers on one core, each at its own project, or both at one.
+    #[test]
+    fn every_focused_window_keeps_its_project_fresh() {
+        let both = |desk: &str, laptop: &str| Focus::from([(1, Some(desk.to_owned())), (2, Some(laptop.to_owned()))]);
+        let mut t = Triggers::default();
+        assert_eq!(t.view(0, focused(Some("/p"))), one("/p", Scope::Project));
+        assert_eq!(t.view(10_000, both("/p", "/q")), one("/q", Scope::Project));
+        assert_eq!(t.deadline(), Some(60_000));
+        assert_eq!(t.due(60_000), one("/p", Scope::Project));
+        assert_eq!(t.due(70_000), one("/q", Scope::Project));
+
+        // The laptop goes to the desk's project: it is looked at now, and `/q` by nobody.
+        assert_eq!(t.view(80_000, both("/p", "/p")), one("/p", Scope::Project));
+        assert_eq!(t.due(140_000), one("/p", Scope::Project));
+        // The desk's window loses the focus; the laptop's stays, so nothing stops and nothing is asked again.
+        let laptop = || Focus::from([(2, Some("/p".to_owned()))]);
+        assert!(t.view(150_000, laptop()).is_empty());
+        t.event(150_100, "/p", wt("/p/a"));
+        assert_eq!(t.due(150_400), one("/p", wt("/p/a")));
+        assert_eq!(t.deadline(), Some(200_000));
+        // The user comes back to the desk while the laptop's window still has its focus.
+        assert_eq!(t.view(160_000, both("/p", "/p")), one("/p", Scope::Project));
+        t.forget("/p");
+        assert_eq!(t.deadline(), None);
     }
 
     #[test]

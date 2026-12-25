@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use zookeepr_proto::handshake::Role;
-use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::ids::{ProjectId, TerminalId};
 use zookeepr_proto::msg::{AppView, EventBody};
 
 use super::super::conn::encode;
@@ -34,9 +34,12 @@ impl Registry {
 }
 
 impl Hub {
-    /// The current app connection's last `app.view`; `None` with no app or before its first.
-    pub(crate) fn app_view(&self) -> Option<AppView> {
-        self.lock().app().and_then(|app| app.view.cloned())
+    /// The apps whose window is visible and focused, each with the project it shows.
+    pub(crate) fn focused(&self) -> Vec<(ClientId, Option<ProjectId>)> {
+        let reg = self.lock();
+        let views = reg.apps().filter_map(|app| Some((app.id, app.view?)));
+        let focused = views.filter(|(_, view)| view.visible && view.focused);
+        focused.map(|(id, view)| (id, view.selected_project.clone())).collect()
     }
 
     /// Whether `shows` holds for the view of any app.
