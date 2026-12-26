@@ -59,6 +59,8 @@ pub(crate) enum Deadline {
     Resume,
     /// An `agent wait` timeout is due (`ipc::agent_verbs`).
     Wait,
+    /// The core outlived a lost PTY holder (`ipc::server::holding`).
+    Loss,
     /// The debounced `usage.json` save is due (`usage::shell`).
     Usage,
 }
@@ -704,7 +706,7 @@ impl Hub {
 
     /// Arms `deadline` on the timer thread at `at`. Without a timer thread (a server without idle exit) nothing
     /// fires.
-    fn arm(&self, deadline: Deadline, at: Instant) {
+    pub(crate) fn arm(&self, deadline: Deadline, at: Instant) {
         let reg = self.lock();
         let Some(idle) = &reg.idle else { return };
         let wait = at.saturating_duration_since(Instant::now());

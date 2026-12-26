@@ -9,7 +9,8 @@
 //!
 //! A holder that dies takes its programs with it: unless the core is leaving, their records are marked lost (those
 //! a starting core has not adopted yet too: their adoption then fails), then their sessions end, then the
-//! auto-resume engine plans them (D41). A holder of another wire version cannot be taken over: it names what it
+//! auto-resume engine plans them (D41), unless the computer or the login ends. One that drained and exits after its
+//! last terminal is no loss ([`rules::drained`]). A holder of another wire version cannot be taken over: it names what it
 //! runs ([`Found::old`]), and drains.
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +25,7 @@ use std::time::{Duration, Instant};
 use zookeepr_proto::layout::Layout;
 
 use super::super::platform::{self, Stream};
+use crate::core::ending::Unit;
 use crate::core::holder::{self as rules, Handover, Replay, Step, Use};
 use crate::core::holder_proto::{self as proto, ExitMsg, Frame, Goodbye, Previous, Screen};
 use crate::pty::{Exit, Size};
@@ -55,11 +57,22 @@ const THREAD_STACK: usize = 128 * 1024;
 
 /// What the daemon does when a holder dies under it.
 pub trait Events: Send + Sync {
-    /// Terminals `names` were lost with their holder: called before their sessions hear of the end, so their
-    /// records say `lost` rather than `exited`.
-    fn lost(&self, names: &[String]);
+    /// A holder ended with its terminals: called before their sessions hear of the end, so their records say `lost`
+    /// rather than `exited`. Returns whether they are to come back now ([`Events::resume`]): not when the computer or
+    /// the login ends too.
+    fn lost(&self, lost: &Lost) -> bool;
     /// Their sessions ended: the auto-resume engine plans them.
     fn resume(&self);
+}
+
+/// A holder that ended under a core that goes on.
+pub struct Lost {
+    /// The names of the terminals it ran.
+    pub names: Vec<String>,
+    /// How its connection ended.
+    pub ended: String,
+    /// The login it ran in.
+    pub unit: Option<Unit>,
 }
 
 /// What a terminal's delivery thread gets.
@@ -85,6 +98,8 @@ struct Slot {
 pub struct Link {
     key: String,
     build: String,
+    /// The login it runs in.
+    unit: Option<Unit>,
     current: AtomicBool,
     writer: Mutex<Stream>,
     reader: Stream,
@@ -363,6 +378,7 @@ impl Holders {
         let link = Arc::new(Link {
             key: key.to_owned(),
             build: welcome.build.clone(),
+            unit: platform::sys_login_unit(welcome.pid),
             current: AtomicBool::new(used == Use::Current),
             writer: Mutex::new(stream),
             reader: platform::sys_try_clone(&reader)?,
@@ -578,16 +594,23 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
     if link.leaving() {
         return;
     }
-    tracing::error!(holder = %link.key, build = %link.build, %ended, terminals = slots.len(), "PTY holder lost");
+    if rules::drained(link.current.load(Ordering::Acquire), slots.len()) {
+        tracing::info!(holder = %link.key, build = %link.build, %ended, "a drained holder ended after its last terminal");
+        return;
+    }
+    // Whether it is an error, the daemon says ([`crate::core::ending`]).
+    tracing::warn!(holder = %link.key, build = %link.build, %ended, terminals = slots.len(), "PTY holder lost");
     let events = events.get();
     // Unclaimed ones too, unless their end is queued already: a starting core that has not adopted them yet finds
     // their records lost, and an adoption that comes after this finds no slot ([`Remote::adopt`]); neither records
     // an ordinary end.
     let slots: Vec<Slot> = slots.into_iter().filter(|slot| slot.end.get().is_none()).collect();
-    let names: Vec<String> = slots.iter().map(|slot| slot.name.clone()).collect();
-    if let Some(events) = events {
-        events.lost(&names);
-    }
+    let loss = Lost {
+        names: slots.iter().map(|slot| slot.name.clone()).collect(),
+        ended,
+        unit: link.unit.clone(),
+    };
+    let events = events.filter(|events| events.lost(&loss));
     let lost = Exit {
         code: None,
         signal: None,

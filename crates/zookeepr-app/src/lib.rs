@@ -24,7 +24,6 @@ pub mod notify_sys;
 pub mod open_path;
 pub mod os_name;
 pub mod reveal_plan;
-#[cfg(feature = "gui")]
 pub mod run_sys;
 pub mod signal;
 pub mod ssh_deploy;

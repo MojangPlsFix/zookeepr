@@ -837,9 +837,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-WSL-41 · A lost keeper is relaunched with backoff
-- **Statement:** Killing the keeper while the daemon lives flips `core.status.persistence` to `"degraded"`. A new keeper is launched and persistence returns to `"durable"`. When every relaunch fails, consecutive attempts are ≥ 1 s apart and the gaps never shrink, measured in injected time. (The 1 s floor is derived: PLAN says "with backoff" and gives no schedule.)
+- **Statement:** Killing the keeper while the daemon lives flips `core.status.persistence` to `"degraded"`. A new keeper is launched and persistence returns to `"durable"`. When every relaunch fails, consecutive attempts are ≥ 1 s apart and the gaps never shrink, measured in injected time. (The 1 s floor is derived: PLAN says "with backoff" and gives no schedule.) None is launched while the system says that it stops (agent, 2026-12-26).
 - **Verify:** integration (injected clock)
-- **Test:** `crates/zookeepr/tests/wsl_keepalive.rs::keeper_relaunch_backoff`
+- **Test:** `crates/zookeepr/tests/wsl_keepalive.rs::keeper_relaunch_backoff`, `…::no_keeper_boots_a_distro_that_stops`
 - **Source:** D7; PLAN §WSL deploy step 4; PLAN Risks #5a
 - **Milestone:** M1
 
