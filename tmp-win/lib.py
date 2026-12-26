@@ -24,10 +24,16 @@ def env(auth):
     return e
 def run(user, cmd, auth="key", inp=b"", timeout=90, show=True, extra=()):
     t = time.time()
-    try:
-        r = subprocess.run(args(user, auth, extra) + [cmd], input=inp, capture_output=True, timeout=timeout, env=env(auth))
-        rc, o, e = r.returncode, r.stdout, r.stderr
-    except subprocess.TimeoutExpired as x: rc, o, e = "TIMEOUT", x.stdout or b"", x.stderr or b""
+    import tempfile, threading
+    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+        p = subprocess.Popen(args(user, auth, extra) + [cmd], stdin=subprocess.PIPE, stdout=fo, stderr=fe, env=env(auth))
+        def feed():
+            try: p.stdin.write(inp); p.stdin.close()
+            except OSError: pass
+        threading.Thread(target=feed, daemon=True).start()
+        try: rc = p.wait(timeout)
+        except subprocess.TimeoutExpired: p.kill(); p.wait(10); rc = "TIMEOUT"
+        fo.seek(0); fe.seek(0); o, e = fo.read(), fe.read()
     if show:
         print(f"--- {user}/{auth}: {cmd if len(cmd) < 300 else cmd[:300] + '…'}\n    rc={rc} in {time.time()-t:.2f}s", flush=True)
         for n, b in (("", o), ("ERR ", e)):
