@@ -27,7 +27,7 @@ use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, Term
 #[path = "pty_windows/grown.rs"]
 mod grown;
 
-const SIZE: Size = Size { cols: 120, rows: 30 };
+const SIZE: Size = Size::new(120, 30);
 const PATIENCE: Duration = Duration::from_secs(20);
 const DA1: &[u8] = b"\x1b[c";
 const DA1_REPLY: &[u8] = b"\x1b[?62;22c";
@@ -438,7 +438,7 @@ fn resize_reaches_the_program() {
     let temp = Temp::new();
     let term = Term::start(&spec(temp.path(), &["cmd", "/q"], None));
     term.wait_text(">");
-    term.pty().resize(Size { cols: 101, rows: 33 }).unwrap();
+    term.pty().resize(Size::new(101, 33)).unwrap();
     term.send(b"mode con\r");
     term.wait_text("101");
     let mut kill = term.pty().kill(Instant::now());

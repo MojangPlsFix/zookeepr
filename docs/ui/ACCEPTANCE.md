@@ -408,6 +408,10 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-TERM-20 | Golden: s-find matches its approved baseline. | `s-find` | golden | AC-TERM-17 | M5 |
 | AC-TERM-21 | Golden: s-link-hover matches its approved baseline. | `s-link-hover` | golden | AC-TERM-14 | M5 |
 | AC-TERM-22 | A taller window adds empty rows below the screen of a Windows core's terminal, whose first row stays, and brings scrollback down in a terminal of a distro. | `s-env-native`, `c3-main` | interact | AC-PTY-35 | M5 |
+| AC-TERM-23 | A program's picture fills its cells to the pixel and no pixel beside them, at every `a11y.scales` value and after a zoom. Until it is there its place is empty. It is asked for once and made in the size it shows in; its pixels go `REST_AFTER` after the last paint that needed them. | `c3-main` | probe | AC-VT-31, AC-PROTO-49 | M5 |
+| AC-TERM-24 | A picture is above the text, below it, or below the cells' colours too, as its z says; one of a single pixel fills its cells evenly. | `c3-main` | probe | AC-TERM-23 | M5 |
+| AC-TERM-25 | Nothing of a picture leaves the grid. One in the text keeps its shape in the middle of its cells and scrolls with them, row by row; its marks are no text. | `c3-main` | probe | AC-TERM-23 | M5 |
+| AC-TERM-26 | A picture of a program in a distro and on a server over SSH is drawn, and drawn again after another environment and back, a restart of the core and one of the app; what is typed while it comes arrives. | `c3-main` | e2e | AC-TERM-23, E2E-42 | M5 |
 
 ### STAT · Status glyphs and animation
 
@@ -1001,3 +1005,5 @@ The update check every hour and by hand, and the settings page's last line (user
 The version at the foot of the settings page (user, 2026-12-25), no ID renumbered. Amended in place: AC-COPY-03, AC-CONFIG-10, AC-CONFIG-13, AC-CONFIG-18, AC-CONFIG-19.
 
 Environments are edited like projects (user, 2026-12-24), no ID renumbered. New, appended: AC-RAIL-28, AC-PANEL-58, AC-MODAL-43. Amended in place: AC-RAIL-14, AC-RAIL-15, AC-RAIL-20, AC-TABS-14, AC-TERM-08, AC-USAGE-09, AC-TREE-12.
+
+Pictures in the terminals (user, 2026-12-25), no ID renumbered. New, appended: AC-TERM-23, AC-TERM-24, AC-TERM-25, AC-TERM-26.

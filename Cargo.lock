@@ -7484,6 +7484,8 @@ dependencies = [
  "jiff",
  "log",
  "miniz_oxide 0.8.9",
+ "png",
+ "proptest",
  "rustix",
  "serde",
  "serde_json",
@@ -7534,6 +7536,7 @@ name = "zookeepr-vt"
 version = "0.1.0-alpha.6"
 dependencies = [
  "ghostty-vt-sys",
+ "zookeepr-proto",
 ]
 
 [[package]]

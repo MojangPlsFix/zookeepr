@@ -87,6 +87,7 @@ impl Remote {
                 .collect(),
             cols: spec.size.cols,
             rows: spec.size.rows,
+            cell: spec.size.cell,
         };
         let sent = link.send(&proto::json(proto::SPAWN, id, &msg));
         let pid = match sent.map(|()| answered.recv_timeout(SPAWN_WAIT)) {
@@ -227,6 +228,7 @@ impl Remote {
         let msg = proto::Size {
             cols: size.cols,
             rows: size.rows,
+            cell: size.cell,
         };
         self.link.send(&proto::json(proto::RESIZE, self.id, &msg))
     }
@@ -242,7 +244,11 @@ impl Remote {
         let (link, id) = (Arc::clone(&self.link), self.id);
         let _ = spawn_thread(format!("zk-nudge-{}", self.pid), move || {
             let send = |rows: u16| {
-                let msg = proto::Size { cols: size.cols, rows };
+                let msg = proto::Size {
+                    cols: size.cols,
+                    rows,
+                    cell: size.cell,
+                };
                 let _ = link.send(&proto::json(proto::RESIZE, id, &msg));
             };
             send(size.rows.saturating_sub(1).max(1));

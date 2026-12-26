@@ -35,6 +35,9 @@ use zookeepr_vt::{Cell, Hooks, Terminal};
 /// Deadline for anything whose timing is not under test.
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
+/// The cells of a viewer's mirror in pixels. Pictures show only where they have a size.
+const CELL: (u32, u32) = (10, 20);
+
 /// A shell that runs each line it reads, with no echo and no prompt. It sets the title `ready` once echo is off,
 /// so input sent after that is never echoed.
 pub const EVAL: &str = "stty -echo; printf '\\033]2;ready\\007'; while read -r cmd; do eval \"$cmd\"; done";
@@ -267,7 +270,10 @@ impl Viewer {
             Payload::PaintBegin(begin) => {
                 assert!(!self.painting, "PAINT_BEGIN before the outstanding PAINT_END");
                 assert_eq!(begin.paint_seq, self.paints.len() as u64 + 1, "paint_seq");
-                self.mirror = Some(Terminal::new(begin.cols, begin.rows, Hooks::new()).expect("mirror"));
+                let mut mirror = Terminal::new(begin.cols, begin.rows, Hooks::new()).expect("mirror");
+                mirror.enable_pictures().expect("pictures");
+                mirror.resize(begin.cols, begin.rows, CELL.0, CELL.1).expect("cells");
+                self.mirror = Some(mirror);
                 self.painting = true;
                 self.paint_bytes = 0;
                 self.paints.push(begin);
@@ -301,7 +307,7 @@ impl Viewer {
             Payload::SizeApplied(size) => {
                 assert!(!self.painting, "SIZE_APPLIED inside a paint");
                 let mirror = self.mirror.as_mut().expect("painted");
-                mirror.resize(size.cols, size.rows, 0, 0).expect("resize");
+                mirror.resize(size.cols, size.rows, CELL.0, CELL.1).expect("resize");
                 self.sizes.push(size);
             }
             Payload::Close(reason) => self.closed = Some(reason),

@@ -5,23 +5,26 @@
 //! paints that); paints a `zookeepr_vt` frame; the row decisions live in `vm/grid_ops.rs` and the icon fit in
 //! `vm/terminal_input.rs` (M1.U9); the scroll thumb is a paint-only indicator shown while scrolled back.
 //!
-//! Order (PLAN §Rendering pipeline 3): background runs → selection and find marks → text runs (shaped per style run, one grapheme
+//! Order (PLAN §Rendering pipeline 3): pictures far below → background runs → pictures below the text → selection and find
+//! marks → text runs (shaped per style run, one grapheme
 //! per cell; a grapheme JetBrains Mono lacks is drawn from the platform's fallback font, shrunk and centred into the
 //! 1–2 cells the VT gave it) → sprites → Nerd Font icons (glyphs of the bundled symbols font fitted to 1–2 cells) →
-//! decorations → cursor (no blink) → scroll thumb. Every quad edge rounds to device pixels, so cells side by side
+//! decorations → pictures above the text → cursor (no blink) → scroll thumb. Every quad edge rounds to device pixels, so cells side by side
 //! meet without seams at fractional scales.
 
+use std::sync::Arc;
+
 use gpui::{
-    App, BorderStyle, Bounds, Font, FontId, GlyphId, Hsla, Pixels, Point, ShapedLine, Size, TextAlign, TextRun,
-    UnderlineStyle, Window, fill, outline, point, px, size,
+    App, BorderStyle, Bounds, ContentMask, Corners, Font, FontId, GlyphId, Hsla, Pixels, Point, ShapedLine, Size,
+    TextAlign, TextRun, UnderlineStyle, Window, fill, outline, point, px, size,
 };
 use zookeepr_vt::{
     Rgb,
-    render::{Attrs, Cell, Frame, Underline},
+    render::{Attrs, Cell, Frame, Picture, Underline},
 };
 
 use crate::{
-    ui::{fonts, sprites, theme},
+    ui::{fonts, pictures::Drawn, sprites, theme},
     vm::{
         grid_ops::{self, CursorStyle, Over, PaintedRow, RowOp, Scrollback},
         terminal_input::{self, RunPiece, Span},
@@ -395,11 +398,13 @@ impl GridPainter {
         self.current = current;
     }
 
-    /// Paints `frame` into `bounds` (the terminal area, padding included).
+    /// Paints `frame` with its `pictures` into `bounds` (the terminal area, padding included).
+    #[allow(clippy::too_many_arguments)]
     pub fn paint_grid(
         &mut self,
         bounds: Bounds<Pixels>,
         frame: &Frame,
+        pictures: &[Drawn],
         m: &GridMetrics,
         view: GridView,
         window: &mut Window,
@@ -420,6 +425,9 @@ impl GridPainter {
         }
         let painted = grid_ops::keep_rows(last, &frame.rows, |row| build(row, m, window));
 
+        let (below, above) = pictures.split_at(pictures.partition_point(|picture| picture.z < 0));
+        let (lowest, below) = below.split_at(below.partition_point(|picture| picture.z <= Picture::BELOW_BACKGROUND));
+        paint_pictures(lowest, window);
         for (y, row) in painted.iter().enumerate() {
             for op in &row.ops {
                 if let Op::Bg { from, to, color } = op {
@@ -434,6 +442,7 @@ impl GridPainter {
                 size(cell.width * (s.to - s.from) as f32, cell.height),
             ))
         };
+        paint_pictures(below, window);
         for s in self.over.filled() {
             window.paint_quad(fill(cells(s), hsla(self.over.fill, false)));
         }
@@ -442,6 +451,7 @@ impl GridPainter {
                 paint_op(op, at(0, y), m, window, cx);
             }
         }
+        paint_pictures(above, window);
         self.painted = painted;
         self.with = with;
         for s in &self.current {
@@ -491,6 +501,22 @@ impl GridPainter {
                 size(px(SCROLL_THUMB_WIDTH), px(len)),
             );
             window.paint_quad(fill(quad(b), theme::SCROLL_THUMB));
+        }
+    }
+}
+
+fn paint_pictures(pictures: &[Drawn], window: &mut Window) {
+    for picture in pictures {
+        let image = Arc::clone(&picture.image);
+        // Cut by the mask, not by `paint_image`, which cuts at whole pixels of the image: parts of an enlarged one would not
+        // meet.
+        let shows = ContentMask { bounds: picture.shows };
+        let painted = window.with_content_mask(Some(shows), |window| {
+            window.paint_image(picture.whole, picture.whole, Corners::default(), image, 0, false)
+        });
+        // One the graphics card takes no more of stays empty.
+        if let Err(error) = painted {
+            tracing::debug!(%error, "a picture was not painted");
         }
     }
 }

@@ -407,6 +407,7 @@ impl Holders {
                     size: Size {
                         cols: t.cols,
                         rows: t.rows,
+                        cell: t.cell,
                     },
                     end,
                     tail: tails.remove(&t.id).unwrap_or_default(),

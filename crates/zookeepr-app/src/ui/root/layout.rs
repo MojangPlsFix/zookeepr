@@ -8,7 +8,7 @@ use gpui::{
     Window, WindowBounds,
 };
 
-use super::{RootView, UiZoom};
+use super::{RootView, UiZoom, to_u16};
 use crate::ui::motion::Slide;
 use crate::ui::panel;
 use crate::vm::keymap::{KeyLayout, Keymap};
@@ -29,6 +29,32 @@ impl RootView {
     /// height): the font every terminal view is given.
     pub fn terminal_cell(&self) -> Option<(u32, u32)> {
         CellMetrics::terminal(self.font, self.ui.zoom_state().terminal, 1.0).map(|m| (m.advance, m.height))
+    }
+
+    /// The terminal cell in the device pixels of the window, which the cores tell the programs; that of
+    /// [`RootView::terminal_cell`] before there is a window.
+    pub(super) fn device_cell(&self) -> [u16; 2] {
+        let (font, zoom, scale) = self.measured;
+        let cell = CellMetrics::terminal(font, zoom, scale).map_or((8, 17), |m| (m.advance, m.height));
+        [to_u16(cell.0), to_u16(cell.1)]
+    }
+
+    /// Tells the cores a cell's size when the font, the zoom or the window's scale changed it.
+    pub(super) fn sync_cell(&mut self, scale: f32) {
+        let of = (self.font, self.ui.zoom_state().terminal, scale);
+        if self.measured == of {
+            return;
+        }
+        self.measured = of;
+        let cell = self.device_cell();
+        let Some(s) = self.session.as_mut() else { return };
+        // The size the terminals will have, so that the cores wait for it instead of telling the programs twice.
+        s.area
+            .set(s.area.get().map(|(width, height, _)| (width, height, scale)));
+        let grid = s.attach_grid(of.0, of.1);
+        for conn in &mut s.envs {
+            conn.set_cell(cell, [grid.0, grid.1]);
+        }
     }
 
     /// `Ctrl+wheel` over a terminal: `steps` zoom steps on the terminal level (positive zooms in).

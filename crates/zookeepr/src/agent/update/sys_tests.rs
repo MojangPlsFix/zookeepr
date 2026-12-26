@@ -230,7 +230,8 @@ mod unix {
         service.open(&env, &file);
         let found = look_at(
             home.path(),
-            "[ \"$1\" = update ] || exit 0; sleep 60 & touch began; wait",
+            // The session's leader is ended last, so it must not end by itself when its child does.
+            "[ \"$1\" = update ] || exit 0; sleep 60 & touch began; exec sleep 60",
         );
         let updates = found.updates.unwrap();
         let running = {

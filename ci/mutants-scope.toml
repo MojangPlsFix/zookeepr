@@ -39,6 +39,8 @@ must_include = [
   "crates/zookeepr/src/term/flow.rs",
   "crates/zookeepr/src/term/owner.rs",
   "crates/zookeepr/src/term/control.rs",
+  "crates/zookeepr/src/term/pictures.rs",
+  "crates/zookeepr/src/term/pictures/**/*.rs",
   "crates/zookeepr-app/src/wsl.rs",
   "crates/zookeepr-app/src/conn/**/*.rs",  # the client engine (IO shell functions of mod.rs: exclude_re)
 ]

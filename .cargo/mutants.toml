@@ -37,6 +37,8 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/term/owner.rs",     # size ownership: owner role, valid geometry, supersede/demote
   "crates/zookeepr/src/term/files.rs",     # per-terminal files: name sanitizing, unique candidates, removal and start sweep
   "crates/zookeepr/src/term/uploads.rs",   # files that come in parts: their order, all or none, nothing left of a dropped one
+  "crates/zookeepr/src/term/pictures.rs",  # pictures of a program: commands, answers, limits, what each deletion takes
+  "crates/zookeepr/src/term/pictures/**/*.rs", # their keys and sizes, the store's budget, what the next core gets
   "crates/zookeepr/src/term/control.rs",   # terminal.send/close refusals, paste bytes, Enter delay
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
@@ -148,5 +150,6 @@ exclude_re = [                         # out-of-scope code inside in-scope files
   'replace Inbox::(is_empty|push_here) ',  # compiled only with `ui-test`, as above
   'conn/mod\.rs:.*replace << with >>$',     # equivalent mutant: a THREAD_STACK below the platform minimum is rounded up to it
   "replace distro_running ",              # wsl.rs IO shell over SystemHost (Windows only); constant None elsewhere, logic lives in distro_running_on
+  'base64\.rs:.*replace \| with \^ in joined',  # equivalent mutant: the two parts share no bit
   "replace <impl UsageProvider for Offline>::credential_files ",  # equivalent mutant: an offline provider watches no file, so `vec![]` is its body
 ]

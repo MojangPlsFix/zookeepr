@@ -13,6 +13,8 @@
 //!   continuation and the first live byte after it come from one byte boundary, and a resize (M1.T10) is applied
 //!   to the PTY and the VT, and marked on every stream, between two parsed chunks. The program's end closes the
 //!   streams with `exited`, `killed` (after [`Session::kill`]) or `lost` (after a reader panic).
+//! - Pictures ([`super::pictures`]) are taken out of the output on its way into the VT: the VT and the streams get
+//!   stamps in their place, the program its answers.
 //! - What the VT reports becomes [`VtEvent`]s for the sink (M1.T8): title and cwd coalesced to ≤ 4 Hz per field
 //!   ([`super::coalesce`]), OSC 133 marks and OSC 9/777 notifications as they come, `activity` ≤ 1 Hz. A pending
 //!   coalesced change asks the sink for a [`Session::flush`] at the end of its window ([`Sink::flush_at`]); the
@@ -20,28 +22,33 @@
 //!
 //! Nothing here touches the disk: screens and scrollback live in memory only (D23).
 
+mod input;
+
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::frame::{CloseReason, SizeMsg};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{InputRejected, RejectReason, Scrollback};
 use zookeepr_proto::notify::Notify;
+use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_vt::{Hooks, Mode, Notification, ProgramStatus, ReportedCwd, SemanticPrompt, Terminal};
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::{self, Change, Coalescer};
+use super::pictures::{self, Pictures};
 use super::program::Program;
-use super::queue::{Next, Queue};
 use super::{flow, owner};
 use crate::core::holder::Replay;
-use crate::core::holder_proto::Screen;
+use crate::core::holder_proto::{MAX_PAYLOAD, Screen};
 use crate::ipc::holder::link::{Held, Holders, Remote};
 use crate::pty::{self, Exit, Processes, Pty, Size, Spawn};
+use input::{Input, Writer};
 
 /// Where a session reports what happens to it. Called from the session's PTY threads, from [`Session::input`]
 /// and from [`Session::flush`]. Calls from the reader thread ([`Sink::event`] other than from a flush, and
@@ -152,8 +159,12 @@ struct Reported {
 
 struct Shared {
     vt: Mutex<Terminal>,
+    /// Taken only while `vt` is held, or to read a picture.
+    pictures: Mutex<Pictures>,
     /// Taken only while `vt` is held, or for what does not depend on the byte stream (credit, detach).
     streams: Mutex<Streams>,
+    /// Gives the program an answer of its terminal.
+    reply: Reply,
     input: Arc<Input>,
     exit: OnceLock<Exit>,
     /// The reader panicked: the streams close with `lost`.
@@ -161,6 +172,8 @@ struct Shared {
     /// [`Session::kill`] was called: the streams close with `killed`.
     killed: AtomicBool,
 }
+
+type Reply = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
 /// Marks the terminal lost when the reader unwinds through it.
 struct LostOnPanic<'a>(&'a AtomicBool);
@@ -172,16 +185,6 @@ impl Drop for LostOnPanic<'_> {
         }
     }
 }
-
-/// The input queue and the writer's wakeup.
-#[derive(Default)]
-struct Input {
-    queue: Mutex<Queue>,
-    ready: Condvar,
-}
-
-/// The PTY writer's item source: blocks until the next item, ends when the queue closes.
-struct Writer(Arc<Input>);
 
 impl Session {
     /// Starts `spec` on a new terminal with a `spec.size` VT that keeps `scrollback` (the `core.settings` limits)
@@ -265,13 +268,20 @@ impl Session {
         match replay {
             Replay::Exact { from } => {
                 if let Some(screen) = &held.screen {
-                    parts.shared.vt().write(&screen.paint);
+                    let mut vt = parts.shared.vt();
+                    parts.shared.pictures().take_over(&mut vt, &screen.paint);
                 }
                 // Output after the handed-over screen was never parsed: its replies and reports are due now.
                 quiet.store(false, Ordering::Release);
                 output(held.tail.get(from..).unwrap_or_default());
             }
-            Replay::Inexact => output(&held.tail),
+            Replay::Inexact => {
+                if held.raw_offset > 0 && pictures::starts_inside(&held.tail) {
+                    // The rest of a picture is no text: a string nobody reads takes it.
+                    output(b"\x1b_-");
+                }
+                output(&held.tail);
+            }
             Replay::Blank => {}
         }
         quiet.store(false, Ordering::Release);
@@ -300,11 +310,19 @@ impl Session {
         }
         let vt = self.vt();
         let paint = vt.repaint_final(usize::MAX).ok()?;
+        let room = MAX_PAYLOAD.saturating_sub(paint.bytes.len() + (1 << 10));
+        let mut bytes = self.shared.pictures().hand_over(&vt, room);
+        bytes.extend(paint.bytes);
         Some(Screen {
             cols: paint.cols,
             rows: paint.rows,
-            paint: paint.bytes,
+            paint: bytes,
         })
+    }
+
+    /// The bytes of picture `key` from `from` on.
+    pub fn picture(&self, key: PictureKey, from: u32) -> Result<PicturePart, ErrorBody> {
+        self.shared.pictures().part(key, from)
     }
 
     /// Waits until every queued input and reply was handed to the program (or `deadline` passes); returns whether
@@ -343,13 +361,17 @@ impl Parts {
             state: Mutex::default(),
             quiet: Arc::clone(&quiet),
         });
-        let hooks = reporter.hooks(hooks).on_write_pty({
+        let reply: Reply = Arc::new({
             let input = Arc::clone(&input);
             move |reply| {
                 if !quiet.load(Ordering::Acquire) {
                     input.reply(reply);
                 }
             }
+        });
+        let hooks = reporter.hooks(hooks).on_write_pty({
+            let reply = Arc::clone(&reply);
+            move |bytes| reply(bytes)
         });
         let mut vt = Terminal::with_scrollback(
             size.cols,
@@ -360,7 +382,11 @@ impl Parts {
         )
         .map_err(io::Error::other)?;
         vt.set_resize_pulls_scrollback(!pty::CONSOLE_HOST)
+            .and_then(|()| vt.enable_pictures())
+            .and_then(|()| vt.resize(size.cols, size.rows, size.cell.0.into(), size.cell.1.into()))
             .map_err(io::Error::other)?;
+        let mut pictures = Pictures::new();
+        pictures.set_cell(size.cell);
         let shared = Arc::new_cyclic(|weak: &Weak<Shared>| {
             let weak = weak.clone();
             let on_written: OnWritten = Arc::new(move |key, seq| {
@@ -370,6 +396,8 @@ impl Parts {
             });
             Shared {
                 vt: Mutex::new(vt),
+                pictures: Mutex::new(pictures),
+                reply,
                 streams: Mutex::new(Streams::new(on_written)),
                 input,
                 exit: OnceLock::new(),
@@ -415,7 +443,9 @@ impl Parts {
             move |bytes: &[u8]| {
                 let _lost = LostOnPanic(&shared.lost);
                 let mut vt = shared.vt();
-                vt.write(bytes);
+                let bytes = &*shared.pictures().feed(&mut vt, bytes, &mut |answer| {
+                    (shared.reply)(&pictures::typed(answer, pty::CONSOLE_HOST))
+                });
                 // Still under the VT lock: whoever sees the chunk on screen also sees its `activity` decision.
                 reporter.output();
                 shared.streams().output(&vt, bytes);
@@ -547,21 +577,35 @@ impl Session {
     /// Attaches stream `key`, whose frames go to `outlet`. A size owner ([`owner::is_owner`]) first sets the
     /// terminal to `size` when it is valid and differs; the other streams get `SIZE_APPLIED {seq:0}` for it. The
     /// paint (full history) goes out now if the VT is at a boundary, else after the chunk that reaches one.
-    /// `cell` is the cell size in px, for the VT's size reports. Returns the connections it was taken from.
-    pub fn attach(&self, key: Key, outlet: Arc<dyn Outlet>, owner: bool, size: Size, cell: (u32, u32)) -> Vec<u64> {
+    /// Returns the connections it was taken from.
+    pub fn attach(&self, key: Key, outlet: Arc<dyn Outlet>, owner: bool, size: Size) -> Vec<u64> {
         let mut vt = self.shared.vt();
-        if owner
-            && owner::valid(size.cols, size.rows)
-            && vt.size().is_ok_and(|current| current != (size.cols, size.rows))
-        {
-            let applied = SizeMsg {
-                seq: 0,
-                cols: size.cols,
-                rows: size.rows,
-            };
-            self.apply_size(&mut vt, applied, cell);
+        if owner && owner::valid(size.cols, size.rows) {
+            self.fit(&mut vt, size);
         }
         self.shared.streams().attach(&vt, key, outlet, owner)
+    }
+
+    /// Stream `key`'s cells are `cell` pixels now, which counts when it owns the size.
+    pub fn recell(&self, key: Key, cell: (u32, u32), grid: (u16, u16)) {
+        let mut vt = self.shared.vt();
+        if self.shared.streams().owner(key) == Some(true) && vt.size().is_ok_and(|size| size == grid) {
+            self.fit(&mut vt, Size::new(grid.0, grid.1).with_cell(cell));
+        }
+    }
+
+    /// Sets the terminal to `size` where it differs.
+    fn fit(&self, vt: &mut Terminal, size: Size) {
+        let cells = vt.size().is_ok_and(|current| current == (size.cols, size.rows));
+        if cells && (size.cell == (0, 0) || self.shared.pictures().cell() == size.cell) {
+            return;
+        }
+        let applied = SizeMsg {
+            seq: 0,
+            cols: size.cols,
+            rows: size.rows,
+        };
+        self.apply_size(vt, applied, size.cell);
     }
 
     /// A `RESIZE` on stream `key`: applied only when `key` owns the size and the size is valid. The PTY and the VT
@@ -570,21 +614,21 @@ impl Session {
     pub fn resize(&self, key: Key, size: SizeMsg, cell: (u32, u32)) -> bool {
         let mut vt = self.shared.vt();
         let owns = self.shared.streams().owner(key) == Some(true);
+        let cell = Size::new(0, 0).with_cell(cell).cell;
         owner::applies(owns, size.cols, size.rows) && self.apply_size(&mut vt, size, cell)
     }
 
-    fn apply_size(&self, vt: &mut Terminal, size: SizeMsg, cell: (u32, u32)) -> bool {
-        let applied = self
-            .program
-            .resize(Size {
-                cols: size.cols,
-                rows: size.rows,
-            })
-            .map_err(|err| err.to_string())
-            .and_then(|()| {
-                vt.resize(size.cols, size.rows, cell.0, cell.1)
-                    .map_err(|err| err.to_string())
-            });
+    fn apply_size(&self, vt: &mut Terminal, size: SizeMsg, cell: (u16, u16)) -> bool {
+        self.shared.pictures().set_cell(cell);
+        let new = Size {
+            cols: size.cols,
+            rows: size.rows,
+            cell,
+        };
+        let applied = self.program.resize(new).map_err(|err| err.to_string()).and_then(|()| {
+            vt.resize(size.cols, size.rows, cell.0.into(), cell.1.into())
+                .map_err(|err| err.to_string())
+        });
         match applied {
             Ok(()) => {
                 self.shared.streams().resized(size);
@@ -644,6 +688,10 @@ impl Shared {
     /// A panic while parsing (a hook) poisons the mutex but leaves the VT valid; it stays readable.
     fn vt(&self) -> MutexGuard<'_, Terminal> {
         self.vt.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn pictures(&self) -> MutexGuard<'_, Pictures> {
+        self.pictures.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn streams(&self) -> MutexGuard<'_, Streams> {
@@ -748,62 +796,3 @@ impl From<SemanticPrompt<'_>> for Mark {
 /// This machine's name, for telling local OSC 7 reports from remote ones; empty when unreadable (then only
 /// host-less and `localhost` reports count).
 static HOSTNAME: LazyLock<String> = LazyLock::new(crate::pty::hostname);
-
-impl Input {
-    fn lock(&self) -> MutexGuard<'_, Queue> {
-        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn admit(&self, bytes: Vec<u8>) -> Result<(), RejectReason> {
-        self.lock().admit(bytes)?;
-        self.ready.notify_one();
-        Ok(())
-    }
-
-    fn admit_then(&self, bytes: Vec<u8>, tail: Vec<u8>, delay: Duration) -> Result<(), RejectReason> {
-        self.lock().admit_then(bytes, tail, delay)?;
-        self.ready.notify_one();
-        Ok(())
-    }
-
-    fn reply(&self, bytes: &[u8]) {
-        if self.lock().reply(bytes) {
-            self.ready.notify_one();
-        } else {
-            tracing::warn!(
-                bytes = bytes.len(),
-                "terminal reply dropped: reply reserve full or terminal closed"
-            );
-        }
-    }
-
-    fn close(&self) {
-        self.lock().close();
-        self.ready.notify_all();
-    }
-}
-
-impl Iterator for Writer {
-    type Item = Vec<u8>;
-
-    /// Called once the previous item was written whole: the delay of a send's Enter counts from here.
-    fn next(&mut self) -> Option<Vec<u8>> {
-        let mut queue = self.0.lock();
-        loop {
-            let now = Instant::now();
-            match queue.take_next(now) {
-                Next::Write(item) => return Some(item),
-                Next::End => return None,
-                Next::Wait => queue = self.0.ready.wait(queue).unwrap_or_else(PoisonError::into_inner),
-                Next::Until(at) => {
-                    let (woken, _) = self
-                        .0
-                        .ready
-                        .wait_timeout(queue, at.saturating_duration_since(now))
-                        .unwrap_or_else(PoisonError::into_inner);
-                    queue = woken;
-                }
-            }
-        }
-    }
-}

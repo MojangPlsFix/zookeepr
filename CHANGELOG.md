@@ -15,12 +15,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - OpenCode 1 and 2 as an agent, like Claude Code.
 - Right-click Windows, a WSL distro or a server on the left to give it a name, an icon and a colour.
 - Add your own programs to the + menu, for example lazygit.
-- zookeepr looks for updates every hour, without a Windows notification. "Check now" is in the settings.
+- Pictures that omp, Pi and other programs show appear in the terminal, on Windows, in WSL and on servers.
 - Agents can manage servers and change settings for you. Passwords and fingerprints always stay with you.
 
 ### New
 
 - Linux servers over SSH: click + on the left, type user@server, and use it like a WSL distro. Remove it again just as easily.
+- Pictures that omp, Pi and other programs send with the kitty graphics protocol appear in the terminal, and are still there after a restart of zookeepr.
 - Agents can rename and move tabs, move projects and worktrees, and look for a new zookeepr with `zookeepr update check`.
 - Give Windows, a WSL distro or a server its own name, icon and colour: right-click it in the left bar. Distros and servers can be hidden there.
 - Agents can list, add, connect, move and remove your servers with `zookeepr env`. Passwords and fingerprints stay with you.

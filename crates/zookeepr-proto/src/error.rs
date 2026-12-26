@@ -47,7 +47,8 @@ pub enum ErrorCode {
     UsageDisabled,
     /// A harness's updater ran and its version is the old one, or several updates failed.
     UpdateFailed,
-    /// What the app does was asked where no app can do it: none is connected, or the core is on a server.
+    /// What the app does was asked where no app can do it: none is connected, or the core is on a server. Or a picture that
+    /// the core no longer keeps.
     NotAvailable,
     EnvNotFound,
     /// A server was not connected; `message` says why.

@@ -2,7 +2,8 @@
 //!
 //! Options (D23, D46, PLAN §`zookeepr-vt` usage), applied in `Terminal::with_scrollback` before any byte is
 //! written: continuation tracking ([`CONTINUATION_MAX_BYTES`]), the scrollback limits (`Terminal::new`: the
-//! [`SCROLLBACK_MAX_LINES`] / [`SCROLLBACK_MAX_BYTES`] defaults), kitty image storage 0, grapheme clustering
+//! [`SCROLLBACK_MAX_LINES`] / [`SCROLLBACK_MAX_BYTES`] defaults), kitty image storage 0 (until
+//! [`Terminal::enable_pictures`]), grapheme clustering
 //! (mode 2027) on by default and across RIS, and the "zookeepr-oled" colours.
 
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
@@ -10,6 +11,7 @@
 
 use crate::callbacks::{self, HookState, Hooks};
 use crate::find::Finder;
+use crate::graphics::Split;
 use ghostty_vt_sys::*;
 use std::fmt;
 use std::panic::resume_unwind;
@@ -234,6 +236,8 @@ pub struct Terminal {
     state: *mut HookState,
     /// The search in progress (`find.rs`).
     pub(crate) finder: Option<Finder>,
+    /// Where the output stands in a graphics command; None while pictures are off (`graphics.rs`).
+    pub(crate) split: Option<Split>,
 }
 
 // SAFETY: libghostty keeps no thread-affine state in a terminal or its search (no thread-locals, no thread handles); it
@@ -274,6 +278,7 @@ impl Terminal {
             raw,
             state,
             finder: None,
+            split: None,
         };
         terminal.configure(max_lines, max_bytes)?;
         Ok(terminal)
@@ -378,9 +383,23 @@ impl Terminal {
     /// Parses PTY output. Hooks run during the call; a panicking hook resumes here once libghostty has returned
     /// (the terminal stays valid, and the rest of `bytes` is still parsed, with hooks skipped).
     pub fn write(&mut self, bytes: &[u8]) {
+        if self.split.is_some() {
+            self.write_stamps(bytes);
+        } else {
+            self.write_raw(bytes);
+        }
+        self.wrote();
+    }
+
+    /// Gives libghostty `bytes` as they are.
+    pub(crate) fn write_raw(&mut self, bytes: &[u8]) {
         // SAFETY: `raw` is live and `bytes` is readable for its length; hooks reach the state through userdata while
         // this function holds no reference to it.
         unsafe { ghostty_terminal_vt_write(self.raw, bytes.as_ptr(), bytes.len()) };
+    }
+
+    /// After a write.
+    pub(crate) fn wrote(&mut self) {
         self.changed();
         self.resume_hook_panic();
     }

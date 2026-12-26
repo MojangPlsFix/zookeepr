@@ -169,12 +169,18 @@ pub struct Spawn {
     pub env: Vec<(Vec<u8>, Vec<u8>)>,
     pub cols: u16,
     pub rows: u16,
+    /// A cell's width and height in pixels ([`crate::pty::Size::cell`]).
+    #[serde(default)]
+    pub cell: (u16, u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+    /// As [`Spawn::cell`].
+    #[serde(default)]
+    pub cell: (u16, u16),
 }
 
 /// How the controller leaves.
@@ -246,6 +252,9 @@ pub struct Held {
     pub pid: u32,
     pub cols: u16,
     pub rows: u16,
+    /// As [`Spawn::cell`].
+    #[serde(default)]
+    pub cell: (u16, u16),
     /// Set once the program ended (its end was not released yet).
     pub exit: Option<ExitMsg>,
     /// Output position of the first byte of the tail.
