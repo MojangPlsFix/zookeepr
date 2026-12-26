@@ -2823,3 +2823,22 @@ stands against ideas 7 and 11.
   core, which rebuilds them from the output tail as after a crash; if not, they are lost and resume.
 - **Not done:** a lost record does not take back a program that still runs in a holder. `core stop` and Quit leave the same record when the core
   dies before it ended the programs, and those are to end.
+
+## Git is no prerequisite (user, 2026-12-27)
+
+"git doesn't need to be a prerequisite. If the folder is not a git folder then we just can't do the worktrees." Found on his server, which has
+no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 and AC-TREE-12. All below is by the agent.
+
+- **As in Herdr**, which reads `.git` itself and leaves the worktree actions out of the menus of a folder. Ours goes on asking git where there is
+  one. Without one the core looks for `.git` in the directory and above it, and lists no directory, so a huge home costs nothing.
+- **A folder project says what it lacks** (`waits_for`: a repository, git, or a newer git), and it becomes a git project under its id, with its
+  terminals, when that is there. Until then the core only looks whether the folder has a `.git`; git still never runs for a plain
+  folder. No watcher: it looks after a command in the folder's terminals, when a window gets the focus, and at `worktree create`.
+- **What was added as a folder before, or a repository with `--folder`, stays one**: the core cannot tell which of them somebody wanted so.
+  Adding it again without `--folder` makes a repository a git project.
+- **`project add` in scripts:** with git, a directory in no repository is refused as before (`not_a_repo`), since a script may rely on
+  getting a repository or an error. Without git it is added: until now that always failed, so no script relies on it, and `kind` and `waits_for`
+  tell what came of it. The window needs no flag in either case.
+- **A home folder that is a repository** (dotfiles) is not the project of what lies in it: `~/notes` is added as itself, where before all
+  of home was. `~` itself is a git project then. A bare repository for dotfiles elsewhere leaves `~` a plain folder.
+- **What the system said** ("os error 2") goes to the log only. zookeepr has no clone, so nothing else needs git.

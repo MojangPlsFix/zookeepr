@@ -27,6 +27,7 @@ pub mod env_snapshot;
 pub mod errors;
 pub mod filter;
 pub mod find;
+pub mod folder;
 pub mod frame_rate;
 pub mod grid_ops;
 pub mod groups;

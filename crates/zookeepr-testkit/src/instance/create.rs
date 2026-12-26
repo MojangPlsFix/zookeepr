@@ -22,6 +22,7 @@ impl TestHome {
         bootstrap: Vec<(String, String)>,
         virtual_clock: bool,
         git_shim: bool,
+        without_git: bool,
         boot_id: Option<&str>,
     ) -> TestHome {
         let base = unique_base(name);
@@ -106,6 +107,23 @@ impl TestHome {
             path = format!("{}{PATH_SEP}{path}", shim_dir.display());
             entries.push(("ZOOKEEPR_TEST_REAL_GIT".to_owned(), real.display().to_string()));
             // The roots may sit inside the workspace's own checkout (`target/zk/`): git never looks above them.
+            let roots = base.parent().must("the roots' parent");
+            entries.push(("GIT_CEILING_DIRECTORIES".to_owned(), roots.display().to_string()));
+        }
+        if without_git {
+            let dir = root.join("gitbin");
+            fs::create_dir_all(&dir).must("create <h>/gitbin");
+            // Of the system only the shell, which the refresh of a git project runs; on Windows `system_path` has no git.
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("/bin/sh", dir.join("sh")).must("link sh");
+            let system = if cfg!(unix) {
+                String::new()
+            } else {
+                format!("{PATH_SEP}{}", system_path())
+            };
+            let real = real_git().must("a real git on the test's PATH");
+            entries.push(("ZOOKEEPR_TEST_REAL_GIT".to_owned(), real.display().to_string()));
+            path = format!("{}{PATH_SEP}{}{system}", dir.display(), root.join("fakebin").display());
             let roots = base.parent().must("the roots' parent");
             entries.push(("GIT_CEILING_DIRECTORIES".to_owned(), roots.display().to_string()));
         }

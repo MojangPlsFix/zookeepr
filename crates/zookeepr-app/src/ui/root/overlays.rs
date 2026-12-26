@@ -11,7 +11,7 @@ use crate::ui::skills::SkillsEvent;
 use crate::vm::errors::Command as ErrorsCommand;
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
-use crate::vm::{jump, programs, tabs as tabs_vm};
+use crate::vm::{folder, jump, programs, tabs as tabs_vm};
 
 impl RootView {
     /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the project whose menu it was chosen in, else
@@ -26,13 +26,19 @@ impl RootView {
         }
     }
 
-    /// The `New worktree ›` step for project `id` of the selected environment (also a tree row's `+`).
+    /// The `New worktree ›` step for project `id` of the selected environment (also a tree row's `+`); for a folder project
+    /// the notice bar says why there is none.
     pub(super) fn open_new_worktree_in(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &self.session else { return };
         let conn = s.env();
         let Some(project) = conn.projects().iter().find(|p| p.project.id.as_str() == id) else {
             return;
         };
+        if !folder::has_worktrees(&project.project) {
+            self.notice = Some(folder::no_worktrees(&project.project));
+            cx.notify();
+            return;
+        }
         let home = conn.welcome.as_ref().map_or("", |w| w.env.home.as_str());
         let source = jump::worktree_source(project, conn.worktrees(), home);
         self.open_palette(Palette::text(Step::NewWorktree(source), ""), window, cx);
