@@ -26,9 +26,8 @@ use crate::status::attention::Marks;
 const INPUT_DRAIN: Duration = Duration::from_secs(2);
 
 impl Terminals {
-    /// Adopts `held` at the daemon start when its record is running, or lost while its program runs on (it shows again
-    /// with the program it runs, its screen rebuilt as [`Held::replay`] says; `safe_mode` replays no tail); otherwise it
-    /// is killed and released.
+    /// Adopts `held` at the daemon start when its record is running (it shows again with the program it runs, its
+    /// screen rebuilt as [`Held::replay`] says; `safe_mode` replays no tail); otherwise it is killed and released.
     /// A resume launch it came from has recovered ([`rules::settle_adopted`]). An adoption that fails applies the end
     /// the holder reported, if it did, by the ordinary exit rules; with the holder dead it leaves the terminal lost,
     /// for the start's auto-resume to plan. Otherwise the program still runs in its holder: the error stops the
@@ -41,21 +40,12 @@ impl Terminals {
         safe_mode: bool,
     ) -> Result<(), String> {
         let rec = held.name.parse::<TerminalId>().ok().and_then(|id| self.persisted(&id));
-        let ended = held.end().get().is_some();
-        let Some(mut rec) = rec.filter(|rec| rules::adopt(Some(&rec.state), ended) == Adopt::Adopt) else {
+        let Some(mut rec) = rec.filter(|rec| rules::adopt(Some(&rec.state)) == Adopt::Adopt) else {
             tracing::info!(terminal = %held.name, "held terminal has no running record; ending it");
             held.discard();
             return Ok(());
         };
         let id = rec.id.clone();
-        if rec.state == TermState::Lost {
-            tracing::info!(terminal = %id, "a lost terminal's program runs on in its holder");
-            rec.state = TermState::Running;
-            // Unsaved, the terminal would show here and resume beside its program.
-            self.records
-                .update(&id, &mut |stored| stored.state = TermState::Running)
-                .map_err(|err| format!("cannot record terminal {id} as running: {}", err.message))?;
-        }
         // A record without its run's identity (an earlier Windows build kept none) takes the held program's while
         // its holder says it runs: a later loss resumes only the records of the run the terminal record names.
         let identity = rec

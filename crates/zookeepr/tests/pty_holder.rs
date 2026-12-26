@@ -228,31 +228,6 @@ exec sleep 1000";
     wait("told 2 GOK");
 }
 
-/// AC-CORE-64: an earlier core whose handover failed left the record of a running program `lost`: the next one shows the
-/// program instead of ending it.
-#[test]
-fn a_lost_record_takes_its_running_program_back() {
-    let (inst, cwd) = instance();
-    let (t, pid, _) = held_ticker(&inst, &cwd);
-    let mut daemon = inst.daemon();
-    daemon.kill9();
-    daemon.wait_exit(PATIENCE);
-    let path = inst.state().join("workspace.json");
-    let mut doc = inst.workspace_json().expect("workspace.json");
-    assert_eq!(doc["terminals"][0]["id"], t.as_str());
-    doc["terminals"][0]["state"] = json!({"type": "lost"});
-    std::fs::write(&path, doc.to_string()).expect("workspace.json");
-    inst.start_daemon_direct();
-    let last = *ticks(&wait_ticks(&inst, &t, 1)).last().unwrap();
-    let screen = wait_ticks(&inst, &t, last + 2);
-    assert_eq!(ticker_pid(&screen), pid, "the same program runs on");
-    assert_consecutive(&screen);
-    assert_eq!(
-        inst.workspace_json().unwrap()["terminals"][0]["state"],
-        json!({"type": "running"})
-    );
-}
-
 /// Starts `core restart` while the holder of `inst` stands still, so the handover waits for it.
 #[cfg(target_os = "linux")]
 fn restarting(inst: &Instance) -> (procs::ProcInfo, std::thread::JoinHandle<Value>) {

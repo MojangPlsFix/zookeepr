@@ -2763,5 +2763,5 @@ stands against ideas 7 and 11.
 - **Now a failed handover costs screens, never programs.** The core sends no screen over the limit, and a holder skips one. When the
   connection breaks off, the core asks for up to a second whether the holder still listens: if so, its terminals stay running for the next
   core, which rebuilds them from the output tail as after a crash; if not, they are lost and resume.
-- **A lost record whose program still runs in a holder takes it back** instead of having it ended and resumed: an older core may have left
-  such a record. One whose program ended resumes as before.
+- **Not done:** a lost record does not take back a program that still runs in a holder. `core stop` and Quit leave the same record when the core
+  dies before it ended the programs, and those are to end.

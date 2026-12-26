@@ -177,8 +177,8 @@ fn a_killed_app_leaves_everything_running() {
     assert_eq!(state["core_pid"], core.pid, "{state:#}");
 }
 
-/// Waits until the shell of `id` has run a command that prints `word`: until then its startup files may run programs,
-/// which `Quit zookeepr` asks about.
+/// Waits until the shell of `id` has run a command that prints `word`-42: until then its startup files may run programs,
+/// which `Quit zookeepr` asks about. Typed before the prompt, on Windows it lands inside other lines.
 fn await_command(cli: &mut TestApp, id: &str, word: &str) {
     let tab = |cli: &mut TestApp| {
         let list = cli.ok("terminal.list", json!({}));
@@ -186,12 +186,15 @@ fn await_command(cli: &mut TestApp, id: &str, word: &str) {
             .and_then(|tabs| tabs.iter().find(|t| t["id"] == id).cloned())
     };
     eventually("the shell", PATIENCE, || tab(cli).is_some_and(|t| t["running"] == true));
-    cli.ok("terminal.send", json!({"id": id, "text": format!("echo {word}")}));
+    cli.ok(
+        "terminal.send",
+        json!({"id": id, "text": format!("echo {word}-$((6*7))")}),
+    );
     eventually("the shell at rest", PATIENCE, || {
         let screen = cli.ok("terminal.read", json!({"id": id}));
         let printed = screen["text"]
             .as_str()
-            .is_some_and(|text| text.lines().any(|line| line.trim() == word));
+            .is_some_and(|text| text.contains(&format!("{word}-42")));
         printed && tab(cli).is_some_and(|t| t.get("foreground").is_none())
     });
 }
