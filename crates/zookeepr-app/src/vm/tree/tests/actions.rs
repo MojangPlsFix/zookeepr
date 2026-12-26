@@ -50,6 +50,7 @@ fn row_actions_by_kind() {
     assert_eq!(
         row_actions(&proj(P_ZK)),
         [
+            "worktree.create",
             "project.rename",
             "group.create",
             "project.move_up",
