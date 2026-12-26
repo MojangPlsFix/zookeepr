@@ -46,8 +46,3 @@ pub fn sys_login_unit(_pid: u32) -> Option<Unit> {
 pub fn sys_unit_ended(_unit: &Unit) -> bool {
     false
 }
-
-/// Not known. Windows ends the core before what it watches ([`super::sys_shutdown_order`]).
-pub fn sys_ending() -> bool {
-    false
-}

@@ -228,6 +228,80 @@ exec sleep 1000";
     wait("told 2 GOK");
 }
 
+/// Starts `core restart` while the holder of `inst` stands still, so the handover waits for it.
+#[cfg(target_os = "linux")]
+fn restarting(inst: &Instance) -> (procs::ProcInfo, std::thread::JoinHandle<Value>) {
+    let holder = inst.home().holder_processes().remove(0);
+    assert!(procs::signal(
+        holder.pid,
+        holder.stat.start,
+        rustix::process::Signal::STOP
+    ));
+    let cli = inst.cli();
+    let restart = std::thread::spawn(move || cli.args(["core", "restart"]).run().assert_ok().clone());
+    wait_for("the handover", PATIENCE, || {
+        inst.home().core_log().contains("core serve draining").then_some(())
+    });
+    (holder, restart)
+}
+
+/// AC-CORE-64: the holder's connection to the core breaks off in the middle of a planned restart, and the holder lives.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_cut_in_the_handover_keeps_the_programs() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    use zookeepr::core::holder_proto as proto;
+
+    let (inst, cwd) = instance();
+    let (t, pid, _) = held_ticker(&inst, &cwd);
+    let shell = new_terminal(&inst, &cwd, &[]);
+    echo_works(&inst, &shell, "before");
+    let run = inst.layout().run.clone();
+    let (holder, restart) = restarting(&inst);
+    // The holder cuts its controller off for another one, which leaves without a handover.
+    let record = std::fs::read_dir(&run).unwrap().flatten().map(|e| e.path());
+    let record = record
+        .into_iter()
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .unwrap();
+    let token = serde_json::from_slice::<Value>(&std::fs::read(&record).unwrap()).unwrap()["token"].clone();
+    let mut other = UnixStream::connect(record.with_extension("")).unwrap();
+    let hello = json!({"version": proto::VERSION, "token": token});
+    other.write_all(&proto::json(proto::HELLO, 0, &hello)).unwrap();
+    assert!(procs::signal(
+        holder.pid,
+        holder.stat.start,
+        rustix::process::Signal::CONT
+    ));
+    other.read_exact(&mut [0; 1]).unwrap();
+    drop(other);
+    assert_eq!(restart.join().unwrap()["restarted"], true);
+    let last = *ticks(&wait_ticks(&inst, &t, 1)).last().unwrap();
+    let screen = wait_ticks(&inst, &t, last + 2);
+    assert_eq!(ticker_pid(&screen), pid, "the same program runs on");
+    assert_consecutive(&screen);
+    echo_works(&inst, &shell, "after");
+}
+
+/// AC-CORE-64: the holder dies in the middle of a planned restart: nothing is left to adopt, and the shell resumes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_holder_killed_in_the_handover_loses_its_terminals_and_they_resume() {
+    let (inst, cwd) = instance();
+    let shell = new_terminal(&inst, &cwd, &[]);
+    echo_works(&inst, &shell, "before");
+    let (holder, restart) = restarting(&inst);
+    assert!(procs::kill9(holder.pid, holder.stat.start));
+    assert_eq!(restart.join().unwrap()["restarted"], true);
+    wait_for("the shell resumed", PATIENCE, || {
+        (state(&inst, &shell) == "running").then_some(())
+    });
+    assert_ne!(inst.home().holder_processes().remove(0).pid, holder.pid);
+    echo_works(&inst, &shell, "after");
+}
+
 #[test]
 fn a_restart_keeps_the_launch_file_an_adopted_shell_still_needs() {
     // A resumed shell whose rc file has not run `zookeepr __resume` yet survives the restart with its program: its
@@ -325,6 +399,39 @@ fn a_holder_whose_run_dir_went_ends_when_its_core_leaves() {
     assert_eq!(inst.home().holder_processes().len(), 1);
     daemon.kill9();
     daemon.wait_exit(PATIENCE);
+    assert_holder_ends(&inst, pid, start);
+}
+
+/// How many inotify instances the holder of `inst` has.
+#[cfg(target_os = "linux")]
+fn watches(inst: &Instance) -> usize {
+    let holder = inst.home().holder_processes().remove(0);
+    let fds = std::fs::read_dir(format!("/proc/{}/fd", holder.pid)).unwrap().flatten();
+    fds.filter_map(|fd| std::fs::read_link(fd.path()).ok())
+        .filter(|target| target.to_string_lossy().contains("inotify"))
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_holder_watches_its_run_dir_only_between_cores() {
+    // AC-CORE-60: a user has 128 inotify instances on many systems, and every program of his shares them.
+    let (inst, cwd) = instance();
+    let (_, pid, start) = held_ticker(&inst, &cwd);
+    for _ in 0..2 {
+        wait_for("no watch beside the core", PATIENCE, || {
+            (watches(&inst) == 0).then_some(())
+        });
+        let mut daemon = inst.daemon();
+        daemon.kill9();
+        daemon.wait_exit(PATIENCE);
+        wait_for("the watch", PATIENCE, || (watches(&inst) == 1).then_some(()));
+        inst.start_daemon_direct();
+    }
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    remove_tree(&inst.layout().run);
     assert_holder_ends(&inst, pid, start);
 }
 

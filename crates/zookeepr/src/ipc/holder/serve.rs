@@ -95,6 +95,8 @@ impl Ctl {
 struct State {
     terms: HashMap<u32, Term>,
     ctl: Option<Ctl>,
+    /// The watch of the run dir, while no controller is connected ([`Holder::watch_reach`]).
+    watch: Option<Arc<platform::DirWatch>>,
     previous: Previous,
     draining: bool,
     stopping: bool,
@@ -348,6 +350,9 @@ impl Holder {
             old.cut();
             st.previous = rules::left(old.stored);
         }
+        if let Some(watch) = st.watch.take() {
+            watch.stop();
+        }
         st.generation += 1;
         st.seen = true;
         st.foreign = false;
@@ -442,6 +447,7 @@ impl Holder {
                 t.flow.close();
             }
             st.previous = rules::left(ctl.stored);
+            self.changed.notify_all();
             eprintln!("zookeepr core holder: controller {generation} left ({:?})", st.previous);
             Self::release_ended(&mut st);
             self.exit_if_done(&st);

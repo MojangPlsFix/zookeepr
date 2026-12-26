@@ -360,10 +360,13 @@ fn ac_tray_03_quit_stops_at_once_when_nothing_is_lost() {
     t.connected(&mut home);
     let work = crate::conn::add_work_project(&home.env());
     home.cli(&["terminal", "new", "--cwd", &work], &[]);
-    // A shell that still starts has a program in front of it.
+    // A shell that still starts runs programs, not all the time: it is at rest once it asks for a command.
     t.wait("the prompt", |_| {
         let list = home.cli(&["terminal", "list"], &[]);
-        list[0]["running"] == true && list[0].get("foreground").is_none()
+        let id = list[0]["id"].as_str().unwrap_or_default();
+        let screen = home.cli(&["terminal", "read", id], &[]);
+        let asks = screen["text"].as_str().is_some_and(|text| !text.trim().is_empty());
+        asks && list[0].get("foreground").is_none()
     });
     t.tray(TrayCommand::Quit);
     t.wait("the core's answer", |t| {
