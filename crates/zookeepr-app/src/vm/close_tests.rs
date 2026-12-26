@@ -83,8 +83,6 @@ fn working_and_blocked_agents_ask_with_the_mockup_copy() {
     ] {
         assert_eq!(tab_close(&facts(Harness::Omp, status, None)), close_now(), "{status:?}");
     }
-    // A foreground child of an agent tab is the agent's own business.
-    assert_eq!(tab_close(&facts(Harness::Pi, None, Some("node"))), close_now());
 }
 
 #[test]
@@ -466,7 +464,9 @@ fn a_shell_runs_what_is_in_front_or_in_its_background() {
     let both = shell(serde_json::json!({"foreground": "nvim", "jobs": ["npm run dev"]}));
     assert_eq!(running_program(&both, Harness::Shell), Some("nvim"));
     assert_eq!(running_program(&jobs, Harness::Shell), Some("npm run dev"));
-    // In front of an agent's tab is the agent.
+    // In front of an agent's tab is the agent, or what is its own business.
+    let front = shell(serde_json::json!({"foreground": "node"}));
+    assert_eq!(running_program(&front, Harness::Pi), None);
     assert_eq!(running_program(&both, Harness::Claude), Some("npm run dev"));
     let nameless = shell(serde_json::json!({"foreground": ""}));
     assert_eq!(running_program(&nameless, Harness::Shell), None);
