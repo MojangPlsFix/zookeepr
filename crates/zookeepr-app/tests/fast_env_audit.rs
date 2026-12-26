@@ -6,6 +6,9 @@
 //! palette confirmation, [`zookeepr_app::vm::env_chooser::allows`]). The model half is
 //! `vm::env_chooser::tests::stopped_distro_is_touched_only_by_cache_and_confirmed_start`.
 //! AC-STATE-06, AC-WSL-21 (audit part).
+//!
+//! The same scan keeps the tests off the desktop of whoever runs them: a program is started, and the desktop asked for
+//! something, only where a test can put a stand-in.
 
 use std::path::{Path, PathBuf};
 
@@ -39,8 +42,23 @@ const FORBIDDEN: [&str; 9] = [
     "ShellExecute",
 ];
 
-/// `(line number, line)` of every forbidden mention in the shipped code of `source`.
-fn violations(source: &str) -> Vec<(usize, String)> {
+/// The files that start a program, and why no test starts the user's through them.
+const STARTS_PROGRAMS: [&str; 8] = [
+    "conn/launch.rs", // the bridge a test names itself
+    "dozen.rs",       // this program again
+    "motion_sys.rs",  // reads a setting; not with `ui-test`
+    "open_path.rs",   // given to the app by `ui/window.rs` ([`DESKTOP`])
+    "ssh_deploy.rs",  // the `ssh` a test names itself
+    "update_sys.rs",  // the installer of an installed app, which a test's is not
+    "wsl_deploy.rs",  // the `wsl.exe` a test names itself
+    "wsl_sys.rs",     // asks for the distros' state
+];
+
+/// The real file manager, tray and notifications: only `ui/window.rs` hands them to the app.
+const DESKTOP: [&str; 3] = ["open_path::open", "tray_sys::start(", "Toasts::platform("];
+
+/// `(line number, line)` of every mention of `forbidden` in the shipped code of `source`.
+fn violations(source: &str, forbidden: &[&str]) -> Vec<(usize, String)> {
     // A Windows checkout may have CRLF line ends; the test-tail marker must match either way.
     let shipped = [source.find("#[cfg(test)]\nmod "), source.find("#[cfg(test)]\r\nmod ")]
         .into_iter()
@@ -52,23 +70,27 @@ fn violations(source: &str) -> Vec<(usize, String)> {
         .enumerate()
         .filter(|(_, line)| {
             let code = line.trim_start();
-            !code.starts_with("//") && FORBIDDEN.iter().any(|f| code.contains(f))
+            !code.starts_with("//") && forbidden.iter().any(|f| code.contains(f))
         })
         .map(|(n, line)| (n + 1, line.trim().to_string()))
         .collect()
 }
 
-fn scan(dir: &str) -> (usize, Vec<String>) {
+fn scan(dir: &str, forbidden: &[&str], except: &[&str]) -> (usize, Vec<String>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
     let mut files = Vec::new();
     rust_files(&root, &mut files);
+    for file in except {
+        assert!(root.join(file).is_file(), "{file} is gone: take it off the list");
+    }
     let offenders = files
         .iter()
+        .filter(|path| !except.iter().any(|file| **path == root.join(file)))
         // `tests.rs` modules are test code.
         .filter(|path| path.file_name().is_none_or(|n| n != "tests.rs"))
         .flat_map(|path| {
             let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-            violations(&source)
+            violations(&source, forbidden)
                 .into_iter()
                 .map(move |(line, text)| format!("{}:{line}: {text}", path.display()))
         })
@@ -79,11 +101,28 @@ fn scan(dir: &str) -> (usize, Vec<String>) {
 #[test]
 fn ui_and_vm_sources_never_spawn_wsl_or_name_a_unc_path() {
     for dir in ["src/ui", "src/vm"] {
-        let (files, offenders) = scan(dir);
+        let (files, offenders) = scan(dir, &FORBIDDEN, &[]);
         assert!(files > 0, "{dir} has no sources");
         assert!(
             offenders.is_empty(),
             "{dir}: a UI path could run wsl.exe or touch a UNC path (D37):\n{}",
+            offenders.join("\n")
+        );
+    }
+}
+
+#[test]
+fn a_test_can_stand_in_for_whatever_reaches_the_desktop() {
+    let starts = ["Command::new", "CreateProcess", "ShellExecute"];
+    for (dir, forbidden, except) in [
+        ("src", &starts, &STARTS_PROGRAMS[..]),
+        ("src/ui", &DESKTOP, &["window.rs"]),
+    ] {
+        let (_, offenders) = scan(dir, forbidden, except);
+        assert!(
+            offenders.is_empty(),
+            "a UI test would do this on the desktop of whoever runs it. Give it to the app as `ui/file_manager.rs` is \
+             given, and let the tests record it:\n{}",
             offenders.join("\n")
         );
     }
@@ -103,8 +142,14 @@ fn boot() {
 #[cfg(test)]
 mod tests { fn t() { let _ = \"wsl.exe\"; } }
 ";
-    let found: Vec<usize> = violations(source).into_iter().map(|(n, _)| n).collect();
+    let found: Vec<usize> = violations(source, &FORBIDDEN).into_iter().map(|(n, _)| n).collect();
     assert_eq!(found, [4, 5, 6, 7]);
-    assert!(violations("fn f() { /* nothing */ }\n").is_empty());
-    assert!(violations("fn f() {}\r\n#[cfg(test)]\r\nmod tests { fn t() { let _ = \"wsl.exe\"; } }\r\n").is_empty());
+    assert!(violations("fn f() { /* nothing */ }\n", &FORBIDDEN).is_empty());
+    assert!(
+        violations(
+            "fn f() {}\r\n#[cfg(test)]\r\nmod tests { fn t() { let _ = \"wsl.exe\"; } }\r\n",
+            &FORBIDDEN
+        )
+        .is_empty()
+    );
 }
