@@ -43,7 +43,6 @@ fn close_ended() -> TabClose {
 #[test]
 fn idle_shell_closes_at_once_and_shell_child_asks() {
     assert_eq!(tab_close(&facts(Harness::Shell, None, None)), close_now());
-    assert_eq!(tab_close(&facts(Harness::Shell, None, Some(""))), close_now());
     let d = confirm(tab_close(&facts(Harness::Shell, None, Some("nvim"))));
     assert_eq!(d.title, "Close a running program?");
     assert_eq!(
@@ -440,6 +439,19 @@ fn a_dialog_is_moot_once_its_subject_is_gone() {
     assert!(!lists(Subject::App, &[], &[], &[]));
 }
 
+/// AC-TABS-13: a job behind an idle agent in a shell is asked about; an agent at work comes first.
+#[test]
+fn a_job_behind_an_agent_asks() {
+    let behind = |status| confirm(tab_close(&facts(Harness::Claude, status, Some("npm")))).title;
+    assert_eq!(behind(Some(TabStatus::Idle)), "Close a running program?");
+    assert_eq!(behind(None), "Close a running program?");
+    assert_eq!(behind(Some(TabStatus::Working)), "Close a working agent?");
+    assert_eq!(behind(Some(TabStatus::Blocked)), "Close a blocked agent?");
+    // A program in a shell that reports a status is one all the same.
+    let shell = tab_close(&facts(Harness::Shell, Some(TabStatus::Working), Some("npm")));
+    assert_eq!(confirm(shell).title, "Close a running program?");
+}
+
 /// AC-TABS-13: what closing a shell ends is the program in front, else a job in its background.
 #[test]
 fn a_shell_runs_what_is_in_front_or_in_its_background() {
@@ -450,11 +462,12 @@ fn a_shell_runs_what_is_in_front_or_in_its_background() {
         tab.as_object_mut().expect("a tab").extend(fields);
         serde_json::from_value(tab).expect("a terminal")
     };
-    let jobs = serde_json::json!({"jobs": ["npm run dev", "sleep"]});
-    assert_eq!(
-        running_program(&shell(serde_json::json!({"foreground": "nvim"}))),
-        Some("nvim")
-    );
-    assert_eq!(running_program(&shell(jobs)), Some("npm run dev"));
-    assert_eq!(running_program(&shell(serde_json::json!({}))), None);
+    let jobs = shell(serde_json::json!({"jobs": ["npm run dev", "sleep"]}));
+    let both = shell(serde_json::json!({"foreground": "nvim", "jobs": ["npm run dev"]}));
+    assert_eq!(running_program(&both, Harness::Shell), Some("nvim"));
+    assert_eq!(running_program(&jobs, Harness::Shell), Some("npm run dev"));
+    // In front of an agent's tab is the agent.
+    assert_eq!(running_program(&both, Harness::Claude), Some("npm run dev"));
+    let nameless = shell(serde_json::json!({"foreground": ""}));
+    assert_eq!(running_program(&nameless, Harness::Shell), None);
 }

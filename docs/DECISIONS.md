@@ -2705,14 +2705,24 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
   known session where the harness table says that its latest one is resumed (Codex, not OpenCode): `terminal.list` says so
   (`resumable`). Before it judges, the app reads the lists again, since no event tells which program runs, and waits at most 2 s. A
   core that has not told by then, or refuses to, makes it ask, whatever it said before.
-  - *Background jobs of a shell* (`npm run dev &`) are programs too, for Quit and for closing the tab; `terminal.list` names them
-    (`jobs`). A job is a process group of the shell's session beside the shell's own, not "any other process": prompts keep helpers
-    in the shell's group (`oh-my-posh serve` in every tab), and those would make every quit ask. Windows already counts whatever the
-    shell started as the program in front. An older core does not tell (`terminal.jobs`), and then the question says so.
+  - *Background jobs of a shell* (`npm run dev &`) are programs too, for Quit, for closing the tab and for removing its worktree,
+    also behind an agent or another program in the same shell; `terminal.list` names them (`jobs`). On Linux a job is a process group
+    of the shell's session beside the shell's own and the one in front, **of which one process has the terminal on its input, output
+    or errors**. Every prompt keeps helpers, and a question on every tab is worse than a job missed. Measured (2026-12-26, Linux):
+    gitstatus of Powerlevel10k lives as long as the shell in a group of its own, with fifo, pipe and `/dev/null`; `oh-my-posh serve`
+    and what zsh-autosuggestions starts stay in the shell's group; pure (zsh-async), `ssh-agent` and `gpg-agent` have a session of
+    their own; oh-my-posh in bash and fish starts programs for a moment, without the terminal; starship, ble.sh, hydro, direnv and
+    fish leave nothing. *The limit:* a job started with all three redirected (`</dev/null >log 2>&1 &`, `nohup`) is not asked
+    about. One whose streams cannot be read (`sudo`) counts: the user started it, and no prompt's helper is somebody else's.
+    On Windows it is what the shell itself started, beside the newest, which is the one in front; not what was given three streams
+    of its own, as PowerShell gives `oh-my-posh serve`, which until then stood as the program in front of an idle tab. A suspended
+    program that comes back (OSC 7577, the typed agent) is no job. An older core does not tell (`terminal.jobs`), and then the
+    question says so.
   - *A command tab counts as a program even when its command is a shell*: it comes back as another one.
   - *A core of this computer that hangs* holds up the quit for 5 s, as a server did before; then the app asks whether to go on. The
     stop is sent only to a core that has just answered a `core.status`. One that waits at a core that hangs could not be taken back
     and would end everything after the user chose to stay. This needs nothing from the core, so it holds for older ones.
+    A core whose link ends before it got the stop (it restarts for an update) counts as one that did not confirm it.
 - **`zookeepr core stop` means the same**, and an open app shows the environment as stopped with "Start again" instead of starting
   the core at once. **`--no-resume`** ends everything for good. Rex calls that `--discard`; ours keeps the tabs, so it says what it
   does. Both are refused inside a terminal of that core without `--force`, as before, so an agent ends no more than it could.

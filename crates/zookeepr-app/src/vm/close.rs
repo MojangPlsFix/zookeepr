@@ -196,15 +196,18 @@ pub struct TabFacts<'a> {
     pub status: Option<TabStatus>,
     /// False once the program exited (the tab shows `Exited with code N`).
     pub running: bool,
-    /// The name of a program a shell runs ([`running_program`]).
+    /// The name of a program that ends with it ([`running_program`]).
     pub foreground_child: Option<&'a str>,
     /// The worktree the tab belongs to, named in the sentence.
     pub worktree: &'a str,
 }
 
-/// The program that ends with terminal `t` when that is a shell: the one in front, else one in its background.
-pub fn running_program(t: &TerminalInfo) -> Option<&str> {
-    t.foreground.as_deref().or_else(|| t.jobs.first().map(String::as_str))
+/// The program that ends with terminal `t`, which shows `harness`: the one in front of a shell, else one in its background,
+/// also behind an agent.
+pub fn running_program(t: &TerminalInfo, harness: Harness) -> Option<&str> {
+    let front = t.foreground.as_deref().filter(|_| harness == Harness::Shell);
+    let mut programs = front.into_iter().chain(t.jobs.iter().map(String::as_str));
+    programs.find(|name| !name.is_empty())
 }
 
 /// What closing a tab does first.
@@ -261,19 +264,19 @@ pub fn tab_close(tab: &TabFacts<'_>) -> TabClose {
         return TabClose::Now(close_action(tab.id, true));
     }
     let unasked = || TabClose::Now(close_action(tab.id, false));
-    match (tab.harness, tab.status) {
-        (Harness::Shell, _) => match tab.foreground_child.filter(|c| !c.is_empty()) {
-            Some(child) => {
-                let body = format!(
-                    "{child} is still running in {}. Closing the tab stops it.",
-                    tab.worktree
-                );
-                TabClose::Confirm(ask(tab, TITLE_RUNNING, body))
-            }
-            None => unasked(),
-        },
-        (_, Some(TabStatus::Working)) => TabClose::Confirm(ask_working(tab)),
-        (_, Some(TabStatus::Blocked)) => TabClose::Confirm(ask_blocked(tab)),
+    match (
+        tab.status.filter(|_| tab.harness != Harness::Shell),
+        tab.foreground_child,
+    ) {
+        (Some(TabStatus::Working), _) => TabClose::Confirm(ask_working(tab)),
+        (Some(TabStatus::Blocked), _) => TabClose::Confirm(ask_blocked(tab)),
+        (_, Some(child)) => {
+            let body = format!(
+                "{child} is still running in {}. Closing the tab stops it.",
+                tab.worktree
+            );
+            TabClose::Confirm(ask(tab, TITLE_RUNNING, body))
+        }
         _ => unasked(),
     }
 }
@@ -548,7 +551,7 @@ pub enum StopResult {
     Unreachable,
     /// The core refused or errored; its terminals may still run.
     Failed(String),
-    /// It said nothing for [`STOP_ANSWERS`]: what runs there may have ended.
+    /// It said nothing for [`STOP_ANSWERS`], or its link ended before it was sent the stop: what runs there may go on.
     Unconfirmed,
 }
 

@@ -81,7 +81,8 @@ impl EnvConn {
             .pending
             .values()
             .filter_map(|p| match p {
-                Pending::StopReady | Pending::Stop => Some(Update::Stopped(StopResult::Unreachable)),
+                Pending::StopReady => Some(Update::Stopped(StopResult::Unconfirmed)),
+                Pending::Stop => Some(Update::Stopped(StopResult::Unreachable)),
                 Pending::QuitCheck => Some(Update::QuitChecked),
                 Pending::PutFile { terminal } => Some(Update::FilePut {
                     terminal: terminal.clone(),

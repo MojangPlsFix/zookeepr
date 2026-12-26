@@ -37,9 +37,9 @@ impl Program {
         }
     }
 
-    /// The jobs in the background of a shell at its prompt, read now.
-    pub(crate) fn jobs(&self, proc: &Path, seen: &Processes) -> Vec<String> {
-        pty::jobs_of(self.pid(), proc, seen)
+    /// The jobs in the background of a shell, read now, but for the one of process `known`.
+    pub(crate) fn jobs(&self, proc: &Path, seen: &Processes, known: Option<u32>) -> Vec<String> {
+        pty::jobs_of(self.pid(), proc, seen, known)
     }
 
     /// Hangs the program up now and kills it once the grace has passed (a held one: the holder does).
