@@ -263,7 +263,8 @@ fn build_of(dir: &str) -> serde_json::Value {
 /// way (a systemd unit, else setsid) and it reports another build; its pid.
 fn start_old_core(app: &mut zookeepr_testkit::app_driver::AppDriver, side: &WslSide, bundle_dir: &str) -> u32 {
     app.kill();
-    let _ = side.cli(&["core", "stop"]);
+    // For good: a terminal that came back would keep the old core busy.
+    let _ = side.cli(&["core", "stop", "--no-resume"]);
     wait_for("no core", PATIENCE, || side.pids("core serve").is_empty().then_some(()));
     let r = sh_quote(side.root());
     side.distro().sh(&format!(

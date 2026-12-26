@@ -1,5 +1,6 @@
 # rule: proto-pure
 # crate: zookeepr-proto
 # Appended to crates/zookeepr-proto/Cargo.toml by `ci/boundary-check.sh --selftest`; the check must fail naming the rule.
-[dependencies.zookeepr-vt]
-path = "../zookeepr-vt"
+# (Not `zookeepr-vt`: it depends on this crate, so cargo refuses that edge itself.)
+[dependencies.ghostty-vt-sys]
+path = "../ghostty-vt-sys"
