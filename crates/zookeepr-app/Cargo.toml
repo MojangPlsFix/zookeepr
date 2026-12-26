@@ -102,6 +102,8 @@ rustix = { version = "1.1", features = ["fs"], optional = true }
 # `tests/smoke_identity.rs` (AC-PKG-16): reads the app window's WM_CLASS from Xvfb. The pure-Rust connection of the
 # version GPUI's X11 backend already builds with, so no crate enters the tree.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# `tests/ssh_scripts.rs`: limits and an end for what is left of a script.
+rustix = { version = "1.1", features = ["event", "process"] }
 x11rb = { version = "0.13", default-features = false }
 
 [target.'cfg(windows)'.dependencies]

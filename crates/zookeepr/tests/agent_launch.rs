@@ -554,6 +554,9 @@ fn concurrent_spawns_distinct_ids_durable() {
 #[test]
 fn spawn_headless_reports_persistence() {
     let inst = instance(Instance::builder());
+    // Without a plan the stand-in ends at once, and the answer may say so.
+    inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
+    inst.fake().script("hold.zkfake", "wait ctl\n");
     let cwd = src(&inst);
     let r = spawn(&inst, &["pi", "--cwd", &cwd]);
     assert_eq!(r["terminal"]["running"], true);
