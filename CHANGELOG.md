@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0-alpha.6] - 2026-12-25
+## [0.1.0-alpha.6] - 2026-12-26
 
 ### In short
 
@@ -46,7 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- Fixed: After a restart of the computer or a WSL distro, a tab could stay stopped because another program had its old process number.
+- After a restart of the computer or a WSL distro, a tab could stay stopped because another program had its old process number.
 - A big picture as the icon of a project or an environment is clear at its small size.
 - A click on a tab still counts when the pointer moves a little before you release it.
 - Terminals whose core crashed are found again when you come back through another kind of login.
