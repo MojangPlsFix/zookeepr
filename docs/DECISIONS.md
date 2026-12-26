@@ -2740,8 +2740,9 @@ stands against ideas 7 and 11.
 - **Later:** a session taken to another computer (5), omp goes on after a crash (6), a server's `localhost` links (8: "really later, currently no
   forwarding").
 - **Windows PCs as servers come before the web app** ("I think this takes prio to the webapp").
-- **Two screens on one terminal** (on 13): "think about blocking the other connections if for example web is working due to resizing and such. But not needed if we can
-  do it in another way that is better than hard blocking." To be settled with the web app; the agent's proposal, told to him: nobody is blocked,
-  the PC keeps the size, the phone wraps the text for itself, and only "Fit" takes the size, which the PC can take back.
-- **Open:** how long a closed tab is kept ("we need to discuss how long a tab is retained").
+  The other PC runs Windows 11 or a Windows Server that Microsoft still supports.
+- **Two screens on one terminal** (on 13): nobody is blocked. The PC keeps the size, the phone wraps the text for itself, and only "Fit" takes the
+  size, which the PC can take back. He had seen the other screen being locked in Orca ("if it works then even better").
+- **A closed tab is kept** as a note of its session or folder, not as a program: the last 20, at most 7 days, over a restart too. Both numbers are
+  settings ("yes, also maybe add options for the user to decide").
 

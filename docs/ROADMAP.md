@@ -702,7 +702,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] `zookeepr terminal wait`: until a program ends, with its exit code, or until a text appears (`--for`).
   - [ ] A message of an agent waits while the user has an unfinished line in that terminal.
   - [ ] An agent typed by hand comes back with its options, those that are safe to repeat.
-  - [ ] A closed tab can be opened again. How long it is kept is still to be decided with the user.
+  - [ ] A closed tab can be opened again: the last 20, at most 7 days, both numbers in the settings.
   - [ ] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
   - [ ] Programs may write to the clipboard (OSC 52), never read it.
   - [ ] The history of quiet tabs is compressed, if a measurement shows that it pays.
