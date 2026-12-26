@@ -463,6 +463,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-39 | A Linux server that goes away: a cut, a PC that slept, a laptop without its network, a restart of the server, and 20 MB over a slow connection | APP D | L | full | M5 |
 | E2E-40 | One server in the list twice, and the program the Linux package puts on a server | APP D | L | fast | M5 |
 | E2E-41 | Two computers on one server: a tab that moves between them, a notification for both, one that quits, and a stop that no app undoes | APP D | L | fast | M5 |
+| E2E-42 | A program's pictures in a distro and on a server over SSH: drawn, and again after another environment, a restart of the core and one of the app | APP BR D CLI | L (pseudo-WSL) | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -964,6 +965,15 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   4. **Stopped by command.** `zookeepr core stop --force` in the shell: both apps say so, start nothing for 700 s nor when their window gets the focus, and with its button the desk has the core and the shell again (AC-SSH-77).
 - **ACs:** AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77.
 
+#### E2E-42 · A program's pictures
+
+- **Setup:** Linux. Two instances as in E2E-30, `lib` in the pseudo distro; and the testkit's `sshd` (§2.15) with the project `~/work`. Each folder has a file with a picture of 3.75 MB as a program sends it.
+- **Steps** (`e2e_42_pictures_in_a_distro`, `e2e_42_pictures_over_ssh`):
+  1. **Shown.** `cat` prints it with the shell's echo off, as programs do; what is typed meanwhile runs, and the window's last paint drew one picture (AC-TERM-26).
+  2. **Another environment and back**, `core restart` and a relaunch of the app: it is drawn again each time (AC-TERM-26, AC-CORE-63).
+  3. **Cleared**, none is drawn.
+- **ACs:** AC-CORE-63, AC-TERM-26.
+
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
 These run from the Windows side (`crates/zookeepr-testkit/tests/e2e_wsl.rs`) against throwaway distros imported fresh by `ci/wsl/setup.ps1` (§5.3) and named by `ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_WSL_SECOND` and `ZOOKEEPR_TEST_WSL_NOINTEROP` (CI: `zk-e2e-ubuntu`, `zk-e2e-second`, `zk-e2e-nointerop`). The testkit refuses any distro whose name does not start with `zk-e2e-` or `zk-ci-`. The app sees only those distros: a `ZOOKEEPR_TEST_ENVS` entry `{"id": "wsl:<distro>", "real": true}` (§2.10) keeps the production deploy and `wsl.exe` bridge and the real discovery of that distro, and hides every other one.
@@ -1428,6 +1438,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56, AC-SSH-77 |
 | E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73 |
 | E2E-41 | AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77 |
+| E2E-42 | AC-CORE-63, AC-TERM-26 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |
@@ -1435,7 +1446,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-30 | AC-KEY-11, AC-KEY-12, AC-RAIL-14, AC-RAIL-19, AC-TRAY-01, AC-TRAY-03, AC-STATE-06, AC-STATE-25, AC-TERM-08, AC-CORE-39, AC-CORE-41, AC-CLI-41 |
 | INT-01 | AC-PROTO-03, AC-PROTO-04, AC-PROTO-06, AC-PROTO-10, AC-PROTO-44 |
 | INT-02 | AC-CORE-04, AC-CORE-06, AC-CORE-15, AC-CORE-50, AC-PROTO-07, AC-PROTO-29, AC-PROTO-35, AC-STATE-10 |
-| INT-03 | AC-PROTO-19, AC-PROTO-20, AC-PROTO-21, AC-PROTO-22, AC-PROTO-28, AC-PROTO-30, AC-PROTO-31, AC-PROTO-32, AC-PROTO-33, AC-PROTO-34, AC-PROTO-36, AC-PTY-09, AC-PTY-31, AC-PTY-32, AC-PTY-33, AC-PTY-34, AC-VT-21, AC-VT-27 |
+| INT-03 | AC-PROTO-19, AC-PROTO-20, AC-PROTO-21, AC-PROTO-22, AC-PROTO-28, AC-PROTO-30, AC-PROTO-31, AC-PROTO-32, AC-PROTO-33, AC-PROTO-34, AC-PROTO-36, AC-PTY-09, AC-PTY-31, AC-PTY-32, AC-PTY-33, AC-PTY-34, AC-VT-21, AC-VT-27, AC-PROTO-49, AC-PTY-36 |
 | INT-04 | AC-AGENT-33, AC-PTY-15, AC-WTREE-14, AC-WTREE-15, AC-WTREE-31, AC-UPG-03, AC-UPG-09, AC-PROTO-15, AC-CLI-07, AC-CLI-38, AC-CORE-50, AC-GIT-04, AC-GIT-16 |
 | INT-05 | AC-PERSIST-05, AC-PERSIST-06, AC-PERSIST-08, AC-PERSIST-14, AC-PERSIST-15, AC-PERSIST-17, AC-PERSIST-18, AC-PERSIST-19, AC-PERSIST-23, AC-PERSIST-26, AC-USE-44 |
 | INT-06 | AC-GIT-01, AC-GIT-02, AC-GIT-03, AC-GIT-06, AC-GIT-07, AC-GIT-08, AC-GIT-09, AC-GIT-10, AC-GIT-11, AC-WTREE-01, AC-WTREE-04, AC-WTREE-05, AC-WTREE-10, AC-WTREE-11, AC-WTREE-13, AC-WTREE-19, AC-WTREE-20 |
@@ -1447,7 +1458,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 
 | Assigned to | Criteria |
 |---|---|
-| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-CORE-62, AC-ENV-07, AC-ENV-23, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-PROTO-47, AC-SEC-01, AC-SEC-02, AC-PERSIST-29, AC-PERSIST-30, AC-PERSIST-31, AC-PERSIST-32, AC-UPG-15 |
+| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-CORE-62, AC-ENV-07, AC-ENV-23, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-PROTO-47, AC-SEC-01, AC-SEC-02, AC-PERSIST-29, AC-PERSIST-30, AC-PERSIST-31, AC-PERSIST-32, AC-UPG-15, AC-ERR-08, AC-ERR-09, AC-RESUME-42 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
 | INT-10 Agents and resume | AC-SKILL-03, AC-SKILL-12, AC-SKILL-20, AC-SKILL-25, AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-AGENT-55, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-AGENT-50, AC-AGENT-51, AC-AGENT-52, AC-AGENT-53, AC-AGENT-54, AC-AGENT-56, AC-RESUME-37, AC-RESUME-38, AC-CLI-45, AC-CLI-46, AC-SEC-18, AC-NOTIF-21, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35, AC-RESUME-40, AC-RESUME-41 |
 | INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-CLI-51, AC-SEC-15, AC-SEC-16 |
@@ -1456,7 +1467,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 | INT-17 Servers over SSH | AC-SSH-01, AC-SSH-02, AC-SSH-03, AC-SSH-05, AC-SSH-06, AC-SSH-07, AC-SSH-08, AC-SSH-09, AC-SSH-10, AC-SSH-11, AC-SSH-62, AC-SSH-63, AC-SSH-64, AC-SSH-81, AC-SSH-88, AC-SSH-89, AC-SSH-90, AC-SSH-83, AC-SSH-84, AC-SSH-85, AC-SSH-86, AC-SSH-12, AC-SSH-13, AC-SSH-14, AC-SSH-15, AC-SSH-16, AC-SSH-17, AC-SSH-18, AC-SSH-21, AC-SSH-22, AC-SSH-23, AC-SSH-26, AC-SSH-27, AC-SSH-28, AC-SSH-31, AC-SSH-32, AC-SSH-43, AC-SSH-46, AC-SSH-47, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-55, AC-SSH-58 |
 | INT-14 Usage and network security | AC-SEC-08, AC-SEC-11, AC-SEC-12, AC-SEC-14, AC-SEC-19, AC-USE-04, AC-USE-07, AC-USE-08, AC-USE-09, AC-USE-21, AC-USE-42, AC-USE-43, AC-USE-46 |
 | INT-15 App-side integration | AC-PKG-16, AC-PKG-17, AC-PKG-18, AC-PROJ-32 |
-| INT-16 Windows platform | AC-ENV-09, AC-PKG-27, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-PTY-35, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52 |
+| INT-16 Windows platform | AC-ENV-09, AC-PKG-27, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-PTY-35, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52, AC-PTY-37 |
 | † `linux`, `smoke-2204`, `windows`, `deny`, `test-policy`/`ci-lint` jobs | AC-BUD-16, AC-PKG-28, AC-BUILD-01, AC-BUILD-02, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-08, AC-BUILD-09, AC-BUILD-10, AC-BUILD-12, AC-BUILD-13, AC-BUILD-14, AC-BUILD-15, AC-BUILD-16, AC-BUILD-18, AC-BUILD-20, AC-BUILD-27, AC-BUILD-28, AC-BUILD-29, AC-BUILD-30, AC-CORE-35, AC-LIC-01, AC-LIC-02, AC-LIC-04, AC-LIC-05, AC-LIC-06, AC-LIC-08, AC-LIC-09, AC-PTY-03, AC-VT-01, AC-VT-05, AC-VT-08, AC-VT-10, AC-VT-11, AC-PKG-29 |
 | † `mutants-pr` and `mutants-canary` jobs, `mutants-weekly.yml` (D18a, §5.5) | AC-BUILD-21, AC-BUILD-22, AC-BUILD-23, AC-BUILD-24, AC-BUILD-25, AC-BUILD-26 |
 | † `release.yml` jobs | AC-BUILD-19, AC-LIC-03, AC-PKG-01, AC-PKG-02, AC-PKG-03, AC-PKG-04, AC-PKG-05, AC-PKG-06, AC-PKG-14, AC-PKG-15, AC-PKG-22 |

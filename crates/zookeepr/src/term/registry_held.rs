@@ -147,7 +147,12 @@ impl Terminals {
         let session = match Session::adopt(id.clone(), held, settings.scrollback, hooks, as_sink, quiet, safe_mode) {
             Ok(session) => session,
             Err(err) => {
-                tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
+                // A holder that ended meanwhile is judged on its own.
+                if err.kind() == io::ErrorKind::NotConnected {
+                    tracing::warn!(terminal = %id, %err, "a held terminal ended with its holder");
+                } else {
+                    tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
+                }
                 if let Some(exit) = end.get() {
                     // It ended on its own: that end counts as any other does, the live count with it.
                     sink.exited(&id, *exit);

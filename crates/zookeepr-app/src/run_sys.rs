@@ -1,5 +1,5 @@
-//! Which login or boot the app runs in (`errors::begin_run`): when it is over, it ended the app too, and that is no
-//! crash. Windows: the logon session (a shutdown with fast startup keeps the boot, not the logon). Linux: the boot,
+//! Which login or boot the app runs in (`errors::begin_run`), and whether it ends: when it is over, it ended the app too,
+//! and that is no crash. Windows: the logon session (a shutdown with fast startup keeps the boot, not the logon). Linux: the boot,
 //! the start of process 1 (a WSL distro has its own, under one boot of the VM) and the desktop's session.
 
 /// A name for the running login or boot; empty when the system does not say.
@@ -18,4 +18,26 @@ pub fn session() -> String {
     let started = init.rsplit(')').next().and_then(|rest| rest.split_whitespace().nth(19));
     let desktop = std::env::var("XDG_SESSION_ID").unwrap_or_default();
     format!("{} {} {desktop}", boot.trim(), started.unwrap_or_default())
+}
+
+/// Whether the computer shuts down or the user logs out.
+#[cfg(windows)]
+pub fn ending() -> bool {
+    crate::win_job::session_ends()
+}
+
+/// Whether the computer shuts down or the user logs out: systemd stops the system or the user's manager. `timeout`, as a
+/// manager that stops may be too busy to answer.
+#[cfg(not(windows))]
+pub fn ending() -> bool {
+    let stops = |manager: &[&str]| {
+        std::process::Command::new("timeout")
+            .args(["1", "systemctl"])
+            .args(manager)
+            .arg("is-system-running")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|out| out.stdout.trim_ascii() == b"stopping")
+    };
+    stops(&["--user"]) || stops(&[])
 }

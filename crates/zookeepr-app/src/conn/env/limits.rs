@@ -67,6 +67,11 @@ impl EnvConn {
         trust::is_server(&self.spec.id)
     }
 
+    /// Whether request `id` asked for a part of a picture.
+    fn is_picture(&self, id: u64) -> bool {
+        matches!(self.pending.get(&id), Some(Pending::Picture { .. }))
+    }
+
     /// [`EnvConn::on_item`], within a server's limits. `taken` says whether another environment has a terminal of this
     /// id: the views and the pastes find a terminal by its id alone, so a server cannot have it too.
     /// `unix_ms` is the wall clock, which the server's times are held against.
@@ -98,6 +103,10 @@ impl EnvConn {
             _ => {}
         }
         let item = match item {
+            // Pixels, which `vm/pictures.rs` holds to their size and never takes for text.
+            Item::Msg(DaemonMsg::Response(response)) if self.is_picture(response.id) => {
+                Item::Msg(DaemonMsg::Response(response))
+            }
             Item::Msg(msg) => Item::Msg(self.limits.tame(msg)),
             Item::Stream {
                 stream,

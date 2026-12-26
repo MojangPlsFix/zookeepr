@@ -80,8 +80,9 @@ const IO_THREADS: [&str; 2] = ["pty-r-", "pty-w-"];
 struct Recorder(Arc<Mutex<Vec<&'static str>>>);
 
 impl Events for Recorder {
-    fn lost(&self, _names: &[String]) {
+    fn lost(&self, _lost: &Lost) -> bool {
         lock(&self.0).push("lost");
+        true
     }
 
     fn resume(&self) {
@@ -121,6 +122,7 @@ fn link(stream: &Stream) -> Link {
     Link {
         key: "abc123".to_owned(),
         build: "test".to_owned(),
+        unit: None,
         current: AtomicBool::new(true),
         writer: Mutex::new(platform::sys_try_clone(stream).expect("clone")),
         reader: platform::sys_try_clone(stream).expect("clone"),
@@ -135,16 +137,19 @@ fn link(stream: &Stream) -> Link {
     }
 }
 
-/// The names the daemon heard lost.
+/// The names the daemon heard lost, while the computer shuts down.
 #[derive(Default)]
 struct Names(Arc<Mutex<Vec<String>>>);
 
 impl Events for Names {
-    fn lost(&self, names: &[String]) {
-        lock(&self.0).extend(names.iter().cloned());
+    fn lost(&self, lost: &Lost) -> bool {
+        lock(&self.0).extend(lost.names.iter().cloned());
+        false
     }
 
-    fn resume(&self) {}
+    fn resume(&self) {
+        lock(&self.0).push("resumed".to_owned());
+    }
 }
 
 fn unclaimed(link: &Arc<Link>, id: u32, name: &str, ended: bool) -> Held {
@@ -170,7 +175,7 @@ fn unclaimed(link: &Arc<Link>, id: u32, name: &str, ended: bool) -> Held {
         id,
         name: name.to_owned(),
         pid: 100 + id,
-        size: Size { cols: 80, rows: 24 },
+        size: Size::new(80, 24),
         end,
         tail: Vec::new(),
         raw_offset: 0,
@@ -196,7 +201,7 @@ fn a_holder_that_dies_before_the_adoption_loses_its_unclaimed_terminals() {
     let read_thread = thread::spawn(move || read(&reading, reader, &events));
     platform::sys_shutdown(&pair.holder).expect("shutdown");
     read_thread.join().expect("reader");
-    // Its record becomes lost, not exited; the one whose end came first was not lost.
+    // Its record becomes lost, not exited; the one whose end came first was not lost. Nothing resumes in a shutdown.
     assert_eq!(*lock(&heard), ["t_waiting"]);
     // Adopting it now fails as a loss instead of showing a terminal that then records an ordinary end.
     let adopted = Remote::adopt(waiting, |_| {}, |_| {}, Vec::new());
@@ -232,6 +237,28 @@ fn an_end_that_came_before_the_adoption_is_delivered_once_adopted() {
     assert_eq!(exit.code, Some(3));
     assert!(lock(&link.slots).get(&3).is_none(), "nothing more comes for it");
     drop(remote);
+}
+
+#[test]
+fn a_drained_holder_that_exits_is_no_loss() {
+    // AC-ERR-08: after an update the old holder ends with its last terminal.
+    let lost_with = |current: bool, terminals: u32| {
+        let pair = Pair::new();
+        let link = Arc::new(link(&pair.core));
+        link.current.store(current, Ordering::Release);
+        let _held: Vec<Held> = (0..terminals).map(|id| unclaimed(&link, id, "t", false)).collect();
+        let recorder = Recorder::default();
+        let log = Arc::clone(&recorder.0);
+        let events: OnceLock<Arc<dyn Events>> = OnceLock::new();
+        let _ = events.set(Arc::new(recorder));
+        let reader = platform::sys_try_clone(&pair.core).expect("clone");
+        platform::sys_shutdown(&pair.holder).expect("shutdown");
+        read(&link, reader, &events);
+        !lock(&log).is_empty()
+    };
+    assert!(!lost_with(false, 0));
+    assert!(lost_with(false, 1), "it still ran one");
+    assert!(lost_with(true, 0), "nobody told it to end");
 }
 
 fn parse_frame(bytes: &[u8]) -> Frame {
@@ -371,7 +398,7 @@ fn spawn_answered(
         argv: vec!["sh".into()],
         cwd: pair.dir.clone(),
         env: Vec::new(),
-        size: Size { cols: 80, rows: 24 },
+        size: Size::new(80, 24),
     };
     let started = with_failing_start(fail, || {
         Remote::spawn(holders, "t_new", &spec, |_| {}, exited, Vec::new())
@@ -474,6 +501,7 @@ fn listed(name: &str, exit: Option<i32>) -> proto::Held {
         pid: 101,
         cols: 80,
         rows: 24,
+        cell: (0, 0),
         exit: exit.map(|code| ExitMsg {
             code: Some(code),
             signal: None,
@@ -650,7 +678,7 @@ fn a_panic_of_a_held_terminals_delivery_ends_it_as_lost() {
         written: Mutex::default(),
     });
     let key = Key { conn: 1, stream: 1 };
-    session.attach(key, client.clone(), true, Size { cols: 80, rows: 24 }, (0, 0));
+    session.attach(key, client.clone(), true, Size::new(80, 24));
     for written in std::mem::take(&mut *lock(&client.written)) {
         written();
     }

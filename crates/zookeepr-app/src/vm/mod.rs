@@ -41,6 +41,7 @@ pub mod new_worktree;
 pub mod palette;
 pub mod panel;
 pub mod paste;
+pub mod pictures;
 pub mod press;
 pub mod programs;
 pub mod projects;

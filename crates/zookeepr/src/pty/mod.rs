@@ -127,6 +127,28 @@ fn escalation(exited: bool, now: Instant, deadline: Instant) -> Escalation {
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+    /// Width and height of a cell in pixels, which programs size pictures by; 0 is not known.
+    pub cell: (u16, u16),
+}
+
+impl Size {
+    /// A size whose cells have no known size in pixels.
+    pub const fn new(cols: u16, rows: u16) -> Size {
+        Size {
+            cols,
+            rows,
+            cell: (0, 0),
+        }
+    }
+
+    /// The same with cells of `width` × `height` pixels.
+    pub fn with_cell(self, (width, height): (u32, u32)) -> Size {
+        let px = |n| u16::try_from(n).unwrap_or(0);
+        Size {
+            cell: (px(width), px(height)),
+            ..self
+        }
+    }
 }
 
 /// What to start on a new terminal.

@@ -441,7 +441,7 @@ impl Terminals {
             argv: launch.argv,
             cwd: cwd.clone(),
             env,
-            size: Size { cols, rows },
+            size: Size::new(cols, rows).with_cell(settings::cell_px(display)),
         };
         let info = Arc::new(Mutex::new(Info {
             user_title: params.title,

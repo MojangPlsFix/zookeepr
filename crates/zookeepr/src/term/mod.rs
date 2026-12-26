@@ -25,6 +25,7 @@ pub mod control;
 pub mod files;
 pub mod flow;
 pub mod owner;
+pub mod pictures;
 pub mod program;
 pub mod queue;
 pub mod registry;

@@ -77,15 +77,17 @@ impl Driver {
                         .map(|t| t.title.as_str());
                     let mirror = r.terminal_view(&id).map(|v| {
                         let v = v.read(cx);
-                        (v.paints(), v.holds_render(), v.text(SCREEN_LINES).unwrap_or_default())
+                        let text = v.text(SCREEN_LINES).unwrap_or_default();
+                        (v.paints(), v.holds_render(), v.pictures_drawn(), text)
                     });
                     tab_entry(
                         &id,
                         title,
                         active.as_deref() == Some(id.as_str()),
-                        mirror.as_ref().map(|(paints, render, text)| MirrorFacts {
+                        mirror.as_ref().map(|(paints, render, pictures, text)| MirrorFacts {
                             paints: *paints,
                             render: *render,
+                            pictures: *pictures,
                             text,
                         }),
                     )

@@ -71,6 +71,7 @@ mod links;
 mod mouse;
 mod paint;
 mod paste;
+mod pictures;
 
 pub use paste::{ClipImage, TargetFn};
 
@@ -121,6 +122,10 @@ pub struct TerminalView {
     cells: Option<Cells>,
     /// The grid the mirror was last fitted to.
     grid: (u16, u16),
+    /// The cell in device pixels the mirror was last fitted with, 0 before the first paint.
+    cell: (u32, u32),
+    /// Where the pictures come from ([`TerminalView::set_pictures`]).
+    pictures: Option<pictures::Source>,
     /// The top-left of cell (0, 0) at the last paint, window coordinates.
     origin: Point<Pixels>,
     visible: bool,
@@ -248,6 +253,7 @@ pub struct Vt {
 fn mirror(cols: u16, rows: u16, console_host: bool) -> Result<Terminal, Error> {
     let mut term = Terminal::new(cols, rows, Hooks::new())?;
     term.set_resize_pulls_scrollback(!console_host)?;
+    term.enable_pictures()?;
     Ok(term)
 }
 
@@ -309,6 +315,8 @@ impl TerminalView {
             font: (TerminalFont::DEFAULT, ZoomStep::DEFAULT),
             cells: None,
             grid: (80, 24),
+            cell: (0, 0),
+            pictures: None,
             origin: Point::default(),
             visible: true,
             paints: 0,
@@ -343,8 +351,8 @@ impl TerminalView {
     /// drops it. A later fit to the view's bounds resizes the mirror and reports the size to the sink.
     pub fn begin_paint(&mut self, cols: u16, rows: u16, cx: &mut Context<Self>) -> Result<(), Error> {
         let mut term = mirror(cols, rows, self.console_host)?;
-        if let Some(c) = self.cells {
-            term.resize(cols, rows, c.metrics.advance, c.metrics.height)?;
+        if self.cell != (0, 0) {
+            term.resize(cols, rows, self.cell.0, self.cell.1)?;
         }
         self.term = term;
         self.grid = (cols, rows);

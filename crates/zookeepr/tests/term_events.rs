@@ -26,7 +26,7 @@ use zookeepr_proto::msg::{InputRejected, Scrollback};
 use zookeepr_proto::notify::Notify;
 use zookeepr_vt::Hooks;
 
-const SIZE: Size = Size { cols: 80, rows: 24 };
+const SIZE: Size = Size::new(80, 24);
 /// Deadline for things whose timing is not under test.
 const PATIENCE: Duration = Duration::from_secs(10);
 

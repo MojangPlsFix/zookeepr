@@ -106,6 +106,16 @@ Files are replaced atomically (temp file, sync, rename), with a `.bak` of the pr
 
 A program in a terminal cannot read or write your clipboard: OSC 52 clipboard writes and reads are switched off in this version. Copy and paste go through `Ctrl+Shift+C` / `Ctrl+Shift+V` only.
 
+## Pictures in a terminal
+
+What a terminal prints can come from anyone: a log, a README, a server. So a picture in it is handled as untrusted:
+
+- **No file is opened for it.** The protocol lets a program name a file or shared memory instead of sending the picture; zookeepr refuses that, so no text in a terminal makes it read, show or delete a file of yours.
+- **It is unpacked away from the window**, in the app on a background thread, only up to the size it says it has, and only if that is allowed: 32 MiB as sent, 10,000 pixels a side, 40 million pixels. What does not add up is not shown. The core never unpacks pictures.
+- **Memory is limited** for one terminal and for all together, in the core and in the app. A flood drops older pictures and costs nothing but its own.
+- **It stays in its terminal**: nothing is drawn outside the terminal's own area, and a program can neither name nor get the pictures of another terminal.
+- Pictures are kept in memory only, like the scrollback, and sent nowhere.
+
 ## Network
 
 Besides the usage requests above, the app and core make three kinds of network connections of their own. There is no telemetry.

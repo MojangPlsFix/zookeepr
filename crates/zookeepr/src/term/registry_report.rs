@@ -13,6 +13,7 @@ use super::super::session::{Mark, Sink, VtEvent};
 use super::super::{Facts, Host, Records, Watch};
 use super::{Info, lock, record, upsert};
 use crate::agent::harness::{self, Harness};
+use crate::core::ending::ended_by_windows;
 use crate::pty::Exit;
 use crate::resume;
 use crate::status::attention::{self, Marks};
@@ -256,7 +257,7 @@ impl Sink for Report {
 
     /// The exit is on disk before it is announced (AC-PERSIST-15), and the announcement carries the record's
     /// stored state. A failed early resume attempt is `backoff` (or `stopped{resume_failed}`) with its retry count
-    /// instead; any other end clears the retry count. The
+    /// instead; any other end clears the retry count. A program that Windows ended with the login is `lost`. The
     /// record's status ends before the exit is announced, so once the info holds the exit this sink touches the
     /// record no more (a resume may then replace the terminal); the retry is scheduled after that, only once the
     /// record holds it, and only for this launch (never for its replacement).
@@ -276,6 +277,15 @@ impl Sink for Report {
             None => (None, None),
         };
         let retry = failed.as_ref().map(|(retry, _)| retry);
+        // Windows ends the programs first at a shutdown, or this core would not hear of it: as after a reboot, the
+        // terminal is lost and comes back at the next start. Nothing starts now.
+        let lost = failed.is_none() && ended_by_windows(exit.code);
+        let end = if lost {
+            tracing::info!(%terminal, "Windows ended the program: the computer shuts down or the user logs out");
+            TermState::Lost
+        } else {
+            TermState::Exited { code: exit.code }
+        };
         // Keep the terminal counted until its replacement shell is queued; an idle restart must see one or the other.
         let shelled = failed.is_none() && self.quit_to_shell(terminal, exit);
         self.running.fetch_sub(1, Ordering::AcqRel);
@@ -286,12 +296,12 @@ impl Sink for Report {
         // Whether the record took this end (a user stop or a newer start keeps its own).
         let mut took = false;
         let ended = if retry.is_none() && prev.is_none() {
-            self.records.end(terminal, TermState::Exited { code: exit.code })
+            self.records.end(terminal, end)
         } else {
             self.records.update(terminal, &mut |rec| {
                 took = rec.state == TermState::Running;
                 if took {
-                    rec.state = retry.map_or(TermState::Exited { code: exit.code }, resume::retry::state);
+                    rec.state = retry.map_or(end.clone(), resume::retry::state);
                     rec.retry = retry.cloned();
                 }
             })

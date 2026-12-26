@@ -46,8 +46,8 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 |---|---|
 | D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.25.261221001** (since 2026-12-23, [below](#agent-decision-2026-12-23-conpty-125); before it 1.24.260710001, Herdr's tested pin, confirmed by S4): OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". See `docs/spikes/c-conpty.md`. |
 | D21 | Shell integration is on by default (one global switch, `[shell_integration] enabled`): OSC 7 (cwd) and OSC 133 (prompt/command) for bash, zsh, fish and pwsh, plus a cwd prompt for cmd. Existing prompt hooks are preserved. |
-| D22 | Terminal env: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, plus `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH). No worktree path variables; `zookeepr worktree current` answers that. Stale `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` and `GHOSTTY_*` are stripped. |
-| D23 | Defaults for weak machines: scrollback 10,000 lines / 8 MiB per terminal (in the daemon), kitty graphics off, no cursor blink, no ligatures, 64 KiB read buffer. A viewer that falls more than 4 MiB of live output behind gets a fresh repaint, not the backlog. Scrollback stays **in memory only**; screens are never written to disk. **[default]** |
+| D22 | Terminal env: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, plus `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH), and the three `PI_*` variables of "Pictures in the terminals" (2026-12-25). No worktree path variables; `zookeepr worktree current` answers that. Stale `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` and `GHOSTTY_*` are stripped. |
+| D23 | Defaults for weak machines: scrollback 10,000 lines / 8 MiB per terminal (in the daemon), kitty graphics off (amended 2026-12-25: on, see "Pictures in the terminals"), no cursor blink, no ligatures, 64 KiB read buffer. A viewer that falls more than 4 MiB of live output behind gets a fresh repaint, not the backlog. Scrollback stays **in memory only**; screens are never written to disk. **[default]** |
 | D24 | Default Windows shell: pwsh 7 if installed, else Windows PowerShell. Default WSL/Linux shell: the user's login shell. **[default]** |
 
 ## UI
@@ -2586,6 +2586,74 @@ app needs of the core, research/refactor-2026-12.md W3.)
   them. A client without a window that is to change neither leaves them out, and marks what was read with `terminal.update {seen}`.
 - **Old and new mix**: the words `app.local` and `app.over_ssh` are all that is new on the wire, and an older core ignores them. An older core takes the last push as before.
 
+## Pictures in the terminals (user, 2026-12-25)
+
+(Amends D22 and D23, "kitty graphics off".)
+
+- **[user]** "I don't see the image you just now posted in zookeepr", of omp in a WSL terminal, and "make sure in alpha 6 we will display
+  these images in zookeepr, this is a grave bug". So a program's pictures show: the kitty graphics protocol, which omp, Pi, yazi,
+  `kitten icat` and others speak, at the cursor and as Unicode placeholders in the text; PNG, RGB and RGBA, packed or not, whole or
+  in parts. Everything below is an agent's decision.
+- **The core reads the commands, not libghostty.** libghostty would unpack every picture in the core, keep it as pixels and
+  send it again in every repaint. The core keeps a picture as the program sent it and puts a **stamp** in its place: an image of
+  libghostty one pixel wide, about 60 bytes long, that says which picture it is and how it stands. libghostty then moves it with
+  the text, through scrollback, reflow, clears and the alternate screen, and the live stream and a repaint carry stamps only. So a picture
+  of 5 MB is 200 bytes to a viewer, and never the reason for a fresh repaint (D23).
+- **An app of alpha 5 on this core** (after a downgrade, while programs keep the core running) takes no picture and shows the empty place:
+  a stamp leaves the cursor alone and plain sequences beside it move it, so the text is in its rows there too (tried with that app).
+- **The app asks for the picture** (`terminal.picture`), 64 KiB at a time, one part per connection, so what the user types passes between
+  them. It makes the pixels on a background thread, one picture at a time and row by row, in the size it shows them.
+- **No setting.** A user has no reason to turn it off: without pictures nothing is kept and nothing costs more.
+- **Limits.** What is over one is refused with the protocol's error, or the oldest goes.
+  - A picture: 32 MiB as sent, 10,000 pixels a side, 40 million pixels, 2,000 cells a side.
+  - A screen: 1,024 pictures and 4,096 places. A core: 32 MiB a terminal and 128 MiB in all, the least recently shown first; its place then stays
+    empty.
+  - The app: 32 MiB of files and 96 MiB of pixels, for all terminals. What the screen needs is never dropped for something else on it,
+    so nothing is made and dropped in turns. Pixels nobody sees go after 30 seconds.
+  - Measured (Linux, debug build, software rendering, so textures count too): core 4.9 MB before, 11 MB with a picture of 4 MB, 42 MB after 60
+    of them; app 80 MB before, 87 MB with one, at most 307 MB in a flood.
+- **Refused**: pictures from a file, a temporary file or shared memory (`t=f`, `t=t`, `t=s`). A path in a terminal's output is
+  anybody's text (a log, a README, a server), and over SSH or from WSL it names a file of another computer. Programs then send the
+  picture itself. Also refused: animations, whose first picture stays, and places relative to another picture.
+- **omp and Pi go by the names of the terminals they know** and do not ask, so ours is told in their own variables:
+  `PI_FORCE_IMAGE_PROTOCOL=kitty`, `PI_KITTY_PLACEHOLDERS=1` and `PI_IMAGE_PROTOCOL=kitty`, unless the user set them. The price: a tmux
+  inside zookeepr inherits them and shows an empty place where omp would have written text, unless tmux passes pictures on
+  (README). To call ourselves another terminal (`TERM_PROGRAM=ghostty`) would have reached more programs, but it is untrue and
+  they would expect the rest of that terminal too.
+- **Programs hear how large a cell is**, in device pixels: from the kernel, `CSI 14 t`, `16 t` and `18 t`, and again when the zoom or the display changes.
+- **Native Windows too**: the bundled ConPTY passes the commands on as they are (tested). It drops an answer that comes as text, so
+  answers go to it as key input. Its own idea of the cursor does not know a picture: a program that shows one at the cursor and
+  goes on without moving it can write over it. omp's pictures in the text have no such trouble.
+- **A planned restart of the core hands the pictures over** with the screen. After a crash the next core has the last 1 MiB of a
+  terminal's output (AC-CORE-56), with the pictures in it; a larger one is gone, with no trace of its bytes on the screen.
+## The end of the computer or the login is no error (agent, 2026-12-26)
+
+(Main's task after the user's PC was shut down on 2026-12-25 and both cores showed `PTY holder lost` the next morning. Extends
+"how errors are kept, shown and reported" of 2026-12-22 from the app to the cores; amends D7, D41 and "PTY holder now".)
+
+- **Facts decide, not a delay.** What ends the computer, the WSL VM, the distro or the login ends the PTY holder, its programs
+  and the core in any order, and may leave none of them the time for a word. A core that sees its holder go marks the
+  terminals lost, logs a warning and notes the loss in `core.json` with the boot, the start of process 1, on Windows the logon
+  session, and on Linux the holder's login (the cgroup of its user manager or session). Then:
+  - *The system says that it stops* (`systemctl is-system-running`, the user's manager only where the core runs in it): no error.
+  - *The next start finds another boot or login*, or the holder's login gone: no error.
+  - *The core outlives its holder by 10 s*, or the next start is in the same login: it was a crash, and an error with the time
+    and the log lines of the loss. Its terminals came back at once, as before.
+- **An older holder that ends after its last terminal is no loss.** After an update the old holder drains and exits, which every
+  core until alpha 5 called an error. That was the one on Windows: the shutdown ended the terminal first.
+- **Nothing starts while the system stops**: the terminals stay `lost` for the next start, and no keeper is launched, whose `wsl.exe`
+  could boot again the distro that `wsl --terminate` stops.
+- **What else fails while the system stops is only in the log**, in the core and in the app (`SM_SHUTTINGDOWN` there on Windows).
+- **A terminal whose program Windows ended is lost, not exited**, so it comes back. Windows gives such a program the exit code
+  `0x40010004`; an agent of the user's ended so that evening and its tab did not come back. While the core lives on its tab offers
+  `Resume`: nothing starts by itself.
+- **On Windows the core asks to be ended before its terminals** (`SetProcessShutdownParameters`, as Chrome does for its processes), so
+  it sees none of them end. It gets no signal there, and asking `SM_SHUTTINGDOWN` would make every core load `user32.dll`.
+- **Errors older versions kept this way go at the first start** where the log of that core proves it: the holder had drained and
+  held no terminal, or a signal ended the core within 2 s of it. What the log does not explain stays.
+- Not taken: every error held back until its login is known to go on (one shown late helps nobody), and a list of its own beside
+  `errors.json` (`core.json` already says which boot it is of, and an older build carries the key along).
+
 ## The website (user, 2026-12-25)
 
 - **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
@@ -2607,6 +2675,8 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
   Quit: closing the window, a system without a tray, an update of the app, a crash and an end from the Task Manager leave the cores,
   the PTY holders and the terminals running. Only `Quit zookeepr`, after its question if there is one, and `zookeepr core stop`
   stop them.
+  - *"End process tree"* (agent) ended the core of the app's own system on Windows, being a grandchild of the app. Now the process
+    that starts a core ends at once (`core detach`, as Unix does it by forking twice), so the tree ends at the app's bridges.
 - **What the others do** (agent; their public docs, read 2026-12-26). `herdr server stop` ends the processes and the next start
   restores workspaces, tabs and folders, and agents whose session is known (herdr.dev/docs/session-state). Rex keeps its state in a
   server: a client that restarts finds the sessions as they were, `rex server stop` saves them for the next start, and `rex server

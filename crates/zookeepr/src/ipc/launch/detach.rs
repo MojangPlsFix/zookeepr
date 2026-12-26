@@ -286,6 +286,9 @@ pub mod win {
     /// spelling of the union could be told apart from another.
     pub const DAEMON_FLAGS: u32 = 0x0100_000c;
 
+    /// `zookeepr core detach <args>` runs `zookeepr <args>` as a process whose parent is gone (`platform::sys_detach`).
+    pub const DETACH: &str = "detach";
+
     /// Whether a suspended daemon may be resumed, from the process ids of the launcher's **immediate** job
     /// (`None`: the launcher is in no job). A daemon listed there did not break away: it is in the caller's kill
     /// job, which is never accepted (D10). Breaking away from a nested job (the app's bridge job) leaves the

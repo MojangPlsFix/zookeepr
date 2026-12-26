@@ -25,6 +25,7 @@ use zookeepr_proto::msg::{
     TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
+use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
@@ -181,6 +182,10 @@ enum Pending {
     PutPart {
         terminal: String,
     },
+    /// `terminal.picture` for a part of picture `key`, answered as [`Update::Picture`].
+    Picture {
+        key: PictureKey,
+    },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
     /// The named method, whose result is not used.
@@ -325,6 +330,11 @@ pub enum Update {
     PartPut {
         terminal: String,
         result: Result<Vec<String>, String>,
+    },
+    /// The part of picture `key` that was asked for, or that there is none.
+    Picture {
+        key: PictureKey,
+        part: Option<PicturePart>,
     },
     /// What the user asked for was refused or failed; the notice says why.
     Refused(Notice),

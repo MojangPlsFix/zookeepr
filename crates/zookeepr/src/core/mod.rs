@@ -5,6 +5,7 @@
 //! - `dispatch`: per-connection handshake state, the stream-0 method table and request decisions.
 //! - `queue`: the per-client outbound queue and its 8 MiB cap.
 //! - `boot`: boot identity parsing for the `reboot` start class.
+//! - `ending`: what the end of the computer or the login explains: a lost holder, a program Windows ended.
 //! - `startup`: start classification, the crash window, record reconcile and the start order.
 //! - `idle`: idle-exit accounting (roles, load, the 60 s deadline).
 //! - `timer`: the timer thread's deadline set and loop.
@@ -22,6 +23,7 @@
 pub mod app;
 pub mod boot;
 pub mod dispatch;
+pub mod ending;
 pub mod fs_complete;
 pub mod holder;
 pub mod holder_lane;

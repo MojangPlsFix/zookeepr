@@ -124,6 +124,11 @@ pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
     Ok(())
 }
 
+/// Only Windows needs a program for the middle process: [`sys_spawn_daemon`] forks it here.
+pub fn sys_detach(_args: &[std::ffi::OsString]) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// Unix has no job objects.
 pub fn sys_job_limits() -> Option<u32> {
     None
@@ -177,4 +182,9 @@ pub fn sys_hand_over(cmd: &mut std::process::Command) -> io::Result<i32> {
 /// [`sys_hand_over`] for the terminals' `zookeepr` ([`crate::serving`]): `exec` leaves no second process.
 pub fn sys_forward(cmd: &mut std::process::Command) -> io::Result<i32> {
     sys_hand_over(cmd)
+}
+
+/// The system's manager ends a Unix's services; no process has a say in the order.
+pub fn sys_shutdown_order(_first: bool) -> io::Result<()> {
+    Ok(())
 }

@@ -70,8 +70,8 @@ impl EnvConn {
                 self.installing = None;
                 Vec::new()
             }
-            // Dropping the link closes the bridge's stdin, which ends it; its reader's late `Ended` is stale. A
-            // `welcome` queued before the deadline item cleared the deadline: then nothing ends.
+            // Dropping the link closes the bridge's stdin, which ends it; its late `Ended` is stale. A `welcome` queued
+            // before the deadline item cleared the deadline: nothing ends.
             Item::NoWelcome if self.state.timed_out(now) => self.end_link(now),
             Item::NoWelcome => Vec::new(),
         }
@@ -282,6 +282,7 @@ impl EnvConn {
                         terminal,
                         result: Err(err.message),
                     }],
+                    Pending::Picture { key } => vec![Update::Picture { key, part: None }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -349,14 +350,11 @@ impl EnvConn {
                 Ok(worktree) => {
                     let id = worktree.id.as_str().to_owned();
                     self.upsert_worktree(worktree);
-                    let mut updates = vec![Update::Projects];
-                    if !hidden {
-                        updates.push(Update::WorktreeShown(id));
-                    }
-                    updates
+                    let shown = (!hidden).then_some(Update::WorktreeShown(id));
+                    [Update::Projects].into_iter().chain(shown).collect()
                 }
                 Err(err) => {
-                    tracing::error!(%err, "the answer to {WORKTREE_HIDE} cannot be read");
+                    tracing::error!(%err, "answer to {WORKTREE_HIDE}");
                     Vec::new()
                 }
             },
@@ -380,6 +378,10 @@ impl EnvConn {
                 }]
             }
             Pending::PutPart { terminal } => vec![features::part_put(terminal, value)],
+            Pending::Picture { key } => vec![Update::Picture {
+                key,
+                part: serde_json::from_value(value).ok(),
+            }],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {

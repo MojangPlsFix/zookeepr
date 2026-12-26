@@ -277,6 +277,10 @@ pub(crate) unsafe fn register(raw: GhosttyTerminal, state: *mut HookState) -> Re
         callback!(wanted.write_pty, GhosttyTerminalWritePtyFn, on_write_pty),
     )?;
     set(
+        GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_SIZE,
+        callback!(wanted.write_pty, GhosttyTerminalSizeFn, on_size),
+    )?;
+    set(
         GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
         callback!(wanted.title, GhosttyTerminalTitleChangedFn, on_title_changed),
     )?;
@@ -393,6 +397,38 @@ unsafe extern "C" fn on_write_pty(_terminal: GhosttyTerminal, userdata: *mut c_v
     };
     // SAFETY: `userdata` is the registered HookState and libghostty calls this only during a `&mut Terminal` call.
     unsafe { with_hooks(userdata, run) }
+}
+
+/// The size a program asks for (`CSI 14 t` and its like, mode 2048), as the last resize set it; no answer before the size
+/// of a cell is known.
+unsafe extern "C" fn on_size(
+    terminal: GhosttyTerminal,
+    _userdata: *mut c_void,
+    out: *mut GhosttySizeReportSize,
+) -> bool {
+    fn get<T: Default>(terminal: GhosttyTerminal, data: GhosttyTerminalData) -> T {
+        let mut value = T::default();
+        // SAFETY: `terminal` is the live handle of the running callback; COLS and ROWS write a uint16_t, WIDTH_PX and
+        // HEIGHT_PX a uint32_t, which is what the calls below ask for.
+        unsafe { ghostty_terminal_get(terminal, data, (&raw mut value).cast()) };
+        value
+    }
+    let columns: u16 = get(terminal, GhosttyTerminalData_GHOSTTY_TERMINAL_DATA_COLS);
+    let rows: u16 = get(terminal, GhosttyTerminalData_GHOSTTY_TERMINAL_DATA_ROWS);
+    let width: u32 = get(terminal, GhosttyTerminalData_GHOSTTY_TERMINAL_DATA_WIDTH_PX);
+    let height: u32 = get(terminal, GhosttyTerminalData_GHOSTTY_TERMINAL_DATA_HEIGHT_PX);
+    let size = GhosttySizeReportSize {
+        rows,
+        columns,
+        cell_width: width / u32::from(columns).max(1),
+        cell_height: height / u32::from(rows).max(1),
+    };
+    let known = size.cell_width > 0 && size.cell_height > 0;
+    if known {
+        // SAFETY: libghostty passes a valid pointer to write the size to.
+        unsafe { out.write(size) };
+    }
+    known
 }
 
 unsafe extern "C" fn on_title_changed(terminal: GhosttyTerminal, userdata: *mut c_void) {

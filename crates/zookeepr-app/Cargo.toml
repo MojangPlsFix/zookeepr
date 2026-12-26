@@ -74,9 +74,14 @@ sha2 = "0.11"
 # paste. Already in the tree through GPUI's `image` with these features, so nothing new is vendored. Also the UI
 # harness's PNG shots, goldens and diffs (the `RgbaImage` type GPUI's readback returns).
 image = { version = "0.25", default-features = false, features = ["png", "bmp", "tiff", "jpeg", "gif", "webp"] }
+# `vm/pictures/decode.rs`: pictures of programs, read row by row so that a big one never stands in memory whole. The version
+# `image` uses, so nothing new is vendored.
+png = "0.18"
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
+# `vm/pictures/decode_tests.rs`: broken picture files; the core's tests use the same.
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 # UI harness: target/ui-report/results.json (TEST-PLAN §6).
 serde_json = "1"
 # UI harness: captures the wgpu "Selected GPU adapter" log line for the report and the backend assert (TEST-PLAN §1.2 rule 8).

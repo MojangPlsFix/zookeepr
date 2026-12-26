@@ -221,6 +221,11 @@ impl Keeper {
         }
     }
 
+    /// Whether a launch now comes after one that failed or a keeper that went away.
+    pub fn again(&self) -> bool {
+        self.failures > 0
+    }
+
     /// The outcome of the launch [`Keeper::step`] asked for: started (now waiting for the keeper's `hello`), or
     /// failed (the next attempt after the backoff).
     pub fn launched(&mut self, ok: bool, now: u64) {
@@ -390,7 +395,9 @@ mod tests {
         assert_eq!(k.step(false, 0), LAUNCH);
         k.launched(true, 0);
         assert_eq!(k.step(true, 100), CHANGED);
+        assert!(!k.again());
         assert_eq!(k.step(false, 5_000), CHANGED);
+        assert!(k.again());
         assert_eq!(k.deadline(), Some(6_000));
         assert_eq!(k.step(false, 5_999), NO);
         assert_eq!(k.step(false, 6_000), LAUNCH);

@@ -5,9 +5,11 @@
 
 mod callbacks;
 pub mod find;
+mod graphics;
 pub mod input;
 pub mod link;
 mod paint;
+mod placeholder;
 pub mod render;
 mod terminal;
 pub mod text;
@@ -16,6 +18,7 @@ pub use callbacks::{
     Hooks, Notification, OscTerminator, ProgramStatus, PromptKind, ReportedCwd, SemanticPrompt, StatusKind,
     StatusState, UNKNOWN_OSC_MAX_PAYLOAD, UnknownOsc,
 };
+pub use graphics::{Output, Placed, Unfinished};
 pub use paint::Paint;
 pub use terminal::{
     CONTINUATION_MAX_BYTES, Cell, CellWidth, Color, Colors, Error, MemoryUsage, Mode, Rgb, SCROLLBACK_MAX_BYTES,

@@ -401,7 +401,8 @@ fn inheritable(file: &std::fs::File) -> io::Result<HANDLE> {
 /// Starts the daemon with `DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED` (D10, PLAN
 /// §Detaching per OS), inheriting exactly {NUL, log} through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, in no new
 /// process group. Before resuming it, its job membership is checked: a daemon left in the caller's (kill) job is
-/// terminated and the start fails with `breakaway_denied`, as does a job that forbids breakaway.
+/// terminated and the start fails with `breakaway_denied`, as does a job that forbids breakaway. What is started so only
+/// starts the daemon in its turn and exits ([`sys_detach`]), as the middle process does on Unix.
 pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&cmd.log)?;
     let nul = std::fs::OpenOptions::new().read(true).write(true).open("NUL")?;
@@ -452,7 +453,8 @@ fn spawn_with(
     info.StartupInfo.hStdError = handles[1];
     info.lpAttributeList = list;
 
-    let args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
+    let middle = ["core", win::DETACH];
+    let args: Vec<&str> = middle.into_iter().chain(cmd.args.iter().map(String::as_str)).collect();
     let mut line = wide(OsStr::new(&win::command_line(&cmd.bin.to_string_lossy(), &args)));
     let app = wide(cmd.bin.as_os_str());
     let cwd = wide(cmd.cwd.as_os_str());

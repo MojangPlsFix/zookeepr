@@ -6,6 +6,7 @@ use gpui::{Context, Window};
 use super::batch::Changes;
 use super::focus::Focus;
 use super::{RootView, Update};
+use crate::ui::pictures::Ask;
 
 impl RootView {
     /// Applies `update` of environment `env`; `window` is `None` while the app is in the tray only.
@@ -32,6 +33,11 @@ impl RootView {
             }
             Update::Subscribed => self.subscribed(env, window, cx),
             Update::Lost { freed } => self.link_lost(env, &freed, window, cx),
+            Update::Picture { key, part } => {
+                if let Some(s) = self.session.as_ref() {
+                    s.mirrors.picture(env, key, part.as_ref(), cx);
+                }
+            }
             // An upload goes on and ends without a window too.
             Update::PartPut { terminal, result } => self.part_put(env, &terminal, result, cx),
             Update::Terminals | Update::Projects => {
@@ -130,6 +136,7 @@ impl RootView {
         self.sending_lost(env, cx);
         let Some(s) = self.session.as_mut() else { return };
         s.mirrors.drop_ids(freed);
+        s.mirrors.pictures_lost(env, cx);
         // The mirrors are the selected environment's tabs.
         if env == s.selected {
             s.mirrors.lost_all(cx);
@@ -161,6 +168,15 @@ impl RootView {
             None => self.refresh_rail(cx),
         }
         self.flows_lost();
+    }
+
+    /// A terminal shows a picture that is not here yet.
+    pub(super) fn ask_picture(&mut self, ask: &Ask, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let conn = s.envs.get_mut(ask.env);
+        if !conn.is_some_and(|conn| conn.ask_picture(&ask.terminal, ask.key, ask.from)) {
+            s.mirrors.picture(ask.env, ask.key, None, cx);
+        }
     }
 
     /// [`RootView::apply`] of what only a window shows.

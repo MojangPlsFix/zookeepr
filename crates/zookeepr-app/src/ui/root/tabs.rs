@@ -158,7 +158,7 @@ impl RootView {
             let open = env.state.accepts_input();
             let console_host = CoreOs::of(&env.spec.id, native_host(cx)) == CoreOs::Windows;
             s.mirrors
-                .ensure(id, &keymap, font, zoom, open, console_host, window, cx);
+                .ensure(id, s.selected, &keymap, font, zoom, open, console_host, window, cx);
         }
         let grid = s.attach_grid(font, zoom);
         let conn = &mut s.envs[s.selected];

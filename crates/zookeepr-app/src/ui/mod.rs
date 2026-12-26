@@ -25,6 +25,7 @@ pub mod panel;
 pub mod panel_filter;
 pub mod panel_search;
 pub mod picture;
+pub mod pictures;
 pub mod press;
 pub mod projects;
 pub mod rail;

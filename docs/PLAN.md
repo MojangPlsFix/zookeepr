@@ -567,7 +567,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 
 | Use | Daemon (authoritative) | App (mirror) |
 |---|---|---|
-| Options | scrollback 10,000 lines / 8 MiB, kitty image storage 0, mode 2027 default on, `#000` bg, **continuation tracking on** (bounded) before the first write | same scrollback cap (paint never exceeds it) |
+| Options | scrollback 10,000 lines / 8 MiB, kitty image storage for stamps only (DECISIONS "Pictures in the terminals"), mode 2027 default on, `#000` bg, **continuation tracking on** (bounded) before the first write | same scrollback cap (paint never exceeds it) |
 | `WRITE_PTY` | registered: DA1/DA2, DSR, XTVERSION `zookeepr <ver>`, OSC 10/11 (from display facts), CSI 14/16/18 t, mode 2048, `OSC 7501;?` | **not registered** (replies dropped) |
 | Callbacks | TITLE, PWD (OSC 7, 9;9, 1337 CurrentDir), SEMANTIC_PROMPT (133 + exit code), PROGRAM_STATUS, DESKTOP_NOTIFICATION (9/777), RESET, bounded unknown-OSC callback for OSC 7577 (Program Resume Protocol, every terminal; User decisions 2026-12-20); CLIPBOARD_WRITE and CLIPBOARD_READ **denied** (OSC 52 off in v1, D44) | none needed |
 | Output | paint (`paint_with_reflow` port) + continuation appended last, plain formatter for `terminal.read` | RenderState rows/cells, selection, key/mouse/focus/paste encoders |
@@ -595,7 +595,7 @@ One global switch (`shell_integration.enabled`) turns it off; there is no per-en
 
 ### Terminal environment (D22, D24)
 
-Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` (`native` \| `wsl:<distro>`), `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH); no worktree path variables (`zookeepr worktree current` answers that, D22). Stripped: `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`, `OSC7577_TOKEN` (every terminal's first process gets a fresh token of its own, User decisions 2026-12-20). Default shell: Windows pwsh 7 if found, else Windows PowerShell; Unix login shell from passwd. Non-terminal vars: `ZOOKEEPR_HOME` (isolation, D52), `ZOOKEEPR_LOG` (filter), `ZOOKEEPR_ALLOW_ELEVATED`; `ZOOKEEPR_RESOLVING_ENVIRONMENT=1` is set only in the login-shell probe's environment, for rc files.
+Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` (`native` \| `wsl:<distro>`), `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH), and unless the user set them `PI_FORCE_IMAGE_PROTOCOL=kitty`, `PI_KITTY_PLACEHOLDERS=1`, `PI_IMAGE_PROTOCOL=kitty` (DECISIONS "Pictures in the terminals"); no worktree path variables (`zookeepr worktree current` answers that, D22). Stripped: `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`, `OSC7577_TOKEN` (every terminal's first process gets a fresh token of its own, User decisions 2026-12-20). Default shell: Windows pwsh 7 if found, else Windows PowerShell; Unix login shell from passwd. Non-terminal vars: `ZOOKEEPR_HOME` (isolation, D52), `ZOOKEEPR_LOG` (filter), `ZOOKEEPR_ALLOW_ELEVATED`; `ZOOKEEPR_RESOLVING_ENVIRONMENT=1` is set only in the login-shell probe's environment, for rc files.
 
 ### Rendering pipeline (app)
 
@@ -606,7 +606,7 @@ Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TER
 
 ### Performance defaults (D23)
 
-Scrollback 10,000 lines / 8 MiB per terminal in the daemon; kitty graphics off; no cursor blink; no ligatures (fixed, not configurable); 64 KiB read buffer; 1 MiB credit window; repaint past 4 MiB; 128 KiB thread stacks; 60 fps cap (fixed).
+Scrollback 10,000 lines / 8 MiB per terminal in the daemon; pictures within the limits of DECISIONS "Pictures in the terminals"; no cursor blink; no ligatures (fixed, not configurable); 64 KiB read buffer; 1 MiB credit window; repaint past 4 MiB; 128 KiB thread stacks; 60 fps cap (fixed).
 
 ---
 

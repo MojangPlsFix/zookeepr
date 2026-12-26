@@ -302,6 +302,8 @@ pub struct MirrorFacts<'a> {
     pub paints: u64,
     /// It holds a render state: false once freed after 10 s hidden (AC-PERF-12), until its next paint.
     pub render: bool,
+    /// The programs' pictures in its last paint.
+    pub pictures: usize,
     /// The mirror's text.
     pub text: &'a str,
 }
@@ -316,6 +318,7 @@ pub fn tab_entry(id: &str, title: Option<&str>, active: bool, mirror: Option<Mir
         "active": active,
         "paints": mirror.map(|m| m.paints),
         "render": mirror.map(|m| m.render),
+        "pictures": mirror.map(|m| m.pictures),
         "screen": mirror.map(|m| screen_lines(m.text)),
     })
 }
@@ -781,10 +784,11 @@ mod tests {
                 Some(MirrorFacts {
                     paints: 7,
                     render: true,
+                    pictures: 2,
                     text: "$ ls  \nfile\n\n"
                 })
             ),
-            json!({"id": "t1", "title": "bash", "active": true, "paints": 7, "render": true, "screen": ["$ ls", "file"]})
+            json!({"id": "t1", "title": "bash", "active": true, "paints": 7, "render": true, "pictures": 2, "screen": ["$ ls", "file"]})
         );
         assert_eq!(
             tab_entry(
@@ -794,6 +798,7 @@ mod tests {
                 Some(MirrorFacts {
                     paints: 3,
                     render: false,
+                    pictures: 0,
                     text: "x"
                 })
             )["render"],
@@ -801,7 +806,7 @@ mod tests {
         );
         assert_eq!(
             tab_entry("pending:0:1", None, false, None),
-            json!({"id": "pending:0:1", "title": null, "active": false, "paints": null, "render": null, "screen": null})
+            json!({"id": "pending:0:1", "title": null, "active": false, "paints": null, "render": null, "pictures": null, "screen": null})
         );
     }
 

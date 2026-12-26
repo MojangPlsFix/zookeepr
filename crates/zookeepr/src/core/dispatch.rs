@@ -35,6 +35,7 @@ use zookeepr_proto::msg::{
     TERMINAL_RESUME, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
 use zookeepr_proto::notify::{NOTIFY, Notify};
+use zookeepr_proto::picture::{TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
@@ -164,6 +165,7 @@ pub enum Method {
     TerminalSend,
     TerminalPutFile,
     TerminalPutPart,
+    TerminalPicture,
     ProjectAdd,
     ProjectList,
     ProjectRemove,
@@ -213,7 +215,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 67] = [
+pub const METHODS: [(&str, Method); 68] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -235,6 +237,7 @@ pub const METHODS: [(&str, Method); 67] = [
     (TERMINAL_SEND, Method::TerminalSend),
     (TERMINAL_PUT_FILE, Method::TerminalPutFile),
     (TERMINAL_PUT_PART, Method::TerminalPutPart),
+    (TERMINAL_PICTURE, Method::TerminalPicture),
     (PROJECT_ADD, Method::ProjectAdd),
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
@@ -397,6 +400,7 @@ pub enum TermOp {
     Send(TerminalSend),
     PutFile(TerminalPutFile),
     PutPart(TerminalPutPart),
+    Picture(TerminalPicture),
     /// `agent.spawn` by `by`; selectors resolve against `caller`.
     Spawn {
         params: AgentSpawn,
@@ -694,6 +698,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::TerminalSend => terminal(req, TermOp::Send),
         Method::TerminalPutFile => terminal(req, TermOp::PutFile),
         Method::TerminalPutPart => terminal(req, TermOp::PutPart),
+        Method::TerminalPicture => terminal(req, TermOp::Picture),
         Method::AgentSpawn => match req.params::<AgentSpawn>() {
             Ok(params) => Action::Terminal {
                 id: req.id,

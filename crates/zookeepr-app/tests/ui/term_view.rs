@@ -38,6 +38,7 @@ mod links;
 mod memory;
 mod output;
 mod paste;
+mod pictures;
 mod server_links;
 mod taller;
 

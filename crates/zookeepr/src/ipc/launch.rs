@@ -125,6 +125,15 @@ pub fn keep_login(layout: &Layout, env: &Env, exe: &Path, core: &Stream) {
     }
 }
 
+/// `zookeepr core detach <args>`: starts `zookeepr <args>` and ends. An error is a line in the daemon's log. The exit code.
+pub fn run_detach(args: &[std::ffi::OsString]) -> i32 {
+    if let Err(err) = platform::sys_detach(args) {
+        eprintln!("zookeepr core detach: {err}");
+        return policy::EXIT_TRANSPORT;
+    }
+    0
+}
+
 /// The held `spawn.lock`, released on drop (and by the OS on exit).
 #[derive(Debug)]
 pub struct SpawnLock {

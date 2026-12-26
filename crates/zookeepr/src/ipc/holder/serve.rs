@@ -125,6 +125,9 @@ pub fn run(key: &str) -> i32 {
         eprintln!("zookeepr core holder: cannot join the test job {name}: {err}");
         return 1;
     }
+    if let Err(err) = platform::sys_shutdown_order(false) {
+        eprintln!("zookeepr core holder: at a shutdown it may end before its core: {err}");
+    }
     // Windows: every program it starts is in its kill-on-close job; the holder's end ends them (never orphans).
     let job = platform::sys_own_job();
     if let Err(err) = &job {
@@ -371,6 +374,7 @@ impl Holder {
                 pid: t.pid,
                 cols: t.size.cols,
                 rows: t.size.rows,
+                cell: t.size.cell,
                 exit: t.exit.map(exit_msg),
                 raw_offset,
                 saved_offset: t.saved,
@@ -478,6 +482,7 @@ impl Holder {
                         t.size = Size {
                             cols: size.cols,
                             rows: size.rows,
+                            cell: size.cell,
                         };
                         if let Some(pty) = t.pty.as_ref().filter(|_| t.exit.is_none()) {
                             let _ = pty.resize(t.size);
@@ -632,6 +637,7 @@ impl Holder {
             let size = Size {
                 cols: spec.cols,
                 rows: spec.rows,
+                cell: spec.cell,
             };
             let taker = st
                 .ctl
@@ -669,6 +675,7 @@ impl Holder {
             size: Size {
                 cols: spec.cols,
                 rows: spec.rows,
+                cell: spec.cell,
             },
         };
         let (input, queued) = mpsc::channel::<Vec<u8>>();
