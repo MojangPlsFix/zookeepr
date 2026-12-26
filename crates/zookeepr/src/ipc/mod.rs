@@ -9,6 +9,7 @@
 //! `core_file` is the running daemon's `core.json` (pushed settings and display facts, the clean-exit mark);
 //! `keeper` launches a WSL daemon's Windows-side keeper and `keepalive` is that keeper (`core keepalive`).
 //! `linger` keeps a server's core and its terminals from ending with their login (`core.linger`).
+//! `ending` asks the system whether it or the login ends.
 //! `holder` is the PTY holder (`core holder`) that keeps every terminal running across core restarts, and the
 //! core's links to it.
 //! Platform syscalls (socket types, `SO_PEERCRED`, boot facts, SIGTERM) live in `platform`.
@@ -23,6 +24,7 @@ pub mod clock;
 mod conn;
 pub mod core_file;
 pub mod daemon;
+pub(crate) mod ending;
 pub mod fs_list;
 pub mod hold;
 pub mod holder;

@@ -59,7 +59,13 @@ impl Shell {
             tracing::warn!("persistence degraded: the keeper did not connect within 30 s; relaunching");
         }
         if step.launch && !draining {
-            let outcome = self.launch();
+            // One that went away may have gone with the computer or the distro, which `wsl.exe` would boot again.
+            let ends = machine.again() && super::ending::ending();
+            let outcome = if ends {
+                Err("the computer or the distro stops".to_owned())
+            } else {
+                self.launch()
+            };
             match &outcome {
                 Ok(()) => tracing::info!(command = ?self.command, "keeper launched"),
                 Err(err) => tracing::warn!(%err, "persistence degraded: cannot launch the keeper"),

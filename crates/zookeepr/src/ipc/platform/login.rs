@@ -11,6 +11,7 @@ use std::time::Duration;
 use zookeepr_proto::layout::{Env, Platform};
 
 use super::{Stream, sys_euid};
+use crate::core::ending::{self, Unit};
 use crate::core::linger::{self, Linger, Proc};
 use crate::ipc::launch::detach::{self, Login};
 
@@ -62,6 +63,53 @@ pub fn sys_core_needs_login(caller: &Env, core: &Stream) -> bool {
 
 fn cgroup(pid: &str) -> String {
     std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default()
+}
+
+/// The running boot, WSL distro (one VM, and so one boot, may run it again) and its process 1; empty when the kernel does
+/// not say.
+pub fn sys_session() -> String {
+    let stat = fs::read_to_string("/proc/1/stat").unwrap_or_default();
+    match (super::sys_boot_facts().id, ending::init_start(&stat)) {
+        (Some(boot), Some(init)) => format!("{boot} {init}"),
+        _ => String::new(),
+    }
+}
+
+/// Where a cgroup path of `/proc/<pid>/cgroup` may be mounted: cgroup v2, and v1 beside it or alone.
+const CGROUPS: [&str; 3] = ["/sys/fs/cgroup", "/sys/fs/cgroup/unified", "/sys/fs/cgroup/systemd"];
+
+/// The login process `pid` runs in.
+pub fn sys_login_unit(pid: u32) -> Option<Unit> {
+    let cgroup = cgroup(&pid.to_string());
+    let unit = ending::login_unit(&cgroup)?;
+    CGROUPS.iter().find_map(|root| {
+        let path = format!("{root}{unit}");
+        let inode = fs::metadata(&path).ok()?.ino();
+        Some(Unit { path, inode })
+    })
+}
+
+/// Whether `unit` ended: its cgroup is gone, or a later login has one of the same name.
+pub fn sys_unit_ended(unit: &Unit) -> bool {
+    match fs::metadata(&unit.path) {
+        Ok(now) => now.ino() != unit.inode,
+        Err(err) => err.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// Whether systemd stops the system, or the user's manager with this process in it.
+pub fn sys_ending() -> bool {
+    let stops = |manager: &[&str]| {
+        // `timeout`: a manager that stops may be too busy to answer.
+        Command::new("timeout")
+            .args(["1", "systemctl"])
+            .args(manager)
+            .arg("is-system-running")
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|out| ending::stopping(&String::from_utf8_lossy(&out.stdout)))
+    };
+    (detach::in_manager(&cgroup("self")) && stops(&["--user"])) || stops(&[])
 }
 
 /// Whether the logout of the SSH login `caller` comes from ends this process or one of `held`: one of them is in a login

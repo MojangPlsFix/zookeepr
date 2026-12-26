@@ -96,6 +96,12 @@ pub fn exits(draining: bool, controller: bool, terminals: usize) -> bool {
     terminals == 0 && (draining || !controller)
 }
 
+/// Whether a link that ended is a holder's own exit ([`exits`]), not a loss: the core told it to drain (it is not the
+/// `current` one) and none of its terminals was `left`.
+pub fn drained(current: bool, left: usize) -> bool {
+    !current && left == 0
+}
+
 /// Whether a holder ends its programs and exits because no core can ever reach it again: its record or socket is
 /// gone (its run dir or the whole instance home was removed, or a core forgot it) and no controller is connected.
 /// A connected controller still runs it, and its leave asks again.

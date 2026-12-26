@@ -44,6 +44,10 @@ mod windows;
 #[cfg(windows)]
 pub use windows::*;
 #[cfg(windows)]
+mod windows_end;
+#[cfg(windows)]
+pub use windows_end::*;
+#[cfg(windows)]
 mod windows_hand;
 #[cfg(windows)]
 pub use windows_hand::*;

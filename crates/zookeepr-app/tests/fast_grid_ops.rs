@@ -349,11 +349,7 @@ fn a_wide_decoration_covers_both_cells_and_joins_the_next() {
 }
 
 fn row(cells: &Arc<[Cell]>, dirty: bool) -> Row {
-    Row {
-        id: None,
-        dirty,
-        cells: cells.clone(),
-    }
+    Row::new(None, dirty, cells.clone())
 }
 
 fn first_text(cells: &[Cell]) -> String {
@@ -425,11 +421,7 @@ fn cursor(position: Option<(u16, u16)>, visible: bool, shape: CursorShape) -> Cu
 fn rows(lines: Vec<Vec<Cell>>) -> Vec<Row> {
     lines
         .into_iter()
-        .map(|cells| Row {
-            id: None,
-            dirty: true,
-            cells: cells.into(),
-        })
+        .map(|cells| Row::new(None, true, cells.into()))
         .collect()
 }
 

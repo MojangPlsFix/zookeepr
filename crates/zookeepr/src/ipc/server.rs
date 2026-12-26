@@ -435,6 +435,7 @@ impl Server {
                         Deadline::Git => shared.git.tick(&shared),
                         Deadline::Resume => Resumer::wake(&shared),
                         Deadline::Wait => shared.hub.wait_due(shared.clock.mono_ms()),
+                        Deadline::Loss => shared.settle_losses(),
                         Deadline::Usage => shared.usage.tick(),
                     });
                 })?

@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 use zookeepr_proto::frame::{CloseReason, Payload};
 use zookeepr_proto::msg::RecordKind;
+use zookeepr_proto::picture::{PICTURE_PART_MAX, PictureFormat, PictureKey, PicturePart};
 
 use super::super::tests::{conn, last_request, live, ok, sent, welcome};
 use super::*;
@@ -309,6 +310,32 @@ fn an_honest_message_is_not_touched() {
         unreachable!()
     };
     assert_eq!(limits.tame(hello.clone()), hello);
+}
+
+/// A part of a picture is no text: it comes whole, and the parts of a picture are few. What answers anything else is cut.
+#[test]
+fn a_part_of_a_picture_comes_whole() {
+    let (mut c, rx, link) = server();
+    let key = PictureKey([7; 16]);
+    let part = PicturePart {
+        format: PictureFormat::Rgb,
+        width: 512,
+        height: 512,
+        size: 3 * 512 * 512,
+        data: "A".repeat(PICTURE_PART_MAX.div_ceil(3) * 4),
+    };
+    let answer = serde_json::to_value(&part).expect("json");
+    assert!(c.ask_picture("t_00000001", key, 0));
+    let id = last_request(&rx).id;
+    let updates = c.receive(link, ok(id, answer.clone()), NOW, UNIX, free);
+    assert_eq!(updates, [Update::Picture { key, part: Some(part) }]);
+    assert!(c.put_file("t_00000001", "a.png", String::new()));
+    let long = json!({"path": answer["data"]});
+    let updates = c.receive(link, ok(last_request(&rx).id, long), NOW, UNIX, free);
+    let [Update::FilePut { result: Ok(path), .. }] = &updates[..] else {
+        panic!("{updates:?}")
+    };
+    assert_eq!(path.len(), TEXT_MAX);
 }
 
 /// Wherever a server puts it, a long text is cut before it is kept or drawn.

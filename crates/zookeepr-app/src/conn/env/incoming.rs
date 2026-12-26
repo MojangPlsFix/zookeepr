@@ -281,6 +281,7 @@ impl EnvConn {
                         terminal,
                         result: Err(err.message),
                     }],
+                    Pending::Picture { key } => vec![Update::Picture { key, part: None }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -375,6 +376,10 @@ impl EnvConn {
                 }]
             }
             Pending::PutPart { terminal } => vec![features::part_put(terminal, value)],
+            Pending::Picture { key } => vec![Update::Picture {
+                key,
+                part: serde_json::from_value(value).ok(),
+            }],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {

@@ -33,6 +33,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, OpenProcessToken, OpenThread,
     PROCESS_QUERY_LIMITED_INFORMATION, ResumeThread, THREAD_SUSPEND_RESUME,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
 
 /// The logon session this process runs in: a number that no two logons since the boot share.
 pub fn logon_session() -> io::Result<u64> {
@@ -61,6 +62,12 @@ pub fn logon_session() -> io::Result<u64> {
     }
     let id = stats.AuthenticationId;
     Ok(u64::from(id.HighPart.cast_unsigned()) << 32 | u64::from(id.LowPart))
+}
+
+/// Whether Windows shuts down or logs the user out.
+pub fn session_ends() -> bool {
+    // SAFETY: takes a number and only reads.
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
 }
 
 /// The limits of the bridge job.
@@ -235,6 +242,7 @@ mod tests {
         let id = logon_session().unwrap();
         assert_ne!(id, 0);
         assert_eq!(logon_session().unwrap(), id);
+        assert!(!session_ends());
     }
 
     #[test]

@@ -15,6 +15,7 @@ use zookeepr_proto::linger::LingerResult;
 use zookeepr_proto::mgmt::CoreStatus;
 use zookeepr_proto::model::{ProjectView, TerminalRec};
 use zookeepr_proto::msg::{DaemonMsg, Event, Reply, Settings, StatusResult, TerminalInfo, decode_daemon_msg};
+use zookeepr_proto::picture::PicturePart;
 use zookeepr_proto::setup::{SetupAnswer, SetupStatus};
 use zookeepr_proto::skill::{SkillParams, SkillStatus};
 use zookeepr_proto::update::{AgentUpdated, AgentVersions, SessionUpdate, SessionUpdateParams};
@@ -108,6 +109,10 @@ fn table() -> Vec<Message> {
             ],
         ),
         message::<ErrorBody>(json!({"code":"busy","message":"m"}), &[("ErrorCode", "/code")]),
+        message::<PicturePart>(
+            json!({"format":"png","width":1,"height":1,"size":1,"data":""}),
+            &[("PictureFormat", "/format")],
+        ),
         message::<StatusResult>(
             json!({"core":core,"ops":[{"op":"op_1","method":"x","state":"done",
                 "result":{"err":{"code":"timeout","message":"m"}}}]}),

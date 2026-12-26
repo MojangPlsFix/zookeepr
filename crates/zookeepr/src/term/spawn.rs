@@ -41,6 +41,15 @@ const SET: [&str; 6] = [
     "ZOOKEEPR_BIN_DIR",
 ];
 
+/// omp and Pi go by the names of the terminals they know to show pictures, not by asking: this tells them that this one
+/// does, omp also in the way that stays with the text. A value the user has set stands (DECISIONS,
+/// "Pictures in the terminals").
+const PICTURES: [(&str, &str); 3] = [
+    ("PI_FORCE_IMAGE_PROTOCOL", "kitty"),
+    ("PI_KITTY_PLACEHOLDERS", "1"),
+    ("PI_IMAGE_PROTOCOL", "kitty"),
+];
+
 /// Which OS's rules apply: shell choice, login flag, `PATH` separator and case of variable names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
@@ -347,6 +356,14 @@ pub fn tool_env(
 /// The child's whole environment: `base` [`cleaned`], then zookeepr's variables.
 pub fn env(base: impl IntoIterator<Item = (OsString, OsString)>, facts: &EnvFacts<'_>) -> Vec<(OsString, OsString)> {
     let mut out = cleaned(base, facts.os, facts.bin_dir);
+    for (key, value) in PICTURES {
+        if !out
+            .iter()
+            .any(|(name, _)| name.to_str().is_some_and(|name| facts.os.is(name, key)))
+        {
+            out.push((key.into(), value.into()));
+        }
+    }
     let env_id = facts.env.to_string();
     let set: [(&str, &OsStr); 8] = [
         ("TERM", TERM.as_ref()),

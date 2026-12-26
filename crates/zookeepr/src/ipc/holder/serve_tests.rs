@@ -52,7 +52,7 @@ fn term(name: &str, pid: u32, generation: u64) -> Term {
         pid,
         pty: None,
         input: None,
-        size: Size { cols: 80, rows: 24 },
+        size: Size::new(80, 24),
         exit: None,
         screen: None,
         saved: 0,
@@ -98,6 +98,7 @@ fn spawn_frame(id: u32, name: &str) -> Frame {
         env: Vec::new(),
         cols: 80,
         rows: 24,
+        cell: (0, 0),
     };
     parse(&proto::json(proto::SPAWN, id, &spec))
 }

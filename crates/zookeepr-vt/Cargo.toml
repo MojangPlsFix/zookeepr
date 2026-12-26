@@ -17,3 +17,5 @@ clippy.undocumented_unsafe_blocks = "warn"
 
 [dependencies]
 ghostty-vt-sys.workspace = true
+# The stamps that stand for pictures in the byte stream (`graphics.rs`), which core and app share; pure types.
+zookeepr-proto.workspace = true

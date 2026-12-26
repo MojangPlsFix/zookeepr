@@ -25,7 +25,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{InputRejected, RejectReason, Scrollback, Settings};
 use zookeepr_vt::Hooks;
 
-const SIZE: Size = Size { cols: 80, rows: 24 };
+const SIZE: Size = Size::new(80, 24);
 /// Deadline for events whose timing is not under test.
 const PATIENCE: Duration = Duration::from_secs(10);
 const SIGHUP: i32 = 1;
@@ -543,8 +543,8 @@ fn a_taller_terminal_shows_more_scrollback() {
     );
     term.wait_screen("the prompt", |screen| screen.contains("\n$"));
     let key = Key { conn: 1, stream: 1 };
-    let taller = Size { cols: 80, rows: 40 };
-    term.session.attach(key, Arc::new(Deaf), true, taller, (0, 0));
+    let taller = Size::new(80, 40);
+    term.session.attach(key, Arc::new(Deaf), true, taller);
     assert!(term.screen().starts_with("line-22\n"), "{}", term.screen());
     assert_eq!(term.session.vt().cursor().unwrap(), (2, 39));
 }

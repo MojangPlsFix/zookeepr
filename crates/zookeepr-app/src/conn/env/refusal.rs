@@ -8,6 +8,7 @@ use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, EVENTS_SUBSCRIBE, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
 };
+use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
@@ -89,6 +90,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::UsageRefresh => USAGE_REFRESH,
         Pending::PutFile { .. } => TERMINAL_PUT_FILE,
         Pending::PutPart { .. } => TERMINAL_PUT_PART,
+        Pending::Picture { .. } => TERMINAL_PICTURE,
         Pending::Errors => ERRORS_LIST,
         Pending::Fire(method) => method,
     }
@@ -124,7 +126,8 @@ enum Weight {
 fn weigh(pending: &Pending, code: ErrorCode) -> Option<Weight> {
     match pending {
         // The core decides whether it may restart, whether the text names a folder, whether a folder is a repository.
-        Pending::RestartIfIdle | Pending::FsComplete { .. } => None,
+        // Pictures come and go with what a program shows.
+        Pending::RestartIfIdle | Pending::FsComplete { .. } | Pending::Picture { .. } => None,
         Pending::ProjectAdd { folder: false, .. } if code == ErrorCode::NotARepo => None,
         pending if closed_already(method(pending), code) => None,
         // A core that is stopping.

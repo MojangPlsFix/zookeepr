@@ -178,3 +178,8 @@ pub fn sys_hand_over(cmd: &mut std::process::Command) -> io::Result<i32> {
 pub fn sys_forward(cmd: &mut std::process::Command) -> io::Result<i32> {
     sys_hand_over(cmd)
 }
+
+/// The system's manager ends a Unix's services; no process has a say in the order.
+pub fn sys_shutdown_order(_first: bool) -> io::Result<()> {
+    Ok(())
+}

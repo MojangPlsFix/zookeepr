@@ -20,7 +20,7 @@ use rustix::fs::{CWD, FileType, Mode};
 use rustix::process::{Pid, Signal};
 use zookeepr::pty::{Exit, KILL_GRACE, Kill, Processes, Pty, Size, Spawn};
 
-const SIZE: Size = Size { cols: 80, rows: 24 };
+const SIZE: Size = Size::new(80, 24);
 /// Deadline for events whose timing is not under test.
 const PATIENCE: Duration = Duration::from_secs(5);
 const SECOND: Duration = Duration::from_secs(1);
@@ -417,7 +417,7 @@ fn child_inherits_only_stdio() {
 #[test]
 fn resize_sets_winsize_and_signals_once() {
     let temp = Temp::new();
-    let wide = Size { cols: 120, rows: 50 };
+    let wide = Size::new(120, 50);
     let trap = "trap 'echo WINCH' WINCH; echo ready; while :; do sleep 0.05; done";
     let term = Term::start(&temp.spec(&["sh", "-c", trap]));
     term.wait_for("ready");

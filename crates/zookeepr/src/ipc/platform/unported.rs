@@ -36,6 +36,10 @@ pub fn sys_boot_facts() -> BootFacts {
     }
 }
 
+pub fn sys_session() -> String {
+    String::new()
+}
+
 /// Unknown, so no old version dir is collected.
 pub fn sys_running_exes() -> io::Result<Vec<PathBuf>> {
     unported("listing the running executables")

@@ -18,6 +18,7 @@ pub mod mgmt;
 pub mod model;
 pub mod msg;
 pub mod notify;
+pub mod picture;
 pub mod release;
 pub mod setup;
 pub mod skill;

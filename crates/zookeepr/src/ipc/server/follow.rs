@@ -61,6 +61,15 @@ impl Shared {
     }
 
     /// The cell size in px for the size reports of a terminal that client `id` shows: its own, else that in force.
+    /// Client `id` told its display: programs in the terminals whose size it owns hear how large a cell is.
+    pub(crate) fn recell(&self, id: ClientId) {
+        if let Some(display) = self.hub.display_of(id) {
+            let [cols, rows] = display.grid;
+            self.terminals
+                .recell(id, settings::cell_px(Some(&display)), (cols, rows));
+        }
+    }
+
     pub(crate) fn cell(&self, id: ClientId) -> (u32, u32) {
         let own = self.hub.display_of(id);
         settings::cell_px(own.as_ref().or(self.lock_prefs().display.as_ref()))
