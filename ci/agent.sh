@@ -64,6 +64,8 @@ if [ -n "\$ZK_RUSTC_INNER" ] && ! systemctl --user is-active --quiet zk-sccache 
 fi
 export TMPDIR='$root/.tmp/$slot' SCCACHE_IDLE_TIMEOUT=0
 mkdir -p "\$TMPDIR"
+# What earlier builds of this slot left behind.
+[ ! -f ci/target-prune.py ] || python3 ci/target-prune.py || true
 EOF
     ;;
 done)
