@@ -247,3 +247,19 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
     old.as_object_mut().unwrap().remove("worktree");
     assert_eq!(serde_json::from_value::<TerminalInfo>(old).unwrap().worktree, "");
 }
+
+/// What is lost with a terminal: its program in front, but not the client of a tmux or screen, whose sessions go on.
+#[test]
+fn a_client_of_a_multiplexer_is_not_lost() {
+    let front = |name: serde_json::Value| -> TerminalInfo {
+        serde_json::from_value(
+            json!({"id": "t_00000001", "title": "sh", "env": "native", "cwd": "/", "kind": "shell",
+            "running": true, "persistence": "durable", "foreground": name}),
+        )
+        .unwrap()
+    };
+    assert_eq!(front(json!("nvim")).lost_in_front(), Some("nvim"));
+    for nothing in [json!(null), json!(""), json!("tmux: client"), json!("screen")] {
+        assert_eq!(front(nothing.clone()).lost_in_front(), None, "{nothing}");
+    }
+}
