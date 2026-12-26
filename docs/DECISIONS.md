@@ -2728,3 +2728,20 @@ Amends AC-TREE-12, which left it to the `+`.
   start time. Both begin again with a boot, so another program could have both, and the tab stayed `stopped{still_running}`. The
   core compares its boot id with that of the core before it; when they differ, the guard refuses nothing. A core without a known boot id
   goes by pid and start time as before. The updaters' record has held its boot from the start.
+
+## What we take from Rex, Pi roam and Herdr (user, 2026-12-26)
+
+He went through the 13 ideas of `research/ideas-overview.html`. Amends the order of 2026-12-25 (web app next) and, when they are built, what
+stands against ideas 7 and 11.
+
+- **Yes:** keys into other terminals (1), waiting for a program or a text (2), messages wait while he types (3), agents come back with their
+  options (4), a closed tab opens again (7), servers back at once after sleep (9), Windows PCs as servers (10), programs may
+  write to the clipboard, never read it (11), quiet tabs take less memory (12), the four rules for the web app (13).
+- **Later:** a session taken to another computer (5), omp goes on after a crash (6), a server's `localhost` links (8: "really later, currently no
+  forwarding").
+- **Windows PCs as servers come before the web app** ("I think this takes prio to the webapp").
+- **Two screens on one terminal** (on 13): "think about blocking the other connections if for example web is working due to resizing and such. But not needed if we can
+  do it in another way that is better than hard blocking." To be settled with the web app; the agent's proposal, told to him: nobody is blocked,
+  the PC keeps the size, the phone wraps the text for itself, and only "Fit" takes the size, which the PC can take back.
+- **Open:** how long a closed tab is kept ("we need to discuss how long a tab is retained").
+

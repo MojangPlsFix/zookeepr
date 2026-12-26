@@ -695,11 +695,27 @@ Both moved here on 2026-12-23 (user):
 
 The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). Alpha 7 is now:
 
-- [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
-  added on 2026-12-25 (SolidJS, QR code, no cloud).
+- [ ] **Windows PCs as servers**, before the web app (user, 2026-12-26). First the spike of "Remote servers over SSH" below, with
+  what [Herdr's code](research/ideas-herdr.md) shows: join the core that the app on that PC runs, never start an elevated one.
+- [ ] **What was chosen from Rex and Herdr** (user, 2026-12-26; DECISIONS "What we take from Rex, Pi roam and Herdr"):
+  - [ ] `zookeepr terminal send-key`: keys such as Ctrl+C, Esc and the arrows, never into a blocked agent without saying so.
+  - [ ] `zookeepr terminal wait`: until a program ends, with its exit code, or until a text appears (`--for`).
+  - [ ] A message of an agent waits while the user has an unfinished line in that terminal.
+  - [ ] An agent typed by hand comes back with its options, those that are safe to repeat.
+  - [ ] A closed tab can be opened again. How long it is kept is still to be decided with the user.
+  - [ ] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
+  - [ ] Programs may write to the clipboard (OSC 52), never read it.
+  - [ ] The history of quiet tabs is compressed, if a measurement shows that it pays.
 - [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5
   had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
   Find what grew; only the user raises a budget. The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
+
+### Alpha 8
+
+- [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
+  added on 2026-12-25 (SolidJS, QR code, no cloud).
+  With the four rules of [Pi roam and Herdr](research/ideas-pi-roam.md): reconnect at once, an answer counts once, the device's key out of reach of
+  other programs, read on one device is read on all. Two screens on one terminal: see DECISIONS, 2026-12-26.
 
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 
