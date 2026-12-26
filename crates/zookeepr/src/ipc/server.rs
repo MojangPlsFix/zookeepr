@@ -812,6 +812,7 @@ mod tests {
             started_ms: 0,
             env: env_info(zookeepr_proto::layout::Platform::Linux, None, "/", None, 0),
             start_class: StartClass::Clean,
+            rebooted: false,
             safe_mode: false,
             logout_ends: false,
             persistence: Persistence::Durable,

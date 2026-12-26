@@ -31,7 +31,7 @@ use crate::core::info::{
 use crate::core::keeper::{self, Keeper};
 use crate::core::lifecycle::{self, Deferred, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
-use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
+use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, rebooted, reconcile_state};
 use crate::env::{Probe, shell_integration};
 use crate::model::{Service, random_ids};
 use crate::store::{self, RealFs, Schema, Writer, to_bytes};
@@ -210,6 +210,7 @@ fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
             platform::sys_euid(),
         ),
         start_class: StartClass::Clean,
+        rebooted: false,
         safe_mode: false,
         logout_ends: false,
         persistence: Persistence::Durable,
@@ -333,6 +334,8 @@ impl StartIo for RealStart {
     }
 
     fn take_over(&mut self, previous: Option<&CoreRecord>) -> Result<(), String> {
+        let boot = boot_facts().id;
+        self.info.rebooted = previous.is_some_and(|record| rebooted(record, boot.as_deref()));
         let run = previous.and_then(|record| record.run_dir.as_deref()).map(Path::new);
         self.found = self.holders.connect_all(run).map_err(|err| err.to_string())?;
         let held = self.found.held.iter().map(|held| held.pid);

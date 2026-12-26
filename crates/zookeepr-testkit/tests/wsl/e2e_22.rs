@@ -3,7 +3,7 @@
 //! and starting it connects a new core whose start class is `crash` and which resumes the shell and the fake agent.
 //! The `wsl2` test: after `wsl --shutdown` (a new kernel boot id) the start class is `reboot` and both resume.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zookeepr_testkit::fake_harness::launch_argv;
@@ -34,15 +34,25 @@ pub fn shell_and_agent(side: &WslSide, repo: &str) -> (String, String) {
     (shell, agent)
 }
 
-/// Waits until the side's core runs terminal `id` again after a restart.
+/// Waits until the side's core runs terminal `id` again after a restart; a failure says what the core has of it.
+#[track_caller]
 pub fn running_again(side: &WslSide, id: &str) {
-    wait_for(&format!("{id} running again"), PATIENCE, || {
-        side.ok(&["terminal", "list"])
-            .as_array()?
-            .iter()
-            .any(|t| t["id"] == id && t["running"] == true)
-            .then_some(())
-    });
+    let start = Instant::now();
+    loop {
+        let list = side.ok(&["terminal", "list"]);
+        let row = list.as_array().and_then(|rows| rows.iter().find(|row| row["id"] == id));
+        if row.is_some_and(|row| row["running"] == true) {
+            return;
+        }
+        assert!(
+            start.elapsed() < PATIENCE,
+            "{id} does not run again: {list:#}\nrecords: {}\nprocesses: {:?}\ncore log:\n{}",
+            side.read("state/workspace.json"),
+            side.processes(),
+            side.read("state/core.log"),
+        );
+        std::thread::sleep(zookeepr_testkit::POLL);
+    }
 }
 
 /// The newest launch of the agent `id` resumes its session (`claude --resume <uuid>`).
