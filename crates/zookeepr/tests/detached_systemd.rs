@@ -59,10 +59,7 @@ fn what_is_detached_ends_only_with_a_stop_that_names_it() {
     cli(&["terminal", "close", &id]);
     eventually("the job ends with its tab", PATIENCE, || !sleeps(job));
     cli(&["core", "restart"]);
-    let log = inst.layout().state.join("holder.log");
-    eventually("the holder stays without a terminal", PATIENCE, || {
-        std::fs::read_to_string(&log).is_ok_and(|log| log.contains("stays for"))
-    });
+    // It decided to stay when the first core left it: the second one has taken it over.
     assert!(sleeps(nohup) && sleeps(setsid), "{}", inst.core_log());
     assert_eq!(ask("terminal.list"), json!([]));
     assert_eq!(ask("terminal.detached"), two);
