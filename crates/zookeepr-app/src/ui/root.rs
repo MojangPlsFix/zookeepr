@@ -165,8 +165,8 @@ pub const COLLAPSED_TOGGLE_WIDTH: f32 = 32.0;
 pub const COLLAPSED_LABEL_PADDING_LEFT: f32 = 4.0;
 pub const COLLAPSED_LABEL_PADDING_RIGHT: f32 = 12.0;
 /// `metrics.terminal.padding_y` / `padding_x`.
-pub const TERM_PADDING_Y: f32 = 12.0;
-pub const TERM_PADDING_X: f32 = 16.0;
+pub const TERM_PADDING_Y: f32 = 8.0;
+pub const TERM_PADDING_X: f32 = 8.0;
 /// `metrics.icon_box`.
 pub const ICON_BOX: f32 = 14.0;
 /// The `type.roles.panel_head` size, the chrome default.

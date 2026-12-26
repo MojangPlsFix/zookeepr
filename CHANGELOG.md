@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The margins around the terminal are smaller, so more text fits.
 - On Linux, terminals started from an SSH session keep running after you log out.
 - A new version no longer raises a system notification; the rail, the settings page and the tray menu show it.
 

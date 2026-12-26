@@ -2642,3 +2642,10 @@ app needs of the core, research/refactor-2026-12.md W3.)
 "If I right click on project I can't create a worktree but have to press the plus." `New worktree…` is the first row of a project's
 menu (right click, `⋯`, menu key). It is about the clicked project, not the current worktree's; `Ctrl+Shift+N` stays the current one's.
 Amends AC-TREE-12, which left it to the `+`.
+
+## The terminal's margins are 8 px (user, 2026-12-26)
+
+"Is the big margin between terminal and ui needed?" It is half of what the mockups drew (16 px at the sides, 12 above and below):
+8 px on every side, one cell at the default size, as Windows Terminal has. Not 0: text at the very line reads badly, and a selection from
+the first column gets fiddly. On the right up to a cell less a pixel is left over, since the grid holds whole cells. Notices and bars above
+the terminal keep its left edge. Amends the values of AC-TERM-01.
