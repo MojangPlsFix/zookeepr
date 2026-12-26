@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ideas from Rex, Pi roam and Herdr</title>
+<style>
+:root { --bg:#000; --line:#262626; --fill:#0d0d0d; --fg:#ededed; --muted:#9a9a9a; --blue:#6cb6ff; --green:#7ee2a8; --yellow:#f2c14e; --red:#ff8a80 }
+* { box-sizing:border-box; margin:0 }
+html { background:var(--bg); color:var(--fg); font:17px/1.55 "Geist","Segoe UI",system-ui,sans-serif }
+body { min-height:100vh; display:flex; flex-direction:column }
+main { flex:1; width:100%; max-width:1080px; margin:0 auto; padding:56px 32px 32px }
+.slide { display:none } .slide.on { display:block }
+h1 { font-size:52px; line-height:1.08; letter-spacing:-.03em; font-weight:600; max-width:24ch }
+h2 { font-size:38px; line-height:1.12; letter-spacing:-.025em; font-weight:600; max-width:34ch }
+h3 { font-size:14px; font-weight:600; color:var(--muted); margin-bottom:8px }
+p + p { margin-top:10px }
+.lead { font-size:20px; color:var(--muted); margin-top:20px; max-width:60ch }
+.tags { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px; font-size:14px; color:var(--muted) }
+.tags span { border:1px solid var(--line); border-radius:4px; padding:3px 10px }
+.two { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:32px }
+.box { border:1px solid var(--line); border-radius:6px; padding:20px 22px }
+.box.new { border-color:#3a5a48 } .box.new h3 { color:var(--green) }
+pre { font:15px/1.6 "JetBrains Mono","Cascadia Mono",Consolas,monospace; background:var(--fill); border:1px solid var(--line); border-radius:6px; padding:18px 22px; margin-top:16px; white-space:pre-wrap; overflow-wrap:anywhere }
+pre i { color:var(--muted); font-style:normal }
+code { font:.92em "JetBrains Mono","Cascadia Mono",Consolas,monospace }
+.take { margin-top:22px; max-width:78ch } .take b { color:var(--blue); font-weight:600 }
+.note { color:var(--muted); font-size:15px; margin-top:8px }
+.vote { display:flex; gap:10px; margin-top:28px; flex-wrap:wrap }
+button { font:inherit; font-size:16px; color:var(--fg); background:none; border:1px solid #3a3a3a; border-radius:4px; padding:9px 20px; cursor:pointer }
+button:hover { background:#161616 } button:focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+.vote button[aria-pressed=true] { background:var(--fg); color:#000; border-color:var(--fg) }
+table { width:100%; border-collapse:collapse; margin-top:28px; font-size:16px }
+th,td { text-align:left; vertical-align:top; padding:11px 14px 11px 0; border-bottom:1px solid var(--line) }
+th { color:var(--muted); font-weight:500; font-size:14px }
+td:first-child { font-weight:600 }
+.yes { color:var(--green) } .no { color:var(--red) } .mid { color:var(--yellow) }
+ul { padding-left:20px } li { margin:7px 0 }
+textarea { width:100%; height:300px; margin-top:22px; color:var(--fg); background:var(--fill); border:1px solid var(--line); border-radius:6px; padding:16px; font:15px/1.6 "JetBrains Mono","Cascadia Mono",Consolas,monospace; resize:vertical }
+footer { position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--line) }
+footer div { max-width:1080px; margin:0 auto; padding:14px 32px; display:flex; align-items:center; gap:14px }
+#where { color:var(--muted); font-size:15px; margin-left:auto }
+#dots { display:flex; gap:5px; flex-wrap:wrap } #dots button { width:14px; height:14px; padding:0; border-radius:3px; border-color:var(--line) }
+#dots button[aria-current=true] { background:var(--fg) } #dots .v-Yes { background:#2f6b48 } #dots .v-Later { background:#6d5716 } #dots .v-No { background:#6b2d29 }
+#dots button[aria-current=true] { outline:2px solid var(--fg); outline-offset:1px }
+@media (max-width:760px) { main { padding:32px 20px } h1 { font-size:36px } h2 { font-size:28px } .two { grid-template-columns:1fr } footer div { padding:12px 20px } #dots { display:none } table { font-size:14px } }
+</style>
+</head>
+<body>
+<main id="main"></main>
+<footer><div><button id="back">Back</button><button id="next">Next</button><nav id="dots" aria-label="Pages"></nav><span id="where"></span></div></footer>
+<script>
+const ideas = [
+ { t:"Agents can press keys in other tabs", from:"Rex", size:"a few hours", say:"Yes",
+   now:"An agent can only paste text into another tab and press Enter. It cannot stop a hung program, leave a pager or press Esc.",
+   then:"It can press any key: Ctrl+C, Esc, the arrows.",
+   ex:"zookeepr terminal send-key t_3ed3ddda ctrl+c\n<i># stops the program in that tab</i>",
+   why:"Small and useful every day, and the web app needs the same thing. One rule stays: nothing goes to an agent that is waiting for your yes, since a single key could give it." },
+ { t:"Wait until a program is done, or ready", from:"Rex, Herdr", size:"a few hours to 2 days", say:"Yes",
+   now:"Waiting works only for agents. For everything else an agent keeps looking again and again.",
+   then:"It waits for the end of any program, or for a text such as “ready”, and then goes on at once.",
+   ex:"zookeepr terminal wait t_3ed3ddda --for \"Listening on\"\n<i># returns when the dev server is up</i>",
+   why:"Saves time and tokens whenever an agent runs tests or starts a server. Goes well together with the keys." },
+ { t:"Messages wait while you are typing", from:"Herdr", size:"1 to 2 days", say:"Yes",
+   now:"If an agent sends a message into a tab where you have half a sentence, both are sent as one message.",
+   then:"The message waits until you have sent or deleted your line, for at most a minute.",
+   ex:"<i>you type:</i>       please fix the lo▌\n<i>agent sends:</i>    tests are green\n<i>today it gets:</i>  please fix the lotests are green",
+   why:"It is a real fault once several agents work together, and with the phone two people can type into one tab." },
+ { t:"Agents come back with their options", from:"Rex", size:"1 to 2 days", say:"Yes",
+   now:"An agent you typed by hand comes back after a restart with its conversation, but without its options, such as the model.",
+   then:"It comes back as you started it. Only options that are safe to repeat are kept.",
+   ex:"<i>you typed:</i>        claude --model opus\n<i>comes back as:</i>    claude --resume &lt;id>\n<i>then:</i>             claude --resume &lt;id> --model opus",
+   why:"You restart often, so you would notice it. Harder on Windows than on Linux.",
+   note:"Read in our code, not tried yet." },
+ { t:"Take a session to another computer", from:"found with Pi roam", size:"1 to 2 days, more with files", say:"Later",
+   now:"A session stays where it was started.",
+   then:"Right-click a tab, “Continue on server”: the conversation is copied and goes on there, for example overnight.",
+   ex:"<i>PC, Windows</i>  →  <i>your server</i>\nsame conversation, as a copy; the first one stays",
+   why:"Great for long work when the PC is off. Pi and omp can do it already; for Claude Code, Codex and OpenCode nobody has checked it. After the web app." },
+ { t:"omp finishes what a crash cut off", from:"omp, found with Pi roam", size:"a few hours to 2 days", say:"Later",
+   now:"After a power cut the session is back and waits for you.",
+   then:"omp goes on with the interrupted work by itself, its helpers too.",
+   ex:"omp --restore &lt;id>",
+   why:"Nice for long jobs. But it spends your quota without a click, so it would be a setting that is off." },
+ { t:"Open a tab again that you closed", from:"Rex", size:"a few hours to 2 days", say:"Yes",
+   now:"A closed tab is gone.",
+   then:"Bring back the last closed tab: agents with their conversation, shells in their folder.",
+   ex:"<i>like in a browser</i>\nCtrl+Shift+T is taken here, so another shortcut",
+   why:"A wrong click costs nothing any more. Bringing agents back is something we can do already." },
+ { t:"Open a server's localhost link", from:"Rex, Herdr", size:"1 to 2 days", say:"Later",
+   now:"An agent on your server starts a website on localhost:5173. The link does not open on your PC.",
+   then:"Ctrl+click asks once, and then the page opens in your browser, through the connection that is there anyway.",
+   ex:"http://localhost:5173  <i>on the server</i>\n→ opens in the browser on your PC",
+   why:"Very handy with servers. But we decided on purpose that no port of a server is forwarded, so you would have to change that rule." },
+ { t:"Servers are back at once after sleep", from:"Herdr", size:"a few hours", say:"Yes",
+   now:"After the PC wakes up, zookeepr notices the dead connection and tries again after a pause.",
+   then:"It connects again the moment the PC wakes up. Compressed data may also help on slow connections.",
+   ex:"<i>laptop opened</i>  →  server connected",
+   why:"Small and pleasant. The compression has to be measured first: at home it could even slow things down." },
+ { t:"Windows PCs as servers", from:"Herdr", size:"trial 1 to 2 days, then more", say:"Later",
+   now:"Only Linux servers. We did not know whether programs on Windows survive the end of the connection.",
+   then:"Herdr's code shows a way: we join the zookeepr that already runs on that PC, instead of starting a second one.",
+   ex:"<i>this PC</i>  →  ssh  →  <i>zookeepr on the other Windows PC</i>",
+   why:"Already planned after the web app. The research makes it easier, but some questions stay open." },
+ { t:"Programs may copy to your clipboard", from:"Rex", size:"a few hours", say:"Yes",
+   now:"When a program in the terminal copies something itself, such as vim or tmux on a server, it does not reach your clipboard.",
+   then:"It does. Reading your clipboard stays forbidden.",
+   ex:"<i>server: copied in vim</i>\n<i>PC:</i>     Ctrl+V pastes it",
+   why:"Useful above all on servers. The risk: a crafted text could put something into your clipboard. So only from the tab you are looking at, with a size limit and a switch." },
+ { t:"Less memory with many tabs", from:"Rex", size:"a few hours, measure first", say:"Yes",
+   now:"A tab with a full history takes about 9 MB in the background.",
+   then:"The history of quiet tabs is compressed.",
+   ex:"<i>the terminal engine we use can do it already, we just never call it</i>",
+   why:"Cheap to try. If it does not save much, we leave it." },
+ { t:"Four rules for the web app", from:"Pi roam, Herdr", size:"a few hours each", say:"Yes",
+   now:"The web app is only planned. These four things were missing in the plan or not good enough.",
+   then:"<ul><li><b>Back at once:</b> take the phone out of your pocket and you see the live state, not an old picture.</li><li><b>One yes is one yes:</b> never double and never lost, also when the connection drops.</li><li><b>Safer sign-in:</b> other programs on your PC cannot get the phone's key.</li><li><b>Read is read:</b> what you read on the phone is read on the PC too.</li></ul>",
+   why:"All small if we do them from the start, and annoying to add later." },
+];
+const pages = [
+ `<h1>Ideas from Rex, Pi roam and Herdr</h1>
+  <p class="lead">Three agents read the documentation, and for Herdr and Pi roam the source code too. These are the 13 best technical ideas, in plain words. Nothing is decided yet.</p>
+  <table><tr><th>Program</th><th>What it is</th><th>What was read</th></tr>
+  <tr><td>Rex</td><td>A terminal with a server in the background, close to zookeepr</td><td>All documentation. Its source is closed</td></tr>
+  <tr><td>Herdr</td><td>A terminal program and a desktop app for agents. We took some code from it</td><td>Documentation and source code</td></tr>
+  <tr><td>Pi roam</td><td>Agents of its own in the browser, on PC and phone. New since 21 December</td><td>Documentation and source code</td></tr></table>
+  <p class="take">Say <b>Yes, Later or No</b> to each idea. The last page has your list to copy. Arrow keys turn the pages, 1, 2 and 3 choose.</p>`,
+ `<h2>Where zookeepr stands</h2>
+  <table><tr><th>What keeps running or comes back</th><th>zookeepr alpha 6</th><th>Rex</th><th>Herdr</th></tr>
+  <tr><td>Close the window</td><td class="yes">runs on</td><td class="yes">runs on</td><td class="yes">runs on</td></tr>
+  <tr><td>Update or restart of the background part</td><td class="yes">programs run on</td><td class="mid">often ends the programs</td><td class="mid">in its terminal program only with an experimental option</td></tr>
+  <tr><td>Restart of the PC</td><td class="yes">tabs and agents back</td><td class="mid">agents back if there is a rule for them</td><td class="yes">tabs and agents back</td></tr>
+  <tr><td>Control by agents</td><td class="yes">start, send, wait, worktrees</td><td class="mid">terminals yes, agents no</td><td class="yes">yes</td></tr>
+  <tr><td>Keys and waiting for any program</td><td class="no">missing</td><td class="yes">yes</td><td class="yes">waiting yes</td></tr></table>
+  <p class="take">We are ahead in keeping programs alive. The others are ahead in small tools for agents and in details of remote connections. That is where most of the ideas come from.</p>`,
+ ...ideas.map((d,i)=>`<div class="tags"><span>Idea ${i+1} of ${ideas.length}</span><span>From: ${d.from}</span><span>Effort: ${d.size}</span></div>
+  <h2>${d.t}</h2>
+  <div class="two"><div class="box"><h3>Today</h3>${d.now}</div><div class="box new"><h3>With it</h3>${d.then}</div></div>
+  ${d.ex?`<pre>${d.ex}</pre>`:""}
+  <p class="take"><b>My suggestion: ${d.say}.</b> ${d.why}</p>${d.note?`<p class="note">${d.note}</p>`:""}
+  <div class="vote" data-i="${i}"><button>Yes</button><button>Later</button><button>No</button></div>`),
+ `<h2>What I would not take</h2>
+  <table><tr><th>Idea</th><th>Why not</th></tr>
+  <tr><td>Relay servers and accounts</td><td>You want no cloud. Pi roam's relay can read everything that passes through it</td></tr>
+  <tr><td>Pi roam as an agent in zookeepr</td><td>It has no good terminal view and does not share its sessions with Pi. Pi itself already works here</td></tr>
+  <tr><td>Plugins and scripts inside the app</td><td>Much to maintain. Agents already control zookeepr by command</td></tr>
+  <tr><td>Split windows, chat view, file browser</td><td>You decided against them: zookeepr stays small</td></tr>
+  <tr><td>Saving screens to disk</td><td>Passwords and tokens would end up in files</td></tr></table>`,
+ `<h2>Your choice</h2>
+  <p class="lead">Copy the text and send it to me in the terminal. I would start with the web app rules, the keys and the waiting, all in alpha 7.</p>
+  <textarea id="list" readonly aria-label="Your choice"></textarea>
+  <div class="vote"><button id="copy">Copy</button><button id="mine">Take all my suggestions</button></div>
+  <p class="note">The full reports with all sources: ideas-rex.md, ideas-pi-roam.md and ideas-herdr.md.</p>`,
+];
+const $ = s => document.querySelector(s), main = $("#main"), dots = $("#dots");
+let votes = {}; try { votes = JSON.parse(localStorage.getItem("zk-ideas") || "{}") } catch {}
+let at = Math.min(pages.length - 1, Math.max(0, (parseInt(location.hash.slice(1)) || 1) - 1));
+main.innerHTML = pages.map(p => `<section class="slide">${p}</section>`).join("");
+pages.forEach((_, i) => { const b = document.createElement("button"); b.setAttribute("aria-label", "Page " + (i + 1)); b.onclick = () => go(i); dots.append(b) });
+function draw() {
+  document.querySelectorAll(".slide").forEach((s, i) => s.classList.toggle("on", i === at));
+  [...dots.children].forEach((b, i) => { b.className = votes[i - 2] ? "v-" + votes[i - 2] : ""; b.setAttribute("aria-current", i === at) });
+  document.querySelectorAll(".vote[data-i] button").forEach(b => b.setAttribute("aria-pressed", votes[b.parentNode.dataset.i] === b.textContent));
+  $("#back").disabled = at === 0; $("#next").disabled = at === pages.length - 1;
+  $("#where").textContent = `${at + 1} / ${pages.length}`;
+  $("#list").value = ideas.map((d, i) => `${i + 1}. ${d.t}: ${votes[i] || "?"}`).join("\n");
+}
+function go(i) { at = Math.max(0, Math.min(pages.length - 1, i)); history.replaceState(null, "", "#" + (at + 1)); scrollTo(0, 0); draw() }
+function vote(i, v) { if (votes[i] === v) delete votes[i]; else votes[i] = v; try { localStorage.setItem("zk-ideas", JSON.stringify(votes)) } catch {} draw() }
+main.onclick = e => { const v = e.target.closest(".vote[data-i]"); if (v && e.target.tagName === "BUTTON") vote(v.dataset.i, e.target.textContent) };
+$("#back").onclick = () => go(at - 1); $("#next").onclick = () => go(at + 1);
+$("#mine").onclick = () => { ideas.forEach((d, i) => { votes[i] = d.say }); try { localStorage.setItem("zk-ideas", JSON.stringify(votes)) } catch {} draw() };
+$("#copy").onclick = () => { const l = $("#list"); l.select(); document.execCommand("copy"); $("#copy").textContent = "Copied"; setTimeout(() => { $("#copy").textContent = "Copy" }, 1500) };
+addEventListener("keydown", e => {
+  if (e.target.tagName === "TEXTAREA" || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === "ArrowRight") go(at + 1); else if (e.key === "ArrowLeft") go(at - 1);
+  else if ("123".includes(e.key) && ideas[at - 2]) vote(at - 2, ["Yes", "Later", "No"][e.key - 1]);
+});
+draw();
+</script>
+</body>
+</html>

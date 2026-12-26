@@ -32,4 +32,4 @@ user asks for it. Read this before researching other tools again, and add what i
 
 The user asked for the three to be read through, above all for technical ideas, and to decide later what to take. Each report ends its ideas
 with a verdict of the agent that read it; none is decided. [Rex](research/ideas-rex.md) · [Pi roam](research/ideas-pi-roam.md) ·
-[Herdr](research/ideas-herdr.md).
+[Herdr](research/ideas-herdr.md) · the best 13 in plain words, to click through: `research/ideas-overview.html`.
