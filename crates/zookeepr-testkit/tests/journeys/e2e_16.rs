@@ -267,7 +267,8 @@ zk_journey! {
                 let ids = [wire.terminal(&argv, None), wire.terminal(&argv, None), tab.clone()];
                 drop(wire);
                 // The two programs end with the first stop and come back as shells.
-                let programs = json!({"stopped": true, "terminals": 4, "ended": ["zk-test-block", "zk-test-block"]});
+                let block_name = format!("zk-test-block{}", std::env::consts::EXE_SUFFIX);
+                let programs = json!({"stopped": true, "terminals": 4, "ended": [block_name, block_name]});
                 for (flags, state, live, answer) in [
                     (&[][..], json!({"type": "lost"}), 4, programs),
                     (&["--no-resume"], json!({"type": "stopped", "reason": "user"}), 0, json!({"stopped": true, "terminals": 4})),
