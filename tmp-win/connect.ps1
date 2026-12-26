@@ -1,6 +1,7 @@
 # Draft of what the app would send a Windows server. In front come: $id $key $files (name,bytes,sha256;…). The files follow on stdin.
 $ErrorActionPreference='Stop'
-$out=[Console]::OpenStandardOutput();$in=[Console]::OpenStandardInput()
+$out=[Console]::OpenStandardOutput()
+
 function Say($t){$b=[Text.Encoding]::ASCII.GetBytes("`n$id $t`n");$out.Write($b,0,$b.Length);$out.Flush()}
 $core="$env:LOCALAPPDATA\zookeepr\core";$dir="$core\$key"
 if(-not(Test-Path "$dir\zookeepr.exe")){

@@ -8,11 +8,21 @@ head("deploy with cmd and tar"); run("zkuser", Z + " core stop --force", show=Fa
 deploy2.go(lib, "zkuser", "key", TAR, cut=2 << 20); ps("zkuser", r"Get-ChildItem $env:LOCALAPPDATA\zookeepr\core -Force | ForEach-Object Name")
 deploy2.go(lib, "zkuser", "key", TAR); 
 for _ in range(3): deploy2.go(lib, "zkuser", "key", TAR)
+import deploy
+head("deploy with PowerShell reading an overlapped pipe"); 
+for _ in range(2): deploy.go(lib, "zkuser", "key", SRC, key="spike-ps01", flip=True)
+deploy.go(lib, "zkuser", "key", SRC, key="spike-ps01", cut=2 << 20)
+for _ in range(4): deploy.go(lib, "zkuser", "key", SRC, key="spike-ps01")
+for k in ("spike-ps02", "spike-ps03", "spike-ps04"): deploy.go(lib, "zkuser", "key", SRC, key=k)
+deploy.go(lib, "zkadmin", "key", SRC, key="spike-ps01")
+ps("zkuser", r"Get-ChildItem $env:LOCALAPPDATA\zookeepr\core -Force | ForEach-Object Name")
+q = subprocess.Popen(lib.args("zkuser") + [deploy.starter(5)], stdin=-1, stdout=-1, stderr=-1); time.sleep(4)
+ps(CTL, "Get-Process powershell | Format-Table Name,Id,@{n='MB';e={[math]::Round($_.WorkingSet64/1MB,1)}},@{n='PrivMB';e={[math]::Round($_.PrivateMemorySize64/1MB,1)}}"); q.kill()
 def shell(p): ps(CTL, f"New-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell -Value '{p}' -Force | Out-Null" if p else "Remove-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell", show=False)
 for s in (r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", r"C:\Program Files\PowerShell\7\pwsh.exe", r"C:\Program Files\Git\bin\bash.exe"):
     if b"True" not in ps(CTL, f"Test-Path '{s}'", show=False)[1]: print("not here:", s); continue
     head("default shell " + s); shell(s); k = "spike-1000000" + str(len(s) % 7)
-    for _ in range(2): deploy2.go(lib, "zkuser", "key", TAR, key=k, bash="bash" in s)
+    for _ in range(2): deploy2.go(lib, "zkuser", "key", TAR, key=k, bash="bash" in s); deploy.go(lib, "zkuser", "key", SRC, key="spike-ps1" + str(len(s) % 7))
     run("zkuser", "exec /bin/sh -c 'uname -s -m; echo hi' x"); run("zkuser", "ver")
 ps(CTL, "Remove-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell", show=False); shell(None)
 head("memory of a connection"); q = subprocess.Popen(lib.args("zkuser") + [deploy2.command("spike-00000001", "x" * 16)], stdin=-1, stdout=-1, stderr=-1); time.sleep(3)

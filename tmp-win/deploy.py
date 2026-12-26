@@ -2,9 +2,12 @@
 import base64, hashlib, json, os, secrets, struct, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 FILES = ["zookeepr.exe", "ghostty-vt.dll", "conpty\\conpty.dll", "conpty\\x64\\OpenConsole.exe"]
+ASYNC = True
 def starter(n):
-    # Reads exactly n bytes itself: [Console]::In would read ahead into the files.
-    s = f"$ProgressPreference='SilentlyContinue';$i=[Console]::OpenStandardInput();$b=New-Object byte[] {n};$o=0;while($o -lt {n}){{$r=$i.Read($b,$o,{n}-$o);if($r -le 0){{exit 9}};$o+=$r}};iex([Text.Encoding]::UTF8.GetString($b))"
+    # sshd's pipe is an overlapped one: only a FileStream opened as asynchronous reads it reliably, the console's own stream hangs.
+    o = ("$q=[Console]::OpenStandardInput();$h=$q.GetType().GetField('_handle',[Reflection.BindingFlags]'NonPublic,Instance').GetValue($q);$in=New-Object IO.FileStream($h,[IO.FileAccess]::Read,1,$true);"
+         if ASYNC else "$in=[Console]::OpenStandardInput();")
+    s = f"$ProgressPreference='SilentlyContinue';{o}$b=New-Object byte[] {n};$o=0;while($o -lt {n}){{$r=$in.Read($b,$o,{n}-$o);if($r -le 0){{exit 9}};$o+=$r}};iex([Text.Encoding]::UTF8.GetString($b))"
     return "powershell -NoProfile -NonInteractive -InputFormat None -ExecutionPolicy Bypass -EncodedCommand " + base64.b64encode(s.encode("utf-16-le")).decode()
 def fast(key, nonce, slow):
     return f"cmd /d /c \"cd /d %LOCALAPPDATA%\\zookeepr\\core\\{key}&if exist ..\\{key}\\zookeepr.exe (echo {nonce} ready&zookeepr core connect) else (echo {nonce} script&{slow})\""
