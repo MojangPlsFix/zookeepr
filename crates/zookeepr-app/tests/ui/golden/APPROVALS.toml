@@ -198,3 +198,138 @@ sha256 = "550925f345c831ad68b64a155d17028d177239059ed6224ba7585f85e2497694"
 approved_by = "user"
 date = "2026-12-23"
 decision = "user 2026-12-23, approved in the chat over the six pictures, saved by the agent for him"
+
+[[approval]]
+scenario = "c3-collapsed"
+platform = "linux"
+scale = 1.0
+sha256 = "ee224bed5c8c8102fe466aa77f03d5ceb17edb8c806e52f3fc2b7c83e21c8518"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-edit-custom-color"
+platform = "linux"
+scale = 1.0
+sha256 = "9069b57a671219f720183d1b6f9f3bc21f7a90ec7a22e4ac831cb8918fe798d8"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-edit-custom-icon"
+platform = "linux"
+scale = 1.0
+sha256 = "87ceb731ba08169b2bb2a28761aade10dcda673c8072dafd1bc6cb4bb61e83a6"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-edit-project"
+platform = "linux"
+scale = 1.0
+sha256 = "25a956525b80310a539d933a9e4204c0719fba37548958797261a3419754c357"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-edit-worktree"
+platform = "linux"
+scale = 1.0
+sha256 = "50849d4d314c7b8be1c11502e27e3d69a193af18f6606d56a2f8f694d68c4609"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-filter"
+platform = "linux"
+scale = 1.0
+sha256 = "03c28e39073aa07e1794e3388886bf2283c3625e04a68c70599e6f36002d74f1"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-keyboard"
+platform = "linux"
+scale = 1.0
+sha256 = "ef27eb4714e5c79ababae5e06b7b1aedcb2484095574a32b51bd34344bceffba"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-main"
+platform = "linux"
+scale = 1.0
+sha256 = "c00cec114d4bc4cff3967763a68a6e05c058349c9bce15db39c1a819569bbc0e"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-rename"
+platform = "linux"
+scale = 1.0
+sha256 = "52d29b7435bb119a8d9141f13b474fc4ee29c0196bf6aa62fc68d480a742c5c4"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-usage"
+platform = "linux"
+scale = 1.0
+sha256 = "05f3ed32677e3fa30f225773a3367f5a81ec8e9e5ea8544607d8a3e2e99b15ed"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "f3-confirm"
+platform = "linux"
+scale = 1.0
+sha256 = "103e9646d23bbf4284ffef3bdd1e5dcf3a468c9331d4c2eb0440e2d8680f522d"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "f3-go-to-session"
+platform = "linux"
+scale = 1.0
+sha256 = "426f3b7d07c02e35f287cee1e89e563b72fe5bd123bdb4f20ddd2d81f0526298"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "f3-new-worktree"
+platform = "linux"
+scale = 1.0
+sha256 = "03881e12f3ce6fcd16ab5c380a2e0cc4698239002f5dbfaef8c5a6e0b1cec7bd"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "f3-palette"
+platform = "linux"
+scale = 1.0
+sha256 = "c45a60e4c27c0cf5925477deef25b00cf6c41d50da200a1cb451cdba2246dd19"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "f3-reuse"
+platform = "linux"
+scale = 1.0
+sha256 = "53da503b8f899ff085f63482ca59160254e7fc17d459eb6668134e8659bae620"
+approved_by = "user"
+date = "2026-12-26"
+decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
