@@ -2636,3 +2636,9 @@ app needs of the core, research/refactor-2026-12.md W3.)
   sentences with a picture each, one line per tool in the comparison, and only the limits one must know before installing. The
   rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
 - **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
+
+## A project's menu creates a worktree (user, 2026-12-26)
+
+"If I right click on project I can't create a worktree but have to press the plus." `New worktree…` is the first row of a project's
+menu (right click, `⋯`, menu key). It is about the clicked project, not the current worktree's; `Ctrl+Shift+N` stays the current one's.
+Amends AC-TREE-12, which left it to the `+`.

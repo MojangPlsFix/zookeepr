@@ -14,13 +14,16 @@ use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
 use crate::vm::{jump, programs, tabs as tabs_vm};
 
 impl RootView {
-    /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the current worktree's project.
+    /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the project whose menu it was chosen in, else
+    /// for the current worktree's.
     pub(super) fn open_new_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tree = self.projects.read(cx).tree();
-        let Some(current) = tree.selected().map(|w| w.project.as_str().to_owned()) else {
-            return;
-        };
-        self.open_new_worktree_in(&current, window, cx);
+        let project = self.menu_project.take().or_else(|| {
+            let tree = self.projects.read(cx).tree();
+            tree.selected().map(|w| w.project.as_str().to_owned())
+        });
+        if let Some(project) = project {
+            self.open_new_worktree_in(&project, window, cx);
+        }
     }
 
     /// The `New worktree ›` step for project `id` of the selected environment (also a tree row's `+`).
@@ -147,6 +150,7 @@ impl RootView {
     pub(super) fn open_palette(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
         self.chooser = None;
         self.menu_env = None;
+        self.menu_project = None;
         self.start_prompt = None;
         self.search = None;
         // Over nothing it slides in; a step replacing an open palette stays put.
@@ -210,6 +214,7 @@ impl RootView {
         }
         self.chooser = None;
         self.menu_env = None;
+        self.menu_project = None;
         self.start_prompt = None;
         self.search = None;
         self.lists.jump.dismiss();

@@ -296,7 +296,8 @@ fn ac_tree_12_more_without_a_prior_move() {
 }
 
 /// AC-TREE-12 against base-c3's FakeCore: `+` on a project (or on one of its worktrees) opens `New worktree ›` for
-/// that project, not the current worktree's; `⋯` lists the connected row actions too (remove, reveal).
+/// that project, not the current worktree's, and so does `New worktree…` in a project's right-click menu; `⋯` lists the
+/// connected row actions too (remove, reveal).
 #[test]
 fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
     case(
@@ -316,7 +317,23 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
             };
             let (herdr, zk) = (id("p_herdr_app"), id("p_zookeepr"));
             driver.hover(&row(&herdr)).click(&add(&herdr));
-            assert_eq!(step_project(&mut driver), Some(herdr));
+            assert_eq!(step_project(&mut driver), Some(herdr.clone()));
+            driver.keys("escape");
+            driver.right_click(&row(&herdr));
+            let root = root_of(&mut driver);
+            let rows = driver.cx.update(|cx| palette(root.read(cx), cx).map(|(_, rows)| rows));
+            assert_eq!(
+                rows.and_then(|r| r.first().cloned()).as_deref(),
+                Some("worktree.create")
+            );
+            driver.keys("enter");
+            assert_eq!(step_project(&mut driver), Some(herdr), "the clicked project's");
+            driver.keys("escape ctrl-shift-n");
+            assert_eq!(
+                step_project(&mut driver),
+                Some(zk.clone()),
+                "the chord's is the current one's again"
+            );
             driver.keys("escape");
             let fix = id("w_fix_pty");
             driver.hover(&row(&fix)).click(&add(&fix));
