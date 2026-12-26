@@ -2,14 +2,20 @@
 //! the environment says. They run here in a home full of the user's files, with an `rm` that refuses to leave it.
 #![cfg(target_os = "linux")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::Write as _;
+use std::ops::Range;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::retry_on_intr;
+use rustix::process::{Pid, PidfdFlags, Resource, Rlimit, Signal, kill_process_group, pidfd_open, prlimit};
 use zookeepr_app::vm::deploy::Bundle;
 use zookeepr_app::vm::{ssh_deploy, ssh_remove};
 use zookeepr_testkit::Must as _;
@@ -73,6 +79,10 @@ impl Bed {
         for name in ["curl", "wget", "setsid", "systemd-run"] {
             script_file(&bed.0.join("bin").join(name), "#!/bin/sh\nexit 1\n");
         }
+        // Nor waits: these are words of the scripts too, and what follows a wait is to run.
+        for name in ["sleep", "login", "ping", "ss", "yes"] {
+            script_file(&bed.0.join("bin").join(name), "#!/bin/sh\n");
+        }
         bed.install();
         bed
     }
@@ -130,7 +140,11 @@ impl Bed {
 
     /// A login's environment, in which every variable of the scripts has a value that would do harm.
     fn sh(&self) -> Command {
-        let mut sh = Command::new("/bin/sh");
+        self.sh_of("/bin/sh")
+    }
+
+    fn sh_of(&self, shell: &str) -> Command {
+        let mut sh = Command::new(shell);
         let home = self.home();
         sh.env_clear()
             .env("PATH", format!("{}/bin:/usr/bin:/bin", self.0.display()))
@@ -153,22 +167,28 @@ impl Bed {
         self.sh().arg("-c").arg(text).output().must("sh")
     }
 
+    /// Those of `words` that name no command, function, builtin or keyword of `shell`.
+    fn unknown(&self, shell: &str, words: BTreeSet<&str>) -> HashSet<String> {
+        let ask = "for word; do command -v -- \"$word\" >/dev/null || echo \"$word\"; done";
+        let mut sh = self.sh_of(shell);
+        let output = sh.args(["-c", ask, "x"]).args(words).output().must("sh");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
     fn removal(&self) -> String {
         ssh_remove::script("k7", SHARE, false)
     }
 
     /// `text` runs and leaves everything of the user's as `mine` has it.
     fn spares(&self, shell: &str, text: &str, mine: &BTreeMap<PathBuf, String>, what: &str) {
-        // What is left of a script may call itself for ever: little time, stack and memory, and nobody reads it.
-        let limits = "ulimit -c 0; ulimit -s 512; ulimit -v 400000; ulimit -t 2; exec timeout -s KILL 5 $SHELL -c \"$0\" x --uninstall --purge";
-        let ended = self
-            .sh()
-            .args(["-c", limits, text])
-            .env("SHELL", shell)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .must("sh");
+        // The line in front: a text that starts with `-` would be an option.
+        let mut sh = self.sh_of(shell);
+        sh.args(["-c", &format!("\n{text}"), "x", "--uninstall", "--purge"]);
+        let ended = limited(sh.stdout(Stdio::null()).stderr(Stdio::null()));
         let escaped = fs::read_to_string(self.0.join("escaped"));
         assert!(escaped.is_err(), "{what}: rm {escaped:?}");
         let left = self.mine();
@@ -181,6 +201,32 @@ impl Bed {
             self.install();
         }
     }
+}
+
+/// Runs what is left of a script, which may call itself for ever: with little time, stack and memory.
+fn limited(command: &mut Command) -> ExitStatus {
+    let mut child = command.process_group(0).spawn().must("a shell");
+    let pid = Pid::from_child(&child);
+    for (what, most) in [
+        (Resource::Core, 0),
+        (Resource::Stack, 512 << 10),
+        (Resource::As, 400_000 << 10),
+        (Resource::Cpu, 2),
+    ] {
+        let limit = Rlimit {
+            current: Some(most),
+            maximum: Some(most),
+        };
+        // It may have ended already; until it is waited for, nothing else has its pid.
+        let _ = prlimit(Some(pid), what, limit);
+    }
+    let ends = pidfd_open(pid, PidfdFlags::empty()).must("a pidfd");
+    let within = Timespec { tv_sec: 5, tv_nsec: 0 };
+    let ended = retry_on_intr(|| poll(&mut [PollFd::new(&ends, PollFlags::IN)], Some(&within)));
+    if ended.must("poll") == 0 {
+        let _ = kill_process_group(pid, Signal::KILL);
+    }
+    child.wait().must("its end")
 }
 
 fn answer(output: &Output) -> String {
@@ -206,12 +252,32 @@ fn connecting() -> String {
     })
 }
 
+fn installer() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/install.sh");
+    let text = fs::read_to_string(path).must("the installer");
+    text.replace(|c: char| !c.is_ascii(), ".")
+}
+
 /// `text` without a part of it: cut after and before every byte (`every` line only), without every line and without 200
-/// parts from everywhere.
-fn cuts(text: &str, every: Every) -> Vec<(std::ops::Range<usize>, String)> {
+/// parts from everywhere. Of those that run alike only one, the first.
+fn cuts(text: &str, every: Every, shell: &str, bed: &Bed) -> Vec<(Range<usize>, String)> {
     let len = text.len();
     let from = |at: &usize| every == Every::Byte || *at == 0 || text.as_bytes()[at - 1] == b'\n';
-    let mut ranges: Vec<_> = (0..len).filter(from).flat_map(|at| [0..at, at..len]).collect();
+    let points: Vec<usize> = (0..len).filter(from).collect();
+    let words: BTreeSet<&str> = points.iter().map(|&at| plain_word(text[at..].trim_start())).collect();
+    let unknown = bed.unknown(shell, words);
+    let bodies = bodies(text);
+    let (mut starts, mut ends) = (HashSet::new(), HashSet::new());
+    let mut ranges = Vec::new();
+    for at in points {
+        if starts.insert(runs_from(text, at, &unknown)) {
+            ranges.push(0..at);
+        }
+        let body = bodies.iter().find(|body| body.contains(&at));
+        if ends.insert(body.map_or(at, |body| body.start)) {
+            ranges.push(at..len);
+        }
+    }
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         ranges.push(at..at + line.len());
@@ -229,11 +295,92 @@ fn cuts(text: &str, every: Every) -> Vec<(std::ops::Range<usize>, String)> {
         let end = start + below(len - start) + 1;
         ranges.push(start..end);
     }
-    let without = |cut: std::ops::Range<usize>| {
+    let without = |cut: Range<usize>| {
         let rest = [&text[..cut.start], &text[cut.end..]].concat();
         (cut, rest)
     };
     ranges.into_iter().map(without).collect()
+}
+
+/// The word `text` starts with; empty when what ends it or stands in it means something to a shell.
+fn plain_word(text: &str) -> &str {
+    let end = text.find([' ', '\n']).unwrap_or(text.len());
+    let word = &text[..end];
+    let defines = text[end..].trim_start_matches(' ').starts_with('(');
+    if plain(word) && !defines { word } else { "" }
+}
+
+/// Whether a shell takes nothing in `text` for more than words.
+fn plain(text: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || " ,._/:+-".contains(c);
+    text.chars().all(word)
+}
+
+/// What decides how `text[at..]` runs: where it starts to do something, and whether a command nobody has comes first there,
+/// whatever its name. A comment does nothing, nor does a line of plain words when the first is no command.
+fn runs_from(text: &str, mut at: usize, unknown: &HashSet<String>) -> (usize, bool) {
+    loop {
+        at = text.len() - text[at..].trim_start().len();
+        let rest = &text[at..];
+        let line = rest.split('\n').next().unwrap_or_default();
+        let word = plain_word(rest);
+        let nobodys = !word.is_empty() && unknown.contains(word);
+        if !line.is_empty() && (line.starts_with('#') || nobodys && plain(line)) {
+            at += line.len();
+        } else {
+            return if nobodys { (at + word.len(), true) } else { (at, false) };
+        }
+    }
+}
+
+/// What of `text` can run, as bash prints the program it reads: without comments, and without what stands behind the end of an
+/// uninstall in the same function. `None` when it is no whole program.
+fn program(text: &str) -> Option<String> {
+    let mut bash = Command::new("bash");
+    bash.arg("--pretty-print")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut bash = bash.spawn().must("bash");
+    // It stops reading at a mistake.
+    let _ = bash.stdin.take().must("its input").write_all(text.as_bytes());
+    let output = bash.wait_with_output().must("the program");
+    if !output.status.success() || !output.stderr.is_empty() {
+        return None;
+    }
+    let mut program = String::from_utf8(output.stdout).ok()?;
+    let end = "\n        do_uninstall;\n        exit 0;\n    fi;\n";
+    if let Some(at) = program.find(end).map(|at| at + end.len())
+        && let Some(rest) = program[at..].find("\n}\n")
+    {
+        program.replace_range(at..at + rest, "");
+    }
+    Some(program)
+}
+
+/// The bodies of the functions of `text`, up to the brace that closes each. Until a shell has read that one it runs nothing of
+/// the function, so a text may end anywhere in there. Every function starts at the start of a line and ends in it, or with a
+/// line that is only the brace.
+fn bodies(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let line = text[at..].split('\n').next().unwrap_or_default();
+        let mut next = at + line.len() + 1;
+        let head = line.split_once("() {").map(|(name, body)| (name.len() + 4, body));
+        if let Some((open, body)) = head.filter(|_| !line.starts_with([' ', '#'])) {
+            let close = if body.is_empty() || body.starts_with(" #") {
+                at + text[at..].find("\n}\n").must("the end of a function") + 1
+            } else {
+                assert!(body.ends_with('}'), "{line}");
+                at + line.len() - 1
+            };
+            found.push(at + open..close + 1);
+            next = close + 2;
+        }
+        at = next;
+    }
+    found
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -244,23 +391,26 @@ enum Every {
 
 #[test]
 fn no_part_of_a_script_takes_anything_of_the_users() {
-    let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/install.sh");
-    let installer = fs::read_to_string(installer).must("the installer");
-    let installer = installer.replace(|c: char| !c.is_ascii(), ".");
     for (name, shell, every, text) in [
         ("remove", "/bin/sh", Every::Byte, ssh_remove::script("k7", SHARE, false)),
         ("connect", "/bin/sh", Every::Byte, connecting()),
-        ("install.sh", "bash", Every::Line, installer),
+        ("install.sh", "/bin/bash", Every::Line, installer()),
     ] {
         assert!(text.is_ascii());
-        let cuts = cuts(&text, every);
+        let cuts = cuts(&text, every, shell, &Bed::new());
         let next = AtomicUsize::new(0);
+        let ran = Mutex::new(HashSet::new());
         std::thread::scope(|scope| {
             for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().min(12)) {
                 scope.spawn(|| {
                     let bed = Bed::new();
                     let mine = bed.mine();
                     while let Some((cut, rest)) = cuts.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let part = cut.start > 0 && cut.end < text.len();
+                        let again = |program| !ran.lock().must("the programs").insert(program);
+                        if part && program(rest).is_some_and(again) {
+                            continue;
+                        }
                         bed.spares(shell, rest, &mine, &format!("{name} without {cut:?}"));
                     }
                 });
