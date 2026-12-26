@@ -1,5 +1,6 @@
 //! What a connection sends for each request, what it does with the reply, and the state the root view reads.
 
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::msg::{CORE_SETTINGS, DaemonMsg, Event, EventBody, FocusRequested, Reply, Response};
 use zookeepr_proto::workspace::{FS_COMPLETE, PROJECT_UPDATE, WORKTREE_UPDATE};
 use zookeepr_proto::worktree::{BranchInfo, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
@@ -66,7 +67,7 @@ fn project_and_worktree_requests_go_out_only_over_a_live_connection() {
 }
 
 #[test]
-fn branches_completions_and_stop_answer_the_palette() {
+fn branches_and_completions_answer_the_palette() {
     let (mut c, rx, link) = live();
     assert!(c.worktree_branches("p_1"));
     let id = last_request(&rx).id;
@@ -90,12 +91,6 @@ fn branches_completions_and_stop_answer_the_palette() {
             prefix: r"\\wsl$\Ubuntu\src\zo".into(),
             paths: vec![r"\\wsl$\Ubuntu\src\zookeepr".into()]
         }]
-    );
-    assert!(c.stop_core());
-    let id = last_request(&rx).id;
-    assert_eq!(
-        c.on_item(link, ok(id, json!({})), 2),
-        [Update::Stopped(StopResult::Stopped)]
     );
 }
 
@@ -382,7 +377,7 @@ fn an_exited_tab_is_closed_once_a_close_can_be_sent() {
 /// wish, while `[resume]` is on.
 #[test]
 fn a_stop_brings_back_only_what_its_core_says_and_the_settings_allow() {
-    let (mut c, rx, _) = live();
+    let (mut c, rx, link) = live();
     assert!(!c.resumes_stopped(), "an older core");
     let features = &mut c.welcome.as_mut().expect("a welcome").features;
     features.push("core.stop.resume".into());
@@ -392,12 +387,57 @@ fn a_stop_brings_back_only_what_its_core_says_and_the_settings_allow() {
     // The core keeps its last ones, which the app does not know.
     c.settings = None;
     assert!(c.resumes_stopped());
+    // The core has to answer before it gets the stop.
     assert!(c.stop_core());
+    let ready = last_request(&rx);
+    assert_eq!((ready.m.as_str(), ready.p), ("core.status", json!({})));
+    assert_eq!(c.on_item(link, ok(ready.id, json!({})), 3), []);
     let request = last_request(&rx);
     assert_eq!(
         (request.m.as_str(), request.p),
         ("core.stop", json!({"resume": true, "for_good": true}))
     );
+    let stopped = c.on_item(link, ok(request.id, json!({})), 4);
+    assert_eq!(stopped, [Update::Stopped(StopResult::Stopped)]);
+}
+
+/// AC-SSH-56: a core that hung while the user decided to stay gets no stop when it goes on.
+#[test]
+fn a_withdrawn_stop_is_never_sent() {
+    let (mut c, rx, link) = live();
+    assert!(c.stop_core());
+    let ready = last_request(&rx).id;
+    c.withdraw_stop();
+    assert_eq!(c.on_item(link, ok(ready, json!({})), 3), []);
+    assert!(sent(&rx).is_empty());
+    // Asked again, it is.
+    assert!(c.stop_core());
+    let ready = last_request(&rx).id;
+    c.on_item(link, ok(ready, json!({})), 4);
+    assert_eq!(last_request(&rx).m, "core.stop");
+}
+
+/// AC-MODAL-40: what a core said before it was asked does not count until it answers, and never when it refuses.
+#[test]
+fn an_old_list_says_nothing_about_what_runs_now() {
+    let (mut c, rx, link) = live();
+    let list = |c: &mut EnvConn, id| c.on_item(link, ok(id, json!([info("t_1")])), 3);
+    assert_eq!(c.programs(), None, "never listed");
+    assert!(c.check_quit());
+    let id = last_request(&rx).id;
+    list(&mut c, id);
+    assert_eq!(c.programs().map(<[_]>::len), Some(1));
+    assert!(c.check_quit());
+    assert_eq!(c.programs(), None, "asked again");
+    let id = last_request(&rx).id;
+    let refused = Reply::Err(ErrorBody::new(ErrorCode::Internal, "no"));
+    let refused = Item::Msg(DaemonMsg::Response(Response { id, reply: refused }));
+    assert!(c.on_item(link, refused, 4).contains(&Update::QuitChecked));
+    assert_eq!(c.programs(), None, "refused");
+    assert!(c.check_quit());
+    let id = last_request(&rx).id;
+    list(&mut c, id);
+    assert!(c.programs().is_some());
 }
 
 /// AC-CLI-51: the tabs take the order the core tells, whoever moved them. While a move of the strip is unanswered, what the
@@ -458,6 +498,7 @@ fn the_check_before_quitting_reads_which_programs_run() {
     assert_eq!(request.m, "terminal.list");
     let mut busy = info("t_1");
     busy["foreground"] = json!("nvim");
+    busy["jobs"] = json!(["npm"]);
     busy["resumable"] = json!(true);
     let updates = c.on_item(link, ok(request.id, json!([busy])), 3);
     assert_eq!(updates, [Update::Terminals, Update::QuitChecked]);
@@ -467,12 +508,13 @@ fn the_check_before_quitting_reads_which_programs_run() {
         let event = json!({"seq": seq, "ev": "upsert", "kind": "terminal", "value": value});
         let event = serde_json::from_value(event).expect("an event");
         c.on_item(link, Item::Msg(DaemonMsg::Event(event)), 4);
-        (c.terminals[0].foreground.clone(), c.terminals[0].resumable)
+        let told = &c.terminals[0];
+        (told.foreground.clone(), told.jobs.len(), told.resumable)
     };
     let mut titled = info("t_1");
     titled["title"] = json!("another");
-    assert_eq!(told(&mut c, titled), (Some("nvim".into()), true));
+    assert_eq!(told(&mut c, titled), (Some("nvim".into()), 1, true));
     let mut ended = info("t_1");
     ended["running"] = json!(false);
-    assert_eq!(told(&mut c, ended), (None, false));
+    assert_eq!(told(&mut c, ended), (None, 0, false));
 }

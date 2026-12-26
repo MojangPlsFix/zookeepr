@@ -607,6 +607,7 @@ fn serve() -> i32 {
     info.features.push(zookeepr_proto::picture::TERMINAL_PICTURE.to_owned());
     info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
     info.features.push(zookeepr_proto::mgmt::CORE_STOP_RESUME.to_owned());
+    info.features.push(zookeepr_proto::msg::TERMINAL_JOBS.to_owned());
     info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
     info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
     info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());

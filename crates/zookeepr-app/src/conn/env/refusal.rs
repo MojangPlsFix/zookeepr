@@ -80,7 +80,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
         Pending::Hide { .. } => WORKTREE_HIDE,
-        Pending::CoreStatus => CORE_STATUS,
+        Pending::CoreStatus | Pending::StopReady => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,
         Pending::Linger => CORE_LINGER,
         Pending::Harness(HarnessCall::Versions) => AGENT_VERSIONS,

@@ -22,6 +22,15 @@ pub fn stat_parent_start(stat: &str) -> Option<(u32, u64)> {
     Some((parent, stat_start(stat)?))
 }
 
+/// A live process of a `/proc/<pid>/stat` line: its name, process group and session (fields 2, 5 and 6).
+pub fn stat_member(stat: &str) -> Option<(&str, u32, u32)> {
+    stat_start(stat)?;
+    let (head, fields) = stat.rsplit_once(')')?;
+    let (_, name) = head.split_once('(')?;
+    let mut fields = fields.split_ascii_whitespace().skip(2);
+    Some((name, fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+}
+
 /// The effective uid in a `/proc/<pid>/status` text (`Uid:` real, effective, saved, filesystem).
 pub fn status_uid(status: &str) -> Option<&str> {
     status

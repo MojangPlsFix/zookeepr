@@ -38,6 +38,7 @@ fn env(terminals: &[TerminalInfo], resumes: bool) -> Env<'_> {
     Env {
         terminals: Some(terminals),
         resumes,
+        tells_jobs: true,
     }
 }
 
@@ -91,7 +92,11 @@ fn it_waits_for_the_environments_that_read_what_runs() {
 #[test]
 fn idle_agents_and_shells_at_their_prompt_are_no_reason_to_ask() {
     let typed = tab("shell", json!("claude"), 1, "done");
-    let unsent = tab("command", json!("codex"), 0, "idle");
+    // Codex, whose latest session its core resumes.
+    let unsent = TerminalInfo {
+        resumable: true,
+        ..tab("command", json!("codex"), 0, "idle")
+    };
     let resumable = TerminalInfo {
         resumable: true,
         ..runs("nvim")
@@ -129,8 +134,7 @@ fn the_question_names_what_is_lost() {
     );
     assert_eq!(
         body(&[agent("working"), agent("blocked"), agent("idle"), shell()]),
-        "2 agents stop in the middle of their work. They come back with their conversation. Everything else comes back at \
-         the next start."
+        "2 agents stop in the middle of their work. They come back with their conversation. Everything else comes back."
     );
     assert_eq!(
         body(&[runs("npm")]),
@@ -147,8 +151,7 @@ fn the_question_names_what_is_lost() {
             tab("shell", json!("claude"), 0, "working"),
             shell()
         ]),
-        "1 agent and 2 programs (npm, cargo watch) end and do not come back by themselves. Everything else comes back at \
-         the next start."
+        "1 agent and 2 programs (npm, cargo watch) end and do not come back by themselves. Everything else comes back."
     );
     let three = ["a", "b", "c"].map(runs);
     assert!(body(&three).starts_with("3 programs (a, b, c) end "));
@@ -172,6 +175,10 @@ fn it_promises_only_what_comes_back() {
     let gone = "1 agent ends and does not come back by itself.";
     assert_eq!(dialog(&stake(&[agent("working"), shell()], false)).body, gone);
     assert_eq!(body(&[tab("shell", json!("claude"), 0, "idle")]), gone);
+    // One that never told its session comes back as a new one, working or not.
+    for state in ["idle", "working"] {
+        assert_eq!(body(&[tab("command", json!("opencode"), 0, state)]), gone);
+    }
     // A command that reports itself as one is an agent to the user, but comes back as a shell.
     let mut reports = tab("command", Value::Null, 0, "working");
     reports.status.as_mut().expect("a status").status.harness = Some("claude".into());
@@ -181,7 +188,56 @@ fn it_promises_only_what_comes_back() {
     let said = |envs: &[Env<'_>]| dialog(&Stake::of(envs.iter().copied(), false)).body;
     let npm = "1 program (npm) ends and does not come back by itself.";
     assert_eq!(said(&[env(&idle, true), env(&front, true), env(&prompt, false)]), npm);
-    assert!(said(&[env(&idle, true), env(&front, true)]).ends_with(" Everything else comes back at the next start."));
+    assert!(said(&[env(&idle, true), env(&front, true)]).ends_with(" Everything else comes back."));
+}
+
+/// What a shell runs in its background ends with it; the shell itself comes back.
+#[test]
+fn background_jobs_are_programs() {
+    let jobs = |names: &[&str]| TerminalInfo {
+        jobs: names.iter().map(|name| (*name).to_owned()).collect(),
+        ..shell()
+    };
+    assert_eq!(
+        body(&[jobs(&["npm run dev", "sleep"]), shell()]),
+        "2 programs (npm run dev, sleep) end and do not come back by themselves. Everything else comes back."
+    );
+    // An older core does not say whether there are any, but what is in front it does.
+    let older = |terminals: &[TerminalInfo]| {
+        let env = Env {
+            tells_jobs: false,
+            ..env(terminals, true)
+        };
+        Stake::of([env], false)
+    };
+    let asked = older(&[shell(), agent("idle")]);
+    assert!(!asked.is_nothing());
+    assert_eq!(
+        dialog(&asked).body,
+        "1 shell may have programs in its background, which end. Everything else comes back."
+    );
+    let resumable = TerminalInfo {
+        resumable: true,
+        ..tab("command", Value::Null, 0, "idle")
+    };
+    assert!(older(&[agent("idle"), resumable]).is_nothing());
+    assert!(dialog(&older(&[runs("npm")])).body.starts_with("1 program (npm) ends "));
+}
+
+/// An agent that never said what it does may be at work.
+#[test]
+fn an_agent_without_a_status_may_be_at_work() {
+    let silent = || TerminalInfo {
+        status: None,
+        ..agent("idle")
+    };
+    let newer = agent("a state of a newer core");
+    assert_eq!(
+        body(&[silent()]),
+        "1 agent may be in the middle of its work. It comes back with its conversation."
+    );
+    assert!(body(&[silent(), silent()]).starts_with("2 agents may be in the middle of their work. "));
+    assert!(body(&[newer]).starts_with("1 agent stops in the middle of its work."));
 }
 
 #[test]
@@ -189,15 +245,21 @@ fn what_is_not_known_is_asked_about() {
     let unlisted = Env {
         terminals: None,
         resumes: true,
+        tells_jobs: true,
     };
-    for unknown in [
-        Stake::of([unlisted, env(&[agent("working")], true)], false),
-        // The only core is still being connected.
-        Stake::of([], true),
-        Stake::of([env(&[], true)], true),
-    ] {
-        assert_eq!(dialog(&unknown).body, UNKNOWN);
-        assert!(!unknown.is_nothing());
+    let silent = Stake::of([unlisted, env(&[shell()], true)], true);
+    assert_eq!(dialog(&silent).body, UNKNOWN);
+    assert!(!silent.is_nothing());
+    // What is known is said too.
+    let beside = Stake::of([unlisted, env(&[runs("npm")], true)], false);
+    assert_eq!(
+        dialog(&beside).body,
+        format!("{UNKNOWN} 1 program (npm) ends and does not come back by itself.")
+    );
+    // An environment that is still being connected is not stopped: nothing ends.
+    for starting in [Stake::of([], true), Stake::of([env(&[], true)], true)] {
+        assert_eq!(dialog(&starting).body, STARTING);
+        assert!(!starting.is_nothing());
     }
     // Beside others that are connected it is left out, as the stop leaves it out.
     assert!(Stake::of([env(&[shell()], true)], true).is_nothing());
@@ -273,6 +335,7 @@ fn copy_matches_the_spec() {
         ("confirm_quit_rest", REST),
         ("confirm_quit_servers", SERVERS),
         ("confirm_quit_unknown", UNKNOWN),
+        ("confirm_quit_starting", STARTING),
         ("confirm_quit_nothing", NOTHING),
         ("confirm_unstopped_failed", FAILED),
         ("confirm_unstopped_unconfirmed", UNCONFIRMED),
@@ -281,6 +344,8 @@ fn copy_matches_the_spec() {
     }
     for (key, ours) in [
         ("confirm_quit_interrupted", INTERRUPTED),
+        ("confirm_quit_unsure", UNSURE),
+        ("confirm_quit_jobs", JOBS),
         ("confirm_quit_agents", AGENTS),
         ("confirm_quit_programs", PROGRAMS),
         ("confirm_quit_ends", ENDS),

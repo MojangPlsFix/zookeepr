@@ -228,7 +228,7 @@ zk_journey! {
                 app.tray("quit");
                 // Nothing is stopped before the answer.
                 let says = "1 agent stops in the middle of its work. It comes back with its conversation. Everything else \
-                            comes back at the next start.";
+                            comes back.";
                 let state = app.wait(json!({"path": "$.dialog.body", "eq": says}));
                 assert!(core.is_alive(), "nothing stopped before the confirmation: {state:#}");
                 app.click("dialog.btn:action");
