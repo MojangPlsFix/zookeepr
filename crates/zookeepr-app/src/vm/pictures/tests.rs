@@ -241,10 +241,68 @@ fn what_the_last_paint_needs_stays() {
     }
     assert_eq!(paint(&mut pictures, 0, &all), [Some(1), Some(2), Some(3), None]);
     assert!(pictures.next_job().is_none());
-    // Alone it has its turn.
+    // Alone it has its turn, and only then it is fetched.
+    assert_eq!(asked(&mut pictures, now), []);
     assert_eq!(paint(&mut pictures, 0, &all[3..]), [None]);
+    assert_eq!(asked(&mut pictures, now), [(0, 4, 0)]);
+    pictures.arrived(0, key(4), Some(&part(1, &[1])), now);
     let job = pictures.next_job().expect("a job");
     assert_eq!(pictures.made(&job, Some(4)).len(), 1);
+}
+
+/// The core keeps the newest four frames of an animation, which are all there when one comes to its tab. A frame that takes a
+/// frame's time to come is shown at the next one.
+#[test]
+fn an_animation_shows_while_it_plays() {
+    let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
+    let mut shown = 0;
+    for frame in 0..100u8 {
+        let stack = (frame..=frame + 3).map(|n| (key(n), SIZE));
+        let there = pictures.paint(0, "t", stack);
+        shown += usize::from(there.iter().any(Option::is_some));
+        for ask in pictures.asks(now) {
+            pictures.arrived(0, ask.key, Some(&part(1, &[1])), now);
+        }
+        if let Some(job) = pictures.next_job() {
+            pictures.made(&job, Some(u32::from(frame)));
+        }
+    }
+    assert_eq!(shown, 99);
+}
+
+/// What lies under another picture comes too, after it, and the answers are in the order of the paint.
+#[test]
+fn the_highest_comes_first_and_the_others_follow() {
+    let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
+    let all = [1, 2, 3].map(|n| (key(n), SIZE));
+    for n in [3, 2, 1] {
+        pictures.paint(0, "t", all.into_iter());
+        assert_eq!(asked(&mut pictures, now), [(0, n, 0)]);
+        pictures.arrived(0, key(n), Some(&part(1, &[1])), now);
+        let job = pictures.next_job().expect("a job");
+        pictures.made(&job, Some(n.into()));
+    }
+    assert_eq!(pictures.paint(0, "t", all.into_iter()), [Some(1), Some(2), Some(3)]);
+}
+
+/// More pixels than there is room for: the one that cannot be made does not keep a smaller one from coming.
+#[test]
+fn one_that_cannot_be_made_holds_up_no_other() {
+    let (mut pictures, now) = (small(), Instant::now());
+    let large = (4096, 4096);
+    paint(&mut pictures, 0, &[(1, large), (2, large), (3, SIZE)]);
+    for n in [1, 2] {
+        assert_eq!(asked(&mut pictures, now), [(0, n, 0)]);
+        pictures.arrived(0, key(n), Some(&part(15 * KIB, &vec![0; 15 * KIB])), now);
+    }
+    let job = pictures.next_job().expect("the first");
+    pictures.made(&job, Some(1));
+    assert!(pictures.next_job().is_none(), "no room for the second");
+    for from in [0, 10 << 10] {
+        assert_eq!(asked(&mut pictures, now), [(0, 3, from)]);
+        pictures.arrived(0, key(3), Some(&part(20 * KIB, &vec![0; 10 * KIB])), now);
+    }
+    assert_eq!(pictures.next_job().expect("the third").id.key, key(3));
 }
 
 #[test]

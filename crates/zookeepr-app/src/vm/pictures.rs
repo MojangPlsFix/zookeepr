@@ -1,7 +1,7 @@
 //! The pictures terminals show, from the stamp in a terminal's text to the pixels GPUI draws.
 //!
 //! The core sends stamps in the place of pictures. A view that paints says which pictures it needs and how large
-//! ([`Pictures::want`]); this store says which parts to ask the core for ([`Pictures::asks`]), one at a time so that what
+//! ([`Pictures::paint`]); this store says which parts to ask the core for ([`Pictures::asks`]), one at a time so that what
 //! the user types passes between them, and what to turn into pixels next ([`Pictures::next_job`]), one at a time on a
 //! background thread ([`decode`]). What it keeps has two budgets, and what was not painted for longest goes first; what
 //! the last paint needed never goes, and what would not fit beside it is not made, so nothing is made and dropped in turns.
@@ -134,14 +134,29 @@ impl<I> Default for Pictures<I> {
 }
 
 impl<I: Clone> Pictures<I> {
-    /// A view paints: what the last one wanted counts no more.
-    pub fn begin_paint(&mut self) {
+    /// A view of `terminal` paints `wants`, from low to high: those that are there. The highest is what one sees, so it is
+    /// fetched and made first; of an animation the lowest is gone before it came.
+    pub fn paint(
+        &mut self,
+        env: usize,
+        terminal: &str,
+        wants: impl DoubleEndedIterator<Item = (PictureKey, Size)>,
+    ) -> Vec<Option<I>> {
+        self.begin_paint();
+        let highest_first = wants.rev().map(|(key, size)| self.want(env, terminal, key, size));
+        let mut there: Vec<Option<I>> = highest_first.collect();
+        there.reverse();
+        there
+    }
+
+    /// A paint begins: what the last one wanted counts no more.
+    fn begin_paint(&mut self) {
         self.paint += 1;
         self.wanted.clear();
     }
 
     /// Picture `key` of `terminal` at `size` for the paint that began; one of another size until that one is made.
-    pub fn want(&mut self, env: usize, terminal: &str, key: PictureKey, size: Size) -> Option<I> {
+    fn want(&mut self, env: usize, terminal: &str, key: PictureKey, size: Size) -> Option<I> {
         let id = Id { env, key };
         if let Some(Kept::Here { used, .. } | Kept::Coming { used, .. }) = self.files.get_mut(&id) {
             *used = self.paint;
@@ -167,10 +182,15 @@ impl<I: Clone> Pictures<I> {
                 .retain(|_, file| matches!(file, Kept::Coming { .. } | Kept::Here { .. }));
         }
         let mut asks = Vec::new();
+        let room = self.room();
         // The files that are here and still to be made into pixels.
         let mut waiting = 0;
         for (id, size, terminal) in &self.wanted {
             if self.asked.contains_key(&id.env) || self.pixels.contains_key(&(*id, *size)) {
+                continue;
+            }
+            // It could not be made for this paint, and must not hold up one that can.
+            if bytes(*size) > room {
                 continue;
             }
             match self.files.get(id) {
@@ -245,13 +265,18 @@ impl<I: Clone> Pictures<I> {
             .retain(|id, file| id.env != env || !matches!(file, Kept::Coming { .. } | Kept::Missing(_)));
     }
 
+    /// The bytes of pixels there is room for beside those the last paint needs.
+    fn room(&self) -> usize {
+        let used = self.pixels.values().filter(|pixels| pixels.used == self.paint);
+        PIXELS_MAX.saturating_sub(used.map(|pixels| pixels.bytes).sum())
+    }
+
     /// The next picture to make, for [`Pictures::made`] to take: none while one is being made.
     pub fn next_job(&mut self) -> Option<Job> {
         if self.making {
             return None;
         }
-        let used = |pixels: &Pixels<I>| (pixels.used == self.paint).then_some(pixels.bytes);
-        let room = PIXELS_MAX.saturating_sub(self.pixels.values().filter_map(used).sum());
+        let room = self.room();
         let job = self.wanted.iter().find_map(|(id, size, _)| match self.files.get(id) {
             Some(Kept::Here { file, .. }) if bytes(*size) <= room && !self.pixels.contains_key(&(*id, *size)) => {
                 Some(Job {
