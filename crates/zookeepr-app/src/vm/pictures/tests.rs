@@ -71,7 +71,7 @@ fn a_picture_comes_part_by_part_and_is_made_once() {
     assert_eq!(pictures.made(&job, Some(77)), [0; 0]);
     assert!(pictures.next_job().is_none(), "it is made");
     assert_eq!(paint(&mut pictures, 3, &[(1, SIZE), (2, SIZE)]), [Some(77), None]);
-    assert_eq!(pictures.pixel_bytes(), 12 * 12 * 4);
+    assert_eq!(pictures.pixel_bytes(), PIXELS_MIN, "a small one counts too");
     // Nothing is left to do for a paint that has it all.
     assert_eq!(paint(&mut pictures, 3, &[(1, SIZE)]), [Some(77)]);
     pictures.arrived(3, key(2), None, now);
@@ -262,6 +262,64 @@ fn files_used_longest_ago_go_first() {
     assert!(pictures.next_job().is_some());
     let here = pictures.files.values().filter(|file| matches!(file, Kept::Here { .. }));
     assert_eq!(here.count(), 1);
+}
+
+/// The parts of pictures that are shown no more count as whole ones do; the one the paint waits for stays.
+#[test]
+fn parts_of_pictures_have_a_limit() {
+    let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
+    let third = vec![0; 10 << 20];
+    let bytes = |pictures: &Pictures<u32>| -> usize {
+        let coming = pictures.files.values().map(|file| match file {
+            Kept::Coming { data, .. } => data.len(),
+            _ => 0,
+        });
+        coming.sum()
+    };
+    for n in 1..=8 {
+        paint(&mut pictures, 0, &[(n, SIZE)]);
+        assert_eq!(asked(&mut pictures, now), [(0, n, 0)]);
+        pictures.arrived(0, key(n), Some(&part(30 << 20, &third)), now);
+        assert!(bytes(&pictures) <= FILES_MAX, "{n}");
+    }
+    // Back at one of a moment ago it goes on where it was.
+    paint(&mut pictures, 0, &[(7, SIZE)]);
+    assert_eq!(asked(&mut pictures, now), [(0, 7, 10 << 20)]);
+    pictures.arrived(0, key(7), Some(&part(30 << 20, &third)), now);
+    // Two at once are more than there is room for: neither starts over.
+    pictures.begin_paint();
+    pictures.want(0, "t", key(7), SIZE);
+    pictures.want(1, "t", key(1), SIZE);
+    assert_eq!(asked(&mut pictures, now), [(0, 7, 20 << 20), (1, 1, 0)]);
+    pictures.arrived(1, key(1), Some(&part(30 << 20, &third)), now);
+    assert_eq!(asked(&mut pictures, now), [(1, 1, 10 << 20)]);
+    pictures.arrived(1, key(1), Some(&part(30 << 20, &third)), now);
+    assert_eq!(pictures.files.len(), 2);
+    pictures.arrived(0, key(7), Some(&part(30 << 20, &third)), now);
+    assert!(pictures.next_job().is_some());
+}
+
+/// A great many tiny files have an end.
+#[test]
+fn small_files_count_too() {
+    let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
+    for n in 0..(FILES_MAX / FILE_MIN + 50) as u32 {
+        let id = Id {
+            env: 0,
+            key: PictureKey(std::array::from_fn(|at| n.to_le_bytes()[at % 4])),
+        };
+        let file = File {
+            format: PictureFormat::Rgb,
+            size: (1, 1),
+            data: vec![0; 3],
+        };
+        let file = Arc::new(file);
+        pictures.files.insert(id, Kept::Here { file, used: 0 });
+    }
+    paint(&mut pictures, 1, &[(1, SIZE)]);
+    pictures.asks(now);
+    pictures.arrived(1, key(1), Some(&part(3, &[0; 3])), now);
+    assert_eq!(pictures.files.len(), FILES_MAX / FILE_MIN);
 }
 
 #[test]

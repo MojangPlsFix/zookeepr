@@ -24,8 +24,11 @@ pub use place::{Place, place};
 /// Width and height in pixels.
 pub type Size = (u32, u32);
 
-/// The most bytes of files kept, so that another size or tab does not ask the core again.
+/// The most bytes of files kept, whole or not, so that another size or tab does not ask the core again.
 pub const FILES_MAX: usize = 32 << 20;
+/// What a file counts for at least, and pixels: a great many small ones have an end too.
+const FILE_MIN: usize = 256;
+const PIXELS_MIN: usize = 4 << 10;
 /// The most bytes of pixels kept. A window of 3840 × 2160 is 32 MiB.
 pub const PIXELS_MAX: usize = 96 << 20;
 /// A picture the core did not have is asked for again after this, when it is painted again: the program may have sent it.
@@ -68,6 +71,7 @@ enum Kept {
     Coming {
         terminal: String,
         data: Vec<u8>,
+        used: u64,
     },
     Here {
         file: Arc<File>,
@@ -120,7 +124,7 @@ impl<I: Clone> Pictures<I> {
     /// Picture `key` of `terminal` at `size` for the paint that began; one of another size until that one is made.
     pub fn want(&mut self, env: usize, terminal: &str, key: PictureKey, size: Size) -> Option<I> {
         let id = Id { env, key };
-        if let Some(Kept::Here { used, .. }) = self.files.get_mut(&id) {
+        if let Some(Kept::Here { used, .. } | Kept::Coming { used, .. }) = self.files.get_mut(&id) {
             *used = self.paint;
         }
         if let Some(pixels) = self.pixels.get_mut(&(id, size)) {
@@ -153,9 +157,10 @@ impl<I: Clone> Pictures<I> {
                 *file = Kept::Coming {
                     terminal: terminal.clone(),
                     data: Vec::new(),
+                    used: self.paint,
                 };
             }
-            if let Kept::Coming { terminal, data } = file {
+            if let Kept::Coming { terminal, data, .. } = file {
                 self.asked.insert(id.env, id.key);
                 asks.push(Ask {
                     env: id.env,
@@ -195,8 +200,8 @@ impl<I: Clone> Pictures<I> {
                 }),
                 used: self.paint,
             };
-            self.trim_files(id);
         }
+        self.trim_files(id);
     }
 
     /// The link of `env` ended: what was on its way starts again.
@@ -276,21 +281,25 @@ impl<I: Clone> Pictures<I> {
         self.pixels.values().map(|pixels| pixels.bytes).sum()
     }
 
-    /// Lets go of the files used longest ago, but not of `new`, until they fit.
+    /// Lets go of the files used longest ago until they fit, but not of `new`, of which something came, and not of one still
+    /// coming for the last paint, which would only be asked for again.
     fn trim_files(&mut self, new: Id) {
-        let mut here: Vec<(u64, usize, Id)> = (self.files.iter())
-            .filter_map(|(id, file)| match file {
-                Kept::Here { file, used } if *id != new => Some((*used, file.data.len(), *id)),
-                _ => None,
-            })
-            .collect();
-        here.sort_unstable_by_key(|(used, ..)| *used);
-        let new = match self.files.get(&new) {
-            Some(Kept::Here { file, .. }) => file.data.len(),
-            _ => 0,
-        };
-        let mut all = new + here.iter().map(|(_, bytes, _)| bytes).sum::<usize>();
-        for (_, bytes, id) in here {
+        let mut all = 0;
+        let mut old: Vec<(u64, usize, Id)> = Vec::new();
+        for (id, file) in &self.files {
+            let (bytes, used, needed) = match file {
+                Kept::Here { file, used } => (file.data.len(), *used, false),
+                Kept::Coming { data, used, .. } => (data.len(), *used, *used == self.paint),
+                Kept::Missing(_) | Kept::Broken => continue,
+            };
+            let bytes = bytes.max(FILE_MIN);
+            all += bytes;
+            if *id != new && !needed {
+                old.push((used, bytes, *id));
+            }
+        }
+        old.sort_unstable_by_key(|(used, ..)| *used);
+        for (_, bytes, id) in old {
             if all <= FILES_MAX {
                 break;
             }
@@ -302,7 +311,7 @@ impl<I: Clone> Pictures<I> {
 
 fn bytes(size: Size) -> usize {
     let (width, height) = decode::framed(size);
-    width as usize * height as usize * 4
+    (width as usize * height as usize * 4).max(PIXELS_MIN)
 }
 
 #[cfg(test)]

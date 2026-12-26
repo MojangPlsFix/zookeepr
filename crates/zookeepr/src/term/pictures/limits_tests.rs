@@ -1,0 +1,293 @@
+//! What a program can make of the limits: every size and count it chooses, as often as it likes.
+
+use super::*;
+use crate::core::holder_proto::{self, MAX_PAYLOAD};
+
+#[test]
+fn a_flood_leaves_the_newest() {
+    let mut rig = Rig::new();
+    for n in 1..=IMAGES_MAX as u32 + 5 {
+        rig.send(&format!("a=t,f=100,q=2,i={n}"), &png(n, 1));
+        if n == 1 {
+            rig.send("a=p,i=1", b"");
+        }
+    }
+    let images = &rig.pictures.state.screens[0].images;
+    assert_eq!(images.len(), IMAGES_MAX);
+    assert!(
+        images.contains_key(&1) && !images.contains_key(&6) && images.contains_key(&7),
+        "what shows stays longer"
+    );
+    for _ in 0..STAMP_PLACES_MAX + 10 {
+        rig.feed(b"\x1b_Ga=p,i=1029,q=2,C=1;\x1b\\");
+    }
+    assert_eq!(rig.pictures.state.screens[0].stamps.len(), STAMP_PLACES_MAX);
+    assert_eq!(rig.vt.stamps().expect("stamps").len(), STAMP_PLACES_MAX);
+    assert_eq!(rig.widths(), [1029; STAMP_PLACES_MAX]);
+    // The places in the text count with them, and the oldest goes, whatever its number.
+    for n in 0..STAMP_PLACES_MAX as u32 {
+        rig.feed(format!("\x1b_Ga=p,U=1,c=1,r=1,i=1029,q=2,p={};\x1b\\", 9999 - n).as_bytes());
+    }
+    let on = |rig: &Rig| {
+        let on = &rig.pictures.state.screens[0];
+        let ends = [on.in_text.first(), on.in_text.last()].map(|place| place.expect("a place").placement);
+        (on.stamps.len(), on.in_text.len(), ends)
+    };
+    assert_eq!(on(&rig), (0, STAMP_PLACES_MAX, [9999, 5904]));
+    rig.feed(b"\x1b_Ga=p,U=1,c=1,r=1,i=1029,q=2,p=9999\x1b\\");
+    assert_eq!(on(&rig), (0, STAMP_PLACES_MAX, [9998, 9999]), "again is not one more");
+    rig.feed(b"\x1b_Ga=p,i=1029,q=2,C=1\x1b\\");
+    assert_eq!(on(&rig), (1, STAMP_PLACES_MAX - 1, [9997, 9999]));
+    rig.feed(b"\x1b_Ga=p,U=1,c=1,r=1,i=1029,q=2,p=1\x1b\\");
+    let newest = [9996, 1];
+    assert_eq!(
+        on(&rig),
+        (1, STAMP_PLACES_MAX - 1, newest),
+        "the one at a cell came later"
+    );
+    assert_eq!(rig.vt.stamps().expect("stamps").len(), STAMP_PLACES_MAX);
+    assert_eq!(rig.viewer.stamps().expect("stamps").len(), STAMP_PLACES_MAX);
+}
+
+/// Exactly as much goes as must, and whichever came first of both kinds.
+#[test]
+fn the_oldest_places_go_until_there_is_room() {
+    let screen = |at_cells: u32, in_text: u32| {
+        let mut on = Screen::default();
+        // At cells the odd ones, in the text the even ones, as long as there are both.
+        for n in 0..at_cells {
+            let shown = Shown {
+                image: 1,
+                placement: 0,
+                order: u64::from(2 * n + 1),
+                bytes: 1000,
+            };
+            on.stamps.insert(100 + n, shown);
+        }
+        on.in_text.extend((0..in_text).map(|n| InText {
+            image: 2,
+            placement: 100 + n,
+            order: u64::from(2 * n + 2),
+        }));
+        on
+    };
+    let left = |on: &Screen| (on.stamps.len(), on.in_text.len());
+    let taken = 10 * (1000 + IN_TEXT_BYTES);
+    let mut on = screen(10, 10);
+    assert_eq!(on.make_room(STAMP_BYTES_MAX - taken), [[0u8; 0]; 0], "just enough");
+    let gone = on.make_room(STAMP_BYTES_MAX - taken + 1);
+    assert_eq!((gone, left(&on)), (vec![picture::delete(100)], (9, 10)));
+    let gone = on.make_room(STAMP_BYTES_MAX - taken + 1000 + 1);
+    assert_eq!((gone, left(&on)), (vec![picture::delete_placement(2, 100)], (9, 9)));
+    let gone = on.make_room(STAMP_BYTES_MAX - taken + 1000 + IN_TEXT_BYTES + 1000 + IN_TEXT_BYTES + 1);
+    let three = vec![
+        picture::delete(101),
+        picture::delete_placement(2, 101),
+        picture::delete(102),
+    ];
+    assert_eq!((gone, left(&on)), (three, (7, 8)));
+
+    // By their number.
+    let mut on = screen(0, STAMP_PLACES_MAX as u32 - 1);
+    assert_eq!(on.make_room(1), [[0u8; 0]; 0]);
+    let mut on = screen(1, STAMP_PLACES_MAX as u32 - 1);
+    assert_eq!(on.make_room(1), [picture::delete(100)]);
+}
+
+/// Whatever room there is, a handover keeps to it.
+#[test]
+fn a_handover_keeps_to_its_room() {
+    let mut rig = Rig::new();
+    rig.send("a=t,f=100,i=1", &png(10, 20));
+    rig.send("a=T,f=100,i=9,m=1", &[7; 900]);
+    rig.feed(format!("\x1b_Gm=1;{}", "A".repeat(3000)).as_bytes());
+    let all = rig.pictures.hand_over(&rig.vt, usize::MAX).len();
+    let mut lengths: Vec<usize> = (0..=all)
+        .map(|max| rig.pictures.hand_over(&rig.vt, max).len())
+        .collect();
+    assert!(lengths.iter().enumerate().all(|(max, &len)| len <= max));
+    lengths.dedup();
+    // Nothing; the command's keys; with what is known; and the picture; then with all that came, and the picture.
+    assert_eq!(lengths.len(), 6, "{lengths:?}");
+    assert!(lengths.is_sorted());
+    for len in lengths {
+        assert_eq!(rig.pictures.hand_over(&rig.vt, len).len(), len, "with just enough");
+    }
+}
+
+/// omp places its pictures in the text again with every redraw: that costs a viewer one short command.
+#[test]
+fn a_place_in_the_text_again_sends_no_stamp_again() {
+    let mut rig = Rig::new();
+    rig.send("a=t,f=100,q=2,i=1", &png(30, 30));
+    let mut place = |keys: &str| {
+        let bytes = format!("\x1b_Ga={keys},i=1,q=2\x1b\\");
+        let out = rig.pictures.feed(&mut rig.vt, bytes.as_bytes(), &mut |_| {});
+        let out = String::from_utf8_lossy(&out).into_owned();
+        let left = rig.pictures.state.screens[0].in_text.len();
+        assert_eq!(rig.vt.stamps().expect("stamps").len(), left);
+        (["a=t", "a=p", "a=d"].map(|command| out.matches(command).count()), left)
+    };
+    assert_eq!(place("p,U=1,c=2,r=1,p=5"), ([1, 1, 0], 1));
+    assert_eq!(place("p,U=1,c=2,r=1,p=5"), ([0, 1, 0], 1));
+    assert_eq!(place("p,U=1,c=2,r=1,p=6"), ([0, 1, 0], 2));
+    assert_eq!(place("d,d=i,p=7"), ([0, 0, 0], 2));
+    assert_eq!(place("d,d=i,p=5"), ([0, 0, 1], 1));
+    assert_eq!(place("d,d=i,p=6"), ([0, 0, 1], 0));
+}
+
+/// A few bytes ask for a place of 2,000 rows, whose stamp has thousands: what a repaint takes of them has its limit.
+#[test]
+fn the_stamps_of_a_screen_have_a_size() {
+    let mut rig = Rig::new();
+    rig.send("a=t,f=100,q=2,i=1", &png(30, 30));
+    let bare = rig.vt.repaint_final(0).expect("a repaint").bytes.len();
+    let taken = |rig: &Rig| rig.vt.repaint_final(0).expect("a repaint").bytes.len() - bare;
+    for n in 0..400 {
+        rig.feed(format!("\x1b_Ga=p,i=1,q=2,C=1,r=2000,c=9,z=-{n}\x1b\\").as_bytes());
+    }
+    let (tall, bytes) = (rig.widths().len(), taken(&rig));
+    assert!(
+        tall > 100 && bytes < STAMP_BYTES_MAX && bytes > STAMP_BYTES_MAX * 9 / 10,
+        "{tall} in {bytes}"
+    );
+    // As many of the ordinary ones as there may be fit.
+    for _ in 0..STAMP_PLACES_MAX {
+        rig.feed(b"\x1b_Ga=p,i=1,q=2,C=1,c=1000,r=1,z=-2147483648\x1b\\");
+    }
+    assert_eq!(rig.widths().len(), STAMP_PLACES_MAX);
+    assert!(taken(&rig) < STAMP_BYTES_MAX);
+}
+
+/// Bytes on their way are no way around the limits: they count, in parts and in one command, and they go for older pictures.
+#[test]
+fn a_picture_on_its_way_counts() {
+    let mut rig = Rig::new();
+    let coming = |rig: &Rig| {
+        let store = store();
+        let kept = store.of(rig.pictures.terminal);
+        let kept: usize = kept.map(|(_, picture)| picture.data.len() + 256).sum();
+        store.total() - kept
+    };
+    let others = coming(&rig);
+    rig.send("a=t,f=24,s=1000,v=8000,i=1", &vec![0; 24_000_000]);
+    assert_eq!((rig.kept(), coming(&rig) - others), (1, 0));
+    rig.send("a=t,f=24,s=1000,v=8000,i=2,m=1", &vec![0; 6_000_000]);
+    assert_eq!((rig.kept(), coming(&rig) - others), (1, 6_000_000));
+    rig.feed(b"\x1b_Gm=1;");
+    rig.feed(&vec![b'A'; 4_000_000]);
+    assert_eq!((rig.kept(), coming(&rig) - others), (0, 10_000_004));
+    // With the parts it is one picture on its way, no more.
+    rig.feed(&vec![b'A'; COMMAND_MAX - 10_000_000]);
+    assert!(coming(&rig) - others < 6_002_000, "given up");
+    rig.feed(b"\x1b\\");
+    assert_eq!(rig.answers, ["\x1b_Gi=2;EFBIG: the picture is too large\x1b\\"]);
+    rig.send("a=d", b"");
+    assert_eq!(coming(&rig) - others, 0);
+}
+
+/// However many terminals take a picture at once.
+#[test]
+fn all_that_is_on_its_way_has_a_limit() {
+    let mut rig = Rig::new();
+    let other = u64::MAX;
+    store().coming(other, store::ALL_MAX - 100_000);
+    rig.send("a=t,f=24,s=1000,v=100,i=1,m=1", &[0; 90_000]);
+    assert_eq!(rig.pictures.coming, 90_000);
+    rig.send("m=1", &[0; 20_000]);
+    assert_eq!(rig.pictures.coming, 0);
+    assert_eq!(rig.send("m=0", &[0; 20_000]), ["i=1;EFBIG: the picture is too large"]);
+    // One without a picture's bytes is read all the same.
+    rig.send("a=t,f=24,s=1000,v=100,i=1,m=1", &[0; 90_000]);
+    rig.feed(b"\x1b_Ga=p,i=77;");
+    rig.feed(&[b'A'; 40_000]);
+    rig.feed(b"\x1b\\");
+    assert_eq!(rig.answers, ["\x1b_Gi=77;ENOENT: no such image\x1b\\"]);
+    store().forget(other);
+}
+
+/// Without room for what came so far of a picture, the rest of it is not printed as text.
+#[test]
+fn a_picture_cut_in_the_middle_prints_nothing() {
+    let data = base64::encode(&png(40, 20));
+    let begun = format!("\x1b_Ga=T,f=100,i=9;{data}{}", "A".repeat(9000));
+    for (first, more) in [
+        ("", begun.as_str()),
+        ("\x1b_Ga=T,f=100,i=9,m=1;QUJD\x1b\\", "\x1b_Gm=0;QUJD"),
+    ] {
+        let mut rig = Rig::new();
+        rig.feed(b"before ");
+        rig.send("a=t,f=100,i=1", &png(10, 20));
+        rig.feed(first.as_bytes());
+        rig.feed(more.as_bytes());
+        for max in [9000, 3000, 60] {
+            let mut next = handed_over(&rig, max);
+            next.feed(b"QUJD\x1b\\after");
+            assert_eq!(next.vt.read_text(9).expect("text"), "before after", "{max}");
+            let known = next.pictures.state.screens[0].images.contains_key(&1);
+            assert_eq!(known, max > 1000, "{max}");
+        }
+    }
+}
+
+/// The holder leaves a core that sends more than a frame takes, and the programs of all its terminals end with it. Colour
+/// alone makes that much of a scrollback of the default size.
+#[test]
+fn a_handover_is_never_more_than_the_holder_takes() {
+    let mut vt = Terminal::new(200, 50, Hooks::new()).expect("a terminal");
+    vt.enable_pictures().expect("pictures");
+    let mut pictures = Pictures::new();
+    for row in 0..5000 {
+        let mut line = format!("\r\n{row}");
+        for cell in 0..190 {
+            line += &format!(
+                "\x1b[1;3;4;7;9;53;38;2;2{}5;{};222;48;2;200;199;211;58;2;101;102;103mx",
+                cell % 2,
+                100 + row % 100
+            );
+        }
+        line += "\x1b[m";
+        pictures.feed(&mut vt, line.as_bytes(), &mut |_| {});
+    }
+    let whole = vt.repaint_final(usize::MAX).expect("a repaint").bytes.len();
+    assert!(whole > MAX_PAYLOAD, "{whole}");
+    let picture = base64::encode(&vec![0; 30_000_000]);
+    let command = format!("\x1b_Ga=T,f=24,s=1000,v=10000,q=2,c=2,r=2;{picture}\x1b\\end");
+    pictures.feed(&mut vt, command.as_bytes(), &mut |_| {});
+
+    let frame = holder_proto::frame(
+        holder_proto::SCREEN,
+        1,
+        &screen(&vt, &pictures).expect("a screen").encode(),
+    );
+    let read = holder_proto::read(&mut &frame[..])
+        .expect("a frame it takes")
+        .expect("a frame");
+    let paint = holder_proto::Screen::decode(&read.payload).expect("a screen").paint;
+    assert!(frame.len() > MAX_PAYLOAD * 9 / 10, "as much as fits: {}", frame.len());
+    let mut next = Terminal::new(200, 50, Hooks::new()).expect("a terminal");
+    next.enable_pictures().expect("pictures");
+    let mut taken = Pictures::new();
+    taken.take_over(&mut next, &paint);
+    assert_eq!(taken.state, pictures.state, "what is known of it");
+    let last = |vt: &Terminal| vt.read_text(2000).expect("text");
+    assert_eq!(last(&next), last(&vt));
+    assert_eq!(
+        next.stamps().expect("stamps").len(),
+        1,
+        "its place, without room for itself"
+    );
+}
+
+#[test]
+fn parts_without_end_stop_being_kept() {
+    let mut rig = Rig::new();
+    let part = vec![0; PICTURE_MAX_BYTES / 2];
+    rig.send("a=T,i=7,s=9,v=9,m=1", &part);
+    rig.send("m=1", &part);
+    let bytes = |rig: &Rig| rig.pictures.state.loading.as_ref().map(|loading| loading.data.len());
+    assert_eq!(bytes(&rig), Some(PICTURE_MAX_BYTES));
+    rig.send("m=1", b"x");
+    assert_eq!(bytes(&rig), Some(0));
+    assert_eq!(rig.send("m=0", b""), [format!("i=7;{}", command::TOO_LARGE)]);
+}

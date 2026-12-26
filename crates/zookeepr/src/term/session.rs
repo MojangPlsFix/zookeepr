@@ -45,7 +45,7 @@ use super::pictures::{self, Pictures};
 use super::program::Program;
 use super::{flow, owner};
 use crate::core::holder::Replay;
-use crate::core::holder_proto::{MAX_PAYLOAD, Screen};
+use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
 use crate::pty::{self, Exit, Processes, Pty, Size, Spawn};
 use input::{Input, Writer};
@@ -302,22 +302,13 @@ impl Session {
         self.program.pid()
     }
 
-    /// The exact screen for a planned restart's handover: the repaint of the VT with its whole history; `None` once
-    /// the program ended.
+    /// The exact screen for a planned restart's handover ([`pictures::screen`]); `None` once the program ended.
     pub fn handover_screen(&self) -> Option<Screen> {
         if self.exit().is_some() {
             return None;
         }
         let vt = self.vt();
-        let paint = vt.repaint_final(usize::MAX).ok()?;
-        let room = MAX_PAYLOAD.saturating_sub(paint.bytes.len() + (1 << 10));
-        let mut bytes = self.shared.pictures().hand_over(&vt, room);
-        bytes.extend(paint.bytes);
-        Some(Screen {
-            cols: paint.cols,
-            rows: paint.rows,
-            paint: bytes,
-        })
+        pictures::screen(&vt, &self.shared.pictures())
     }
 
     /// The bytes of picture `key` from `from` on.

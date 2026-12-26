@@ -554,7 +554,9 @@ impl Holders {
         links
             .iter()
             .filter(|link| {
-                !link.dead.load(Ordering::Acquire) || {
+                // A send that failed says so before the reader does.
+                let sound = !link.dead.load(Ordering::Acquire) && *lock(&link.handover) != Handover::Failed;
+                sound || {
                     let lives = self.outlives(&link.key, &io::ErrorKind::BrokenPipe.into());
                     tracing::warn!(holder = %link.key, lives, "the connection broke off in the handover");
                     lives

@@ -243,29 +243,43 @@ pub fn delete_placement(id: u32, placement: u32) -> Vec<u8> {
 /// The longest command of a stamp, between its `G` and its end.
 pub const STAMP_COMMAND_MAX: usize = 16 << 10;
 
-/// Whether `command` (what stands between the `G` and the end) can be one of a stamp's: it stores plain pixels of
-/// this one command, places or deletes. Everything else is a program's and never reaches libghostty: compressed data,
-/// data in parts, files and animations.
-pub fn is_stamp(command: &[u8]) -> bool {
+/// The most places stamps have on one screen and its scrollback. The core lets the oldest go; a viewer takes no more,
+/// whatever its core sends, for libghostty walks all of them for each new one.
+pub const STAMP_PLACES_MAX: usize = 4096;
+
+/// What a command of a stamp does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StampCommand {
+    /// It stores the image of this number.
+    Store(u32),
+    Place,
+    Delete,
+}
+
+/// What `command` (what stands between the `G` and the end) does if it can be one of a stamp's: it stores plain pixels of
+/// this one command under a number, places or deletes. Everything else is a program's and never reaches libghostty:
+/// compressed data, data in parts, files and animations.
+pub fn stamp_command(command: &[u8]) -> Option<StampCommand> {
     if command.len() > STAMP_COMMAND_MAX {
-        return false;
+        return None;
     }
     let control = command.split(|&b| b == b';').next().unwrap_or_default();
     let mut action = None;
-    let mut plain = false;
+    let (mut plain, mut id) = (false, 0);
     for pair in control.split(|&b| b == b',') {
-        let [key, b'=', value @ ..] = pair else { return false };
+        let [key, b'=', value @ ..] = pair else { return None };
         match (key, value) {
             (b'a', [b't' | b'p' | b'd']) => action = value.first().copied(),
             (b'f', b"24") => plain = true,
-            (b'q' | b's' | b'v' | b'i' | b'p' | b'c' | b'r' | b'z' | b'y' | b'h' | b'x' | b'C' | b'U' | b'd', _) => {}
-            _ => return false,
+            (b'i', _) => id = std::str::from_utf8(value).ok()?.parse().ok()?,
+            (b'q' | b's' | b'v' | b'p' | b'c' | b'r' | b'z' | b'y' | b'h' | b'x' | b'C' | b'U' | b'd', _) => {}
+            _ => return None,
         }
     }
-    match action {
-        Some(b't') => plain,
-        Some(_) => true,
-        None => false,
+    match action? {
+        b't' => (plain && id > 0).then_some(StampCommand::Store(id)),
+        b'p' => Some(StampCommand::Place),
+        _ => Some(StampCommand::Delete),
     }
 }
 
@@ -311,7 +325,11 @@ mod tests {
                 command.windows(size.len()).any(|part| part == size.as_bytes()),
                 "{size}"
             );
-            assert!(is_stamp(&command[3..command.len() - 2]), "{rows} rows");
+            assert_eq!(
+                stamp_command(&command[3..command.len() - 2]),
+                Some(StampCommand::Store(7)),
+                "{rows} rows"
+            );
         }
     }
 
@@ -397,8 +415,9 @@ mod tests {
             delete(9),
             delete_placement(9, 3),
         ];
-        for command in commands {
-            assert!(is_stamp(&command[3..command.len() - 2]));
+        let (place, delete) = (Some(StampCommand::Place), Some(StampCommand::Delete));
+        for (command, does) in commands.iter().zip([place, place, delete, delete]) {
+            assert_eq!(stamp_command(&command[3..command.len() - 2]), does);
         }
     }
 
@@ -407,11 +426,15 @@ mod tests {
         for bad in [
             &b""[..],
             b"a=T,f=24,s=1,v=1;AAAA",
-            b"a=t,f=24,s=1,v=1,o=z;AAAA",
-            b"a=t,f=24,s=1,v=1,m=1;AAAA",
-            b"a=t,f=24,s=1,v=1,t=f;AAAA",
-            b"a=t,f=100;AAAA",
-            b"a=t,s=1,v=1;AAAA",
+            b"a=t,f=24,s=1,v=1,i=1,o=z;AAAA",
+            b"a=t,f=24,s=1,v=1,i=1,m=1;AAAA",
+            b"a=t,f=24,s=1,v=1,i=1,t=f;AAAA",
+            b"a=t,f=100,i=1;AAAA",
+            b"a=t,s=1,v=1,i=1;AAAA",
+            // Without a number nothing could ever delete it.
+            b"a=t,f=24,s=1,v=1;AAAA",
+            b"a=t,f=24,s=1,v=1,i=0;AAAA",
+            b"a=t,f=24,s=1,v=1,i=x;AAAA",
             b"a=f,f=24,s=1,v=1;AAAA",
             b"a=a,i=1",
             b"a=q,i=1,f=24;AAAA",
@@ -421,11 +444,11 @@ mod tests {
             b"a=pp,i=1",
             b"a,i=1",
         ] {
-            assert!(!is_stamp(bad), "{:?}", String::from_utf8_lossy(bad));
+            assert_eq!(stamp_command(bad), None, "{:?}", String::from_utf8_lossy(bad));
         }
-        let long = [&b"a=t,f=24;"[..], &vec![b'A'; STAMP_COMMAND_MAX - 9]].concat();
-        assert!(is_stamp(&long));
-        assert!(!is_stamp(&[&long[..], b"A"].concat()));
+        let long = [&b"a=t,f=24,i=1;"[..], &vec![b'A'; STAMP_COMMAND_MAX - 13]].concat();
+        assert_eq!(stamp_command(&long), Some(StampCommand::Store(1)));
+        assert_eq!(stamp_command(&[&long[..], b"A"].concat()), None);
     }
 
     #[test]

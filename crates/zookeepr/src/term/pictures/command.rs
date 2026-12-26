@@ -10,7 +10,7 @@ use zookeepr_proto::picture::{PICTURE_MAX_BYTES, PictureFormat, PictureKey, fits
 pub struct Keys([Option<u32>; 58]);
 
 /// The most bytes of keys that are read.
-const KEYS_MAX: usize = 1 << 10;
+pub const KEYS_MAX: usize = 1 << 10;
 
 fn slot(key: u8) -> Option<usize> {
     key.is_ascii_alphabetic().then(|| usize::from(key - b'A'))

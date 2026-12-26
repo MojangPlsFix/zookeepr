@@ -11,7 +11,7 @@
 
 use crate::callbacks::{self, HookState, Hooks};
 use crate::find::Finder;
-use crate::graphics::Split;
+use crate::graphics::{Split, Stamped};
 use ghostty_vt_sys::*;
 use std::fmt;
 use std::panic::resume_unwind;
@@ -238,6 +238,8 @@ pub struct Terminal {
     pub(crate) finder: Option<Finder>,
     /// Where the output stands in a graphics command; None while pictures are off (`graphics.rs`).
     pub(crate) split: Option<Split>,
+    /// What came in of stamps: on the main screen and on the alternate one.
+    pub(crate) stamped: [Stamped; 2],
 }
 
 // SAFETY: libghostty keeps no thread-affine state in a terminal or its search (no thread-locals, no thread handles); it
@@ -279,6 +281,7 @@ impl Terminal {
             state,
             finder: None,
             split: None,
+            stamped: Default::default(),
         };
         terminal.configure(max_lines, max_bytes)?;
         Ok(terminal)
