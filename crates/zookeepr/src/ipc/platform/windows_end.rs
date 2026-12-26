@@ -8,9 +8,7 @@ use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_STATISTICS, TokenStatistics};
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcessToken, SHUTDOWN_NORETRY, SetProcessShutdownParameters,
-};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken, SetProcessShutdownParameters};
 
 use super::sys_boot_facts;
 
@@ -55,13 +53,15 @@ fn logon_session() -> io::Result<u64> {
 /// The level Windows gives a process that does not ask for another. At a shutdown or a logout it ends the processes
 /// of the highest level first.
 const USUAL_LEVEL: u32 = 0x280;
+/// Windows shows no dialog about a process that takes its time (`SHUTDOWN_NORETRY`; not in `windows-sys`).
+const NO_RETRY: u32 = 1;
 
 /// Has Windows end this process before the ones of the usual level (`first`: the core, which then sees none of its
 /// terminals end), or with them (its PTY holder, whatever it inherited).
 pub fn sys_shutdown_order(first: bool) -> io::Result<()> {
     let level = USUAL_LEVEL + u32::from(first);
     // SAFETY: takes two numbers and changes only this process.
-    if unsafe { SetProcessShutdownParameters(level, SHUTDOWN_NORETRY) } == 0 {
+    if unsafe { SetProcessShutdownParameters(level, NO_RETRY) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
