@@ -1,6 +1,7 @@
 //! A distro kept running by one `wsl.exe` whose shell also runs the test's commands. Each new `wsl.exe` is a session
 //! of the WSL service, and the service refuses one (`Wsl/Service/0xd0000225`) while it still clears the sessions of
-//! an app that was killed; a command sent to a shell that runs already needs none.
+//! an app that was killed; a command sent to a shell that runs already needs none. Under WSL1 this holds only a distro
+//! that the test booted: one that the app booted goes down with the app, this shell too (E2E.md §3.3).
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};

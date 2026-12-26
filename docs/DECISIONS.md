@@ -2720,3 +2720,10 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
 "If I right click on project I can't create a worktree but have to press the plus." `New worktree…` is the first row of a project's
 menu (right click, `⋯`, menu key). It is about the clicked project, not the current worktree's; `Ctrl+Shift+N` stays the current one's.
 Amends AC-TREE-12, which left it to the `+`.
+
+## A program of another boot (agent, 2026-12-26)
+
+- **After a start of the computer or the distro no old program still runs.** The duplicate guard knows a program by its pid and
+  start time. Both begin again with a boot, so another program could have both, and the tab stayed `stopped{still_running}`. The
+  core compares its boot id with that of the core before it; when they differ, the guard refuses nothing. A core without a known boot id
+  goes by pid and start time as before. The updaters' record has held its boot from the start.

@@ -501,12 +501,16 @@ fn open_sessions_end_and_come_back_in_their_tabs() {
     });
 }
 
-/// Waits until every agent has told that it is idle.
+/// Waits until every agent runs and has told that it is idle: one that comes back is listed with its last run's word until
+/// its new one runs.
 fn idle(inst: &Instance, agents: &[(String, String)]) {
     wait_for("idle agents", PATIENCE, || {
         let list = ok(inst, &["agent", "list"]);
         let rows = list.as_array().unwrap();
-        let idle = |id: &str| rows.iter().any(|row| row["terminal"] == id && row["state"] == "idle");
+        let idle = |id: &str| {
+            rows.iter()
+                .any(|row| row["terminal"] == id && row["state"] == "idle" && row["running"] == true)
+        };
         agents.iter().all(|(id, _)| idle(id)).then_some(())
     });
 }
