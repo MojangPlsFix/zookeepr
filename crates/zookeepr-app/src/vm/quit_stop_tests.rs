@@ -34,6 +34,14 @@ fn runs(program: &str) -> TerminalInfo {
     }
 }
 
+/// A command tab titled `name`.
+fn tab_of(name: &str) -> TerminalInfo {
+    TerminalInfo {
+        title: name.into(),
+        ..tab("command", Value::Null, 0, "idle")
+    }
+}
+
 fn env(terminals: &[TerminalInfo], resumes: bool) -> Env<'_> {
     Env {
         programs: Some((terminals, &[])),
@@ -156,7 +164,15 @@ fn the_question_names_what_is_lost() {
     let three = ["a", "b", "c"].map(runs);
     assert!(body(&three).starts_with("3 programs (a, b, c) end "));
     let four = ["a", "b", "c", "d"].map(runs);
-    assert_eq!(body(&four), "4 programs end and do not come back by themselves.");
+    assert_eq!(
+        body(&four),
+        "4 programs (a, b, c and 1 more) end and do not come back by themselves."
+    );
+    let nameless = ["", "a", "", "b"].map(tab_of);
+    assert_eq!(
+        body(&nameless),
+        "4 programs (a, b and 2 more) end and do not come back by themselves."
+    );
     // What a program calls itself is cleaned and cut; without a name left it is only counted.
     let long = body(&[runs("a\u{202e}bcdefghijklmnopqrstuvwxyz")]);
     assert_eq!(
@@ -362,6 +378,7 @@ fn copy_matches_the_spec() {
         ("confirm_action_quit_keep", KEEP),
         ("confirm_action_stay", STAY),
         ("confirm_quit_names", NAMES),
+        ("confirm_quit_names_more", NAMES_MORE),
         ("confirm_quit_rest", REST),
         ("confirm_quit_servers", SERVERS),
         ("confirm_quit_unknown", UNKNOWN),

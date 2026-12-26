@@ -61,7 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
 - The tray menu is dark when Windows is.
 - On Windows, ending zookeepr with its whole process tree in the Task Manager no longer ends your terminals.
-- What you started with `nohup`, `setsid` or `tmux` keeps running when you close your last tab or restart the core. Only Quit ends it, and asks.
+- What you started with `nohup`, `setsid` or `tmux` keeps running when you close your last tab or restart the core. Quit asks before it ends it, and `zookeepr core stop` names what it ended.
 
 ## [0.1.0-alpha.5] - 2026-12-24
 

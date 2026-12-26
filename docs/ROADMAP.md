@@ -706,6 +706,18 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
   - [ ] Programs may write to the clipboard (OSC 52), never read it.
   - [ ] The history of quiet tabs is compressed, if a measurement shows that it pays.
+- [ ] **Loose ends of Quit and of pictures** (the review before alpha 6, 2026-12-26):
+  - [ ] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
+  - [ ] A unit whose processes cannot be read counts as one without any: nothing is named, and the holder leaves.
+  - [ ] What an agent's or a command's tab detached inside its own session is not named, nor a detached `codex` run.
+  - [ ] `core stop` does not name agents that do not come back.
+  - [ ] Looking at a job's files can hang on a dead network mount, and with it `core stop`.
+  - [ ] A Windows program started from WSL with a name of over 15 characters is named although it stays open.
+  - [ ] A holder that drains looks for detached programs before the released terminal is hung up.
+  - [ ] A tmux started under a holder of alpha 5 still ends with the last tab there.
+  - [ ] On Windows, a program left by one that ended is not named below a PowerShell from the Store.
+  - [ ] A picture that cannot be made holds up the next large one for good (over 96 MiB of pixels in one view).
+  - [ ] Of more than four pictures of the same size, cell and depth the lowest are lost.
 - [ ] **Typing into a restored Windows tab before its prompt.** What is typed lands inside the "Previous command … ended" line and
   overwrites a part of it. Seen in a test on native Windows with PowerShell (2026-12-26); the cause is not looked for yet.
 - [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5

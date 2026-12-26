@@ -422,7 +422,8 @@ pub enum SkillCmd {
 pub enum CoreVerb {
     /// The daemon's status; `{"running":false}` when none runs (never starts one).
     Status,
-    /// Stop the daemon and every terminal; the next start brings them back as after a reboot.
+    /// Stop the daemon, every terminal and what was started there, also with nohup, setsid or tmux. The next start brings the
+    /// terminals back as after a reboot; the answer names the programs that do not come back.
     Stop {
         /// Stop it also from inside one of its own terminals, which ends with it.
         #[arg(long)]

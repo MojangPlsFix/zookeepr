@@ -71,6 +71,15 @@ fn jobs_are_the_other_groups_that_no_program_talks_to() {
     let table = Table::new("jobs");
     table.front(10, "zsh", [9, 10, 10], TTY, 60);
     table.add(11, "oh-my-posh", [10, 10, 10], TTY);
+    // Node calls its process `node-MainThread`; omp gives itself a name.
+    table.add(33, "node-MainThread", [10, 33, 10], TTY);
+    table.write(33, "cmdline", "node\0/w/server.js\0");
+    table.add(34, "node-MainThread", [10, 34, 10], TTY);
+    table.write(34, "cmdline", "node\0--watch\0");
+    table.add(35, "omp", [10, 35, 10], TTY);
+    table.write(35, "cmdline", "/home/u/.bun/bin/bun\0/x/dist/cli.js\0");
+    // A redirected job may read what it starts.
+    table.add(36, "make", [32, 32, 10], ["pipe:[3]", "pipe:[3]", "LOG"]);
     // A pipeline is one job, by the name of its leader.
     table.add(19, "tee", [10, 20, 10], TTY);
     table.add(20, "npm (dev) x", [10, 20, 10], ["", "pipe:[1]", ""]);
@@ -83,13 +92,10 @@ fn jobs_are_the_other_groups_that_no_program_talks_to() {
     table.add(51, "gitstatusd", [50, 50, 10], ["/dev/null", "pipe:[2]", "/dev/null"]);
     // An agent in front of them.
     table.add(60, "claude", [10, 60, 10], TTY);
-    assert_eq!(table.jobs(None), ["npm (dev) x", "quiet", "server"]);
-    assert_eq!(
-        table.jobs(Some(19)),
-        ["quiet", "server"],
-        "the group of a known program"
-    );
-    let units = [9, 10, 11, 19, 20, 31, 32, 50, 51, 60];
+    let rest = ["quiet", "server", "server.js", "node", "omp"];
+    assert_eq!(table.jobs(None), [&["npm (dev) x"][..], &rest].concat());
+    assert_eq!(table.jobs(Some(19)), rest, "the group of a known program");
+    let units = [9, 10, 11, 19, 20, 31, 32, 33, 34, 35, 36, 50, 51, 60];
     assert_eq!(table.detached(&units), NONE, "all of it ends with the tab");
 }
 
@@ -124,13 +130,36 @@ fn what_outlives_its_tab_is_detached() {
     table.add(30, "tmux: server", [1, 30, 30], ["/dev/null"; 3]);
     table.add(31, "zsh", [30, 31, 31], ["/dev/pts/9"; 3]);
     table.add(32, "vim", [31, 32, 31], ["/dev/pts/9"; 3]);
+    // `nohup python3 train.py >log 2>&1 &`, which reads a child through a pipe, and `nohup sh -c 'a | b' >log`.
+    table.add(23, "python3", [10, 23, 10], FILES);
+    table.write(23, "status", ignores_hangup);
+    table.write(23, "cmdline", "python3\0train.py\0");
+    table.add(24, "gzip", [23, 23, 10], ["/dev/null", "pipe:[4]", "LOG"]);
+    table.add(25, "sh", [10, 25, 10], FILES);
+    table.write(25, "status", ignores_hangup);
+    table.add(26, "sleep", [25, 25, 10], ["/dev/null", "pipe:[5]", "/dev/null"]);
+    table.add(27, "cat", [25, 25, 10], ["pipe:[5]", "LOG", "/dev/null"]);
     // Scripts by their name; one of a tab that is closed, in the session of its shell.
     table.add(33, "node-MainThread", [1, 33, 33], FILES);
     table.write(33, "cmdline", "/usr/bin/node\0/w/bin/astro.mjs\0preview\0");
     table.add(34, "python3", [1, 34, 800], FILES);
     table.write(34, "cmdline", "python3\0-m\0http.server\0");
-    let mut units = vec![9, 10, 20, 21, 22, 30, 31, 32, 33, 34];
-    let want = ["train", "loud", "server", "tmux", "astro.mjs", "python3"];
+    // `bun run dev`: `run` is no script.
+    table.add(35, "bun", [1, 35, 35], FILES);
+    table.write(35, "cmdline", "/home/u/.bun/bin/bun\0run\0dev\0");
+    let mut units = vec![9, 10];
+    units.extend(20..=35);
+    let want = [
+        "train",
+        "loud",
+        "server",
+        "train.py",
+        "sh",
+        "tmux",
+        "astro.mjs",
+        "python3",
+        "bun",
+    ];
     let sorted = |mut names: Vec<String>| {
         names.sort();
         names
@@ -148,6 +177,31 @@ fn what_outlives_its_tab_is_detached() {
         (43, "gitstatusd-linu"),
     ] {
         table.add(pid, name, [1, pid, pid], ["/dev/null"; 3]);
+        units.push(pid);
+    }
+    // Nor what starts again by itself, by its command; one of them is still in the shell's session.
+    let commands = [
+        (
+            44,
+            "git",
+            "/usr/libexec/git-core/git\0credential-cache--daemon\0/home/u/s\0",
+        ),
+        (
+            45,
+            "java",
+            "/usr/bin/java\0-Xmx512m\0org.gradle.launcher.daemon.bootstrap.GradleDaemon\09\0",
+        ),
+        (46, "ssh", "ssh: /home/u/.ssh/cm-host [mux]\0"),
+        (
+            47,
+            "dotnet",
+            "/usr/bin/dotnet\0/sdk/MSBuild.dll\0/nologo\0/nodemode:1\0",
+        ),
+    ];
+    for (pid, name, line) in commands {
+        let session = if pid == 44 { 10 } else { pid };
+        table.add(pid, name, [1, pid, session], ["/dev/null"; 3]);
+        table.write(pid, "cmdline", line);
         units.push(pid);
     }
     table.add(50, "claude", [9, 50, 50], TTY);

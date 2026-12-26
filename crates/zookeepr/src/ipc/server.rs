@@ -422,11 +422,16 @@ impl Server {
         let timer = {
             let shared = Arc::clone(&shared);
             let mut inbox = TimerInbox { rx, clock: life.clock };
+            let wsl = shared.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl;
             thread::Builder::new()
                 .name("zk-timer".to_owned())
                 .stack_size(CLIENT_STACK)
                 .spawn(move || {
                     timer::run(&mut inbox, |deadline| match deadline {
+                        // Its keeper holds the distro, without which a detached tmux ends.
+                        Deadline::Idle if wsl && !shared.terminals.detached().programs.is_empty() => {
+                            shared.hub.stay_idle();
+                        }
                         Deadline::Idle => {
                             if shared.hub.close_if_idle() {
                                 tracing::info!("idle for 60 s with no live terminals and no clients; exiting");

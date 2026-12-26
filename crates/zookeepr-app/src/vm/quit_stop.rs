@@ -43,6 +43,8 @@ const JOBS: Forms = [
 const AGENTS: Forms = ["1 agent", "{n} agents"];
 const PROGRAMS: Forms = ["1 program", "{n} programs"];
 const NAMES: &str = " ({names})";
+/// `copy.confirm_quit_names_more`: the names of the first ones, and how many others there are.
+const NAMES_MORE: &str = " ({names} and {n} more)";
 /// `copy.confirm_quit_ends`.
 const ENDS: Forms = [
     "{what} ends and does not come back by itself.",
@@ -55,7 +57,7 @@ const UNKNOWN: &str =
     "zookeepr does not know yet what runs here. Running programs end and do not come back by themselves.";
 const STARTING: &str = "zookeepr is still connecting. What runs where it is not connected yet goes on.";
 const NOTHING: &str = "Nothing is lost any more.";
-/// `limits.quit_names`: more programs than these are only counted.
+/// `limits.quit_names`: more programs than these are counted behind them.
 const NAMED: usize = 3;
 /// `limits.quit_name_max_chars`.
 const NAME_MAX_CHARS: usize = 24;
@@ -199,11 +201,15 @@ impl Stake {
                 what.push(form(AGENTS, self.agents));
             }
             if programs > 0 {
-                let named = programs <= NAMED && self.programs.iter().all(|name| !name.is_empty());
-                let names = if named {
-                    NAMES.replace("{names}", &self.programs.join(", "))
-                } else {
-                    String::new()
+                let names = self.programs.iter().filter(|name| !name.is_empty());
+                let names: Vec<&str> = names.take(NAMED).map(String::as_str).collect();
+                let more = programs - names.len();
+                let names = match (names.len(), more) {
+                    (0, _) => String::new(),
+                    (_, 0) => NAMES.replace("{names}", &names.join(", ")),
+                    _ => NAMES_MORE
+                        .replace("{names}", &names.join(", "))
+                        .replace("{n}", &more.to_string()),
                 };
                 what.push(form(PROGRAMS, programs) + &names);
             }
