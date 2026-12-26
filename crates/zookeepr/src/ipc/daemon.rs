@@ -22,6 +22,7 @@ use super::platform;
 use super::server::{Config, CoreLock, Lifecycle, Server, StopHandle};
 use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
 use crate::core::dispatch::StopKind;
+use crate::core::ending::{self, Loss};
 use crate::core::holder;
 use crate::core::info::{
     BUILD_HOOK, DaemonInfo, LOGOUT_ENDS_TERMINALS, LOGOUT_ENDS_TERMINALS_NOTE, NO_INTEROP, OUTER_KILL_JOB,
@@ -293,6 +294,8 @@ struct RealStart {
     holders: Arc<Holders>,
     /// What the holders still running hold, until the start adopts it.
     found: Found,
+    /// The PTY holders the last core lost and did not live to judge.
+    losses: Vec<Loss>,
 }
 
 fn report(file: &Path, report: &store::LoadReport) {
@@ -312,7 +315,9 @@ impl StartIo for RealStart {
         let loaded = store::load::<CoreRecord>(&self.env, &self.core_path, &Schema::new(CORE_VERSION))
             .map_err(|err| err.to_string())?;
         report(&self.core_path, &loaded.report);
-        Ok(loaded.value)
+        let mut record = loaded.value;
+        self.losses = record.as_mut().map(|it| ending::take(&mut it.rest)).unwrap_or_default();
+        Ok(record)
     }
 
     fn read_records(&mut self) -> Result<(), String> {
@@ -345,7 +350,10 @@ impl StartIo for RealStart {
 
     fn commit_core(&mut self, record: &CoreRecord) -> Result<(), String> {
         let bytes = to_bytes(record).map_err(|err| err.to_string())?;
-        self.core_writer.commit(&bytes).map_err(|err| err.to_string())
+        self.core_writer.commit(&bytes).map_err(|err| err.to_string())?;
+        // Off `core.json` now.
+        super::ending::judge(std::mem::take(&mut self.losses));
+        Ok(())
     }
 
     fn reconcile(&mut self) -> Result<(), String> {
@@ -549,6 +557,10 @@ fn serve() -> i32 {
         cannot_start(msg);
         return 1;
     }
+    crate::errors::forget_shutdowns(&layout);
+    if let Err(err) = platform::sys_shutdown_order(true) {
+        tracing::warn!(%err, "at a shutdown the core may outlive its terminals");
+    }
     let own_job = own_job
         .inspect_err(|err| tracing::warn!(%err, "no daemon job: children may outlive a crash"))
         .ok();
@@ -623,6 +635,7 @@ fn serve() -> i32 {
         clock,
         holders: Holders::new(layout.clone(), super::launch::own_build().to_owned()),
         found: Found::default(),
+        losses: Vec::new(),
     };
     let started = match startup::start(&mut io, &facts) {
         Ok(started) => started,

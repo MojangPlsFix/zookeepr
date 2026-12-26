@@ -125,6 +125,9 @@ pub fn run(key: &str) -> i32 {
         eprintln!("zookeepr core holder: cannot join the test job {name}: {err}");
         return 1;
     }
+    if let Err(err) = platform::sys_shutdown_order(false) {
+        eprintln!("zookeepr core holder: at a shutdown it may end before its core: {err}");
+    }
     // Windows: every program it starts is in its kill-on-close job; the holder's end ends them (never orphans).
     let job = platform::sys_own_job();
     if let Err(err) = &job {

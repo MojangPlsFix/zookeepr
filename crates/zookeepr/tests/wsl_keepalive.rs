@@ -641,6 +641,32 @@ fn keeper_relaunch_backoff() {
 }
 
 #[test]
+fn no_keeper_boots_a_distro_that_stops() {
+    // AC-WSL-41: `wsl.exe -d <distro>` would start again what `wsl --terminate` stops.
+    let mut home = Home::new(true, Launcher::Fake, true);
+    let boot = home.root.join("test/boot_id");
+    let system = |ending: bool| std::fs::write(&boot, json!({"id": "A", "ending": ending}).to_string()).expect("boot");
+    system(false);
+    home.env
+        .push(("ZOOKEEPR_TEST_BOOT_ID_FILE", boot.to_str().expect("utf-8").to_owned()));
+    home.serve();
+    home.wait_persistence("durable");
+    let mut clock = Client::connect(&home, "cli");
+    system(true);
+    kill9(home.launches().remove(0).pid);
+    home.wait_persistence("degraded");
+    clock.advance(0);
+    clock.advance(1_000);
+    assert_eq!(home.log_count("the computer or the distro stops"), 1);
+    assert_eq!(home.log_count("keeper launched"), 1);
+    // It did not stop after all.
+    system(false);
+    clock.advance(2_000);
+    home.wait_persistence("durable");
+    home.stop();
+}
+
+#[test]
 fn keeper_not_counted_and_exits_on_eof() {
     // AC-WSL-42: only the keeper (and an uncounted reporter) connected, 0 terminals.
     // Polled over the reporter's own connection: a CLI's counted connection, closed asynchronously, could move the

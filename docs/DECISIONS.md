@@ -2588,6 +2588,34 @@ app needs of the core, research/refactor-2026-12.md W3.)
   them. A client without a window that is to change neither leaves them out, and marks what was read with `terminal.update {seen}`.
 - **Old and new mix**: the words `app.local` and `app.over_ssh` are all that is new on the wire, and an older core ignores them. An older core takes the last push as before.
 
+## The end of the computer or the login is no error (agent, 2026-12-26)
+
+(Main's task after the user's PC was shut down on 2026-12-25 and both cores showed `PTY holder lost` the next morning. Extends
+"how errors are kept, shown and reported" of 2026-12-22 from the app to the cores; amends D7, D41 and "PTY holder now".)
+
+- **Facts decide, not a delay.** What ends the computer, the WSL VM, the distro or the login ends the PTY holder, its programs
+  and the core in any order, and may leave none of them the time for a word. A core that sees its holder go marks the
+  terminals lost, logs a warning and notes the loss in `core.json` with the boot, the start of process 1, on Windows the logon
+  session, and on Linux the holder's login (the cgroup of its user manager or session). Then:
+  - *The system says that it stops* (`systemctl is-system-running`, the user's manager only where the core runs in it): no error.
+  - *The next start finds another boot or login*, or the holder's login gone: no error.
+  - *The core outlives its holder by 10 s*, or the next start is in the same login: it was a crash, and an error with the time
+    and the log lines of the loss. Its terminals came back at once, as before.
+- **An older holder that ends after its last terminal is no loss.** After an update the old holder drains and exits, which every
+  core until alpha 5 called an error. That was the one on Windows: the shutdown ended the terminal first.
+- **Nothing starts while the system stops**: the terminals stay `lost` for the next start, and no keeper is launched, whose `wsl.exe`
+  could boot again the distro that `wsl --terminate` stops.
+- **What else fails while the system stops is only in the log**, in the core and in the app (`SM_SHUTTINGDOWN` there on Windows).
+- **A terminal whose program Windows ended is lost, not exited**, so it comes back. Windows gives such a program the exit code
+  `0x40010004`; an agent of the user's ended so that evening and its tab did not come back. While the core lives on its tab offers
+  `Resume`: nothing starts by itself.
+- **On Windows the core asks to be ended before its terminals** (`SetProcessShutdownParameters`, as Chrome does for its processes), so
+  it sees none of them end. It gets no signal there, and asking `SM_SHUTTINGDOWN` would make every core load `user32.dll`.
+- **Errors older versions kept this way go at the first start** where the log of that core proves it: the holder had drained and
+  held no terminal, or a signal ended the core within 2 s of it. What the log does not explain stays.
+- Not taken: every error held back until its login is known to go on (one shown late helps nobody), and a list of its own beside
+  `errors.json` (`core.json` already says which boot it is of, and an older build carries the key along).
+
 ## The website (user, 2026-12-25)
 
 - **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
