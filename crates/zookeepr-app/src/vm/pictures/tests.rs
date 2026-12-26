@@ -360,6 +360,15 @@ fn a_file_goes_once_its_pixels_are_made() {
         let left: &[u8] = if again { &[1, 2, 3] } else { &[2, 3] };
         assert_eq!(here(&pictures), left);
     }
+    // Made since the last paint, which asked for it.
+    let mut pictures = Pictures::<u32>::default();
+    paint(&mut pictures, 0, &[(1, SIZE), (2, SIZE), (3, SIZE)]);
+    come(&mut pictures, 1, 14);
+    let job = pictures.next_job().expect("a job");
+    pictures.made(&job, Some(1));
+    come(&mut pictures, 2, 10);
+    come(&mut pictures, 3, 20);
+    assert_eq!(here(&pictures), [2, 3]);
     // Shown no more, but it is the one that comes.
     let mut pictures = Pictures::<u32>::default();
     paint(&mut pictures, 0, &[(2, SIZE)]);
@@ -369,7 +378,7 @@ fn a_file_goes_once_its_pixels_are_made() {
     paint(&mut pictures, 0, &[(1, SIZE)]);
     assert_eq!(asked(&mut pictures, now), [(0, 1, 0)]);
     paint(&mut pictures, 0, &[(2, SIZE)]);
-    pictures.arrived(0, key(1), Some(&part(14 * MIB, &vec![0; 14 * MIB])), now);
+    pictures.arrived(0, key(1), Some(&part(15 * MIB, &vec![0; 14 * MIB])), now);
     assert_eq!(here(&pictures), [1]);
 }
 
