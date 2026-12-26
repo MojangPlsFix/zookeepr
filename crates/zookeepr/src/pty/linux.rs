@@ -1,6 +1,7 @@
 //! Linux only: what `/proc` says about processes (identity, parent, user, directory, the foreground group), and the
 //! close-on-exec master.
 
+use std::cell::OnceCell;
 use std::fs;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -8,9 +9,58 @@ use std::path::Path;
 
 use rustix::pty::OpenptFlags;
 
-use super::{Foreground, Processes};
+use super::Foreground;
 use crate::resume::pid;
 use crate::resume::program::{Identity, Proc};
+
+/// The live processes outside their session leader's own process group, read once when first needed and shared by the
+/// terminals read together.
+#[derive(Default)]
+pub struct Processes(OnceCell<Vec<Member>>);
+
+struct Member {
+    pid: u32,
+    group: u32,
+    session: u32,
+    name: String,
+}
+
+/// The names of the jobs in the background of the shell `leader`, which is at its prompt: the process groups of its session
+/// beside its own, each by its leader. A shell with job control gives every job a group. What a prompt starts for itself
+/// while the shell comes up (`oh-my-posh serve`) stays in the shell's group and is none.
+pub fn jobs_of(leader: u32, proc: &Path, seen: &Processes) -> Vec<String> {
+    let mut jobs: Vec<&Member> = Vec::new();
+    for member in seen.0.get_or_init(|| members(proc)) {
+        if member.session != leader {
+            continue;
+        }
+        match jobs.iter_mut().find(|job| job.group == member.group) {
+            Some(job) if member.pid == member.group => *job = member,
+            Some(_) => {}
+            None => jobs.push(member),
+        }
+    }
+    jobs.into_iter().map(|job| job.name.clone()).collect()
+}
+
+fn members(proc: &Path) -> Vec<Member> {
+    let Ok(dir) = fs::read_dir(proc) else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse().ok()?;
+            let stat = fs::read_to_string(entry.path().join("stat")).ok()?;
+            let (name, group, session) = pid::stat_member(&stat)?;
+            (group != session).then(|| Member {
+                pid,
+                group,
+                session,
+                name: name.to_owned(),
+            })
+        })
+        .collect()
+}
 
 /// A new terminal's master: close-on-exec, and never this process's controlling terminal.
 pub(super) fn open_master() -> io::Result<OwnedFd> {
@@ -131,6 +181,29 @@ mod tests {
                 cwd: PathBuf::from("/tmp/zk-ü 空 白"),
             }
         );
+    }
+
+    #[test]
+    fn jobs_are_the_other_groups_of_the_shells_session() {
+        let root = std::env::temp_dir().join(format!("zk-pty-jobs-{}", std::process::id()));
+        let process = |pid: u32, name: &str, state: &str, group: u32, session: u32| {
+            fs::create_dir_all(root.join(pid.to_string())).unwrap();
+            let rest = "0 ".repeat(15);
+            let stat = format!("{pid} ({name}) {state} 1 {group} {session} {rest}77 0\n");
+            fs::write(root.join(pid.to_string()).join("stat"), stat).unwrap();
+        };
+        process(10, "zsh", "S", 10, 10);
+        process(11, "oh-my-posh", "S", 10, 10);
+        // A pipeline is one job, by the name of its leader wherever that is listed.
+        process(20, "npm (dev) x", "S", 20, 10);
+        process(21, "tee", "S", 20, 10);
+        process(30, "stopped", "T", 30, 10);
+        process(40, "ended", "Z", 40, 10);
+        process(50, "other", "S", 50, 49);
+        let mut jobs = jobs_of(10, &root, &Processes::default());
+        fs::remove_dir_all(&root).unwrap();
+        jobs.sort();
+        assert_eq!(jobs, ["npm (dev) x", "stopped"]);
     }
 
     #[test]

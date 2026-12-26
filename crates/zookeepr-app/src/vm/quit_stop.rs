@@ -29,6 +29,16 @@ const INTERRUPTED: Forms = [
     "1 agent stops in the middle of its work. It comes back with its conversation.",
     "{n} agents stop in the middle of their work. They come back with their conversation.",
 ];
+/// `copy.confirm_quit_unsure`: agents that come back and never said what they do.
+const UNSURE: Forms = [
+    "1 agent may be in the middle of its work. It comes back with its conversation.",
+    "{n} agents may be in the middle of their work. They come back with their conversation.",
+];
+/// `copy.confirm_quit_jobs`: shells of a core that does not tell what runs in their background.
+const JOBS: Forms = [
+    "1 shell may have programs in its background, which end.",
+    "{n} shells may have programs in their background, which end.",
+];
 /// `copy.confirm_quit_agents`, `_programs` and `_names`: what `{what}` of [`ENDS`] is made of.
 const AGENTS: Forms = ["1 agent", "{n} agents"];
 const PROGRAMS: Forms = ["1 program", "{n} programs"];
@@ -38,11 +48,12 @@ const ENDS: Forms = [
     "{what} ends and does not come back by itself.",
     "{what} end and do not come back by themselves.",
 ];
-/// `copy.confirm_quit_rest`, `_servers`, `_unknown` and `_nothing`.
-const REST: &str = "Everything else comes back at the next start.";
+/// `copy.confirm_quit_rest`, `_servers`, `_unknown`, `_starting` and `_nothing`.
+const REST: &str = "Everything else comes back.";
 const SERVERS: &str = "What runs on your servers goes on.";
 const UNKNOWN: &str =
     "zookeepr does not know yet what runs here. Running programs end and do not come back by themselves.";
+const STARTING: &str = "zookeepr is still connecting. What runs where it is not connected yet goes on.";
 const NOTHING: &str = "Nothing is lost any more.";
 /// `limits.quit_names`: more programs than these are only counted.
 const NAMED: usize = 3;
@@ -77,10 +88,12 @@ impl Reads {
 /// One connected environment of this computer.
 #[derive(Clone, Copy, Debug)]
 pub struct Env<'a> {
-    /// `None`: its core has not listed them yet.
+    /// `None`: its core has not told what runs, or not since it was asked.
     pub terminals: Option<&'a [TerminalInfo]>,
     /// Its core resumes at the next start what this stops.
     pub resumes: bool,
+    /// Its core tells what runs in the background of a shell ([`TerminalInfo::jobs`]).
+    pub tells_jobs: bool,
 }
 
 /// What quitting ends.
@@ -88,21 +101,26 @@ pub struct Env<'a> {
 pub struct Stake {
     /// Agents that come back, in the middle of a turn.
     interrupted: usize,
+    /// Agents that come back and never said what they do.
+    unsure: usize,
     /// Agents that do not come back by themselves.
     agents: usize,
     /// The programs that do not, by name.
     programs: Vec<String>,
+    /// Shells that may run something in the background, of a core that does not tell.
+    untold: usize,
     /// Something else runs, and all of it comes back.
     rest: bool,
     /// A connected environment has not told.
     unknown: bool,
+    /// Nothing runs where it is connected, and another environment is still being connected. That one is not stopped.
+    starting: bool,
     /// Something runs on a server.
     servers: bool,
 }
 
 impl Stake {
-    /// What runs in the connected `envs` of this computer; `starting`: another one is still being connected, so what runs
-    /// there is not known, and not stopped.
+    /// What runs in the connected `envs` of this computer; `starting`: another one is still being connected.
     pub fn of<'a>(envs: impl IntoIterator<Item = Env<'a>>, starting: bool) -> Stake {
         let mut stake = Stake::default();
         let (mut rest, mut returns, mut runs) = (false, true, false);
@@ -112,27 +130,31 @@ impl Stake {
                 runs = true;
                 let reported = t.status.as_ref().and_then(|s| s.status.harness.as_deref());
                 let agent = status::harness_of(t.harness.as_deref(), reported).is_some();
-                // A shell comes back with the agent typed into it only when the core was told that one's session, a
-                // spawned agent also without one, and any program that told how it is resumed.
-                let known = t.sessions > 0 || (t.kind == TerminalKind::Command && t.harness.is_some()) || t.resumable;
-                let back = env.resumes && known;
+                // Without a session the core knows, only what it says comes back does.
+                let back = env.resumes && (t.sessions > 0 || t.resumable);
                 let front = t.foreground.as_deref().filter(|name| !name.is_empty());
                 if agent && !back {
                     stake.agents += 1;
+                } else if agent && t.status.is_none() {
+                    stake.unsure += 1;
                 } else if agent && in_a_turn(t) {
                     stake.interrupted += 1;
+                } else if !agent && !back && !t.jobs.is_empty() {
+                    let names = t.jobs.iter().map(|name| short_name(name, NAME_MAX_CHARS));
+                    stake.programs.extend(names);
                 } else if !agent && !back && (front.is_some() || t.kind != TerminalKind::Shell) {
                     stake
                         .programs
                         .push(short_name(front.unwrap_or(&t.title), NAME_MAX_CHARS));
                 } else {
+                    stake.untold += usize::from(!agent && t.kind == TerminalKind::Shell && !env.tells_jobs);
                     rest = true;
                     returns &= env.resumes;
                 }
             }
         }
-        stake.unknown |= starting && !runs;
-        stake.rest = rest && returns;
+        stake.starting = starting && !runs && !stake.unknown;
+        stake.rest = rest && returns && !stake.unknown;
         stake
     }
 
@@ -144,18 +166,26 @@ impl Stake {
 
     /// Whether everything comes back as it was, so that there is nothing to ask.
     pub fn is_nothing(&self) -> bool {
-        self.interrupted + self.agents + self.programs.len() == 0 && !self.unknown
+        self.interrupted + self.unsure + self.agents + self.programs.len() + self.untold == 0
+            && !self.unknown
+            && !self.starting
     }
 
     fn body(&self) -> String {
         let mut said = Vec::new();
-        if self.unknown {
-            said.push(UNKNOWN.to_owned());
-        } else if self.is_nothing() {
+        if self.is_nothing() {
             said.push(NOTHING.to_owned());
         } else {
-            if self.interrupted > 0 {
-                said.push(form(INTERRUPTED, self.interrupted));
+            if self.unknown {
+                said.push(UNKNOWN.to_owned());
+            }
+            if self.starting {
+                said.push(STARTING.to_owned());
+            }
+            for (forms, n) in [(INTERRUPTED, self.interrupted), (UNSURE, self.unsure)] {
+                if n > 0 {
+                    said.push(form(forms, n));
+                }
             }
             let programs = self.programs.len();
             let mut what = Vec::new();
@@ -175,6 +205,9 @@ impl Stake {
                 let ends = ENDS[usize::from(self.agents + programs > 1)];
                 said.push(ends.replace("{what}", &what.join(" and ")));
             }
+            if self.untold > 0 {
+                said.push(form(JOBS, self.untold));
+            }
             if self.rest {
                 said.push(REST.to_owned());
             }
@@ -188,7 +221,7 @@ impl Stake {
 
 /// Whether the agent in `t` works, or waits for the user's answer in the middle of it.
 fn in_a_turn(t: &TerminalInfo) -> bool {
-    let shown = status::shown(t.status.as_ref(), false);
+    let shown = status::close_status(t.status.as_ref(), false);
     shown.is_some_and(|shown| shown == TabStatus::Working || counts_blocked(shown))
 }
 

@@ -12,7 +12,8 @@ use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused,
+    running_program, tab_close,
 };
 use crate::vm::config::CoreOs;
 use crate::vm::palette::{Palette, Step};
@@ -317,7 +318,7 @@ impl RootView {
             harness: tab_harness(info),
             status: tab_close_status(info),
             running: info.running,
-            foreground_child: info.foreground.as_deref(),
+            foreground_child: running_program(info),
             worktree: &worktree,
         }))
     }

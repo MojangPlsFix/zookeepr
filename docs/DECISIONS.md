@@ -2690,11 +2690,19 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
   sign of life and the time limit of a stop (`fresh_ms`), which only a server needed; no release had them. What stops everything
   on a server is `zookeepr core stop --force` in one of its terminals, or `Remove server…` with the tick that takes zookeepr off it.
 - **It asks only when something would be lost** (what counts, agent): an agent in the middle of a turn, also one that waits for an
-  answer in it; an agent that does not come back by itself; a program in a shell or a command tab that does not. A program that told
-  how it is resumed (OSC 7577) comes back: `terminal.list` says so (`resumable`). Before it judges, the app reads the lists again,
-  since no event tells which program runs, and waits at most 2 s. A core that has not told by then makes it ask.
+  answer in it; one that never reported a status, so may be in one; an agent that does not come back by itself; a program in a
+  shell or a command tab that does not. A program that told how it is resumed (OSC 7577) comes back, and so does an agent without a
+  known session where the harness table says that its latest one is resumed (Codex, not OpenCode): `terminal.list` says so
+  (`resumable`). Before it judges, the app reads the lists again, since no event tells which program runs, and waits at most 2 s. A
+  core that has not told by then, or refuses to, makes it ask, whatever it said before.
+  - *Background jobs of a shell* (`npm run dev &`) are programs too, for Quit and for closing the tab; `terminal.list` names them
+    (`jobs`). A job is a process group of the shell's session beside the shell's own, not "any other process": prompts keep helpers
+    in the shell's group (`oh-my-posh serve` in every tab), and those would make every quit ask. Windows already counts whatever the
+    shell started as the program in front. An older core does not tell (`terminal.jobs`), and then the question says so.
   - *A command tab counts as a program even when its command is a shell*: it comes back as another one.
-  - *A core of this computer that hangs* holds up the quit for 5 s, as a server did before; then the app asks whether to go on.
+  - *A core of this computer that hangs* holds up the quit for 5 s, as a server did before; then the app asks whether to go on. The
+    stop is sent only to a core that has just answered a `core.status`. One that waits at a core that hangs could not be taken back
+    and would end everything after the user chose to stay. This needs nothing from the core, so it holds for older ones.
 - **`zookeepr core stop` means the same**, and an open app shows the environment as stopped with "Start again" instead of starting
   the core at once. **`--no-resume`** ends everything for good. Rex calls that `--discard`; ours keeps the tabs, so it says what it
   does. Both are refused inside a terminal of that core without `--force`, as before, so an agent ends no more than it could.

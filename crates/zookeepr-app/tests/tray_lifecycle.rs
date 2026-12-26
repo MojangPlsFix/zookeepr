@@ -184,7 +184,8 @@ fn a_killed_app_leaves_everything_running() {
 fn quit_stops_everything_and_the_next_start_brings_it_back() {
     let inst = Instance::builder().fake_harnesses(&["claude"]).build();
     inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
-    inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+    inst.fake()
+        .script("hold.zkfake", "emit 7501 state=idle app=claude\nwait ctl\n");
     let host = Host::start();
     let mut app = launch(&inst, &host, &[]);
     connected(&mut app);
@@ -221,8 +222,7 @@ fn quit_stops_everything_and_the_next_start_brings_it_back() {
         app.wait(json!({"path": "$.window_open", "eq": false}));
         app.tray("quit");
         // From the tray with the window closed, the question opens the window first.
-        let says = "1 program (watcher) ends and does not come back by itself. Everything else comes back at the next \
-                    start.";
+        let says = "1 program (watcher) ends and does not come back by itself. Everything else comes back.";
         app.wait(json!({"path": "$.dialog.body", "eq": says}));
         assert!(core.is_alive(), "nothing stopped before the answer");
     };
@@ -263,6 +263,101 @@ fn quit_stops_everything_and_the_next_start_brings_it_back() {
     app.tray("quit");
     assert_quits(&mut app);
     eventually("the core exits", TWO_SECONDS, || !core.is_alive());
+}
+
+/// A project of its own, in whose folder terminals start.
+fn project(inst: &Instance) -> String {
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    dir.to_str().expect("UTF-8").to_owned()
+}
+
+/// A shell at its prompt that has started a program in its background, which runs on.
+fn shell_with_a_job(inst: &Instance) {
+    let mut cli = TestApp::connect_as(inst, "cli");
+    let id = cli.ok("terminal.new", json!({"cwd": project(inst)}))["id"].clone();
+    let line = if cfg!(windows) {
+        "Start-Process -NoNewWindow ping -ArgumentList '-n','300','127.0.0.1'"
+    } else {
+        "sleep 5151 &"
+    };
+    cli.ok("terminal.send", json!({"id": id, "text": line, "enter": true}));
+    let program = if cfg!(windows) { "ping" } else { "sleep" };
+    eventually("the job in the background", PATIENCE, || {
+        let list = cli.ok("terminal.list", json!({}));
+        let front = list[0]["foreground"].as_str().unwrap_or_default().to_lowercase();
+        // A pseudo console has no foreground, so the newest program is named as the one in front.
+        list[0]["jobs"] == json!([program]) || (cfg!(windows) && front.starts_with(program))
+    });
+}
+
+/// AC-MODAL-40, AC-TABS-13: a program in the background of a shell ends with it, so quitting and closing its tab ask.
+#[test]
+fn a_background_job_is_asked_about() {
+    let inst = Instance::builder().build();
+    let host = Host::start();
+    let mut app = launch(&inst, &host, &[]);
+    connected(&mut app);
+    shell_with_a_job(&inst);
+    app.tray("quit");
+    let state = app.wait(json!({"path": "$.dialog.title", "eq": "Quit zookeepr?"}));
+    let body = state["dialog"]["body"].as_str().expect("a body").to_lowercase();
+    assert!(
+        body.starts_with("1 program (") && body.contains(") ends and does not"),
+        "{body}"
+    );
+    app.click("dialog.btn:cancel");
+    app.wait(json!({"path": "$.dialog", "exists": false}));
+    app.action("tab.close");
+    app.wait(json!({"path": "$.dialog.title", "eq": "Close a running program?"}));
+}
+
+/// AC-MODAL-40, AC-SSH-56: a core that hangs is asked about, whatever it said before. The user stays when it does not
+/// confirm the stop, and once it goes on it has not been stopped.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_core_that_hangs_is_asked_about_and_not_stopped_later() {
+    let inst = Instance::builder().build();
+    let host = Host::start();
+    let mut app = launch(&inst, &host, &[]);
+    connected(&mut app);
+    let mut cli = TestApp::connect_as(&inst, "cli");
+    let cwd = project(&inst);
+    cli.ok("terminal.new", json!({"cwd": cwd}));
+    eventually("the prompt", PATIENCE, || {
+        let list = cli.ok("terminal.list", json!({}));
+        list[0]["running"] == true && list[0].get("foreground").is_none()
+    });
+    let id = cli.ok("terminal.list", json!({}))[0]["id"].clone();
+    app.wait(json!({"path": "$.tabs[0].id", "eq": id}));
+    let core = inst.daemon();
+    let signal = |signal: &str| {
+        let sent = std::process::Command::new("kill")
+            .args([signal, &core.pid.to_string()])
+            .status();
+        assert!(sent.expect("kill").success());
+    };
+    signal("-STOP");
+    app.tray("quit");
+    app.advance(Duration::from_millis(2_100));
+    let state = app.wait(json!({"path": "$.dialog.title", "eq": "Quit zookeepr?"}));
+    let body = state["dialog"]["body"].as_str().expect("a body");
+    assert!(body.starts_with("zookeepr does not know yet what runs here."), "{body}");
+    app.click("dialog.btn:action");
+    app.wait(json!({"path": "$.dialog", "exists": false}));
+    app.advance(Duration::from_millis(5_100));
+    let state = app.wait(json!({"path": "$.dialog.title", "eq": "Quit zookeepr?"}));
+    let body = state["dialog"]["body"].as_str().expect("a body");
+    assert!(body.contains("did not confirm the stop."), "{body}");
+    app.click("dialog.btn:cancel");
+    app.wait(json!({"path": "$.dialog", "exists": false}));
+    signal("-CONT");
+    // It has read all that waited for it once it answers a later request.
+    let id = cli.ok("terminal.new", json!({"cwd": cwd}))["id"].clone();
+    app.wait(json!({"path": "$.tabs[1].id", "eq": id}));
+    let after = inst.daemon();
+    assert!(after.same_process(&core));
+    assert_eq!(after.core_status()["live_terminals"], 2);
 }
 
 /// AC-CORE-44: with no StatusNotifierWatcher on the session bus, closing the window quits the app (0, within 2 s)

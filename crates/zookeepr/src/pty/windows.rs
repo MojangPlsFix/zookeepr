@@ -354,6 +354,12 @@ pub fn foreground_of(pid: u32, _proc: &Path, seen: &Processes) -> io::Result<For
     read_process(win_plan::in_front(pid, &family(pid, seen)))
 }
 
+/// The jobs in the background of the shell `pid`, which is at its prompt: none, since a pseudo console has no foreground
+/// group, so [`foreground_of`] has already named whatever the shell started, also in its background.
+pub fn jobs_of(_pid: u32, _proc: &Path, _seen: &Processes) -> Vec<String> {
+    Vec::new()
+}
+
 impl Drop for Pty {
     fn drop(&mut self) {
         self.shared.cancel();
