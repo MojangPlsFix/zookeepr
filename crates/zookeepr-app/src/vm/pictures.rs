@@ -42,6 +42,19 @@ const WANTED_MAX: usize = 256;
 /// The most bytes of files while the last paint waits for them: beside [`FILES_MAX`] the first part of each, which says how
 /// large it is.
 const FILES_NEEDED_MAX: usize = FILES_MAX + WANTED_MAX * PICTURE_PART_MAX;
+
+/// How many bytes of files are kept: [`FILES_MAX`], and [`FILES_NEEDED_MAX`] while the last paint waits for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Limits {
+    files: usize,
+    needed: usize,
+}
+
+const LIMITS: Limits = Limits {
+    files: FILES_MAX,
+    needed: FILES_NEEDED_MAX,
+};
+
 /// The most pictures known by name; what is only known not to be there goes first.
 const KNOWN_MAX: usize = 2048;
 
@@ -103,6 +116,7 @@ pub struct Pictures<I> {
     /// The picture each environment was asked for.
     asked: HashMap<usize, PictureKey>,
     making: bool,
+    limits: Limits,
 }
 
 impl<I> Default for Pictures<I> {
@@ -114,6 +128,7 @@ impl<I> Default for Pictures<I> {
             wanted: Vec::new(),
             asked: HashMap::new(),
             making: false,
+            limits: LIMITS,
         }
     }
 }
@@ -164,7 +179,7 @@ impl<I: Clone> Pictures<I> {
                     continue;
                 }
                 // One of them would have to go for it, and then come again for this one to go.
-                Some(Kept::Coming { size, .. }) if waiting + size > FILES_MAX => continue,
+                Some(Kept::Coming { size, .. }) if waiting + size > self.limits.files => continue,
                 _ => {}
             }
             let file = self.files.entry(*id).or_insert(Kept::Missing(None));
@@ -327,7 +342,7 @@ impl<I: Clone> Pictures<I> {
         }
         old.sort_unstable_by_key(|(waits, order, ..)| (*waits, *order));
         for (waits, _, bytes, id) in old {
-            if all <= if waits { FILES_NEEDED_MAX } else { FILES_MAX } {
+            if all <= if waits { self.limits.needed } else { self.limits.files } {
                 break;
             }
             all -= bytes;

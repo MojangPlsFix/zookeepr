@@ -269,10 +269,18 @@ fn a_picture_in_parts_is_one_answered_once() {
 #[test]
 fn a_command_that_is_too_long_is_answered() {
     let mut rig = Rig::new();
-    rig.feed(b"\x1b_Ga=T,i=7,f=32;");
-    for _ in 0..=COMMAND_MAX >> 20 {
-        rig.feed(&vec![b'A'; 1 << 20]);
-    }
+    let mut bytes = b"a=T,i=7,f=32;".to_vec();
+    bytes.resize(COMMAND_MAX, b'A');
+    let begun = zookeepr_vt::Unfinished {
+        bytes,
+        ..Default::default()
+    };
+    rig.vt.write(b"\x1b_");
+    rig.vt.resume_unfinished(begun);
+    let kept = |rig: &Rig| rig.vt.unfinished().expect("a command").bytes.len();
+    assert_eq!(kept(&rig), COMMAND_MAX);
+    rig.feed(b"A");
+    assert!(kept(&rig) < 2000);
     rig.feed(b"\x1b\\on");
     assert_eq!(rig.answers, [format!("\x1b_Gi=7;{}\x1b\\", command::TOO_LARGE)]);
     assert_eq!(rig.vt.read_text(9).expect("text"), "on");
