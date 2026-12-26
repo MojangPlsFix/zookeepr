@@ -308,7 +308,7 @@ fn stopped_and_killed_not_resumed() {
     wait_for("the agent", PATIENCE, || {
         (launches(&inst, &agent).len() == 1).then_some(())
     });
-    ok(&inst, &["core", "stop"]);
+    ok(&inst, &["core", "stop", "--no-resume"]);
     wait_for("the daemon to stop", PATIENCE, || {
         (!inst.daemon_lock_held()).then_some(())
     });
