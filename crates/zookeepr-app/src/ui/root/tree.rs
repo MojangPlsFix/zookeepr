@@ -106,6 +106,9 @@ impl RootView {
         let items = actions::listed_items(row_actions(key), &self.keymap, &|id| self.handles(id, cx));
         if !items.is_empty() {
             self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+            if let RowKey::Project(id) = key {
+                self.menu_project = Some(id.clone());
+            }
         }
     }
 

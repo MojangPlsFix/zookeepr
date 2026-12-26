@@ -165,10 +165,11 @@ pub fn tint(color: Option<&str>, swatches: &[(&str, u32)]) -> Option<u32> {
 }
 
 /// The palette actions `⋯` lists for a row (AC-TREE-12, D29): those that act on the tree's cursor row of its kind,
-/// in registry order once the host filters them. `New worktree…` is the row's `+` instead.
+/// in registry order once the host filters them. A project's `New worktree…` is its `+` too (user, 2026-12-26).
 pub fn row_actions(key: &RowKey) -> &'static [&'static str] {
     match key {
         RowKey::Project(_) => &[
+            "worktree.create",
             "project.rename",
             "group.create",
             "project.move_up",
