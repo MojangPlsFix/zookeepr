@@ -375,7 +375,7 @@ fn core_stop_ends_held_terminals_even_without_a_core() {
     let mut daemon = inst.daemon();
     daemon.kill9();
     daemon.wait_exit(PATIENCE);
-    let stopped = ok(&inst, &["core", "stop"]);
+    let stopped = ok(&inst, &["core", "stop", "--no-resume"]);
     assert_eq!(stopped["stopped"], true);
     wait_for("the holder gone", PATIENCE, || {
         inst.home().holder_processes().is_empty().then_some(())

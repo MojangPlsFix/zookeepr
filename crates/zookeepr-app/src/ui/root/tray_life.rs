@@ -1,6 +1,6 @@
 //! The root without its window (M1.U23, D12): closing the window drops the window, its terminal views and every
 //! window-bound subscription, and keeps the root, its connections and the event pump. Tray-only, events still
-//! update the connections (terminals, projects, reconnects, quit-and-stop answers); `app.activate` and
+//! update the connections (terminals, projects, reconnects, the answers to a stop); `app.activate` and
 //! `focus_requested` ask the app to show the window again ([`RootEvent::ShowWindow`]). A new window binds the same
 //! root: no reconnect, no new `events.subscribe`, the previous selection.
 
@@ -9,8 +9,7 @@ use gpui::{AppContext as _, Context, Task, Window};
 use super::batch::{Batch, Changes};
 use super::focus::Focus;
 use super::{
-    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, ViewInput,
-    view_for,
+    Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, RailAction, RootEvent, RootView, TabsEvent, ViewInput, view_for,
 };
 use crate::ui::press::released;
 use crate::ui::terminal_view::yield_now;
@@ -163,11 +162,6 @@ impl RootView {
         }
         self.push_hidden_views();
         cx.notify();
-    }
-
-    /// The tray's "Quit and stop all terminals": the same confirmation as the palette's `core.stop`.
-    pub fn confirm_quit_and_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_action(CORE_STOP, window, cx);
     }
 
     /// `app.view{visible:false,focused:false}` on every connection.

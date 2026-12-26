@@ -1220,8 +1220,8 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-choose-image` | c3-edit-custom-icon + `chooser "fixtures/icons/split-16.png"`, `click modal.glyph.image`, then `click modal.btn:primary` | The fake file chooser opens filtered to PNG/SVG; the `modal.name` icon becomes `split-16.png` at 16 px, untinted (clay ignored); Save sends one `project.rename` with the image icon |
 | `s-image-icon` | c3-main + `p_dotfiles` icon = image `fixtures/icons/split-16.png` (16×16; top 8 rows `#e06c75`, bottom 8 rows `#61afef`, opaque), colour `sage` | Shown untinted at 16 px; the colour applies only to glyph icons |
 | `s-confirm-remove-worktree` | c3-main + `dispatch worktree.remove target w_fix_pty` | Destructive dialog: question title, one sentence, "Cancel" focused, verb + object action in `error` |
-| `s-confirm-quit-stop-all` | c3-main + `action palette.open`, `type "Quit and stop"`, `keys "enter"` | Dialog; Cancel focused; the counts of the connected envs; on confirm FakeCore gets `core.stop` for each of them |
-| `s-confirm-quit-stop-small` | `s-confirm-quit-stop-all` at 349×360, the minimum window size | The dialog 317 px wide; `Stop all terminals` alone in a second line, right-aligned |
+| `s-confirm-quit-stop-all` | c3-main + `action palette.open`, `type "Quit zookeepr"`, `keys "enter"` | Dialog; Cancel focused; the agents at work and the programs of the connected envs; on confirm FakeCore gets `core.stop` for each of them |
+| `s-confirm-quit-stop-small` | `s-confirm-quit-stop-all` at 349×360, the minimum window size | The dialog 317 px wide; `Quit` alone in a second line, right-aligned |
 | `s-confirm-shell-child` | c3-main + `click tabs.tab:t_nvim` (`foreground_child = "nvim"`), `action tab.close` | Confirmation for a shell with a foreground child |
 
 ### 7.9 Tray and logo

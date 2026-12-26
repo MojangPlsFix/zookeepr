@@ -58,7 +58,7 @@ fn opens(tab: &str) -> Option<Action> {
     })
 }
 
-const PLAIN: [&str; 5] = [OPEN, SETTINGS, "-", QUIT, QUIT_STOP];
+const PLAIN: [&str; 4] = [OPEN, SETTINGS, "-", QUIT];
 
 /// AC-TRAY-02: the whole menu, top to bottom, with what each row is and does; the words are ui-spec's.
 #[test]
@@ -82,7 +82,6 @@ fn ac_tray_02_the_whole_menu() {
         unanswered: 2,
         usage: Some("Claude 42 % · Codex 82 %"),
         update: Some("0.2.0"),
-        terminals: 7,
     });
     let command = |c| Some(Action::Command(c));
     let want = [
@@ -98,11 +97,10 @@ fn ac_tray_02_the_whole_menu() {
         (Kind::Item, "Settings", Some(Action::Settings)),
         (Kind::Item, "Update to 0.2.0…", Some(Action::Update)),
         (Kind::Separator, "", None),
-        (Kind::Item, "Quit (terminals keep running)", command(TrayCommand::Quit)),
         (
             Kind::Item,
-            "Quit and stop all terminals (7)",
-            command(TrayCommand::QuitAndStop),
+            "Quit zookeepr (stops terminals)",
+            command(TrayCommand::Quit),
         ),
     ];
     let rows = &menu.view().rows;
@@ -128,8 +126,6 @@ fn ac_tray_02_the_whole_menu() {
         ("tray_settings", SETTINGS),
         ("tray_update", UPDATE),
         ("tray_quit", QUIT),
-        ("tray_quit_stop", QUIT_STOP),
-        ("tray_quit_stop_count", QUIT_STOP_COUNT),
         ("window_title", crate::vm::tray::TITLE),
     ] {
         assert_eq!(spec["copy"][key].as_str(), Some(text), "{key}");
@@ -334,7 +330,6 @@ fn ac_tray_31_only_what_shows_is_a_change() {
         unanswered: 0,
         usage: Some("Claude 42 %"),
         update: None,
-        terminals: 2,
     };
     let mut menu = Menu::default();
     assert!(!menu.follow(Facts::default()));
@@ -348,11 +343,6 @@ fn ac_tray_31_only_what_shows_is_a_change() {
     quiet[1].status = None;
     assert!(!menu.follow(facts(&quiet)));
 
-    assert!(menu.follow(Facts {
-        terminals: 3,
-        ..facts(&quiet)
-    }));
-    assert!(menu.follow(facts(&quiet)));
     assert!(menu.follow(Facts {
         update: Some("0.2.0"),
         ..facts(&quiet)

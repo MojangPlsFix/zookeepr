@@ -38,7 +38,7 @@ const CANNOT: &str = "Programs on {name} end when you disconnect. zookeepr canno
 const LATER: &str =
     "What is open on {name} now still ends when you disconnect. What you start from now on keeps running.";
 /// `copy.server_stopped`: from another app.
-const STOPPED: &str = "All terminals on {name} were stopped from another computer.";
+const STOPPED: &str = "All terminals on {name} were stopped outside this window.";
 /// `copy.server_gone_action`; its text is [`server_words::failure`]'s.
 const INSTALL_AGAIN: &str = "Install again";
 /// `copy.server_actions`.

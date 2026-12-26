@@ -108,9 +108,7 @@ fn product_run(inst: &Instance) -> std::path::PathBuf {
         app.query()["core_pid"] == after.pid
     });
     assert_eq!(state["projects"].as_array().map(Vec::len), Some(1), "{state:#}");
-    app.tray("quit");
-    let status = app.wait_exit(PATIENCE).expect("Quit exits the app");
-    assert!(status.success(), "{status}");
+    app.leave();
     inst.cli().args(["core", "stop"]).run().assert_ok();
     claude_transcript.must("Claude transcript")
 }
@@ -256,8 +254,7 @@ zk_journey! {
             // The app's bridge reached the same socket: the daemon counts it as the app.
             assert_eq!(status["app_attached"], true, "{status}");
             assert_eq!(app.query()["core_pid"], status["pid"]);
-            app.tray("quit");
-            assert!(app.wait_exit(PATIENCE).is_some_and(|s| s.success()));
+            app.leave();
         });
 
         j.step(
@@ -284,8 +281,7 @@ zk_journey! {
                 let projects = b.cli().args(["project", "list"]).run().assert_ok().clone();
                 assert_eq!(projects, json!([]), "the other home lists only its own projects");
                 for app in &mut apps {
-                    app.tray("quit");
-                    assert!(app.wait_exit(PATIENCE).is_some_and(|s| s.success()));
+                    app.leave();
                 }
                 for inst in [&a, &b] {
                     inst.cli().args(["core", "stop"]).run().assert_ok();
@@ -325,8 +321,7 @@ zk_journey! {
                     read.assert_ok()["text"].as_str().is_some_and(|t| t.lines().any(|l| l.trim_end() == "zk-verbs-ok"))
                 });
                 odd.cli().args(["terminal", "close", &id, "--force"]).run().assert_ok();
-                app.tray("quit");
-                assert!(app.wait_exit(PATIENCE).is_some_and(|s| s.success()));
+                app.leave();
                 let stopped = odd.cli().args(["core", "stop"]).run().assert_ok().clone();
                 assert_eq!(stopped["stopped"], true, "{stopped}");
                 odd.assert_sentinels_untouched();

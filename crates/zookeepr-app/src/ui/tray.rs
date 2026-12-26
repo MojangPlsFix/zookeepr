@@ -2,8 +2,8 @@
 //!
 //! The root (and with it every environment connection) lives as long as the app; windows come and go. Closing the
 //! window with a tray host releases the window and keeps the connections (tray-only); Open, a tray click or
-//! `app.activate` binds a new window to the same root; Quit exits without stopping a core; Quit and stop all
-//! terminals confirms in the window first. Without a tray host, closing the window quits. Every decision is
+//! `app.activate` binds a new window to the same root; Quit asks in the window when something would be lost, stops the
+//! cores and exits. Without a tray host, closing the window exits and stops nothing. Every decision is
 //! `vm::tray::Lifecycle`; this file performs its effects.
 
 use std::collections::VecDeque;
@@ -22,7 +22,7 @@ use crate::tray_sys::{Icon, TrayEvent};
 use crate::ui::root::{Errand, RootEvent, RootView};
 use crate::ui::window::AppConfig;
 use crate::ui::{config_watch, file_manager};
-use crate::vm::close::{TrayCommand, TrayHost};
+use crate::vm::close::TrayHost;
 use crate::vm::config::Trigger;
 use crate::vm::rail::NATIVE_ID;
 use crate::vm::tray::menu::Action;
@@ -189,7 +189,7 @@ impl TrayApp {
             let subs = vec![
                 cx.subscribe(&root, |this: &mut TrayApp, _, event: &RootEvent, cx| match event {
                     RootEvent::ShowWindow => this.handle(Event::Activate, cx),
-                    RootEvent::Quit => this.perform(&[Effect::Exit], cx),
+                    RootEvent::Exit => this.perform(&[Effect::Exit], cx),
                     RootEvent::Tray => this.show_icon(cx),
                     _ => {}
                 }),
@@ -203,7 +203,7 @@ impl TrayApp {
                         }
                     });
                 }),
-                // The icon goes with every way out (tray Quit, quit-and-stop, the last answer of a `core.stop`), and
+                // The icon goes with every way out (an update, no tray host, the last answer of a `core.stop`), and
                 // `ui.json` and the environment snapshots are written (PLAN §Atomic writes: flush on clean exit).
                 cx.on_app_quit(|this, cx| {
                     this.icon = None;
@@ -290,11 +290,6 @@ impl TrayApp {
     }
 
     pub fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
-        // Nothing runs, so there is nothing to ask and no window to open for it (AC-MODAL-40).
-        if event == Event::Tray(TrayCommand::QuitAndStop) && self.root.read(cx).stops_nothing(cx) {
-            self.root.update(cx, |root, cx| root.quit_and_stop(cx));
-            return;
-        }
         let effects = self.lifecycle.on(event);
         self.perform(&effects, cx);
     }
@@ -328,22 +323,15 @@ impl TrayApp {
     }
 
     fn perform(&mut self, effects: &[Effect], cx: &mut Context<Self>) {
-        let confirm = effects.contains(&Effect::ConfirmQuitStop);
         for effect in effects {
             match effect {
-                Effect::OpenWindow => self.open_window(confirm, cx),
-                Effect::RaiseWindow => self.in_window(cx, |root, window, cx| {
-                    window.activate_window();
-                    if confirm {
-                        root.confirm_quit_and_stop(window, cx);
-                    }
-                }),
+                Effect::OpenWindow => self.open_window(cx),
+                Effect::RaiseWindow => self.in_window(cx, |_, window, _| window.activate_window()),
                 Effect::ReleaseWindow => {
                     self.root.update(cx, |root, cx| root.detach_window(cx));
                     self.release_gpu(cx);
                 }
-                // Done with the window it comes with.
-                Effect::ConfirmQuitStop => {}
+                Effect::Quit => self.root.update(cx, |root, cx| root.quit(cx)),
                 Effect::Exit => {
                     self.icon = None;
                     cx.quit();
@@ -386,9 +374,8 @@ impl TrayApp {
         .detach();
     }
 
-    /// Creates the main window bound to the root; `confirm` opens the quit-and-stop confirmation in it. From
-    /// headless, GPUI first reconnects to the display (and creates the GPU device).
-    fn open_window(&mut self, confirm: bool, cx: &mut Context<Self>) {
+    /// Creates the main window bound to the root. From headless, GPUI first reconnects to the display (and creates the GPU device).
+    fn open_window(&mut self, cx: &mut Context<Self>) {
         if self.headless {
             self.headless = false;
             let windowed = cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()));
@@ -398,7 +385,7 @@ impl TrayApp {
                     // when the window cannot open.
                     tracing::debug!("cannot switch to windowed: {e:#}");
                 }
-                let _ = this.update(cx, |this, cx| this.open_window(confirm, cx));
+                let _ = this.update(cx, |this, cx| this.open_window(cx));
             })
             .detach();
             return;
@@ -409,12 +396,7 @@ impl TrayApp {
         let pending = self.pending.take();
         let this = cx.entity().downgrade();
         let opening = cx.open_window(options, move |window, cx| {
-            root.update(cx, |root, cx| {
-                root.attach_window(window, cx);
-                if confirm {
-                    root.confirm_quit_and_stop(window, cx);
-                }
-            });
+            root.update(cx, |root, cx| root.attach_window(window, cx));
             if let Some(envs) = pending {
                 // The first frame is the all-bg one; the connected layout follows on the next.
                 let first = root.downgrade();

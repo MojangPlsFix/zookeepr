@@ -146,7 +146,7 @@ fn the_setsid_path_passes_the_same_instance_checks() {
     }
     assert_ne!(instances[0].0.socket, instances[1].0.socket);
     for (layout, _, real_home, fingerprint, root) in &instances {
-        assert_eq!(client::run(layout, CoreCmd::Stop { removed: false }), 0);
+        assert_eq!(client::run(layout, CoreCmd::Stop(client::Then::Resume)), 0);
         assert_eq!(zookeepr_testkit::instance::fingerprint(real_home), *fingerprint);
         fs::remove_dir_all(root).unwrap();
     }
@@ -218,12 +218,12 @@ fn systemd_service_env_and_unit_isolated() {
     assert!(unit.name.starts_with(&layout.unit_prefix()));
 
     // The same build again right after a stop: the launcher waits for the old unit before reusing its name.
-    assert_eq!(client::run(&layout, CoreCmd::Stop { removed: false }), 0);
+    assert_eq!(client::run(&layout, CoreCmd::Stop(client::Then::Resume)), 0);
     launch::connect(&layout, &env, source).unwrap();
     let state = systemctl(&["show", &unit.name, "-p", "ActiveState", "--value"], &runtime);
     assert_eq!(state.trim(), "active");
 
-    assert_eq!(client::run(&layout, CoreCmd::Stop { removed: false }), 0);
+    assert_eq!(client::run(&layout, CoreCmd::Stop(client::Then::Resume)), 0);
     wait_inactive(&unit.name, &runtime);
 }
 

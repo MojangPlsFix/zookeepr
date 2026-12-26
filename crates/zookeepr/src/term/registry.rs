@@ -590,11 +590,13 @@ impl Terminals {
     }
 
     /// `terminal.list`: every terminal in the records' order (live ones without a record follow in creation
-    /// order), each running one with the program in front read now, each ended one with its stored state.
+    /// order), each running one with the program in front and its resume record read now, each ended one with its
+    /// stored state.
     pub fn list(&self) -> Vec<TerminalInfo> {
         let seen = Processes::default();
         self.rows(|entry| TerminalInfo {
             foreground: entry.session.foreground(Path::new(PROC), &seen),
+            resumable: entry.program.as_ref().is_some_and(|watch| watch.resumes()),
             ..self.record(entry)
         })
     }

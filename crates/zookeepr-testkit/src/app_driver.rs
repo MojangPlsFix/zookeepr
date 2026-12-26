@@ -535,7 +535,17 @@ impl AppDriver {
         folder
     }
 
-    /// A tray menu item: `open`, `quit` or `quit_and_stop`.
+    /// The app ends without `Quit zookeepr`, as when its window closes and there is no tray: the cores and their terminals
+    /// run on. Returns once it is gone.
+    #[track_caller]
+    pub fn leave(&mut self) {
+        // It may be gone before it answers.
+        let _ = self.try_request(json!({"cmd": "leave"}), PATIENCE);
+        let status = self.wait_exit(PATIENCE).must("the app to end");
+        assert!(status.success(), "{status}");
+    }
+
+    /// A tray menu item: `open` or `quit`.
     #[track_caller]
     pub fn tray(&mut self, item: &str) {
         self.request(json!({"cmd": "tray", "item": item}));

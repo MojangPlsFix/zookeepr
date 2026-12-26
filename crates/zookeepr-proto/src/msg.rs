@@ -142,7 +142,7 @@ pub enum EventBody {
     /// Banner state.
     #[serde(rename = "core")]
     Core(CoreEvent),
-    /// Another app ended everything here for good ([`crate::mgmt::CoreStopParams::for_good`]); app-only. The connection
+    /// Another app or `zookeepr core stop` stopped this core on purpose ([`crate::mgmt::CoreStopParams::for_good`]); app-only. The connection
     /// ends next, and the app that reads this makes no new one by itself.
     #[serde(rename = "core.stopped")]
     CoreStopped {
@@ -642,6 +642,10 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
+    /// A program in it told how it is started again (OSC 7577), so a loss brings that one back; read with
+    /// [`TerminalInfo::foreground`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumable: bool,
     /// The agent status as the `status` event carries it; absent until the program first reports one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<StatusView>,

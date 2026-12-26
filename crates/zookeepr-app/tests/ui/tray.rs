@@ -342,78 +342,75 @@ fn ac_tray_01_close_to_tray_keeps_the_connection_and_reopens() {
     assert!(!t.exited.load(Ordering::SeqCst));
 }
 
-/// AC-TRAY-03 (Quit), AC-CORE-40 (c), AC-CORE-42 (headless form): Quit from tray-only exits and sends no stop;
-/// the core keeps its pid and terminals.
-#[test]
-fn ac_tray_03_quit_leaves_the_core_running() {
-    let mut home = Home::new();
-    let mut t = Tray::start(&home, true, TrayHost::Present);
-    let pid = t.connected(&mut home);
-    let work = crate::conn::add_work_project(&home.env());
-    home.cli(&["terminal", "new", "--cwd", &work], &[]);
-    t.tray(TrayCommand::Quit);
-    assert!(t.exited.load(Ordering::SeqCst), "Quit exits");
-    assert_eq!(t.read(|r, _| r.quit_progress()), None, "no core.stop");
-    let status = home.core_status();
-    assert_eq!(status["running"], true);
-    assert_eq!(status["pid"], pid);
-    assert_eq!(status["live_terminals"], 1);
+/// Waits until the core of `home` has ended.
+fn core_ends(home: &Home) {
+    let start = Instant::now();
+    while home.core_status()["running"] != false {
+        assert!(start.elapsed() < PATIENCE, "the core did not exit");
+        std::thread::sleep(POLL);
+    }
 }
 
-/// AC-TRAY-03 (Quit and stop all terminals), AC-CORE-40 (d), AC-CORE-43 (headless form): from tray-only the
-/// window opens with the confirmation; confirming stops the core so that the next one resumes, and the app exits once it
-/// answered.
+/// AC-TRAY-03, AC-MODAL-40, AC-CORE-40 (c): with a shell at its prompt nothing would be lost, so Quit from the tray asks
+/// nothing, opens no window, stops the core and exits.
 #[test]
-fn ac_tray_03_quit_and_stop_all_from_the_tray() {
+fn ac_tray_03_quit_stops_at_once_when_nothing_is_lost() {
     let mut home = Home::new();
     let mut t = Tray::start(&home, true, TrayHost::Present);
     t.connected(&mut home);
     let work = crate::conn::add_work_project(&home.env());
     home.cli(&["terminal", "new", "--cwd", &work], &[]);
-    t.wait("the terminal", |t| {
-        t.read(|r, _| r.terminals().iter().any(|terminal| terminal.running))
+    // A shell that still starts has a program in front of it.
+    t.wait("the prompt", |_| {
+        let list = home.cli(&["terminal", "list"], &[]);
+        list[0]["running"] == true && list[0].get("foreground").is_none()
     });
-    t.tray(TrayCommand::QuitAndStop);
-    t.wait("the window with the confirmation", |t| t.window().is_some());
+    t.tray(TrayCommand::Quit);
+    t.wait("the core's answer", |t| {
+        t.read(|r, _| r.quit_progress()) == Some(QuitProgress::Exit)
+    });
+    assert_eq!(t.windows(), 0, "no window for a question nobody has to answer");
+    core_ends(&home);
+}
+
+/// AC-TRAY-03, AC-CORE-40 (c), AC-CORE-43 (headless form): while a program runs, Quit from tray-only opens the window with
+/// the question; confirming stops the core so that the next one resumes, and the app exits once it answered.
+#[test]
+fn ac_tray_03_quit_asks_in_the_window_when_a_program_runs() {
+    let mut home = Home::new();
+    let mut t = Tray::start(&home, true, TrayHost::Present);
+    t.connected(&mut home);
+    let work = crate::conn::add_work_project(&home.env());
+    let runs: &[&str] = if cfg!(windows) {
+        &["ping", "-n", "120", "127.0.0.1"]
+    } else {
+        &["sleep", "120"]
+    };
+    home.cli(&[&["terminal", "new", "--cwd", &work, "--"], runs].concat(), &[]);
+    t.wait("its tab", |t| t.read(|r, _| !r.terminals().is_empty()));
+    t.tray(TrayCommand::Quit);
+    t.wait("the window with the question", |t| {
+        t.window().is_some() && t.read(|r, cx| r.dialog(cx).is_some())
+    });
     assert_eq!(
         t.read(|r, _| r.quit_progress()),
         None,
-        "nothing stops before the confirmation"
+        "nothing stops before the answer"
     );
-    // The core may tell of the terminal before it has listed them all: the question counts once it has.
-    let says = "1 terminal ends. Everything running in a terminal is lost.";
-    t.wait("the count", |t| {
-        t.read(|r, cx| r.dialog(cx).is_some_and(|d| d.body == says))
-    });
-    // Cancel has focus; Tab moves over the plain Quit to the action.
+    let body = t.read(|r, cx| r.dialog(cx).expect("the question").body.clone());
+    assert!(
+        body.starts_with("1 program (") && body.ends_with(") ends and does not come back by itself."),
+        "{body}"
+    );
+    // Asked again, the same question stays.
+    t.tray(TrayCommand::Quit);
+    assert_eq!((t.windows(), t.read(|r, cx| r.dialog(cx).is_some())), (1, true));
+    // Cancel has focus; Tab moves over `Quit, keep them running` to Quit.
     t.keys(&["tab", "tab", "enter"]);
     t.wait("every core's answer", |t| {
         t.read(|r, _| r.quit_progress()) == Some(QuitProgress::Exit)
     });
-    let start = Instant::now();
-    while home.core_status()["running"] != false {
-        assert!(start.elapsed() < PATIENCE, "the core did not exit");
-        std::thread::sleep(POLL);
-    }
-}
-
-/// AC-MODAL-40: with no terminal running nothing is asked, from the tray without a window, and the core stops.
-#[test]
-fn ac_modal_40_without_a_terminal_it_stops_at_once() {
-    let mut home = Home::new();
-    let mut t = Tray::start(&home, true, TrayHost::Present);
-    t.connected(&mut home);
-    t.wait("the core's lists", |t| t.read(|r, cx| r.stops_nothing(cx)));
-    t.tray(TrayCommand::QuitAndStop);
-    assert_eq!(t.windows(), 0, "no window for a question nobody has to answer");
-    t.wait("the core's answer", |t| {
-        t.read(|r, _| r.quit_progress()) == Some(QuitProgress::Exit)
-    });
-    let start = Instant::now();
-    while home.core_status()["running"] != false {
-        assert!(start.elapsed() < PATIENCE, "the core did not exit");
-        std::thread::sleep(POLL);
-    }
+    core_ends(&home);
 }
 
 /// AC-PROTO-46 (app form), AC-PROTO-41: the core gets `core.settings` from `config.toml` on connect; a focus gain

@@ -189,47 +189,15 @@ fn programs_are_kept_after_a_logout_only_on_a_click() {
     assert!(matches!(native.banner(2), Some(Banner::Degraded { .. })));
 }
 
-/// AC-SSH-78: a server is sent the stop once it gave a sign of life, and heeds it only for a moment. One that gives none
-/// is never sent it, however late its sign comes; one that was sent it and says nothing may have stopped.
+/// AC-MODAL-40, AC-SSH-56: a core whose connection ends before it answered is gone, and so nothing is lost there any more.
 #[test]
-fn a_server_is_stopped_only_after_a_sign_of_life() {
-    let ok = |id, value| {
-        Item::Msg(DaemonMsg::Response(Response {
-            id,
-            reply: Reply::Ok(value),
-        }))
-    };
+fn quitting_does_not_wait_for_a_link_that_ended() {
     let (mut c, rx, link) = server(Persistence::Durable, &[]);
-    assert!(c.stop_core());
-    let sign = last_request(&rx);
-    assert_eq!(sign.m, "core.status");
-    assert_eq!(c.on_item(link, ok(sign.id, json!({})), 2), []);
-    let stop = last_request(&rx);
-    assert_eq!(
-        (stop.m.as_str(), stop.p),
-        ("core.stop", json!({"resume": true, "for_good": true, "fresh_ms": 5000}))
-    );
-    assert_eq!(c.give_up_stop(), StopResult::Unconfirmed);
-    assert_eq!(
-        c.on_item(link, ok(stop.id, json!({})), 3),
-        [Update::Stopped(StopResult::Stopped)]
-    );
-
-    assert!(c.stop_core());
-    let sign = last_request(&rx);
-    assert_eq!(c.give_up_stop(), StopResult::Silent);
-    assert_eq!(c.on_item(link, ok(sign.id, json!({})), 9), []);
-    assert!(sent(&rx).is_empty(), "too late");
-
-    // The connection ends before the sign, and after the stop.
-    for (signs, end) in [(false, StopResult::Silent), (true, StopResult::Unreachable)] {
-        let (mut c, rx, link) = server(Persistence::Durable, &[]);
-        assert!(c.stop_core());
-        if signs {
-            c.on_item(link, ok(last_request(&rx).id, json!({})), 2);
-        }
-        let updates = c.on_item(link, Item::Ended("cut".into()), 3);
-        assert!(updates.contains(&Update::Stopped(end)), "{updates:?}");
+    assert!(c.check_quit() && c.stop_core());
+    assert_eq!(sent(&rx).len(), 2);
+    let updates = c.on_item(link, Item::Ended("cut".into()), 3);
+    for want in [Update::QuitChecked, Update::Stopped(StopResult::Unreachable)] {
+        assert!(updates.contains(&want), "{updates:?}");
     }
 }
 
@@ -284,7 +252,7 @@ fn only_the_users_click_installs_again_what_was_removed() {
     assert!(!known(&c), "the user's click");
 }
 
-/// AC-SSH-77: a core that another app stopped for good is not started again before the user says so; one that ends in any
+/// AC-SSH-77: a core that another app or the command line stopped is not started again before the user says so; one that ends in any
 /// other way is.
 #[test]
 fn a_core_stopped_from_elsewhere_stays_stopped() {

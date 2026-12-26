@@ -34,7 +34,7 @@ fn new_shell_tab(app: &mut AppDriver, tabs_before: usize) -> String {
 }
 
 /// A shell tab end to end: open it, type `echo hi`, read `hi` on its own line of the mirror, close it; then the
-/// tray's Quit exits the app and leaves the core running.
+/// app ends without Quit and leaves the core running.
 #[test]
 fn tab_echo_hi_in_the_mirror_then_close() {
     let inst = Instance::builder().build();
@@ -63,14 +63,12 @@ fn tab_echo_hi_in_the_mirror_then_close() {
     app.wait(json!({"path": "$.tabs", "len": 0}));
 
     let core = inst.daemon();
-    app.tray("quit");
-    let status = app.wait_exit(PATIENCE).expect("Quit exits the app");
-    assert!(status.success(), "{status}");
+    app.leave();
     assert_eq!(
         app.exit_event.as_ref().map(|e| e["reason"].clone()),
         Some(json!("quit"))
     );
-    assert_eq!(inst.daemon().pid, core.pid, "Quit leaves the core running");
+    assert_eq!(inst.daemon().pid, core.pid, "the core runs on");
 }
 
 /// A server of `ZOOKEEPR_TEST_ENVS` is an environment of the app beside the native one, over its own bridge to the core
@@ -374,8 +372,7 @@ fn real_tray_on_the_fake_session_bus() {
             Some("Open zookeepr".to_owned()),
             Some("Settings".to_owned()),
             None,
-            Some("Quit (terminals keep running)".to_owned()),
-            Some("Quit and stop all terminals".to_owned())
+            Some("Quit zookeepr (stops terminals)".to_owned())
         ]
     );
 

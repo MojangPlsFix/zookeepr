@@ -149,12 +149,14 @@ fn status_notify_skill_and_core_map() {
     );
     assert_eq!(wired(&["skill", "remove"]), ("skill.remove", json!({})));
     assert_eq!(planned(&["core", "status"]), Plan::Core(CoreCmd::Status));
-    for (args, force, removed) in [
-        (&["core", "stop"][..], false, false),
-        (&["core", "stop", "--force"], true, false),
-        (&["core", "stop", "--removed"], false, true),
+    for (args, force, then) in [
+        (&["core", "stop"][..], false, Then::Resume),
+        (&["core", "stop", "--force"], true, Then::Resume),
+        (&["core", "stop", "--no-resume"], false, Then::Nothing),
+        (&["core", "stop", "--removed"], false, Then::Removed),
+        (&["core", "stop", "--no-resume", "--removed"], false, Then::Removed),
     ] {
-        assert_eq!(planned(args), Plan::Stop { force, removed });
+        assert_eq!(planned(args), Plan::Stop { force, then });
     }
     assert_eq!(
         planned(&["core", "restart"]),

@@ -342,12 +342,11 @@ impl RootView {
                     }
                 }
             }
-            Action::QuitAndStop => self.quit_and_stop(cx),
-            // As the tray's Quit.
-            Action::Quit => {
+            Action::Quit => self.stop_and_exit(cx),
+            Action::Leave => {
                 // What did not stop is left alone, and nothing that did is started again.
                 s.quit = Some(QuitStop::start(&[], |_| true));
-                cx.emit(RootEvent::Quit);
+                cx.emit(RootEvent::Exit);
             }
             Action::StayOpen => self.stay_open(cx),
             Action::Paste { terminal, text } => {
@@ -426,7 +425,7 @@ impl RootView {
 
     /// The selected environment's core is gone (a crash, a restart): an open dialog that acts on its tabs,
     /// worktrees or projects closes as Cancel. Its action could not reach that core, and the one the app reconnects
-    /// to may have resumed them differently (I8, E2E-31). `Quit and stop all terminals` spans every environment and
+    /// to may have resumed them differently (I8, E2E-31). `Quit zookeepr` spans every environment and
     /// stays.
     pub(super) fn dismiss_unreachable_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = &self.dialog else { return };

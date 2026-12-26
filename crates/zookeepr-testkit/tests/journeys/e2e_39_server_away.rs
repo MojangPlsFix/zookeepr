@@ -4,14 +4,13 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
 use zookeepr_testkit::fake_harness::claude_transcript;
 use zookeepr_testkit::relay::Relay;
 use zookeepr_testkit::{Must as _, Sshd, eventually, skip_without, wait_for, zk_journey};
 
 use crate::app_steps::{connected, copy, shows};
 use crate::env_steps::{echo_product, live_shell, screen_has, select_env};
-use crate::git_steps::until;
+use crate::git_steps::{ok, until};
 use crate::life_steps::argv;
 use crate::mouse_steps::{dialog, press};
 use crate::server_steps::{
@@ -55,17 +54,6 @@ zk_journey! {
         }
         app.click_shown(&format!("tabs.tab:{shell}"));
 
-        j.step("the tray and the closing dialog count what runs on the server", &["AC-SSH-56"], || {
-            let stop = copy("tray_quit_stop_count").replace("{n}", "2");
-            until(&mut app, "both terminals in the tray", |state| {
-                state["tray_menu"].as_array()?.contains(&json!(stop)).then_some(())
-            });
-            app.tray("quit_and_stop");
-            let state = dialog(&mut app, &copy("confirm_title_quit_stop"));
-            let body = state["dialog"]["body"].as_str().must("the question");
-            assert!(body.starts_with("1 agent and 1 other terminal"), "{body}");
-            press(&mut app, "cancel");
-        });
         j.step("the network is cut: the server is told to be away, its tree stays, and the others work", &[
             "AC-SSH-23", "AC-SSH-48", "AC-SSH-50", "AC-SSH-56",
         ], || {
@@ -82,12 +70,17 @@ zk_journey! {
             assert_eq!(select_env(&mut app, "native")["phase"], "connected");
             app.add_folder_project("here");
             live_shell(&mut app);
-            app.tray("quit_and_stop");
-            let state = dialog(&mut app, &copy("confirm_title_quit_stop"));
+            // A program here is asked about; what runs on the server goes on.
+            app.type_text("sleep 600\n");
+            eventually("the program in front", PATIENCE, || {
+                ok(&inst, &["terminal", "list"])[0]["foreground"] == "sleep"
+            });
+            app.tray("quit");
+            let state = dialog(&mut app, &copy("confirm_title_quit"));
             let body = state["dialog"]["body"].as_str().must("the question");
-            assert!(body.starts_with("1 terminal"), "{body}");
-            assert!(body.ends_with("Build box is not connected: what runs there goes on."), "{body}");
+            assert_eq!(body, format!("1 program (sleep) ends and does not come back by itself. {}", copy("confirm_quit_servers")));
             press(&mut app, "cancel");
+            app.keys("ctrl-c");
             select_env(&mut app, SERVER);
         });
         j.step("the network is back: the same terminals with their text, and nothing runs that was typed meanwhile", &[
@@ -140,14 +133,18 @@ zk_journey! {
             eventually("the shell is there again", PATIENCE, || tabs(&app.query()).contains(&shell));
             assert_eq!(lines(&ran), ["before", "after"]);
         });
-        j.step("Quit and stop all terminals ends them on the server too", &["AC-SSH-56"], || {
-            app.tray("quit_and_stop");
-            dialog(&mut app, &copy("confirm_title_quit_stop"));
-            // The app may be gone before it could be asked anything more.
-            let clicked = app.try_request(json!({"cmd": "click", "ui_id": "dialog.btn:action"}), PATIENCE);
-            assert!(clicked.is_ok(), "{clicked:?}");
+        j.step("Quit ends nothing on the server; `zookeepr core stop` there does", &["AC-SSH-56", "AC-SSH-77"], || {
+            let runs = || running_from(&home.join(".zookeepr-home"));
+            app.tray("quit");
             app.wait_exit(PATIENCE).must("the app quits");
-            eventually("nothing runs on the server", PATIENCE, || running_from(&home.join(".zookeepr-home")).is_empty());
+            assert!(inst.serve_processes().is_empty(), "the core of this computer ended");
+            assert!(!runs().is_empty(), "the server runs on");
+            app = launch(&inst, &sshd);
+            on_server(&mut app);
+            app.click_shown(&format!("tabs.tab:{shell}"));
+            app.type_text("zookeepr core stop --force\n");
+            told(&mut app, "server_stopped");
+            eventually("nothing runs on the server", PATIENCE, || runs().is_empty());
         });
     }
 }

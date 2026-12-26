@@ -110,9 +110,9 @@ fn ac_modal_29_escape_and_scrim_click_cancel() {
 }
 
 #[test]
-fn ac_modal_30_quit_and_stop_all_terminals() {
+fn ac_modal_30_quit() {
     case(
-        "ac_modal_30_quit_and_stop_all_terminals",
+        "ac_modal_30_quit",
         Some("AC-MODAL-30"),
         "s-confirm-quit-stop-all",
         "interact",
@@ -120,7 +120,7 @@ fn ac_modal_30_quit_and_stop_all_terminals() {
             let mut t = open("s-confirm-quit-stop-all", "t_zsh");
             // The palette action opens the dialog; the palette is gone and Cancel has focus.
             t.driver.keys("ctrl-shift-p");
-            t.driver.type_text("Quit and stop");
+            t.driver.type_text("Quit zookeepr");
             t.driver.keys("enter");
             assert!(t.read(|h, _| h.palette.is_none()));
             assert!(t.dialog_open());
@@ -133,7 +133,7 @@ fn ac_modal_30_quit_and_stop_all_terminals() {
             // Confirm: `core.stop` goes to every connected core (not the stopped distro), then the app exits once
             // each answered.
             t.driver.keys("ctrl-shift-p");
-            t.driver.type_text("Quit and stop");
+            t.driver.type_text("Quit zookeepr");
             t.driver.keys("enter tab tab enter");
             assert_eq!(
                 t.requests(),
@@ -143,7 +143,7 @@ fn ac_modal_30_quit_and_stop_all_terminals() {
                 ]
             );
             let progress = t.read(|h, _| h.quit.clone());
-            let mut quit = progress.expect("quit-and-stop started");
+            let mut quit = progress.expect("the quit started");
             assert_eq!(
                 quit.record("native", close::StopResult::Stopped),
                 close::QuitProgress::Waiting

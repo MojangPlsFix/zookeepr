@@ -15,6 +15,7 @@ impl RootView {
         let selected = env == s.selected;
         match update {
             Update::Setup { call, result, void } => self.setup_answered(env, &call, &result, void, cx),
+            Update::QuitChecked => self.quit_checked(env, cx),
             Update::Stopped(result) => self.record_stop(env, result, cx),
             Update::Asked(asked) => self.app_asked(env, asked, window, cx),
             Update::Errors(errors) => self.env_errors(env, errors, cx),

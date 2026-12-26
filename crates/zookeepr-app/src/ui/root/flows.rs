@@ -179,8 +179,8 @@ impl RootView {
             }
             Action::HideWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
             Action::CloseTab { .. }
-            | Action::QuitAndStop
             | Action::Quit
+            | Action::Leave
             | Action::StayOpen
             | Action::Paste { .. }
             | Action::RemoveServer { .. }

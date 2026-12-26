@@ -1,5 +1,5 @@
 //! Close semantics: confirmation when a foreground child runs, exit-code tab outcome, window close and
-//! quit-and-stop (M1.U14, D12; PLAN §Tab strip, §Tray and login lifecycle; R13).
+//! `Quit zookeepr` (M1.U14, D12; PLAN §Tab strip, §Tray and login lifecycle; R13).
 //!
 //! Decisions only. `ui/close_confirm.rs` paints [`Dialog`] and `ui/root.rs` sends the requests:
 //!
@@ -10,8 +10,8 @@
 //!   `Restart` and `Close tab` ([`on_exit`], AC-STATE-16).
 //! - Closing the window destroys it and its GPU resources and keeps the tray client connected to daemon events;
 //!   with no tray host it quits the app. Neither path stops a core ([`on_window_close`], AC-TRAY-01, AC-TRAY-04).
-//! - `Quit and stop all terminals` (palette `core.stop`, tray) says what ends ([`crate::vm::quit_stop`]), then sends
-//!   `core.stop` to every connected core and exits once each answered ([`QuitStop`], AC-TRAY-03).
+//! - `Quit zookeepr` (palette `core.stop`, tray) asks about what would be lost ([`crate::vm::quit_stop`]), sends
+//!   `core.stop` to every connected core of this computer and exits once each answered ([`QuitStop`], AC-TRAY-03).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -21,6 +21,7 @@ use crate::vm::{
     rail::{EnvButton, EnvState},
     status::counts_blocked,
     tabs::{Harness, TabStatus},
+    trust::is_server,
 };
 
 // Copy (`ui-spec [copy]`, R13, R17).
@@ -44,10 +45,10 @@ pub enum Action {
     /// `terminal.close {id, force}`: the daemon kills the process tree and removes the tab. `force` (past its
     /// busy-agent guard) once the user confirmed, or when the program already ended.
     CloseTab { id: String, force: bool },
-    /// `core.stop` to every connected core, then exit ([`QuitStop`]).
-    QuitAndStop,
-    /// The plain Quit: the app exits, every core keeps running.
+    /// `core.stop` to every connected core of this computer, then exit ([`QuitStop`]).
     Quit,
+    /// The app exits, every core keeps running.
+    Leave,
     /// The app stays although a core did not stop ([`crate::vm::quit_stop::unstopped`]): the stopped ones are connected
     /// again.
     StayOpen,
@@ -74,7 +75,7 @@ pub enum Action {
 }
 
 /// Another action between `Cancel` and the red button (`Remove from list` beside `Delete worktree`, `Quit, keep them
-/// running` beside `Stop all terminals`).
+/// running` beside `Quit`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alternate {
     pub label: String,
@@ -147,8 +148,8 @@ impl Dialog {
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),
-            Action::QuitAndStop
-            | Action::Quit
+            Action::Quit
+            | Action::Leave
             | Action::StayOpen
             | Action::Agents(_)
             | Action::UpdateFirst { .. }
@@ -163,7 +164,7 @@ pub enum Subject<'a> {
     Tab(&'a str),
     Worktree(&'a str),
     Project(&'a str),
-    /// Every environment (`Quit and stop all terminals`, the questions about agents) or a server as a whole: never gone.
+    /// Every environment (`Quit zookeepr`, the questions about agents) or a server as a whole: never gone.
     App,
 }
 
@@ -367,7 +368,7 @@ impl DialogState {
         DialogState {
             focus: match &dialog.decline {
                 Some(_) if dialog.alternate.is_some() => Button::Alternate,
-                Some(_) if dialog.action == Action::Quit => Button::Confirm,
+                Some(_) if dialog.action == Action::Leave => Button::Confirm,
                 _ => Button::Cancel,
             },
             alternate: dialog.alternate.is_some(),
@@ -491,7 +492,7 @@ pub struct WindowClose {
     pub keep_events: bool,
     /// The app exits (no tray host).
     pub exit_app: bool,
-    /// Cores are stopped. Never: only `Quit and stop all terminals` does that.
+    /// Cores are stopped. Never: only `Quit zookeepr` does that.
     pub stop_cores: bool,
 }
 
@@ -511,7 +512,6 @@ pub fn on_window_close(tray: TrayHost) -> WindowClose {
 pub enum TrayCommand {
     Open,
     Quit,
-    QuitAndStop,
 }
 
 /// What a tray item does.
@@ -519,21 +519,18 @@ pub enum TrayCommand {
 pub enum TrayStep {
     /// Create the window (or raise it) with the previous selection (AC-TRAY-03).
     ShowWindow,
-    /// Exit the app; no core is stopped.
-    Exit,
-    /// Show the window like `ShowWindow` and confirm in it first.
-    Confirm,
+    /// Quit, after the question about what would be lost, if anything is.
+    Quit,
 }
 
 pub fn on_tray(command: TrayCommand) -> TrayStep {
     match command {
         TrayCommand::Open => TrayStep::ShowWindow,
-        TrayCommand::Quit => TrayStep::Exit,
-        TrayCommand::QuitAndStop => TrayStep::Confirm,
+        TrayCommand::Quit => TrayStep::Quit,
     }
 }
 
-// Quit and stop all terminals.
+// Quit zookeepr.
 
 /// How one core answered `core.stop`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -544,19 +541,19 @@ pub enum StopResult {
     Unreachable,
     /// The core refused or errored; its terminals may still run.
     Failed(String),
-    /// A server said nothing for a while, or its connection ended first, so it was sent no stop: what runs there goes on.
-    Silent,
-    /// A server was sent the stop and did not answer it: what runs there may have ended.
+    /// It said nothing for [`STOP_ANSWERS`]: what runs there may have ended.
     Unconfirmed,
 }
 
-/// How long the app waits for a server's answer to the stop, and how long the server heeds it.
-pub const SERVER_ANSWERS: Duration = Duration::from_secs(5);
+/// How long the app waits for a core's answer to the stop before it asks what to do.
+pub const STOP_ANSWERS: Duration = Duration::from_secs(5);
+/// How long `Quit zookeepr` waits to hear which programs run; what is not known then is asked about.
+pub const QUIT_READS: Duration = Duration::from_secs(2);
 
 /// Why an environment did not stop when its `core.stop` could not be sent.
 pub const NOT_SENT: &str = "no connection to its core, so no stop was sent";
 
-/// Where a quit-and-stop stands.
+/// Where the stop of `Quit zookeepr` stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QuitProgress {
     /// Some core has not answered.
@@ -568,8 +565,13 @@ pub enum QuitProgress {
     Failed(Vec<(String, StopResult)>),
 }
 
-/// `core.stop` to every connected core, then exit (D12). Stopped distros have no core and are never started to
-/// be stopped (D37).
+/// Whether `Quit zookeepr` stops the core of `env`: a connected one of this computer. What runs on a server goes on
+/// without it (user, 2026-12-26), and a stopped distro has no core and is never started to be stopped (D37).
+pub fn stops_with_quit(env: &EnvButton) -> bool {
+    env.state == EnvState::Connected && !is_server(&env.id)
+}
+
+/// `core.stop` to every core that quitting stops, then exit (D12).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuitStop {
     answers: BTreeMap<String, Option<StopResult>>,
@@ -577,13 +579,13 @@ pub struct QuitStop {
 }
 
 impl QuitStop {
-    /// Starts the stop: `send` submits `core.stop` to each environment whose core is connected. One it cannot send
+    /// Starts the stop: `send` submits `core.stop` to each environment that [`stops_with_quit`]. One it cannot send
     /// ends that environment's part at once, as not stopped: no answer would ever come.
     pub fn start(envs: &[EnvButton], mut send: impl FnMut(&str) -> bool) -> QuitStop {
         QuitStop {
             answers: envs
                 .iter()
-                .filter(|e| e.state == EnvState::Connected)
+                .filter(|e| stops_with_quit(e))
                 .map(|e| {
                     let unsent = (!send(&e.id)).then(|| StopResult::Failed(NOT_SENT.to_owned()));
                     (e.id.clone(), unsent)

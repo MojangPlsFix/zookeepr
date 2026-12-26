@@ -63,7 +63,9 @@ fn method(pending: &Pending) -> &'static str {
     match pending {
         Pending::RestartIfIdle => CORE_RESTART,
         Pending::Subscribe => EVENTS_SUBSCRIBE,
-        Pending::TerminalList | Pending::CloseCheck { .. } | Pending::RemovalCheck(_) => TERMINAL_LIST,
+        Pending::TerminalList | Pending::CloseCheck { .. } | Pending::RemovalCheck(_) | Pending::QuitCheck => {
+            TERMINAL_LIST
+        }
         Pending::ProjectList => PROJECT_LIST,
         Pending::WorktreeList { .. } => WORKTREE_LIST,
         Pending::TerminalNew { .. } => TERMINAL_NEW,
@@ -78,7 +80,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
         Pending::Hide { .. } => WORKTREE_HIDE,
-        Pending::CoreStatus | Pending::StopAsk => CORE_STATUS,
+        Pending::CoreStatus => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,
         Pending::Linger => CORE_LINGER,
         Pending::Harness(HarnessCall::Versions) => AGENT_VERSIONS,
@@ -105,6 +107,7 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::WorktreeList { .. }
         | Pending::CloseCheck { .. }
         | Pending::RemovalCheck(_)
+        | Pending::QuitCheck
         | Pending::CoreStatus
         | Pending::Harness(HarnessCall::Versions)
         | Pending::Setup(SetupCall::Status | SetupCall::Answer { .. })

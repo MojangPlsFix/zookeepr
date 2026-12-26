@@ -1,88 +1,144 @@
-//! `Quit and stop all terminals` on the root (D12; user, 2026-12-24): it asks while something runs and follows the lists
-//! while it asks, then stops every connected core and exits. What it says is decided in `vm/quit_stop.rs`.
+//! `Quit zookeepr` on the root (D12; user, 2026-12-26): it reads which programs run, asks when something would be lost and
+//! follows the lists while it asks, then stops the cores of this computer and exits. What it says is decided in
+//! `vm/quit_stop.rs`. Everything else that ends the app leaves the cores and their terminals running.
 
-use gpui::{Context, Window};
+use gpui::{Context, Task, Window};
 
 use super::{RootEvent, RootView, Session};
-use crate::ui::window::AppConfig;
-use crate::vm::close::{Action, QuitProgress, QuitStop, SERVER_ANSWERS, StopResult};
-use crate::vm::quit_stop::{self, Env, Stake};
+use crate::vm::close::{Action, QUIT_READS, QuitProgress, QuitStop, STOP_ANSWERS, StopResult};
+use crate::vm::quit_stop::{self, Env, Reads, Stake};
 use crate::vm::rail::{EnvButton, EnvState};
 use crate::vm::trust::is_server;
 
-/// What the stop would end now.
+/// `Quit zookeepr` before it stops anything.
+pub(super) enum Asking {
+    /// Waits for the lists of running programs, until the task gives up on them.
+    Reads(
+        Reads,
+        #[expect(dead_code, reason = "it runs as long as it is kept")] Task<()>,
+    ),
+    /// Something would be lost: the question opens in the window as soon as there is one.
+    Window,
+}
+
+/// What quitting would end now.
 fn stake(s: &Session, cx: &gpui::App) -> Stake {
     let rail = &s.rail.read(cx).model().envs;
-    let connected = rail.iter().filter(|env| env.state == EnvState::Connected);
-    let connected = connected.filter_map(|env| {
-        let conn = s.envs.iter().find(|conn| conn.spec.id == env.id)?;
-        Some(Env {
-            terminals: conn.terminals_live().then_some(conn.terminals.as_slice()),
-            resumes: conn.resumes_stopped(),
-        })
+    let conn = |env: &EnvButton| s.envs.iter().find(|conn| conn.spec.id == env.id);
+    let (servers, own): (Vec<_>, Vec<_>) = rail.iter().partition(|env| is_server(&env.id));
+    let connected = own.iter().filter(|env| env.state == EnvState::Connected);
+    let connected = connected.filter_map(|env| conn(env)).map(|conn| Env {
+        terminals: conn.terminals_live().then_some(conn.terminals.as_slice()),
+        resumes: conn.resumes_stopped(),
     });
     // The rail has no entry before the first environment told anything.
-    let starting = |env: &EnvButton| env.state == EnvState::Starting && !is_server(&env.id);
-    let starting = rail.is_empty() || rail.iter().any(starting);
-    let away = rail
-        .iter()
-        .filter(|env| is_server(&env.id) && env.state != EnvState::Connected);
-    let away = away.filter(|env| {
-        let conn = s.envs.iter().find(|conn| conn.spec.id == env.id);
-        conn.is_some_and(|conn| conn.terminals.iter().any(|t| t.running))
-    });
-    let away = away.map(|env| env.name.clone()).collect();
-    Stake::of(connected, starting).keeping(away)
+    let starting = rail.is_empty() || own.iter().any(|env| env.state == EnvState::Starting);
+    let busy = |env: &&EnvButton| conn(env).is_some_and(|conn| conn.terminals.iter().any(|t| t.running));
+    Stake::of(connected, starting).beside(servers.iter().any(busy))
 }
 
 impl RootView {
-    /// The palette's `core.stop` and the tray's item: asks, or stops at once when nothing runs.
-    pub(super) fn ask_quit_and_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = &self.session else { return };
-        // The last stop still waits for his word.
-        if self.asks_unstopped(cx) {
+    /// The palette's `core.stop` and the tray's item, with or without a window: quits, after the question about what would
+    /// be lost when something is.
+    pub fn quit(&mut self, cx: &mut Context<Self>) {
+        let asks = self.asks_quit(cx) || self.asks_unstopped(cx);
+        let Some(s) = self.session.as_mut() else {
+            // No core was ever connected.
+            cx.emit(RootEvent::Exit);
+            return;
+        };
+        if asks || matches!(s.asking, Some(Asking::Window)) {
+            // It is there already, perhaps in a window that is covered.
+            cx.emit(RootEvent::ShowWindow);
             return;
         }
-        let stake = stake(s, cx);
-        if stake.is_nothing() {
-            self.quit_and_stop(cx);
-        } else {
-            self.open_dialog(quit_stop::dialog(&stake), window, cx);
+        if s.asking.is_some() || s.quit.is_some() {
+            return;
+        }
+        let envs = s.rail.read(cx).model().envs.clone();
+        let reads = Reads::start(&envs, |id| {
+            let conn = s.envs.iter_mut().find(|conn| conn.spec.id == id);
+            conn.is_some_and(|conn| conn.check_quit())
+        });
+        if reads.is_done() {
+            self.judge_quit(cx);
+            return;
+        }
+        let late = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(QUIT_READS).await;
+            // The app may be gone by then.
+            let _ = this.update(cx, |this, cx| this.judge_quit(cx));
+        });
+        s.asking = Some(Asking::Reads(reads, late));
+    }
+
+    /// Environment `env` told which programs run, or cannot.
+    pub(super) fn quit_checked(&mut self, env: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let id = s.envs[env].spec.id.clone();
+        if let Some(Asking::Reads(reads, _)) = &mut s.asking {
+            reads.done(&id);
+            if reads.is_done() {
+                self.judge_quit(cx);
+            }
         }
     }
 
-    /// What the user calls environment `id`: a server's id is a key he never chose.
-    fn env_name(&self, id: &str, cx: &gpui::App) -> String {
-        let own = cx
-            .try_global::<AppConfig>()
-            .is_some_and(|c| c.config().look(id).name.is_some());
-        let named = self.env_at(id).filter(|_| own || is_server(id));
-        let name = named.and_then(|at| Some(self.session.as_ref()?.envs[at].spec.name.clone()));
-        name.unwrap_or_else(|| id.to_owned())
+    /// Quits when nothing would be lost, else asks.
+    fn judge_quit(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        if stake(s, cx).is_nothing() {
+            s.asking = None;
+            self.stop_and_exit(cx);
+        } else {
+            s.asking = Some(Asking::Window);
+            cx.emit(RootEvent::ShowWindow);
+            cx.notify();
+        }
     }
 
-    /// Whether `Quit and stop all terminals` ends nothing, so that it needs no window to ask in.
-    pub fn stops_nothing(&self, cx: &gpui::App) -> bool {
-        self.session.as_ref().is_some_and(|s| stake(s, cx).is_nothing())
+    /// After every change of the root: opens the question that waits for a window.
+    pub(super) fn follow_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        if !matches!(s.asking, Some(Asking::Window)) {
+            return;
+        }
+        s.asking = None;
+        let dialog = quit_stop::dialog(&stake(s, cx));
+        self.withdraw_question(window, cx);
+        self.dismiss_overlays(cx);
+        self.open_dialog(dialog, window, cx);
+    }
+
+    /// What the user calls environment `id`.
+    fn env_name(&self, id: &str) -> String {
+        let named = self
+            .env_at(id)
+            .and_then(|at| Some(self.session.as_ref()?.envs[at].spec.name.clone()));
+        named.unwrap_or_else(|| id.to_owned())
+    }
+
+    /// Whether the open dialog is the question of `Quit zookeepr`.
+    fn asks_quit(&self, cx: &gpui::App) -> bool {
+        self.dialog(cx).is_some_and(|dialog| dialog.action == Action::Quit)
     }
 
     /// The lists changed: the open question counts again.
-    pub(super) fn follow_quit_stop(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_quit(&mut self, cx: &mut Context<Self>) {
+        if !self.asks_quit(cx) {
+            return;
+        }
         let (Some(view), Some(s)) = (&self.dialog, &self.session) else {
             return;
         };
-        let shown = view.read(cx).dialog();
-        if shown.action != Action::QuitAndStop {
-            return;
-        }
         let now = quit_stop::dialog(&stake(s, cx));
-        if *shown != now {
+        if *view.read(cx).dialog() != now {
             view.clone().update(cx, |view, cx| view.update_dialog(now, cx));
         }
     }
 
-    /// `core.stop` to every connected core; the app exits once each answered.
-    pub fn quit_and_stop(&mut self, cx: &mut Context<Self>) {
+    /// `core.stop` to every connected core of this computer; the app exits once each answered.
+    pub(super) fn stop_and_exit(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let envs = s.rail.read(cx).model().envs.clone();
         let quit = QuitStop::start(&envs, |target| {
@@ -91,34 +147,26 @@ impl RootView {
         });
         let progress = quit.progress();
         s.quit = Some(quit);
-        self.settle_quit(progress, cx);
         self.time_quit(cx);
+        self.settle_quit(progress, cx);
     }
 
-    /// A server whose network went away answers no more, which its connection notices late: it holds up the stop of the
-    /// others only this long.
+    /// A core that does not answer (a distro that hangs) holds up the quit only this long.
     fn time_quit(&mut self, cx: &mut Context<Self>) {
         let waits = self.session.as_ref().and_then(|s| s.quit.as_ref());
-        let waits = waits.map(|quit| {
-            quit.waiting()
-                .filter(|env| is_server(env))
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        });
-        let Some(servers) = waits.filter(|servers| !servers.is_empty()) else {
+        let Some(asked) = waits.map(|quit| quit.waiting().map(str::to_owned).collect::<Vec<_>>()) else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SERVER_ANSWERS).await;
+            cx.background_executor().timer(STOP_ANSWERS).await;
             // The app may be gone by then.
             let _ = this.update(cx, |this, cx| {
-                for env in servers {
-                    let waits = |quit: &QuitStop| quit.waiting().any(|id| id == env);
-                    let Some(at) = this.env_at(&env) else { continue };
-                    let Some(s) = this.session.as_mut() else { return };
-                    if s.quit.as_ref().is_some_and(waits) {
-                        let result = s.envs[at].give_up_stop();
-                        this.record_stop(at, result, cx);
+                for env in asked {
+                    let quit = this.session.as_ref().and_then(|s| s.quit.as_ref());
+                    if quit.is_some_and(|quit| quit.waiting().any(|id| id == env))
+                        && let Some(at) = this.env_at(&env)
+                    {
+                        this.record_stop(at, StopResult::Unconfirmed, cx);
                     }
                 }
             });
@@ -126,26 +174,21 @@ impl RootView {
         .detach();
     }
 
-    /// Where a running "Quit and stop all terminals" stands; `None` when none runs.
+    /// Where the stop of `Quit zookeepr` stands; `None` when none runs.
     pub fn quit_progress(&self) -> Option<QuitProgress> {
         self.session.as_ref()?.quit.as_ref().map(QuitStop::progress)
     }
 
-    /// One core's answer to the quit-and-stop's `core.stop`: the app exits once every core answered.
+    /// One core's answer to the `core.stop`: the app exits once every core answered.
     pub(super) fn record_stop(&mut self, env: usize, result: StopResult, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let id = s.envs[env].spec.id.clone();
-        // A connection that ended before the answer says nothing about a server's core.
-        let result = match result {
-            StopResult::Unreachable if is_server(&id) => StopResult::Unconfirmed,
-            result => result,
-        };
         if let Some(progress) = s.quit.as_mut().map(|q| q.record(&id, result)) {
             self.settle_quit(progress, cx);
         }
     }
 
-    /// Acts on where the quit-and-stop stands: exits, or asks about what did not stop once there is a window
+    /// Acts on where the stop stands: exits, or asks about what did not stop once there is a window
     /// ([`RootView::follow_unstopped`]).
     fn settle_quit(&mut self, progress: QuitProgress, cx: &mut Context<Self>) {
         match progress {
@@ -191,10 +234,7 @@ impl RootView {
             }
             return;
         }
-        let named: Vec<_> = failed
-            .into_iter()
-            .map(|(id, why)| (self.env_name(&id, cx), why))
-            .collect();
+        let named: Vec<_> = failed.into_iter().map(|(id, why)| (self.env_name(&id), why)).collect();
         self.withdraw_question(window, cx);
         self.dismiss_overlays(cx);
         self.open_dialog(quit_stop::unstopped(&named), window, cx);

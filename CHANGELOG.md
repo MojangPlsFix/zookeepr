@@ -42,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - On Linux, terminals started from an SSH session keep running after you log out.
 - A new version no longer raises a system notification; the rail, the settings page and the tray menu show it.
+- One Quit: it stops this computer's terminals, and they come back at the next start, as after `zookeepr core stop`. It asks when something would be lost.
 
 ### Fixed
 
@@ -56,6 +57,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - With the window closed, zookeepr no longer starts a WSL distro again that you stopped, for example with `wsl --shutdown`.
 - Shutting down the PC leaves no errors about lost terminals, and an agent on Windows that the shutdown ended comes back.
 - A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
+- The tray menu is dark when Windows is.
+- On Windows, ending zookeepr with its whole process tree in the Task Manager no longer ends your terminals.
 
 ## [0.1.0-alpha.5] - 2026-12-24
 

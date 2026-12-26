@@ -62,7 +62,7 @@ pub enum Step {
 pub enum Mode {
     /// `Ctrl+Shift+P`: every action, then the current environment's worktrees.
     Commands,
-    /// A yes/no step (start a stopped distro, quit and stop all terminals): the accept row runs `action`.
+    /// A yes/no step (start a stopped distro): the accept row runs `action`.
     Confirm {
         prompt: Cow<'static, str>,
         action: &'static str,
