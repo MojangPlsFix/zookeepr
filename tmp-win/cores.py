@@ -35,7 +35,7 @@ if WIN:
     head("ZOOKEEPR_HOME there and not here: two cores")
     run("zkuser", r'set "ZOOKEEPR_HOME=C:\zk\out\h" & ' + Z + " core status")
 head("versions of ssh and what it prints about the other side")
-r = subprocess.run(lib.args("zkuser", extra=["-o", "LogLevel=DEBUG1"]) + ["ver"], capture_output=True); print("\n".join(l for l in r.stderr.decode("utf-8", "replace").replace("\r", "").split("\n") if "remote software" in l or "Authenticated" in l or "Authenticating" in l or "Sending command" in l))
+r = subprocess.run([a if a != "LogLevel=ERROR" else "LogLevel=DEBUG1" for a in lib.args("zkuser")] + ["ver"], capture_output=True); print("\n".join(l for l in r.stderr.decode("utf-8", "replace").replace("\r", "").split("\n") if "remote software" in l or "Authenticated" in l or "Authenticating" in l or "Sending command" in l or "Authenticated" in l))
 head("the Linux command on Windows")
 run("zkuser", """exec /bin/sh -c 't=$(head -c 5; echo .); test "$(printf %s "${t%.}" | cksum)" = "1 5" || { echo "no" >&2; exit 1; }; eval "${t%.}"' zookeepr-connect""", inp=b"hello")
 head("deploy")

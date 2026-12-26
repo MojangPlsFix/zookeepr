@@ -56,6 +56,9 @@ except OSError as e: say("write failed", e)
 w = pump(time.time() + 45, lambda o: "welcome" in o or "refused" in o)
 if w == "end" or w is None:
     say("NO WELCOME; exit", p.poll()); time.sleep(0.5); p.kill(); sys.exit(1)
+if "welcome" in w and any(m == "terminal.new" for m, _ in reqs): reqs.insert(0, ["project.add", {"path": "C:\\zk" if "zookeepr.exe" in " ".join(cmd) else "/root", "folder": True}])
+for m, prm in reqs:
+    if m == "terminal.new": prm.setdefault("cwd", "C:\\zk" if "zookeepr.exe" in " ".join(cmd) else "/root")
 if "welcome" in w:
     x = w["welcome"]
     say("welcome", {k: x.get(k) for k in ("build", "pid", "live_terminals", "persistence", "warnings", "harnesses", "features")}, x["env"])
@@ -63,6 +66,7 @@ else: say(w)
 term = stream = None
 for n, (m, prm) in enumerate(reqs, 1):
     if m == "sleep": pump(time.time() + prm); continue
+    if m in ("input", "echo") and stream is None: say(m, "skipped, no stream"); continue
     if m == "input": send(stream, 1, prm.encode()); say("typed", repr(prm)); continue
     if m == "echo":
         lat = []
@@ -80,7 +84,7 @@ for n, (m, prm) in enumerate(reqs, 1):
     if m == "terminal.new" and isinstance(ok, dict): term = ok.get("id") or ok.get("terminal", {}).get("id")
     if m == "terminal.attach" and isinstance(ok, dict): stream = ok["stream"]
     if m == "terminal.read" and isinstance(ok, dict): say(m, "->", json.dumps(ok, ensure_ascii=False)[:6000])
-    else: say(m, f"{(time.time()-a)*1000:.1f} ms ->", json.dumps(r, ensure_ascii=False)[:900])
+    else: say(m, f"{(time.time()-a)*1000:.1f} ms ->", json.dumps(r, ensure_ascii=False)[:500])
 pump(time.time() + stay)
 if out: say("stream bytes", len(out), "tail", repr(out[-300:].decode("utf-8", "replace")))
 p.stdin.close()

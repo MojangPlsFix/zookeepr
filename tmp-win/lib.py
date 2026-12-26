@@ -39,13 +39,19 @@ def ps(user, script, auth="key", **k):
     import base64
     enc = base64.b64encode(("$ProgressPreference='SilentlyContinue';" + script).encode("utf-16-le")).decode()
     show = k.pop("show", True)
-    if show: print("--- ps:", script)
-    return run(user, "powershell -NoProfile -NonInteractive -EncodedCommand " + enc, auth, show=show, **k)
+    r = run(user, "powershell -NoProfile -NonInteractive -InputFormat None -OutputFormat Text -EncodedCommand " + enc, auth, show=False, **k)
+    if show:
+        print(f"--- ps as {user}: {script}\n    rc={r[0]}", flush=True)
+        for b in r[1:]:
+            for l in b.decode("utf-8", "replace").replace("\r", "").split("\n"):
+                if l.strip() and not l.startswith("#< CLIXML"): print("    " + l[:900], flush=True)
+    return r
 def put(user, local, remote, auth="key"):
     data = open(local, "rb").read()
     s = f"$i=[Console]::OpenStandardInput();$o=[IO.File]::Create('{remote}');$i.CopyTo($o);$o.Close();(Get-Item '{remote}').Length"
     t = time.time(); r = ps(user, s, auth, inp=data, timeout=300, show=False)
     print(f"put {remote}: {len(data)} bytes, answer {r[1].strip()!r} rc {r[0]} in {time.time()-t:.1f}s {r[2][-300:]!r}", flush=True)
+PROJ = ["project.add", {"path": "C:\\zk", "folder": True}]
 def client(user, stay, reqs, cmd, auth="key", timeout=120, events=False):
     print(f"--- client over ssh as {user}/{auth}: {cmd}", flush=True)
     a = [sys.executable, os.path.join(HERE, "zkclient.py")] + (["--events"] if events else []) + [str(stay), json.dumps(reqs), "--"] + args(user, auth) + [cmd]
@@ -53,7 +59,7 @@ def client(user, stay, reqs, cmd, auth="key", timeout=120, events=False):
     print("    " + (r.stdout + r.stderr).decode("utf-8", "replace").replace("\r", "").replace("\n", "\n    "), flush=True)
 def procs(names=("ctx.exe", "zookeepr.exe", "OpenConsole.exe", "conhost.exe", "cmd.exe", "powershell.exe", "ping.exe")):
     q = " or ".join(f"name='{n}'" for n in names)
-    ps(CTL, f"Get-CimInstance Win32_Process -Filter \"{q}\" | ForEach-Object {{ $o = Invoke-CimMethod $_ GetOwner; if ($o.User -like 'zk*' -or $_.CommandLine -match 'zookeepr|ctx') {{ '{{0}} pid={{1}} ppid={{2}} s={{3}} {{4}} | {{5}}' -f $o.User, $_.ProcessId, $_.ParentProcessId, $_.SessionId, $_.Name, $_.CommandLine }} }}")
+    ps(CTL, f"Get-CimInstance Win32_Process -Filter \"{q}\" | ForEach-Object {{ $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; if ($o.User -like 'zk*' -or $_.CommandLine -match 'zookeepr|ctx') {{ '{{0}} pid={{1}} ppid={{2}} s={{3}} {{4}} | {{5}}' -f $o.User, $_.ProcessId, $_.ParentProcessId, $_.SessionId, $_.Name, $_.CommandLine }} }}")
 def beats():
     ps(CTL, "Get-Date -Format HH:mm:ss; Get-ChildItem C:\\zk\\out\\*.beat | Sort-Object Name | ForEach-Object { $age=[int]((Get-Date)-$_.LastWriteTime).TotalSeconds; '{0,-46} {1} ({2} s ago)' -f $_.BaseName, $(if ($age -le 3) {'ALIVE'} else {'dead'}), $age }")
 def killall(): ps(CTL, "Get-Process ctx,zookeepr -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1; Remove-Item C:\\zk\\out\\* -Force -ErrorAction SilentlyContinue", show=False)

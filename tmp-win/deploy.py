@@ -5,9 +5,9 @@ FILES = ["zookeepr.exe", "ghostty-vt.dll", "conpty\\conpty.dll", "conpty\\x64\\O
 def starter(n):
     # Reads exactly n bytes itself: [Console]::In would read ahead into the files.
     s = f"$ProgressPreference='SilentlyContinue';$i=[Console]::OpenStandardInput();$b=New-Object byte[] {n};$o=0;while($o -lt {n}){{$r=$i.Read($b,$o,{n}-$o);if($r -le 0){{exit 9}};$o+=$r}};iex([Text.Encoding]::UTF8.GetString($b))"
-    return "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + base64.b64encode(s.encode("utf-16-le")).decode()
+    return "powershell -NoProfile -NonInteractive -InputFormat None -ExecutionPolicy Bypass -EncodedCommand " + base64.b64encode(s.encode("utf-16-le")).decode()
 def fast(key, nonce, slow):
-    return f"cmd /d /c \"cd /d %LOCALAPPDATA%\\zookeepr\\core\\{key}&if exist ..\\{key}\\zookeepr.exe (echo {nonce} ready&zookeepr core connect) else {slow}\""
+    return f"cmd /d /c \"cd /d %LOCALAPPDATA%\\zookeepr\\core\\{key}&if exist ..\\{key}\\zookeepr.exe (echo {nonce} ready&zookeepr core connect) else (echo {nonce} script&{slow})\""
 def go(lib, user, auth, src, key="spike-00000001", usefast=False, flip=False, cut=None):
     nonce = secrets.token_hex(8); data = []; spec = []
     for f in FILES:
@@ -18,7 +18,7 @@ def go(lib, user, auth, src, key="spike-00000001", usefast=False, flip=False, cu
     if usefast: cmd = fast(key, nonce, cmd)
     t = time.time(); p = subprocess.Popen(lib.args(user, auth) + [cmd], stdin=-1, stdout=-1, stderr=-1, env=lib.env(auth), bufsize=0)
     errs = []; threading.Thread(target=lambda: [errs.append(l.decode("utf-8", "replace").rstrip()) for l in p.stderr], daemon=True).start()
-    timer = threading.Timer(120, p.kill); timer.start()
+    timer = threading.Timer(60, p.kill); timer.start()
     def lap(x): print(f"    [{time.time()-t:6.2f}] {x}", flush=True)
     print(f"--- deploy as {user}/{auth} fast={usefast} flip={flip} cut={cut}; command is {len(cmd)} chars, script {len(raw)}", flush=True)
     sent = 0
@@ -36,6 +36,7 @@ def go(lib, user, auth, src, key="spike-00000001", usefast=False, flip=False, cu
     while True:
         a, noise = answer(); lap(f"answer {a!r}, before it {noise[:300]!r}")
         if a is None: break
+        if a.startswith("script"): p.stdin.write(raw); continue
         if a.startswith("missing"):
             blob = b"".join(data)
             if flip: blob = blob[:5000] + bytes([blob[5000] ^ 1]) + blob[5001:]
@@ -58,7 +59,7 @@ def go(lib, user, auth, src, key="spike-00000001", usefast=False, flip=False, cu
         try:
             msg({"hello": {"proto": 2, "client": "app", "build": "0.1.0+00000000", "features": []}})
             n = struct.unpack("<IBI", exact(9))[2]; w = json.loads(exact(n)); lap("first message " + json.dumps(w)[:260])
-            msg({"id": 1, "m": "terminal.new", "p": {"argv": ["cmd", "/c", "ver"]}})
+            msg({"id": 1, "m": "core.status", "p": {}})
             seen = 0
             while seen < 1:
                 h = struct.unpack("<IBI", exact(9)); b = exact(h[2])
