@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::ptr;
 
 use ghostty_vt_sys::*;
-use zookeepr_proto::picture::{self, STAMP_COMMAND_MAX, STAMP_PLACES_MAX, StampCommand, stamp_command};
+use zookeepr_proto::picture::{self, STAMP_COMMAND_MAX, STAMP_PLACES_MAX, Stamp, StampCommand, stamp_command};
 
 use crate::terminal::{Error, Terminal, check};
 use crate::text::{blank_selection, optional};
@@ -23,6 +23,9 @@ use crate::text::{blank_selection, optional};
 pub(crate) const STAMPS_MAX: u64 = 16 << 20;
 /// How many stamps come in on a screen before what became of the ones before them is looked at.
 const SWEEP_AFTER: u32 = 1024;
+/// The most places on a screen. The core has fewer ([`STAMP_PLACES_MAX`]) and says when one goes, but not when its row leaves
+/// the core's scrollback, which can be shorter than a viewer's.
+const PLACES_MAX: usize = 4 * STAMP_PLACES_MAX;
 
 /// What a program wrote, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,7 +188,7 @@ impl Terminal {
 
     /// Deletes the images of the active `screen` that show nowhere any more, and counts the places of the others.
     fn sweep(&mut self, screen: usize) {
-        let Ok(places) = placements(self.raw_terminal()) else {
+        let Ok(places) = placements(self.raw_terminal(), |_| true) else {
             return;
         };
         let shows = |place: &&Placed| place.in_text || place.at.is_some();
@@ -199,7 +202,7 @@ impl Terminal {
         let stamped = &mut self.stamped[screen];
         stamped.images = images.intersection(&live).copied().collect();
         stamped.since = 0;
-        stamped.full = left > STAMP_PLACES_MAX;
+        stamped.full = left > PLACES_MAX;
     }
 
     fn split_write(&mut self, mut bytes: &[u8], max: usize, on: &mut dyn FnMut(&mut Terminal, Output<'_>)) {
@@ -312,7 +315,15 @@ impl Terminal {
 
     /// The stamps of the active screen.
     pub fn stamps(&self) -> Result<Vec<Placed>, Error> {
-        placements(self.raw_terminal())
+        placements(self.raw_terminal(), |_| true)
+    }
+
+    /// Those from image `first` on that the active screen shows at cells, by their numbers, and what each says.
+    pub fn stamps_from(&self, first: u32) -> Result<Vec<(Placed, Stamp)>, Error> {
+        let placed = placements(self.raw_terminal(), |image| image >= first)?;
+        let shown = placed.into_iter().filter(|placed| placed.at.is_some());
+        let read = |placed: Placed| Some((placed, Stamp::read(&pixels(self.raw_terminal(), placed.image)?)?));
+        Ok(shown.filter_map(read).collect())
     }
 }
 
@@ -407,8 +418,8 @@ impl Drop for Placements {
     }
 }
 
-/// The placements on the active screen of the live `terminal`, by image and placement.
-pub(crate) fn placements(terminal: GhosttyTerminal) -> Result<Vec<Placed>, Error> {
+/// The placements on the active screen of the live `terminal` whose image is `wanted`, by image and placement.
+pub(crate) fn placements(terminal: GhosttyTerminal, wanted: impl Fn(u32) -> bool) -> Result<Vec<Placed>, Error> {
     // Empty for as long as nothing was ever placed, which is every terminal without pictures.
     let Some(graphics) = storage(terminal).filter(|_| generation(terminal).is_some_and(|generation| generation > 0))
     else {
@@ -432,6 +443,9 @@ pub(crate) fn placements(terminal: GhosttyTerminal) -> Result<Vec<Placed>, Error
     // SAFETY: the iterator is live and the terminal unchanged since it was filled.
     while unsafe { ghostty_kitty_graphics_placement_next(all.0) } {
         let image = all.get(GhosttyKittyGraphicsPlacementData_GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IMAGE_ID)?;
+        if !wanted(image) {
+            continue;
+        }
         // SAFETY: the storage is live; an unknown id gives NULL, which `placement_rect` answers with an error.
         let handle = unsafe { ghostty_kitty_graphics_image(graphics, image) };
         let crop = (

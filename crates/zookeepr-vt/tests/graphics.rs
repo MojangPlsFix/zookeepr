@@ -153,6 +153,35 @@ fn stamps_do_not_pile_up() {
     assert!(images < 2000 * 60, "{images}");
 }
 
+/// A program that draws an animation leaves every frame under the next one: the newest is on top, for one that attaches too.
+#[test]
+fn of_pictures_over_one_another_the_newest_is_on_top() {
+    let mut t = term(20, 6);
+    let key = |n: u32| PictureKey(std::array::from_fn(|at| n.to_be_bytes()[at % 4]));
+    let put = |id: u32, z: i32| {
+        let stamp = Stamp {
+            key: key(id),
+            ..stamp(2)
+        };
+        let place = Place::Cursor { z, crop: None };
+        [picture::store(id, &stamp.pixels()), picture::place(id, 1, 2, 2, place)].concat()
+    };
+    for id in 1000..1100 {
+        t.write(&put(id, 0));
+        let keys: Vec<PictureKey> = pictures(&mut t).iter().map(|picture| picture.key).collect();
+        assert_eq!(keys, (1000..=id).map(key).collect::<Vec<_>>());
+    }
+    t.write(&put(1, 5));
+    t.write(&put(2, -5));
+    let keys: Vec<PictureKey> = pictures(&mut t).iter().map(|picture| picture.key).collect();
+    assert_eq!(
+        (keys[0], keys[1], keys[101]),
+        (key(2), key(1000), key(1)),
+        "z comes first"
+    );
+    assert_eq!(pictures(&mut repainted(&t, usize::MAX)), pictures(&mut t));
+}
+
 #[test]
 fn places_have_an_end() {
     let mut t = term(20, 4);
@@ -162,7 +191,7 @@ fn places_have_an_end() {
         t.write(b"\x1b_Ga=p,i=7,c=1,r=1\x1b\\");
     }
     let full = t.stamps().unwrap().len();
-    assert!((4096..4096 + 1024).contains(&full), "{full}");
+    assert!((16384..16384 + 1024).contains(&full), "{full}");
     // There is room again once they are gone.
     t.write(&picture::delete(7));
     t.write(&picture::store(8, &stamp(1).pixels()));

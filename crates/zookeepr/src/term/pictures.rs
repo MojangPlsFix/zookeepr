@@ -45,6 +45,11 @@ const STAMP_BYTES_MAX: usize = 1 << 20;
 const AT_CELL_BYTES: usize = 112;
 /// What a place in the text takes, at most, with an image of its own.
 const IN_TEXT_BYTES: usize = 208;
+/// How many pictures of one z show on exactly the same cells. A program that draws an animation this way leaves every frame
+/// behind; more than one stays for what shines through, and for a viewer to show while it waits for the newest.
+const LAYERS_MAX: usize = 4;
+/// Among how many of the newest stamps those are looked for.
+const LAYERS_AMONG: usize = 64;
 /// The numbers of the stamps placed at a cell. A program's own are where its text says so, under the program's number.
 const STAMP_IDS: std::ops::RangeInclusive<u32> = 0xe000_0000..=0xffff_fffe;
 /// The placement of a text stamp whose program named none.
@@ -539,6 +544,13 @@ impl Pictures {
                 on.stamps.remove(&gone);
                 io.stamp(vt, &picture::delete(gone));
             }
+            let z = keys.signed(b'z');
+            let newest = on.stamps.keys().nth_back(LAYERS_AMONG - 1).or(on.stamps.keys().next());
+            let under = newest.map_or_else(Vec::new, |&first| spot.under(vt, first, z));
+            for &gone in &under[..under.len().saturating_sub(LAYERS_MAX - 1)] {
+                on.stamps.remove(&gone);
+                io.stamp(vt, &picture::delete(gone));
+            }
             let number = on.free_stamp(&mut self.state.next_stamp);
             let store = picture::store(number, &stamp.pixels());
             let bytes = store.len() + AT_CELL_BYTES;
@@ -553,10 +565,7 @@ impl Pictures {
             };
             on.stamps.insert(number, shown);
             io.stamp(vt, &store);
-            let place = Place::Cursor {
-                z: keys.signed(b'z'),
-                crop: None,
-            };
+            let place = Place::Cursor { z, crop: None };
             io.stamp(vt, &picture::place(number, 1, spot.cols, spot.rows, place));
             if keys.get(b'C') != 1 {
                 let past = spot.past(vt);

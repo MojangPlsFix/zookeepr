@@ -299,6 +299,73 @@ fn parts_of_pictures_have_a_limit() {
     assert!(pictures.next_job().is_some());
 }
 
+/// The same for pictures that all stay on the screen, each new one before the others.
+#[test]
+fn parts_of_pictures_on_the_screen_have_a_limit() {
+    let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
+    let third = part(30 << 20, &vec![0; 10 << 20]);
+    for n in 1..=9 {
+        let wants: Vec<(u8, Size)> = (1..=n).rev().map(|n| (n, SIZE)).collect();
+        paint(&mut pictures, 0, &wants);
+        assert_eq!(asked(&mut pictures, now), [(0, n, 0)]);
+        pictures.arrived(0, key(n), Some(&third), now);
+        let coming = pictures.files.values().map(|file| match file {
+            Kept::Coming { data, .. } => data.len(),
+            _ => 0,
+        });
+        assert!(coming.sum::<usize>() <= FILES_NEEDED_MAX, "{n}");
+        assert_eq!(
+            asked(&mut pictures, now),
+            [(0, n, 10 << 20)],
+            "the first of them goes on"
+        );
+        pictures.asked.clear();
+    }
+    let left = |n: u8| pictures.files.contains_key(&Id { env: 0, key: key(n) });
+    assert!(left(9) && left(8) && !left(1), "the last in line go");
+}
+
+/// Two that do not fit together wait for each other, and neither is asked for twice.
+#[test]
+fn two_large_pictures_come_once_each() {
+    let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
+    let (size, first) = (20 << 20, vec![0; PICTURE_PART_MAX]);
+    let rest = vec![0; size - PICTURE_PART_MAX];
+    paint(&mut pictures, 0, &[(1, SIZE), (2, SIZE), (3, SIZE)]);
+    for (n, data) in [(1, &first), (1, &rest), (2, &first)] {
+        let from = if data.len() == first.len() {
+            0
+        } else {
+            first.len() as u32
+        };
+        assert_eq!(asked(&mut pictures, now), [(0, n, from)]);
+        pictures.arrived(0, key(n), Some(&part(size, data)), now);
+    }
+    // The second waits until the first is made; a small one passes it.
+    assert_eq!(asked(&mut pictures, now), [(0, 3, 0)]);
+    pictures.arrived(0, key(3), Some(&part(3, &[0; 3])), now);
+    assert_eq!(asked(&mut pictures, now), []);
+    let job = pictures.next_job().expect("the first");
+    assert_eq!(job.id.key, key(1));
+    pictures.made(&job, Some(1));
+    assert_eq!(
+        asked(&mut pictures, now),
+        [(0, 2, first.len() as u32)],
+        "it goes on where it was"
+    );
+    pictures.arrived(0, key(2), Some(&part(size, &rest)), now);
+    assert_eq!(asked(&mut pictures, now), []);
+    for n in [2, 3] {
+        let job = pictures.next_job().expect("a job");
+        assert_eq!(job.id.key, key(n));
+        pictures.made(&job, Some(n.into()));
+    }
+    assert_eq!(
+        paint(&mut pictures, 0, &[(1, SIZE), (2, SIZE), (3, SIZE)]),
+        [Some(1), Some(2), Some(3)]
+    );
+}
+
 /// A great many tiny files have an end.
 #[test]
 fn small_files_count_too() {

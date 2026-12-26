@@ -16,6 +16,19 @@ pub(super) struct Spot {
 }
 
 impl Spot {
+    /// Which of the stamps from number `first` on show at the cursor exactly where this would, at the same `z`; the oldest first.
+    pub fn under(&self, vt: &Terminal, first: u32, z: i32) -> Vec<u32> {
+        let (Ok((x, y)), Ok(above)) = (vt.cursor(), vt.scrollback_rows()) else {
+            return Vec::new();
+        };
+        let at = (x, above as u32 + u32::from(y));
+        let shown = vt.stamps_from(first).unwrap_or_default().into_iter();
+        let same = shown.filter(|(placed, stamp)| {
+            (placed.at, placed.z) == (Some(at), z) && (stamp.size, stamp.offset) == (self.size, self.offset)
+        });
+        same.map(|(placed, _)| placed.image).collect()
+    }
+
     /// What moves the cursor from the picture's first cell to the right of its last row, or below it at the edge.
     pub fn past(&self, vt: &Terminal) -> Vec<u8> {
         let (Ok((x, y)), Ok((cols, rows))) = (vt.cursor(), vt.size()) else {
