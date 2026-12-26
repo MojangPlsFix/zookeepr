@@ -693,10 +693,7 @@ impl Pictures {
             return BTreeSet::new();
         }
         self.placed = 0;
-        if generation == 0 && was == 0 {
-            // Nothing was ever placed on it, whatever was sent.
-            return BTreeSet::new();
-        }
+        // One on which nothing was ever placed does not come here: its count did not change.
         if generation == 0 {
             // A full reset, which leaves the alternate screen too; or a new alternate screen.
             self.state.screens[screen..].fill_with(Screen::default);
@@ -779,21 +776,16 @@ impl Screen {
         let mut left = at_cells + self.in_text.len() * IN_TEXT_BYTES;
         let mut gone = Vec::new();
         while self.stamps.len() + self.in_text.len() >= STAMP_PLACES_MAX || left + bytes > STAMP_BYTES_MAX {
-            // Their numbers go up; half a billion later they start again.
-            let at_cell = self.stamps.first_key_value().map(|(&stamp, shown)| (stamp, *shown));
             let in_text = self.in_text.first().map_or(u64::MAX, |place| place.order);
-            match at_cell {
-                Some((stamp, shown)) if shown.order < in_text => {
-                    self.stamps.remove(&stamp);
-                    left -= shown.bytes as usize;
-                    gone.push(picture::delete(stamp));
-                }
-                _ if self.in_text.is_empty() => break,
-                _ => {
-                    let place = self.in_text.remove(0);
-                    left -= IN_TEXT_BYTES;
-                    gone.push(picture::delete_placement(place.image, place.placement));
-                }
+            // Their numbers go up; half a billion later they start again.
+            if let Some(oldest) = self.stamps.first_entry().filter(|stamp| stamp.get().order <= in_text) {
+                let (stamp, shown) = oldest.remove_entry();
+                left -= shown.bytes as usize;
+                gone.push(picture::delete(stamp));
+            } else {
+                let place = self.in_text.remove(0);
+                left -= IN_TEXT_BYTES;
+                gone.push(picture::delete_placement(place.image, place.placement));
             }
         }
         gone

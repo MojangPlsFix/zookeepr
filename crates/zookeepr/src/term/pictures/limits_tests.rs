@@ -42,6 +42,89 @@ fn a_flood_leaves_the_newest() {
     assert_eq!(rig.viewer.stamps().expect("stamps").len(), STAMP_PLACES_MAX);
 }
 
+/// Exactly as much goes as must, and whichever came first of both kinds.
+#[test]
+fn the_oldest_places_go_until_there_is_room() {
+    let screen = |at_cells: u32, in_text: u32| {
+        let mut on = Screen::default();
+        // At cells the odd ones, in the text the even ones, as long as there are both.
+        for n in 0..at_cells {
+            let shown = Shown {
+                image: 1,
+                placement: 0,
+                order: u64::from(2 * n + 1),
+                bytes: 1000,
+            };
+            on.stamps.insert(100 + n, shown);
+        }
+        on.in_text.extend((0..in_text).map(|n| InText {
+            image: 2,
+            placement: 100 + n,
+            order: u64::from(2 * n + 2),
+        }));
+        on
+    };
+    let left = |on: &Screen| (on.stamps.len(), on.in_text.len());
+    let taken = 10 * (1000 + IN_TEXT_BYTES);
+    let mut on = screen(10, 10);
+    assert_eq!(on.make_room(STAMP_BYTES_MAX - taken), [[0u8; 0]; 0], "just enough");
+    let gone = on.make_room(STAMP_BYTES_MAX - taken + 1);
+    assert_eq!((gone, left(&on)), (vec![picture::delete(100)], (9, 10)));
+    let gone = on.make_room(STAMP_BYTES_MAX - taken + 1000 + 1);
+    assert_eq!((gone, left(&on)), (vec![picture::delete_placement(2, 100)], (9, 9)));
+    let gone = on.make_room(STAMP_BYTES_MAX - taken + 1000 + IN_TEXT_BYTES + 1000 + IN_TEXT_BYTES);
+    let both = vec![picture::delete(101), picture::delete_placement(2, 101)];
+    assert_eq!((gone, left(&on)), (both, (8, 8)));
+
+    // By their number.
+    let mut on = screen(0, STAMP_PLACES_MAX as u32 - 1);
+    assert_eq!(on.make_room(1), [[0u8; 0]; 0]);
+    let mut on = screen(1, STAMP_PLACES_MAX as u32 - 1);
+    assert_eq!(on.make_room(1), [picture::delete(100)]);
+}
+
+/// Whatever room there is, a handover keeps to it.
+#[test]
+fn a_handover_keeps_to_its_room() {
+    let mut rig = Rig::new();
+    rig.send("a=t,f=100,i=1", &png(10, 20));
+    rig.send("a=T,f=100,i=9,m=1", &[7; 900]);
+    rig.feed(format!("\x1b_Gm=1;{}", "A".repeat(3000)).as_bytes());
+    let all = rig.pictures.hand_over(&rig.vt, usize::MAX).len();
+    let mut lengths: Vec<usize> = (0..=all)
+        .map(|max| rig.pictures.hand_over(&rig.vt, max).len())
+        .collect();
+    assert!(lengths.iter().enumerate().all(|(max, &len)| len <= max));
+    lengths.dedup();
+    // Nothing; the command's keys; with what is known; and the picture; then with all that came, and the picture.
+    assert_eq!(lengths.len(), 6, "{lengths:?}");
+    assert!(lengths.is_sorted());
+    for len in lengths {
+        assert_eq!(rig.pictures.hand_over(&rig.vt, len).len(), len, "with just enough");
+    }
+}
+
+/// omp places its pictures in the text again with every redraw: that costs a viewer one short command.
+#[test]
+fn a_place_in_the_text_again_sends_no_stamp_again() {
+    let mut rig = Rig::new();
+    rig.send("a=t,f=100,q=2,i=1", &png(30, 30));
+    let mut place = |keys: &str| {
+        let bytes = format!("\x1b_Ga={keys},i=1,q=2\x1b\\");
+        let out = rig.pictures.feed(&mut rig.vt, bytes.as_bytes(), &mut |_| {});
+        let out = String::from_utf8_lossy(&out).into_owned();
+        let left = rig.pictures.state.screens[0].in_text.len();
+        assert_eq!(rig.vt.stamps().expect("stamps").len(), left);
+        (out.matches("a=t").count(), out.matches("a=p").count(), left)
+    };
+    assert_eq!(place("p,U=1,c=2,r=1,p=5"), (1, 1, 1));
+    assert_eq!(place("p,U=1,c=2,r=1,p=5"), (0, 1, 1));
+    assert_eq!(place("p,U=1,c=2,r=1,p=6"), (0, 1, 2));
+    assert_eq!(place("d,d=i,p=7"), (0, 0, 2));
+    assert_eq!(place("d,d=i,p=5"), (0, 0, 1));
+    assert_eq!(place("d,d=i,p=6"), (0, 0, 0));
+}
+
 /// A few bytes ask for a place of 2,000 rows, whose stamp has thousands: what a repaint takes of them has its limit.
 #[test]
 fn the_stamps_of_a_screen_have_a_size() {

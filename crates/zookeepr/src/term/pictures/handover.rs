@@ -12,15 +12,15 @@ use crate::core::holder_proto::{MAX_PAYLOAD, Screen};
 
 /// The room a handover leaves for what is known of the pictures beside them: the most images and places of both screens.
 const STATE_ROOM: usize = 2 << 20;
-/// The size in front of a [`Screen`]'s paint.
-const SCREEN_SIZE: usize = 4;
+/// The most a [`Screen`]'s paint takes in a frame: its size stands in front.
+const PAINT_MAX: usize = MAX_PAYLOAD - 4;
 
 /// What the next core needs of a terminal: its pictures, and the repaint of `vt` with as much of the history as fits. Never
 /// more than a frame to the holder takes: it would leave the core for that, and with it every other terminal's handover
 /// would be lost. `None` where not even the screen fits: that terminal comes back from its last output.
 pub fn screen(vt: &Terminal, pictures: &Pictures) -> Option<Screen> {
-    let paint = vt.repaint_within(MAX_PAYLOAD - SCREEN_SIZE - STATE_ROOM).ok()??;
-    let mut bytes = pictures.hand_over(vt, MAX_PAYLOAD - SCREEN_SIZE - paint.bytes.len());
+    let paint = vt.repaint_within(PAINT_MAX - STATE_ROOM).ok()??;
+    let mut bytes = pictures.hand_over(vt, PAINT_MAX - paint.bytes.len());
     bytes.extend(paint.bytes);
     Some(Screen {
         cols: paint.cols,
@@ -189,5 +189,64 @@ pub fn starts_inside(output: &[u8]) -> bool {
     match output.iter().position(|b| !data(b)) {
         Some(end) => output[end..].starts_with(END),
         None => output.len() >= 4096,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{IMAGES_MAX, Image, InText, STAMP_PLACES_MAX, Shown};
+    use super::*;
+
+    #[test]
+    fn a_paint_as_large_as_it_may_be_is_a_frame_as_large_as_it_may_be() {
+        let screen = Screen {
+            cols: 1,
+            rows: 1,
+            paint: vec![0; PAINT_MAX],
+        };
+        assert_eq!(screen.encode().len(), MAX_PAYLOAD);
+    }
+
+    /// Beside the largest repaint there is room for the most images and places a terminal has, their numbers as long as can be.
+    #[test]
+    fn what_is_known_of_pictures_fits() {
+        let mut pictures = Pictures::new();
+        let (long, n) = (u32::MAX, u64::MAX);
+        for on in &mut pictures.state.screens {
+            for id in 0..IMAGES_MAX as u32 {
+                let image = Image {
+                    key: PictureKey([255; 16]),
+                    width: long,
+                    height: long,
+                    number: long,
+                    unnamed: false,
+                    order: n,
+                };
+                on.images.insert(long - id, image);
+            }
+            for id in 0..STAMP_PLACES_MAX as u32 {
+                let shown = Shown {
+                    image: long,
+                    placement: long,
+                    order: n,
+                    bytes: long,
+                };
+                on.stamps.insert(long - id, shown);
+            }
+        }
+        let mut vt = Terminal::new(20, 8, zookeepr_vt::Hooks::new()).expect("a terminal");
+        vt.enable_pictures().expect("pictures");
+        let most = pictures.hand_over(&vt, usize::MAX).len();
+        assert!(most < STATE_ROOM, "{most}");
+        for on in &mut pictures.state.screens {
+            on.stamps.clear();
+            let place = InText {
+                image: long,
+                placement: long,
+                order: n,
+            };
+            on.in_text = vec![place; STAMP_PLACES_MAX];
+        }
+        assert!(pictures.hand_over(&vt, usize::MAX).len() < STATE_ROOM);
     }
 }
