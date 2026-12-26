@@ -9,16 +9,20 @@
 // bindgen names C enum values `<Enum>_<VARIANT>`.
 #![allow(non_upper_case_globals)]
 
+use std::collections::HashSet;
 use std::ptr;
 
 use ghostty_vt_sys::*;
-use zookeepr_proto::picture::{STAMP_COMMAND_MAX, is_stamp};
+use zookeepr_proto::picture::{self, STAMP_COMMAND_MAX, STAMP_PLACES_MAX, StampCommand, stamp_command};
 
 use crate::terminal::{Error, Terminal, check};
 use crate::text::{blank_selection, optional};
 
-/// The bytes of stamps one screen holds.
-pub(crate) const STAMPS_MAX: u64 = 32 << 20;
+/// The bytes of stamps one screen holds: more than its places and those between two sweeps take, so that libghostty never
+/// has to choose what goes.
+pub(crate) const STAMPS_MAX: u64 = 16 << 20;
+/// How many stamps come in on a screen before what became of the ones before them is looked at.
+const SWEEP_AFTER: u32 = 1024;
 
 /// What a program wrote, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +56,20 @@ pub(crate) enum Split {
     /// A string began that is a graphics command if its first byte is `G`.
     Opened,
     Command(Unfinished),
+}
+
+/// What came in of stamps on one screen. libghostty keeps an image whose row went out of the scrollback, and every place it
+/// ever got: left alone, each new one costs more than the one before.
+#[derive(Debug, Default)]
+pub(crate) struct Stamped {
+    /// The images it may still have.
+    images: HashSet<u32>,
+    /// The last image that came: its place may be yet to come.
+    last: u32,
+    /// Stamps since the last sweep.
+    since: u32,
+    /// It has as many places as it may: new ones are dropped until the next sweep finds room.
+    full: bool,
 }
 
 /// Whether `byte` ends an APC string, as libghostty's parser has it.
@@ -138,11 +156,50 @@ impl Terminal {
     pub(crate) fn write_stamps(&mut self, bytes: &[u8]) {
         self.split_write(bytes, STAMP_COMMAND_MAX, &mut |term, output| {
             if let Output::Graphics(command) = output
-                && is_stamp(&command)
+                && let Some(does) = stamp_command(&command)
+                && term.takes(does)
             {
                 term.write_raw(&[b"\x1b_G", &command[..], b"\x1b\\"].concat());
             }
         });
+    }
+
+    /// Whether a stamp's command goes to libghostty: a place only while there is room for one.
+    fn takes(&mut self, command: StampCommand) -> bool {
+        if command == StampCommand::Delete {
+            return true;
+        }
+        let screen = usize::from(self.is_alt_screen().unwrap_or(false));
+        self.stamped[screen].since += 1;
+        if self.stamped[screen].since >= SWEEP_AFTER {
+            self.sweep(screen);
+        }
+        let stamped = &mut self.stamped[screen];
+        if let StampCommand::Store(id) = command {
+            stamped.images.insert(id);
+            stamped.last = id;
+            return true;
+        }
+        !stamped.full
+    }
+
+    /// Deletes the images of the active `screen` that show nowhere any more, and counts the places of the others.
+    fn sweep(&mut self, screen: usize) {
+        let Ok(places) = placements(self.raw_terminal()) else {
+            return;
+        };
+        let shows = |place: &&Placed| place.in_text || place.at.is_some();
+        let mut live: HashSet<u32> = places.iter().filter(shows).map(|place| place.image).collect();
+        live.insert(self.stamped[screen].last);
+        let images = std::mem::take(&mut self.stamped[screen].images);
+        for &gone in images.difference(&live) {
+            self.write_raw(&picture::delete(gone));
+        }
+        let left = places.iter().filter(|place| live.contains(&place.image)).count();
+        let stamped = &mut self.stamped[screen];
+        stamped.images = images.intersection(&live).copied().collect();
+        stamped.since = 0;
+        stamped.full = left > STAMP_PLACES_MAX;
     }
 
     fn split_write(&mut self, mut bytes: &[u8], max: usize, on: &mut dyn FnMut(&mut Terminal, Output<'_>)) {

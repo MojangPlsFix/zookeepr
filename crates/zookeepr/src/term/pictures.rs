@@ -10,6 +10,7 @@
 
 mod command;
 mod handover;
+mod spot;
 mod store;
 
 use std::borrow::Cow;
@@ -21,20 +22,29 @@ use serde::{Deserialize, Serialize};
 use zookeepr_proto::base64;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::picture::{
-    self, CELL_PARTS, PICTURE_MAX_BYTES, PICTURE_MAX_CELLS, PICTURE_PART_MAX, PictureKey, PicturePart, Place, Stamp,
+    self, PICTURE_MAX_BYTES, PICTURE_PART_MAX, PictureKey, PicturePart, Place, STAMP_PLACES_MAX, Stamp,
 };
 use zookeepr_vt::{Output, Terminal};
 
 use command::{Keys, Picture, Refusal};
-pub use handover::starts_inside;
+pub use handover::{screen, starts_inside};
+use spot::Spot;
 use store::Store;
 
-/// The longest command that is read: a picture in one piece, its keys around it.
+/// The most bytes on their way in one terminal, and so the longest command that is read: a picture in one piece, its keys
+/// around it. All terminals together have the store's [`Store::room`].
 const COMMAND_MAX: usize = 48 << 20;
+/// As long a command is read when that room is gone: every one but a picture's.
+const COMMAND_MIN: usize = 64 << 10;
 /// The most pictures one screen of a terminal knows.
 const IMAGES_MAX: usize = 1024;
-/// The most places pictures show in on one screen and its scrollback.
-const PLACES_MAX: usize = 4096;
+/// The most bytes the stamps of one screen and its scrollback take in the stream. A repaint, an attach and a handover have
+/// them all, and one of a tall place takes thousands.
+const STAMP_BYTES_MAX: usize = 1 << 20;
+/// What the place of a stamp takes in a repaint beside its image, at most: its command and what moves the cursor there.
+const AT_CELL_BYTES: usize = 112;
+/// What a place in the text takes, at most, with an image of its own.
+const IN_TEXT_BYTES: usize = 208;
 /// The numbers of the stamps placed at a cell. A program's own are where its text says so, under the program's number.
 const STAMP_IDS: std::ops::RangeInclusive<u32> = 0xe000_0000..=0xffff_fffe;
 /// The placement of a text stamp whose program named none.
@@ -61,6 +71,8 @@ pub struct Pictures {
     seen: [u64; 2],
     /// Places since the VT was last asked.
     placed: u32,
+    /// The bytes on their way the store knows of.
+    coming: usize,
 }
 
 /// What a core hands over to the next one.
@@ -73,6 +85,8 @@ struct State {
     next_stamp: u32,
     /// Counts the images, so the newest of a number is known.
     images: u64,
+    /// Counts the places, so the oldest is known.
+    places: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,8 +95,8 @@ struct Screen {
     images: BTreeMap<u32, Image>,
     /// The stamps at cells.
     stamps: BTreeMap<u32, Shown>,
-    /// The stamps the text places: image and placement.
-    in_text: BTreeSet<(u32, u32)>,
+    /// The stamps the text places, the oldest first.
+    in_text: Vec<InText>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +118,19 @@ struct Shown {
     image: u32,
     /// The program's placement; 0 for none.
     placement: u32,
+    /// Its place in the order they came.
+    order: u64,
+    /// What it takes in the stream.
+    bytes: u32,
+}
+
+/// A stamp the text places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct InText {
+    image: u32,
+    placement: u32,
+    /// As in [`Shown`].
+    order: u64,
 }
 
 /// A picture that comes in parts.
@@ -198,6 +225,7 @@ impl Pictures {
             cell: CELL_PX,
             seen: [0; 2],
             placed: 0,
+            coming: 0,
         }
     }
 
@@ -217,18 +245,37 @@ impl Pictures {
     pub fn feed<'a>(&mut self, vt: &mut Terminal, bytes: &'a [u8], reply: &mut dyn FnMut(&[u8])) -> Cow<'a, [u8]> {
         let mut out = Vec::new();
         let mut whole = false;
-        vt.write_program(bytes, COMMAND_MAX, &mut |vt, output| match output {
+        // Nothing is on its way in most terminals, and one read adds little.
+        let max = if self.coming == 0 {
+            COMMAND_MAX
+        } else {
+            let parts = self.state.loading.as_ref().map_or(0, |loading| loading.data.len());
+            let room = store().room(self.terminal).min(COMMAND_MAX);
+            room.saturating_sub(parts).max(COMMAND_MIN)
+        };
+        vt.write_program(bytes, max, &mut |vt, output| match output {
             Output::Text(text) if text.len() == bytes.len() => whole = true,
             Output::Text(text) => out.extend_from_slice(text),
             Output::Graphics(command) => self.command(vt, &command, &mut Io { out: &mut out, reply }),
             Output::TooLong(start) => self.too_long(&start, &mut Io { out: &mut out, reply }),
         });
         self.look(vt, false);
+        self.count(vt);
         match (whole, out.is_empty()) {
             (true, true) => Cow::Borrowed(bytes),
             // `bytes` only ended a command.
             (true, false) => Cow::Owned([bytes, &out[..]].concat()),
             (false, _) => Cow::Owned(out),
+        }
+    }
+
+    /// Tells the store what is on its way: a command whose end has not come, and the parts before it.
+    fn count(&mut self, vt: &Terminal) {
+        let parts = self.state.loading.as_ref().map_or(0, |loading| loading.data.len());
+        let coming = parts + vt.unfinished().map_or(0, |command| command.bytes.len());
+        if coming != self.coming {
+            store().coming(self.terminal, coming);
+            self.coming = coming;
         }
     }
 
@@ -248,9 +295,14 @@ impl Pictures {
     }
 
     fn too_long(&mut self, start: &[u8], io: &mut Io<'_>) {
-        self.state.loading = None;
+        // A part does not say whose it is.
+        let first = self.state.loading.take();
+        let quiet = first.as_ref().map_or(0, |loading| loading.quiet);
+        let start = first.as_ref().map_or(start, |loading| loading.keys.as_bytes());
         if let Some((keys, _)) = Keys::read(start) {
-            Subject::of(&keys).answer(Err(command::TOO_LARGE), io);
+            let mut subject = Subject::of(&keys);
+            subject.quiet = subject.quiet.max(quiet);
+            subject.answer(Err(command::TOO_LARGE), io);
         }
     }
 
@@ -259,6 +311,8 @@ impl Pictures {
         let Some((keys, data)) = Keys::read(command) else {
             return;
         };
+        // What came before it may have been a reset, or another alternate screen.
+        self.look(vt, false);
         let screen = usize::from(vt.is_alt_screen().unwrap_or(false));
         match keys.letter(b'a', b't') {
             b't' | b'T' | b'f' => self.transmit(vt, screen, &keys, command, data, io),
@@ -335,7 +389,7 @@ impl Pictures {
             }
         };
         loading.quiet = loading.quiet.max(keys.get(b'q'));
-        loading.take(data);
+        loading.take(data, store().room(self.terminal));
         if keys.get(b'm') == 1 {
             self.state.loading = Some(loading);
         } else if let Some((keys, _)) = Keys::read(loading.keys.as_bytes()) {
@@ -409,6 +463,7 @@ impl Pictures {
             order: self.state.images,
         };
         store().put(self.terminal, key, picture);
+        self.coming = 0;
         let images = &mut self.state.screens[screen].images;
         let free = |mut ids: std::ops::RangeFrom<u32>| ids.find(|id| !images.contains_key(id)).unwrap_or(1);
         let id = match (subject.id, image.unnamed) {
@@ -451,35 +506,53 @@ impl Pictures {
             rows: spot.rows,
         };
         let placement = keys.get(b'p');
+        self.state.places += 1;
+        let order = self.state.places;
         if in_text {
             stamp.rows = 0;
             // The program's number may be one of ours.
             if on.stamps.remove(&id).is_some() {
                 io.stamp(vt, &picture::delete(id));
             }
-            if !on.in_text.iter().any(|(of, _)| *of == id) {
+            let placement = if placement == 0 { UNNAMED } else { placement };
+            let before = on.in_text.len();
+            on.in_text
+                .retain(|place| (place.image, place.placement) != (id, placement));
+            let again = on.in_text.len() < before;
+            for gone in on.make_room(IN_TEXT_BYTES) {
+                io.stamp(vt, &gone);
+            }
+            if !again && !on.in_text.iter().any(|place| place.image == id) {
                 io.stamp(vt, &picture::store(id, &stamp.pixels()));
             }
-            let placement = if placement == 0 { UNNAMED } else { placement };
-            on.in_text.insert((id, placement));
+            on.in_text.push(InText {
+                image: id,
+                placement,
+                order,
+            });
             io.stamp(vt, &picture::place(id, placement, spot.cols, spot.rows, Place::Text));
-            if on.in_text.len() > PLACES_MAX
-                && let Some((image, placement)) = on.in_text.pop_first()
-            {
-                io.stamp(vt, &picture::delete_placement(image, placement));
-            }
         } else {
-            let shown = Shown { image: id, placement };
-            let again = on.stamps.iter().find(|(_, was)| placement > 0 && **was == shown);
-            let gone = again.map(|(&stamp, _)| stamp);
-            let too_many = || on.stamps.first_key_value().map(|(&stamp, _)| stamp);
-            if let Some(gone) = gone.or_else(|| (on.stamps.len() >= PLACES_MAX).then(too_many).flatten()) {
+            let same = |(_, was): &(&u32, &Shown)| (was.image, was.placement) == (id, placement);
+            if placement > 0
+                && let Some(gone) = on.stamps.iter().find(same).map(|(&stamp, _)| stamp)
+            {
                 on.stamps.remove(&gone);
                 io.stamp(vt, &picture::delete(gone));
             }
             let number = on.free_stamp(&mut self.state.next_stamp);
+            let store = picture::store(number, &stamp.pixels());
+            let bytes = store.len() + AT_CELL_BYTES;
+            for gone in on.make_room(bytes) {
+                io.stamp(vt, &gone);
+            }
+            let shown = Shown {
+                image: id,
+                placement,
+                order,
+                bytes: bytes as u32,
+            };
             on.stamps.insert(number, shown);
-            io.stamp(vt, &picture::store(number, &stamp.pixels()));
+            io.stamp(vt, &store);
             let place = Place::Cursor {
                 z: keys.signed(b'z'),
                 crop: None,
@@ -541,9 +614,13 @@ impl Pictures {
                 }
                 command += "\x1b\\";
                 io.stamp(vt, command.as_bytes());
-                images = self.look(vt, true);
+                // What it took away changed the count; a command that took nothing costs nothing.
+                images = self.look(vt, false);
             }
             _ => {}
+        }
+        if images.is_empty() {
+            return;
         }
         if free {
             let shown = self.state.screens[screen].shown();
@@ -564,12 +641,17 @@ impl Pictures {
         }
         if placement == 0 {
             let before = on.in_text.len();
-            on.in_text.retain(|(image, _)| *image != id);
+            on.in_text.retain(|place| place.image != id);
             if on.in_text.len() < before {
                 io.stamp(vt, &picture::delete(id));
             }
-        } else if on.in_text.remove(&(id, placement)) {
-            io.stamp(vt, &picture::delete_placement(id, placement));
+        } else {
+            let before = on.in_text.len();
+            on.in_text
+                .retain(|place| (place.image, place.placement) != (id, placement));
+            if on.in_text.len() < before {
+                io.stamp(vt, &picture::delete_placement(id, placement));
+            }
         }
     }
 
@@ -611,8 +693,12 @@ impl Pictures {
             return BTreeSet::new();
         }
         self.placed = 0;
+        if generation == 0 && was == 0 {
+            // Nothing was ever placed on it, whatever was sent.
+            return BTreeSet::new();
+        }
         if generation == 0 {
-            // A full reset; it leaves the alternate screen too.
+            // A full reset, which leaves the alternate screen too; or a new alternate screen.
             self.state.screens[screen..].fill_with(Screen::default);
             self.drop_unkept();
             return BTreeSet::new();
@@ -656,11 +742,11 @@ impl Drop for Pictures {
 
 impl Loading {
     /// Takes the next part; one that is refused keeps nothing.
-    fn take(&mut self, part: &[u8]) {
+    fn take(&mut self, part: &[u8], room: usize) {
         if self.refused.is_none() {
             if !base64::decode_onto(part, &mut self.data) {
                 self.refused = Some(command::BAD_DATA.into());
-            } else if self.data.len() > PICTURE_MAX_BYTES {
+            } else if self.data.len() > room.min(PICTURE_MAX_BYTES) {
                 self.refused = Some(command::TOO_LARGE.into());
             }
         }
@@ -674,7 +760,7 @@ impl Screen {
     /// The images that show anywhere.
     fn shown(&self) -> HashSet<u32> {
         let at_cells = self.stamps.values().map(|shown| shown.image);
-        at_cells.chain(self.in_text.iter().map(|(image, _)| *image)).collect()
+        at_cells.chain(self.in_text.iter().map(|place| place.image)).collect()
     }
 
     /// The image to give up first: the oldest that shows nowhere, else the oldest.
@@ -687,6 +773,32 @@ impl Screen {
         oldest.map(|(&id, _)| id)
     }
 
+    /// Lets the oldest places go until one more of `bytes` fits; what deletes their stamps.
+    fn make_room(&mut self, bytes: usize) -> Vec<Vec<u8>> {
+        let at_cells: usize = self.stamps.values().map(|shown| shown.bytes as usize).sum();
+        let mut left = at_cells + self.in_text.len() * IN_TEXT_BYTES;
+        let mut gone = Vec::new();
+        while self.stamps.len() + self.in_text.len() >= STAMP_PLACES_MAX || left + bytes > STAMP_BYTES_MAX {
+            // Their numbers go up; half a billion later they start again.
+            let at_cell = self.stamps.first_key_value().map(|(&stamp, shown)| (stamp, *shown));
+            let in_text = self.in_text.first().map_or(u64::MAX, |place| place.order);
+            match at_cell {
+                Some((stamp, shown)) if shown.order < in_text => {
+                    self.stamps.remove(&stamp);
+                    left -= shown.bytes as usize;
+                    gone.push(picture::delete(stamp));
+                }
+                _ if self.in_text.is_empty() => break,
+                _ => {
+                    let place = self.in_text.remove(0);
+                    left -= IN_TEXT_BYTES;
+                    gone.push(picture::delete_placement(place.image, place.placement));
+                }
+            }
+        }
+        gone
+    }
+
     /// A number for a new stamp, after `last`.
     fn free_stamp(&self, next: &mut u32) -> u32 {
         loop {
@@ -697,86 +809,10 @@ impl Screen {
                 stamp + 1
             };
             // There are more numbers than stamps and images.
-            if !self.stamps.contains_key(&stamp) && !self.in_text.iter().any(|(image, _)| *image == stamp) {
+            if !self.stamps.contains_key(&stamp) && !self.in_text.iter().any(|place| place.image == stamp) {
                 return stamp;
             }
         }
-    }
-}
-
-/// Where and how large a picture shows.
-struct Spot {
-    source: [u32; 4],
-    size: [u32; 2],
-    offset: [u16; 2],
-    cols: u32,
-    rows: u32,
-}
-
-impl Spot {
-    /// What moves the cursor from the picture's first cell to the right of its last row, or below it at the edge.
-    fn past(&self, vt: &Terminal) -> Vec<u8> {
-        let (Ok((x, y)), Ok((cols, rows))) = (vt.cursor(), vt.size()) else {
-            return Vec::new();
-        };
-        let column = u32::from(x) + self.cols;
-        let (column, below) = if column < u32::from(cols) { (column, 0) } else { (0, 1) };
-        // Of one taller than the screen at most a screen's rows scroll, as in kitty.
-        let most = u32::from(rows - 1 - y) + u32::from(rows);
-        let down = (self.rows - 1 + below).min(most);
-        format!("{}\x1b[{}G", "\x1bD".repeat(down as usize), column + 1).into_bytes()
-    }
-
-    fn of(keys: &Keys, image: &Image, cell: (u16, u16), in_text: bool) -> Result<Spot, Refusal> {
-        // The part of `side` pixels that shows.
-        let part = |from: u8, len: u8, side: u32| {
-            let from = keys.get(from).min(side);
-            let len = keys.given(len).filter(|&len| len > 0).unwrap_or(side);
-            (from, len.min(side - from))
-        };
-        let (x, width) = part(b'x', b'w', image.width);
-        let (y, height) = part(b'y', b'h', image.height);
-        let (x, y, width, height) = if in_text {
-            // Its cells say which piece shows.
-            (0, 0, image.width, image.height)
-        } else {
-            (x, y, width, height)
-        };
-        if width == 0 || height == 0 {
-            return Err(command::NOTHING_SHOWS);
-        }
-        let (cell_w, cell_h) = (u64::from(cell.0), u64::from(cell.1));
-        let (left, top) = if in_text {
-            (0, 0)
-        } else {
-            let within = |key, side: u64| u64::from(keys.get(key)).min(side - 1);
-            (within(b'X', cell_w), within(b'Y', cell_h))
-        };
-        let (cols, rows) = (u64::from(keys.get(b'c')), u64::from(keys.get(b'r')));
-        let (wide, high) = (u64::from(width), u64::from(height));
-        let (box_w, box_h) = (
-            (cols * cell_w).saturating_sub(left).max(1),
-            (rows * cell_h).saturating_sub(top).max(1),
-        );
-        let (shown_w, shown_h) = match (cols, rows) {
-            (0, 0) => (wide, high),
-            (_, 0) => (box_w, (box_w * high / wide).max(1)),
-            (0, _) => ((box_h * wide / high).max(1), box_h),
-            _ => (box_w, box_h),
-        };
-        let (cols, rows) = ((shown_w + left).div_ceil(cell_w), (shown_h + top).div_ceil(cell_h));
-        if cols.max(rows) > u64::from(PICTURE_MAX_CELLS) {
-            return Err(command::TOO_LARGE);
-        }
-        // At most a few thousand cells: it fits.
-        let parts = |len: u64, cell: u64| (len * u64::from(CELL_PARTS) / cell) as u32;
-        Ok(Spot {
-            source: [x, y, width, height],
-            size: [parts(shown_w, cell_w), parts(shown_h, cell_h)],
-            offset: [parts(left, cell_w) as u16, parts(top, cell_h) as u16],
-            cols: cols as u32,
-            rows: rows as u32,
-        })
     }
 }
 

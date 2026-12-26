@@ -335,9 +335,10 @@ Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear 
 
 ### Pictures in the terminal
 
-Programs that use the kitty graphics protocol show their pictures in zookeepr: omp and Pi, `yazi`, `kitten icat`, `chafa --format kitty` and others. They stay in place while you scroll and zoom, and are still there after zookeepr restarts. There is nothing to set up. Three things to know:
+Programs that use the kitty graphics protocol show their pictures in zookeepr: omp and Pi, `yazi`, `kitten icat`, `chafa --format kitty` and others. They stay in place while you scroll and zoom, and are still there after zookeepr restarts. There is nothing to set up. Four things to know:
 
 - **tmux inside zookeepr** keeps pictures to itself: a program there leaves an empty place. For omp, put `set -g allow-passthrough on` in `~/.tmux.conf`. To get text instead, set `PI_FORCE_IMAGE_PROTOCOL=none` for omp or `PI_IMAGE_PROTOCOL=none` for Pi before you start it in tmux.
+- **Another editor or terminal started from zookeepr** (`code .`): omp in it leaves empty places too, because it was told that its terminal shows pictures. Start it from elsewhere, or with `env -u PI_FORCE_IMAGE_PROTOCOL code .`.
 - **`ssh` typed into a terminal:** omp and Pi on the other side do not know that zookeepr shows pictures and write text. Add the server to zookeepr instead, or set `PI_FORCE_IMAGE_PROTOCOL=kitty` and `PI_KITTY_PLACEHOLDERS=1` (omp) or `PI_IMAGE_PROTOCOL=kitty` (Pi) there.
 - **Limits:** a picture has up to 32 MiB and 40 million pixels, and a terminal keeps 32 MiB of them; older ones go first and leave their place empty. Of an animation you see the first picture. Pictures a program names by a file are refused; it then sends them itself.
 

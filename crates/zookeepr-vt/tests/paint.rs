@@ -231,3 +231,51 @@ fn an_over_bound_sequence_has_no_repaint_until_it_ends() {
     assert_eq!(screen(&v), screen(&source));
     assert!(!screen(&v).text.contains('x'));
 }
+
+/// A repaint within a size has the last of the history, on both screens, and never more bytes.
+#[test]
+fn a_repaint_within_a_size() {
+    let mut t = term(30, 5);
+    for row in 0..2000 {
+        t.write(format!("\x1b[3{}mrow {row} \x1b[1mbold\x1b[m\r\n", row % 8).as_bytes());
+    }
+    // A line that goes on from the history into the screen.
+    t.write("long ".repeat(60).as_bytes());
+    for alt in [false, true] {
+        if alt {
+            t.write(b"\x1b[?1049h other");
+        }
+        let whole = t.repaint_final(usize::MAX).unwrap();
+        let screen = t.repaint_final(0).unwrap().bytes.len();
+        assert_eq!(t.repaint_within(whole.bytes.len() + 64).unwrap().unwrap(), whole);
+        assert!(t.repaint_within(screen - 1).unwrap().is_none());
+        assert_eq!(t.repaint_within(screen).unwrap().unwrap().history_lines, 0);
+        let mut before = 0;
+        for max in [
+            screen + 2000,
+            screen + 9000,
+            whole.bytes.len() / 2,
+            whole.bytes.len() - 1,
+        ] {
+            let paint = t.repaint_within(max).unwrap().unwrap();
+            assert!(
+                paint.bytes.len() <= max && paint.bytes.len() + 6000 > max,
+                "{max}: {}",
+                paint.bytes.len()
+            );
+            assert!(paint.history_lines > before);
+            before = paint.history_lines;
+            let mut v = term(30, 5);
+            v.write(&paint.bytes);
+            v.write(b"\x1b[?1049l");
+            let mut source = term(30, 5);
+            source.write(&whole.bytes);
+            source.write(b"\x1b[?1049l");
+            let text = v.read_text(100_000).unwrap();
+            assert!(
+                source.read_text(100_000).unwrap().ends_with(&text) && text.contains("row 1999"),
+                "{max}"
+            );
+        }
+    }
+}

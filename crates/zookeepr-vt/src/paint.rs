@@ -47,6 +47,25 @@ const TO_PRIMARY: &[u8] = b"\x18\x1b[?1049l";
 /// Every extra but the palette: the full palette would paint over the viewer's own theme.
 const SCREEN_EXTRAS: GhosttyFormatterExtras = GHOSTTY_FORMATTER_EXTRAS_ALL & !GHOSTTY_FORMATTER_EXTRA_PALETTE;
 
+/// How much of the main screen's scrollback a paint has.
+#[derive(Clone, Copy)]
+struct History {
+    lines: usize,
+    /// The most bytes of its text; `None`: however many it takes.
+    bytes: Option<usize>,
+}
+
+const NO_HISTORY: History = History { lines: 0, bytes: None };
+
+impl From<usize> for History {
+    fn from(lines: usize) -> History {
+        History { lines, bytes: None }
+    }
+}
+
+/// How many history rows are measured at a time, at first ([`View::rows_within`]).
+const MEASURED: u32 = 64;
+
 impl Terminal {
     /// Bytes that repaint this terminal on a fresh terminal of its size, at this byte boundary: up to `history`
     /// scrollback lines of the main screen (none for 0), then the active screen with its modes, cursor and title,
@@ -67,8 +86,33 @@ impl Terminal {
         self.assemble(history, &self.continuation().unwrap_or_default())
     }
 
-    fn assemble(&self, history: usize, continuation: &[u8]) -> Result<Paint, Error> {
-        let (mut bytes, history_lines) = paint(View(self.raw_terminal()), history)?;
+    /// [`Terminal::repaint_final`] in at most `max` bytes, with as much of the history as fits; `None` where not even the
+    /// screen does. A cell takes dozens of bytes in colour, so a scrollback that is small in memory can be a large paint.
+    pub fn repaint_within(&self, max: usize) -> Result<Option<Paint>, Error> {
+        let continuation = self.continuation().unwrap_or_default();
+        let screen = self.assemble(NO_HISTORY, &continuation)?;
+        let Some(bytes) = max.checked_sub(screen.bytes.len()) else {
+            return Ok(None);
+        };
+        // What scrolls the history out of the screen, and the resets around it.
+        let mut bytes = bytes.saturating_sub(usize::from(screen.rows) + 64);
+        // Pictures and a line that goes on into the screen come on top: the second time there is room for them.
+        for _ in 0..2 {
+            let history = History {
+                lines: usize::MAX,
+                bytes: Some(bytes),
+            };
+            let paint = self.assemble(history, &continuation)?;
+            if paint.bytes.len() <= max {
+                return Ok(Some(paint));
+            }
+            bytes = bytes.saturating_sub(paint.bytes.len() - max);
+        }
+        Ok(Some(screen))
+    }
+
+    fn assemble(&self, history: impl Into<History>, continuation: &[u8]) -> Result<Paint, Error> {
+        let (mut bytes, history_lines) = paint(View(self.raw_terminal()), history.into())?;
         let win32 = self.mode(Mode::WIN32_INPUT)?;
         bytes.extend_from_slice(if win32 { b"\x1b[?9001h" } else { b"\x1b[?9001l" });
         bytes.extend_from_slice(continuation);
@@ -88,7 +132,7 @@ impl Terminal {
 }
 
 /// The paint of `t` and the number of history rows it includes.
-fn paint(t: View, history: usize) -> Result<(Vec<u8>, u32), Error> {
+fn paint(t: View, history: History) -> Result<(Vec<u8>, u32), Error> {
     let (cols, rows) = t.size()?;
     let last = (cols.saturating_sub(1), u32::from(rows.saturating_sub(1)));
     let alt = t.alt_screen()?;
@@ -102,8 +146,15 @@ fn paint(t: View, history: usize) -> Result<(Vec<u8>, u32), Error> {
     }
     let available = t.history_rows()?;
     let mut stamps = None;
-    if available > 0 && !alt && history > 0 {
-        let history = u32::try_from(history).unwrap_or(u32::MAX);
+    let mut lines = 0;
+    if available > 0 && !alt && history.lines > 0 {
+        lines = u32::try_from(history.lines).unwrap_or(u32::MAX).min(available);
+        if let Some(bytes) = history.bytes {
+            lines = t.rows_within(available, lines, bytes)?;
+        }
+    }
+    if lines > 0 {
+        let history = lines;
         let mut from = available.saturating_sub(history);
         let mut wraps_into_screen = t.continues_wrap(GhosttyPointTag_GHOSTTY_POINT_TAG_ACTIVE, 0);
         if wraps_into_screen {
@@ -450,6 +501,26 @@ impl View {
                 ) == GhosttyResult_GHOSTTY_SUCCESS
                 && wrapped
         }
+    }
+
+    /// How many of the last `most` of `available` history rows take at most `bytes` in a paint.
+    fn rows_within(self, available: u32, most: u32, mut bytes: usize) -> Result<u32, Error> {
+        let last = self.size()?.0.saturating_sub(1);
+        let (mut rows, mut step) = (0, MEASURED);
+        while rows < most && step > 0 {
+            let next = most.min(rows + step);
+            let at = |x, y| self.grid_ref(GhosttyPointTag_GHOSTTY_POINT_TAG_HISTORY, x, y);
+            let Some((start, end)) = at(0, available - next).zip(at(last, available - rows - 1)) else {
+                break;
+            };
+            // A line break follows it.
+            let len = self.format(&span(start, end), GHOSTTY_FORMATTER_EXTRAS_NONE)?.len() + 2;
+            match bytes.checked_sub(len) {
+                Some(left) => (rows, bytes) = (next, left),
+                None => step /= 2,
+            }
+        }
+        Ok(rows)
     }
 
     /// The VT sequences recreating `selection` (untrimmed, soft-wrapped rows joined), with `extras`.

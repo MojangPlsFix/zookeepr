@@ -2608,9 +2608,15 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **No setting.** A user has no reason to turn it off: without pictures nothing is kept and nothing costs more.
 - **Limits.** What is over one is refused with the protocol's error, or the oldest goes.
   - A picture: 32 MiB as sent, 10,000 pixels a side, 40 million pixels, 2,000 cells a side.
-  - A screen: 1,024 pictures and 4,096 places. A core: 32 MiB a terminal and 128 MiB in all, the least recently shown first; its place then stays
-    empty.
-  - The app: 32 MiB of files and 96 MiB of pixels, for all terminals. What the screen needs is never dropped for something else on it,
+  - A screen: 1,024 pictures, 4,096 places and 1 MiB of stamps, the oldest first. A place of 2,000 rows is a command of 33 bytes and a stamp of
+    8 KB, and a repaint, an attach and a handover have all of them.
+  - A core: 32 MiB a terminal and 128 MiB in all, the least recently shown first; its place then stays empty. What came so far of a picture
+    counts with them and goes for older ones. One terminal has up to 48 MiB on its way (a picture of 32 MiB in one command is 45 MiB of text), and
+    for the moment in which it is decoded both forms are there: measured, 88 MB for the largest. What is on its way in all terminals together
+    stays under the 128 MiB too; a picture over it is refused as too large.
+  - libghostty keeps an image whose row left the scrollback, and walks all places for each new one. So `zookeepr-vt` deletes what shows nowhere
+    every 1,024 stamps and takes no more than about 5,000 places a screen, in the core and in the app, whatever a core sends.
+  - The app: 32 MiB of files, whole or not, and 96 MiB of pixels, for all terminals. What the screen needs is never dropped for something else on it,
     so nothing is made and dropped in turns. Pixels nobody sees go after 30 seconds.
   - Measured (Linux, debug build, software rendering, so textures count too): core 4.9 MB before, 11 MB with a picture of 4 MB, 42 MB after 60
     of them; app 80 MB before, 87 MB with one, at most 307 MB in a flood.
@@ -2620,12 +2626,16 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **omp and Pi go by the names of the terminals they know** and do not ask, so ours is told in their own variables:
   `PI_FORCE_IMAGE_PROTOCOL=kitty`, `PI_KITTY_PLACEHOLDERS=1` and `PI_IMAGE_PROTOCOL=kitty`, unless the user set them. The price: a tmux
   inside zookeepr inherits them and shows an empty place where omp would have written text, unless tmux passes pictures on
-  (README). To call ourselves another terminal (`TERM_PROGRAM=ghostty`) would have reached more programs, but it is untrue and
+  (README). So does an editor or terminal started from our shell (`code .`), where omp's own list would have said no. omp has nothing that holds
+  for our terminals alone: it reads `TERM_PROGRAM` against a fixed list, and its override beats everything (README has the way out). To call ourselves another terminal (`TERM_PROGRAM=ghostty`) would have reached more programs, but it is untrue and
   they would expect the rest of that terminal too.
 - **Programs hear how large a cell is**, in device pixels: from the kernel, `CSI 14 t`, `16 t` and `18 t`, and again when the zoom or the display changes.
 - **Native Windows too**: the bundled ConPTY passes the commands on as they are (tested). It drops an answer that comes as text, so
   answers go to it as key input. Its own idea of the cursor does not know a picture: a program that shows one at the cursor and
   goes on without moving it can write over it. omp's pictures in the text have no such trouble.
+- **A handover fits the holder's frame** (64 MiB), for every terminal. A cell in colour takes up to 80 bytes in a repaint, so a scrollback of the
+  default 8 MiB can be 68 MB of it without any picture, and `scrollback_max_bytes` allows far more. The core measures and leaves out the oldest lines;
+  pictures take what is left, the last shown first; a picture cut in the middle that does not fit is read past, not printed.
 - **A planned restart of the core hands the pictures over** with the screen. After a crash the next core has the last 1 MiB of a
   terminal's output (AC-CORE-56), with the pictures in it; a larger one is gone, with no trace of its bytes on the screen.
 ## The end of the computer or the login is no error (agent, 2026-12-26)

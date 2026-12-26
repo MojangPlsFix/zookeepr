@@ -6,8 +6,28 @@ use zookeepr_proto::base64;
 use zookeepr_proto::picture::{PictureFormat, PictureKey};
 use zookeepr_vt::{Terminal, Unfinished};
 
-use super::command::Picture;
+use super::command::{self, Picture};
 use super::{Pictures, State, store};
+use crate::core::holder_proto::{MAX_PAYLOAD, Screen};
+
+/// The room a handover leaves for what is known of the pictures beside them: the most images and places of both screens.
+const STATE_ROOM: usize = 2 << 20;
+/// The size in front of a [`Screen`]'s paint.
+const SCREEN_SIZE: usize = 4;
+
+/// What the next core needs of a terminal: its pictures, and the repaint of `vt` with as much of the history as fits. Never
+/// more than a frame to the holder takes: it would leave the core for that, and with it every other terminal's handover
+/// would be lost. `None` where not even the screen fits: that terminal comes back from its last output.
+pub fn screen(vt: &Terminal, pictures: &Pictures) -> Option<Screen> {
+    let paint = vt.repaint_within(MAX_PAYLOAD - SCREEN_SIZE - STATE_ROOM).ok()??;
+    let mut bytes = pictures.hand_over(vt, MAX_PAYLOAD - SCREEN_SIZE - paint.bytes.len());
+    bytes.extend(paint.bytes);
+    Some(Screen {
+        cols: paint.cols,
+        rows: paint.rows,
+        paint: bytes,
+    })
+}
 
 /// How such a string begins, and its end: `ESC _ zkpicture; <data as base64> ; <what they are as JSON> ESC \`.
 const START: &[u8] = b"\x1b_zkpicture;";
@@ -55,20 +75,45 @@ impl Pictures {
     /// as fit.
     pub fn hand_over(&self, vt: &Terminal, max: usize) -> Vec<u8> {
         let mut out = Vec::new();
-        if let Some(unfinished) = vt.unfinished() {
-            let record = Record::Unfinished {
-                too_long: unfinished.too_long,
-                closing: unfinished.closing,
-            };
-            write(&mut out, &record, &unfinished.bytes);
+        let mut known = false;
+        // Without what came so far of a picture, if there is no room for it: the rest of it is read past, not printed.
+        for whole in [true, false] {
+            out.clear();
+            if let Some(unfinished) = vt.unfinished() {
+                let record = Record::Unfinished {
+                    too_long: unfinished.too_long || !whole,
+                    closing: unfinished.closing,
+                };
+                let keys = unfinished.bytes.len().min(command::KEYS_MAX);
+                let bytes = if whole {
+                    &unfinished.bytes
+                } else {
+                    &unfinished.bytes[..keys]
+                };
+                write(&mut out, &record, bytes);
+            }
+            let command = out.len();
+            if self.state != Pictures::new().state {
+                let mut state = self.state.clone();
+                let mut data = Vec::new();
+                if let Some(loading) = &mut state.loading {
+                    if whole {
+                        data = std::mem::take(&mut loading.data);
+                    } else {
+                        loading.refused = Some(command::TOO_LARGE.into());
+                    }
+                }
+                write(&mut out, &Record::State(Box::new(state)), &data);
+            }
+            known = out.len() <= max;
+            if known {
+                break;
+            }
+            // At the least the command.
+            out.truncate(if command > max { 0 } else { command });
         }
-        if self.state != Pictures::new().state {
-            let loading = self.state.loading.as_ref();
-            let data = loading.map(|loading| &loading.data[..]).unwrap_or_default();
-            write(&mut out, &Record::State(Box::new(self.state.clone())), data);
-        }
-        if out.len() > max {
-            return Vec::new();
+        if !known {
+            return out;
         }
         for (key, picture) in store().of(self.terminal) {
             let record = Record::Picture {
@@ -133,6 +178,7 @@ impl Pictures {
             vt.resume_unfinished(command);
         }
         self.seen[usize::from(vt.is_alt_screen().unwrap_or(false))] = vt.stamps_generation();
+        self.count(vt);
     }
 }
 
