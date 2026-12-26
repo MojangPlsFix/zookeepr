@@ -1,6 +1,6 @@
 //! What opens a folder in the file manager (M2.U3 "Open in Explorer"): `explorer.exe` with the Windows path on
 //! Windows (a WSL path through [`crate::wsl::linux_to_windows`] over the distro's automount root); `xdg-open` on
-//! Linux; nothing for a server's paths, which name nothing here. Pure; `open_path.rs` runs it. Outside `ui/` and `vm/`, which never name WSL paths (D37).
+//! Linux; nothing for a server's paths, which name nothing here. Pure; `ui/file_manager.rs` has it run. Outside `ui/` and `vm/`, which never name WSL paths (D37).
 
 use zookeepr_proto::model::EnvId;
 
