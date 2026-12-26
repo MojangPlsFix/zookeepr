@@ -17,7 +17,7 @@ Effort: S hours, M a day or two, L more.
 
 - **There are three Herdrs.** The terminal program (`tui:`) has its own server and moves slowly now. The desktop app is a client of `herdr-core`, a separate daemon, and that is where the work goes. What we copied comes from `core:` and `app:`, not from the terminal program.
 - **What we copied is nearly current.** Our copies date from 2026-12-14 to 2026-12-21. Most later fixes are already in ours or solved another way ([table](#the-parts-we-copied)). Missing: the branch-drawing characters, and the name of a program whose folder we may not read.
-- **The most useful find is a shutdown order for Linux.** Herdr's core is always stopped before the programs, so their end is not taken for "the user quit". Ours has this for Windows since today (branch `agent/s2`), not for Linux and WSL.
+- **The most useful find is a shutdown order for Linux.** Herdr's core is always stopped before the programs, so their end is not taken for "the user quit". Ours has this for Windows since today (`66a331e3`, merged into `alpha-7`), not for Linux and WSL.
 - **Next best:** an agent's message waits while a person has an unfinished line in that terminal; one shared rule for "seen" across desktop and phone; reading a full-screen agent's history; and two answers to our open questions about Windows PCs as servers.
 - **Herdr goes the way we do not want:** a "Herdr Network" with hosted relays and an account is in `core:` now, unreleased. Its pairing and rights rules are worth reading for the web app; the network is not worth copying.
 - **Our plan for the web app holds.** Herdr's phone app is native and speaks SSH, which a browser cannot do.
@@ -30,7 +30,7 @@ Effort: S hours, M a day or two, L more.
 | **Messages wait for a person's unfinished line** | counts typed characters per terminal, holds up to 60 s (`core: input.rs:39-190`; [README](https://github.com/herdrdev/herdr-core/blob/b7a5ad18f4c96ed49d1242d7aa43dc07abfde70e/README.md#draft-wait)) | `terminal send` checks only `blocked` (`zk: term/registry_send.rs:26`) | an agent's message is no longer glued to a half-typed line and sent with it | M; what counts as a draft | **take** |
 | **"Seen" as a turn number** | label `herdr.seen=<turn>`, raised once per turn by whoever really looked ([labels.md](https://github.com/herdrdev/herdr-app/blob/3178841720b12451d9a09e21ec2a09a6b5279776/docs/labels.md)) | seen lives in the core, but the trial page could not mark it without becoming "the app" (`zk: docs/spikes/w-web.md` section 7) | read on the phone, done on the desktop | S inside slice 1 of the web app | **take** |
 | **Read a full-screen agent's history** | scrolls the program with the wheel, joins overlapping pages, scrolls back (`core: stitch.rs:321`; `tui: src/server/alt_screen_read.rs`) | only the screen; "a full-screen program has no history" (`zk: DECISIONS.md:1585`) | `agent output --lines 200` works for full-screen agents; the phone could use it too | L; heuristics, and the person must not notice | **maybe** |
-| **Windows PC as a server: outlive the login** | the terminal program starts its server through WMI when the SSH job would kill it (`tui: src/platform/windows.rs:1514-1590`); `core:` refuses with a hint (`platform/windows.rs:834-859`) | open question in `zk: ROADMAP.md`, "Windows machines, after Linux servers" | agents on a Windows PC keep running after the connection ends | M with a spike; elevated logins | **take into the spike** |
+| **Windows PC as a server: outlive the login** | the terminal program starts its server through WMI when the SSH job would kill it (`tui: src/platform/windows.rs:1514-1590`); `core:` refuses with a hint (`platform/windows.rs:834-859`) | open question in `zk: ROADMAP.md`, "Windows machines, after Linux servers" | agents on a Windows PC keep running after the connection ends | done in our spike: leaving the job is enough | **no** need for WMI |
 | **Reconnect at once when the PC wakes** | sleep and wake events of the system (`tui: src/platform/linux/power.rs`, `windows/power`) | listed as "may follow" in `zk: spikes/f-ssh.md` section 8; no such event is read | servers are back when the lid opens, not after a retry delay | S per system | **take** |
 | **Compress the SSH connection** | asks for `Compression=yes` ([changelog 0.9.2](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/CHANGELOG.md)) | not set (`zk: vm/ssh_args.rs:48-60`) | faster repaints on slow links; the first install would shrink too | S; one option, but measure CPU and key echo on a LAN first | **take, measured** |
 | **Device rights that end by themselves** | expiry per device; narrowing a right closes its open connection (`core: network/links.rs:13-35`, `network/chain.rs`) | plan: rights per device and Remove (`zk: w-web.md` sections 3, 5) | a borrowed tablet loses access on its own; a changed right counts at once | S in slices 1 and 2 | **take** (closing); **maybe** (expiry) |
@@ -51,12 +51,12 @@ Effort: S hours, M a day or two, L more.
 
 When a computer shuts down, `systemd` stops all units at the same time. Our core and our holder are separate units. The holder's unit takes its agents along with `SIGTERM`. **[inferred, not tried]** An agent that reacts to that signal faster than the core reacts to its own is recorded as `Exited`. If it leaves with code 0 the tab even turns into a shell. After the reboot neither comes back as an agent.
 
-The commit of today, `66a331e3` on `agent/s2`, answers this for Windows: exit code `0x40010004` counts as lost, and `SetProcessShutdownParameters` ends the core first. On Linux it covers the *holder's* loss, not a single program's exit.
+The commit of today, `66a331e3`, now in `alpha-7`, answers this for Windows: exit code `0x40010004` counts as lost, and `SetProcessShutdownParameters` ends the core first. On Linux it covers the *holder's* loss, not a single program's exit.
 
 Herdr starts one more unit that does nothing and stays active. The holder is ordered before it, the core after it. `systemd` stops in reverse order, so the core has saved everything before any program hears of the end.
 
 - **For us:** two `-p` options and one unit per instance, in `systemd_argv`. The core's own stop on `SIGTERM` already does the right thing.
-- **Where there is no `systemd` unit** (servers without linger start with `setsid`): treat an exit as `lost` when the system says that it is stopping. The question to the system exists already (`ipc/platform/login.rs:107` on `agent/s2`).
+- **Where there is no `systemd` unit** (servers without linger start with `setsid`): treat an exit as `lost` when the system says that it is stopping. The question to the system exists already (`ipc/platform/login.rs:107`, with `66a331e3`).
 - **First step:** a test that stops both units together, with an agent that exits with 0 on `SIGTERM`. If it fails today, this is a fix and not an idea.
 - The terminal program instead takes a short `logind` delay lock (`tui: src/platform/linux/shutdown.rs`). That needs D-Bus in the core; the order needs nothing.
 
@@ -97,12 +97,11 @@ Herdr supports this in both programs. Its experience answers parts of the planne
 
 | Our question (`ROADMAP.md`) | What Herdr found |
 |---|---|
-| Does the core outlive the SSH session? | Not by itself where `sshd` puts the login in a job that ends its processes. Leaving the job is tried first (`core: platform/windows.rs:834`). Otherwise WMI `Win32_Process.Create` starts it outside the job, with environment and folder handed over (`tui: src/platform/windows.rs:1514`). |
+| Does the core outlive the SSH session? | The core leaves `sshd`'s job, as ours does (`core: platform/windows.rs:834`). The terminal program uses WMI `Win32_Process.Create` instead (`tui: src/platform/windows.rs:1514`), which our spike does not need and which it saw refused to plain users. |
 | Is an administrator's login elevated? | Their code expects that it can be. `core: platform/windows_session.rs` refuses to start an elevated core over SSH while the same user has a desktop session: the desktop app could not reach it. |
 | Which core should answer? | The one the desktop runs. An SSH login joins it. |
 
-- **For us that gives a simple design [inferred]:** the PC's own app starts at login and with it the core. `zookeepr core connect` over SSH **joins** that core and starts none when the login is elevated. That keeps our rule that no core runs elevated, and agents keep the desktop's credentials.
-- **Still open:** in which session a process started through WMI runs, whether ConPTY and the agents' logins work there, and what holds without anybody signed in. Not tried by us, not documented by them.
+- **Answered since** by our own trial, `zk: docs/spikes/g-win-server.md`: joining the desktop's core works, also from an elevated login; without one, a core with a filtered token. How Herdr does each step: [section 7](#7-windows-pcs-as-servers-herdr-beside-our-spike).
 - **Small traps they fixed**, worth a line in the spike: named pipes with 512-byte buffers delay typing under load (`ccc7521a`; we use sockets); PowerShell prints progress into the stream (`8a20d0b7`); look for a Windows host before trying `/bin/sh` (`916fcf8d`). Windows `ssh.exe` cannot share a connection, as our spike says.
 
 ### The parts we copied
@@ -185,6 +184,62 @@ Sources: [README of the core](https://github.com/herdrdev/herdr-core/blob/b7a5ad
 
 1. Does an agent's quick exit at a Linux shutdown really lose it today? Test first (2.1).
 2. Do we survive a full disk and a system without free threads? Herdr had to fix both (`core:` 0.1.22, `tui:` 0.9.4). Uploads handle a full disk; the terminal records were not checked.
-3. How does a core started through WMI behave without a desktop session (2.5)?
 
 **Licence.** Everything named here is Apache-2.0. Taken code needs our "Derived from herdr-…" header and its line in `THIRD-PARTY-NOTICES`, as today. The terminal program was AGPL before 0.8.0; take nothing from older versions.
+
+## 7 Windows PCs as servers: Herdr beside our spike
+
+Added 2026-12-26, for the questions of `zk: docs/spikes/g-win-server.md` section 10. Read in source and documentation, nothing run. "Our trial" means that spike.
+
+### 1. An administrator signs in over SSH
+
+| | What happens |
+|---|---|
+| **Terminal program** | **Runs elevated.** Nothing refuses, nothing drops the rights: the start only looks at the job, not at the token (`tui: src/platform/windows.rs:1514`). Its pipe then admits only elevated programs of the same account, unless `allow_unelevated_clients` is set (`windows.rs:195-229`). The page says so: "including servers started through an elevated SSH login" ([Windows support](https://herdr.dev/tui/docs/windows-beta/)). |
+| **Core and app** | **It depends on the desktop.** A running core that is not elevated is joined. If none runs and the same user has a desktop session, it **refuses** (`core: platform/windows_session.rs:13-26`): "refusing to start an elevated Windows core over SSH while this user has a desktop session: the desktop app could not access it". With no desktop session it **starts elevated** (line 18). `hc server start` typed over SSH skips the check (`windows.rs:364-366`; test `explicit_start_is_allowed_even_from_an_ssh_client`). |
+
+- Neither makes a filtered token; no code for it exists in either.
+- So an agent on a Herdr server has administrator rights whenever an administrator connected first and nobody was there. The core's security page advises against running it as administrator, but does not say that SSH does this.
+- An elevated core also switches off resuming by OSC 7577 (`core: resume.rs:22`).
+
+### 2. Started over SSH, then the user sits down (and the reverse)
+
+**Neither program moves a server between sessions, and neither runs two for one named session.** Whoever comes later joins or is refused.
+
+| Case | Terminal program | Core and app |
+|---|---|---|
+| Desktop first, then SSH | joins; no change of rights | joins (test `an_ssh_client_uses_an_existing_core_instead_of_starting_another`) |
+| SSH first, **not elevated**, then desktop | joins the server from outside **[inferred: the pipe allows it, no code looks at the session]** | the same **[inferred]** |
+| SSH first, **elevated**, then desktop | **refused**: use an administrator terminal, or stop the server there and restart it with `--allow-unelevated-clients`, which "closes panes" (`tui: src/platform/windows.rs:283-297`) | **refused**: "the Windows core exists but this process cannot access its pipe", with the advice to run `hc server stop` in an elevated terminal and open Herdr again (`core: platform/windows.rs:372-378`). The app shows this text (`app: src/hc.rs:350`) |
+| Programs meanwhile | run on; end when the user follows the advice | the same; kept terminals come back as shells |
+
+Nothing found tells the user that a joined server came from outside, and nothing offers to move it.
+
+### 3. Logins kept by Windows with nobody signed in
+
+**Nothing, in all three.** No mention of Credential Manager, DPAPI, `gh` or git's manager in code or documentation. The only relative is a macOS help text of the terminal program: tools that use the keychain fail when the server was started through SSH, so stop it and start it from the desktop ([troubleshooting](https://herdr.dev/tui/docs/troubleshooting/)). That is the same trouble, solved by hand.
+
+### 4. Which clients, and how the program gets there
+
+| | Terminal program | Core and app |
+|---|---|---|
+| Clients | Linux, macOS, Windows ([machines](https://herdr.dev/tui/docs/connecting-machines/)) | Linux, macOS, Windows **[read in `core: machines.rs`, which has no limit; no page lists them]** |
+| Target | x64; arm64 "best effort" with the x64 build | x64 only: the installer stops on anything else (`core: distribution/install.ps1`) |
+| Way there | the **client** downloads the release zip, checks it and copies it with `scp`, then runs an installer there (`tui: src/remote/attach.rs:1605-1660, 1142-1200`). The target needs no internet | the same (`core: machines.rs:605-645`). A Windows client also downloads the release and does not send its own files |
+| Asks first? | yes, in a terminal; background connections never install | yes, in a terminal, or `--install`. **The app cannot**: it says to run `hc machine add` in a terminal (`app: defaults/mods/machine-add/main.js:205`) |
+| By hand | installer line, or `HERDR_REMOTE_BINARY` with a zip | installer line |
+| Passwords | in setup; background needs keys | on Windows clients keys or an agent only ([machines](https://github.com/herdrdev/herdr-core/blob/b7a5ad18f4c96ed49d1242d7aa43dc07abfde70e/docs/machines.md#add-a-machine-over-ssh)) |
+
+They find out about Windows by trying: core sends its Linux line first and a `cmd` line if that fails. Each try is its own `ssh`, and so is each step of the installation. Ours reads the SSH greeting and uses one connection.
+
+### 5. Setting up the target
+
+**Both expect a working SSH server and touch nothing.** Neither installs or starts `sshd`, opens a firewall, or places a key. No page names the Windows steps: not the optional feature, not `administrators_authorized_keys`, not the private network. The terminal program's page asks for one thing: "You need normal SSH access to the remote machine. Verify it first: `ssh workbox`". The core's page says: "Use the same target you would give SSH".
+
+### In five lines
+
+1. **Ours is better on rights:** agents never run as administrator, and the core still starts with nobody there. Herdr runs elevated or refuses.
+2. **Ours is better when somebody sits down:** the app always gets in and can offer to move the core. Herdr's user must find an elevated terminal and lose his programs.
+3. **Ours is better at saying things:** one sentence about logins that Windows keeps, and one about what blocks the connection. Herdr has neither.
+4. **Theirs is simpler and good enough on setup:** "first make `ssh name` work", then connect. That is the user's view too; the button that prepares the other PC is an extra which Herdr lacks, not a condition for the first release.
+5. **Theirs is simpler and good enough for Linux clients:** the client fetches the Windows release and sends it. The same fetch would do for us, so Linux to Windows needs little beyond slice 1; and never moving a core by itself is acceptable at first, if joining always works.

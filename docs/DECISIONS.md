@@ -2823,3 +2823,17 @@ stands against ideas 7 and 11.
   core, which rebuilds them from the output tail as after a crash; if not, they are lost and resume.
 - **Not done:** a lost record does not take back a program that still runs in a holder. `core stop` and Quit leave the same record when the core
   dies before it ended the programs, and those are to end.
+
+## Windows PCs as servers: like Herdr, but never with administrator rights (user, 2026-12-27)
+
+After the spike ([`spikes/g-win-server.md`](spikes/g-win-server.md)) he was asked its five questions on a page, and wanted to know how Herdr does each
+([`research/ideas-herdr.md`](research/ideas-herdr.md), section 7): "let's do it like herdr except the admin rights stuff".
+
+- **Agents never run with administrator rights**, also when the login is an administrator's (user). Herdr's terminal program runs them elevated.
+- **Joining, not moving:** a login over SSH joins the core that runs there, and the app at that desktop joins one that was started from
+  outside. No core moves by itself. Where a login kept by Windows is missing for that reason, a hint says so, with a button.
+- **Setting up the other PC is the user's** (user: "that's not for us to do, we just provide the connection via terminal + agent"): working `ssh`,
+  keys and logins. A button that prepares Windows' SSH server is welcome, last.
+- **From Linux too**, as Herdr: the app fetches Windows' program from the release and sends it. After the first version, which is Windows to
+  Windows.
+
