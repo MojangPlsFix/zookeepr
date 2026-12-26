@@ -45,9 +45,33 @@ static class Ctx {
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredReadW(string t, uint type, uint f, out IntPtr c);
     [DllImport("advapi32.dll")] static extern void CredFree(IntPtr c);
 
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr p, uint a, out IntPtr t);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool CreateRestrictedToken(IntPtr t, uint f, int a, IntPtr b, int c, IntPtr d, int e, IntPtr g, out IntPtr n);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr t, int c, IntPtr b, int n);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertStringSidToSidW(string s, out IntPtr sid);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateProcessAsUserW(IntPtr t, string app, StringBuilder line, IntPtr a, IntPtr b, bool inherit, uint flags, IntPtr env, string dir, ref SI si, out PI pi);
+    [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int n);
+    [DllImport("kernel32.dll")] static extern bool SetHandleInformation(IntPtr h, int m, int f);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [StructLayout(LayoutKind.Sequential)] struct Label { public IntPtr sid; public uint attr; }
+
+    // Runs a command with this token's LUA_TOKEN copy (administrator groups for denying only, few privileges, medium integrity).
+    static int Lua(string line, bool wait) {
+        IntPtr t, n, sid; PI pi; var si = new SI(); si.cb = Marshal.SizeOf(typeof(SI));
+        if (!OpenProcessToken(GetCurrentProcess(), 0xF01FF, out t)) { Console.WriteLine("open token FAIL " + Marshal.GetLastWin32Error()); return 1; }
+        if (!CreateRestrictedToken(t, 4, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out n)) { Console.WriteLine("restrict FAIL " + Marshal.GetLastWin32Error()); return 1; }
+        ConvertStringSidToSidW("S-1-16-8192", out sid);
+        var l = new Label { sid = sid, attr = 0x20 }; IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Label))); Marshal.StructureToPtr(l, p, false);
+        if (!SetTokenInformation(n, 25, p, Marshal.SizeOf(typeof(Label)) + 12)) Console.WriteLine("integrity FAIL " + Marshal.GetLastWin32Error());
+        if (wait) { si.flags = 0x100; si.i = GetStdHandle(-10); si.o = GetStdHandle(-11); si.e = GetStdHandle(-12); foreach (var h in new[] { si.i, si.o, si.e }) SetHandleInformation(h, 1, 1); }
+        if (!CreateProcessAsUserW(n, null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, wait, wait ? 0u : 0x01000008u, IntPtr.Zero, null, ref si, out pi)) { Console.WriteLine("create FAIL " + Marshal.GetLastWin32Error()); return 1; }
+        if (wait) WaitForSingleObject(pi.p, 60000); else Console.WriteLine("lua pid " + pi.pid);
+        return 0;
+    }
     static byte[] Token(IntPtr t, int c) {
         int need; GetTokenInformation(t, c, null, 0, out need);
-        var b = new byte[Math.Max(need, 8)];
+        var b = new byte[need == 0 ? 4 : need];
         return GetTokenInformation(t, c, b, b.Length, out need) ? b : null;
     }
     static string Str(LsaStr s) { return s.buf == IntPtr.Zero ? "" : Marshal.PtrToStringUni(s.buf, s.len / 2); }
@@ -60,9 +84,9 @@ static class Ctx {
         var id = WindowsIdentity.GetCurrent();
         say("user", id.Name + " " + id.User);
         say("pid", me.Id); say("session", me.SessionId);
-        var type = Token(id.Token, 18); var elev = Token(id.Token, 20); var ui = Token(id.Token, 26);
-        say("elevated", elev[0] != 0);
-        say("elevation_type", new[] { "?", "default (no split token)", "full (split token exists)", "limited (filtered)" }[type[0]]);
+        var type = Token(id.Token, 18); var elev = Token(id.Token, 20); 
+        say("elevated", elev == null ? "?" : (elev[0] != 0).ToString());
+        say("elevation_type", new[] { "?", "default (no split token)", "full (split token exists)", "limited (filtered)" }[type == null ? 0 : type[0]]);
         var g = new List<string>();
         foreach (var r in id.Groups) {
             string s = r.Value, n = s == "S-1-5-2" ? "NETWORK" : s == "S-1-5-3" ? "BATCH" : s == "S-1-5-4" ? "INTERACTIVE" : s == "S-1-5-6" ? "SERVICE" : s == "S-1-5-14" ? "REMOTE_INTERACTIVE" : s == "S-1-2-1" ? "CONSOLE" : s == "S-1-5-32-544" ? "ADMINISTRATORS" : s == "S-1-5-113" ? "LOCAL_ACCOUNT" : s == "S-1-5-114" ? "LOCAL_ADMIN_ACCOUNT" : s == "S-1-2-0" ? "LOCAL" : null;
@@ -111,6 +135,8 @@ static class Ctx {
     static string Rest(string[] a, int from) { var s = new StringBuilder(); for (int i = from; i < a.Length; i++) { if (i > from) s.Append(' '); s.Append(a[i].IndexOf(' ') >= 0 ? "\"" + a[i] + "\"" : a[i]); } return s.ToString(); }
 
     static int Main(string[] a) {
+        string pass = Environment.GetEnvironmentVariable("ZK_PW");
+        if (Process.GetCurrentProcess().ProcessName == "askpass") { Console.WriteLine(pass); return 0; }
         string m = a.Length > 0 ? a[0] : "show";
         if (m == "show") { Console.Write(Show()); return 0; }
         if (m == "beat") {
@@ -123,6 +149,13 @@ static class Ctx {
             var si = new SI(); si.cb = Marshal.SizeOf(typeof(SI)); PI pi;
             if (!CreateProcessW(null, new StringBuilder(Rest(a, 2)), IntPtr.Zero, IntPtr.Zero, false, f, IntPtr.Zero, null, ref si, out pi)) { Console.WriteLine("start " + a[1] + " FAIL " + Marshal.GetLastWin32Error()); return 1; }
             Console.WriteLine("start " + a[1] + " pid " + pi.pid); CloseHandle(pi.p); CloseHandle(pi.t); return 0;
+        }
+        if (m == "lua") return Lua(Rest(a, 1), true);
+        if (m == "lua-start") return Lua(Rest(a, 1), false);
+        if (m == "cred-set") {
+            var blob = Encoding.UTF8.GetBytes(a[3]); IntPtr p = Marshal.AllocHGlobal(blob.Length); Marshal.Copy(blob, 0, p, blob.Length);
+            var c = new Cred { type = 1, target = a[1], user = a[2], size = (uint)blob.Length, blob = p, persist = 2 };
+            Console.WriteLine("cred-set " + a[1] + " " + (CredWriteW(ref c, 0) ? "ok" : "FAIL " + Marshal.GetLastWin32Error())); return 0;
         }
         if (m == "wmi") {
             try { using (var c = new ManagementClass("Win32_Process")) { var r = c.InvokeMethod("Create", new object[] { Rest(a, 1), null, null, 0 }); Console.WriteLine("wmi returned " + r); } return 0; }
