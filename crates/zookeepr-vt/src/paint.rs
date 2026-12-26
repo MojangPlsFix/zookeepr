@@ -328,7 +328,6 @@ impl Stamp {
         let place = Place::Cursor {
             z,
             crop: (crop != (0, height)).then_some(crop),
-            still: true,
         };
         out.extend(picture::store(image, &self.pixels));
         out.extend(picture::place(image, placement, cols, rows - self.above, place));

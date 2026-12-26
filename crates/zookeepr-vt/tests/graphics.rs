@@ -114,14 +114,12 @@ fn stamp(rows: u32) -> Stamp {
 
 /// Image `id` on `cols` × `rows` cells at the cursor, which moves past it.
 fn shown(id: u32, cols: u32, rows: u32) -> Vec<u8> {
-    let place = Place::Cursor {
-        z: 0,
-        crop: None,
-        still: false,
-    };
+    let place = Place::Cursor { z: 0, crop: None };
+    let past = format!("{}\x1b[{cols}C", "\x1bD".repeat(rows as usize - 1));
     [
         picture::store(id, &stamp(rows).pixels()),
         picture::place(id, 1, cols, rows, place),
+        past.into_bytes(),
     ]
     .concat()
 }

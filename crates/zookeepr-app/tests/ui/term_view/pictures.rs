@@ -120,11 +120,7 @@ impl Rig {
     fn show(&mut self, n: u8, id: u32, (col, row): (u32, u32), (cols, rows): (u32, u32), z: i32) {
         let mut bytes = self.stamp(n, id, cols, rows);
         bytes.extend(format!("\x1b[{};{}H", row + 1, col + 1).as_bytes());
-        let place = Place::Cursor {
-            z,
-            crop: None,
-            still: true,
-        };
+        let place = Place::Cursor { z, crop: None };
         bytes.extend(picture::place(id, 1, cols, rows, place));
         self.t.feed_to(0, &bytes);
     }

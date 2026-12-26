@@ -194,13 +194,9 @@ pub fn fits(width: u32, height: u32) -> bool {
 /// Where a stamp goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// At the cursor, which moves past it unless `still`. `crop`: the rows of its pixels that show (from, how many), where
-    /// not all do.
-    Cursor {
-        z: i32,
-        crop: Option<(u32, u32)>,
-        still: bool,
-    },
+    /// At the cursor, which stays: a viewer without pictures would not move it, so what moves it is plain text beside this.
+    /// `crop`: the rows of its pixels that show (from, how many), where not all do.
+    Cursor { z: i32, crop: Option<(u32, u32)> },
     /// Where the text has placeholders.
     Text,
 }
@@ -219,16 +215,14 @@ pub fn store(id: u32, pixels: &[u8]) -> Vec<u8> {
 pub fn place(id: u32, placement: u32, cols: u32, rows: u32, place: Place) -> Vec<u8> {
     let mut out = format!("\x1b_Ga=p,q=2,i={id},p={placement},c={cols},r={rows}");
     match place {
-        Place::Cursor { z, crop, still } => {
+        Place::Cursor { z, crop } => {
             if z != 0 {
                 out += &format!(",z={z}");
             }
             if let Some((from, len)) = crop {
                 out += &format!(",y={from},h={len}");
             }
-            if still {
-                out += ",C=1";
-            }
+            out += ",C=1";
         }
         Place::Text => out += ",U=1",
     }
@@ -385,10 +379,10 @@ mod tests {
 
     #[test]
     fn the_commands_of_a_stamp() {
-        let at = |z, crop, still| place(9, 1, 4, 2, Place::Cursor { z, crop, still });
-        assert_eq!(at(0, None, false), b"\x1b_Ga=p,q=2,i=9,p=1,c=4,r=2\x1b\\");
+        let at = |z, crop| place(9, 1, 4, 2, Place::Cursor { z, crop });
+        assert_eq!(at(0, None), b"\x1b_Ga=p,q=2,i=9,p=1,c=4,r=2,C=1\x1b\\");
         assert_eq!(
-            at(-3, Some((7, 14)), true),
+            at(-3, Some((7, 14))),
             b"\x1b_Ga=p,q=2,i=9,p=1,c=4,r=2,z=-3,y=7,h=14,C=1\x1b\\"
         );
         assert_eq!(
@@ -398,7 +392,7 @@ mod tests {
         assert_eq!(delete(9), b"\x1b_Ga=d,q=2,d=I,i=9\x1b\\");
         assert_eq!(delete_placement(9, 3), b"\x1b_Ga=d,q=2,d=i,i=9,p=3\x1b\\");
         let commands = [
-            at(-3, Some((7, 14)), true),
+            at(-3, Some((7, 14))),
             place(9, 0, 4, 2, Place::Text),
             delete(9),
             delete_placement(9, 3),

@@ -2601,6 +2601,8 @@ app needs of the core, research/refactor-2026-12.md W3.)
   libghostty one pixel wide, about 60 bytes long, that says which picture it is and how it stands. libghostty then moves it with
   the text, through scrollback, reflow, clears and the alternate screen, and the live stream and a repaint carry stamps only. So a picture
   of 5 MB is 200 bytes to a viewer, and never the reason for a fresh repaint (D23).
+- **An app of alpha 5 on this core** (after a downgrade, while programs keep the core running) takes no picture and shows the empty place:
+  a stamp leaves the cursor alone and plain sequences beside it move it, so the text is in its rows there too (tried with that app).
 - **The app asks for the picture** (`terminal.picture`), 64 KiB at a time, one part per connection, so what the user types passes between
   them. It makes the pixels on a background thread, one picture at a time and row by row, in the size it shows them.
 - **No setting.** A user has no reason to turn it off: without pictures nothing is kept and nothing costs more.

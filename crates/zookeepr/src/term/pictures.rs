@@ -483,9 +483,12 @@ impl Pictures {
             let place = Place::Cursor {
                 z: keys.signed(b'z'),
                 crop: None,
-                still: keys.get(b'C') == 1,
             };
             io.stamp(vt, &picture::place(number, 1, spot.cols, spot.rows, place));
+            if keys.get(b'C') != 1 {
+                let past = spot.past(vt);
+                io.stamp(vt, &past);
+            }
         }
         self.seen[screen] = vt.stamps_generation();
         self.placed += 1;
@@ -711,6 +714,19 @@ struct Spot {
 }
 
 impl Spot {
+    /// What moves the cursor from the picture's first cell to the right of its last row, or below it at the edge.
+    fn past(&self, vt: &Terminal) -> Vec<u8> {
+        let (Ok((x, y)), Ok((cols, rows))) = (vt.cursor(), vt.size()) else {
+            return Vec::new();
+        };
+        let column = u32::from(x) + self.cols;
+        let (column, below) = if column < u32::from(cols) { (column, 0) } else { (0, 1) };
+        // Of one taller than the screen at most a screen's rows scroll, as in kitty.
+        let most = u32::from(rows - 1 - y) + u32::from(rows);
+        let down = (self.rows - 1 + below).min(most);
+        format!("{}\x1b[{}G", "\x1bD".repeat(down as usize), column + 1).into_bytes()
+    }
+
     fn of(keys: &Keys, image: &Image, cell: (u16, u16), in_text: bool) -> Result<Spot, Refusal> {
         // The part of `side` pixels that shows.
         let part = |from: u8, len: u8, side: u32| {

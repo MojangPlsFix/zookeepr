@@ -310,6 +310,33 @@ fn an_id_used_again_is_a_new_picture() {
     assert_eq!((rig.widths(), rig.kept()), (vec![], 0));
 }
 
+/// An app of alpha 5 takes no picture: its text and cursor stand where they stand in the core all the same.
+#[test]
+fn a_viewer_without_pictures_has_the_text_in_its_rows() {
+    // The cell it is placed at, its keys, and the cursor after it.
+    for (at, keys, after) in [
+        ("1;1", "c=3,r=4", (3, 3)),
+        ("2;5", "c=3,r=1", (7, 1)),
+        ("1;1", "c=3,r=4,C=1", (0, 0)),
+        ("1;18", "c=2,r=2", (19, 1)),
+        ("1;18", "c=3,r=2", (0, 2)),
+        ("7;1", "c=1,r=5", (1, 7)),
+        ("8;18", "c=9,r=1", (0, 7)),
+        ("3;1", "c=1,r=2000", (1, 7)),
+    ] {
+        let mut rig = Rig::new();
+        rig.viewer = Terminal::new(20, 8, Hooks::new()).expect("a terminal");
+        rig.feed(format!("one\r\ntwo\r\nthree\x1b[{at}H").as_bytes());
+        rig.send(&format!("a=T,f=100,i=1,{keys}"), &png(30, 30));
+        let cursors = [&rig.vt, &rig.viewer].map(|vt| vt.cursor().expect("a cursor"));
+        assert_eq!(cursors, [after; 2], "{at} {keys}");
+        rig.feed(b"next");
+        let text = [&rig.vt, &rig.viewer].map(|vt| vt.read_text(99).expect("text"));
+        assert_eq!(text[0], text[1], "{at} {keys}");
+        assert!(rig.vt.scrollback_rows().expect("rows") <= 13, "{at} {keys}");
+    }
+}
+
 #[test]
 fn a_named_place_moves() {
     let mut rig = Rig::new();
