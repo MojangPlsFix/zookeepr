@@ -155,7 +155,7 @@ fn three_button_dialog_walks_cancel_alternate_confirm() {
     let mut dialog = ask_nvim();
     dialog.alternate = Some(Box::new(Alternate {
         label: "Other".into(),
-        action: Action::QuitAndStop,
+        action: Action::Quit,
     }));
     let mut s = DialogState::of(&dialog);
     assert_eq!(s.focus(), Button::Cancel);
@@ -212,7 +212,7 @@ fn checkbox_follows_the_buttons_and_toggles() {
     // With an alternate: Cancel, alternate, action, checkbox.
     dialog.alternate = Some(Box::new(Alternate {
         label: "Other".into(),
-        action: Action::QuitAndStop,
+        action: Action::Quit,
     }));
     let mut s = DialogState::of(&dialog);
     assert_eq!(walk(&mut s, DialogKey::Prev), Button::Option);
@@ -282,8 +282,7 @@ fn window_close_destroys_and_keeps_the_tray_client() {
 #[test]
 fn tray_items() {
     assert_eq!(on_tray(TrayCommand::Open), TrayStep::ShowWindow);
-    assert_eq!(on_tray(TrayCommand::Quit), TrayStep::Exit);
-    assert_eq!(on_tray(TrayCommand::QuitAndStop), TrayStep::Confirm);
+    assert_eq!(on_tray(TrayCommand::Quit), TrayStep::Quit);
 }
 
 fn env(id: &str, state: EnvState) -> EnvButton {
@@ -310,6 +309,8 @@ fn quit_stop_targets_connected_cores_and_waits_for_every_answer() {
         env("wsl:Arch", EnvState::Stopped),
         env("native", EnvState::Connected),
         env("wsl:Debian", EnvState::Starting),
+        // What runs on a server goes on (AC-SSH-56).
+        env("ssh:build", EnvState::Connected),
     ];
     let mut sent = Vec::new();
     let mut q = QuitStop::start(&envs, |env| {
@@ -348,27 +349,23 @@ fn quit_stop_reports_failures_only_after_everyone_answered() {
     assert_eq!(QuitStop::start(&[], |_| true).progress(), QuitProgress::Exit);
 }
 
-/// AC-SSH-56: a server without an answer did not stop, and the user is asked about it once.
+/// A core without an answer may not have stopped, and the user is asked about it once.
 #[test]
-fn quit_stop_asks_once_about_a_silent_server() {
+fn quit_stop_asks_once_about_a_silent_core() {
     let envs = [
         env("native", EnvState::Connected),
-        env("ssh:build", EnvState::Connected),
+        env("wsl:Ubuntu", EnvState::Connected),
     ];
     let mut q = QuitStop::start(&envs, |_| true);
     q.record("native", StopResult::Stopped);
     assert_eq!(
-        q.record("ssh:build", StopResult::Silent),
-        QuitProgress::Failed(vec![("ssh:build".into(), StopResult::Silent)])
+        q.record("wsl:Ubuntu", StopResult::Unconfirmed),
+        QuitProgress::Failed(vec![("wsl:Ubuntu".into(), StopResult::Unconfirmed)])
     );
     assert!(!q.ask(), "not asked before");
     assert!(q.ask());
-    assert_eq!(
-        q.record("ssh:build", StopResult::Unconfirmed),
-        QuitProgress::Failed(vec![("ssh:build".into(), StopResult::Unconfirmed)])
-    );
     // It answers after all.
-    assert_eq!(q.record("ssh:build", StopResult::Stopped), QuitProgress::Exit);
+    assert_eq!(q.record("wsl:Ubuntu", StopResult::Stopped), QuitProgress::Exit);
 }
 
 /// A `core.stop` that could not be sent has no answer to wait for: that environment did not stop.
@@ -427,7 +424,7 @@ fn a_dialog_is_moot_once_its_subject_is_gone() {
     let with = |action| Dialog { action, ..tab.clone() };
     assert_eq!(with(Action::RemoveWorktree(remove)).subject(), Subject::Worktree("w_1"));
     assert_eq!(with(Action::HideWorktree(hide)).subject(), Subject::Worktree("w_2"));
-    for action in [Action::QuitAndStop, Action::Quit, Action::StayOpen] {
+    for action in [Action::Quit, Action::Leave, Action::StayOpen] {
         assert_eq!(with(action).subject(), Subject::App);
     }
 

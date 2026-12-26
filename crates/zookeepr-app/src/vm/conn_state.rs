@@ -58,7 +58,7 @@ pub const DISCONNECTED_TEXT: &str = "Core disconnected, reconnecting";
 pub const NOT_RUNNING_TEXT: &str = "Core not running";
 pub const RESTART_CORE: &str = "Restart core";
 /// `copy.stopped_elsewhere` and `copy.stopped_elsewhere_action`: another app on this computer stopped everything.
-pub const STOPPED_TEXT: &str = "All terminals were stopped from another zookeepr.";
+pub const STOPPED_TEXT: &str = "All terminals were stopped outside this window.";
 pub const START_AGAIN: &str = "Start again";
 /// `copy.tab_taken`: on a server, else in another app of this computer; and `copy.tab_taken_action`.
 pub const TAKEN_TEXT: [&str; 2] = [

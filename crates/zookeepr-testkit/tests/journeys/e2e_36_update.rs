@@ -193,7 +193,7 @@ zk_journey! {
             assert_eq!((&update(&state)["open"], &state["toasts"]), (&json!(true), &json!([])), "{state:#}");
             app.click_shown("update.action");
             app.wait(json!({"path": "$.update.title", "exists": false}));
-            app.tray("quit");
+            app.leave();
             app.wait_replacement_exit();
             let mut again = AppDriver::launch_exe(&inst, &bin.join("zookeepr-app"), &[], &env);
             connected(&mut again);
@@ -203,8 +203,7 @@ zk_journey! {
             });
             let state = again.query();
             assert_eq!(update(&state)["title"], Value::Null, "{state:#}");
-            again.tray("quit");
-            assert!(again.wait_exit(PATIENCE).is_some_and(|status| status.success()));
+            again.leave();
             assert!(procs::alive(pid, started), "the terminal's shell died");
         });
     }

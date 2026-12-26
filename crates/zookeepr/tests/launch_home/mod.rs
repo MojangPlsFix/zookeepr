@@ -76,7 +76,7 @@ impl Home {
 
     /// Stops the daemon and waits until it released `core.lock`.
     pub fn stop(&self) {
-        assert_eq!(client::run(&self.layout, CoreCmd::Stop { removed: false }), 0);
+        assert_eq!(client::run(&self.layout, CoreCmd::Stop(client::Then::Resume)), 0);
         let start = Instant::now();
         while CoreLock::try_acquire(&self.layout.core_lock()).unwrap().is_none() {
             assert!(start.elapsed() < DEADLINE, "the daemon did not exit");

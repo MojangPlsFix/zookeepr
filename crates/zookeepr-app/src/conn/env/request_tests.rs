@@ -4,7 +4,7 @@ use zookeepr_proto::msg::{CORE_SETTINGS, DaemonMsg, Event, EventBody, FocusReque
 use zookeepr_proto::workspace::{FS_COMPLETE, PROJECT_UPDATE, WORKTREE_UPDATE};
 use zookeepr_proto::worktree::{BranchInfo, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
 
-use super::tests::{conn, last_request, live, ok, sent, welcome};
+use super::tests::{conn, info, last_request, live, ok, sent, welcome};
 use super::*;
 use crate::conn::Inbox;
 use crate::vm::conn_state::Banner;
@@ -446,4 +446,33 @@ fn tabs_take_the_order_of_their_project() {
     assert_eq!(answered(&mut c, TAB_UPDATE_IDS + 1, ok()), [Update::Terminals]);
     assert_eq!(order(&c), "1234");
     assert_eq!(told(&mut c, [2, 1, 3]), [Update::Projects, Update::Terminals]);
+}
+
+/// AC-MODAL-40: before quitting the terminals are read again; an event, which does not tell the program in front, leaves
+/// what was read until the terminal ends.
+#[test]
+fn the_check_before_quitting_reads_which_programs_run() {
+    let (mut c, rx, link) = live();
+    assert!(c.check_quit());
+    let request = last_request(&rx);
+    assert_eq!(request.m, "terminal.list");
+    let mut busy = info("t_1");
+    busy["foreground"] = json!("nvim");
+    busy["resumable"] = json!(true);
+    let updates = c.on_item(link, ok(request.id, json!([busy])), 3);
+    assert_eq!(updates, [Update::Terminals, Update::QuitChecked]);
+    let mut seq = 0;
+    let mut told = |c: &mut EnvConn, value: Value| {
+        seq += 1;
+        let event = json!({"seq": seq, "ev": "upsert", "kind": "terminal", "value": value});
+        let event = serde_json::from_value(event).expect("an event");
+        c.on_item(link, Item::Msg(DaemonMsg::Event(event)), 4);
+        (c.terminals[0].foreground.clone(), c.terminals[0].resumable)
+    };
+    let mut titled = info("t_1");
+    titled["title"] = json!("another");
+    assert_eq!(told(&mut c, titled), (Some("nvim".into()), true));
+    let mut ended = info("t_1");
+    ended["running"] = json!(false);
+    assert_eq!(told(&mut c, ended), (None, false));
 }

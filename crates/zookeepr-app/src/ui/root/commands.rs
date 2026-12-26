@@ -134,7 +134,7 @@ impl RootView {
             ERRORS_OPEN => self.open_errors(window, cx),
             AGENTS_INSTALL_ALL => self.run_setup(Plan::All, cx),
             USAGE_REFRESH => self.reload_usage(),
-            CORE_STOP => self.ask_quit_and_stop(window, cx),
+            CORE_STOP => self.quit(cx),
             TAB_NEW => {
                 if let Some(s) = &self.session {
                     s.tabs.update(cx, |tabs, cx| tabs.new_tab(cx));

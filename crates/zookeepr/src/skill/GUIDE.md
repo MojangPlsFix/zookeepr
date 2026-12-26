@@ -69,7 +69,8 @@ More commands:
     zookeepr skill install|remove [--target claude|agents]   install or remove the skill stub that points here
     zookeepr errors [--json]             zookeepr's own errors and crashes, with the log lines around each, as text;
                                           `--clear` empties the list: only when the user asked or they are dealt with
-    zookeepr core status|stop|restart    the daemon itself; `stop` ends every agent's run, so only the user does that
+    zookeepr core status|stop|restart    the daemon itself; `stop` ends every agent's run, though they come back at the
+                                         next start, and with `--no-resume` for good, so only the user does that
 
 `agent wait` returns when an agent ends its turn: `reason` is `done` or `error` (a result), `blocked` (it needs
 a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` counts results. It also returns after

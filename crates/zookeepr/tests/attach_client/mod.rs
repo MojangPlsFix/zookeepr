@@ -106,6 +106,7 @@ impl Home {
             started_ms: 1,
             env: env_info(self.layout.platform, None, home.to_str().expect("utf-8"), None, 1000),
             start_class: StartClass::Clean,
+            rebooted: false,
             safe_mode: false,
             logout_ends: false,
             persistence: Persistence::Durable,

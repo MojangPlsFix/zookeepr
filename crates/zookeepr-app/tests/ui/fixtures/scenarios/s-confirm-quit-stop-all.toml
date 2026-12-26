@@ -1,4 +1,4 @@
-# docs/ui/FIXTURES.md `s-confirm-quit-stop-all`: c3-main + `action palette.open`, `type "Quit and stop"`,
+# docs/ui/FIXTURES.md `s-confirm-quit-stop-all`: c3-main + `action palette.open`, `type "Quit zookeepr"`,
 # `keys "enter"`. Dialog; Cancel focused; on confirm FakeCore gets `core stop`.
 id = "s-confirm-quit-stop-all"
 available = "M1"
@@ -11,7 +11,7 @@ scales = [1.0]
 action = "palette.open"
 
 [[step]]
-type = "Quit and stop"
+type = "Quit zookeepr"
 
 [[step]]
 keys = "enter"

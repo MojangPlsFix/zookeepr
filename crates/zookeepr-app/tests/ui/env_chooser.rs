@@ -370,7 +370,11 @@ fn ac_pal_chooser_lists_environments_and_selects_one() {
             assert!(t.terminal_focused());
             t.driver.keys("ctrl-shift-p");
             assert_eq!(t.titles().first().map(String::as_str), Some("New tab…"));
-            assert!(t.titles().iter().any(|title| title == "Quit and stop all terminals"));
+            assert!(
+                t.titles()
+                    .iter()
+                    .any(|title| title == "Quit zookeepr (stops terminals)")
+            );
             t.driver.keys("escape");
             // Choosing a running environment selects it and asks its core; it shows no notice.
             t.choose("Environment: Ubuntu");

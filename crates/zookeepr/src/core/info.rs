@@ -124,6 +124,8 @@ pub struct DaemonInfo {
     pub started_ms: u64,
     pub env: EnvInfo,
     pub start_class: StartClass,
+    /// The machine (or the distro) started since the core before this one ([`startup::rebooted`](super::startup::rebooted)).
+    pub rebooted: bool,
     pub safe_mode: bool,
     /// A logout ends what this start began with; the hub has it from then on ([`Live::logout_ends`]).
     pub logout_ends: bool,
@@ -305,6 +307,7 @@ mod tests {
             started_ms: 1_000,
             env: env_info(Platform::Linux, None, "/home/u", Some("/bin/zsh"), 1000),
             start_class: StartClass::Crash,
+            rebooted: false,
             safe_mode: true,
             logout_ends: false,
             persistence: Persistence::Degraded,

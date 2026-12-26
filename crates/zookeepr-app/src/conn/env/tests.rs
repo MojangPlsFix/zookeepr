@@ -130,7 +130,7 @@ fn created_value() -> Value {
 #[path = "ops_tests.rs"]
 mod ops;
 
-fn info(id: &str) -> Value {
+pub(super) fn info(id: &str) -> Value {
     json!({"id": id, "title": "sh", "env": "native", "cwd": "/", "kind": "shell", "running": true,
            "persistence": "durable"})
 }

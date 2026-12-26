@@ -47,6 +47,11 @@ fn claimant(n: u32, dir: &str, since_ms: u64) -> TerminalRec {
 
 /// A daemon whose workspace, on `fs`, holds `terminals`.
 fn daemon(fs: &Arc<MemFs>, terminals: Vec<TerminalRec>) -> Arc<Shared> {
+    daemon_after(false, fs, terminals)
+}
+
+/// [`daemon`], the machine `rebooted` since the one before it or not.
+fn daemon_after(rebooted: bool, fs: &Arc<MemFs>, terminals: Vec<TerminalRec>) -> Arc<Shared> {
     let info = DaemonInfo {
         proto: 1,
         build: "test".to_owned(),
@@ -54,6 +59,7 @@ fn daemon(fs: &Arc<MemFs>, terminals: Vec<TerminalRec>) -> Arc<Shared> {
         started_ms: 0,
         env: crate::core::info::env_info(zookeepr_proto::layout::Platform::Linux, None, "/", None, 0),
         start_class: zookeepr_proto::mgmt::StartClass::Clean,
+        rebooted,
         safe_mode: false,
         logout_ends: false,
         persistence: zookeepr_proto::handshake::Persistence::Durable,
@@ -122,4 +128,23 @@ fn a_failed_plan_write_changes_nothing_and_one_session_resumes_once() {
         [false, true],
         "only the more recently active shell resumes the session"
     );
+}
+
+/// AC-RESUME-13: a process with the pid and the start time of the last run is that run, unless the machine started since.
+#[test]
+fn a_process_of_another_boot_is_not_the_old_program() {
+    let dir = std::env::temp_dir();
+    let mut lost = claimant(1, dir.to_str().expect("utf-8"), 100);
+    lost.pid_start = crate::pty::sys_pid_start(std::process::id());
+    assert!(lost.pid_start.is_some(), "this test's own process");
+    for rebooted in [false, true] {
+        let shared = daemon_after(rebooted, &MemFs::new(), vec![lost.clone()]);
+        let decision = plan::decide(&lost, &Real::of(&shared));
+        assert_eq!(
+            matches!(decision, Decision::Stop(plan::STILL_RUNNING)),
+            !rebooted,
+            "{decision:?}"
+        );
+        assert_eq!(matches!(decision, Decision::Respawn(_)), rebooted, "{decision:?}");
+    }
 }

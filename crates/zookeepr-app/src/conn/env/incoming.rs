@@ -70,8 +70,8 @@ impl EnvConn {
                 self.installing = None;
                 Vec::new()
             }
-            // Dropping the link closes the bridge's stdin, which ends it; its reader's late `Ended` is stale. A
-            // `welcome` queued before the deadline item cleared the deadline: then nothing ends.
+            // Dropping the link closes the bridge's stdin, which ends it; its late `Ended` is stale. A `welcome` queued
+            // before the deadline item cleared the deadline: nothing ends.
             Item::NoWelcome if self.state.timed_out(now) => self.end_link(now),
             Item::NoWelcome => Vec::new(),
         }
@@ -84,7 +84,7 @@ impl EnvConn {
             .values()
             .filter_map(|p| match p {
                 Pending::Stop => Some(Update::Stopped(StopResult::Unreachable)),
-                Pending::StopAsk => Some(Update::Stopped(StopResult::Silent)),
+                Pending::QuitCheck => Some(Update::QuitChecked),
                 Pending::PutFile { terminal } => Some(Update::FilePut {
                     terminal: terminal.clone(),
                     result: Err(LINK_ENDED.to_owned()),
@@ -246,7 +246,8 @@ impl EnvConn {
                         }
                         refused(TERMINAL_ATTACH, &err)
                     }
-                    Pending::Stop | Pending::StopAsk => vec![Update::Stopped(StopResult::Failed(err.message))],
+                    Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
+                    Pending::QuitCheck => vec![Update::QuitChecked],
                     Pending::TerminalNew { request } | Pending::AgentSpawn { request } => {
                         vec![Update::TerminalNewFailed {
                             request,
@@ -349,17 +350,18 @@ impl EnvConn {
                 Ok(worktree) => {
                     let id = worktree.id.as_str().to_owned();
                     self.upsert_worktree(worktree);
-                    let mut updates = vec![Update::Projects];
-                    if !hidden {
-                        updates.push(Update::WorktreeShown(id));
-                    }
-                    updates
+                    let shown = (!hidden).then_some(Update::WorktreeShown(id));
+                    [Update::Projects].into_iter().chain(shown).collect()
                 }
                 Err(err) => {
-                    tracing::error!(%err, "the answer to {WORKTREE_HIDE} cannot be read");
+                    tracing::error!(%err, "answer to {WORKTREE_HIDE}");
                     Vec::new()
                 }
             },
+            Pending::QuitCheck => {
+                self.set_terminals(value);
+                vec![Update::Terminals, Update::QuitChecked]
+            }
             Pending::CloseCheck { terminal } => {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::CloseChecked(terminal)]
@@ -473,7 +475,6 @@ impl EnvConn {
                 vec![Update::Completed { prefix: typed, paths }]
             }
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
-            Pending::StopAsk => self.answers_stop(),
             Pending::Linger => self.lingers(Ok(value)),
             Pending::WorktreeCreate { branch } => match self.read::<WorktreeCreated>(value) {
                 Ok(done) => {
@@ -530,11 +531,17 @@ impl EnvConn {
     /// Lists `info`: nothing to tell for a record that arrives equal. A terminal that was not running and now is, under
     /// the same id (a retried or resumed program), is relaunched: the daemon dropped the old program's streams, so
     /// nothing is attached to it.
-    fn upsert_terminal(&mut self, info: TerminalInfo) -> Vec<Update> {
+    fn upsert_terminal(&mut self, mut info: TerminalInfo) -> Vec<Update> {
         // The record is whole and newer than any status held for it.
         self.pace.forget(info.id.as_str());
         let mut updates = vec![Update::Terminals];
-        match self.terminals.iter_mut().find(|t| t.id == info.id) {
+        let known = self.terminals.iter_mut().find(|t| t.id == info.id);
+        // An event does not tell the program in front: what the last list said of it holds until the next one.
+        if let Some(slot) = known.as_ref().filter(|slot| slot.running && info.running) {
+            info.foreground = info.foreground.or_else(|| slot.foreground.clone());
+            info.resumable |= slot.resumable;
+        }
+        match known {
             Some(slot) if *slot == info => return Vec::new(),
             Some(slot) => {
                 if !slot.running && info.running {

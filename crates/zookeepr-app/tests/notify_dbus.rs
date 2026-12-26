@@ -186,10 +186,8 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
         );
     }
 
-    // AC-TRAY-21: after Quit no status change raises a notification.
-    app.tray("quit");
-    let status = app.wait_exit(Duration::from_secs(2)).expect("the app exits");
-    assert!(status.success(), "{status}");
+    // AC-TRAY-21: without the app no status change raises a notification.
+    app.leave();
     // A terminal that never raised one: the daemon limits attention per terminal (5 s), so re-blocking `blocked`
     // would be quiet with the app running too.
     let (fresh, fresh_ctl) = agent(&inst, "claude-c");
@@ -317,8 +315,7 @@ fn ac_tray_30_a_row_opens_its_tab_and_settings_open_from_the_tray() {
         "Open zookeepr",
         "Settings",
         "-",
-        "Quit (terminals keep running)",
-        "Quit and stop all terminals (2)",
+        "Quit zookeepr (stops terminals)",
     ];
     assert_eq!(rest, want, "{state:#}");
 

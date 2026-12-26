@@ -77,17 +77,13 @@ pub struct CoreStopParams {
     /// not name [`CORE_STOP_RESUME`] ignores it.
     #[serde(default)]
     pub resume: bool,
-    /// The user ended everything on purpose: the other apps are told ([`crate::msg::EventBody::CoreStopped`]), so that
+    /// The user stopped this core on purpose: the other apps are told ([`crate::msg::EventBody::CoreStopped`]), so that
     /// none starts the core again by itself. An older daemon ignores it, and an older app starts it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub for_good: bool,
     /// Like `for_good`, and zookeepr itself leaves this computer: the other apps are told that too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
-    /// Only within this many ms of the last `core.status` this connection was answered: a stop that the network kept
-    /// longer comes when nobody expects it any more, and is refused. An older daemon ignores it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fresh_ms: Option<u64>,
 }
 
 /// `core.stop` result.

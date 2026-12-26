@@ -45,14 +45,12 @@ impl RootView {
             .and_then(|u| u.offer())
             .map(|offer| offer.version.to_string());
         let live = self.session.iter().flat_map(|s| &s.envs).filter(|e| e.terminals_live());
-        let unanswered = live.clone().map(|e| e.versions.sessions.unanswered()).sum();
-        let terminals = live.flat_map(|e| &e.terminals).filter(|t| t.running).count();
+        let unanswered = live.map(|e| e.versions.sessions.unanswered()).sum();
         let changed = self.tray.follow(Facts {
             sessions,
             unanswered,
             usage: usage.as_deref(),
             update: update.as_deref(),
-            terminals,
         });
         if changed {
             cx.emit(RootEvent::Tray);

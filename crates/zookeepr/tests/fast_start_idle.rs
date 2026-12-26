@@ -67,6 +67,7 @@ impl Home {
             started_ms: T0,
             env: env_info(self.layout.platform, None, "/home/u", None, 1000),
             start_class: StartClass::Clean,
+            rebooted: false,
             safe_mode: false,
             logout_ends: false,
             persistence: Persistence::Durable,

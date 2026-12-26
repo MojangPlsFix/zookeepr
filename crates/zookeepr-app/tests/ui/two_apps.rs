@@ -3,7 +3,6 @@
 
 use gpui::Focusable as _;
 use zookeepr_app::conn::Item;
-use zookeepr_app::vm::close::QuitProgress;
 use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::server::End;
 
@@ -87,25 +86,20 @@ fn a_tab_moves_between_two_apps_only_when_the_user_wants_it() {
     assert_eq!((banner(&mut desk), banner(&mut laptop)), (Some("taken"), None));
 }
 
-/// AC-SSH-77: what one app stopped for good the other does not start again, before its user does.
+/// AC-SSH-77: what `zookeepr core stop` stopped no open app starts again, before its user does; then it is all back.
 #[test]
-fn a_stop_for_good_is_not_undone_by_the_other_app() {
+fn a_core_stopped_by_command_is_not_started_again_by_an_open_app() {
     let mut home = Home::new();
     let native = Home::beside(&home);
     let mut desk = open(&mut home, "build", &native);
     desk.new_tab_and_run("echo from-desk", "from-desk");
-    let mut laptop = open(&mut home, "work", &native);
-    laptop.wait("the tab on the laptop", |a| line(a, "from-desk"));
-    let (root, window) = (laptop.root.clone(), laptop.driver.window);
-    let ran = laptop.driver.cx.update_window(window, |_, window, cx| {
-        root.update(cx, |r, cx| r.run_action("core.stop", window, cx))
-    });
-    assert!(ran.expect("the window"));
-    laptop.driver.capture();
-    laptop.driver.click("dialog.btn:action");
-    laptop.wait("the stop", |a| {
-        a.read(|r, _| r.quit_progress() == Some(QuitProgress::Exit))
-    });
+    let stopped = std::process::Command::new(crate::harness::zookeepr_bin())
+        .args(["core", "stop"])
+        .env_clear()
+        .envs(home.env())
+        .output()
+        .expect("core stop");
+    assert!(stopped.status.success(), "{stopped:?}");
     desk.wait("the desk's banner", |a| banner(a) == Some("server_stopped"));
     desk.driver.advance(std::time::Duration::from_secs(120));
     assert_eq!(banner(&mut desk), Some("server_stopped"));

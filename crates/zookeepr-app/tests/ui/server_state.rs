@@ -251,18 +251,26 @@ fn programs_are_kept_after_a_logout_by_a_click() {
     );
 }
 
-/// Two servers that are connected, and this computer, which is not.
-fn silent_servers() -> App {
-    let mut app = App::start(&format!("{SERVER}[servers.web]\ndestination = \"dev@web\"\n"));
+/// This computer and a server, both connected.
+fn beside_a_server() -> App {
+    let mut app = App::start(SERVER);
+    app.welcome(0, 1000);
     app.welcome(1, 1000);
-    app.welcome(2, 1000);
     app
 }
 
-/// "Quit and stop all terminals", confirmed; then `stopped` answer by ending as a core that stops does, and the other
-/// servers nothing for as long as the app waits.
-fn stop_all(app: &mut App) {
+/// `Quit zookeepr` where nothing answers any more: it asks without knowing what runs, and is told to go on.
+fn quit(app: &mut App) {
     assert!(app.run("core.stop"));
+    assert!(
+        app.read(|root, cx| root.dialog(cx).is_none()),
+        "it reads what runs first"
+    );
+    app.d.advance(Duration::from_secs(2));
+    app.d.capture();
+    let body = app.read(|root, cx| root.dialog(cx).map(|dialog| dialog.body.clone()));
+    let body = body.expect("the question");
+    assert!(body.starts_with("zookeepr does not know yet what runs here."), "{body}");
     app.d.click("dialog.btn:action");
     app.d.advance(Duration::from_secs(4));
     assert!(app.read(|root, cx| root.quit_progress() == Some(QuitProgress::Waiting) && root.dialog(cx).is_none()));
@@ -273,35 +281,39 @@ fn tries(app: &mut App, id: &str) -> bool {
     app.read(|root, _| root.bridge_pids().iter().any(|(env, _)| env == id))
 }
 
-/// AC-SSH-56: servers that answer no more do not hold up "Quit and stop all terminals"; the app names them and asks, with
-/// the focus on Quit, which ends it and starts nothing again.
+/// AC-SSH-56: a core that does not answer does not hold up `Quit zookeepr`; the app names it and asks, with the focus on
+/// Quit, which ends it and starts nothing again. A server is not asked to stop.
 #[test]
-fn a_silent_server_does_not_hold_up_the_stop() {
+fn a_silent_core_does_not_hold_up_the_quit() {
     case(
-        "a_silent_server_does_not_hold_up_the_stop",
+        "a_silent_core_does_not_hold_up_the_quit",
         None,
         "s-server-state",
         "interact",
         || {
-            let mut app = silent_servers();
-            stop_all(&mut app);
+            let mut app = beside_a_server();
+            quit(&mut app);
             let (title, body) = app.read(|root, cx| {
                 let dialog = root.dialog(cx).expect("the question");
                 (dialog.title.clone(), dialog.body.clone())
             });
             assert_eq!(title, "Quit zookeepr?");
-            assert_eq!(body, "Build box and web do not answer. What runs there goes on.");
+            let here = if cfg!(windows) { "Windows" } else { "Linux" };
+            assert_eq!(
+                body,
+                format!("{here} did not confirm the stop. What runs there may go on.")
+            );
             app.picture("unstopped");
-            // Their connections end while the user reads.
+            // The connections end while the user reads.
+            app.fail(0, End::Lost);
             app.fail(1, End::Lost);
-            app.fail(2, End::Lost);
             app.d.advance(Duration::from_secs(60));
             assert!(app.read(|root, cx| root.dialog(cx).is_some()), "asked until he answers");
-            assert!(!tries(&mut app, "ssh:build") && !tries(&mut app, "ssh:web"));
+            assert!(!tries(&mut app, "native") && !tries(&mut app, "ssh:build"));
             app.d.keys("enter");
             app.d.advance(Duration::from_secs(60));
             assert_eq!(app.read(|root, _| root.quit_progress()), Some(QuitProgress::Exit));
-            assert!(!tries(&mut app, "ssh:build"), "nothing is started again");
+            assert!(!tries(&mut app, "native"), "nothing is started again");
         },
     );
 }
@@ -315,9 +327,9 @@ fn an_app_that_stays_after_a_stop_connects_again() {
         "s-server-state",
         "interact",
         || {
-            let mut app = silent_servers();
+            let mut app = beside_a_server();
             for close in ["cancel", "escape"] {
-                stop_all(&mut app);
+                quit(&mut app);
                 app.fail(1, End::Lost);
                 assert!(!tries(&mut app, "ssh:build"));
                 match close {
@@ -328,12 +340,7 @@ fn an_app_that_stays_after_a_stop_connects_again() {
                 assert!(app.read(|root, cx| root.dialog(cx).is_none()), "{close}");
                 assert_eq!(app.read(|root, _| root.quit_progress()), None);
                 assert!(tries(&mut app, "ssh:build"), "{close}: connected again");
-                // The other one is lost now, as at any other time.
-                app.fail(2, End::Lost);
-                app.d.advance(Duration::from_secs(1));
-                assert!(tries(&mut app, "ssh:web"), "{close}");
                 app.welcome(1, 1000);
-                app.welcome(2, 1000);
             }
         },
     );

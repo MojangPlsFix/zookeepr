@@ -102,7 +102,7 @@ mod overlays;
 mod paste;
 /// The user's own programs in the new-tab menu and the palette.
 mod programs;
-/// `Quit and stop all terminals`: the question, the stop and its answers.
+/// `Quit zookeepr`: the question, the stop and its answers.
 mod quit_stop;
 mod render;
 mod search;
@@ -262,9 +262,9 @@ pub enum RootEvent {
     Tray,
     /// Tray-only, `app.activate` or `focus_requested` arrived: the app shows its window again (M1.U23).
     ShowWindow,
-    /// An update is installed or waits for the app to go, or the user chose `Quit, keep them running`: quit, leaving the
+    /// An update is installed or waits for the app to go, or the user chose `Quit, keep them running`: exit, leaving the
     /// cores running.
-    Quit,
+    Exit,
     /// Without a connection (tests, fixtures): the Edit modal's save, for the app to send (M2.U5).
     Request {
         method: &'static str,
@@ -330,7 +330,9 @@ struct Session {
     fallback: Option<Task<()>>,
     /// `app.activate` and `focus_requested` handled.
     activations: u64,
-    /// A running "Quit and stop all terminals": no reconnects; the app exits once every core answered.
+    /// `Quit zookeepr` was chosen and nothing is stopped yet.
+    asking: Option<quit_stop::Asking>,
+    /// The stop of `Quit zookeepr` runs: no reconnects; the app exits once every core answered.
     quit: Option<QuitStop>,
     /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.
     pending: PendingTabs,
@@ -435,7 +437,7 @@ pub struct RootView {
     focus: FocusHandle,
     /// The open palette.
     palette: Option<Entity<PaletteView>>,
-    /// The open destructive confirmation (close a busy tab, quit and stop).
+    /// The open destructive confirmation (close a busy tab, quit).
     dialog: Option<Entity<ConfirmView>>,
     /// The open Agents page (M3.U12).
     skills: Option<Entity<SkillsView>>,

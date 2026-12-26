@@ -54,6 +54,7 @@ impl FakeCore {
                 started_ms: 5,
                 env: env_info(Platform::Linux, None, "/home/u", Some("/bin/sh"), 1000),
                 start_class: StartClass::Clean,
+                rebooted: false,
                 safe_mode: false,
                 logout_ends: false,
                 persistence: Persistence::Durable,

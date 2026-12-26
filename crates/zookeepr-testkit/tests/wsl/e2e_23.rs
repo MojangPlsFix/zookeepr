@@ -37,9 +37,8 @@ zk_journey! {
             side2.ok(&["project", "add", &repo2]);
             side2.ok(&["terminal", "new", "--cwd", &repo2]);
             select_env(&mut app, "native");
-            // Quit (not a kill): the snapshots are saved on the way out.
-            app.tray("quit");
-            assert!(app.wait_exit(PATIENCE).is_some(), "Quit exits the app");
+            // Not a kill: the snapshots are saved on the way out.
+            app.leave();
             let snapshot = |env: &str| -> serde_json::Value {
                 std::fs::read_dir(inst.state().join("envs"))
                     .into_iter()

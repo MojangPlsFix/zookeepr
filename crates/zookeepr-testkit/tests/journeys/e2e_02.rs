@@ -219,11 +219,10 @@ zk_journey! {
             viewer.mirror(stream).assert_matches(&read);
         });
 
-        j.step("app quit: the agent's commands still work; focus is not shown and never replayed", &[
+        j.step("no app: the agent's commands still work; focus is not shown and never replayed", &[
             "AC-CLI-11", "AC-CLI-14",
         ], || {
-            app.tray("quit");
-            assert!(app.wait_exit(PATIENCE).is_some_and(|s| s.success()), "Quit exits the app");
+            app.leave();
             let status = agent.ok("status");
             assert_eq!(status["core"]["app_attached"], false, "{status}");
             assert!(agent.ok("agent list").as_array().is_some_and(|a| a.len() == 2));

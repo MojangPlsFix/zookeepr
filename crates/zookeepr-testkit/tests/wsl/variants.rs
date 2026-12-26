@@ -47,7 +47,11 @@ zk_journey! {
         let side = WslSide::prepare(&inst, &distro, &[], &[]);
         let (mut app, _held, repo) = app_in_distro(&inst, &distro, &side);
         let tab = live_shell(&mut app);
-        app.type_text("i=0; while :; do i=$((i+1)); echo zk-tick-$i; sleep 0.05; done\n");
+        // The trap: a Ctrl+C that comes as a `sleep` ends finds nobody in front, and a bare loop goes on (bash alone: 10 of
+        // 1200).
+        app.type_text(
+            "sh -c 'trap \"exit 130\" INT; i=0; while :; do i=$((i+1)); echo zk-tick-$i; sleep 0.05; done'\n",
+        );
         until(&mut app, "the ticks", |s| screen_has(s, "zk-tick-").then_some(()));
 
         j.step("window closed: the WSL tab keeps running and a probe gets one reply per query", &[
@@ -123,7 +127,9 @@ zk_journey! {
         live_shell(&mut app);
 
         j.step("10 MB through the WSL tab: the app keeps answering, and the tab takes input afterwards", &["AC-PERF-09"], || {
-            app.type_text(&format!("cat {flood}; echo zk-flood-done\n"));
+            // Quoted, so that the typed line is not taken for the end: what is typed into the flood is echoed into its
+            // escape sequences, and `ESC [` with the `c` of `echo` asks the terminal what it is.
+            app.type_text(&format!("cat {flood}; echo zk-flood\"\"-done\n"));
             let start = Instant::now();
             loop {
                 let state = app.query();

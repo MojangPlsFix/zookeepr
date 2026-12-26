@@ -1,6 +1,5 @@
-//! `core.stop` and `core.restart` (D11): what ends the daemon, and what a stop must still be to do it.
+//! `core.stop` and `core.restart` (D11): what ends the daemon.
 
-use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::mgmt::{CoreRestartParams, CoreStopParams, CoreStopResult};
 use zookeepr_proto::msg::Request;
 
@@ -8,20 +7,9 @@ use super::{Action, StopKind, send, stop, to_value};
 use crate::core::info::Live;
 use crate::core::restart;
 
-/// Whether a stop that asks for `fresh_ms` comes too late at `now_ms`: the network held it back since the `core.status`
-/// this connection was answered at `told_ms`. One that names no time is never late.
-fn late(fresh_ms: Option<u64>, told_ms: Option<u64>, now_ms: u64) -> bool {
-    let kept = |fresh| told_ms.is_some_and(|told| now_ms.saturating_sub(told) <= fresh);
-    fresh_ms.is_some_and(|fresh| !kept(fresh))
-}
-
-/// `core.stop` on a connection whose last `core.status` was answered at `told_ms`.
-pub(super) fn on_stop(req: &Request, live: Live, told_ms: Option<u64>, now_ms: u64) -> Action {
+/// `core.stop`.
+pub(super) fn on_stop(req: &Request, live: Live) -> Action {
     let params = match req.params::<CoreStopParams>() {
-        Ok(params) if late(params.fresh_ms, told_ms, now_ms) => {
-            let error = ErrorBody::new(ErrorCode::Timeout, "the stop came too late, so nothing was stopped");
-            return send(req.id, Err(error));
-        }
         Ok(params) => params,
         Err(err) => return send(req.id, Err(err)),
     };

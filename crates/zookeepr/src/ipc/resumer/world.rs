@@ -25,6 +25,8 @@ pub(super) struct Real<'a> {
     terminals: &'a Terminals,
     worktrees: Vec<String>,
     home: String,
+    /// No process of a run before this core still lives: the machine started since.
+    rebooted: bool,
     /// The end of the duplicate guard's wait.
     grace: Instant,
 }
@@ -35,6 +37,7 @@ impl Real<'_> {
             terminals: &shared.terminals,
             worktrees: shared.projects.worktree_paths(),
             home: shared.info.env.home.clone(),
+            rebooted: shared.info.rebooted,
             grace: Instant::now() + EXIT_GRACE,
         }
     }
@@ -60,7 +63,8 @@ impl World for Real<'_> {
     fn reported(&self, rec: &TerminalRec) -> Option<Reported> {
         // Its owner still runs (a terminal no core adopted): it is not started twice.
         self.record(rec).filter(|reported| {
-            !matches!(crate::pty::sys_process(reported.owner.pid), Proc::Alive { identity, .. } if identity == reported.owner)
+            self.rebooted
+                || !matches!(crate::pty::sys_process(reported.owner.pid), Proc::Alive { identity, .. } if identity == reported.owner)
         })
     }
 
@@ -77,6 +81,10 @@ impl World for Real<'_> {
     }
 
     fn alive(&self, pid_start: (u32, u64)) -> bool {
+        // Pids and start times begin again with a boot, so another program may have both.
+        if self.rebooted {
+            return false;
+        }
         loop {
             if crate::pty::sys_pid_start(pid_start.0) != Some(pid_start) {
                 return false;

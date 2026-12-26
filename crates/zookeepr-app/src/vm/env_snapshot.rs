@@ -191,6 +191,7 @@ fn kept_tabs(tabs: &[TerminalInfo]) -> Vec<TerminalInfo> {
     tabs.iter()
         .map(|t| TerminalInfo {
             foreground: None,
+            resumable: false,
             ..t.clone()
         })
         .collect()
@@ -318,6 +319,7 @@ fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
         exit_code,
         persistence,
         foreground: _,
+        resumable: _,
         status: _,
         state,
         last_active_ms: _,

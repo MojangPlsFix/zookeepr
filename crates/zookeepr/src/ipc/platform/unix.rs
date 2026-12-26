@@ -124,6 +124,14 @@ pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
     Ok(())
 }
 
+/// The arguments that start the daemon.
+pub const SERVE_ARGS: &[&str] = &["core", "serve"];
+
+/// Only Windows needs a program for the middle process: [`sys_spawn_daemon`] forks it here.
+pub fn sys_detach(_args: &[std::ffi::OsString]) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// Unix has no job objects.
 pub fn sys_job_limits() -> Option<u32> {
     None

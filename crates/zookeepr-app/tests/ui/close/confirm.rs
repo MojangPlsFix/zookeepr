@@ -35,7 +35,8 @@ fn assert_confirm_structure(name: &str, d: &close::Dialog) {
         );
     }
     assert!(
-        !d.confirm.ends_with(['.', '?']) && d.confirm.contains(' '),
+        // `Quit` is a verb whose object the title names (user, 2026-12-26).
+        !d.confirm.ends_with(['.', '?']) && (d.confirm.contains(' ') || d.confirm == "Quit"),
         "{name}: action {:?} is a verb and its object",
         d.confirm
     );
@@ -95,20 +96,20 @@ fn ac_modal_31_b_remove_worktree_follows_the_same_structure() {
 
 /// AC-MODAL-31: `s-confirm-quit-stop-all` has the structure of `f3-confirm` from its own `[copy]` strings.
 #[test]
-fn ac_modal_31_c_quit_and_stop_all_follows_the_same_structure() {
+fn ac_modal_31_c_quit_follows_the_same_structure() {
     case(
-        "ac_modal_31_c_quit_and_stop_all_follows_the_same_structure",
+        "ac_modal_31_c_quit_follows_the_same_structure",
         Some("AC-MODAL-31"),
         "s-confirm-quit-stop-all",
         "unit",
         || {
             let quit = root_dialog("s-confirm-quit-stop-all");
-            assert_eq!(quit.title, copy_text("confirm_title_quit_stop"));
+            assert_eq!(quit.title, copy_text("confirm_title_quit"));
             assert_eq!(
                 quit.alternate.as_ref().map(|a| a.label.clone()),
                 Some(copy_text("confirm_action_quit_keep"))
             );
-            assert_eq!(quit.confirm, copy_text("confirm_action_quit_stop"));
+            assert_eq!(quit.confirm, copy_text("confirm_action_quit"));
             assert_confirm_structure("quit", &quit);
         },
     );

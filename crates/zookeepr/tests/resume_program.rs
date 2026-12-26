@@ -213,7 +213,7 @@ fn a_reported_program_comes_back_and_forged_reports_change_nothing() {
 }
 
 #[test]
-fn a_reported_program_comes_back_after_quit_and_stop_all() {
+fn a_reported_program_comes_back_after_a_stop() {
     // AC-RESUME-39: the end the stop itself causes does not take the record away.
     let inst = Instance::builder().fake_harnesses(&["pi"]).build();
     let dir = inst.path("src/w");

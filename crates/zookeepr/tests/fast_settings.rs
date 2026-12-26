@@ -72,6 +72,7 @@ impl Home {
                 started_ms: 1_765_612_345_123,
                 env: env_info(self.layout.platform, None, "/home/u", Some("/bin/zsh"), 1000),
                 start_class: StartClass::Clean,
+                rebooted: false,
                 safe_mode: false,
                 logout_ends: false,
                 persistence: Persistence::Durable,
