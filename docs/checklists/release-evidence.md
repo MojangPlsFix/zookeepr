@@ -43,10 +43,10 @@ purpose (DECISIONS "The website").
 | What survives closing, an update and a reboot | README "Updates", "Auto-resume" |
 | What agents may do, and that it is no sandbox | `zookeepr skill` (`GUIDE.md`), `docs/security.md` "Trust boundary" |
 | Names and icons, own programs, settings, shortcuts, find, links, usage | README "Environments", "Keyboard", "Using Claude, Codex or Copilot usage" |
-| Pictures and files | README "Linux servers over SSH", "Files"; CHANGELOG alpha 6 |
+| Pictures that programs show; pasted pictures and dropped files | README "Pictures in the terminal", "Linux servers over SSH"; CHANGELOG alpha 6 |
 | Rust, no Electron, no web view | `Cargo.toml`, README |
 | Before you install | README "Install", "Status and roadmap", DECISIONS D3 |
-| The pictures | `just site-assets shots` (scenes `s-site`, `s-site-edit`, `s-resuming`); the window at the top, the notification and the commands are drawn in the page |
+| The pictures | `just site-assets shots` (scenes `s-site`, `s-site-edit`, `s-site-picture` with the chart of `ci/site-demo/chart.py`, `s-resuming`); the window at the top, the notification and the commands are drawn in the page |
 
 The comparison, read on 2026-12-25:
 

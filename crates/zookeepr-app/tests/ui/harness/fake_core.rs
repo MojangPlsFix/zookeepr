@@ -176,6 +176,8 @@ fn screen_lines(vt: &str) -> Vec<String> {
                     }
                 }
             }
+            // APC (a picture): up to ST.
+            '\x1b' if chars.peek() == Some(&'_') => while chars.next().is_some_and(|c| c != '\\') {},
             '\r' => {}
             c => text.push(c),
         }
@@ -199,6 +201,8 @@ struct Expect {
     agents: usize,
     /// Each seeded tab's screen text by the core's tab id: the active tab must show its own.
     screens: HashMap<String, Vec<String>>,
+    /// How many pictures each screen that has some draws, by the same id.
+    pictures: HashMap<String, usize>,
 }
 
 /// One `[[env]]` of a data base.
@@ -454,6 +458,12 @@ pub fn settle(driver: &mut Driver) {
                 .map(|v| v.read(cx))
                 .filter(|v| !v.input_held())
                 .and_then(|v| v.text(200).ok());
+            let drawn = (r.active_tab().and_then(|id| r.terminal_view(id))).map_or(0, |v| v.read(cx).pictures_drawn());
+            let pictures = r
+                .active_tab()
+                .and_then(|id| expect?.pictures.get(id))
+                .copied()
+                .unwrap_or(0);
             let tree = r.projects().read(cx).tree();
             let worktrees = tree.worktrees();
             let with_status = worktrees.iter().filter(|w| w.status.is_some()).count();
@@ -486,7 +496,7 @@ pub fn settle(driver: &mut Driver) {
                 (tree.projects().len(), worktrees.len(), with_status),
                 (r.tab_ids(cx).len(), want_tabs, agents),
                 (active, screen),
-                (branches, skills),
+                (branches, skills && drawn >= pictures),
             )
         });
         let (

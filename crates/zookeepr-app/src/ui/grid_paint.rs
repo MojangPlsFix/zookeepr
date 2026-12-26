@@ -32,9 +32,9 @@ use crate::{
 };
 
 /// `metrics.terminal.padding_x` (ui-spec).
-pub const PADDING_X: f32 = 16.0;
+pub const PADDING_X: f32 = 8.0;
 /// `metrics.terminal.padding_y` (ui-spec).
-pub const PADDING_Y: f32 = 12.0;
+pub const PADDING_Y: f32 = 8.0;
 /// `metrics.terminal.scroll_thumb_width` (ui-spec).
 pub const SCROLL_THUMB_WIDTH: f32 = 3.0;
 /// Bar and underline cursor thickness in logical px (Herdr's).

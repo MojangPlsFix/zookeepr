@@ -17,6 +17,9 @@ use crate::harness::{
     core_env, fake_harnesses, git_fixture::Git, test_bin, test_home, usage_fixture::unix_ms, with_fakebin, zookeepr_bin,
 };
 
+/// How a picture starts in a screen that sends and shows it at once (kitty graphics).
+const PICTURE: &str = "\x1b_Ga=T,";
+
 impl FakeCore {
     pub(super) fn start(key: &str) -> FakeCore {
         let (base_id, scenario) = split_key(key);
@@ -232,7 +235,7 @@ impl Seeding<'_> {
             seed.project(&mut client, project);
         }
         let emit = test_bin("zk-emit");
-        let mut screens = HashMap::new();
+        let (mut screens, mut pictures) = (HashMap::new(), HashMap::new());
         let mut agents = 0;
         let mut advance = |client: &mut Client, to: i64| {
             if to > clock {
@@ -284,6 +287,9 @@ impl Seeding<'_> {
                 .to_owned();
             let vt = std::fs::read_to_string(&screen).unwrap_or_else(|e| panic!("screen {}: {e}", screen.display()));
             screens.insert(id.clone(), screen_lines(&vt));
+            if vt.contains(PICTURE) {
+                pictures.insert(id.clone(), vt.matches(PICTURE).count());
+            }
             if report_sent {
                 agents += 1;
                 client.await_status(&id);
@@ -321,6 +327,7 @@ impl Seeding<'_> {
             worktree_tabs,
             agents,
             screens,
+            pictures,
         };
         Seeded {
             core: EnvCore {
