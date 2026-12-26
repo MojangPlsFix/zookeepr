@@ -68,6 +68,16 @@ for n, (m, prm) in enumerate(reqs, 1):
     if m == "sleep": pump(time.time() + prm); continue
     if m in ("input", "echo") and stream is None: say(m, "skipped, no stream"); continue
     if m == "input": send(stream, 1, prm.encode()); say("typed", repr(prm)); continue
+    if m == "big":
+        import base64
+        part = base64.b64encode(b"x" * 262144).decode(); a = time.time(); bad = None; up = "u" + str(time.time_ns())
+        for j in range(prm):
+            p2 = {"id": term, "data": part, "last": j == prm - 1}
+            if j == 0: p2.update(total=262144 * prm, name="big.bin")
+            msg({"id": 5000 + j, "m": "terminal.put_part", "p": p2})
+            r = pump(time.time() + 20, lambda o, j=j: o.get("id") == 5000 + j)
+            if r in (None, "end") or "err" in r: bad = (j, r); break
+        say(f"{prm} parts of 256 KB in {time.time()-a:.2f} s, trouble: {bad}"); continue
     if m == "echo":
         lat = []
         pump(time.time() + 1)

@@ -64,6 +64,16 @@ static class Ctx {
         ConvertStringSidToSidW("S-1-16-8192", out sid);
         var l = new Label { sid = sid, attr = 0x20 }; IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Label))); Marshal.StructureToPtr(l, p, false);
         if (!SetTokenInformation(n, 25, p, Marshal.SizeOf(typeof(Label)) + 12)) Console.WriteLine("integrity FAIL " + Marshal.GetLastWin32Error());
+        // An administrator's token gives what it makes to Administrators; the filtered one could then not open its own children.
+        IntPtr me; ConvertStringSidToSidW(WindowsIdentity.GetCurrent().User.Value, out me);
+        IntPtr own = Marshal.AllocHGlobal(IntPtr.Size); Marshal.WriteIntPtr(own, me);
+        if (!SetTokenInformation(n, 4, own, IntPtr.Size)) Console.WriteLine("owner FAIL " + Marshal.GetLastWin32Error());
+        var acl = new System.Security.AccessControl.RawAcl(2, 2);
+        foreach (var who in new[] { WindowsIdentity.GetCurrent().User, new SecurityIdentifier("S-1-5-18") })
+            acl.InsertAce(0, new System.Security.AccessControl.CommonAce(0, System.Security.AccessControl.AceQualifier.AccessAllowed, 0x10000000, who, false, null));
+        var raw = new byte[acl.BinaryLength]; acl.GetBinaryForm(raw, 0); IntPtr dacl = Marshal.AllocHGlobal(raw.Length); Marshal.Copy(raw, 0, dacl, raw.Length);
+        IntPtr info = Marshal.AllocHGlobal(IntPtr.Size); Marshal.WriteIntPtr(info, dacl);
+        if (!SetTokenInformation(n, 6, info, IntPtr.Size)) Console.WriteLine("default dacl FAIL " + Marshal.GetLastWin32Error());
         if (wait) { si.flags = 0x100; si.i = GetStdHandle(-10); si.o = GetStdHandle(-11); si.e = GetStdHandle(-12); foreach (var h in new[] { si.i, si.o, si.e }) SetHandleInformation(h, 1, 1); }
         if (!CreateProcessAsUserW(n, null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, wait, wait ? 0u : 0x01000008u, IntPtr.Zero, null, ref si, out pi)) { Console.WriteLine("create FAIL " + Marshal.GetLastWin32Error()); return 1; }
         if (wait) WaitForSingleObject(pi.p, 60000); else Console.WriteLine("lua pid " + pi.pid);
@@ -149,6 +159,11 @@ static class Ctx {
             var si = new SI(); si.cb = Marshal.SizeOf(typeof(SI)); PI pi;
             if (!CreateProcessW(null, new StringBuilder(Rest(a, 2)), IntPtr.Zero, IntPtr.Zero, false, f, IntPtr.Zero, null, ref si, out pi)) { Console.WriteLine("start " + a[1] + " FAIL " + Marshal.GetLastWin32Error()); return 1; }
             Console.WriteLine("start " + a[1] + " pid " + pi.pid); CloseHandle(pi.p); CloseHandle(pi.t); return 0;
+        }
+        if (m == "recv") {
+            var i = Console.OpenStandardInput(); var b = new byte[int.Parse(a[1])]; long n = 0; int k = 0, r; var t = Stopwatch.StartNew();
+            while ((r = i.Read(b, 0, b.Length)) > 0) { n += r; k++; }
+            Console.WriteLine(n + " bytes in " + k + " reads, " + t.ElapsedMilliseconds + " ms"); return 0;
         }
         if (m == "lua") return Lua(Rest(a, 1), true);
         if (m == "lua-start") return Lua(Rest(a, 1), false);

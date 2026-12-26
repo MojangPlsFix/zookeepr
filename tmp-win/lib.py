@@ -52,11 +52,19 @@ def ps(user, script, auth="key", **k):
             for l in b.decode("utf-8", "replace").replace("\r", "").split("\n"):
                 if l.strip() and not l.startswith("#< CLIXML"): print("    " + l[:900], flush=True)
     return r
+WEB = None
 def put(user, local, remote, auth="key"):
-    data = open(local, "rb").read()
-    s = f"$i=[Console]::OpenStandardInput();$o=[IO.File]::Create('{remote}');$i.CopyTo($o);$o.Close();(Get-Item '{remote}').Length"
-    t = time.time(); r = ps(user, s, auth, inp=data, timeout=300, show=False)
-    print(f"put {remote}: {len(data)} bytes, answer {r[1].strip()!r} rc {r[0]} in {time.time()-t:.1f}s {r[2][-300:]!r}", flush=True)
+    """A file into the VM, over http from its host: a large stdin hangs in Windows PowerShell under sshd."""
+    global WEB
+    import functools, http.server, shutil, threading
+    d = os.path.join(T, "web"); os.makedirs(d, exist_ok=True)
+    if WEB is None:
+        class H(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *a): pass
+        WEB = http.server.ThreadingHTTPServer(("0.0.0.0", 8123), functools.partial(H, directory=d)); threading.Thread(target=WEB.serve_forever, daemon=True).start()
+    shutil.copy(local, os.path.join(d, "f")); t = time.time()
+    r = run(user, f'curl.exe -s -S -m 120 -o "{remote}" http://172.17.0.1:8123/f && for %I in ("{remote}") do @echo %~zI', auth, show=False, timeout=130)
+    print(f"put {remote}: {os.path.getsize(local)} bytes, answer {r[1].strip()[-60:]!r} rc {r[0]} in {time.time()-t:.1f}s {r[2][-300:]!r}", flush=True)
 PROJ = ["project.add", {"path": "C:\\zk", "folder": True}]
 def client(user, stay, reqs, cmd, auth="key", timeout=120, events=False):
     print(f"--- client over ssh as {user}/{auth}: {cmd}", flush=True)
