@@ -27,3 +27,9 @@ user asks for it. Read this before researching other tools again, and add what i
 |Summaries and branch names written by a model|Spends the user's quota|
 |Agents started with permissions bypassed|Never a default|
 |Error reports sent by themselves|GitHub takes no anonymous issues, and a server of our own would hold other people's data (2026-12-22)|
+
+## To discuss: what Rex, Pi roam and Herdr do (read on 2026-12-26)
+
+The user asked for the three to be read through, above all for technical ideas, and to decide later what to take. Each report ends its ideas
+with a verdict of the agent that read it; none is decided. [Rex](research/ideas-rex.md) · [Pi roam](research/ideas-pi-roam.md) ·
+[Herdr](research/ideas-herdr.md).
