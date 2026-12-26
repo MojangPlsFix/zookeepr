@@ -87,10 +87,8 @@ mod tests {
             sys_shutdown_order(first).unwrap();
             let (mut level, mut flags) = (0, 0);
             // SAFETY: both are live numbers the call fills.
-            assert_ne!(
-                unsafe { GetProcessShutdownParameters(&raw mut level, &raw mut flags) },
-                0
-            );
+            let read = unsafe { GetProcessShutdownParameters(&raw mut level, &raw mut flags) };
+            assert_ne!(read, 0);
             level
         };
         let core = level(true);

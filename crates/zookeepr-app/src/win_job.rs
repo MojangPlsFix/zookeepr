@@ -242,6 +242,7 @@ mod tests {
         let id = logon_session().unwrap();
         assert_ne!(id, 0);
         assert_eq!(logon_session().unwrap(), id);
+        assert!(!session_ends());
     }
 
     #[test]
