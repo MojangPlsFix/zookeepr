@@ -1,0 +1,57 @@
+"""Shared by the rounds: ssh to the Windows under test, from the runner itself (hosted) or from the VM's host."""
+import json, os, subprocess, sys, time
+WIN = os.name == "nt"
+T = os.environ.get("RUNNER_TEMP", "/tmp")
+KEY = os.path.join(T, "zkkey"); KNOWN = os.path.join(T, "zkknown")
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = sys.argv[1] if len(sys.argv) > 1 else "."
+ASK = r"C:\zk\askpass.exe" if WIN else os.path.join(T, "askpass.sh")
+HOST, PORT = ("127.0.0.1", "22") if WIN else ("127.0.0.1", "2222")
+SSH = os.path.join(os.environ.get("SystemRoot", ""), "System32", "OpenSSH", "ssh.exe") if WIN else "ssh"
+CTL = os.environ.get("ZK_CTL", "zkadmin" if WIN else "Docker")
+def pw(): return open(os.path.join(T, "zkpw")).read().strip()
+def head(t): print(f"\n######## {t}", flush=True)
+def args(user, auth="key", extra=()):
+    a = [SSH, "-T", "-p", PORT, "-o", "StrictHostKeyChecking=no", "-o", f"UserKnownHostsFile={KNOWN}", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10",
+         "-o", "ServerAliveInterval=6", "-o", "ServerAliveCountMax=2"]
+    a += ["-i", KEY, "-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey"] if auth == "key" else ["-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password,keyboard-interactive", "-o", "NumberOfPasswordPrompts=1"]
+    return a + list(extra) + ["--", f"{user}@{HOST}"]
+def env(auth):
+    e = dict(os.environ)
+    if auth != "key": e.update(SSH_ASKPASS=ASK, SSH_ASKPASS_REQUIRE="force", ZK_PW=pw(), DISPLAY=":0")
+    return e
+def run(user, cmd, auth="key", inp=b"", timeout=90, show=True, extra=()):
+    t = time.time()
+    try:
+        r = subprocess.run(args(user, auth, extra) + [cmd], input=inp, capture_output=True, timeout=timeout, env=env(auth))
+        rc, o, e = r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired as x: rc, o, e = "TIMEOUT", x.stdout or b"", x.stderr or b""
+    if show:
+        print(f"--- {user}/{auth}: {cmd if len(cmd) < 300 else cmd[:300] + '…'}\n    rc={rc} in {time.time()-t:.2f}s", flush=True)
+        for n, b in (("", o), ("ERR ", e)):
+            for l in b.decode("utf-8", "replace").replace("\r", "").split("\n"):
+                if l.strip(): print(f"    {n}{l}", flush=True)
+    return rc, o, e
+def ps(user, script, auth="key", **k):
+    """A Windows PowerShell script as -EncodedCommand; its progress goes to stderr as CLIXML, so it is switched off."""
+    import base64
+    enc = base64.b64encode(("$ProgressPreference='SilentlyContinue';" + script).encode("utf-16-le")).decode()
+    show = k.pop("show", True)
+    if show: print("--- ps:", script)
+    return run(user, "powershell -NoProfile -NonInteractive -EncodedCommand " + enc, auth, show=show, **k)
+def put(user, local, remote, auth="key"):
+    data = open(local, "rb").read()
+    s = f"$i=[Console]::OpenStandardInput();$o=[IO.File]::Create('{remote}');$i.CopyTo($o);$o.Close();(Get-Item '{remote}').Length"
+    t = time.time(); r = ps(user, s, auth, inp=data, timeout=300, show=False)
+    print(f"put {remote}: {len(data)} bytes, answer {r[1].strip()!r} rc {r[0]} in {time.time()-t:.1f}s {r[2][-300:]!r}", flush=True)
+def client(user, stay, reqs, cmd, auth="key", timeout=120, events=False):
+    print(f"--- client over ssh as {user}/{auth}: {cmd}", flush=True)
+    a = [sys.executable, os.path.join(HERE, "zkclient.py")] + (["--events"] if events else []) + [str(stay), json.dumps(reqs), "--"] + args(user, auth) + [cmd]
+    r = subprocess.run(a, capture_output=True, timeout=timeout, env=env(auth))
+    print("    " + (r.stdout + r.stderr).decode("utf-8", "replace").replace("\r", "").replace("\n", "\n    "), flush=True)
+def procs(names=("ctx.exe", "zookeepr.exe", "OpenConsole.exe", "conhost.exe", "cmd.exe", "powershell.exe", "ping.exe")):
+    q = " or ".join(f"name='{n}'" for n in names)
+    ps(CTL, f"Get-CimInstance Win32_Process -Filter \"{q}\" | ForEach-Object {{ $o = Invoke-CimMethod $_ GetOwner; if ($o.User -like 'zk*' -or $_.CommandLine -match 'zookeepr|ctx') {{ '{{0}} pid={{1}} ppid={{2}} s={{3}} {{4}} | {{5}}' -f $o.User, $_.ProcessId, $_.ParentProcessId, $_.SessionId, $_.Name, $_.CommandLine }} }}")
+def beats():
+    ps(CTL, "Get-Date -Format HH:mm:ss; Get-ChildItem C:\\zk\\out\\*.beat | Sort-Object Name | ForEach-Object { $age=[int]((Get-Date)-$_.LastWriteTime).TotalSeconds; '{0,-46} {1} ({2} s ago)' -f $_.BaseName, $(if ($age -le 3) {'ALIVE'} else {'dead'}), $age }")
+def killall(): ps(CTL, "Get-Process ctx,zookeepr -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1; Remove-Item C:\\zk\\out\\* -Force -ErrorAction SilentlyContinue", show=False)

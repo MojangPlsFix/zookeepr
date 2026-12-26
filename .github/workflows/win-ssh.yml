@@ -1,0 +1,454 @@
+# Temporary: the spike of Windows PCs as servers (docs/spikes/g-win-server.md). Deleted with its branch.
+name: win-ssh
+
+on:
+  push:
+    branches: [tmp/win-ssh]
+    paths: [.github/workflows/win-ssh.yml]
+
+concurrency:
+  group: win-ssh-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GHOSTTY_VT_VERSION: "1.1.0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just@1.59.0
+      - uses: ./.github/actions/rust-cache
+        with:
+          key: release-windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: "false"
+      - run: just fetch
+      - run: cargo build --release --locked -p zookeepr-app -p zookeepr
+      - name: collect
+        run: |
+          mkdir bins
+          cp target/release/*.exe target/release/*.dll bins/ || true
+          ls -la bins
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bins
+          path: bins
+          retention-days: 3
+          if-no-files-found: error
+
+  hosted:
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022, windows-11-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bins
+          path: bins
+      - id: r1
+        run: tmp-win/next.sh win 1
+      - if: steps.r1.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r1.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/1
+      - if: always() && steps.r1.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-1
+          path: out/1
+          retention-days: 3
+      - id: r2
+        run: tmp-win/next.sh win 2
+      - if: steps.r2.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r2.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/2
+      - if: always() && steps.r2.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-2
+          path: out/2
+          retention-days: 3
+      - id: r3
+        run: tmp-win/next.sh win 3
+      - if: steps.r3.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r3.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/3
+      - if: always() && steps.r3.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-3
+          path: out/3
+          retention-days: 3
+      - id: r4
+        run: tmp-win/next.sh win 4
+      - if: steps.r4.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r4.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/4
+      - if: always() && steps.r4.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-4
+          path: out/4
+          retention-days: 3
+      - id: r5
+        run: tmp-win/next.sh win 5
+      - if: steps.r5.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r5.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/5
+      - if: always() && steps.r5.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-5
+          path: out/5
+          retention-days: 3
+      - id: r6
+        run: tmp-win/next.sh win 6
+      - if: steps.r6.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r6.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/6
+      - if: always() && steps.r6.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-6
+          path: out/6
+          retention-days: 3
+      - id: r7
+        run: tmp-win/next.sh win 7
+      - if: steps.r7.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r7.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/7
+      - if: always() && steps.r7.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-7
+          path: out/7
+          retention-days: 3
+      - id: r8
+        run: tmp-win/next.sh win 8
+      - if: steps.r8.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r8.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/8
+      - if: always() && steps.r8.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-8
+          path: out/8
+          retention-days: 3
+      - id: r9
+        run: tmp-win/next.sh win 9
+      - if: steps.r9.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r9.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/9
+      - if: always() && steps.r9.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-9
+          path: out/9
+          retention-days: 3
+      - id: r10
+        run: tmp-win/next.sh win 10
+      - if: steps.r10.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r10.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/10
+      - if: always() && steps.r10.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-10
+          path: out/10
+          retention-days: 3
+      - id: r11
+        run: tmp-win/next.sh win 11
+      - if: steps.r11.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r11.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/11
+      - if: always() && steps.r11.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-11
+          path: out/11
+          retention-days: 3
+      - id: r12
+        run: tmp-win/next.sh win 12
+      - if: steps.r12.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r12.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/12
+      - if: always() && steps.r12.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-12
+          path: out/12
+          retention-days: 3
+      - id: r13
+        run: tmp-win/next.sh win 13
+      - if: steps.r13.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r13.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/13
+      - if: always() && steps.r13.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-13
+          path: out/13
+          retention-days: 3
+      - id: r14
+        run: tmp-win/next.sh win 14
+      - if: steps.r14.outputs.script != ''
+        timeout-minutes: 25
+        env:
+          SCRIPT: ${{ steps.r14.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/14
+      - if: always() && steps.r14.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win-${{ matrix.os }}-14
+          path: out/14
+          retention-days: 3
+
+  vm:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["11e", "2025", "2019"]
+    env:
+      WIN_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bins
+          path: bins
+      - id: r1
+        run: tmp-win/next.sh vm 1
+      - if: steps.r1.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r1.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/1 4200
+      - if: always() && steps.r1.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-1
+          path: out/1
+          retention-days: 3
+      - id: r2
+        run: tmp-win/next.sh vm 2
+      - if: steps.r2.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r2.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/2 4200
+      - if: always() && steps.r2.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-2
+          path: out/2
+          retention-days: 3
+      - id: r3
+        run: tmp-win/next.sh vm 3
+      - if: steps.r3.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r3.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/3 4200
+      - if: always() && steps.r3.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-3
+          path: out/3
+          retention-days: 3
+      - id: r4
+        run: tmp-win/next.sh vm 4
+      - if: steps.r4.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r4.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/4 4200
+      - if: always() && steps.r4.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-4
+          path: out/4
+          retention-days: 3
+      - id: r5
+        run: tmp-win/next.sh vm 5
+      - if: steps.r5.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r5.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/5 4200
+      - if: always() && steps.r5.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-5
+          path: out/5
+          retention-days: 3
+      - id: r6
+        run: tmp-win/next.sh vm 6
+      - if: steps.r6.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r6.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/6 4200
+      - if: always() && steps.r6.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-6
+          path: out/6
+          retention-days: 3
+      - id: r7
+        run: tmp-win/next.sh vm 7
+      - if: steps.r7.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r7.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/7 4200
+      - if: always() && steps.r7.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-7
+          path: out/7
+          retention-days: 3
+      - id: r8
+        run: tmp-win/next.sh vm 8
+      - if: steps.r8.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r8.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/8 4200
+      - if: always() && steps.r8.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-8
+          path: out/8
+          retention-days: 3
+      - id: r9
+        run: tmp-win/next.sh vm 9
+      - if: steps.r9.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r9.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/9 4200
+      - if: always() && steps.r9.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-9
+          path: out/9
+          retention-days: 3
+      - id: r10
+        run: tmp-win/next.sh vm 10
+      - if: steps.r10.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r10.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/10 4200
+      - if: always() && steps.r10.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-10
+          path: out/10
+          retention-days: 3
+      - id: r11
+        run: tmp-win/next.sh vm 11
+      - if: steps.r11.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r11.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/11 4200
+      - if: always() && steps.r11.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-11
+          path: out/11
+          retention-days: 3
+      - id: r12
+        run: tmp-win/next.sh vm 12
+      - if: steps.r12.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r12.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/12 4200
+      - if: always() && steps.r12.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-12
+          path: out/12
+          retention-days: 3
+      - id: r13
+        run: tmp-win/next.sh vm 13
+      - if: steps.r13.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r13.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/13 4200
+      - if: always() && steps.r13.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-13
+          path: out/13
+          retention-days: 3
+      - id: r14
+        run: tmp-win/next.sh vm 14
+      - if: steps.r14.outputs.script != ''
+        timeout-minutes: 75
+        env:
+          SCRIPT: ${{ steps.r14.outputs.script }}
+        run: tmp-win/round.sh "$SCRIPT" out/14 4200
+      - if: always() && steps.r14.outputs.script != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-${{ matrix.version }}-14
+          path: out/14
+          retention-days: 3
