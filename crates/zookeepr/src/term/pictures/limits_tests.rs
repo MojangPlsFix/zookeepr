@@ -18,8 +18,8 @@ fn a_flood_leaves_the_newest() {
         images.contains_key(&1) && !images.contains_key(&6) && images.contains_key(&7),
         "what shows stays longer"
     );
-    for _ in 0..STAMP_PLACES_MAX + 10 {
-        rig.feed(b"\x1b_Ga=p,i=1029,q=2,C=1;\x1b\\");
+    for z in 0..STAMP_PLACES_MAX + 10 {
+        rig.feed(format!("\x1b_Ga=p,i=1029,q=2,C=1,z={z};\x1b\\").as_bytes());
     }
     assert_eq!(rig.pictures.state.screens[0].stamps.len(), STAMP_PLACES_MAX);
     assert_eq!(rig.vt.stamps().expect("stamps").len(), STAMP_PLACES_MAX);
@@ -136,6 +136,77 @@ fn a_place_in_the_text_again_sends_no_stamp_again() {
     assert_eq!(place("d,d=i,p=6"), ([0, 0, 1], 0));
 }
 
+/// chafa draws every frame of an animation over the last one and deletes none: the newest is on top, and only a few are left
+/// under it. What a program lays over another picture shows with it.
+#[test]
+fn an_animation_leaves_a_few_frames() {
+    let mut rig = Rig::new();
+    rig.feed(b"text\r\n");
+    for n in 1..=300 {
+        rig.send("a=T,f=100,q=2,c=3,r=2,C=1", &png(n, 9));
+        let widths: Vec<u32> = rig.drawn().iter().map(|(width, _)| *width).collect();
+        let first = n.saturating_sub(LAYERS_MAX as u32 - 1).max(1);
+        assert_eq!(widths, (first..=n).collect::<Vec<_>>());
+    }
+    assert_eq!(
+        (rig.kept(), rig.vt.stamps().expect("stamps").len()),
+        (LAYERS_MAX, LAYERS_MAX)
+    );
+    // Others: of another z, size or place, within the cells too.
+    for (n, keys) in ["z=1,c=3,r=2", "c=3,r=3", "c=2,r=2", "c=3,r=2,X=2", "c=3,r=2,Y=2"]
+        .iter()
+        .enumerate()
+    {
+        rig.send(&format!("a=T,f=100,q=2,C=1,{keys}"), &png(400, 9));
+        assert_eq!(rig.widths().len(), LAYERS_MAX + 1 + n, "{keys}");
+    }
+    rig.feed(b"\x1b[C");
+    rig.send("a=T,f=100,q=2,c=3,r=2,C=1", &png(400, 9));
+    rig.feed(b"\x1b[D\x1b[A");
+    rig.send("a=T,f=100,q=2,c=3,r=2,C=1", &png(400, 9));
+    assert_eq!(rig.widths().len(), LAYERS_MAX + 7);
+    // Still there once the text went up into the scrollback; the next ones are elsewhere then.
+    rig.feed(b"\x1b[8;1H\r\n\r\n\x1b[H\x1b[B");
+    rig.send("a=T,f=100,q=2,c=3,r=2,C=1", &png(500, 9));
+    assert_eq!(rig.vt.stamps().expect("stamps").len(), LAYERS_MAX + 8);
+}
+
+/// The frames under a new one are found while other pictures come between, up to a number of them.
+#[test]
+fn frames_are_found_among_others() {
+    for (between, stay) in [(LAYERS_AMONG - 3, LAYERS_MAX), (LAYERS_AMONG - 2, LAYERS_MAX + 1)] {
+        let mut rig = Rig::new();
+        rig.send("a=t,f=100,q=2,i=1", &png(10, 20));
+        for _ in 0..LAYERS_MAX {
+            rig.send("a=p,i=1,q=2,C=1", b"");
+        }
+        for z in 1..=between {
+            rig.send(&format!("a=p,i=1,q=2,C=1,z={z}"), b"");
+        }
+        rig.send("a=p,i=1,q=2,C=1", b"");
+        assert_eq!(rig.widths().len(), between + stay);
+    }
+}
+
+/// The app's mirror has the default scrollback, whatever the core's: places the core dropped with its own do not take the
+/// room of new ones there.
+#[test]
+fn a_viewer_with_a_longer_scrollback_shows_the_new_ones() {
+    let mut rig = Rig {
+        vt: Terminal::with_scrollback(20, 8, Hooks::new(), 1000, 8 << 20).expect("a terminal"),
+        ..Rig::new()
+    };
+    rig.vt.enable_pictures().expect("pictures");
+    rig.vt.resize(20, 8, 10, 20).expect("a size");
+    rig.send("a=t,f=100,q=2,i=1", &png(10, 20));
+    for n in 0..9000 {
+        rig.feed(b"\x1b_Ga=p,i=1,q=2,c=1,r=1\x1b\\\r\n");
+        if n > 4000 && n % 100 == 0 {
+            assert_eq!(rig.widths().len(), 7, "{n}");
+        }
+    }
+}
+
 /// A few bytes ask for a place of 2,000 rows, whose stamp has thousands: what a repaint takes of them has its limit.
 #[test]
 fn the_stamps_of_a_screen_have_a_size() {
@@ -152,8 +223,8 @@ fn the_stamps_of_a_screen_have_a_size() {
         "{tall} in {bytes}"
     );
     // As many of the ordinary ones as there may be fit.
-    for _ in 0..STAMP_PLACES_MAX {
-        rig.feed(b"\x1b_Ga=p,i=1,q=2,C=1,c=1000,r=1,z=-2147483648\x1b\\");
+    for n in 0..STAMP_PLACES_MAX {
+        rig.feed(format!("\x1b_Ga=p,i=1,q=2,C=1,c=1000,r=1,z=-{}\x1b\\", 2_147_483_648 - n).as_bytes());
     }
     assert_eq!(rig.widths().len(), STAMP_PLACES_MAX);
     assert!(taken(&rig) < STAMP_BYTES_MAX);

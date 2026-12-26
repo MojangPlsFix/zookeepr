@@ -114,8 +114,9 @@ impl RenderState {
         })
     }
 
-    /// Those placed at a cell.
+    /// Those placed at a cell, the newest last: it is drawn over the others of its z. libghostty has them in a hash map.
     fn at_cells(&mut self, out: &mut Vec<Picture>) -> Result<(), Error> {
+        let mut found = Vec::new();
         if self.images_it.is_null() {
             // SAFETY: NULL selects the default allocator and the out pointer is valid.
             check("ghostty_render_state_image_iterator_new", unsafe {
@@ -143,7 +144,7 @@ impl RenderState {
             let rows: u32 = self.image_get(GhosttyRenderStateImageData_GHOSTTY_RENDER_STATE_IMAGE_DATA_GRID_ROWS)?;
             let from: u32 = self.image_get(GhosttyRenderStateImageData_GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_Y)?;
             let parts = |n: u32| n as f32 / CELL_PARTS as f32;
-            out.push(Picture {
+            let picture = Picture {
                 key: stamp.key,
                 width: stamp.width,
                 height: stamp.height,
@@ -162,8 +163,12 @@ impl RenderState {
                     i32::try_from(rows).unwrap_or(i32::MAX),
                 ],
                 z: self.image_get(GhosttyRenderStateImageData_GHOSTTY_RENDER_STATE_IMAGE_DATA_Z)?,
-            });
+            };
+            found.push((id, picture));
         }
+        // The core numbers them in the order they came.
+        found.sort_by_key(|(id, _)| *id);
+        out.extend(found.into_iter().map(|(_, picture)| picture));
         Ok(())
     }
 

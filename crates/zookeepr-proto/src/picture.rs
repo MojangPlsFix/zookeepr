@@ -243,8 +243,8 @@ pub fn delete_placement(id: u32, placement: u32) -> Vec<u8> {
 /// The longest command of a stamp, between its `G` and its end.
 pub const STAMP_COMMAND_MAX: usize = 16 << 10;
 
-/// The most places stamps have on one screen and its scrollback. The core lets the oldest go; a viewer takes no more,
-/// whatever its core sends, for libghostty walks all of them for each new one.
+/// The most places the core gives stamps on one screen and its scrollback; the oldest go. libghostty walks all of them for each
+/// new one.
 pub const STAMP_PLACES_MAX: usize = 4096;
 
 /// What a command of a stamp does.
