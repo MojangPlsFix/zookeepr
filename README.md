@@ -172,7 +172,7 @@ The first start writes a commented `config.toml` and opens a window with nothing
 
 ### Updates
 
-zookeepr asks GitHub for a newer version when it starts and every hour, and shows it on the rail, in the tray menu and on the settings page, never as a notification, with what is new and **Update now**. That downloads the release, checks it against its `SHA256SUMS`, installs it and restarts the app; your terminals keep running. Nothing is installed without the click. **Check now** on the settings page, or **Check for updates** in the palette, asks at once. Turn the check off on the settings page, or with `check_updates = false` under `[app]`. Running the install command again updates too. What is sent and what the checksum does and does not prove: [Security](docs/security.md#network).
+zookeepr asks GitHub for a newer version when it starts and every hour, and shows it on the rail, in the tray menu and on the settings page, never as a notification, with what is new and **Update now**. That downloads the release, checks it against its `SHA256SUMS`, installs it and restarts the app; your terminals keep running. Nothing is installed without the click. **Check now** on the settings page, or **Check for updates** in the palette, asks at once. Turn the check off on the settings page, or with `check_updates = false` under `[app]`. Running the install command again updates too; on Linux quit zookeepr and start it again after that (on Windows it asks you to quit first). What is sent and what the checksum does and does not prove: [Security](docs/security.md#network).
 
 ## Environments
 
@@ -295,7 +295,7 @@ Closing zookeepr's window ends nothing. Only **Quit zookeepr** and `zookeepr cor
 | `zookeepr core stop` | stays, and shows them as stopped with **Start again** | the same |
 | `zookeepr core stop --no-resume` | the same | stop, and do **not** come back by themselves |
 
-Quit asks first when something would be lost: an agent in the middle of its work, an agent that does not come back by itself, or a program that runs in a terminal. The question offers **Quit, keep them running** too. What runs on your servers always goes on; to stop it, run `zookeepr core stop --force` in a terminal there.
+Quit asks first when something would be lost: an agent in the middle of its work, an agent that does not come back by itself, a program that runs in a terminal, or one that you started there with `nohup`, `setsid` or `tmux` and that would outlive its tab. The question offers **Quit, keep them running** too. What runs on your servers always goes on; to stop it, run `zookeepr core stop --force` in a terminal there.
 
 Programs that end by themselves are never restarted. Closing a *tab* ends its terminal.
 

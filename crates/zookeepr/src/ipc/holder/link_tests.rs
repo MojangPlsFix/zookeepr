@@ -120,6 +120,7 @@ impl Drop for Pair {
 
 fn link(stream: &Stream) -> Link {
     Link {
+        pid: 0,
         key: "abc123".to_owned(),
         build: "test".to_owned(),
         unit: None,

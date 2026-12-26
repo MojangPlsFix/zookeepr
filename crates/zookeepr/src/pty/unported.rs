@@ -9,7 +9,7 @@ use std::path::Path;
 use rustix::io::FdFlags;
 use rustix::pty::OpenptFlags;
 
-use super::Foreground;
+use super::{Foreground, Shell};
 use crate::resume::program::Proc;
 
 const OS: &str = std::env::consts::OS;
@@ -49,7 +49,11 @@ pub(super) fn read_process(_proc: &Path, _pid: u32) -> io::Result<Foreground> {
 #[derive(Default)]
 pub struct Processes {}
 
-pub fn jobs_of(_leader: u32, _proc: &Path, _seen: &Processes, _known: Option<u32>) -> Vec<String> {
+pub fn jobs_of(_shell: Shell, _proc: &Path, _seen: &Processes) -> Vec<String> {
+    Vec::new()
+}
+
+pub fn detached(_: &[Shell], _: &[u32], _: &[u32], _: &Path, _: &Processes) -> Vec<String> {
     Vec::new()
 }
 

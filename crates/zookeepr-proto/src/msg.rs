@@ -605,7 +605,8 @@ pub struct TerminalNew {
     pub rows: Option<u16>,
 }
 
-/// The `welcome.features` entry of a daemon that tells [`TerminalInfo::jobs`].
+/// The `welcome.features` entry of a daemon that tells [`TerminalInfo::jobs`] and answers
+/// [`crate::terminal::TERMINAL_DETACHED`].
 pub const TERMINAL_JOBS: &str = "terminal.jobs";
 
 /// What a terminal runs.

@@ -1,6 +1,9 @@
 //! The wire records of the registry's terminals: live (`record`), from an earlier run (`dormant`), and their `upsert` event.
 
+use zookeepr_proto::terminal::Detached;
+
 use super::*;
+use crate::pty::{self, Shell};
 
 impl Terminals {
     /// Terminal `id`'s record as its next `upsert` would say it; `None` once its tab is gone.
@@ -13,6 +16,53 @@ impl Terminals {
             Err(_) => self.persisted(id).map(|rec| dormant(&rec, &self.facts)),
         }
     }
+
+    /// `terminal.detached`: what the user left running outside every terminal, or past its terminal's end, that ends with
+    /// the PTY holders. Read now.
+    pub fn detached(&self) -> Detached {
+        self.detached_among(&Processes::default())
+    }
+
+    fn detached_among(&self, seen: &Processes) -> Detached {
+        let Some(holders) = self.holders.get() else {
+            return Detached::default();
+        };
+        let entries = self.lock().entries.clone();
+        let is_shell = |entry: &&Arc<Entry>| {
+            let info = lock(&entry.info);
+            info.exit.is_none() && info.kind == TerminalKind::Shell
+        };
+        let shells: Vec<Shell> = entries.iter().filter(is_shell).map(|entry| shell(entry)).collect();
+        let (pids, units) = holders.units();
+        Detached {
+            programs: pty::detached(&shells, &pids, &units, Path::new(PROC), seen),
+        }
+    }
+
+    /// The names of the programs that a stop ends and no start brings back.
+    pub fn ending(&self) -> Vec<String> {
+        let seen = Processes::default();
+        let mut names = Vec::new();
+        for t in self.list_among(&seen).into_iter().filter(|t| t.running) {
+            let comes_back = t.harness.is_some() || t.resumable;
+            match (t.kind, t.foreground) {
+                (TerminalKind::Shell, Some(front)) if !comes_back => names.push(front),
+                (TerminalKind::Shell, _) => {}
+                (_, _) if !comes_back => names.push(t.title),
+                _ => {}
+            }
+            names.extend(t.jobs);
+        }
+        names.extend(self.detached_among(&seen).programs);
+        names
+    }
+}
+
+fn shell(entry: &Entry) -> Shell {
+    Shell {
+        pid: entry.session.pid(),
+        known: entry.program.as_ref().and_then(|watch| watch.resumes()),
+    }
 }
 
 /// `info` of terminal `entry` with what runs in it now: the program in front, and the jobs in the background of a shell. A
@@ -23,10 +73,10 @@ pub(super) fn with_programs(info: TerminalInfo, entry: &Entry, seen: &Processes)
     }
     let proc = Path::new(PROC);
     let foreground = entry.session.foreground(proc, seen);
-    let resumes = entry.program.as_ref().and_then(|watch| watch.resumes());
+    let resumes = shell(entry).known;
     let mut jobs = Vec::new();
     if info.kind == TerminalKind::Shell {
-        jobs = entry.session.jobs(proc, seen, resumes);
+        jobs = pty::jobs_of(shell(entry), proc, seen);
         let agent = info.harness.as_deref().filter(|key| foreground.as_deref() != Some(key));
         if let Some(at) = agent.and_then(|key| jobs.iter().position(|job| job == key)) {
             jobs.remove(at);

@@ -268,6 +268,13 @@ impl Harness {
     }
 }
 
+/// Whether the process name `name` is a daemon that a harness starts for all its sessions (`omp daemon`; Codex, whose
+/// daemon has the program's own name).
+pub fn is_shared_daemon(name: &str) -> bool {
+    let (key, role) = name.split_once(' ').unwrap_or((name, ""));
+    Harness::from_key(key).is_some_and(|harness| !role.is_empty() || harness.spec().shared_daemon)
+}
+
 /// Whether an agent of the harness `key` comes back with its latest session when none is known
 /// ([`Unrecorded::Latest`]).
 pub fn resumes_latest(key: &str) -> bool {

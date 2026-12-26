@@ -98,6 +98,7 @@ struct Slot {
 pub struct Link {
     key: String,
     build: String,
+    pid: u32,
     /// The login it runs in.
     unit: Option<Unit>,
     current: AtomicBool,
@@ -378,6 +379,7 @@ impl Holders {
         let link = Arc::new(Link {
             key: key.to_owned(),
             build: welcome.build.clone(),
+            pid: welcome.pid,
             unit: platform::sys_login_unit(welcome.pid),
             current: AtomicBool::new(used == Use::Current),
             writer: Mutex::new(stream),
@@ -574,6 +576,17 @@ impl Holders {
     /// The core is leaving: from now on a dropped session does not end its program, which stays with its holder.
     pub fn leave(&self) {
         self.leaving.store(true, Ordering::Release);
+    }
+
+    /// The holders, and the processes that go with their systemd units: the holders themselves, their terminals and all
+    /// that was ever started there. None where a holder has no unit of its own (started without systemd): its end takes
+    /// nothing along but its terminals.
+    pub fn units(&self) -> (Vec<u32>, Vec<u32>) {
+        let links = lock(&self.links).iter().map(|link| link.pid).collect::<Vec<_>>();
+        let prefix = self.layout.holder_unit_prefix();
+        let units = links.iter().flat_map(|pid| platform::sys_unit_processes(*pid, &prefix));
+        let units = units.collect();
+        (links, units)
     }
 
     /// `core stop`: every holder ends its programs and exits.

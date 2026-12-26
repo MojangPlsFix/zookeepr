@@ -23,6 +23,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW, STARTF_USESTDHANDLES,
 };
 
+use super::adopt::job_members;
 use super::win_plan::ProcInfo;
 use super::{Foreground, check, raw, win_plan};
 
@@ -45,14 +46,33 @@ pub(super) fn family(root: u32, seen: &Processes) -> Vec<ProcInfo> {
             .filter(|&&(pid, parent)| parent == root && pid != root)
             .filter_map(|&(pid, _)| proc_info(pid)),
     );
-    if procs.len() > 1
-        && let Ok((_, shell)) = streams(root)
-    {
-        for child in &mut procs[1..] {
-            child.helper = streams(child.pid).is_ok_and(|(given, own)| win_plan::is_helper(given, own, shell));
-        }
-    }
+    mark_helpers(&mut procs);
     procs
+}
+
+/// [`family`], and what else is in the terminal's job.
+pub(super) fn household(root: u32, seen: &Processes) -> Vec<ProcInfo> {
+    let mut procs = family(root, seen);
+    let Some(started) = procs.first().map(|shell| shell.started) else {
+        return procs;
+    };
+    let known: Vec<u32> = procs.iter().map(|proc| proc.pid).collect();
+    let members = job_members(root, started).into_iter();
+    procs.extend(members.filter(|pid| !known.contains(pid)).filter_map(proc_info));
+    mark_helpers(&mut procs);
+    procs
+}
+
+/// The shell comes first in `procs`.
+fn mark_helpers(procs: &mut [ProcInfo]) {
+    let [root, others @ ..] = procs else { return };
+    if others.is_empty() {
+        return;
+    }
+    let Ok((_, shell)) = streams(root.pid) else { return };
+    for other in others {
+        other.helper = streams(other.pid).is_ok_and(|(given, own)| win_plan::is_helper(given, own, shell));
+    }
 }
 
 /// How many snapshots [`processes`] took on this thread.

@@ -303,6 +303,18 @@ fn what_a_shell_runs_beside_the_program_in_front_is_behind_it() {
     assert_eq!(in_front(10, &procs), 13, "a helper is never in front");
     assert_eq!(behind(10, &procs, None), ["node", "ping"]);
     assert_eq!(behind(10, &procs, Some(11)), ["ping"]);
+    // `cmd /c start /b server`: its starter ended, and a later process has that id.
+    let left = [
+        proc(10, 1, 1, "pwsh.exe"),
+        proc(20, 19, 3, "server.exe"),
+        proc(21, 20, 4, "worker.exe"),
+        proc(19, 10, 5, "claude.exe"),
+        proc(22, 18, 6, "conhost.exe"),
+    ];
+    assert_eq!(
+        (in_front(10, &left), behind(10, &left, None)),
+        (19, vec!["server".to_owned()])
+    );
     // At the prompt, with the helper alone.
     let idle = [proc(10, 1, 1, "pwsh.exe"), helper];
     assert_eq!((in_front(10, &idle), behind(10, &idle, None)), (10, Vec::new()));

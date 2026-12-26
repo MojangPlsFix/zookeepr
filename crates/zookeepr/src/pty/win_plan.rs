@@ -316,16 +316,31 @@ pub fn in_front(root: u32, procs: &[ProcInfo]) -> u32 {
         .map_or(root, |proc| proc.pid)
 }
 
-/// The names of what the shell `root` started beside what is [`in_front`], oldest first, without process `known`.
+/// The names of what the shell `root` started beside what is [`in_front`], oldest first, without process `known`. A process
+/// whose starter has ended (`cmd /c start /b`) is one too: everything of the terminal's job is in `procs`.
 pub fn behind(root: u32, procs: &[ProcInfo], known: Option<u32>) -> Vec<String> {
     let front = in_front(root, procs);
+    let lives = |child: &ProcInfo| {
+        let mut starters = procs.iter().filter(|proc| proc.pid == child.parent);
+        starters.any(|starter| starter.started <= child.started)
+    };
+    let left = procs
+        .iter()
+        .filter(|proc| proc.pid != root && !lives(proc) && !proc.helper && !is_host(&proc.name));
     let mut jobs: Vec<&ProcInfo> = started_by(root, procs)
+        .chain(left)
         .filter(|proc| proc.pid != front && Some(proc.pid) != known)
         .collect();
     jobs.sort_by_key(|proc| proc.started);
     jobs.into_iter()
         .map(|proc| program_name(&proc.name).to_owned())
         .collect()
+}
+
+fn is_host(name: &str) -> bool {
+    ["conhost.exe", "OpenConsole.exe"]
+        .iter()
+        .any(|host| name.eq_ignore_ascii_case(host))
 }
 
 /// What the shell `root` started for its user; nothing for any other program.
@@ -350,11 +365,6 @@ fn started_by(root: u32, procs: &[ProcInfo]) -> impl Iterator<Item = &ProcInfo> 
                 | "ksh"
                 | "ion"
         )
-    };
-    let is_host = |name: &str| {
-        ["conhost.exe", "OpenConsole.exe"]
-            .iter()
-            .any(|host| name.eq_ignore_ascii_case(host))
     };
     let shell = procs.iter().find(|proc| proc.pid == root && is_shell(&proc.name));
     let born = shell.map(|shell| shell.started);

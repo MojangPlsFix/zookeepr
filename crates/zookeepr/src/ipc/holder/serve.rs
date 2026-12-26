@@ -22,9 +22,10 @@
 //! Derived from herdr-core crates/herdr-core/src/holder.rs, Apache-2.0; modified: no core supervision (the clients
 //! autostart cores), a token, the terminal's name, screens kept in memory, the PTY layer of `crate::pty`.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -50,6 +51,8 @@ const STOP_GRACE: Duration = Duration::from_millis(1500);
 const BYE_WAIT: Duration = Duration::from_secs(1);
 /// A holder whose core never connected exits after this.
 const FIRST_CONTROLLER: Duration = Duration::from_secs(30);
+/// How often a holder that stays for detached programs looks whether they still run.
+const LOOK_AGAIN: Duration = Duration::from_secs(60);
 /// Stack size of the per-connection and escalation threads.
 const THREAD_STACK: usize = 128 * 1024;
 
@@ -107,6 +110,8 @@ struct State {
     next_id: u32,
     /// A core of another wire version said `hello` since the last controller of this version took over.
     foreign: bool,
+    /// Done, but for what the user detached from its terminals ([`Holder::exit_if_done`]).
+    kept: Cell<bool>,
 }
 
 struct Holder {
@@ -116,6 +121,8 @@ struct Holder {
     instance: String,
     socket: PathBuf,
     record: PathBuf,
+    /// What the names of this instance's holder units begin with.
+    unit: String,
 }
 
 /// Runs the holder `key` of this instance; returns the exit code of a failed start (a running holder exits from
@@ -164,6 +171,7 @@ pub fn run(key: &str) -> i32 {
         instance: super::random_hex(8).unwrap_or_default(),
         socket,
         record: super::record_path(&layout, key),
+        unit: layout.holder_unit_prefix(),
     });
     eprintln!("zookeepr core holder {key}: pid {} listening", std::process::id());
     let watchdog = Arc::clone(&holder);
@@ -236,9 +244,22 @@ impl Holder {
         std::process::exit(0)
     }
 
+    /// Exits once nothing is left to do. Its systemd unit would take along what the user detached from a terminal that is
+    /// closed (a tmux server), which only a stop ends: as long as such a thing runs the holder stays, and looks again
+    /// ([`Holder::watch`]).
     fn exit_if_done(&self, st: &State) {
-        if rules::exits(st.draining, st.ctl.is_some(), st.terms.len()) {
+        if !rules::exits(st.draining, st.ctl.is_some(), st.terms.len()) {
+            return;
+        }
+        let own = std::process::id();
+        let unit = platform::sys_unit_processes(own, &self.unit);
+        let detached = pty::detached(&[], &[own], &unit, Path::new("/proc"), &pty::Processes::default());
+        if detached.is_empty() {
             self.exit();
+        }
+        if !st.kept.replace(true) {
+            eprintln!("zookeepr core holder: stays for {detached:?}");
+            self.changed.notify_all();
         }
     }
 
@@ -249,7 +270,7 @@ impl Holder {
         }
     }
 
-    /// Exits when no controller came in time and nothing runs.
+    /// Exits when no controller came in time and nothing runs, and once what it stayed for has ended.
     fn watch(&self) {
         let deadline = Instant::now() + FIRST_CONTROLLER;
         let mut st = self.lock();
@@ -258,13 +279,26 @@ impl Holder {
             if left.is_zero() {
                 eprintln!("zookeepr core holder: no core connected");
                 self.exit_if_done(&st);
-                return;
+                break;
             }
             st = self
                 .changed
                 .wait_timeout(st, left)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
+        }
+        loop {
+            st = if st.kept.get() {
+                let waited = self.changed.wait_timeout(st, LOOK_AGAIN);
+                waited.unwrap_or_else(PoisonError::into_inner).0
+            } else {
+                self.changed.wait(st).unwrap_or_else(PoisonError::into_inner)
+            };
+            if st.kept.get() {
+                let done = rules::exits(st.draining, st.ctl.is_some(), st.terms.len());
+                st.kept.set(done);
+                self.exit_if_done(&st);
+            }
         }
     }
 

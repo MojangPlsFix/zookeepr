@@ -7,15 +7,15 @@ use std::thread;
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Role;
-use zookeepr_proto::msg::{EventBody, Response, ResumedAll};
+use zookeepr_proto::msg::{EventBody, Reply, Response, ResumedAll};
 use zookeepr_proto::workspace::PROJECT_LIST;
 
 use super::projects::project;
 use super::{CLIENT_STACK, ClientQueue, encode};
 use crate::core::app;
 use crate::core::dispatch::{
-    Action, AskOp, Outbound, ProjectOp, TermOp, activate_reply, clock_reply, done, notify_reply, prefs_reply, result,
-    snapshot,
+    Action, AskOp, Outbound, ProjectOp, StopKind, TermOp, activate_reply, clock_reply, done, notify_reply, prefs_reply,
+    result, snapshot,
 };
 use crate::core::fs_complete;
 use crate::core::list_order::{List, RecordReply};
@@ -197,7 +197,17 @@ pub(super) fn perform(
             });
             true
         }
-        Action::Stop { reply: response, kind } => {
+        Action::Stop {
+            reply: mut response,
+            kind,
+        } => {
+            // Nothing asks here, so the answer names what does not come back.
+            if let (StopKind::Stop { .. }, Reply::Ok(value)) = (kind, &mut response.reply) {
+                let ended = shared.terminals.ending();
+                if !ended.is_empty() {
+                    value["ended"] = ended.into();
+                }
+            }
             let sent = reply(queue, shared.before_stop(id, kind, response));
             shared.request_stop(kind);
             sent
@@ -312,6 +322,7 @@ fn terminal(
                 result(request, shared.terminals.put_part(id, &params))
             })
         }
+        TermOp::Detached => reply(queue, result(request, Ok(terminals.detached()))),
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
         TermOp::Picture(params) => reply(queue, result(request, terminals.picture(&params))),
         TermOp::AgentList(params, caller) => shared.hub.reply_list(id, List::Agents, || {

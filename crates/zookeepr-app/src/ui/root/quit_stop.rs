@@ -29,7 +29,7 @@ fn stake(s: &Session, cx: &gpui::App) -> Stake {
     let (servers, own): (Vec<_>, Vec<_>) = rail.iter().partition(|env| is_server(&env.id));
     let connected = own.iter().filter(|env| env.state == EnvState::Connected);
     let connected = connected.filter_map(|env| conn(env)).map(|conn| Env {
-        terminals: conn.programs(),
+        programs: conn.programs(),
         resumes: conn.resumes_stopped(),
         tells_jobs: conn.tells_jobs(),
     });
@@ -168,6 +168,10 @@ impl RootView {
                     if quit.is_some_and(|quit| quit.waiting().any(|id| id == env))
                         && let Some(at) = this.env_at(&env)
                     {
+                        // What it answers while the user is asked is no answer to him.
+                        if let Some(s) = this.session.as_mut() {
+                            s.envs[at].withdraw_stop();
+                        }
                         this.record_stop(at, StopResult::Unconfirmed, cx);
                     }
                 }

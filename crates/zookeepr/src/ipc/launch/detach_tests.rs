@@ -513,3 +513,23 @@ fn windows_command_line() {
     );
     assert_eq!(win::command_line("z", &[]), "\"z\"");
 }
+
+#[test]
+fn a_holder_is_known_by_its_own_unit() {
+    let slice = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+    let own = |cgroup: &str| own_unit(cgroup, "zookeepr-holder-0badf00d").map(str::to_owned);
+    let path = format!("{slice}/zookeepr-holder-0badf00d-ab12cd.service");
+    assert_eq!(own(&format!("0::{path}\n")), Some(path.clone()));
+    assert_eq!(
+        own(&format!("4:pids:/user.slice\n1:name=systemd:{path}\n0::/\n")),
+        Some(path)
+    );
+    for other in [
+        format!("0::{slice}/zookeepr-holder-feedbeef-ab12cd.service\n"),
+        format!("0::{slice}/zookeepr-holder-0badf00d-ab12cd.scope\n"),
+        "0::/user.slice/user-1000.slice/session-c23.scope\n".to_owned(),
+        String::new(),
+    ] {
+        assert_eq!(own(&other), None, "{other}");
+    }
+}

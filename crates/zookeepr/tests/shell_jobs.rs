@@ -12,12 +12,18 @@ const HELPER: &str = if cfg!(windows) {
      $p.RedirectStandardOutput=$true;$p.RedirectStandardError=$true;$h=[Diagnostics.Process]::Start($p);\
      'help'+'er is up'"
 } else {
-    "sleep 6161 </dev/null >/dev/null 2>&1 & echo 'help'er is up"
+    "sleep 6161 </dev/null 2>/dev/null | cat >/dev/null 2>&1 & echo 'help'er is up"
 };
 const JOB: &str = if cfg!(windows) {
     "Start-Process -NoNewWindow ping -ArgumentList '-n','300','127.0.0.1' -RedirectStandardOutput job.log"
 } else {
     "sleep 5151 >job.log 2>&1 &"
+};
+/// A second one: on Windows on a console of its own, elsewhere with nothing of it on the terminal.
+const LEFT: &str = if cfg!(windows) {
+    "Start-Process waitfor -ArgumentList '/t','300','zkjob' -WindowStyle Hidden"
+} else {
+    "sleep 5252 </dev/null >left.log 2>&1 &"
 };
 /// It waits for the keyboard.
 const FRONT: &str = if cfg!(windows) { "findstr y" } else { "cat" };
@@ -48,10 +54,15 @@ fn a_list_names_the_jobs_of_a_shell_and_no_helper_of_its_prompt() {
     eventually("the prompt", PATIENCE, || runs() == (None, Vec::new()));
 
     send(JOB);
+    send(LEFT);
     send(FRONT);
     let front = FRONT.split(' ').next().map(str::to_owned);
-    let job = if cfg!(windows) { "ping" } else { "sleep" };
-    eventually("the job behind the program in front", PATIENCE, || {
-        runs() == (front.clone(), vec![job.to_owned()])
+    let jobs = if cfg!(windows) {
+        ["ping", "waitfor"]
+    } else {
+        ["sleep", "sleep"]
+    };
+    eventually("the jobs behind the program in front", PATIENCE, || {
+        runs() == (front.clone(), jobs.map(str::to_owned).to_vec())
     });
 }

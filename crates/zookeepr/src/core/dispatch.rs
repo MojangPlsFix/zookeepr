@@ -39,8 +39,8 @@ use zookeepr_proto::picture::{TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_UPDATE, TerminalClose, TerminalNewAt,
-    TerminalPutFile, TerminalPutPart, TerminalScope, TerminalSend, TerminalUpdate,
+    TERMINAL_DETACHED, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_UPDATE, TerminalClose,
+    TerminalNewAt, TerminalPutFile, TerminalPutPart, TerminalScope, TerminalSend, TerminalUpdate,
 };
 use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
@@ -158,6 +158,7 @@ pub enum Method {
     TerminalNew,
     TerminalList,
     TerminalRead,
+    TerminalDetached,
     TerminalKill,
     TerminalClose,
     TerminalAttach,
@@ -215,7 +216,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 68] = [
+pub const METHODS: [(&str, Method); 69] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -230,6 +231,7 @@ pub const METHODS: [(&str, Method); 68] = [
     (TERMINAL_NEW, Method::TerminalNew),
     (TERMINAL_LIST, Method::TerminalList),
     (TERMINAL_READ, Method::TerminalRead),
+    (TERMINAL_DETACHED, Method::TerminalDetached),
     (TERMINAL_KILL, Method::TerminalKill),
     (TERMINAL_CLOSE, Method::TerminalClose),
     (TERMINAL_ATTACH, Method::TerminalAttach),
@@ -394,6 +396,7 @@ pub enum TermOp {
         caller: Caller,
     },
     List(TerminalScope, Caller),
+    Detached,
     Read(TerminalRead),
     Kill(TerminalTarget),
     Close(TerminalClose),
@@ -730,6 +733,10 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(err) => send(req.id, Err(err)),
         },
         Method::TerminalRead => terminal(req, TermOp::Read),
+        Method::TerminalDetached => Action::Terminal {
+            id: req.id,
+            op: TermOp::Detached,
+        },
         Method::TerminalKill => terminal(req, TermOp::Kill),
         Method::TerminalClose => terminal(req, TermOp::Close),
         Method::TerminalAttach => terminal(req, TermOp::Attach),

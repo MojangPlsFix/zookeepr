@@ -426,7 +426,10 @@ fn an_old_list_says_nothing_about_what_runs_now() {
     assert!(c.check_quit());
     let id = last_request(&rx).id;
     list(&mut c, id);
-    assert_eq!(c.programs().map(<[_]>::len), Some(1));
+    assert_eq!(
+        c.programs().map(|(tabs, detached)| (tabs.len(), detached.len())),
+        Some((1, 0))
+    );
     assert!(c.check_quit());
     assert_eq!(c.programs(), None, "asked again");
     let id = last_request(&rx).id;
@@ -438,6 +441,49 @@ fn an_old_list_says_nothing_about_what_runs_now() {
     let id = last_request(&rx).id;
     list(&mut c, id);
     assert!(c.programs().is_some());
+}
+
+/// AC-MODAL-40: a core that can is asked for what runs outside its terminals too, and has told nothing until it has.
+#[test]
+fn what_runs_outside_the_terminals_is_asked_before_the_list() {
+    let (mut c, rx, link) = live();
+    let features = &mut c.welcome.as_mut().expect("a welcome").features;
+    features.push("terminal.jobs".into());
+    let ask = |c: &mut EnvConn| {
+        assert!(c.check_quit());
+        let asked = sent(&rx);
+        let ids: Vec<u64> = asked
+            .iter()
+            .filter_map(|frame| match zookeepr_proto::msg::decode_client_msg(frame.payload()) {
+                Ok(zookeepr_proto::msg::ClientMsg::Request(request)) => Some((request.m, request.id)),
+                _ => None,
+            })
+            .zip(["terminal.detached", "terminal.list"])
+            .map(|((method, id), want)| {
+                assert_eq!(method, want);
+                id
+            })
+            .collect();
+        <[u64; 2]>::try_from(ids).expect("two requests")
+    };
+    let [detached, list] = ask(&mut c);
+    assert_eq!(c.on_item(link, ok(detached, json!({"programs": ["tmux"]})), 3), []);
+    assert_eq!(c.programs(), None);
+    c.on_item(link, ok(list, json!([])), 3);
+    assert_eq!(
+        c.programs().map(|(_, detached)| detached),
+        Some(&["tmux".to_owned()][..])
+    );
+
+    let [detached, list] = ask(&mut c);
+    let refused = Reply::Err(ErrorBody::new(ErrorCode::Internal, "no"));
+    let refused = Item::Msg(DaemonMsg::Response(Response {
+        id: detached,
+        reply: refused,
+    }));
+    c.on_item(link, refused, 4);
+    assert!(c.on_item(link, ok(list, json!([])), 4).contains(&Update::QuitChecked));
+    assert_eq!(c.programs(), None, "refused");
 }
 
 /// AC-CLI-51: the tabs take the order the core tells, whoever moved them. While a move of the strip is unanswered, what the
