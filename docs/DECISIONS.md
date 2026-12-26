@@ -2726,8 +2726,12 @@ Amends AC-TREE-12, which left it to the `+`.
 
 - **After a start of the computer or the distro no old program still runs.** The duplicate guard knows a program by its pid and
   start time. Both begin again with a boot, so another program could have both, and the tab stayed `stopped{still_running}`. The
-  core compares its boot id with that of the core before it; when they differ, the guard refuses nothing. A core without a known boot id
-  goes by pid and start time as before. The updaters' record has held its boot from the start.
+  core compares its boot id with that of the core before it; when they differ, it remembers which runs it found in the records that no
+  holder keeps (terminal, pid and start time), and the guard passes over those alone. What runs since is guarded as in every core. A
+  core without a known boot id goes by pid and start time as before. The updaters' record has held its boot from the start.
+- **The records keep their `pid_start`.** Clearing it would be simpler, but an OSC 7577 command comes back only in the run its record
+  names, so every boot would lose it, after a rollback too. The price: what the first core of a boot leaves unstarted (safe mode) goes
+  by pid and start time again in the next one.
 
 ## What we take from Rex, Pi roam and Herdr (user, 2026-12-26)
 

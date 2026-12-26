@@ -13,7 +13,7 @@
 //! The agents of an outdated harness may wait for its update first (`rounds`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
@@ -31,6 +31,7 @@ use crate::agent::sys::{Request, launch_settings};
 use crate::agent::update::gate::Starting;
 use crate::agent::update::rounds::Rounds;
 use crate::core::info::{DaemonInfo, Waiting};
+use crate::core::startup::Run;
 use crate::resume::plan::{self, AgentSession, Decision, Gate, Respawn};
 use crate::resume::retry;
 use crate::resume::returns::{there, typed_there};
@@ -57,6 +58,9 @@ pub(crate) struct Resumer {
     launching: Mutex<()>,
     /// The drain closed the engine: no launch round runs any more.
     closed: AtomicBool,
+    /// The runs that ended with the boot before this core's start. Pids and start times begin again with a boot, so a
+    /// process that has both of one of these is another program.
+    ended: OnceLock<Vec<Run>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -106,6 +110,7 @@ impl Resumer {
             sched: Mutex::new(Sched::new(zookeepr_proto::msg::DEFAULT_MAX_PARALLEL_AGENTS)),
             launching: Mutex::new(()),
             closed: AtomicBool::new(false),
+            ended: OnceLock::new(),
         }
     }
 
@@ -144,7 +149,10 @@ impl Resumer {
     /// `stopped{safe_mode}`, `[resume] enabled = false` stops them `stopped{resume_disabled}`; otherwise they are
     /// queued (shells first, then agents `[resume] max_parallel_agents` at a time), the agents of an outdated harness once
     /// the user has answered whether it is updated first.
-    pub(crate) fn start(&self, shared: &Arc<Shared>, safe_mode: bool) {
+    /// `ended` are the runs a boot since the core before ended.
+    pub(crate) fn start(&self, shared: &Arc<Shared>, safe_mode: bool, ended: Vec<Run>) {
+        // A core starts once.
+        let _ = self.ended.set(ended);
         self.wait_for_left(shared);
         let (settings, _) = shared.prefs_now();
         // Not a new schedule: an adopted agent that had quit cleanly may wait for its shell in this one already.
