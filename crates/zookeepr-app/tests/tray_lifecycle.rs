@@ -177,26 +177,28 @@ fn a_killed_app_leaves_everything_running() {
     assert_eq!(state["core_pid"], core.pid, "{state:#}");
 }
 
-/// Waits until the shell of `id` has run a command that prints `word`-42: until then its startup files may run programs,
-/// which `Quit zookeepr` asks about. Typed before the prompt, on Windows it lands inside other lines.
-fn await_command(cli: &mut TestApp, id: &str, word: &str) {
-    let tab = |cli: &mut TestApp| {
+/// Waits until the shell of `id` is at rest: nothing in front of it, which `Quit zookeepr` would ask about. On Unix only once
+/// it has printed `word`-42, for its startup files run programs, not all the time. PowerShell runs none here, and a line
+/// typed before its prompt can get lost.
+fn at_rest(cli: &mut TestApp, id: &str, word: &str) {
+    let alone = |cli: &mut TestApp| {
         let list = cli.ok("terminal.list", json!({}));
-        list.as_array()
-            .and_then(|tabs| tabs.iter().find(|t| t["id"] == id).cloned())
+        let mut tabs = list.as_array().expect("a list").iter();
+        tabs.any(|t| t["id"] == id && t["running"] == true && t.get("foreground").is_none())
     };
-    eventually("the shell", PATIENCE, || tab(cli).is_some_and(|t| t["running"] == true));
-    cli.ok(
-        "terminal.send",
-        json!({"id": id, "text": format!("echo {word}-$((6*7))")}),
-    );
-    eventually("the shell at rest", PATIENCE, || {
-        let screen = cli.ok("terminal.read", json!({"id": id}));
-        let printed = screen["text"]
-            .as_str()
-            .is_some_and(|text| text.contains(&format!("{word}-42")));
-        printed && tab(cli).is_some_and(|t| t.get("foreground").is_none())
-    });
+    if cfg!(unix) {
+        cli.ok(
+            "terminal.send",
+            json!({"id": id, "text": format!("echo {word}-$((6*7))")}),
+        );
+        eventually("the shell's answer", PATIENCE, || {
+            let screen = cli.ok("terminal.read", json!({"id": id}));
+            screen["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(&format!("{word}-42")))
+        });
+    }
+    eventually("the shell at rest", PATIENCE, || alone(cli));
 }
 
 /// AC-CORE-43, AC-MODAL-40, AC-RESUME-39: with an idle agent, a shell at its prompt and a running program, `Quit zookeepr`
@@ -223,7 +225,7 @@ fn quit_stops_everything_and_the_next_start_brings_it_back() {
     let exe = inst.helper("zk-test-block");
     let argv = [exe.to_str().expect("UTF-8"), &block.arg()];
     let program = new(&mut cli, json!({"cwd": cwd, "argv": argv, "title": "watcher"}));
-    await_command(&mut cli, &shell, "first");
+    at_rest(&mut cli, &shell, "first");
     drop(cli);
     let launches = || {
         let all = inst.fake().launches().into_iter();
@@ -269,7 +271,7 @@ fn quit_stops_everything_and_the_next_start_brings_it_back() {
     );
     let mut cli = TestApp::connect_as(&inst, "cli");
     for id in [&shell, &program] {
-        await_command(&mut cli, id, "second");
+        at_rest(&mut cli, id, "second");
     }
     drop(cli);
     // The program was not started again, so nothing would be lost now.
