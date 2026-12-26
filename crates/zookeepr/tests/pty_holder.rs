@@ -328,6 +328,39 @@ fn a_holder_whose_run_dir_went_ends_when_its_core_leaves() {
     assert_holder_ends(&inst, pid, start);
 }
 
+/// How many inotify instances the holder of `inst` has.
+#[cfg(target_os = "linux")]
+fn watches(inst: &Instance) -> usize {
+    let holder = inst.home().holder_processes().remove(0);
+    let fds = std::fs::read_dir(format!("/proc/{}/fd", holder.pid)).unwrap().flatten();
+    fds.filter_map(|fd| std::fs::read_link(fd.path()).ok())
+        .filter(|target| target.to_string_lossy().contains("inotify"))
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_holder_watches_its_run_dir_only_between_cores() {
+    // AC-CORE-60: a user has 128 inotify instances on many systems, and every program of his shares them.
+    let (inst, cwd) = instance();
+    let (_, pid, start) = held_ticker(&inst, &cwd);
+    for _ in 0..2 {
+        wait_for("no watch beside the core", PATIENCE, || {
+            (watches(&inst) == 0).then_some(())
+        });
+        let mut daemon = inst.daemon();
+        daemon.kill9();
+        daemon.wait_exit(PATIENCE);
+        wait_for("the watch", PATIENCE, || (watches(&inst) == 1).then_some(()));
+        inst.start_daemon_direct();
+    }
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    remove_tree(&inst.layout().run);
+    assert_holder_ends(&inst, pid, start);
+}
+
 #[test]
 fn a_dead_holder_loses_its_terminals_and_they_resume() {
     // AC-CORE-57: the holder dies under a running core.

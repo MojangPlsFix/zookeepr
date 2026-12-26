@@ -81,6 +81,10 @@ pub fn sys_watch_dir(_dir: &Path) -> io::Result<DirWatch> {
 }
 
 impl DirWatch {
+    pub fn stop(&self) {
+        match *self {}
+    }
+
     pub fn wait(&self) -> io::Result<()> {
         match *self {}
     }

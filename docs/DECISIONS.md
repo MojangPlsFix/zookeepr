@@ -769,8 +769,10 @@ From the wave20 review council; they refine the user decisions "Harness session 
   after the kill grace) and exits, instead of keeping a process and a PTY per program forever. A connected core
   keeps running it, and the check repeats when that core leaves. The holder notices through one watch of its own
   private run dir (inotify on Linux, a change notification on Windows), which costs nothing while idle (D15) and
-  watches no project or worktree, so D36's "no fs watchers" (status refresh) is untouched; where the watch cannot
-  start, the holder runs as before. **Not done**: a reachable holder never times out (it waits for the next core,
+  watches no project or worktree, so D36's "no fs watchers" (status refresh) is untouched. It watches only while no core is
+  connected (agent, 2026-12-26): Linux gives a user 128 inotify instances for all his programs together, and one per
+  holder left none for the settings file of an app when three test suites ran. Where the watch cannot start, the holder
+  runs as before and tries again when the next core leaves. **Not done**: a reachable holder never times out (it waits for the next core,
   however long), and a home moved elsewhere is not noticed.
 - **Test runs audit their PTY holders** (agent): `just test-unit`, `just test-int` and `just e2e` end with
   `ci/holder-audit.sh` (`zk-holder-audit`, testkit). A holder started during the run whose test home is gone, or
