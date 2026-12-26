@@ -1,25 +1,21 @@
-import lib, deploy
+import lib, deploy2
 Z = r"C:\zk\zookeepr.exe"; X = r"C:\zk\ctx.exe"
+SRC = r"C:\zk" if WIN else os.environ["ZK_BINS"]; TAR = deploy2.archive(SRC); print("tar", len(TAR))
+WIPE = r"$c=Get-ChildItem $env:LOCALAPPDATA\zookeepr\core -Filter spike* -ErrorAction SilentlyContinue; $c | Remove-Item -Recurse -Force"
 head("versions of ssh and what it prints about the other side")
-r = subprocess.run([a if a != "LogLevel=ERROR" else "LogLevel=DEBUG1" for a in lib.args("zkuser")] + ["ver"], capture_output=True); print("\n".join(l for l in r.stderr.decode("utf-8", "replace").replace("\r", "").split("\n") if "remote software" in l or "Authenticated" in l or "Authenticating" in l or "Sending command" in l or "Authenticated" in l))
-head("the Linux command on Windows")
-run("zkuser", """exec /bin/sh -c 't=$(head -c 5; echo .); test "$(printf %s "${t%.}" | cksum)" = "1 5" || { echo "no" >&2; exit 1; }; eval "${t%.}"' zookeepr-connect""", inp=b"hello")
-head("deploy")
-run("zkuser", Z + " core stop --force"); ps("zkuser", "Remove-Item -Recurse -Force $env:LOCALAPPDATA\\zookeepr", show=False)
-SRC = r"C:\zk" if WIN else os.environ["ZK_BINS"]
-deploy.go(lib, "zkuser", "key", SRC, flip=True); deploy.go(lib, "zkuser", "key", SRC, cut=2 << 20)
-ps("zkuser", "Get-ChildItem -Recurse $env:LOCALAPPDATA\\zookeepr -Force | ForEach-Object FullName")
-deploy.go(lib, "zkuser", "key", SRC); deploy.go(lib, "zkuser", "key", SRC); deploy.go(lib, "zkuser", "key", SRC, usefast=True)
-def shell(p):
-    ps(CTL, f"New-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell -Value '{p}' -Force | Out-Null" if p else "Remove-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell", show=False)
+r = subprocess.run([a if a != "LogLevel=ERROR" else "LogLevel=DEBUG1" for a in lib.args("zkuser")] + ["ver"], capture_output=True); print("\n".join(l for l in r.stderr.decode("utf-8", "replace").replace("\r", "").split("\n") if "remote software" in l or "Authenticated" in l or "Authenticating" in l))
+head("deploy with cmd and tar"); run("zkuser", Z + " core stop --force", show=False); ps("zkuser", WIPE, show=False)
+deploy2.go(lib, "zkuser", "key", TAR, cut=2 << 20); ps("zkuser", r"Get-ChildItem $env:LOCALAPPDATA\zookeepr\core -Force | ForEach-Object Name")
+deploy2.go(lib, "zkuser", "key", TAR); 
+for _ in range(3): deploy2.go(lib, "zkuser", "key", TAR)
+def shell(p): ps(CTL, f"New-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell -Value '{p}' -Force | Out-Null" if p else "Remove-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell", show=False)
 for s in (r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", r"C:\Program Files\PowerShell\7\pwsh.exe", r"C:\Program Files\Git\bin\bash.exe"):
-    if not b"True" in ps(CTL, f"Test-Path '{s}'", show=False)[1]: print("not here:", s); continue
-    head("default shell " + s); shell(s)
-    deploy.go(lib, "zkuser", "key", SRC); deploy.go(lib, "zkuser", "key", SRC, usefast=True); deploy.go(lib, "zkuser", "key", SRC, usefast=True, key="spike-0000000" + str(len(s) % 7 + 2))
-    run("zkuser", "exec /bin/sh -c 'echo hi' x")
-shell(None)
-procs()
-head("clean removal")
-run("zkuser", r"cmd /d /c C:\zk\zookeepr.exe core stop --no-resume --force"); time.sleep(1)
-ps("zkuser", "Remove-Item -Recurse -Force $env:LOCALAPPDATA\\zookeepr; Test-Path $env:LOCALAPPDATA\\zookeepr"); procs()
-killall()
+    if b"True" not in ps(CTL, f"Test-Path '{s}'", show=False)[1]: print("not here:", s); continue
+    head("default shell " + s); shell(s); k = "spike-1000000" + str(len(s) % 7)
+    for _ in range(2): deploy2.go(lib, "zkuser", "key", TAR, key=k, bash="bash" in s)
+    run("zkuser", "exec /bin/sh -c 'uname -s -m; echo hi' x"); run("zkuser", "ver")
+ps(CTL, "Remove-ItemProperty HKLM:\\SOFTWARE\\OpenSSH -Name DefaultShell", show=False); shell(None)
+head("memory of a connection"); q = subprocess.Popen(lib.args("zkuser") + [deploy2.command("spike-00000001", "x" * 16)], stdin=-1, stdout=-1, stderr=-1); time.sleep(3)
+ps(CTL, "Get-Process cmd,zookeepr,conhost,sshd* | Sort-Object Name | Format-Table Name,Id,SessionId,@{n='MB';e={[math]::Round($_.WorkingSet64/1MB,1)}},@{n='PrivMB';e={[math]::Round($_.PrivateMemorySize64/1MB,1)}}"); q.kill()
+head("Defender on what was copied"); ps(CTL, "Get-MpComputerStatus | Format-List RealTimeProtectionEnabled; Get-MpThreatDetection | Select-Object -First 5 | Format-List; Get-AuthenticodeSignature C:\\zk\\zookeepr.exe | Format-List Status; Get-Item C:\\Users\\zkuser\\AppData\\Local\\zookeepr\\core\\spike-00000001\\zookeepr.exe -Stream * -ErrorAction SilentlyContinue | Format-Table Stream")
+head("clean removal"); run("zkuser", Z + " core stop --no-resume --force"); time.sleep(1); ps("zkuser", r"Remove-Item -Recurse -Force $env:LOCALAPPDATA\zookeepr, $env:APPDATA\zookeepr -ErrorAction SilentlyContinue; Test-Path $env:LOCALAPPDATA\zookeepr"); procs(("zookeepr.exe", "OpenConsole.exe"))
