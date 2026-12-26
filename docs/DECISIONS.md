@@ -2651,7 +2651,8 @@ app needs of the core, research/refactor-2026-12.md W3.)
   core hears of it. Its end is recorded as it looks; when the core gets its own `SIGTERM` within 1 s, that is taken back, also
   for an agent typed into a shell whose prompt returned, and from then on nothing counts as an end or as a failed attempt. An
   agent the user quit earlier than that stays away. This asks nobody, so it holds without systemd, for an SSH login's core and for
-  terminals an older version started. Without it 1 of 25 stops of a real user manager lost an agent (`shutdown_systemd.rs`).
+  terminals an older version started. In 25 stops of a real user manager
+  (`shutdown_systemd.rs`) an agent's end was counted once before this; in another run it did not come back after 21.
   Not taken: Herdr's third systemd unit that orders the other two. It only works where both are units.
 - **Windows sends the core no signal.** Three things stand in for it: the core asks to be ended before its terminals
   (`SetProcessShutdownParameters`, as Chrome does for its processes), so it sees none of them end; while `SM_SHUTTINGDOWN` is set an
