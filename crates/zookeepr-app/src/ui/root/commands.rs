@@ -214,7 +214,7 @@ impl RootView {
         if let Some(Command::Start(env)) = &command {
             self.lists.jump.confirm(env);
         }
-        let env = self.menu_env.take();
+        let (env, project) = (self.menu_env.take(), self.menu_project.take());
         self.close_palette(window, cx);
         if let Some(request) = moved {
             self.send_request(request, cx);
@@ -230,10 +230,10 @@ impl RootView {
                 true
             }
             None => {
-                // A row of an environment's menu is about that environment.
-                self.menu_env = env;
+                // A row of an environment's or a project's menu is about that one.
+                (self.menu_env, self.menu_project) = (env, project);
                 let ran = self.pick(id, window, cx) || self.run_action(id, window, cx);
-                self.menu_env = None;
+                (self.menu_env, self.menu_project) = (None, None);
                 ran
             }
         }

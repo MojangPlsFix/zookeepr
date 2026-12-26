@@ -2645,3 +2645,8 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
   one has the theme of now. `AllowDark` follows the theme for apps; nothing is forced.
 - It counts for the whole process: the window's own menu (`Alt+Space`) follows as well. Nothing else of the app is drawn by Windows.
 - On Linux the desktop draws the menu (StatusNotifierItem), in its own theme.
+## A project's menu creates a worktree (user, 2026-12-26)
+
+"If I right click on project I can't create a worktree but have to press the plus." `New worktree…` is the first row of a project's
+menu (right click, `⋯`, menu key). It is about the clicked project, not the current worktree's; `Ctrl+Shift+N` stays the current one's.
+Amends AC-TREE-12, which left it to the `+`.

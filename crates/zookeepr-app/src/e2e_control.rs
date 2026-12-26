@@ -10,7 +10,7 @@
 //!   the real connection threads (the scheduler unparks this thread, docs/spikes/b-gpui.md §5). Timers run on
 //!   the virtual clock, which moves with `advance` and while a `wait` request waits.
 //! - The platform services are recorded: the tray is a model (host present, its menu in every query, an
-//!   icon removed on exit) and every tray, window and focus request lands in `platform_log`. Every OS
+//!   icon removed on exit) and every tray, window, focus and file manager request lands in `platform_log`. Every OS
 //!   notification is recorded in `toasts` (M3.U9), and `toast activate` clicks one. WSL discovery is off: only the
 //!   native environment is shown, plus the pseudo distros of `ZOOKEEPR_TEST_ENVS` (E2E.md §2.10): each is listed
 //!   as a running (or `stopped`) distro and bridged by its own argv (a second instance's `core connect`) instead
@@ -329,6 +329,8 @@ impl Driver {
         let toasts: Rc<RefCell<Vec<Value>>> = Rc::default();
         let recorded = toasts.clone();
         let real = real_toasts(&mailbox);
+        let platform_log: Rc<RefCell<Vec<Value>>> = Rc::default();
+        let opened = platform_log.clone();
         let app = cx.update(move |cx: &mut App| {
             if let Err(e) = fonts::register(cx) {
                 tracing::error!(error = %format_args!("{e:#}"), "the embedded fonts did not load");
@@ -361,6 +363,10 @@ impl Driver {
                     envs,
                     options: window::window_options,
                     icon: Some(Box::new(icon)),
+                    open: Box::new(move |program, arg| {
+                        opened.borrow_mut().push(json!({"open": [program, arg]}));
+                        Ok(())
+                    }),
                     config,
                 },
             );
@@ -379,7 +385,7 @@ impl Driver {
             scaled: None,
             drawn_at: None,
             thief: Rc::default(),
-            platform_log: Rc::default(),
+            platform_log,
             toasts,
             out: std::io::stdout().lock(),
             lines,

@@ -19,9 +19,9 @@ use gpui::{
 
 use crate::conn::env::EnvSpec;
 use crate::tray_sys::{Icon, TrayEvent};
-use crate::ui::config_watch;
 use crate::ui::root::{Errand, RootEvent, RootView};
 use crate::ui::window::AppConfig;
+use crate::ui::{config_watch, file_manager};
 use crate::vm::close::TrayHost;
 use crate::vm::config::Trigger;
 use crate::vm::rail::NATIVE_ID;
@@ -105,6 +105,8 @@ pub struct Launch {
     pub options: fn(&UiState, &App) -> WindowOptions,
     /// The shown tray icon, removed when the app quits. `None` with no host.
     pub icon: Option<Box<dyn Icon>>,
+    /// What starts the file manager ([`file_manager`]).
+    pub open: file_manager::Open,
     /// `config.toml` and the WSL distros, installed as the app's [`AppConfig`] global before the root exists.
     /// The cores get its `core.settings`; a window gaining focus reloads it when the file changed (AC-PROTO-46).
     pub config: AppConfig,
@@ -157,10 +159,12 @@ impl TrayApp {
             envs,
             options,
             icon,
+            open,
             config,
             ..
         } = launch;
         cx.set_global(config);
+        file_manager::install(cx, open);
         follow_os_motion(cx);
         // GPUI quits when the last window closes on Windows and Linux (`QuitMode::Default`); here the lifecycle
         // decides: tray-only with a host, quit without one (D12).
