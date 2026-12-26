@@ -205,7 +205,7 @@ pub struct TabFacts<'a> {
 /// The program that ends with terminal `t`, which shows `harness`: the one in front of a shell, else one in its background,
 /// also behind an agent.
 pub fn running_program(t: &TerminalInfo, harness: Harness) -> Option<&str> {
-    let front = t.foreground.as_deref().filter(|_| harness == Harness::Shell);
+    let front = t.lost_in_front().filter(|_| harness == Harness::Shell);
     let mut programs = front.into_iter().chain(t.jobs.iter().map(String::as_str));
     programs.find(|name| !name.is_empty())
 }

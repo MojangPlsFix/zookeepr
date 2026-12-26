@@ -2735,14 +2735,16 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
     question says so.
   - *What the user detached* (`nohup`, `setsid -f`, `ssh -f`, a tmux server with all its sessions) outlives its tab, and so closing
     one does not ask. Quit ends it: the PTY holder is a systemd unit, whose end takes along everything ever started in it. That is
-    what "stops what runs on this computer" means, but it is asked: `terminal.detached` names it, for Quit only. It is a job that
-    ignores the hangup or is not the shell's, and outside the terminals each process of the holders' units whose starter is gone:
+    what "stops what runs on this computer" means, but it is asked: `terminal.detached` names it, for Quit only. It is a job of
+    which every process ignores the hangup (one that hears it ends with the tab, which is asked about) or that is not the shell's, and outside the terminals each process of the holders' units whose starter is gone:
     a server once, whatever it runs, and nothing that a program in a terminal started. Passed over are agents that start again when
     they are needed (`ssh-agent`, `gpg-agent`, `dirmngr`, dbus, clipboard holders, `adb`, git's credential cache, the
     daemons of Gradle, Kotlin, .NET and Bazel, a shared `ssh` connection; the list with its reasons is in `linux_jobs.rs`), the shared
     daemons of
     harnesses (`omp daemon`, Codex) and relays of Windows programs, which stay open. *Without a unit* (no user systemd) the
-    holder's end reaches only its terminals: nothing detached ends, and nothing is named. *On Windows* the end of a tab and Quit
+    holder's end reaches only its terminals: nothing detached ends with it, and nothing is named. In WSL it then goes on only as
+    long as something else keeps the distro running. A client of tmux or screen in a tab is no program that is lost: what runs in
+    it is its server's, and that is named by itself where it ends. *On Windows* the end of a tab and Quit
     are the same: the job of the terminal ends all that is in it.
   - *`zookeepr core stop`* cannot ask, so its answer names what ended and does not come back (`ended`).
   - *Nothing but a stop ends what is detached* (agent; found with it): a holder without terminals ended as soon as its core left or
