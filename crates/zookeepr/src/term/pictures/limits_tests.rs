@@ -267,7 +267,9 @@ fn a_handover_is_never_more_than_the_holder_takes() {
     assert!(frame.len() > MAX_PAYLOAD * 9 / 10, "as much as fits: {}", frame.len());
     let mut next = Terminal::new(200, 50, Hooks::new()).expect("a terminal");
     next.enable_pictures().expect("pictures");
-    Pictures::new().take_over(&mut next, &paint);
+    let mut taken = Pictures::new();
+    taken.take_over(&mut next, &paint);
+    assert_eq!(taken.state, pictures.state, "what is known of it");
     let last = |vt: &Terminal| vt.read_text(2000).expect("text");
     assert_eq!(last(&next), last(&vt));
     assert_eq!(
