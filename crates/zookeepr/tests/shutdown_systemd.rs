@@ -13,6 +13,9 @@ use serde_json::Value;
 use zookeepr_testkit::instance::remove_tree;
 use zookeepr_testkit::{Instance, PATIENCE, procs, wait_for};
 
+/// How many agents of each kind run.
+const AGENTS: usize = 4;
+
 /// A user manager with its own runtime dir.
 struct Manager {
     child: Child,
@@ -84,9 +87,9 @@ fn a_manager_that_stops_loses_no_terminal() {
     let Some(mut manager) = Manager::start(&runtime) else {
         return zookeepr_testkit::skip_without("systemd-user", "no user systemd manager");
     };
-    let inst = Instance::builder().fake_harnesses(&["claude", "codex"]).build();
+    let inst = Instance::builder().fake_harnesses(&["claude", "omp"]).build();
     inst.fake().plan(
-        "[[launch]]\nharness = \"codex\"\nscript = \"fails.zkfake\"\ntimes = 1000\n[default]\nscript = \"leaves.zkfake\"\n",
+        "[[launch]]\nharness = \"omp\"\nscript = \"fails.zkfake\"\ntimes = 1000\n[default]\nscript = \"leaves.zkfake\"\n",
     );
     inst.fake()
         .script("leaves.zkfake", "print up\nwait signal TERM\nexit 0\n");
@@ -103,37 +106,43 @@ fn a_manager_that_stops_loses_no_terminal() {
     fs::create_dir_all(&dir).unwrap();
     let cwd = dir.to_string_lossy().into_owned();
     cli(&["project", "add", "--folder", &cwd]);
-    cli(&["agent", "spawn", "claude", "--cwd", &cwd]);
-    cli(&["agent", "spawn", "codex", "--cwd", &cwd]);
+    // Several of each: which program the signal reaches before the core differs from stop to stop.
+    for harness in ["claude", "omp"].repeat(AGENTS) {
+        cli(&["agent", "spawn", harness, "--cwd", &cwd]);
+    }
     cli(&["terminal", "new", "--cwd", &cwd]);
     let slow = "trap 'sleep 1; exit 0' TERM HUP; while :; do sleep 0.05; done";
     cli(&["terminal", "new", "--cwd", &cwd, "--", "sh", "-c", slow]);
+    // More of them on a busy machine find what three do not.
     let stops: u32 = std::env::var("ZK_STOPS").map_or(3, |n| n.parse().unwrap());
     for stop in 1..=stops {
         wait_for("every terminal runs", PATIENCE, || {
             let all = terminals(&inst);
             let kinds = |kind: &str| all.iter().filter(|t| t["kind"]["type"] == kind).count();
-            let whole = (kinds("agent"), kinds("shell"), kinds("command")) == (2, 1, 1);
+            let whole = (kinds("agent"), kinds("shell"), kinds("command")) == (2 * AGENTS, 1, 1);
             assert!(whole, "stop {stop}: {all:#?}\n{}", inst.core_log());
-            let fakes = inst.fake().launches().len() >= 2 * stop as usize;
+            let fakes = inst.fake().launches().len() >= 2 * AGENTS * stop as usize;
             (fakes && all.iter().all(|t| t["state"]["type"] == "running")).then_some(())
         });
         // The scripts wait for the signal once they printed.
         std::thread::sleep(std::time::Duration::from_millis(100));
-        let before = inst.core_log().len();
         manager.stop();
-        eprintln!("{}", &inst.core_log()[before..]);
-        let states: Vec<Value> = terminals(&inst).iter().map(|t| serde_json::json!([t["kind"]["harness"], t["state"], t["retry"]])).collect();
-        eprintln!("stop {stop}: {}", serde_json::to_string(&states).unwrap());
         manager = Manager::start(&runtime).expect("it started before");
         cli(&["terminal", "list"]);
     }
     let log = inst.core_log();
-    eprintln!("holder first: {}", log.matches("PTY holder lost").count());
+    eprintln!(
+        "holder first: {}, programs before the core's signal: {}, while it stopped: {}",
+        log.matches("PTY holder lost").count(),
+        log.matches("its program ended with the core").count(),
+        log.matches("the program ended with the computer").count()
+    );
     assert_eq!(
         cli(&["errors", "--json"])["errors"],
         serde_json::json!([]),
         "{}",
         inst.core_log()
     );
+    // The core and its programs end with it, before the instance looks for leftovers.
+    manager.stop();
 }

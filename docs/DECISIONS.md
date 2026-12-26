@@ -2645,12 +2645,19 @@ app needs of the core, research/refactor-2026-12.md W3.)
   core until alpha 5 called an error. That was the one on Windows: the shutdown ended the terminal first.
 - **Nothing starts while the system stops**: the terminals stay `lost` for the next start, and no keeper is launched, whose `wsl.exe`
   could boot again the distro that `wsl --terminate` stops.
-- **What else fails while the system stops is only in the log**, in the core and in the app (`SM_SHUTTINGDOWN` there on Windows).
-- **A terminal whose program Windows ended is lost, not exited**, so it comes back. Windows gives such a program the exit code
-  `0x40010004`; an agent of the user's ended so that evening and its tab did not come back. While the core lives on its tab offers
-  `Resume`: nothing starts by itself.
-- **On Windows the core asks to be ended before its terminals** (`SetProcessShutdownParameters`, as Chrome does for its processes), so
-  it sees none of them end. It gets no signal there, and asking `SM_SHUTTINGDOWN` would make every core load `user32.dll`.
+- **What else fails while the system stops is only in the log**, in the core and in the app (Windows: `SM_SHUTTINGDOWN`).
+- **A program that ends with the core is lost, not exited**, so its terminal comes back with the session it had. A shutdown and a
+  logout tell every process at about the same time, and an agent that quits at once, with 0 or an error, may be gone before the
+  core hears of it. Its end is recorded as it looks; when the core gets its own `SIGTERM` within 1 s, that is taken back, also
+  for an agent typed into a shell whose prompt returned, and from then on nothing counts as an end or as a failed attempt. An
+  agent the user quit earlier than that stays away. This asks nobody, so it holds without systemd, for an SSH login's core and for
+  terminals an older version started. Without it 1 of 25 stops of a real user manager lost an agent (`shutdown_systemd.rs`).
+  Not taken: Herdr's third systemd unit that orders the other two. It only works where both are units.
+- **Windows sends the core no signal.** Three things stand in for it: the core asks to be ended before its terminals
+  (`SetProcessShutdownParameters`, as Chrome does for its processes), so it sees none of them end; while `SM_SHUTTINGDOWN` is set an
+  end counts as the system's, also that of an agent that takes the console's end as a goodbye and leaves with 0; and so does the
+  exit code `0x40010004`, which Windows gives the programs it ends. An agent of the user's ended so on 2026-12-25 and its tab did
+  not come back. While the core lives on such a tab offers `Resume`: nothing starts by itself.
 - **Errors older versions kept this way go at the first start** where the log of that core proves it: the holder had drained and
   held no terminal, or a signal ended the core within 2 s of it. What the log does not explain stays.
 - Not taken: every error held back until its login is known to go on (one shown late helps nobody), and a list of its own beside

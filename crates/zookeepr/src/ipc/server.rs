@@ -280,6 +280,9 @@ pub struct StopHandle(Arc<Shared>);
 
 impl StopHandle {
     pub fn request(&self, kind: StopKind) {
+        if kind == StopKind::Signal {
+            self.0.terminals.system_stops();
+        }
         self.0.request_stop(kind);
     }
 }

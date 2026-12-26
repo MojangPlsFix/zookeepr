@@ -126,6 +126,7 @@ impl Terminals {
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
             program: program.clone(),
+            told: Arc::clone(&self.told),
         });
         self.running.fetch_add(1, Ordering::AcqRel);
         let quiet = Arc::new(AtomicBool::new(false));
@@ -198,9 +199,7 @@ impl Terminals {
             let Ok(id) = name.parse::<TerminalId>() else { continue };
             let marked = self.records.update(&id, &mut |rec| {
                 if rec.state == TermState::Running {
-                    rec.state = TermState::Lost;
-                    let at = rec.status.since_ms;
-                    crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
+                    super::told::lose(rec);
                 }
             });
             if let Err(err) = marked {

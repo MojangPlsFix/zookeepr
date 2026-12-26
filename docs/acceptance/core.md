@@ -371,7 +371,7 @@ Spec gaps found while writing these criteria. Each criterion below picks one rea
 |---|---|---|
 | `crates/zookeepr-testkit/tests/dogfood.rs`, `ci/tests/dogfood_env.sh` | AC-ENV-21, AC-ENV-22, AC-CLI-44 (e2e part) | dogfooding (2026-12-20) |
 | `crates/zookeepr-proto/src/errors/tests.rs`, `crates/zookeepr/src/errors/*.rs`, `crates/zookeepr/src/cli/errors_tests.rs`, `crates/zookeepr/tests/cli_errors.rs`, `crates/zookeepr-app/tests/app_errors.rs` | AC-ERR-01 to AC-ERR-04, AC-ERR-07 | Alpha 3 |
-| `crates/zookeepr/tests/shutdown_losses.rs` (Linux and native Windows), `crates/zookeepr/src/core/ending.rs`, `crates/zookeepr/src/errors/old_losses.rs` (unit) | AC-ERR-08, AC-ERR-09, AC-RESUME-42 | Alpha 6 |
+| `crates/zookeepr/tests/shutdown_losses.rs` (Linux and native Windows), `crates/zookeepr/src/core/ending.rs`, `crates/zookeepr/src/errors/old_losses.rs` (unit), `crates/zookeepr/tests/shutdown_systemd.rs` (needs `systemd-user`) | AC-ERR-08, AC-ERR-09, AC-RESUME-42, AC-RESUME-43 | Alpha 6 |
 | `crates/zookeepr-proto/tests/frame_codec.rs` | AC-PROTO-01 to AC-PROTO-04 | M1.D4 |
 | `crates/zookeepr-proto/tests/envelope.rs` (+ `tests/fixtures/envelope/proto1/*.json`) | AC-PROTO-06, AC-PROTO-10, AC-PROTO-12, AC-PROTO-13 | M1.D4 |
 | `crates/zookeepr-proto/tests/layout.rs` | AC-ENV-01, AC-ENV-02, AC-ENV-04 to AC-ENV-06, AC-ENV-08, AC-ENV-10, AC-ENV-12, AC-ENV-14, AC-ENV-15 | M1.D1 (AC-ENV-15 extended in M2.D2) |
