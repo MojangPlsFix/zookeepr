@@ -2725,10 +2725,11 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
   one has the theme of now. `AllowDark` follows the theme for apps; nothing is forced.
 - It counts for the whole process: the window's own menu (`Alt+Space`) follows as well. Nothing else of the app is drawn by Windows.
 - On Linux the desktop draws the menu (StatusNotifierItem), in its own theme.
-## A project's menu creates a worktree (user, 2026-12-26)
+## The menus of the project list create a worktree (user, 2026-12-26)
 
-"If I right click on project I can't create a worktree but have to press the plus." `New worktree…` is the first row of a project's
-menu (right click, `⋯`, menu key). It is about the clicked project, not the current worktree's; `Ctrl+Shift+N` stays the current one's.
+"If I right click on project I can't create a worktree but have to press the plus." And of the worktrees: "shouldn't I also be able to do the
+action that the plus does?" `New worktree…` is the first row of the menu of a project, a group and a worktree (right click, `⋯`, menu key) and
+does what the row's `+` does: it is about the clicked row's project, not the current worktree's; `Ctrl+Shift+N` stays the current one's.
 Amends AC-TREE-12, which left it to the `+`.
 
 ## A program of another boot (agent, 2026-12-26)
@@ -2737,3 +2738,21 @@ Amends AC-TREE-12, which left it to the `+`.
   start time. Both begin again with a boot, so another program could have both, and the tab stayed `stopped{still_running}`. The
   core compares its boot id with that of the core before it; when they differ, the guard refuses nothing. A core without a known boot id
   goes by pid and start time as before. The updaters' record has held its boot from the start.
+
+## What we take from Rex, Pi roam and Herdr (user, 2026-12-26)
+
+He went through the 13 ideas of `research/ideas-overview.html`. Amends the order of 2026-12-25 (web app next) and, when they are built, what
+stands against ideas 7 and 11.
+
+- **Yes:** keys into other terminals (1), waiting for a program or a text (2), messages wait while he types (3), agents come back with their
+  options (4), a closed tab opens again (7), servers back at once after sleep (9), Windows PCs as servers (10), programs may
+  write to the clipboard, never read it (11), quiet tabs take less memory (12), the four rules for the web app (13).
+- **Later:** a session taken to another computer (5), omp goes on after a crash (6), a server's `localhost` links (8: "really later, currently no
+  forwarding").
+- **Windows PCs as servers come before the web app** ("I think this takes prio to the webapp").
+  The other PC runs Windows 11 or a Windows Server that Microsoft still supports.
+- **Two screens on one terminal** (on 13): nobody is blocked. The PC keeps the size, the phone wraps the text for itself, and only "Fit" takes the
+  size, which the PC can take back. He had seen the other screen being locked in Orca ("if it works then even better").
+- **A closed tab is kept** as a note of its session or folder, not as a program: the last 20, at most 7 days, over a restart too. Both numbers are
+  settings ("yes, also maybe add options for the user to decide").
+

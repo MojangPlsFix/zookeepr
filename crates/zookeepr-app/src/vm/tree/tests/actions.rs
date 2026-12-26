@@ -58,10 +58,14 @@ fn row_actions_by_kind() {
             "project.remove"
         ]
     );
-    assert_eq!(row_actions(&group()), ["group.rename", "group.remove"]);
+    assert_eq!(
+        row_actions(&group()),
+        ["worktree.create", "group.rename", "group.remove"]
+    );
     assert_eq!(
         row_actions(&wt(W_FIX)),
         [
+            "worktree.create",
             "worktree.rename",
             "worktree.move",
             "worktree.reveal",
