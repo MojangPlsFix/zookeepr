@@ -4,7 +4,7 @@
 //!
 //! The window is a hidden top-level one, not a message-only one, because only top-level windows receive the
 //! `TaskbarCreated` broadcast (Explorer restarted: the icon is added again) and `WM_SETTINGCHANGE`
-//! (`ImmersiveColorSet`: the taskbar theme changed, the icon variant follows, AC-TRAY-10).
+//! (`ImmersiveColorSet`: the theme changed, the icon variant and the menu follow, AC-TRAY-10).
 //!
 //! The thread is per-monitor DPI aware whatever the process is, so the system draws the menu sharp and the icon has the
 //! taskbar's own size (AC-TRAY-06). A new [`View`] is only stored; its menu is made when the user opens it.
@@ -40,7 +40,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
-use super::{Icon, Sink, TrayEvent};
+use super::{Icon, Sink, TrayEvent, dark_menu};
 use crate::vm::autostart::{RUN_KEY, RUN_VALUE};
 use crate::vm::close::TrayCommand;
 use crate::vm::dev_mark::DevMark;
@@ -373,6 +373,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             0
         }
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            if msg == WM_SETTINGCHANGE {
+                dark_menu::follow();
+            }
             refresh(hwnd, Why::Taskbar);
             // SAFETY: forwarding the unchanged message to the default procedure.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -416,6 +419,7 @@ pub fn start(mark: DevMark, sink: Sink) -> Result<Tray, String> {
         .spawn(move || {
             let class = wide(CLASS);
             let title = wide(TITLE);
+            dark_menu::allow();
             // SAFETY: the class and window are created with NUL-terminated names that outlive the calls, on this
             // thread, which then runs the window's message loop until WM_DESTROY posts the quit.
             unsafe {
