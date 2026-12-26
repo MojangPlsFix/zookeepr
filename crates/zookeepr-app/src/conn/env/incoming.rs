@@ -17,7 +17,7 @@ use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST, WorktreeList};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
-use super::features;
+use super::features::{self, LINK_ENDED};
 use super::refusal::{log_refusal, refused};
 use super::{EnvConn, Item, Pending, StreamFrame, TAB_UPDATE_IDS, Update, params};
 use crate::vm::close::StopResult;
@@ -28,8 +28,6 @@ use crate::vm::status_pace::Offer;
 use crate::vm::tabs::Harness;
 use crate::vm::upgrade::{Upgrade, Welcomed};
 
-/// Why a request has no answer: its link is gone.
-const LINK_ENDED: &str = "the connection ended";
 /// Why a tab that was attached shows nothing.
 const NO_STREAM: &str = "the core opened no stream";
 
@@ -275,14 +273,14 @@ impl EnvConn {
                     }],
                     Pending::Harness(call) => self.harness_answer(call, Err(err.message)),
                     Pending::Setup(call) => self.setup_answered(id, call, Err(err.message)),
-                    Pending::PutFile { terminal } => vec![Update::FilePut {
-                        terminal,
-                        result: Err(err.message),
-                    }],
-                    Pending::PutPart { terminal } => vec![Update::PartPut {
-                        terminal,
-                        result: Err(err.message),
-                    }],
+                    Pending::PutFile { terminal } => {
+                        let result = Err(features::not_put(err));
+                        vec![Update::FilePut { terminal, result }]
+                    }
+                    Pending::PutPart { terminal } => {
+                        let result = Err(features::not_put(err));
+                        vec![Update::PartPut { terminal, result }]
+                    }
                     Pending::Picture { key } => vec![Update::Picture { key, part: None }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);

@@ -56,9 +56,7 @@ fn prompt_file(file: &str) -> Result<String, ErrorBody> {
 /// The root of project `reference`.
 fn project_root(shared: &Shared, reference: &str) -> Result<String, ErrorBody> {
     let guard = shared.projects.lock();
-    let model = guard
-        .as_ref()
-        .ok_or_else(|| ErrorBody::new(ErrorCode::Internal, "this server has no workspace model"))?;
+    let model = guard.as_ref().ok_or_else(|| shared.no_model())?;
     let workspace = model.workspace();
     let at = workspace.resolve(reference)?;
     Ok(workspace.projects[at].root.as_str().to_owned())

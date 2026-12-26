@@ -63,7 +63,7 @@ impl Terminals {
                 self.state_changed(id);
                 Ok(())
             }
-            Kill::NotRunning if entry.is_none() && decided.is_none() => Err(not_found(id)),
+            Kill::NotRunning if entry.is_none() && self.persisted(id).is_none() => Err(not_found(id)),
             Kill::NotRunning => Err(not_running(id)),
         }
     }
