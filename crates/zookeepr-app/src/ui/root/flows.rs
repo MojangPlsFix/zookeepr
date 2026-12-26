@@ -142,7 +142,7 @@ impl RootView {
             .map(|t| RunningTab {
                 harness: tab_harness(t),
                 status: tab_close_status(t),
-                foreground_child: running_program(t),
+                foreground_child: running_program(t, tab_harness(t)),
             })
             .collect();
         Ok(step(&tabs))

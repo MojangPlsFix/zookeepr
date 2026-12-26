@@ -645,7 +645,7 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
-    /// What else runs in a shell at its prompt: the name of each job in its background, read with
+    /// What a shell runs beside the program in front: the name of each job in its background, read with
     /// [`TerminalInfo::foreground`]. Only a daemon that names [`TERMINAL_JOBS`] tells.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<String>,

@@ -49,7 +49,7 @@ pub(super) fn read_process(_proc: &Path, _pid: u32) -> io::Result<Foreground> {
 #[derive(Default)]
 pub struct Processes {}
 
-pub fn jobs_of(_leader: u32, _proc: &Path, _seen: &Processes) -> Vec<String> {
+pub fn jobs_of(_leader: u32, _proc: &Path, _seen: &Processes, _known: Option<u32>) -> Vec<String> {
     Vec::new()
 }
 

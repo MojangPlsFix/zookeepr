@@ -299,9 +299,9 @@ impl Watch {
         })
     }
 
-    /// Whether a loss resumes a program that runs here by its own record.
-    pub(super) fn resumes(&self) -> bool {
-        lock(&self.programs).resumable().is_some()
+    /// The process of the program that a loss resumes by its own record.
+    pub(super) fn resumes(&self) -> Option<u32> {
+        lock(&self.programs).resumable().map(|record| record.owner.pid)
     }
 
     /// The first process runs as `pid`: it is the root reports must descend from, and the reports held until now

@@ -318,7 +318,7 @@ impl RootView {
             harness: tab_harness(info),
             status: tab_close_status(info),
             running: info.running,
-            foreground_child: running_program(info),
+            foreground_child: running_program(info, tab_harness(info)),
             worktree: &worktree,
         }))
     }

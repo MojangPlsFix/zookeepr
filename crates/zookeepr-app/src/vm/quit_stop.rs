@@ -107,7 +107,7 @@ pub struct Stake {
     agents: usize,
     /// The programs that do not, by name.
     programs: Vec<String>,
-    /// Shells that may run something in the background, of a core that does not tell.
+    /// Shells, also under an agent, that may run something in the background, of a core that does not tell.
     untold: usize,
     /// Something else runs, and all of it comes back.
     rest: bool,
@@ -139,18 +139,19 @@ impl Stake {
                     stake.unsure += 1;
                 } else if agent && in_a_turn(t) {
                     stake.interrupted += 1;
-                } else if !agent && !back && !t.jobs.is_empty() {
-                    let names = t.jobs.iter().map(|name| short_name(name, NAME_MAX_CHARS));
-                    stake.programs.extend(names);
                 } else if !agent && !back && (front.is_some() || t.kind != TerminalKind::Shell) {
                     stake
                         .programs
                         .push(short_name(front.unwrap_or(&t.title), NAME_MAX_CHARS));
                 } else {
-                    stake.untold += usize::from(!agent && t.kind == TerminalKind::Shell && !env.tells_jobs);
                     rest = true;
                     returns &= env.resumes;
                 }
+                // Whatever is in front.
+                stake
+                    .programs
+                    .extend(t.jobs.iter().map(|name| short_name(name, NAME_MAX_CHARS)));
+                stake.untold += usize::from(t.kind == TerminalKind::Shell && !env.tells_jobs);
             }
         }
         stake.starting = starting && !runs && !stake.unknown;

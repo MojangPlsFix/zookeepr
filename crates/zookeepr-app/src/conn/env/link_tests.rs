@@ -10,7 +10,7 @@ use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::linger::CORE_LINGER;
 use zookeepr_proto::msg::{DaemonMsg, Reply, Response};
 
-use super::tests::{conn, last_request, sent, welcome};
+use super::tests::{conn, last_request, ok, sent, welcome};
 use super::*;
 use crate::conn::Inbox;
 use crate::vm::conn_state::{Banner, CONNECT_TIMEOUT_MS};
@@ -189,16 +189,27 @@ fn programs_are_kept_after_a_logout_only_on_a_click() {
     assert!(matches!(native.banner(2), Some(Banner::Degraded { .. })));
 }
 
-/// AC-MODAL-40, AC-SSH-56: a core whose connection ends before it answered is gone, and so nothing is lost there any more.
+/// AC-MODAL-40, AC-SSH-56: a core whose connection ends after it got the stop is gone. One that ends before (it restarts
+/// for an update) was not stopped, and what runs there goes on.
 #[test]
 fn quitting_does_not_wait_for_a_link_that_ended() {
     let (mut c, rx, link) = server(Persistence::Durable, &[]);
     assert!(c.check_quit() && c.stop_core());
     assert_eq!(sent(&rx).len(), 2);
     let updates = c.on_item(link, Item::Ended("cut".into()), 3);
-    for want in [Update::QuitChecked, Update::Stopped(StopResult::Unreachable)] {
+    for want in [Update::QuitChecked, Update::Stopped(StopResult::Unconfirmed)] {
         assert!(updates.contains(&want), "{updates:?}");
     }
+    let (mut c, rx, link) = server(Persistence::Durable, &[]);
+    assert!(c.stop_core());
+    let ready = last_request(&rx).id;
+    c.on_item(link, ok(ready, json!({})), 3);
+    assert_eq!(last_request(&rx).m, "core.stop");
+    let updates = c.on_item(link, Item::Ended("cut".into()), 4);
+    assert!(
+        updates.contains(&Update::Stopped(StopResult::Unreachable)),
+        "{updates:?}"
+    );
 }
 
 fn told_stopped() -> Item {

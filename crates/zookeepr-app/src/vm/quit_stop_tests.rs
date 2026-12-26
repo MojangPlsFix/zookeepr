@@ -202,6 +202,19 @@ fn background_jobs_are_programs() {
         body(&[jobs(&["npm run dev", "sleep"]), shell()]),
         "2 programs (npm run dev, sleep) end and do not come back by themselves. Everything else comes back."
     );
+    // They end also behind an agent that comes back, one at work, and a program in front.
+    let behind = |t: TerminalInfo| TerminalInfo {
+        kind: TerminalKind::Shell,
+        jobs: vec!["npm".into()],
+        ..t
+    };
+    let npm = "1 program (npm) ends and does not come back by itself.";
+    assert_eq!(
+        body(&[behind(agent("idle"))]),
+        format!("{npm} Everything else comes back.")
+    );
+    assert!(body(&[behind(agent("working"))]).ends_with(&format!("with its conversation. {npm}")));
+    assert!(body(&[behind(runs("nvim"))]).starts_with("2 programs (nvim, npm) end "));
     // An older core does not say whether there are any, but what is in front it does.
     let older = |terminals: &[TerminalInfo]| {
         let env = Env {
@@ -221,6 +234,7 @@ fn background_jobs_are_programs() {
         ..tab("command", Value::Null, 0, "idle")
     };
     assert!(older(&[agent("idle"), resumable]).is_nothing());
+    assert!(!older(&[tab("shell", json!("claude"), 1, "idle")]).is_nothing());
     assert!(dialog(&older(&[runs("npm")])).body.starts_with("1 program (npm) ends "));
 }
 

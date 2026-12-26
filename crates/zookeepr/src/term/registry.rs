@@ -599,22 +599,7 @@ impl Terminals {
     /// stored state.
     pub fn list(&self) -> Vec<TerminalInfo> {
         let seen = Processes::default();
-        self.rows(|entry| {
-            let info = self.record(entry);
-            let foreground = entry.session.foreground(Path::new(PROC), &seen);
-            let at_prompt = info.running && info.kind == TerminalKind::Shell && foreground.is_none();
-            TerminalInfo {
-                jobs: if at_prompt {
-                    entry.session.jobs(Path::new(PROC), &seen)
-                } else {
-                    Vec::new()
-                },
-                foreground,
-                resumable: entry.program.as_ref().is_some_and(|watch| watch.resumes())
-                    || (info.kind == TerminalKind::Command && info.harness.as_deref().is_some_and(resumes_latest)),
-                ..info
-            }
-        })
+        self.rows(|entry| with_programs(self.record(entry), entry, &seen))
     }
 
     /// [`Terminals::list`] with no `foreground`: looks at no process.
@@ -732,7 +717,7 @@ mod marks;
 
 #[path = "registry_records.rs"]
 mod records;
-use records::{dormant, record, upsert};
+use records::{dormant, record, upsert, with_programs};
 
 /// A program-status report that outlives the VT's parse buffer.
 fn owned(status: ProgramStatus<'_>) -> ProgramStatus<'static> {

@@ -15,6 +15,32 @@ impl Terminals {
     }
 }
 
+/// `info` of terminal `entry` with what runs in it now: the program in front, and the jobs in the background of a shell. A
+/// suspended program that comes back, by its own record or as the agent typed into the shell, is no job.
+pub(super) fn with_programs(info: TerminalInfo, entry: &Entry, seen: &Processes) -> TerminalInfo {
+    if !info.running {
+        return info;
+    }
+    let proc = Path::new(PROC);
+    let foreground = entry.session.foreground(proc, seen);
+    let resumes = entry.program.as_ref().and_then(|watch| watch.resumes());
+    let mut jobs = Vec::new();
+    if info.kind == TerminalKind::Shell {
+        jobs = entry.session.jobs(proc, seen, resumes);
+        let agent = info.harness.as_deref().filter(|key| foreground.as_deref() != Some(key));
+        if let Some(at) = agent.and_then(|key| jobs.iter().position(|job| job == key)) {
+            jobs.remove(at);
+        }
+    }
+    let latest = info.kind == TerminalKind::Command && info.harness.as_deref().is_some_and(resumes_latest);
+    TerminalInfo {
+        foreground,
+        jobs,
+        resumable: resumes.is_some() || latest,
+        ..info
+    }
+}
+
 pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
     let title = info
         .user_title
