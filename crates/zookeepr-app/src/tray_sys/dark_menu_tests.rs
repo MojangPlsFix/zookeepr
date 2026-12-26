@@ -8,10 +8,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
     GdiFlush, SelectObject,
 };
-use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegCloseKey, RegCreateKeyW, RegDeleteTreeW, RegGetValueW,
-    RegOverridePredefKey, RegSetValueExW,
-};
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, FindWindowExW, GetWindowRect, GetWindowThreadProcessId, PRF_CHILDREN, PRF_CLIENT,
     PRF_ERASEBKGND, PRF_NONCLIENT, PostMessageW, SendMessageW, WM_CANCELMODE, WM_PRINT, WS_EX_TOOLWINDOW, WS_POPUP,
@@ -176,67 +173,24 @@ fn save((width, pixels): &(usize, Vec<u8>), name: &str) {
     std::fs::write(std::path::Path::new(&dir).join(name), ppm).expect("save the picture");
 }
 
-/// Gives this process, and nobody else, another `HKEY_CURRENT_USER` in which the theme for apps is `light`.
-struct OwnTheme(HKEY, String);
-
-impl OwnTheme {
-    fn new() -> OwnTheme {
-        let path = format!(r"Software\zookeepr-test\theme-{}", std::process::id());
-        let mut root: HKEY = std::ptr::null_mut();
-        // SAFETY: NUL-terminated names; the key is made under the test's own folder and then stands in for this process's
-        // `HKEY_CURRENT_USER`.
-        unsafe {
-            assert_eq!(RegCreateKeyW(HKEY_CURRENT_USER, wide(&path).as_ptr(), &raw mut root), 0);
-            assert_eq!(RegOverridePredefKey(HKEY_CURRENT_USER, root), 0);
-        }
-        OwnTheme(root, path)
-    }
-
-    fn set(&self, light: bool) {
-        let mut key: HKEY = std::ptr::null_mut();
-        let data = u32::from(light).to_le_bytes();
-        // SAFETY: NUL-terminated names and four bytes for a DWORD; the key is closed once.
-        unsafe {
-            assert_eq!(RegCreateKeyW(self.0, wide(THEME_KEY).as_ptr(), &raw mut key), 0);
-            let set = RegSetValueExW(key, wide(THEME_VALUE).as_ptr(), 0, REG_DWORD, data.as_ptr(), 4);
-            assert_eq!(set, 0);
-            RegCloseKey(key);
-        }
-    }
-}
-
-impl Drop for OwnTheme {
-    fn drop(&mut self) {
-        // SAFETY: gives the process its own `HKEY_CURRENT_USER` back, then removes the test's key.
-        unsafe {
-            RegOverridePredefKey(HKEY_CURRENT_USER, std::ptr::null_mut());
-            RegCloseKey(self.0);
-            RegDeleteTreeW(HKEY_CURRENT_USER, wide(&self.1).as_ptr());
-        }
-    }
-}
-
-/// AC-TRAY-33: the menu has the theme the user has for apps, and after he switches it the next one has the new one.
+/// AC-TRAY-33: the menu has the theme the user has for apps. A menu that was drawn in one theme keeps nothing of it: after
+/// the change the next one has the other. (His own theme is not switched here; uxtheme reads it past
+/// `RegOverridePredefKey`, so the process stands in for him.)
 #[test]
 fn the_menu_follows_the_theme_for_apps() {
+    const FORCE_LIGHT: i32 = 3;
     allow();
     let menu = shown();
     save(&menu, "tray-menu.ppm");
     assert_eq!(is_dark(&menu), !light(), "the user's own theme");
 
-    let theme = OwnTheme::new();
-    for light in [true, false, true] {
-        theme.set(light);
-        follow();
-        let menu = shown();
-        save(
-            &menu,
-            if light {
-                "tray-menu-light.ppm"
-            } else {
-                "tray-menu-dark.ppm"
-            },
-        );
-        assert_eq!(is_dark(&menu), !light, "light {light}");
-    }
+    let prefer = menus().expect("this Windows has them").prefer;
+    // SAFETY: as in `allow`.
+    unsafe { prefer(FORCE_LIGHT) };
+    follow();
+    let menu = shown();
+    save(&menu, "tray-menu-light.ppm");
+    assert!(!is_dark(&menu), "light");
+    allow();
+    assert_eq!(is_dark(&shown()), !light(), "his again");
 }

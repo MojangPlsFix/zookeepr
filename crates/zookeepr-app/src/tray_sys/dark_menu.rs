@@ -27,7 +27,7 @@ struct Menus {
 fn menus() -> Option<&'static Menus> {
     static MENUS: OnceLock<Option<Menus>> = OnceLock::new();
     let find = || {
-        if !knows_dark_menus(crate::wsl_sys::windows_build().as_deref()) {
+        if !knows_dark_menus(crate::wsl::windows_build().as_deref()) {
             return None;
         }
         let name: Vec<u16> = "uxtheme.dll\0".encode_utf16().collect();
