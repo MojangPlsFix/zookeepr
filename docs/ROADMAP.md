@@ -710,6 +710,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
   - [ ] A unit whose processes cannot be read counts as one without any: nothing is named, and the holder leaves.
   - [ ] What an agent's or a command's tab detached inside its own session is not named, nor a detached `codex` run.
+  - [ ] In a WSL distro without systemd, Quit does not name what was detached, though it ends when Windows stops the distro.
   - [ ] `core stop` does not name agents that do not come back.
   - [ ] Looking at a job's files can hang on a dead network mount, and with it `core stop`.
   - [ ] A Windows program started from WSL with a name of over 15 characters is named although it stays open.

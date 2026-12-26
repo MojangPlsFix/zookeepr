@@ -45,8 +45,8 @@ impl Terminals {
         let mut names = Vec::new();
         for t in self.list_among(&seen).into_iter().filter(|t| t.running) {
             let comes_back = t.harness.is_some() || t.resumable;
-            match (t.kind, t.foreground) {
-                (TerminalKind::Shell, Some(front)) if !comes_back => names.push(front),
+            match (t.kind, t.lost_in_front()) {
+                (TerminalKind::Shell, Some(front)) if !comes_back => names.push(front.to_owned()),
                 (TerminalKind::Shell, _) => {}
                 (_, _) if !comes_back => names.push(t.title),
                 _ => {}

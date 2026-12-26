@@ -673,6 +673,18 @@ pub struct TerminalInfo {
     pub sessions: u32,
 }
 
+/// The process names of clients of tmux and screen. Their server and what runs in it live outside the terminal.
+pub const MULTIPLEXER_CLIENTS: [&str; 2] = ["tmux: client", "screen"];
+
+impl TerminalInfo {
+    /// The program in front that is lost with the terminal: not a client of tmux or screen, whose sessions go on or are told
+    /// by themselves ([`crate::terminal::Detached`]).
+    pub fn lost_in_front(&self) -> Option<&str> {
+        let front = self.foreground.as_deref().filter(|name| !name.is_empty());
+        front.filter(|name| !MULTIPLEXER_CLIENTS.contains(name))
+    }
+}
+
 fn no_session(sessions: &u32) -> bool {
     *sessions == 0
 }

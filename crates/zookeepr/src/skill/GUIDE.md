@@ -51,7 +51,7 @@ More commands:
     zookeepr terminal send t_… "text" [--no-enter] [--force]
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
     zookeepr terminal rename t_… NAME  |  terminal move t_… PLACE      "" brings the program's title back; 0 is the first tab
-    zookeepr terminal close t_… [--force]        kills its processes and removes the tab
+    zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
     zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
     zookeepr worktree rename W NAME  |  worktree move W --group G | --order PLACE
     zookeepr worktree remove W [--force] [--delete-branch]
@@ -69,8 +69,9 @@ More commands:
     zookeepr skill install|remove [--target claude|agents]   install or remove the skill stub that points here
     zookeepr errors [--json]             zookeepr's own errors and crashes, with the log lines around each, as text;
                                           `--clear` empties the list: only when the user asked or they are dealt with
-    zookeepr core status|stop|restart    the daemon itself; `stop` ends every agent's run, though they come back at the
-                                         next start, and with `--no-resume` for good, so only the user does that
+    zookeepr core status|stop|restart    the daemon itself; `restart` keeps the terminals running; `stop` ends every agent's
+                                         run, though they come back at the next start, and with `--no-resume` for good,
+                                         so only the user does that
 
 `agent wait` returns when an agent ends its turn: `reason` is `done` or `error` (a result), `blocked` (it needs
 a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` counts results. It also returns after

@@ -139,7 +139,7 @@ impl Stake {
                 let agent = status::harness_of(t.harness.as_deref(), reported).is_some();
                 // Without a session the core knows, only what it says comes back does.
                 let back = env.resumes && (t.sessions > 0 || t.resumable);
-                let front = t.foreground.as_deref().filter(|name| !name.is_empty());
+                let front = t.lost_in_front();
                 if agent && !back {
                     stake.agents += 1;
                 } else if agent && t.status.is_none() {

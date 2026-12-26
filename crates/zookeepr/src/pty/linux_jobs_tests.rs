@@ -135,10 +135,13 @@ fn what_outlives_its_tab_is_detached() {
     table.write(23, "status", ignores_hangup);
     table.write(23, "cmdline", "python3\0train.py\0");
     table.add(24, "gzip", [23, 23, 10], ["/dev/null", "pipe:[4]", "LOG"]);
+    table.write(24, "status", ignores_hangup);
     table.add(25, "sh", [10, 25, 10], FILES);
     table.write(25, "status", ignores_hangup);
     table.add(26, "sleep", [25, 25, 10], ["/dev/null", "pipe:[5]", "/dev/null"]);
     table.add(27, "cat", [25, 25, 10], ["pipe:[5]", "LOG", "/dev/null"]);
+    table.write(26, "status", ignores_hangup);
+    table.write(27, "status", ignores_hangup);
     // Scripts by their name; one of a tab that is closed, in the session of its shell.
     table.add(33, "node-MainThread", [1, 33, 33], FILES);
     table.write(33, "cmdline", "/usr/bin/node\0/w/bin/astro.mjs\0preview\0");
@@ -213,4 +216,69 @@ fn what_outlives_its_tab_is_detached() {
 
     // Without a unit of the holder nothing but the terminals ends.
     assert_eq!(table.detached(&[]), NONE);
+}
+
+/// What hears the hangup ends with its tab, so the tab is asked about, although the rest of the job goes on: `nohup ./run.sh &`
+/// with a Node in it, and `nohup a | b >log &`, where `nohup` is for the first alone.
+#[test]
+fn a_job_lasts_only_when_all_of_it_does() {
+    let table = Table::new("partly");
+    let (ignores, hears) = ("SigIgn:\t0000000000000001\n", "SigIgn:\t0000000000000000\n");
+    for (pid, name, ids, status) in [
+        (20, "run.sh", [10, 20, 10], ignores),
+        (21, "node", [20, 20, 10], hears),
+        (30, "a", [10, 30, 10], ignores),
+        (31, "b", [10, 30, 10], hears),
+    ] {
+        table.add(pid, name, ids, TTY);
+        table.write(pid, "status", status);
+    }
+    // A suspended client of tmux: its sessions live in the server.
+    table.add(40, "tmux: client", [10, 40, 10], TTY);
+    table.write(40, "status", hears);
+    assert_eq!(table.jobs(None), ["run.sh", "a"]);
+    assert_eq!(table.detached(&[9, 10, 20, 21, 30, 31, 40]), NONE);
+}
+
+#[test]
+fn a_script_is_named_only_where_its_runtime_runs_it() {
+    let table = Table::new("names");
+    for (n, (name, line, want)) in [
+        ("node", "node server.js", "server.js"),
+        ("node-MainThread", "/usr/bin/node /w/server.js", "server.js"),
+        ("node22", "node22 ./a.mjs", "a.mjs"),
+        ("bun", "bun dev.ts", "dev.ts"),
+        ("bun", "bun run dev", "bun"),
+        ("deno", "deno run main.ts", "deno"),
+        ("python", "python train.py", "train.py"),
+        ("python3", "python3 -m http.server", "python3"),
+        ("python3.12", "/usr/bin/python3.12 /w/train.py", "train.py"),
+        ("ruby3.2", "ruby3.2 app.rb", "app.rb"),
+        ("perl", "perl x.pl", "x.pl"),
+        // Names that begin like one.
+        ("bunzip2", "bunzip2 dump.sql.bz2", "bunzip2"),
+        ("nodemon", "nodemon app.js", "nodemon"),
+        ("node_exporter", "node_exporter ./x", "node_exporter"),
+        ("pythonw", "pythonw a.py", "pythonw"),
+        ("python3-config", "python3-config ./x", "python3-config"),
+        ("rubocop", "rubocop a.rb", "rubocop"),
+        ("perldoc", "perldoc a.pl", "perldoc"),
+        ("denoise", "denoise a.wav", "denoise"),
+        // Others, and one that named itself.
+        ("javac", "javac Main.java", "javac"),
+        ("java", "java -jar app.jar", "java"),
+        ("vim", "vim notes.txt", "vim"),
+        ("omp", "/home/u/.bun/bin/bun /x/dist/cli.js", "omp"),
+        ("npm run dev", "npm run dev", "npm run dev"),
+        ("sleep", "", "sleep"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pid = 100 + u32::try_from(n).unwrap();
+        table.add(pid, name, [10, pid, 10], TTY);
+        table.write(pid, "cmdline", &line.replace(' ', "\0"));
+        assert_eq!(table.jobs(None), [want], "{line}");
+        fs::remove_dir_all(table.0.join(pid.to_string())).unwrap();
+    }
 }
