@@ -2823,3 +2823,14 @@ stands against ideas 7 and 11.
   core, which rebuilds them from the output tail as after a crash; if not, they are lost and resume.
 - **Not done:** a lost record does not take back a program that still runs in a holder. `core stop` and Quit leave the same record when the core
   dies before it ended the programs, and those are to end.
+
+## A read on Windows sees the end (agent, 2026-12-27)
+
+- **What went wrong:** a `recv` on an `AF_UNIX` socket of Windows can miss the end of its connection. When the peer shuts down or closes just as
+  the `recv` begins to wait, it sometimes never returns, though the socket knows. On a busy Windows 11 that was 1 of 100 shutdowns and 1 of 1,000
+  closes. A core could so miss that a PTY holder died, and a bridge that its core went. Linux has no such gap.
+- **Now a read first waits with the socket driver's poll** (`IOCTL_AFD_POLL`, what `WSAPoll`, libuv and mio use) and calls `recv` only when it
+  returns at once. `WSAPoll` itself misses no end, but a shutdown of the own side does not wake it; looking once more after the `recv` began
+  still missed 1 of some 10,000. It costs nothing while idle (D15).
+- **A handover's write to a holder that no longer reads ends after 5 s** (3 s for a stop): the core cuts the connection, and the holder keeps its programs.
+- **Not done:** a starting core waits without an end for the welcome of a holder that listens and does not answer. No such holder was ever seen.

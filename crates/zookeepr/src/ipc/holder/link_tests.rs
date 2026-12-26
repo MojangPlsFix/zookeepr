@@ -795,3 +795,39 @@ fn a_handover_that_fails_costs_no_running_program() {
         assert_eq!(handed(1, false, Some(step)).0, [""; 0], "the holder died at {step}");
     }
 }
+
+/// AC-CORE-64: a holder that no longer reads holds no restart up: the write to it ends, and its programs stay with it.
+#[test]
+fn a_holder_that_reads_nothing_holds_no_handover_up() {
+    let pair = Pair::new();
+    let link = Arc::new(link(&pair.core));
+    let mut holders = holders(&link);
+    let holders_mut = Arc::get_mut(&mut holders).expect("unshared");
+    holders_mut.layout.run = pair.dir.clone();
+    holders_mut.step_wait = Duration::from_millis(100);
+    link.leaving.store(true, Ordering::Release);
+    let _listener = platform::sys_bind_owner_only(&super::super::socket_path(&holders.layout, "abc123")).expect("bind");
+    drop(unclaimed(&link, 1, "t_1", false));
+    let (reading, reader) = (Arc::clone(&link), platform::sys_try_clone(&pair.core).expect("clone"));
+    let read_thread = thread::spawn(move || read(&reading, reader, &OnceLock::new()));
+    let mut holder = platform::sys_try_clone(&pair.holder).expect("clone");
+    thread::spawn(move || {
+        // It answers the goodbye and stands still.
+        proto::read(&mut holder)?;
+        holder.write_all(&proto::frame(proto::BYE, 0, &[]))
+    });
+    let (told, kept) = mpsc::channel();
+    thread::spawn(move || {
+        let screen = |_: &str| {
+            Some(Screen {
+                cols: 80,
+                rows: 24,
+                paint: vec![b' '; 16 << 20],
+            })
+        };
+        told.send(holders.hand_over(&|| {}, &screen))
+    });
+    let kept = kept.recv_timeout(Duration::from_secs(20)).expect("the handover ends");
+    assert!(kept.contains("t_1"));
+    read_thread.join().expect("reader");
+}
