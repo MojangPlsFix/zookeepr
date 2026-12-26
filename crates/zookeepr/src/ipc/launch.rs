@@ -247,7 +247,7 @@ impl LaunchIo for RealIo<'_> {
         self.log_from = fs::metadata(self.layout.core_log()).map_or(0, |log| log.len());
         let cmd = DaemonCommand {
             bin: copy.bin,
-            args: vec!["core".to_owned(), "serve".to_owned()],
+            args: platform::SERVE_ARGS.iter().map(|&arg| arg.to_owned()).collect(),
             cwd: copy.dir,
             env,
             log: self.layout.core_log(),
