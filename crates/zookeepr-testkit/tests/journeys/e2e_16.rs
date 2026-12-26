@@ -266,13 +266,15 @@ zk_journey! {
                 let argv = [block_exe.to_str().expect("UTF-8"), &block.arg()];
                 let ids = [wire.terminal(&argv, None), wire.terminal(&argv, None), tab.clone()];
                 drop(wire);
-                for (flags, state, live) in [
-                    (&[][..], json!({"type": "lost"}), 4),
-                    (&["--no-resume"], json!({"type": "stopped", "reason": "user"}), 0),
+                // The two programs end with the first stop and come back as shells.
+                let programs = json!({"stopped": true, "terminals": 4, "ended": ["zk-test-block", "zk-test-block"]});
+                for (flags, state, live, answer) in [
+                    (&[][..], json!({"type": "lost"}), 4, programs),
+                    (&["--no-resume"], json!({"type": "stopped", "reason": "user"}), 0, json!({"stopped": true, "terminals": 4})),
                 ] {
                     let mut core = inst.daemon();
                     let stopped = inst.cli().args(["core", "stop"]).args(flags.iter().copied()).run().assert_ok().clone();
-                    assert_eq!(stopped, json!({"stopped": true, "terminals": 4}));
+                    assert_eq!(stopped, answer);
                     core.wait_exit(TWO_SECONDS);
                     for id in &ids {
                         assert_eq!(record_state(&inst, id), state);

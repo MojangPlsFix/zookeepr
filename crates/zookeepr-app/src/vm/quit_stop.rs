@@ -88,8 +88,9 @@ impl Reads {
 /// One connected environment of this computer.
 #[derive(Clone, Copy, Debug)]
 pub struct Env<'a> {
-    /// `None`: its core has not told what runs, or not since it was asked.
-    pub terminals: Option<&'a [TerminalInfo]>,
+    /// The terminals, and the names of what runs outside them and ends too (`terminal.detached`). `None`: its core has not
+    /// told what runs, or not since it was asked.
+    pub programs: Option<(&'a [TerminalInfo], &'a [String])>,
     /// Its core resumes at the next start what this stops.
     pub resumes: bool,
     /// Its core tells what runs in the background of a shell ([`TerminalInfo::jobs`]).
@@ -125,8 +126,12 @@ impl Stake {
         let mut stake = Stake::default();
         let (mut rest, mut returns, mut runs) = (false, true, false);
         for env in envs {
-            stake.unknown |= env.terminals.is_none();
-            for t in env.terminals.unwrap_or_default().iter().filter(|t| t.running) {
+            stake.unknown |= env.programs.is_none();
+            let (terminals, detached) = env.programs.unwrap_or_default();
+            runs |= !detached.is_empty();
+            let named = detached.iter().map(|name| short_name(name, NAME_MAX_CHARS));
+            stake.programs.extend(named);
+            for t in terminals.iter().filter(|t| t.running) {
                 runs = true;
                 let reported = t.status.as_ref().and_then(|s| s.status.harness.as_deref());
                 let agent = status::harness_of(t.harness.as_deref(), reported).is_some();

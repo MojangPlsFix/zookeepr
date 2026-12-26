@@ -19,15 +19,22 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
+#[path = "linux_jobs.rs"]
+mod jobs;
+#[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod os;
+#[cfg(target_os = "linux")]
+pub use jobs::{Processes, detached, jobs_of};
+#[cfg(all(unix, not(target_os = "linux")))]
+pub use os::{Processes, detached, jobs_of};
 #[cfg(all(unix, not(target_os = "linux")))]
 #[path = "unported.rs"]
 mod os;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use os::{Processes, foreground_of, jobs_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+pub use os::{foreground_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
 #[cfg(unix)]
 pub use unix::{Kill, Pty, hostname, sys_new_session};
 pub mod win_plan;
@@ -38,7 +45,7 @@ pub use windows::process::{sys_pid_start, sys_process, sys_process_cwd, sys_resu
 #[cfg(all(windows, test))]
 pub(crate) use windows::snapshots;
 #[cfg(windows)]
-pub use windows::{Kill, Processes, Pty, foreground_of, hostname, jobs_of, profile_dir};
+pub use windows::{Kill, Processes, Pty, detached, foreground_of, hostname, jobs_of, profile_dir};
 
 /// Whether a console host stands between a program and its terminal, with a screen of its own and no scrollback:
 /// ConPTY. A terminal that grows then gets its rows below, where the host has them ([`Terminal::
@@ -169,6 +176,13 @@ pub struct Spawn {
 pub struct Exit {
     pub code: Option<i32>,
     pub signal: Option<i32>,
+}
+
+/// A shell of a terminal: its process, and that of the program in it that comes back by its own record.
+#[derive(Clone, Copy, Debug)]
+pub struct Shell {
+    pub pid: u32,
+    pub known: Option<u32>,
 }
 
 /// The terminal's foreground process, read on demand only (never polled).

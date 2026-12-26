@@ -12,7 +12,7 @@ use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo,
 };
-use zookeepr_proto::terminal::TerminalFilePut;
+use zookeepr_proto::terminal::{Detached, TerminalFilePut};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST, WorktreeList};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
@@ -358,6 +358,10 @@ impl EnvConn {
                     Vec::new()
                 }
             },
+            Pending::Detached => {
+                self.detached = self.read::<Detached>(value).ok().map(|told| told.programs);
+                Vec::new()
+            }
             Pending::QuitCheck => {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::QuitChecked]

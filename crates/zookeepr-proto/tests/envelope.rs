@@ -706,7 +706,7 @@ fn unknown_fields_ignored() {
     let status_core: CoreStatus = tolerant(core.clone(), core_min.clone(), &["paths"]);
     assert_eq!(status_core.paths.get("run"), Some(&json!("/r")));
     tolerant::<CoreStopResult>(
-        json!({"stopped":true,"terminals":2}),
+        json!({"stopped":true,"terminals":2,"ended":["npm"]}),
         json!({"stopped":true,"terminals":2}),
         &[],
     );

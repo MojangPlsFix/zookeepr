@@ -558,11 +558,6 @@ impl Session {
         (front.pid != self.pid()).then_some(front.comm)
     }
 
-    /// The names of the jobs in the background of its shell, but for the one of process `known`.
-    pub fn jobs(&self, proc: &Path, seen: &Processes, known: Option<u32>) -> Vec<String> {
-        self.program.jobs(proc, seen, known)
-    }
-
     /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits. Its attach streams close
     /// with `killed`.
     pub fn kill(&self, now: Instant) {

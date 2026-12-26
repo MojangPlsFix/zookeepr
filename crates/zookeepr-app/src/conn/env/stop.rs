@@ -2,22 +2,31 @@
 
 use serde_json::json;
 use zookeepr_proto::mgmt::{CORE_STATUS, CORE_STOP, CoreStopParams};
-use zookeepr_proto::msg::{TERMINAL_LIST, TerminalInfo};
+use zookeepr_proto::msg::{TERMINAL_JOBS, TERMINAL_LIST, TerminalInfo};
+use zookeepr_proto::terminal::TERMINAL_DETACHED;
 
 use super::{EnvConn, Pending, Update, params};
 use crate::vm::close::StopResult;
 
 impl EnvConn {
-    /// `terminal.list` before quitting: the answer refreshes which programs run and ends in [`Update::QuitChecked`]. Until
-    /// the core has told, [`EnvConn::programs`] knows none.
+    /// `terminal.detached` and `terminal.list` before quitting: the last answer ends in [`Update::QuitChecked`]. Until the
+    /// core has told both, [`EnvConn::programs`] knows none.
     pub fn check_quit(&mut self) -> bool {
         self.reads_programs = true;
+        // An older core tells of none of it, as of no jobs.
+        let tells = self.has_feature(TERMINAL_JOBS);
+        self.detached = (!tells).then(Vec::new);
+        if tells {
+            self.live_request(TERMINAL_DETACHED, json!({}), Pending::Detached);
+        }
         self.live_request(TERMINAL_LIST, json!({}), Pending::QuitCheck)
     }
 
-    /// The terminals with what runs in them; `None` while the core has not told it, or not since it was asked.
-    pub fn programs(&self) -> Option<&[TerminalInfo]> {
-        (self.terminals_listed && !self.reads_programs).then_some(&self.terminals)
+    /// The terminals with what runs in them, and the names of what runs outside them; `None` while the core has not told it,
+    /// or not since it was asked.
+    pub fn programs(&self) -> Option<(&[TerminalInfo], &[String])> {
+        let told = self.terminals_listed && !self.reads_programs;
+        Some((&self.terminals, self.detached.as_deref().filter(|_| told)?))
     }
 
     /// Has the core stop every terminal, to come back at the next start ([`EnvConn::resumes_stopped`]), and exit; how that

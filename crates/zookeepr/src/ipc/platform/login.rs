@@ -89,6 +89,17 @@ pub fn sys_login_unit(pid: u32) -> Option<Unit> {
     })
 }
 
+/// The processes of the systemd unit of process `pid`, when its name begins with `prefix`; none otherwise.
+pub fn sys_unit_processes(pid: u32, prefix: &str) -> Vec<u32> {
+    let cgroup = cgroup(&pid.to_string());
+    let Some(unit) = detach::own_unit(&cgroup, prefix) else {
+        return Vec::new();
+    };
+    let read = |root: &&str| fs::read_to_string(format!("{root}{unit}/cgroup.procs")).ok();
+    let listed = CGROUPS.iter().find_map(read).unwrap_or_default();
+    listed.lines().filter_map(|pid| pid.parse().ok()).collect()
+}
+
 /// Whether `unit` ended: its cgroup is gone, or a later login has one of the same name.
 pub fn sys_unit_ended(unit: &Unit) -> bool {
     match fs::metadata(&unit.path) {

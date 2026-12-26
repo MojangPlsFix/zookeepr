@@ -21,7 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### New
 
 - Linux servers over SSH: click + on the left, type user@server, and use it like a WSL distro. Remove it again just as easily.
-- Pictures that omp, Pi and other programs send with the kitty graphics protocol appear in the terminal, and are still there after a restart of zookeepr.
+- Pictures that omp, Pi and other programs send with the kitty graphics protocol appear in the terminal, and are still there after an update or a restart of the core.
 - Agents can rename and move tabs, move projects and worktrees, and look for a new zookeepr with `zookeepr update check`.
 - Give Windows, a WSL distro or a server its own name, icon and colour: right-click it in the left bar. Distros and servers can be hidden there.
 - Agents can list, add, connect, move and remove your servers with `zookeepr env`. Passwords and fingerprints stay with you.
@@ -61,6 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
 - The tray menu is dark when Windows is.
 - On Windows, ending zookeepr with its whole process tree in the Task Manager no longer ends your terminals.
+- What you started with `nohup`, `setsid` or `tmux` keeps running when you close your last tab or restart the core. Only Quit ends it, and asks.
 
 ## [0.1.0-alpha.5] - 2026-12-24
 

@@ -36,7 +36,7 @@ fn runs(program: &str) -> TerminalInfo {
 
 fn env(terminals: &[TerminalInfo], resumes: bool) -> Env<'_> {
     Env {
-        terminals: Some(terminals),
+        programs: Some((terminals, &[])),
         resumes,
         tells_jobs: true,
     }
@@ -238,6 +238,22 @@ fn background_jobs_are_programs() {
     assert!(dialog(&older(&[runs("npm")])).body.starts_with("1 program (npm) ends "));
 }
 
+/// What outlives its terminals ends with Quit all the same, also when no terminal is open.
+#[test]
+fn what_runs_outside_the_terminals_is_asked_about() {
+    let detached = ["tmux".to_owned(), "train.sh".to_owned()];
+    let quits = |terminals: &[TerminalInfo], starting| {
+        let env = Env {
+            programs: Some((terminals, &detached)),
+            ..env(&[], true)
+        };
+        dialog(&Stake::of([env], starting)).body
+    };
+    let both = "2 programs (tmux, train.sh) end and do not come back by themselves.";
+    assert_eq!(quits(&[shell()], false), format!("{both} Everything else comes back."));
+    assert_eq!(quits(&[], true), both);
+}
+
 /// An agent that never said what it does may be at work.
 #[test]
 fn an_agent_without_a_status_may_be_at_work() {
@@ -257,7 +273,7 @@ fn an_agent_without_a_status_may_be_at_work() {
 #[test]
 fn what_is_not_known_is_asked_about() {
     let unlisted = Env {
-        terminals: None,
+        programs: None,
         resumes: true,
         tells_jobs: true,
     };

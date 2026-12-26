@@ -58,6 +58,15 @@ fn cgroups(text: &str) -> impl Iterator<Item = &str> {
         .flat_map(|path| path.split('/'))
 }
 
+/// The cgroup path in this `/proc/<pid>/cgroup` that is a service whose name begins with `prefix`.
+pub fn own_unit<'a>(cgroup: &'a str, prefix: &str) -> Option<&'a str> {
+    let paths = cgroup.lines().filter_map(|line| line.splitn(3, ':').nth(2));
+    paths.into_iter().find(|path| {
+        let unit = path.rsplit('/').next().unwrap_or_default();
+        unit.starts_with(prefix) && unit.ends_with(".service")
+    })
+}
+
 /// Whether the process with this `/proc/<pid>/cgroup` runs under the user's systemd manager.
 pub fn in_manager(cgroup: &str) -> bool {
     cgroups(cgroup).any(|part| part.starts_with("user@") && part.ends_with(".service"))

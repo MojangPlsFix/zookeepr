@@ -42,6 +42,7 @@ fn holder(terms: Vec<(u32, Term)>) -> Arc<Holder> {
         instance: "i".to_owned(),
         socket: PathBuf::from("unused.sock"),
         record: PathBuf::from("unused.json"),
+        unit: "zookeepr-holder-none".to_owned(),
     })
 }
 

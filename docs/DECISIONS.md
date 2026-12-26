@@ -2721,17 +2721,31 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
   core that has not told by then, or refuses to, makes it ask, whatever it said before.
   - *Background jobs of a shell* (`npm run dev &`) are programs too, for Quit, for closing the tab and for removing its worktree,
     also behind an agent or another program in the same shell; `terminal.list` names them (`jobs`). On Linux a job is a process group
-    of the shell's session beside the shell's own and the one in front, **of which one process has the terminal on its input, output
-    or errors**. Every prompt keeps helpers, and a question on every tab is worse than a job missed. Measured (2026-12-26, Linux):
-    gitstatus of Powerlevel10k lives as long as the shell in a group of its own, with fifo, pipe and `/dev/null`; `oh-my-posh serve`
-    stays in the shell's group; `ssh-agent` and `gpg-agent` leave the session; oh-my-posh in bash and fish starts programs for a
-    moment, without the terminal; pure, zsh-autosuggestions, starship, ble.sh, hydro, direnv and fish by itself keep nothing in the
-    session outside the shell's group. *The limit:* a job started with all three redirected (`</dev/null >log 2>&1 &`, `nohup`) is not asked
-    about. One whose streams cannot be read (`sudo`) counts: the user started it, and no prompt's helper is somebody else's.
-    On Windows it is what the shell itself started, beside the newest, which is the one in front; not what was given three streams
-    of its own, as PowerShell gives `oh-my-posh serve`, which until then stood as the program in front of an idle tab. A suspended
+    of the shell's session beside the shell's own and the one in front that no program talks to: fd 0 to 2 of its processes are a
+    terminal, a file or `/dev/null` (one on the terminal is enough). Every prompt keeps helpers, and a question on every tab is
+    worse than a job missed. Measured (2026-12-26, Linux): gitstatus of Powerlevel10k lives as long as the shell in a group of its
+    own, on a fifo and a pipe; `oh-my-posh serve` stays in the shell's group; `ssh-agent` and `gpg-agent` leave the session;
+    oh-my-posh in bash and fish starts programs for a moment, on pipes; pure, zsh-autosuggestions, starship, ble.sh, hydro, direnv
+    and fish by itself keep nothing in the session outside the shell's group. *The limit:* a pipeline of which no part has the
+    terminal is taken for a helper. A job whose streams cannot be read (`sudo`) counts: the user started it, and no prompt's
+    helper is somebody else's. On Windows it is what the shell itself started, beside the newest, which is the one in front, and
+    what is left in the terminal's job of a program that ended (`cmd /c start /b`; the job has a name the core finds it by, not
+    from a holder of alpha 5, nor below a packaged PowerShell, whose children Windows starts outside of it); not what was given three streams of its own, as PowerShell gives `oh-my-posh serve`. A suspended
     program that comes back (OSC 7577, the typed agent) is no job. An older core does not tell (`terminal.jobs`), and then the
     question says so.
+  - *What the user detached* (`nohup`, `setsid -f`, `ssh -f`, a tmux server with all its sessions) outlives its tab, and so closing
+    one does not ask. Quit ends it: the PTY holder is a systemd unit, whose end takes along everything ever started in it. That is
+    what "stops what runs on this computer" means, but it is asked: `terminal.detached` names it, for Quit only. It is a job that
+    ignores the hangup or is not the shell's, and outside the terminals each process of the holders' units whose starter is gone:
+    a server once, whatever it runs, and nothing that a program in a terminal started. Passed over are agents that start again when
+    they are needed (`ssh-agent`, `gpg-agent`, `dirmngr`, dbus, clipboard holders, `adb` and the like), the shared daemons of
+    harnesses (`omp daemon`, Codex) and relays of Windows programs, which stay open. *Without a unit* (no user systemd) the
+    holder's end reaches only its terminals: nothing detached ends, and nothing is named. *On Windows* the end of a tab and Quit
+    are the same: the job of the terminal ends all that is in it.
+  - *`zookeepr core stop`* cannot ask, so its answer names what ended and does not come back (`ended`).
+  - *Nothing but a stop ends what is detached* (agent; found with it): a holder without terminals ended as soon as its core left or
+    an update replaced it, 60 s after the app was closed at the latest, and took a tmux server along. It now stays while something
+    detached runs, and looks once a minute.
   - *A command tab counts as a program even when its command is a shell*: it comes back as another one.
   - *A core of this computer that hangs* holds up the quit for 5 s, as a server did before; then the app asks whether to go on. The
     stop is sent only to a core that has just answered a `core.status`. One that waits at a core that hangs could not be taken back

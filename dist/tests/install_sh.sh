@@ -479,6 +479,15 @@ case_uninstall_with_the_app_running() {
             bad "uninstall $purge --force: $(cat "$home/stop.log" 2>/dev/null)"
         [[ ! -e $dest/bin ]] || bad "uninstall $purge --force left the binaries"
     done
+    # Installing again replaces the program under the app that runs, and says what that app has to do.
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    start_app
+    out=$(run "$rel/install.sh" 2>&1) || bad "installing again with the app running failed: $out"
+    grep -q 'zookeepr is running: quit and start it again to use the new version' <<<"$out" ||
+        bad "installing again says nothing of the running app: $out"
+    kill "$app"; wait "$app" 2>/dev/null || true
+    out=$(run "$rel/install.sh" 2>&1) || bad "installing again failed: $out"
+    grep -q 'is running' <<<"$out" && bad "installing again takes the app for running: $out"
     # Another build's app using this install's state dir holds its app.lock: it cannot be quit from here.
     rm -f "$home/stop.log"
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }

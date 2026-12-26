@@ -43,6 +43,10 @@ pub fn sys_login_unit(_pid: u32) -> Option<Unit> {
     None
 }
 
+pub fn sys_unit_processes(_pid: u32, _prefix: &str) -> Vec<u32> {
+    Vec::new()
+}
+
 pub fn sys_unit_ended(_unit: &Unit) -> bool {
     false
 }

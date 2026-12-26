@@ -16,6 +16,7 @@ pub(super) fn on_stop(req: &Request, live: Live) -> Action {
     let stopped = to_value(&CoreStopResult {
         stopped: true,
         terminals: live.live_terminals,
+        ended: Vec::new(),
     });
     match stopped {
         Ok(ok) => stop(

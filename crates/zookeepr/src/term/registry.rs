@@ -598,8 +598,11 @@ impl Terminals {
     /// order), each running one with the program in front and its resume record read now, each ended one with its
     /// stored state.
     pub fn list(&self) -> Vec<TerminalInfo> {
-        let seen = Processes::default();
-        self.rows(|entry| with_programs(self.record(entry), entry, &seen))
+        self.list_among(&Processes::default())
+    }
+
+    fn list_among(&self, seen: &Processes) -> Vec<TerminalInfo> {
+        self.rows(|entry| with_programs(self.record(entry), entry, seen))
     }
 
     /// [`Terminals::list`] with no `foreground`: looks at no process.
