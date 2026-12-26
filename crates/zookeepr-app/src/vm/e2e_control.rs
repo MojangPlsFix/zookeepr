@@ -67,6 +67,8 @@ pub enum Request {
     Window(WindowOp),
     /// A tray menu item.
     Tray { item: TrayItem },
+    /// The app ends without Quit: the tray host is gone and the window closes, so every core runs on (AC-TRAY-04).
+    Leave,
     /// The tray menu's row that reads `label`.
     TrayRow { label: String },
     /// A recorded notification.
@@ -97,7 +99,6 @@ pub enum WindowOp {
 pub enum TrayItem {
     Open,
     Quit,
-    QuitAndStop,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -597,11 +598,7 @@ mod tests {
             req(r#"{"seq":1,"cmd":"window","op":"size","w":800,"h":600.5}"#),
             Request::Window(WindowOp::Size { w: 800.0, h: 600.5 })
         );
-        for (item, want) in [
-            ("open", TrayItem::Open),
-            ("quit", TrayItem::Quit),
-            ("quit_and_stop", TrayItem::QuitAndStop),
-        ] {
+        for (item, want) in [("open", TrayItem::Open), ("quit", TrayItem::Quit)] {
             assert_eq!(
                 req(&format!(r#"{{"seq":1,"cmd":"tray","item":"{item}"}}"#)),
                 Request::Tray { item: want }

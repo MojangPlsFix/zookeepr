@@ -330,8 +330,6 @@ pub enum StopKind {
 pub struct Conn {
     state: ConnState,
     caller: Option<Caller>,
-    /// When it was last answered `core.status` ([`Ctx::now_ms`]).
-    told_ms: Option<u64>,
 }
 
 impl Conn {
@@ -597,14 +595,11 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
     };
     let live = ctx.live;
     match method {
-        Method::CoreStatus => {
-            conn.told_ms = Some(ctx.now_ms);
-            send(
-                req.id,
-                req.params::<CoreStatusParams>()
-                    .and_then(|_| to_value(&core_status(ctx))),
-            )
-        }
+        Method::CoreStatus => send(
+            req.id,
+            req.params::<CoreStatusParams>()
+                .and_then(|_| to_value(&core_status(ctx))),
+        ),
         // `status` and `events.subscribe` take no params; unknown ones are ignored (additive protocol).
         Method::Status => Action::Status {
             id: req.id,
@@ -672,7 +667,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(p) => Action::Release(req.id, p.point),
             Err(err) => send(req.id, Err(err)),
         },
-        Method::CoreStop => stop::on_stop(req, live, conn.told_ms, ctx.now_ms),
+        Method::CoreStop => stop::on_stop(req, live),
         Method::CoreRestart => stop::on_restart(req, live),
         Method::TerminalNew => {
             let by = conn.creator();

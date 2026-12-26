@@ -1,11 +1,11 @@
-//! `Quit and stop all terminals` through the root (AC-MODAL-40): what it counts over the scene's two cores, that it follows
+//! `Quit zookeepr` through the root (AC-MODAL-40): what it names over the scene's two cores, that it follows
 //! them while it is open, and its picture. The ways out over a real core are in `tray.rs` and `tests/tray_lifecycle.rs`.
 
 use serde_json::json;
 use zookeepr_app::conn::Item;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::close::Action;
-use zookeepr_proto::msg::{DaemonMsg, Event, TerminalInfo};
+use zookeepr_proto::msg::{DaemonMsg, Event, TerminalInfo, TerminalKind};
 
 use crate::harness::render::Driver;
 use crate::harness::{Scenario, case};
@@ -25,7 +25,7 @@ fn read<R>(d: &mut Driver, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
 fn body(d: &mut Driver) -> String {
     read(d, |root, cx| {
         let dialog = root.dialog(cx).expect("the dialog");
-        assert_eq!(dialog.action, Action::QuitAndStop);
+        assert_eq!(dialog.action, Action::Quit);
         dialog.body.clone()
     })
 }
@@ -38,13 +38,21 @@ fn reports(tab: &TerminalInfo) -> Option<String> {
     tab.status.as_ref()?.status.harness.clone()
 }
 
-/// The scene's agents are programs that only report as one. From here on their core says that it started them.
+/// The scene's agents and shells are programs that only look like one. From here on their core says that it started agents
+/// and a shell.
 fn spawned(d: &mut Driver) {
     for tab in tabs(d) {
-        if let Some(harness) = reports(&tab) {
+        let harness = reports(&tab);
+        if harness.is_some() || tab.title == "zsh" {
+            let agent = harness.is_some();
             let value = TerminalInfo {
-                harness: Some(harness),
-                sessions: 1,
+                kind: if agent {
+                    TerminalKind::Command
+                } else {
+                    TerminalKind::Shell
+                },
+                harness,
+                sessions: u32::from(agent),
                 ..tab
             };
             tell(
@@ -64,21 +72,19 @@ fn ac_modal_40_it_says_what_is_at_stake_and_follows_the_cores() {
         "interact, text",
         || {
             let mut d = Scenario::new(SCENE).open();
-            // base-c3: five agents and two shells in Ubuntu, one shell in Windows; Arch is not connected.
-            let rest = "Everything running in a terminal is lost.";
+            // base-c3: five agents, zsh and nvim in Ubuntu, pwsh in Windows; Arch is not connected.
             assert_eq!(
                 body(&mut d),
-                format!(
-                    "5 agents (2 working) and 3 other terminals end. The agents do not come back by themselves. {rest}"
-                )
+                "5 agents and 3 programs (pwsh, zsh, nvim) end and do not come back by themselves."
             );
             spawned(&mut d);
-            let back = "The agents come back with their conversation at the next start. Everything else running in a \
-                        terminal is lost.";
-            assert_eq!(
-                body(&mut d),
-                format!("5 agents (2 working) and 3 other terminals end. {back}")
-            );
+            let interrupted = |n: usize| {
+                format!(
+                    "{n} agents stop in the middle of their work. They come back with their conversation. 2 programs \
+                     (pwsh, nvim) end and do not come back by themselves. Everything else comes back at the next start."
+                )
+            };
+            assert_eq!(body(&mut d), interrupted(3));
             let shot = d.capture();
             assert_eq!(shot.focus(), Some("dialog.btn:cancel"));
             for button in ["dialog.btn:cancel", "dialog.btn:alternate", "dialog.btn:action"] {
@@ -97,10 +103,7 @@ fn ac_modal_40_it_says_what_is_at_stake_and_follows_the_cores() {
                 &mut d,
                 json!({"seq": 1_000_001, "ev": "remove", "kind": "terminal", "id": working.id}),
             );
-            assert_eq!(
-                body(&mut d),
-                format!("4 agents (1 working) and 3 other terminals end. {back}")
-            );
+            assert_eq!(body(&mut d), interrupted(2));
             assert_eq!(d.capture().focus(), Some("dialog.btn:alternate"));
         },
     );

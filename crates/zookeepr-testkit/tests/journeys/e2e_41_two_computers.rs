@@ -1,5 +1,4 @@
-//! E2E-41 · Two computers on one server: two real apps, each with its own home and its own `ssh`, and one real core. The
-//! laptop's way to it goes through a relay that can keep what is sent.
+//! E2E-41 · Two computers on one server: two real apps, each with its own home and its own `ssh`, and one real core.
 
 use std::path::Path;
 use std::time::Duration;
@@ -7,13 +6,11 @@ use std::time::Duration;
 use serde_json::json;
 use zookeepr_proto::layout::{hash8, normalize_windows_path};
 use zookeepr_testkit::app_driver::AppDriver;
-use zookeepr_testkit::relay::Relay;
 use zookeepr_testkit::{Instance, Must as _, Sshd, eventually, skip_without, zk_journey};
 
 use crate::app_steps::{connected, copy};
 use crate::env_steps::{echo_product, screen_has};
 use crate::git_steps::until;
-use crate::mouse_steps::{dialog, press};
 use crate::server_steps::{back, furnish, launch, on_server, running_from, told, with_server, work};
 
 const PATIENCE: Duration = zookeepr_testkit::PATIENCE;
@@ -36,15 +33,6 @@ fn one_core(server: &Path, other: &Instance) {
     std::os::unix::fs::symlink(first, homes.join(name)).must("link the core's home");
 }
 
-/// Waits until `app` has the question `Quit and stop all terminals` open, and says yes.
-fn stop_all(app: &mut AppDriver) {
-    app.tray("quit_and_stop");
-    dialog(app, &copy("confirm_title_quit_stop"));
-    // The app may be gone before it could be asked anything more.
-    let clicked = app.try_request(json!({"cmd": "click", "ui_id": "dialog.btn:action"}), PATIENCE);
-    assert!(clicked.is_ok(), "{clicked:?}");
-}
-
 fn prints(app: &mut AppDriver, text: &str) {
     until(app, text, |state| screen_has(state, text).then_some(()));
 }
@@ -52,7 +40,7 @@ fn prints(app: &mut AppDriver, text: &str) {
 zk_journey! {
     id = "E2E-41", milestone = "M5", platforms = "linux", tier = "fast",
     fn e2e_41_two_computers_on_one_server(j) {
-        let mut sshd = match Sshd::start() {
+        let sshd = match Sshd::start() {
             Ok(sshd) => sshd,
             Err(why) => return skip_without("sshd", &why),
         };
@@ -64,8 +52,6 @@ zk_journey! {
         on_server(&mut desk);
         work(&mut desk);
         echo_product(&mut desk, 6, 7);
-        let relay = Relay::to(sshd.addr());
-        sshd.via(relay.addr());
         let laptop_home = with_server(j);
         one_core(&home, &laptop_home);
         let mut laptop = launch(&laptop_home, &sshd);
@@ -99,26 +85,23 @@ zk_journey! {
                 eventually("the notification", PATIENCE, || toasts(app, "both-of-them") == 1);
             }
         });
-        j.step("a server that is out of reach is not stopped, then or later", &["AC-SSH-56", "AC-SSH-78"], || {
-            relay.cut();
-            stop_all(&mut laptop);
-            laptop.advance(Duration::from_secs(6));
-            let state = dialog(&mut laptop, &copy("confirm_title_unstopped"));
-            let body = state["dialog"]["body"].as_str().must("the question");
-            assert_eq!(body, "Build box does not answer. What runs there goes on.");
-            relay.heal();
-            press(&mut laptop, "cancel");
-            back(&mut laptop);
-            // The laptop's new connection comes after everything the old one still brought.
+        j.step("what quits on the laptop runs on for the desk", &["AC-SSH-56"], || {
+            laptop.tray("quit");
+            laptop.wait_exit(PATIENCE).must("the laptop's app quits");
             desk.click_shown(&format!("term.banner.action:{}", copy("tab_taken_action")));
             back(&mut desk);
             echo_product(&mut desk, 8, 9);
+            laptop = launch(&laptop_home, &sshd);
+            on_server(&mut laptop);
         });
-        j.step("everything stopped from the laptop stays stopped until the desk's user starts it", &["AC-SSH-77"], || {
-            stop_all(&mut laptop);
-            laptop.wait_exit(PATIENCE).must("the laptop's app quits");
-            told(&mut desk, "server_stopped");
+        j.step("a core stopped on the server stays stopped until a user starts it, and is back then", &["AC-SSH-77"], || {
             let runs = || running_from(&home.join(".zookeepr-home"));
+            // The laptop shows the tab since it is back.
+            back(&mut laptop);
+            laptop.type_text("zookeepr core stop --force\n");
+            for app in [&mut desk, &mut laptop] {
+                told(app, "server_stopped");
+            }
             eventually("nothing runs on the server", PATIENCE, || runs().is_empty());
             desk.advance(Duration::from_secs(700));
             desk.window_focus(false);
@@ -128,8 +111,8 @@ zk_journey! {
             desk.click_shown(&format!("term.banner.action:{}", copy("stopped_elsewhere_action")));
             back(&mut desk);
             echo_product(&mut desk, 9, 10);
-            stop_all(&mut desk);
-            desk.wait_exit(PATIENCE).must("the desk's app quits");
+            desk.type_text("zookeepr core stop --force\n");
+            told(&mut desk, "server_stopped");
             eventually("nothing runs on the server", PATIENCE, || runs().is_empty());
         });
     }

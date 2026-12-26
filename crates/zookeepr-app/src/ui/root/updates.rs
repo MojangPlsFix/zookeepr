@@ -315,7 +315,7 @@ impl RootView {
                 if updates.vm.stepped(done) {
                     if installed {
                         self.flush(cx);
-                        cx.emit(RootEvent::Quit);
+                        cx.emit(RootEvent::Exit);
                         return;
                     }
                     let (install, events) = (updates.jobs.install.clone(), updates.events.clone());

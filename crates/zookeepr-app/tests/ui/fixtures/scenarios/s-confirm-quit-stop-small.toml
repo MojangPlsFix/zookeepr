@@ -10,7 +10,7 @@ scales = [1.0]
 action = "palette.open"
 
 [[step]]
-type = "Quit and stop"
+type = "Quit zookeepr"
 
 [[step]]
 keys = "enter"

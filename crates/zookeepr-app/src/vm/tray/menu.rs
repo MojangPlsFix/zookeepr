@@ -2,8 +2,7 @@
 //! the user.
 //!
 //! - Top to bottom: how many agents wait for the user's answer before they come back; the agents that need the user, at
-//!   most [`AGENTS`], the longest waiting first, then `+N more`; the counts of the others; each provider's tightest limit; Open, Settings and an update when there is one; the two ways to
-//!   quit. What has nothing to say has no row.
+//!   most [`AGENTS`], the longest waiting first, then `+N more`; the counts of the others; each provider's tightest limit; Open, Settings and an update when there is one; and Quit. What has nothing to say has no row.
 //! - Only environments whose terminals are live count, as in the rail's badges.
 //! - [`Menu`] follows the app's lists and tells whether a change shows. The platform keeps only the [`View`] and sends
 //!   back a row's id. An agent's row keeps its id as long as its tab is there, so a click in a menu that was open while the
@@ -27,12 +26,8 @@ pub const OPEN: &str = "Open zookeepr";
 pub const SETTINGS: &str = "Settings";
 /// `copy.tray_update`.
 const UPDATE: &str = "Update to {version}…";
-/// `copy.tray_quit`.
-pub const QUIT: &str = "Quit (terminals keep running)";
-/// `copy.tray_quit_stop`, without a running terminal.
-pub const QUIT_STOP: &str = "Quit and stop all terminals";
-/// `copy.tray_quit_stop_count`.
-const QUIT_STOP_COUNT: &str = "Quit and stop all terminals ({n})";
+/// `copy.tray_quit`; the palette's entry too.
+pub const QUIT: &str = "Quit zookeepr (stops terminals)";
 /// `copy.tray_answer`.
 const ANSWER: &str = "1 agent waits for your answer";
 /// `copy.tray_answer_count`.
@@ -50,7 +45,6 @@ const SETTINGS_ID: i32 = 6;
 const UPDATE_ID: i32 = 7;
 const BOTTOM_LINE_ID: i32 = 8;
 const QUIT_ID: i32 = 9;
-const QUIT_STOP_ID: i32 = 10;
 const ANSWER_ID: i32 = 11;
 /// The first agent row's.
 const FIRST_AGENT_ID: i32 = 100;
@@ -125,8 +119,6 @@ pub struct Facts<'a> {
     pub usage: Option<&'a str>,
     /// The newer version there is.
     pub update: Option<&'a str>,
-    /// The running terminals of the connected environments.
-    pub terminals: usize,
 }
 
 /// The menu as last built.
@@ -213,14 +205,6 @@ impl Menu {
         }
         row(BOTTOM_LINE_ID, Kind::Separator, "");
         row(QUIT_ID, Kind::Item, QUIT);
-        match facts.terminals {
-            0 => row(QUIT_STOP_ID, Kind::Item, QUIT_STOP),
-            n => row(
-                QUIT_STOP_ID,
-                Kind::Item,
-                &QUIT_STOP_COUNT.replace("{n}", &n.to_string()),
-            ),
-        }
         let blocked = count(waiting.len(), TabStatus::Blocked);
         let view = View {
             rows,
@@ -246,7 +230,6 @@ impl Menu {
             SETTINGS_ID => Action::Settings,
             UPDATE_ID => Action::Update,
             QUIT_ID => Action::Command(TrayCommand::Quit),
-            QUIT_STOP_ID => Action::Command(TrayCommand::QuitAndStop),
             _ => match self.agents.iter().find(|(agent, ..)| *agent == id) {
                 Some((_, env, tab)) => Action::Tab {
                     env: env.clone(),

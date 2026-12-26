@@ -68,7 +68,7 @@ fn ac_tray_31_the_tray_hears_only_of_what_it_shows() {
                     .map(|n| tab("wsl:Ubuntu", &format!("t_000009{n}{}", u8::from(window)), &other))
                     .collect();
                 d.deliver_batch(shells.iter().map(upsert).collect());
-                assert_eq!(told.take(), 1, "ten more terminals to stop, told once");
+                assert_eq!(told.take(), 0, "ten more shells are not mentioned");
                 for step in 0..5u64 {
                     for shell in &mut shells {
                         shell.title = format!("step {step}");

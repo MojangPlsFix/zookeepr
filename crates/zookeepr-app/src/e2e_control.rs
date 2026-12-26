@@ -492,11 +492,22 @@ impl Driver {
                 let (command, name) = match item {
                     TrayItem::Open => (TrayCommand::Open, "open"),
                     TrayItem::Quit => (TrayCommand::Quit, "quit"),
-                    TrayItem::QuitAndStop => (TrayCommand::QuitAndStop, "quit_and_stop"),
                 };
                 self.log(json!({"tray": name}));
                 self.mailbox.push(TrayEvent::Command(command));
                 self.pump();
+                Ok(Value::Null)
+            }
+            Request::Leave => {
+                self.log(json!({"app": "leave"}));
+                self.mailbox.push(TrayEvent::Host(TrayHost::Absent));
+                self.pump();
+                if let Some(window) = self.window() {
+                    self.cx
+                        .update_window(window, |_, window, _| window.remove_window())
+                        .map_err(|e| format!("leave: {e:#}"))?;
+                    self.pump();
+                }
                 Ok(Value::Null)
             }
             Request::TrayRow { label } => {

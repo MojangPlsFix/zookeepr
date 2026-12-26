@@ -25,7 +25,6 @@ fn ac_config_03_a_broken_file_at_start_leaves_the_core_its_settings() {
     let mut t = Tray::start(&home, true, TrayHost::Present);
     t.connected(&mut home);
     t.wait("the first app's settings", |_| lines(&home) == Some(1000));
-    t.tray(TrayCommand::Quit);
     drop(t);
 
     std::fs::write(paths.file(), "[terminal\nscrollback_lines = 2000\n").expect("break it");

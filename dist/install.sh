@@ -96,8 +96,14 @@ remove_links() {
 stop_core() {
     [[ -x $dest/bin/zookeepr ]] || return 0
     local cli=(env -u ZOOKEEPR_SOCKET -u ZOOKEEPR_TERMINAL_ID -u ZOOKEEPR_ENV -u ZOOKEEPR_BIN_DIR -u ZOOKEEPR_HOME
-        -u ZOOKEEPR_STATE_DIR "$dest/bin/zookeepr") said
-    if ! said=$("${cli[@]}" core stop 2>&1) && [[ $said != *'no core is running'* ]]; then
+        -u ZOOKEEPR_STATE_DIR "$dest/bin/zookeepr") said code=0
+    said=$("${cli[@]}" core stop --no-resume 2>&1) || code=$?
+    # A program from before 0.1.0-alpha.6 does not know the flag; its plain stop ends everything for good.
+    if ((code == 2)); then
+        code=0
+        said=$("${cli[@]}" core stop 2>&1) || code=$?
+    fi
+    if ((code)) && [[ $said != *'no core is running'* ]]; then
         note "core stop failed, so a core or its terminals may still run: $said"
     fi
     # Without a core it stops the records itself, and says so on a line of its own when it cannot.

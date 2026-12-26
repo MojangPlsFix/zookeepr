@@ -239,7 +239,8 @@ t.run_cli(["worktree", "current"])                                 // really ins
 | `query` | `{title, focus, selection, ids[], text_runs[], banners[], tabs[], attention[], agents[], rail[], tray_menu, toasts[], platform_log[], app_view_sent[], perf, zoom{terminal, ui}, facts}` (`facts`: §2.14) |
 | `wait {predicate, deadline_ms}` | pumps until a `query` predicate holds (JSONPath + value), or fails with the last state; the time it waits passes on the app's virtual clock (a user watching the window), as does each `AppDriver::idle` poll step of a journey's own polling loop |
 | `window close` / `window focus true\|false` / `window size w h` | close to tray, OS focus change, resize |
-| `tray open\|quit\|quit_and_stop` | tray menu items (D12) |
+| `tray open\|quit` | tray menu items (D12) |
+| `leave` | the app ends without Quit: the tray host goes and the window closes (AC-TRAY-04), so the cores run on |
 | `tray_row <label>` | clicks the tray menu's row that reads so |
 | `toast activate <id>` | clicks a recorded notification (AC-NOTIF-09) |
 | `advance <ms>` | moves the app's virtual clock (§2.8) |
@@ -361,7 +362,7 @@ Artefacts contain only fixture credentials (the sentinel token). A sentinel foun
   | `perf` | 1 | — |
 
 **Cleanup**, in `Instance`'s `Drop`, in this order:
-1. **Graceful.** `core stop` through the management envelope (2 s deadline) for every daemon of the instance. `AppDriver` gets `tray quit`, then `kill`.
+1. **Graceful.** `core stop` through the management envelope (2 s deadline) for every daemon of the instance. `AppDriver` closes the app's stdin, then `kill`s it.
 2. **Linux.** `Instance::builder()` sets `PR_SET_CHILD_SUBREAPER`, so double-forked daemons and orphaned terminal children reparent to the test process. Under systemd: `systemctl --user stop 'zookeepr-core-<instance8>-*'`, then wait until the units are inactive. Then SIGKILL every remaining process that matches either rule, and reap it:
    - a descendant of the test process;
    - a process whose `exe`, `cwd` or environment refers to `<h>`.
@@ -399,7 +400,7 @@ The catalogue of what must hold in every settled state of the real app (decision
 | I10 | The title count equals blocked plus unseen errors across connected environments, the sum of the rail badges (a disconnected or stopped environment shows none, DECISIONS 2026-12-16) | step (title vs rail badges); E2E-15 (counts against each daemon's `agent list`) |
 | I11 | An Attention row names an existing terminal | step (rows of the shown environment) |
 | I12 | A toast click selects the toast's environment and makes its terminal the visible tab | `AppDriver::toast_activate` |
-| I13 | No toast for the visible tab of the focused window; at most one per terminal per 5 s; none after Quit | unit (`vm/attention.rs`) |
+| I13 | No toast for the visible tab of the focused window; at most one per terminal per 5 s; none without the app | unit (`vm/attention.rs`) |
 | I14–I26 | One daemon per environment and one app per home; tray-only attachments (I16, step via I5); daemon lifetime; CLI never starts a daemon; stored paths absolute; durable store; resume rules; seen rules; frozen input; `--focus`; discovery never boots; WSL durability | journeys (E2E-03/04/05/16/17/18/20–23; I5/I16 two environments and I24 `--focus`: E2E-30) |
 
 ---
@@ -446,7 +447,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-13 | Windows: bundled vs inbox ConPTY, job-object cleanup, breakaway from the app's job | APP BR D CLI FH | W | fast (a, c, e) / full | M2, M3 (agents) |
 | E2E-14 | `cat` of 100 MB in a visible tab without a UI stall | APP BR D | L, W, WSL | fast (10 MB) / full | M2 |
 | E2E-15 | Multi-environment attention ordering, badges, title count and cross-environment notifications | APP BR D FH | L (pseudo-WSL), WSL | fast (L) | M3 |
-| E2E-16 | Lifecycle and quit semantics: tray-only, second launch, Quit, Quit and stop all, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2, M3 (no notification after Quit, what Quit and stop all ended resumed) |
+| E2E-16 | Lifecycle and quit semantics: tray-only, second launch, an app that ends without Quit, Quit, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2, M3 (no notification without the app, what Quit ended resumed) |
 | E2E-17 | Isolation: a full product run touches nothing outside `<h>`; two homes side by side | APP BR D CLI FH GIT | L, W | fast (L) | M2, M4 (usage part) |
 | E2E-18 | Two environments and the mouse under the app invariants: environment round trip with live input, toast clicks after a switch, every dialog button and the row menu by mouse, a dialog across a session switch, Add project by relative and `~` path, no tab without a project | APP BR D CLI FH GIT | L, W | fast | M3 |
 | E2E-32 | Resume and CLI spawns through the app: keys typed while disconnected never arrive, the resumed tab repaints and takes keys, the agent resumes `--resume <id>`; CLI spawns in the same worktree, another worktree and the other environment never steal focus | APP BR D CLI FH GIT | L, W | fast | M3 |
@@ -460,7 +461,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-38 | A Linux server over SSH: added with one field, a project, a shell and an agent there, the window and the app closed and opened, removed with everything on it | APP D | L | fast | M5 |
 | E2E-39 | A Linux server that goes away: a cut, a PC that slept, a laptop without its network, a restart of the server, and 20 MB over a slow connection | APP D | L | full | M5 |
 | E2E-40 | One server in the list twice, and the program the Linux package puts on a server | APP D | L | fast | M5 |
-| E2E-41 | Two computers on one server: a tab that moves between them, a notification for both, a stop that does not reach the server, and one that the other computer does not undo | APP D | L | fast | M5 |
+| E2E-41 | Two computers on one server: a tab that moves between them, a notification for both, one that quits, and a stop that no app undoes | APP D | L | fast | M5 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
@@ -516,7 +517,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
   4. **The agent waits and reads.** It runs `cli agent wait <t2> --until turn-end` while the test makes codex finish: `reason:"done"` (AC-CLI-28). `cli agent output <t2>` returns the screen text without resizing the PTY (AC-CLI-24).
   5. **Notify while tray-only.** The agent runs `cli notify "tests added"`, which returns `{shown:true}` tagged with the caller (AC-CLI-32). The tray-only app records a toast; codex's completion toast is recorded too (AC-NOTIF-08, AC-TRAY-15).
   6. **Reopen.** `tray open`. The tree shows `api-fix` with its codex tab. The bridge pid is unchanged, so there was no reconnect (AC-CORE-41). Attaching the codex tab paints a mirror equal to `test.screen_dump` (AC-PROTO-17).
-  7. **Variant: app quit.** `tray quit`, then the same agent commands. They all work with no app (AC-CLI-11), `focus` requests return `shown:false` and are not replayed when the app is relaunched (AC-CLI-14).
+  7. **Variant: no app.** `leave`, then the same agent commands. They all work with no app (AC-CLI-11), `focus` requests return `shown:false` and are not replayed when the app is relaunched (AC-CLI-14).
 - **ACs:** AC-TRAY-01, AC-CORE-41, AC-CORE-51, AC-CLI-09, AC-CLI-11, AC-CLI-14, AC-CLI-24, AC-CLI-26, AC-CLI-28, AC-CLI-32, AC-CLI-40, AC-WTREE-29, AC-AGENT-24, AC-AGENT-34, AC-AGENT-35, AC-AGENT-45, AC-PROTO-08, AC-PROTO-17, AC-PROTO-43, AC-NOTIF-08, AC-TRAY-15, AC-SHELL-20, AC-UPG-05, AC-PKG-25.
 
 #### E2E-03 · Close, keep running, reopen: repaint, scrollback, split escape
@@ -792,13 +793,13 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 
 - **Setup:** Linux uses `FakeSessionBus`, with a fake StatusNotifierWatcher for the tray-host cases and without it for the no-host case. Windows uses the recording PlatformServices.
 - **Steps:**
-  1. **Tray menu.** `window close`, then the tray menu is Open zookeepr, Settings, Quit (terminals keep running) and Quit and stop all terminals (1) (AC-TRAY-02).
+  1. **Tray menu.** `window close`, then the tray menu is Open zookeepr, Settings and Quit zookeepr (stops terminals) (AC-TRAY-02).
   2. **Second launch.** It sends `app.activate` through the native core; the first app shows its window, and the second exits 0 (AC-CORE-38, AC-TRAY-25).
-  3. **Quit.** `tray quit`: the app exits 0 within 2 s and every bridge exits, while each daemon keeps its pid and terminals (AC-CORE-42, AC-TRAY-03). A later blocked status raises no notification (AC-TRAY-21).
-  4. **Quit and stop all.** Relaunch, then `tray quit_and_stop`: the dialog counts the agent and the shell (AC-MODAL-40); each core gets `core.stop {resume:true}`, terminals become `Lost`, and the daemons exit (AC-CORE-43). The next app start resumes the agent with its session, and the shell, in their tabs (AC-RESUME-39).
+  3. **The app ends without Quit.** `leave`: the app exits 0 and every bridge exits, while each daemon keeps its pid and terminals (AC-CORE-42). A later blocked status raises no notification (AC-TRAY-21).
+  4. **Quit.** Relaunch, then `tray quit`: the question names the blocked agent alone (AC-MODAL-40); each core gets `core.stop {resume:true}`, terminals become `Lost`, and the daemons exit (AC-CORE-43). The next app start resumes the agent with its session, and the shell, in their tabs (AC-RESUME-39).
   5. **No tray host.** Without the watcher, `window close` quits the app and the cores keep running (AC-CORE-44, AC-TRAY-04).
   6. **Idle exit.** Only exited terminals remain (AC-CORE-14), plus a keeper-role and a reporter-role connection (AC-CORE-12), plus a CLI killed mid-request (AC-CORE-15). Advance 60 s virtual: the daemon exits 0 with `clean_exit:true` and the idle-exit log line (AC-CORE-16).
-  7. **`core stop` shapes.** `zookeepr core stop` returns `{stopped:true, terminals:N}` (AC-CORE-17, AC-CLI-18), and the next start resumes nothing (AC-RESUME-07).
+  7. **`core stop` shapes.** `zookeepr core stop` returns `{stopped:true, terminals:N}` (AC-CORE-17, AC-CLI-18), and the next start resumes them; after `core stop --no-resume` it resumes nothing (AC-RESUME-07).
   8. **App crash.** `kill -9` of the app frees `app.lock` (AC-CORE-39).
 - **ACs:** AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-MODAL-40, AC-RESUME-07, AC-RESUME-39, AC-CLI-18.
 
@@ -823,7 +824,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Steps:**
   1. **Round trip** (`e2e_18_env_round_trip_keeps_the_tab_live`). Both environments in the rail (AC-RAIL-03). Add the project by mouse, click its worktree, open a shell and run `echo zk$((6*7))`. Click the distro: its own tree; a shell there. Click native: the same tab, its output still there, and a new command prints (AC-RAIL-14, AC-TERM-08, AC-PROTO-25). The same back in the distro.
   2. **Toast after a switch** (`e2e_18_toast_after_env_switch_lands_live`). `zookeepr notify` from a native shell with the window unfocused, switch to the distro, click the toast: native, that tab, live input (AC-NOTIF-09, AC-NOTIF-13). Then the reverse direction.
-  3. **Every dialog by mouse** (`e2e_18_every_dialog_button_by_mouse`). A working fake agent's tab `×`: Cancel, then Close tab (AC-TABS-13, AC-TABS-20, AC-MODAL-27, AC-MODAL-28). Remove a worktree: Cancel, Remove from list, Delete with the branch checkbox (AC-MODAL-38). A dirty worktree: Discard uncommitted changes? Cancel, then Discard and delete. The project row's `⋯` menu: click Remove project…, Cancel (AC-TREE-12). Remove project: Cancel, Remove project. Quit and stop all terminals: Cancel; Quit, keep them running leaves the core as it is; then Stop all terminals quits (AC-TRAY-03, AC-MODAL-40).
+  3. **Every dialog by mouse** (`e2e_18_every_dialog_button_by_mouse`). A working fake agent's tab `×`: Cancel, then Close tab (AC-TABS-13, AC-TABS-20, AC-MODAL-27, AC-MODAL-28). Remove a worktree: Cancel, Remove from list, Delete with the branch checkbox (AC-MODAL-38). A dirty worktree: Discard uncommitted changes? Cancel, then Discard and delete. The project row's `⋯` menu: click Remove project…, Cancel (AC-TREE-12). Remove project: Cancel, Remove project. Quit zookeepr while a program runs: Cancel; Quit, keep them running leaves the core as it is; then Quit stops it (AC-TRAY-03, AC-MODAL-40).
   4. **Dialog across a session switch** (`e2e_18_dialog_then_session_switch`). A working agent's close dialog in native, then a toast click into the distro: the dialog is gone and nothing was closed in either environment. A close dialog, then a click on the rail through its scrim: the dialog cancels and the environment stays (AC-MODAL-29). A close dialog whose tab closes under it: the dialog goes.
   5. **Add project paths** (`e2e_18_add_project_relative_and_home`). `code/app` resolves against the environment's home; `~/` completes the home's folders and `~/code/lib` is added; both stored absolute (AC-STATE-02, AC-STATE-24).
   6. **No tab without a project** (`e2e_18_no_tab_without_a_project`). With no project, the new-tab chords and `+` open no tab and the core has no terminal (AC-STATE-01, AC-STATE-05, AC-TABS-25). A project's tab closes when the project is removed.
@@ -934,9 +935,9 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   4. **A PC that slept.** The old connection is dead and new ones pass: the app makes one by itself (AC-SSH-23, AC-SSH-51).
   5. **No network at the start.** The app shows the server's tree and connects native; when the window gets the focus it tries at once (AC-SSH-49, AC-SSH-50, AC-SSH-53).
   6. **Restart of the server.** Every process there was killed: the agent comes back with `--resume <id>`, the shell in its tab (AC-SSH-54).
-  7. **Quit and stop all terminals** ends the server's too (AC-SSH-56).
+  7. **Quit** ends nothing on the server (AC-SSH-56); `zookeepr core stop` there does, and the app says so (AC-SSH-77).
 - **Steps** (`e2e_39_a_slow_network_ends_in_the_last_screen_full`): 10 Mbit/s and 150 ms round trip. 20 MB of output would take 16 s; the last screen is there within 5 s of its end, and a new shell opened meanwhile within 5 s (AC-SSH-52).
-- **ACs:** AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56.
+- **ACs:** AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56, AC-SSH-77.
 
 #### E2E-40 · One server twice, and the Linux package's own program
 
@@ -958,9 +959,9 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Steps** (`e2e_41_two_computers_on_one_server`):
   1. **The tab moves.** The laptop opens the desk's tab: the desk says so, and neither its window's focus nor what is typed there takes it back or reaches the shell. Enter does, then the laptop's button (AC-SSH-75).
   2. **A notification** reaches both, also the desk, whose tab the laptop shows (AC-SSH-76).
-  3. **Out of reach.** "Quit and stop all terminals" on the laptop while nothing passes: the question says that what runs there goes on. The app stays, the network is back, and the shell runs on (AC-SSH-56, AC-SSH-78).
-  4. **Stopped for good.** The laptop stops everything and quits: the desk says so, starts nothing for 700 s nor when its window gets the focus, and with its button has the core and the shell again (AC-SSH-77).
-- **ACs:** AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77, AC-SSH-78.
+  3. **Quit on the laptop.** The desk goes on with the same shell (AC-SSH-56).
+  4. **Stopped by command.** `zookeepr core stop --force` in the shell: both apps say so, start nothing for 700 s nor when their window gets the focus, and with its button the desk has the core and the shell again (AC-SSH-77).
+- **ACs:** AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77.
 
 ### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
@@ -1017,7 +1018,7 @@ WSL1 is a CI vehicle, not a product platform (D3 supports WSL2): it has no WSL2 
   3. **Open the app.** The terminal id is present and running (AC-WSL-45, precheck).
   4. **Keeper lost.** Kill the keeper: it is relaunched with backoff (AC-WSL-41).
   5. **No interop.** On `zk-e2e-nointerop`, `welcome`, `status`, `terminal new`, `agent spawn` and `worktree create` all carry `persistence:"degraded"`, and the UI shows `⚠ not durable` (AC-WSL-09, AC-WSL-39, AC-WSL-58).
-  6. **Stop all.** "Quit and stop all terminals" stops the WSL core too, and the keeper exits (AC-CORE-43). The VM stops within the idle timeout + 15 s (precheck of AC-WSL-12).
+  6. **Quit.** `Quit zookeepr` stops the WSL core too, and the keeper exits (AC-CORE-43). The VM stops within the idle timeout + 15 s (precheck of AC-WSL-12).
   7. **App killed.** With the app connected and a terminal running, kill the app: 5 s later the same core, keeper and program are alive (the WSL2 part of AC-WSL-10), and so is a Windows program another terminal started (AC-WSL-60).
 - **ACs:** AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43.
 
@@ -1423,9 +1424,9 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
 | E2E-38 | AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26 |
-| E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56 |
+| E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56, AC-SSH-77 |
 | E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73 |
-| E2E-41 | AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77, AC-SSH-78 |
+| E2E-41 | AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-10, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-WSL-60, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

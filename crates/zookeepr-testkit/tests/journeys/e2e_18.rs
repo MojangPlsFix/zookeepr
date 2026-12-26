@@ -221,26 +221,30 @@ zk_journey! {
             }
             app.wait(json!({"path": "$.projects", "len": 0}));
         });
-        j.step("Quit and stop all terminals: Cancel stays, Quit keeps the core, Stop all terminals ends it", &[
+        j.step("Quit: Cancel stays, `Quit, keep them running` keeps the core, Quit ends it", &[
             "AC-TRAY-03", "AC-MODAL-27", "AC-MODAL-40",
         ], || {
-            // Without a terminal it would not ask.
+            // With a shell at its prompt it would not ask.
             app.add_folder_project("last");
             live_shell(&mut app);
-            app.tray("quit_and_stop");
-            dialog(&mut app, "Quit and stop all terminals?");
+            app.type_text(if cfg!(windows) { "ping -n 600 127.0.0.1\n" } else { "sleep 600\n" });
+            eventually("the program in front", PATIENCE, || {
+                ok(&inst, &["terminal", "list"])[0]["foreground"].is_string()
+            });
+            app.tray("quit");
+            dialog(&mut app, "Quit zookeepr?");
             press(&mut app, "cancel");
-            app.tray("quit_and_stop");
-            dialog(&mut app, "Quit and stop all terminals?");
+            app.tray("quit");
+            dialog(&mut app, "Quit zookeepr?");
             app.click_shown("dialog.btn:alternate");
             assert!(app.wait_exit(PATIENCE).is_some(), "the app quits");
-            assert_eq!(inst.daemon().core_status()["live_terminals"], 1, "the shell keeps running");
+            assert_eq!(inst.daemon().core_status()["live_terminals"], 1, "the program keeps running");
             app.relaunch();
             connected(&mut app);
-            app.tray("quit_and_stop");
-            dialog(&mut app, "Quit and stop all terminals?");
+            app.tray("quit");
+            dialog(&mut app, "Quit zookeepr?");
             app.click_shown("dialog.btn:action");
-            assert!(app.wait_exit(PATIENCE).is_some(), "the app quits after Stop all terminals");
+            assert!(app.wait_exit(PATIENCE).is_some(), "the app quits after the stop");
             // The core answers the stop before it exits, and the app quits on the answer.
             eventually("no core is left", PATIENCE, || inst.serve_processes().is_empty());
         });

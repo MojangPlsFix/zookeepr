@@ -1,5 +1,5 @@
-//! Planned shutdowns (D10, PLAN §Autostart 5): `core.stop` ends every program; its terminals are `Stopped{user}`, no
-//! resume, or `Lost` when the app's "Quit and stop all terminals" asks for them back. `core.restart`, an accepted
+//! Planned shutdowns (D10, PLAN §Autostart 5): `core.stop` ends every program; its terminals are `Lost` when they are to
+//! come back (`Quit zookeepr`, `zookeepr core stop`), else `Stopped{user}`, no resume. `core.restart`, an accepted
 //! `restart_if_idle` and SIGTERM end none, and what no holder keeps is `Lost` for the next daemon to resume; idle exit
 //! has no live terminal by definition.
 //!
@@ -16,7 +16,7 @@ use zookeepr_proto::model::{TermState, TerminalRec};
 
 use super::dispatch::StopKind;
 
-/// The `stopped` reason of a user's `core.stop` that resumes nothing.
+/// The `stopped` reason of a `core.stop` that resumes nothing (`core stop --no-resume`).
 pub const STOPPED_BY_USER: &str = "user";
 
 /// The state a record takes when the daemon shuts down; `None` keeps it. A running record whose program a PTY
@@ -140,7 +140,7 @@ mod tests {
         for_good: false,
         removed: false,
     };
-    /// "Quit and stop all terminals".
+    /// `Quit zookeepr` and `core stop`.
     const STOP_RESUME: StopKind = StopKind::Stop {
         resume: true,
         for_good: true,
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn final_states_per_shutdown() {
-        // AC-RESUME-39: what "Quit and stop all terminals" ends is lost, as after a reboot.
+        // AC-RESUME-39: what `Quit zookeepr` and `core stop` end is lost, as after a reboot.
         let user = Some(stopped(STOPPED_BY_USER));
         let table = [
             (TermState::Running, user.clone(), Some(TermState::Lost)),

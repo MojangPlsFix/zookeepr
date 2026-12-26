@@ -1,7 +1,7 @@
 //! The CLI side of the management envelope (D11, D43, PLAN §Command table): `zookeepr core status`, `core stop`
 //! and `core restart [--if-idle]`. None of them autostarts a daemon, except `core stop` while terminals run in a PTY
-//! holder whose core is gone (a core adopts and stops them); with no core and no holder it stops what the next core
-//! would bring back on the records themselves. `core restart` starts the CLI's own build once the old daemon has
+//! holder whose core is gone (a core adopts and stops them); with no core and no holder `core stop --no-resume` stops what
+//! the next core would bring back on the records themselves. `core restart` starts the CLI's own build once the old daemon has
 //! exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error, 3 transport error. A socket the caller may not reach is `sandbox_denied` (D43), never "no core".
 
 use std::io;
@@ -15,7 +15,7 @@ use zookeepr_proto::errors::{ERRORS_CLEAR, ErrorsCleared};
 use zookeepr_proto::frame::{Kind, Origin, ReadError, read_frame, write_frame};
 use zookeepr_proto::handshake::PROTO;
 use zookeepr_proto::layout::{Env, Layout};
-use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
+use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP, CORE_STOP_RESUME};
 use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
 
 use super::daemon::workspace_json;
@@ -36,22 +36,30 @@ const WAIT: Duration = Duration::from_secs(15);
 /// Poll interval while waiting for `core.lock` or the new socket.
 const POLL: Duration = Duration::from_millis(10);
 
+/// What the next start does with what `core stop` ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    /// It brings it back, as after a reboot.
+    Resume,
+    /// It resumes nothing by itself.
+    Nothing,
+    /// As [`Then::Nothing`]: zookeepr leaves this computer, which the apps are told.
+    Removed,
+}
+
 /// A management command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoreCmd {
     Status,
-    /// `removed`: zookeepr leaves this computer, which the apps are told.
-    Stop {
-        removed: bool,
-    },
-    Restart {
-        if_idle: bool,
-    },
+    Stop(Then),
+    Restart { if_idle: bool },
 }
 
 /// One management connection.
 struct Mgmt {
     sock: Stream,
+    /// The core can bring back what a stop ended ([`CORE_STOP_RESUME`]).
+    resumes: bool,
 }
 
 impl Mgmt {
@@ -59,11 +67,15 @@ impl Mgmt {
     fn connect(env: &Env, socket: &Path) -> io::Result<Mgmt> {
         let mut mgmt = Mgmt {
             sock: launch::connect_socket(env, socket)?,
+            resumes: false,
         };
         let hello = json!({"hello":{"proto":PROTO,"client":"cli","build":VERSION}});
         mgmt.send(&hello)?;
         match mgmt.recv_payload()? {
-            Some(payload) if is_handshake_reply(&payload) => Ok(mgmt),
+            Some(payload) if is_handshake_reply(&payload) => {
+                mgmt.resumes = names_feature(&payload, CORE_STOP_RESUME);
+                Ok(mgmt)
+            }
             Some(payload) => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unexpected handshake reply: {}", excerpt(&payload)),
@@ -126,6 +138,15 @@ impl Mgmt {
 fn is_handshake_reply(payload: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Map<String, Value>>(payload)
         .is_ok_and(|msg| msg.contains_key("welcome") || msg.contains_key("refused"))
+}
+
+/// Whether the answer to `hello` lists `feature`.
+fn names_feature(payload: &[u8], feature: &str) -> bool {
+    let answer: Value = serde_json::from_slice(payload).unwrap_or_default();
+    ["/welcome/features", "/refused/features"].iter().any(|at| {
+        let listed = answer.pointer(at).and_then(Value::as_array);
+        listed.is_some_and(|listed| listed.iter().any(|name| name == feature))
+    })
 }
 
 /// The start of `payload` as text, for an error message.
@@ -192,10 +213,10 @@ fn unreachable_core(env: &Env, layout: &Layout, cmd: CoreCmd, err: &io::Error) -
     }
 }
 
-/// `core stop` with no core: under the locks a starting core and its launcher hold, every terminal the next core would
-/// bring back becomes `stopped{user}`, as a core's own stop leaves it (AC-RESUME-07). A core that is starting or still
+/// `core stop` with no core, under the locks a starting core and its launcher hold: what the next core would bring back
+/// comes back, or becomes `stopped{user}` as a core's own stop would leave it (AC-RESUME-07). A core that is starting or still
 /// ending holds one of them: this waits for it, and returns the connection to the one that serves by then.
-fn stop_idle(env: &Env, layout: &Layout) -> Option<Mgmt> {
+fn stop_idle(env: &Env, layout: &Layout, then: Then) -> Option<Mgmt> {
     // No core ever ran here: there is nothing to stop, and nothing is created.
     if !layout.core_lock().exists() {
         return None;
@@ -210,7 +231,9 @@ fn stop_idle(env: &Env, layout: &Layout) -> Option<Mgmt> {
         };
         match held() {
             Ok(Some(_locks)) => {
-                if let Err(err) = stop_records(layout) {
+                if then != Then::Resume
+                    && let Err(err) = stop_records(layout)
+                {
                     eprintln!("zookeepr core stop: the next start may bring terminals back: {err}");
                 }
                 return None;
@@ -261,31 +284,40 @@ pub fn clear_errors(layout: &Layout) -> Option<ErrorsCleared> {
 
 /// Runs a management command against the instance at `layout`; returns the exit code.
 pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
-    let stops = matches!(cmd, CoreCmd::Stop { .. });
+    let then = match cmd {
+        CoreCmd::Stop(then) => Some(then),
+        _ => None,
+    };
     let env = launch::caller_env();
     let mut mgmt = match Mgmt::connect(&env, &layout.socket) {
         Ok(mgmt) => mgmt,
         // Something answered: there is a core or another program on the socket, never "no core".
         Err(err) if err.kind() == io::ErrorKind::InvalidData => return transport(err.to_string()),
-        // Terminals a PTY holder kept after its core died: a core adopts them first, so they stop like any other
-        // (their records say `stopped`, never resumed).
-        Err(_) if stops && holder::any_live(layout) => match start_own_build(layout)
+        // Terminals a PTY holder kept after its core died: a core adopts them first, so they stop like any other.
+        Err(_) if then.is_some() && holder::any_live(layout) => match start_own_build(layout)
             .map_err(io::Error::other)
             .and_then(|()| Mgmt::connect(&env, &layout.socket))
         {
             Ok(mgmt) => mgmt,
             Err(err) => return transport(format!("cannot start a core to stop the held terminals ({err})")),
         },
-        Err(err) if stops && blocked(&env, layout, &err).is_none() => match stop_idle(&env, layout) {
-            Some(mgmt) => mgmt,
-            None => return unreachable_core(&env, layout, cmd, &err),
+        Err(err) => match then {
+            Some(then) if blocked(&env, layout, &err).is_none() => match stop_idle(&env, layout, then) {
+                Some(mgmt) => mgmt,
+                None => return unreachable_core(&env, layout, cmd, &err),
+            },
+            _ => return unreachable_core(&env, layout, cmd, &err),
         },
-        Err(err) => return unreachable_core(&env, layout, cmd, &err),
     };
+    if then == Some(Then::Resume) && !mgmt.resumes {
+        eprintln!("zookeepr core stop: this core is older, so its terminals do not come back by themselves");
+    }
     let (method, params) = match cmd {
         CoreCmd::Status => (CORE_STATUS, json!({})),
-        CoreCmd::Stop { removed: false } => (CORE_STOP, json!({})),
-        CoreCmd::Stop { removed: true } => (CORE_STOP, json!({"removed":true})),
+        // An open app does not start the core again by itself.
+        CoreCmd::Stop(Then::Resume) => (CORE_STOP, json!({"resume":true,"for_good":true})),
+        CoreCmd::Stop(Then::Nothing) => (CORE_STOP, json!({"for_good":true})),
+        CoreCmd::Stop(Then::Removed) => (CORE_STOP, json!({"removed":true})),
         CoreCmd::Restart { if_idle } => (CORE_RESTART, json!({"if_idle":if_idle})),
     };
     let result = match mgmt.call(method, params) {
@@ -301,7 +333,9 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
     if !wait_lock_free(layout) {
         return transport("the core did not exit");
     }
-    if !stops && let Err(err) = start_own_build(layout) {
+    if then.is_none()
+        && let Err(err) = start_own_build(layout)
+    {
         return transport(format!("cannot start the new core: {err}"));
     }
     print_ok(&result)
@@ -344,7 +378,7 @@ mod tests {
         });
         // Status would say `running:false` (exit 0) for no core at all.
         assert_eq!(run(&layout, CoreCmd::Status), EXIT_TRANSPORT);
-        assert_eq!(run(&layout, CoreCmd::Stop { removed: false }), EXIT_TRANSPORT);
+        assert_eq!(run(&layout, CoreCmd::Stop(Then::Resume)), EXIT_TRANSPORT);
         let err = Mgmt::connect(&env, &layout.socket).err().expect("refused").to_string();
         assert!(err.ends_with(r#"reply: {"hi":1}"#), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -354,6 +388,19 @@ mod tests {
     fn an_excerpt_is_cut_after_200_bytes() {
         assert_eq!(excerpt(&[b'a'; 200]), "a".repeat(200));
         assert_eq!(excerpt(&[b'a'; 201]), format!("{}…", "a".repeat(200)));
+    }
+
+    #[test]
+    fn a_feature_is_read_from_either_answer_to_hello() {
+        assert!(names_feature(br#"{"welcome":{"features":["a","b"]}}"#, "b"));
+        assert!(names_feature(br#"{"refused":{"features":["b"]}}"#, "b"));
+        for other in [
+            br#"{"welcome":{"features":["a"]}}"#.as_slice(),
+            br#"{"welcome":{}}"#,
+            b"b",
+        ] {
+            assert!(!names_feature(other, "b"), "{}", String::from_utf8_lossy(other));
+        }
     }
 
     #[test]

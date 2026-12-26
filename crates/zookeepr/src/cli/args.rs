@@ -23,7 +23,7 @@ use super::config::{self, ConfigCmd};
 use super::env::{self, EnvCmd};
 use crate::agent::harness;
 use crate::core::info::VERSION;
-use crate::ipc::client::CoreCmd;
+use crate::ipc::client::{CoreCmd, Then};
 
 /// The default `agent wait --timeout`, in seconds: under Claude's 2-min Bash default (PLAN §Command table).
 pub const WAIT_TIMEOUT_S: u64 = 110;
@@ -422,12 +422,15 @@ pub enum SkillCmd {
 pub enum CoreVerb {
     /// The daemon's status; `{"running":false}` when none runs (never starts one).
     Status,
-    /// Stop the daemon; its terminals are not resumed.
+    /// Stop the daemon and every terminal; the next start brings them back as after a reboot.
     Stop {
         /// Stop it also from inside one of its own terminals, which ends with it.
         #[arg(long)]
         force: bool,
-        /// For the script that takes zookeepr off a server: the apps that are connected are told so.
+        /// End everything for good: the next start resumes nothing by itself.
+        #[arg(long)]
+        no_resume: bool,
+        /// For the script that takes zookeepr off a server: nothing comes back, and the connected apps are told so.
         #[arg(long, hide = true)]
         removed: bool,
     },
@@ -456,7 +459,7 @@ pub enum Plan {
     /// A management-envelope command; never autostarts.
     Core(CoreCmd),
     /// `core stop`: the management command, refused without `force` inside a terminal of the core it stops.
-    Stop { force: bool, removed: bool },
+    Stop { force: bool, then: Then },
     /// `errors`: this environment's kept errors, read from its files; no daemon is started.
     Errors { json: bool, clear: bool },
     /// `skill`: the guide as plain text, from this binary; no daemon, socket or layout is touched.
@@ -542,7 +545,18 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         } => wire("skill.remove", fields([("target", target.and_then(choice))])),
         Noun::Errors { json, clear } => Plan::Errors { json, clear },
         Noun::Core(CoreVerb::Status) => Plan::Core(CoreCmd::Status),
-        Noun::Core(CoreVerb::Stop { force, removed }) => Plan::Stop { force, removed },
+        Noun::Core(CoreVerb::Stop {
+            force,
+            no_resume,
+            removed,
+        }) => Plan::Stop {
+            force,
+            then: match (removed, no_resume) {
+                (true, _) => Then::Removed,
+                (false, true) => Then::Nothing,
+                (false, false) => Then::Resume,
+            },
+        },
         Noun::Core(CoreVerb::Restart { if_idle }) => Plan::Core(CoreCmd::Restart { if_idle }),
     }
 }

@@ -238,6 +238,7 @@ impl RootView {
             retry: BTreeMap::new(),
             fallback: None,
             activations: 0,
+            asking: None,
             quit: None,
             pending: PendingTabs::default(),
             snapshots: None,

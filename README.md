@@ -162,7 +162,7 @@ sudo apt install libxcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libegl1 lib
 
 **Wayland-only systems still need `libxkbcommon-x11`.** The app is linked against it (together with `libxcb`) whether or not an X server is present; without it the app does not start at all, and it says so at the dynamic-loader level (`libxkbcommon-x11.so.0: cannot open shared object file`). It is a small library and does not need X11 to be running. The `zookeepr` command and its core are fully static and need no packages.
 
-A system tray needs a StatusNotifierItem host (KDE, most panels, or the GNOME AppIndicator extension). Without one, closing the window quits the app; your terminals keep running and the next start picks them up.
+A system tray needs a StatusNotifierItem host (KDE, most panels, or the GNOME AppIndicator extension). Without one, closing the window exits the app; your terminals keep running and the next start picks them up.
 
 ### What the first start does
 
@@ -207,7 +207,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 | You log out of the server | keep running, unless the server ends them ([see below](#when-terminals-will-not-survive-persistence-degraded)) |
 | The server restarts | end; agents and shells come back once zookeepr is connected again, not before |
 
-**From two computers.** Both show the same projects and terminals, and both get the notifications. A terminal is open on one of them at a time: open it on the other and the first one says so, with **Show it here**. **Quit and stop all terminals** on one stops them for both; the other shows that and offers **Start again**.
+**From two computers.** Both show the same projects and terminals, and both get the notifications. A terminal is open on one of them at a time: open it on the other and the first one says so, with **Show it here**. Quitting on one changes nothing for the other. `zookeepr core stop --force` in a terminal of the server stops them for both; each then shows that and offers **Start again**.
 
 **Files.** Paste a picture or drop files into a terminal there: zookeepr sends them and types their path. Up to 32 files and 1 GiB go at once, but no folders. If it takes a moment, a line over the terminal shows how far it is, with **Cancel**; you can go on typing meanwhile. The files are deleted when you close the terminal.
 
@@ -280,14 +280,20 @@ The command is a list, or a line that is split at spaces (quotes keep a part tog
 
 ## Quit semantics
 
-| You do | The window | The app | Terminals |
-|---|---|---|---|
-| Close the window (✕, `Alt+F4`) | closes | stays in the tray | keep running |
-| Tray › **Open zookeepr**, or start the app again | opens | — | as they were |
-| Tray › **Quit (terminals keep running)** | closes | exits | keep running; they are there next time |
-| Tray › **Quit and stop all terminals** (also in the palette) | closes | exits | all stopped; agents and tabs come back at the next start (see below) |
-| `zookeepr core stop` | stays | stays, and starts a new core | all stopped; **not** resumed |
-| No tray on this system, and you close the window | closes | exits | keep running |
+Closing zookeepr's window ends nothing. Only **Quit zookeepr** and `zookeepr core stop` stop your terminals, and both bring them back at the next start.
+
+| You do | The app | Terminals on this computer |
+|---|---|---|
+| Close the window (✕, `Alt+F4`) | stays in the tray | keep running |
+| Close the window where there is no tray | exits | keep running |
+| Update zookeepr | restarts | keep running |
+| The app crashes, or you end it in the Task Manager | is gone | keep running |
+| Tray › **Open zookeepr**, or start the app again | opens | are as they were |
+| Tray › **Quit zookeepr (stops terminals)**, also in the palette | exits | stop; they come back at the next start, as after a restart of the PC (see below) |
+| `zookeepr core stop` | stays, and shows them as stopped with **Start again** | the same |
+| `zookeepr core stop --no-resume` | the same | stop, and do **not** come back by themselves |
+
+Quit asks first when something would be lost: an agent in the middle of its work, an agent that does not come back by itself, or a program that runs in a terminal. The question offers **Quit, keep them running** too. What runs on your servers always goes on; to stop it, run `zookeepr core stop --force` in a terminal there.
 
 Programs that end by themselves are never restarted. Closing a *tab* ends its terminal.
 
@@ -295,12 +301,12 @@ The tray menu also names the agents that need you, longest waiting first; a clic
 
 ## Auto-resume
 
-Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a reboot, a holder that died or **Quit and stop all terminals**, the next start brings back what was running:
+Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a reboot, a holder that died, **Quit zookeepr** or `zookeepr core stop`, the next start brings back what was running:
 
 - **Shells** start again in the directory they were last in.
 - **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, `opencode --session`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension, an OpenCode plugin) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
 - **Other commands** come back as a fresh shell that says the command ended; they are not run again.
-- Programs that exited, agents you ended, tabs you closed and everything stopped by `zookeepr core stop` do not resume.
+- Programs that exited, agents you ended, tabs you closed and everything stopped by `zookeepr core stop --no-resume` or an uninstall do not resume.
 
 The screen contents and scrollback are not saved: a resumed terminal is new, and an agent redraws its own history.
 

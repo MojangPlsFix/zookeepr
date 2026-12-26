@@ -132,13 +132,13 @@ where
             tracing::debug!(?cmd, socket = %layout.socket.display(), "core management command");
             client::run(&layout, cmd)
         }
-        Plan::Stop { force, removed } => {
+        Plan::Stop { force, then } => {
             let caller = std::env::var("ZOOKEEPR_TERMINAL_ID").ok();
             if let Some(refused) = terminal::stop_guard(force, layout.socket_source, caller.as_deref()) {
                 return print(&Err(refused));
             }
             tracing::debug!(socket = %layout.socket.display(), "core stop");
-            client::run(&layout, client::CoreCmd::Stop { removed })
+            client::run(&layout, client::CoreCmd::Stop(then))
         }
         Plan::Errors { json, clear } => match errors::run(&layout, json, clear) {
             Ok(errors::Printed::Json(result)) => print(&Ok(result)),

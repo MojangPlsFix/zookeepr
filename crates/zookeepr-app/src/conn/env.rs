@@ -139,9 +139,9 @@ enum Pending {
     Close {
         terminal: String,
     },
-    /// The sign of life a server gives before it is sent the `core.stop` (`stop.rs`).
-    StopAsk,
-    /// `core.stop` of "Quit and stop all terminals".
+    /// `terminal.list` read before quitting, for the programs that run.
+    QuitCheck,
+    /// `core.stop` of `Quit zookeepr`.
     Stop,
     /// `worktree.create` of the new-worktree step (a long operation).
     WorktreeCreate {
@@ -264,6 +264,8 @@ pub enum Update {
     Notify(Notify),
     /// The `attention` event: an agent in an unwatched tab asks for the user.
     Attention(Attention),
+    /// The terminals were read again for quitting, or cannot be.
+    QuitChecked,
     /// The core answered `core.stop` (or was gone).
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.

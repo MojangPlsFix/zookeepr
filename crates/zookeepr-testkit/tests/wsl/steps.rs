@@ -115,14 +115,18 @@ pub fn screen(state: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// Quit and stop all terminals from the tray, confirmed in the window; returns once the app exited.
+/// `Quit zookeepr` from the tray, confirmed when it asks; returns once the app exited.
 #[track_caller]
-pub fn quit_and_stop(app: &mut AppDriver) {
-    app.tray("quit_and_stop");
-    app.wait(json!({"path": "$.dialog.action", "exists": true}));
-    app.click("dialog.btn:action");
-    assert!(
-        app.wait_exit(PATIENCE * 3).is_some(),
-        "the app exits once every core stopped"
-    );
+pub fn quit(app: &mut AppDriver) {
+    app.tray("quit");
+    zookeepr_testkit::eventually("the app exits once every core stopped", PATIENCE * 3, || {
+        let asks = app
+            .try_request(json!({"cmd": "query"}), PATIENCE)
+            .is_ok_and(|state| state["dialog"]["action"].is_string());
+        if asks {
+            // It may be gone before it answers.
+            let _ = app.try_request(json!({"cmd": "click", "ui_id": "dialog.btn:action"}), PATIENCE);
+        }
+        app.wait_exit(Duration::ZERO).is_some()
+    });
 }

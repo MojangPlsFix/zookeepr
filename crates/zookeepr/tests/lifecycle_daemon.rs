@@ -230,7 +230,7 @@ fn repeated_startup_crashes_reach_safe_mode_on_the_third() {
 }
 
 #[test]
-fn reconcile_then_core_stop_marks_stopped_user() {
+fn reconcile_then_core_stop_for_good_marks_stopped_user() {
     // AC-PERSIST-11 at daemon level, AC-CORE-17 record form.
     let home = Home::new();
     home.seed_workspace(&[
@@ -258,7 +258,7 @@ fn reconcile_then_core_stop_marks_stopped_user() {
             json!({"type":"stopped","reason":"user"})
         ]
     );
-    let (v, code) = home.cli(&["core", "stop"]);
+    let (v, code) = home.cli(&["core", "stop", "--no-resume"]);
     assert_eq!((code, v["result"]["stopped"].clone()), (0, json!(true)));
     assert!(wait_exit(&mut daemon).success());
     assert_eq!(
