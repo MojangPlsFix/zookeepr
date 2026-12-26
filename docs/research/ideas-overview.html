@@ -9,7 +9,7 @@
 * { box-sizing:border-box; margin:0 }
 html { background:var(--bg); color:var(--fg); font:17px/1.55 "Geist","Segoe UI",system-ui,sans-serif }
 body { min-height:100vh; display:flex; flex-direction:column }
-main { flex:1; width:100%; max-width:1080px; margin:0 auto; padding:56px 32px 32px }
+main { flex:1; width:100%; max-width:1080px; margin:0 auto; padding:32px 32px 24px }
 .slide { display:none } .slide.on { display:block }
 h1 { font-size:52px; line-height:1.08; letter-spacing:-.03em; font-weight:600; max-width:24ch }
 h2 { font-size:38px; line-height:1.12; letter-spacing:-.025em; font-weight:600; max-width:34ch }
@@ -18,7 +18,7 @@ p + p { margin-top:10px }
 .lead { font-size:20px; color:var(--muted); margin-top:20px; max-width:60ch }
 .tags { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px; font-size:14px; color:var(--muted) }
 .tags span { border:1px solid var(--line); border-radius:4px; padding:3px 10px }
-.two { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:32px }
+.two { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:20px }
 .box { border:1px solid var(--line); border-radius:6px; padding:20px 22px }
 .box.new { border-color:#3a5a48 } .box.new h3 { color:var(--green) }
 pre { font:15px/1.6 "JetBrains Mono","Cascadia Mono",Consolas,monospace; background:var(--fill); border:1px solid var(--line); border-radius:6px; padding:18px 22px; margin-top:16px; white-space:pre-wrap; overflow-wrap:anywhere }
@@ -35,6 +35,8 @@ th,td { text-align:left; vertical-align:top; padding:11px 14px 11px 0; border-bo
 th { color:var(--muted); font-weight:500; font-size:14px }
 td:first-child { font-weight:600 }
 .yes { color:var(--green) } .no { color:var(--red) } .mid { color:var(--yellow) }
+svg { display:block; width:100%; height:auto; margin-bottom:14px } svg text { font:15px "Geist","Segoe UI",system-ui,sans-serif; fill:var(--fg) }
+svg .m { fill:var(--muted) } svg .c { font-family:"JetBrains Mono","Cascadia Mono",Consolas,monospace; font-size:13px } svg .s { font-size:13px } svg .b { font-weight:600 }
 ul { padding-left:20px } li { margin:7px 0 }
 textarea { width:100%; height:300px; margin-top:22px; color:var(--fg); background:var(--fill); border:1px solid var(--line); border-radius:6px; padding:16px; font:15px/1.6 "JetBrains Mono","Cascadia Mono",Consolas,monospace; resize:vertical }
 footer { position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--line) }
@@ -50,6 +52,59 @@ footer div { max-width:1080px; margin:0 auto; padding:14px 32px; display:flex; a
 <main id="main"></main>
 <footer><div><button id="back">Back</button><button id="next">Next</button><nav id="dots" aria-label="Pages"></nav><span id="where"></span></div></footer>
 <script>
+// Small drawing kit: every picture is 440 x 170.
+const C = { fg:"var(--fg)", m:"#6a6a6a", l:"#3a3a3a", g:"var(--green)", r:"var(--red)", y:"var(--yellow)", b:"var(--blue)" };
+const T = (x, y, t, c = "", f = "", a = "middle") => `<text x="${x}" y="${y}" text-anchor="${a}" class="${c}"${f ? ` style="fill:${f}"` : ""}>${t}</text>`;
+const R = (x, y, w, h, st = C.l, fill = "none", dash = "") => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="${st}" stroke-width="1.5"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`;
+const L = (x1, y1, x2, y2, st = C.m, dash = "") => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${st}" stroke-width="2"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`;
+const A = (x1, y1, x2, y2, st = C.g, dash = "") => { const a = Math.atan2(y2 - y1, x2 - x1), q = d => `${x2 - 10 * Math.cos(a + d)},${y2 - 10 * Math.sin(a + d)}`; return L(x1, y1, x2 - 6 * Math.cos(a), y2 - 6 * Math.sin(a), st, dash) + `<polygon points="${x2},${y2} ${q(.45)} ${q(-.45)}" fill="${st}"/>` };
+const X = (x, y, k = 8) => L(x - k, y - k, x + k, y + k, C.r) + L(x - k, y + k, x + k, y - k, C.r);
+const OK = (x, y) => `<polyline points="${x - 8},${y} ${x - 2},${y + 7} ${x + 9},${y - 7}" fill="none" stroke="${C.g}" stroke-width="2.5"/>`;
+// A window with a title and lines of text.
+const W = (x, y, w, h, title, lines = [], st = C.l) => R(x, y, w, h, st, "#0b0b0b") + L(x, y + 22, x + w, y + 22, C.l) + T(x + 10, y + 16, title, "s m", "", "start") + lines.map((l, i) => T(x + 10, y + 42 + i * 19, l[0], "c", l[1] || "", "start")).join("");
+const K = (x, y, t, w = 62) => R(x, y, w, 26, C.fg, "#1b1b1b") + T(x + w / 2, y + 18, t, "c");
+const PH = (x, y, st = C.l) => R(x, y, 46, 82, st, "#0b0b0b") + L(x + 17, y + 74, x + 29, y + 74, C.m);
+const S = body => `<svg viewBox="0 0 440 170" role="img" aria-hidden="true">${body}</svg>`;
+const pics = [
+ [ S(W(4, 40, 150, 90, "agent", [["stop it!"]]) + W(286, 40, 150, 90, "npm test", [["hangs…", C.y]], C.l) + A(160, 70, 280, 70, C.m) + T(220, 60, "text", "s m") + A(160, 110, 208, 110, C.r) + X(222, 110) + K(190, 128, "Ctrl+C")),
+   S(W(4, 40, 150, 90, "agent", [["stop it!"]]) + W(286, 40, 150, 90, "npm test", [["^C"], ["stopped", C.g]], C.g) + A(160, 85, 280, 85) + K(189, 48, "Ctrl+C")) ],
+ [ S(T(4, 40, "server", "s m", "", "start") + R(80, 24, 240, 24, C.l, "#1b1b1b") + T(200, 41, "starts…", "s m") + R(320, 24, 116, 24, C.g, "#12241a") + T(378, 41, "ready", "s", C.g) + T(4, 112, "agent", "s m", "", "start") + [100, 150, 200, 250, 300, 350].map(x => A(x, 100, x, 54, x < 320 ? C.r : C.g)).join("") + T(225, 124, "ready?  ready?  ready?  ready?  ready?", "s", C.y) + T(225, 152, "asks again and again", "s m")),
+   S(T(4, 40, "server", "s m", "", "start") + R(80, 24, 240, 24, C.l, "#1b1b1b") + T(200, 41, "starts…", "s m") + R(320, 24, 116, 24, C.g, "#12241a") + T(378, 41, "ready", "s", C.g) + T(4, 112, "agent", "s m", "", "start") + L(80, 108, 318, 108, C.m, "3 6") + T(200, 132, "waits, costs nothing", "s m") + A(322, 52, 322, 98) + R(324, 98, 112, 24, C.g, "#12241a") + T(380, 115, "goes on", "s", C.g)) ],
+ [ S(T(4, 34, "you", "s b", "", "start") + T(60, 34, "please fix the lo", "c", "", "start") + T(4, 66, "agent", "s b", "", "start") + T(60, 66, "tests are green", "c", C.b, "start") + A(130, 76, 130, 106, C.r) + A(180, 76, 180, 106, C.r) + R(4, 110, 432, 34, C.r) + T(16, 132, "please fix the lo", "c", "", "start") + T(150, 132, "tests are green", "c", C.b, "start") + T(424, 132, "sent as one", "s", C.r, "end")),
+   S(R(4, 20, 432, 34, C.l) + T(16, 42, "please fix the login bug", "c", "", "start") + T(424, 42, "1. yours", "s", C.g, "end") + R(4, 104, 432, 34, C.l, "none", "5 5") + T(16, 126, "tests are green", "c", C.b, "start") + T(424, 126, "2. waits, then goes", "s", C.g, "end") + A(220, 60, 220, 98)) ],
+ [ S(W(4, 40, 172, 84, "before", [["claude"], ["--model opus", C.b]]) + A(184, 84, 256, 84, C.m) + T(220, 72, "restart", "s m") + W(264, 40, 172, 84, "after", [["claude"], ["--model opus", C.m]], C.r) + X(416, 97, 7)),
+   S(W(4, 40, 172, 84, "before", [["claude"], ["--model opus", C.b]]) + A(184, 84, 256, 84, C.g) + T(220, 72, "restart", "s m") + W(264, 40, 172, 84, "after", [["claude"], ["--model opus", C.b]], C.g) + OK(412, 97)) ],
+ [ S(W(4, 40, 160, 90, "your PC", [["agent works"], ["…"]]) + W(276, 40, 160, 90, "your server", []) + T(356, 92, "empty", "s m") + X(220, 85) + T(84, 154, "PC off: work stops", "s", C.r)),
+   S(W(4, 40, 160, 90, "your PC", [["agent"], ["off", C.m]]) + W(276, 40, 160, 90, "your server", [["agent, copy"], ["works on", C.g]], C.g) + A(170, 85, 270, 85) + T(220, 73, "copy", "s m") + T(356, 154, "works overnight", "s", C.g)) ],
+ [ S(R(4, 60, 432, 28, C.l) + R(4, 60, 240, 28, C.y, "#2b2410") + L(244, 38, 244, 110, C.r) + T(244, 28, "crash", "s", C.r) + T(124, 79, "done", "s") + T(340, 79, "waits for you", "s m")),
+   S(R(4, 60, 432, 28, C.g, "#12241a") + L(244, 38, 244, 110, C.r, "4 4") + T(244, 28, "crash", "s", C.r) + T(124, 79, "done", "s") + T(340, 79, "goes on by itself", "s", C.g)) ],
+ [ S(R(4, 50, 100, 32, C.l, "#0b0b0b") + T(54, 71, "zsh", "s") + R(110, 50, 130, 32, C.r, "none", "5 5") + T(175, 71, "Claude", "s m") + X(175, 66, 14) + R(246, 50, 100, 32, C.l, "#0b0b0b") + T(296, 71, "nvim", "s") + T(175, 112, "closed by mistake: gone", "s", C.r)),
+   S(R(4, 50, 100, 32, C.l, "#0b0b0b") + T(54, 71, "zsh", "s") + R(110, 50, 130, 32, C.g, "#12241a") + T(175, 71, "Claude", "s") + R(246, 50, 100, 32, C.l, "#0b0b0b") + T(296, 71, "nvim", "s") + `<path d="M230 120 C230 150 120 150 120 96" fill="none" stroke="${C.g}" stroke-width="2"/><polygon points="120,88 114,100 126,100" fill="${C.g}"/>` + T(330, 130, "bring it back", "s", C.g)) ],
+ [ S(W(4, 40, 150, 80, "browser, PC", [["cannot open", C.r]]) + W(286, 40, 150, 80, "server", [["website"], [":5173", C.b]]) + A(280, 82, 236, 82, C.r) + X(222, 82)),
+   S(W(4, 40, 150, 80, "browser, PC", [["website", C.g], ["opens", C.g]], C.g) + W(286, 40, 150, 80, "server", [["website"], [":5173", C.b]]) + R(158, 68, 124, 28, C.g) + A(276, 82, 164, 82) + T(220, 60, "your connection", "s m") + T(220, 118, "only after your click", "s m")) ],
+ [ S(R(4, 60, 130, 28, C.l, "#1b1b1b") + T(69, 79, "PC sleeps", "s m") + R(134, 60, 170, 28, C.y, "#2b2410") + T(219, 79, "awake, not connected", "s", C.y) + R(304, 60, 132, 28, C.g, "#12241a") + T(370, 79, "connected", "s", C.g) + T(134, 112, "lid opened", "s m") + L(134, 50, 134, 98, C.fg)),
+   S(R(4, 60, 130, 28, C.l, "#1b1b1b") + T(69, 79, "PC sleeps", "s m") + R(134, 60, 302, 28, C.g, "#12241a") + T(285, 79, "connected", "s", C.g) + T(134, 112, "lid opened", "s m") + L(134, 50, 134, 98, C.fg)) ],
+ [ S(W(4, 44, 130, 80, "your PC", [["zookeepr"]]) + W(290, 6, 146, 70, "Linux server", [["works", C.g]], C.g) + W(290, 94, 146, 70, "Windows PC", [["not possible", C.r]], C.r) + A(140, 72, 284, 44) + A(140, 98, 284, 128, C.r, "5 5")),
+   S(W(4, 44, 130, 80, "your PC", [["zookeepr"]]) + W(270, 24, 166, 122, "other Windows PC", []) + R(284, 62, 138, 66, C.g, "#12241a") + T(353, 90, "zookeepr there", "s") + T(353, 110, "runs already", "s", C.g) + A(140, 92, 278, 92) + T(204, 80, "joins it", "s m")) ],
+ [ S(W(4, 40, 140, 84, "vim, server", [["copy"], ["“my text”", C.b]]) + A(150, 84, 206, 84, C.r) + X(222, 84) + R(296, 54, 140, 56, C.l) + T(366, 78, "clipboard", "s m") + T(366, 98, "empty", "s", C.r)),
+   S(W(4, 40, 140, 84, "vim, server", [["copy"], ["“my text”", C.b]]) + A(150, 72, 290, 72) + T(220, 60, "copy: yes", "s", C.g) + L(290, 102, 232, 102, C.r, "4 4") + X(220, 102, 7) + T(220, 134, "read: never", "s", C.r) + R(296, 54, 140, 56, C.g) + T(366, 78, "clipboard", "s m") + T(366, 98, "“my text”", "c", C.b)) ],
+ [ S([0, 1, 2, 3].map(i => R(20 + i * 105, 34, 80, 90, C.l, "#232323") + T(60 + i * 105, 84, "9 MB", "s") + T(60 + i * 105, 146, i ? "quiet tab" : "open tab", "s m")).join("")),
+   S([0, 1, 2, 3].map(i => (i ? R(20 + i * 105, 84, 80, 40, C.g, "#12241a") + T(60 + i * 105, 109, "less", "s", C.g) : R(20, 34, 80, 90, C.l, "#232323") + T(60, 84, "9 MB", "s")) + T(60 + i * 105, 146, i ? "quiet tab" : "open tab", "s m")).join("") + T(270, 58, "how much, we have to measure", "s m")) ],
+ [ S(PH(40, 40) + W(270, 40, 166, 84, "your PC", [["agents"]]) + L(94, 82, 262, 82, C.m, "4 6") + T(178, 70, "planned", "s m")),
+   S(PH(40, 40, C.g) + OK(63, 78) + W(270, 40, 166, 84, "your PC", [["agents"], ["“yes”, once", C.g]], C.g) + A(94, 70, 264, 70) + A(264, 96, 94, 96, C.b) + T(178, 58, "one yes", "s", C.g) + T(178, 118, "live state", "s", C.b)) ],
+];
+const map = `<svg viewBox="0 0 1016 400" role="img" aria-label="Where the ideas belong" style="margin-top:28px">` +
+ R(20, 150, 150, 90, C.l, "#0b0b0b") + T(95, 188, "Phone", "b") + T(95, 212, "web app, alpha 7", "s m") +
+ R(330, 20, 356, 350, C.m) + T(346, 46, "Your PC", "b", "", "start") +
+ R(356, 66, 304, 62, C.l, "#0b0b0b") + T(508, 92, "Window", "b") + T(508, 114, "you can close it, the rest runs on", "s m") +
+ R(356, 164, 304, 62, C.l, "#0b0b0b") + T(508, 190, "Background part", "b") + T(508, 212, "remembers tabs and sessions", "s m") +
+ [0, 1, 2].map(i => R(356 + i * 104, 262, 96, 84, C.l, "#0b0b0b") + T(404 + i * 104, 298, ["Claude", "omp", "npm test"][i], "b") + T(404 + i * 104, 322, i < 2 ? "agent" : "program", "s m")).join("") +
+ L(508, 128, 508, 164) + L(404, 226, 404, 262) + L(508, 226, 508, 262) + L(612, 226, 612, 262) +
+ R(846, 66, 150, 90, C.l, "#0b0b0b") + T(921, 104, "Server", "b") + T(921, 128, "Linux, over SSH", "s m") +
+ R(846, 240, 150, 90, C.l, "#0b0b0b", "5 5") + T(921, 278, "Windows PC", "b") + T(921, 302, "later", "s m") +
+ A(172, 195, 350, 195, C.b) + A(664, 185, 842, 115, C.b) + A(664, 205, 842, 280, C.m, "5 5") +
+ T(258, 180, "idea 13", "s", C.y) + T(758, 128, "ideas 5, 8, 9", "s", C.y) + T(738, 268, "idea 10", "s", C.y) + T(508, 366, "ideas 1, 2, 3 (agents) and 11, 12 (terminals)", "s", C.y) + T(508, 248, "", "s") + T(676, 158, "", "s") +
+ T(342, 150, "ideas 4, 6, 7", "s", C.y, "start") + `</svg>`;
 const ideas = [
  { t:"Agents can press keys in other tabs", from:"Rex", size:"a few hours", say:"Yes",
    now:"An agent can only paste text into another tab and press Enter. It cannot stop a hung program, leave a pager or press Esc.",
@@ -64,7 +119,6 @@ const ideas = [
  { t:"Messages wait while you are typing", from:"Herdr", size:"1 to 2 days", say:"Yes",
    now:"If an agent sends a message into a tab where you have half a sentence, both are sent as one message.",
    then:"The message waits until you have sent or deleted your line, for at most a minute.",
-   ex:"<i>you type:</i>       please fix the lo▌\n<i>agent sends:</i>    tests are green\n<i>today it gets:</i>  please fix the lotests are green",
    why:"It is a real fault once several agents work together, and with the phone two people can type into one tab." },
  { t:"Agents come back with their options", from:"Rex", size:"1 to 2 days", say:"Yes",
    now:"An agent you typed by hand comes back after a restart with its conversation, but without its options, such as the model.",
@@ -75,42 +129,34 @@ const ideas = [
  { t:"Take a session to another computer", from:"found with Pi roam", size:"1 to 2 days, more with files", say:"Later",
    now:"A session stays where it was started.",
    then:"Right-click a tab, “Continue on server”: the conversation is copied and goes on there, for example overnight.",
-   ex:"<i>PC, Windows</i>  →  <i>your server</i>\nsame conversation, as a copy; the first one stays",
    why:"Great for long work when the PC is off. Pi and omp can do it already; for Claude Code, Codex and OpenCode nobody has checked it. After the web app." },
  { t:"omp finishes what a crash cut off", from:"omp, found with Pi roam", size:"a few hours to 2 days", say:"Later",
    now:"After a power cut the session is back and waits for you.",
    then:"omp goes on with the interrupted work by itself, its helpers too.",
-   ex:"omp --restore &lt;id>",
    why:"Nice for long jobs. But it spends your quota without a click, so it would be a setting that is off." },
  { t:"Open a tab again that you closed", from:"Rex", size:"a few hours to 2 days", say:"Yes",
    now:"A closed tab is gone.",
    then:"Bring back the last closed tab: agents with their conversation, shells in their folder.",
-   ex:"<i>like in a browser</i>\nCtrl+Shift+T is taken here, so another shortcut",
-   why:"A wrong click costs nothing any more. Bringing agents back is something we can do already." },
+   why:"A wrong click costs nothing any more. Bringing agents back is something we can do already. Ctrl+Shift+T is taken here, so it gets another shortcut." },
  { t:"Open a server's localhost link", from:"Rex, Herdr", size:"1 to 2 days", say:"Later",
    now:"An agent on your server starts a website on localhost:5173. The link does not open on your PC.",
    then:"Ctrl+click asks once, and then the page opens in your browser, through the connection that is there anyway.",
-   ex:"http://localhost:5173  <i>on the server</i>\n→ opens in the browser on your PC",
    why:"Very handy with servers. But we decided on purpose that no port of a server is forwarded, so you would have to change that rule." },
  { t:"Servers are back at once after sleep", from:"Herdr", size:"a few hours", say:"Yes",
    now:"After the PC wakes up, zookeepr notices the dead connection and tries again after a pause.",
    then:"It connects again the moment the PC wakes up. Compressed data may also help on slow connections.",
-   ex:"<i>laptop opened</i>  →  server connected",
    why:"Small and pleasant. The compression has to be measured first: at home it could even slow things down." },
  { t:"Windows PCs as servers", from:"Herdr", size:"trial 1 to 2 days, then more", say:"Later",
    now:"Only Linux servers. We did not know whether programs on Windows survive the end of the connection.",
    then:"Herdr's code shows a way: we join the zookeepr that already runs on that PC, instead of starting a second one.",
-   ex:"<i>this PC</i>  →  ssh  →  <i>zookeepr on the other Windows PC</i>",
    why:"Already planned after the web app. The research makes it easier, but some questions stay open." },
  { t:"Programs may copy to your clipboard", from:"Rex", size:"a few hours", say:"Yes",
    now:"When a program in the terminal copies something itself, such as vim or tmux on a server, it does not reach your clipboard.",
    then:"It does. Reading your clipboard stays forbidden.",
-   ex:"<i>server: copied in vim</i>\n<i>PC:</i>     Ctrl+V pastes it",
    why:"Useful above all on servers. The risk: a crafted text could put something into your clipboard. So only from the tab you are looking at, with a size limit and a switch." },
  { t:"Less memory with many tabs", from:"Rex", size:"a few hours, measure first", say:"Yes",
    now:"A tab with a full history takes about 9 MB in the background.",
    then:"The history of quiet tabs is compressed.",
-   ex:"<i>the terminal engine we use can do it already, we just never call it</i>",
    why:"Cheap to try. If it does not save much, we leave it." },
  { t:"Four rules for the web app", from:"Pi roam, Herdr", size:"a few hours each", say:"Yes",
    now:"The web app is only planned. These four things were missing in the plan or not good enough.",
@@ -133,9 +179,10 @@ const pages = [
   <tr><td>Control by agents</td><td class="yes">start, send, wait, worktrees</td><td class="mid">terminals yes, agents no</td><td class="yes">yes</td></tr>
   <tr><td>Keys and waiting for any program</td><td class="no">missing</td><td class="yes">yes</td><td class="yes">waiting yes</td></tr></table>
   <p class="take">We are ahead in keeping programs alive. The others are ahead in small tools for agents and in details of remote connections. That is where most of the ideas come from.</p>`,
+ `<h2>Where the ideas belong</h2>${map}`,
  ...ideas.map((d,i)=>`<div class="tags"><span>Idea ${i+1} of ${ideas.length}</span><span>From: ${d.from}</span><span>Effort: ${d.size}</span></div>
   <h2>${d.t}</h2>
-  <div class="two"><div class="box"><h3>Today</h3>${d.now}</div><div class="box new"><h3>With it</h3>${d.then}</div></div>
+  <div class="two"><div class="box"><h3>Today</h3>${pics[i][0]}${d.now}</div><div class="box new"><h3>With it</h3>${pics[i][1]}${d.then}</div></div>
   ${d.ex?`<pre>${d.ex}</pre>`:""}
   <p class="take"><b>My suggestion: ${d.say}.</b> ${d.why}</p>${d.note?`<p class="note">${d.note}</p>`:""}
   <div class="vote" data-i="${i}"><button>Yes</button><button>Later</button><button>No</button></div>`),
@@ -159,7 +206,7 @@ main.innerHTML = pages.map(p => `<section class="slide">${p}</section>`).join(""
 pages.forEach((_, i) => { const b = document.createElement("button"); b.setAttribute("aria-label", "Page " + (i + 1)); b.onclick = () => go(i); dots.append(b) });
 function draw() {
   document.querySelectorAll(".slide").forEach((s, i) => s.classList.toggle("on", i === at));
-  [...dots.children].forEach((b, i) => { b.className = votes[i - 2] ? "v-" + votes[i - 2] : ""; b.setAttribute("aria-current", i === at) });
+  [...dots.children].forEach((b, i) => { b.className = votes[i - 3] ? "v-" + votes[i - 3] : ""; b.setAttribute("aria-current", i === at) });
   document.querySelectorAll(".vote[data-i] button").forEach(b => b.setAttribute("aria-pressed", votes[b.parentNode.dataset.i] === b.textContent));
   $("#back").disabled = at === 0; $("#next").disabled = at === pages.length - 1;
   $("#where").textContent = `${at + 1} / ${pages.length}`;
@@ -174,7 +221,7 @@ $("#copy").onclick = () => { const l = $("#list"); l.select(); document.execComm
 addEventListener("keydown", e => {
   if (e.target.tagName === "TEXTAREA" || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === "ArrowRight") go(at + 1); else if (e.key === "ArrowLeft") go(at - 1);
-  else if ("123".includes(e.key) && ideas[at - 2]) vote(at - 2, ["Yes", "Later", "No"][e.key - 1]);
+  else if ("123".includes(e.key) && ideas[at - 3]) vote(at - 3, ["Yes", "Later", "No"][e.key - 1]);
 });
 draw();
 </script>
