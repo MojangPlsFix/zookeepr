@@ -6,8 +6,12 @@
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use super::{Holder, State, platform, rules};
+
+/// Until a folder that is being removed is gone: Windows still names it for a moment.
+const GOING: Duration = Duration::from_millis(500);
 
 impl Holder {
     /// Whether a core can still find and reach this holder: its record and its socket are there.
@@ -36,9 +40,7 @@ impl Holder {
             let watch = match platform::sys_watch_dir(run) {
                 Ok(watch) => Arc::new(watch),
                 Err(err) => {
-                    eprintln!("zookeepr core holder: cannot watch {}: {err}", run.display());
-                    // The next controller that leaves has it tried again.
-                    drop(self.wait_while(|st| st.ctl.is_none()));
+                    self.unwatched(run, &err);
                     continue;
                 }
             };
@@ -53,11 +55,21 @@ impl Holder {
                 }
                 drop(st);
                 if let Err(err) = watch.wait() {
-                    eprintln!("zookeepr core holder: watching {}: {err}", run.display());
-                    return;
+                    self.lock().watch = None;
+                    self.unwatched(run, &err);
+                    break;
                 }
             }
         }
+    }
+
+    /// The run dir cannot be watched, most likely because it is gone or just goes: then nothing will ever connect. Else the
+    /// next controller that leaves has it tried again.
+    fn unwatched(&self, run: &Path, err: &io::Error) {
+        eprintln!("zookeepr core holder: cannot watch {}: {err}", run.display());
+        std::thread::sleep(GOING);
+        self.end_if_unreachable(self.lock());
+        drop(self.wait_while(|st| st.ctl.is_none()));
     }
 
     fn wait_while(&self, on: impl Fn(&State) -> bool) -> MutexGuard<'_, State> {

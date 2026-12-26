@@ -244,6 +244,9 @@ mod tests {
         assert!(sys_end_session(process), "nothing proves that it is the updater's");
         assert!(sys_session_runs(process), "ended");
         rustix::process::kill_process(left, Signal::KILL).unwrap();
-        assert!(sys_end_session((process.0, process.1 + 1)));
+        // Killed, it counts until the kernel is through with it.
+        while !sys_end_session((process.0, process.1 + 1)) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 }
