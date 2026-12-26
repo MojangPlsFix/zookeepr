@@ -723,3 +723,74 @@ fn a_panic_of_a_held_terminals_delivery_ends_it_as_lost() {
     drop(session);
     assert_eq!(exited.try_iter().count(), 0, "a second exit");
 }
+
+/// A planned handover of terminals `t_1` and `t_2`, whose screens have `first` bytes and one, to a holder that listens on
+/// while `lives`; `cut_at` is the frame at which its connection breaks off. Returns the terminals that stay running, and
+/// the frames the holder got.
+fn handed(first: usize, lives: bool, cut_at: Option<u8>) -> (Vec<String>, Vec<(u8, u32)>) {
+    let pair = Pair::new();
+    let link = Arc::new(link(&pair.core));
+    let mut holders = holders(&link);
+    let holders_mut = Arc::get_mut(&mut holders).expect("unshared");
+    holders_mut.layout.run = pair.dir.clone();
+    link.leaving.store(true, Ordering::Release);
+    for (id, name) in [(1, "t_1"), (2, "t_2")] {
+        drop(unclaimed(&link, id, name, false));
+    }
+    let socket = super::super::socket_path(&holders.layout, "abc123");
+    let listener = lives.then(|| platform::sys_bind_owner_only(&socket).expect("bind"));
+    let mut stream = platform::sys_try_clone(&pair.holder).expect("clone");
+    let holder = thread::spawn(move || {
+        let mut got = Vec::new();
+        while let Some(frame) = proto::read(&mut stream).expect("a frame") {
+            got.push((frame.kind, frame.id));
+            if Some(frame.kind) == cut_at {
+                break;
+            }
+            let answer = match frame.kind {
+                proto::GOODBYE => proto::BYE,
+                proto::DONE => proto::STORED,
+                _ => continue,
+            };
+            stream.write_all(&proto::frame(answer, 0, &[])).expect("answer");
+            if answer == proto::STORED {
+                break;
+            }
+        }
+        let _ = platform::sys_shutdown(&stream);
+        got
+    });
+    let (reading, reader) = (Arc::clone(&link), platform::sys_try_clone(&pair.core).expect("clone"));
+    let read_thread = thread::spawn(move || read(&reading, reader, &OnceLock::new()));
+    let screens = |name: &str| {
+        Some(Screen {
+            cols: 80,
+            rows: 24,
+            paint: vec![b' '; if name == "t_1" { first } else { 1 }],
+        })
+    };
+    let mut kept: Vec<String> = holders.hand_over(&|| {}, &screens).into_iter().collect();
+    kept.sort();
+    let mut got = holder.join().expect("holder");
+    read_thread.join().expect("reader");
+    got.sort_unstable();
+    drop(listener);
+    (kept, got)
+}
+
+/// AC-CORE-64: neither a screen over the limit nor a connection that breaks off at any step makes the next core end a program
+/// that its holder still runs; a holder that died has nothing to adopt.
+#[test]
+fn a_handover_that_fails_costs_no_running_program() {
+    let both = ["t_1", "t_2"];
+    let (kept, got) = handed(proto::MAX_PAYLOAD, true, None);
+    assert_eq!(kept, both);
+    // An older holder drops the controller for a frame over the limit: it never gets one.
+    let mut sound = [(proto::GOODBYE, 0), (proto::SCREEN, 2), (proto::DONE, 0)];
+    sound.sort_unstable();
+    assert_eq!(got, sound);
+    for step in [proto::GOODBYE, proto::SCREEN, proto::DONE] {
+        assert_eq!(handed(1, true, Some(step)).0, both, "cut at {step}");
+        assert_eq!(handed(1, false, Some(step)).0, [""; 0], "the holder died at {step}");
+    }
+}

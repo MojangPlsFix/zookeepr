@@ -56,6 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A Windows terminal keeps its lines in place when the window grows, so the next command is no longer drawn over old output.
 - Uninstalling with --purge or -Purge deletes only what is zookeepr's, also where its folders are links or lie elsewhere.
 - With the window closed, zookeepr no longer starts a WSL distro again that you stopped, for example with `wsl --shutdown`.
+- A restart or an update of zookeepr no longer ends your running programs when one terminal's screen is too large to carry over.
 - Shutting down the PC leaves no errors about lost terminals, and an agent that the shutdown ended comes back.
 - A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
 - The tray menu is dark when Windows is.

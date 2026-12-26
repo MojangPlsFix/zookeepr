@@ -80,6 +80,19 @@ fn an_oversized_payload_is_refused_before_it_is_read() {
 }
 
 #[test]
+fn an_oversized_screen_costs_only_itself() {
+    let mut bytes = frame(SCREEN, 3, &vec![0; MAX_PAYLOAD + 1]);
+    bytes.extend(frame(DONE, 0, &[]));
+    let mut stream = bytes.as_slice();
+    let screen = read(&mut stream).unwrap().unwrap();
+    assert_eq!((screen.kind, screen.id), (SCREEN, 3));
+    assert!(Screen::decode(&screen.payload).is_none());
+    assert_eq!(read(&mut stream).unwrap().unwrap().kind, DONE);
+    let cut = read(&mut &bytes[..MAX_PAYLOAD]).unwrap_err();
+    assert_eq!(cut.kind(), io::ErrorKind::UnexpectedEof);
+}
+
+#[test]
 fn spawn_carries_any_bytes_as_hex() {
     let spawn = Spawn {
         name: "t_1".to_owned(),

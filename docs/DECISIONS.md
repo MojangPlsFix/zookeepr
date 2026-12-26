@@ -2756,3 +2756,12 @@ stands against ideas 7 and 11.
 - **A closed tab is kept** as a note of its session or folder, not as a program: the last 20, at most 7 days, over a restart too. Both numbers are
   settings ("yes, also maybe add options for the user to decide").
 
+## A failed handover ends no program (agent, 2026-12-26)
+
+- **What went wrong:** one screen over the 64 MiB of a holder frame made the holder drop the core in the middle of a planned restart. The core
+  then took every terminal of that holder for lost, and the next one ended their programs because no record said that they run.
+- **Now a failed handover costs screens, never programs.** The core sends no screen over the limit, and a holder skips one. When the
+  connection breaks off, the core asks for up to a second whether the holder still listens: if so, its terminals stay running for the next
+  core, which rebuilds them from the output tail as after a crash; if not, they are lost and resume.
+- **A lost record whose program still runs in a holder takes it back** instead of having it ended and resumed: an older core may have left
+  such a record. One whose program ended resumes as before.

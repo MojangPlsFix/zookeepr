@@ -191,15 +191,19 @@ pub fn holder_use(holder_build: &str, own_build: &str, draining: bool, have_curr
 /// What a held terminal the core finds at its start becomes, by the state of its record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Adopt {
-    /// Its record is running: it shows again with the program it runs.
+    /// Its program runs on, or ended while the record says it runs: it shows again.
     Adopt,
-    /// Nobody can address it (no record, or one that ended, was stopped or closed): it is killed and released.
+    /// Nobody can address it (no record, or one that ended, was stopped or closed), or it is lost and its program did
+    /// end: it is killed and released.
     Kill,
 }
 
-pub fn adopt(record: Option<&TermState>) -> Adopt {
+/// A record the last core left `lost` although the program runs on (its handover failed) takes it back: a resume would
+/// first have to end it.
+pub fn adopt(record: Option<&TermState>, ended: bool) -> Adopt {
     match record {
         Some(TermState::Running) => Adopt::Adopt,
+        Some(TermState::Lost) if !ended => Adopt::Adopt,
         _ => Adopt::Kill,
     }
 }

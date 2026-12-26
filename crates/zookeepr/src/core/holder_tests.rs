@@ -189,20 +189,23 @@ fn only_the_first_holder_of_the_own_build_is_current() {
 }
 
 #[test]
-fn only_running_records_are_adopted() {
-    assert_eq!(adopt(Some(&TermState::Running)), Adopt::Adopt);
+fn only_running_records_and_lost_ones_that_run_are_adopted() {
+    for ended in [false, true] {
+        assert_eq!(adopt(Some(&TermState::Running), ended), Adopt::Adopt);
+    }
+    assert_eq!(adopt(Some(&TermState::Lost), false), Adopt::Adopt);
+    assert_eq!(adopt(Some(&TermState::Lost), true), Adopt::Kill, "it resumes");
     for state in [
         TermState::Pending,
         TermState::Backoff,
-        TermState::Lost,
         TermState::Exited { code: Some(0) },
         TermState::Stopped {
             reason: "user".to_owned(),
         },
     ] {
-        assert_eq!(adopt(Some(&state)), Adopt::Kill, "{state:?}");
+        assert_eq!(adopt(Some(&state), false), Adopt::Kill, "{state:?}");
     }
-    assert_eq!(adopt(None), Adopt::Kill);
+    assert_eq!(adopt(None, false), Adopt::Kill);
 }
 
 #[test]

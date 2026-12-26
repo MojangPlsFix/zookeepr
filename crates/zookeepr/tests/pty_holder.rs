@@ -228,6 +228,105 @@ exec sleep 1000";
     wait("told 2 GOK");
 }
 
+/// AC-CORE-64: an earlier core whose handover failed left the record of a running program `lost`: the next one shows the
+/// program instead of ending it.
+#[test]
+fn a_lost_record_takes_its_running_program_back() {
+    let (inst, cwd) = instance();
+    let (t, pid, _) = held_ticker(&inst, &cwd);
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    let path = inst.state().join("workspace.json");
+    let mut doc = inst.workspace_json().expect("workspace.json");
+    assert_eq!(doc["terminals"][0]["id"], t.as_str());
+    doc["terminals"][0]["state"] = json!({"type": "lost"});
+    std::fs::write(&path, doc.to_string()).expect("workspace.json");
+    inst.start_daemon_direct();
+    let last = *ticks(&wait_ticks(&inst, &t, 1)).last().unwrap();
+    let screen = wait_ticks(&inst, &t, last + 2);
+    assert_eq!(ticker_pid(&screen), pid, "the same program runs on");
+    assert_consecutive(&screen);
+    assert_eq!(
+        inst.workspace_json().unwrap()["terminals"][0]["state"],
+        json!({"type": "running"})
+    );
+}
+
+/// Starts `core restart` while the holder of `inst` stands still, so the handover waits for it.
+#[cfg(target_os = "linux")]
+fn restarting(inst: &Instance) -> (procs::ProcInfo, std::thread::JoinHandle<Value>) {
+    let holder = inst.home().holder_processes().remove(0);
+    assert!(procs::signal(
+        holder.pid,
+        holder.stat.start,
+        rustix::process::Signal::STOP
+    ));
+    let cli = inst.cli();
+    let restart = std::thread::spawn(move || cli.args(["core", "restart"]).run().assert_ok().clone());
+    wait_for("the handover", PATIENCE, || {
+        inst.home().core_log().contains("core serve draining").then_some(())
+    });
+    (holder, restart)
+}
+
+/// AC-CORE-64: the holder's connection to the core breaks off in the middle of a planned restart, and the holder lives.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_cut_in_the_handover_keeps_the_programs() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    use zookeepr::core::holder_proto as proto;
+
+    let (inst, cwd) = instance();
+    let (t, pid, _) = held_ticker(&inst, &cwd);
+    let shell = new_terminal(&inst, &cwd, &[]);
+    echo_works(&inst, &shell, "before");
+    let run = inst.layout().run.clone();
+    let (holder, restart) = restarting(&inst);
+    // The holder cuts its controller off for another one, which leaves without a handover.
+    let record = std::fs::read_dir(&run).unwrap().flatten().map(|e| e.path());
+    let record = record
+        .into_iter()
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .unwrap();
+    let token = serde_json::from_slice::<Value>(&std::fs::read(&record).unwrap()).unwrap()["token"].clone();
+    let mut other = UnixStream::connect(record.with_extension("")).unwrap();
+    let hello = json!({"version": proto::VERSION, "token": token});
+    other.write_all(&proto::json(proto::HELLO, 0, &hello)).unwrap();
+    assert!(procs::signal(
+        holder.pid,
+        holder.stat.start,
+        rustix::process::Signal::CONT
+    ));
+    other.read_exact(&mut [0; 1]).unwrap();
+    drop(other);
+    assert_eq!(restart.join().unwrap()["restarted"], true);
+    let last = *ticks(&wait_ticks(&inst, &t, 1)).last().unwrap();
+    let screen = wait_ticks(&inst, &t, last + 2);
+    assert_eq!(ticker_pid(&screen), pid, "the same program runs on");
+    assert_consecutive(&screen);
+    echo_works(&inst, &shell, "after");
+}
+
+/// AC-CORE-64: the holder dies in the middle of a planned restart: nothing is left to adopt, and the shell resumes.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_holder_killed_in_the_handover_loses_its_terminals_and_they_resume() {
+    let (inst, cwd) = instance();
+    let shell = new_terminal(&inst, &cwd, &[]);
+    echo_works(&inst, &shell, "before");
+    let (holder, restart) = restarting(&inst);
+    assert!(procs::kill9(holder.pid, holder.stat.start));
+    assert_eq!(restart.join().unwrap()["restarted"], true);
+    wait_for("the shell resumed", PATIENCE, || {
+        (state(&inst, &shell) == "running").then_some(())
+    });
+    assert_ne!(inst.home().holder_processes().remove(0).pid, holder.pid);
+    echo_works(&inst, &shell, "after");
+}
+
 #[test]
 fn a_restart_keeps_the_launch_file_an_adopted_shell_still_needs() {
     // A resumed shell whose rc file has not run `zookeepr __resume` yet survives the restart with its program: its
