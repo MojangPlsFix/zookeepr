@@ -461,7 +461,7 @@ pub struct RootView {
     chooser: Option<Chooser>,
     /// The environment whose menu is the open palette.
     menu_env: Option<String>,
-    /// The project whose menu is the open palette.
+    /// The project of the tree row whose menu is the open palette.
     menu_project: Option<String>,
     /// Where the rows of the open search go.
     search: Option<Search>,

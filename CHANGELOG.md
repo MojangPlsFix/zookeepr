@@ -36,7 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Agents can read and change settings with `zookeepr config`, such as the font size or a shortcut. You see each change.
 - OpenCode 1 and 2 as an agent, like Claude Code: new tab, status, image paste, updates, and back in its session after a restart.
 - Pictures and files up to 1 GiB pasted or dropped into a terminal on a server are sent there, with progress and Cancel, and their path is typed.
-- Right-click a project to create a worktree in it.
+- Right-click a project or a worktree to create a worktree there.
 
 ### Changed
 

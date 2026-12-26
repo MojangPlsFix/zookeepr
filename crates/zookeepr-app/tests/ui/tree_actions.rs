@@ -296,7 +296,7 @@ fn ac_tree_12_more_without_a_prior_move() {
 }
 
 /// AC-TREE-12 against base-c3's FakeCore: `+` on a project (or on one of its worktrees) opens `New worktree ›` for
-/// that project, not the current worktree's, and so does `New worktree…` in a project's right-click menu; `⋯` lists the
+/// that project, not the current worktree's, and so does `New worktree…` in the row's right-click menu; `⋯` lists the
 /// connected row actions too (remove, reveal).
 #[test]
 fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
@@ -344,6 +344,7 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
             let root = root_of(&mut driver);
             let rows = driver.cx.update(|cx| palette(root.read(cx), cx).map(|(_, rows)| rows));
             let want = [
+                "worktree.create",
                 "worktree.rename",
                 "worktree.move",
                 "worktree.remove",
@@ -352,6 +353,14 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
                 "worktree.move_down",
             ];
             assert_eq!(rows, Some(want.map(String::from).to_vec()));
+            driver.keys("escape");
+            let other = id("w_herdr_main");
+            driver.right_click(&row(&other)).keys("enter");
+            assert_eq!(
+                step_project(&mut driver),
+                Some(id("p_herdr_app")),
+                "the clicked worktree's"
+            );
             driver.keys("escape");
             let current = driver.cx.update(|cx| {
                 root.read(cx)
