@@ -48,7 +48,7 @@ const IN_TEXT_BYTES: usize = 208;
 /// How many pictures of one z show on exactly the same cells. A program that draws an animation this way leaves every frame
 /// behind; more than one stays for what shines through, and for a viewer to show while it waits for the newest.
 const LAYERS_MAX: usize = 4;
-/// Among how many of the newest stamps those are looked for.
+/// How many stamps after the first of those they are still looked for.
 const LAYERS_AMONG: usize = 64;
 /// The numbers of the stamps placed at a cell. A program's own are where its text says so, under the program's number.
 const STAMP_IDS: std::ops::RangeInclusive<u32> = 0xe000_0000..=0xffff_fffe;
@@ -545,7 +545,7 @@ impl Pictures {
                 io.stamp(vt, &picture::delete(gone));
             }
             let z = keys.signed(b'z');
-            let newest = on.stamps.keys().nth_back(LAYERS_AMONG - 1).or(on.stamps.keys().next());
+            let newest = on.stamps.keys().nth_back(LAYERS_AMONG).or(on.stamps.keys().next());
             let under = newest.map_or_else(Vec::new, |&first| spot.under(vt, first, z));
             for &gone in &under[..under.len().saturating_sub(LAYERS_MAX - 1)] {
                 on.stamps.remove(&gone);

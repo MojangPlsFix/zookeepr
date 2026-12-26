@@ -171,6 +171,23 @@ fn an_animation_leaves_a_few_frames() {
     assert_eq!(rig.vt.stamps().expect("stamps").len(), LAYERS_MAX + 8);
 }
 
+/// The frames under a new one are found while other pictures come between, up to a number of them.
+#[test]
+fn frames_are_found_among_others() {
+    for (between, stay) in [(LAYERS_AMONG - 3, LAYERS_MAX), (LAYERS_AMONG - 2, LAYERS_MAX + 1)] {
+        let mut rig = Rig::new();
+        rig.send("a=t,f=100,q=2,i=1", &png(10, 20));
+        for _ in 0..LAYERS_MAX {
+            rig.send("a=p,i=1,q=2,C=1", b"");
+        }
+        for z in 1..=between {
+            rig.send(&format!("a=p,i=1,q=2,C=1,z={z}"), b"");
+        }
+        rig.send("a=p,i=1,q=2,C=1", b"");
+        assert_eq!(rig.widths().len(), between + stay);
+    }
+}
+
 /// The app's mirror has the default scrollback, whatever the core's: places the core dropped with its own do not take the
 /// room of new ones there.
 #[test]

@@ -325,6 +325,70 @@ fn parts_of_pictures_on_the_screen_have_a_limit() {
     assert!(left(9) && left(8) && !left(1), "the last in line go");
 }
 
+/// Which file goes: one whose pixels are made before one that still waits for them, and never the one of which a part came.
+#[test]
+fn a_file_goes_once_its_pixels_are_made() {
+    const MIB: usize = 1 << 20;
+    assert_eq!(FILES_NEEDED_MAX, 48 * MIB);
+    let now = Instant::now();
+    let here = |pictures: &Pictures<u32>| {
+        let mut here: Vec<u8> = pictures.files.keys().map(|id| id.key.0[0]).collect();
+        here.sort_unstable();
+        here
+    };
+    let come = |pictures: &mut Pictures<u32>, n: u8, mib: usize| {
+        let ask = asked(pictures, now);
+        assert_eq!(ask.len(), 1);
+        assert_eq!((ask[0].1, ask[0].2), (n, 0));
+        pictures.arrived(0, key(n), Some(&part(mib * MIB, &vec![0; mib * MIB])), now);
+    };
+    for again in [false, true] {
+        let mut pictures = Pictures::<u32>::default();
+        paint(&mut pictures, 0, &[(1, SIZE)]);
+        come(&mut pictures, 1, 14);
+        let job = pictures.next_job().expect("a job");
+        pictures.made(&job, Some(1));
+        let mut wants = vec![(1, SIZE), (2, SIZE), (3, SIZE)];
+        if again {
+            wants.push((1, (20, 20)));
+        }
+        paint(&mut pictures, 0, &wants);
+        come(&mut pictures, 2, 10);
+        assert_eq!(here(&pictures), [1, 2]);
+        come(&mut pictures, 3, 20);
+        // Needed in another size it waits for its pixels like the others.
+        let left: &[u8] = if again { &[1, 2, 3] } else { &[2, 3] };
+        assert_eq!(here(&pictures), left);
+    }
+    // Shown no more, but it is the one that comes.
+    let mut pictures = Pictures::<u32>::default();
+    paint(&mut pictures, 0, &[(2, SIZE)]);
+    come(&mut pictures, 2, 20);
+    let job = pictures.next_job().expect("a job");
+    pictures.made(&job, Some(2));
+    paint(&mut pictures, 0, &[(1, SIZE)]);
+    assert_eq!(asked(&mut pictures, now), [(0, 1, 0)]);
+    paint(&mut pictures, 0, &[(2, SIZE)]);
+    pictures.arrived(0, key(1), Some(&part(14 * MIB, &vec![0; 14 * MIB])), now);
+    assert_eq!(here(&pictures), [1]);
+}
+
+/// The next one goes on beside one that waits for its pixels, as long as both fit.
+#[test]
+fn two_that_just_fit_come_together() {
+    let now = Instant::now();
+    let half = FILES_MAX / 2;
+    for (size, goes_on) in [(half, true), (half + 1, false)] {
+        let mut pictures = Pictures::<u32>::default();
+        paint(&mut pictures, 0, &[(1, SIZE), (2, SIZE)]);
+        pictures.asks(now);
+        pictures.arrived(0, key(1), Some(&part(half, &vec![0; half])), now);
+        assert_eq!(asked(&mut pictures, now), [(0, 2, 0)]);
+        pictures.arrived(0, key(2), Some(&part(size, &[0; 9])), now);
+        assert_eq!(!asked(&mut pictures, now).is_empty(), goes_on, "{size}");
+    }
+}
+
 /// Two that do not fit together wait for each other, and neither is asked for twice.
 #[test]
 fn two_large_pictures_come_once_each() {

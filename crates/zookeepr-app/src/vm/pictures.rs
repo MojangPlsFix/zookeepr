@@ -164,7 +164,7 @@ impl<I: Clone> Pictures<I> {
                     continue;
                 }
                 // One of them would have to go for it, and then come again for this one to go.
-                Some(Kept::Coming { size, .. }) if waiting > 0 && waiting + size > FILES_MAX => continue,
+                Some(Kept::Coming { size, .. }) if waiting + size > FILES_MAX => continue,
                 _ => {}
             }
             let file = self.files.entry(*id).or_insert(Kept::Missing(None));
