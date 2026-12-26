@@ -52,7 +52,10 @@ decisions and acceptance, Windows/WSL behaviour, test gaps, security.
 
 ## Disk
 
-- A Windows debug target is tens of GB. At most one Windows clone per agent, named `C:\dev\zk-<agent>`
+- One state of the code is about 8 GB of `target/`, on Windows too, and cargo keeps every earlier one. `ci/win.sh run` and
+  `ci/agent.sh env` delete what a later build replaced (`ci/target-prune.py`, not while a cargo builds there); in the Windows
+  clone all builds go above 40 GB, so that the next one is cold.
+- At most one Windows clone per agent, named `C:\dev\zk-<agent>`
   (`WIN_CLONE`/`WIN_BARE`), deleted when the task ends.
 - `just gc` removes every mutation tree and agent target under `target/` and every `C:\dev\zk-*`. Don't run it while an
   agent is still working.
