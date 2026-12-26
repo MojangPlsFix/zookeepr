@@ -191,7 +191,7 @@ Right-click an icon, or use `⋯` beside the environment's name, to give it its 
 
 Selecting a WSL distro that is not running asks before starting it; zookeepr never boots a distro by itself except at login, when it starts the distros that had live agents. The first connection copies zookeepr's Linux core into the distro (`~/.local/share/zookeepr`), and checks it on every start. Nothing needs installing inside WSL. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
 
-A core stays running while it has terminals. A core with no terminals and no app connected exits after 60 seconds.
+A core stays running while it has terminals. A core with no terminals and no app connected exits after 60 seconds. In a WSL distro with systemd it stays, and keeps the distro running, while something you [left running outside its tab](#quit-semantics) still runs.
 
 ### Linux servers over SSH
 
@@ -285,7 +285,7 @@ The command is a list, or a line that is split at spaces (quotes keep a part tog
 
 ## Quit semantics
 
-Closing zookeepr's window ends nothing. Only **Quit zookeepr** and `zookeepr core stop` stop your terminals, and both bring them back at the next start.
+Closing zookeepr's window ends nothing. **Quit zookeepr** and `zookeepr core stop` stop your terminals, and both bring them back at the next start.
 
 | You do | The app | Terminals on this computer |
 |---|---|---|
@@ -298,9 +298,11 @@ Closing zookeepr's window ends nothing. Only **Quit zookeepr** and `zookeepr cor
 | `zookeepr core stop` | stays, and shows them as stopped with **Start again** | the same |
 | `zookeepr core stop --no-resume` | the same | stop, and do **not** come back by themselves |
 
-Quit asks first when something would be lost: an agent in the middle of its work, an agent that does not come back by itself, a program that runs in a terminal, or one that you started there with `nohup`, `setsid` or `tmux` and that would outlive its tab. The question offers **Quit, keep them running** too. What runs on your servers always goes on; to stop it, run `zookeepr core stop --force` in a terminal there.
+Quit asks first when something would be lost: an agent in the middle of its work, an agent that does not come back by itself, a program that runs in a terminal, or one that you left running outside its tab (see below). The question offers **Quit, keep them running** too. What runs on your servers always goes on; to stop it, run `zookeepr core stop --force` in a terminal there.
 
-Programs that end by themselves are never restarted. Closing a *tab* ends its terminal.
+Programs that end by themselves are never restarted. Closing a *tab* ends its terminal and asks first when a program runs in it, also in the background.
+
+**What you start with `nohup`, `setsid` or `tmux`** outlives its tab on Linux, in WSL and on servers. It also goes on when you close the window or your last tab. Where systemd runs for your user, as on most Linux systems and in new WSL distros, Quit and `zookeepr core stop` end it: Quit asks first, and `core stop` names it in its answer. Without systemd it goes on after them too; in WSL only until Windows stops the distro, which zookeepr does not prevent once your last tab there and the window are closed. On Windows it ends with its tab, like everything else that was started there.
 
 The tray menu also names the agents that need you, longest waiting first; a click opens that tab. Below them are the counts of the others and each provider's tightest usage limit. The tray icon has a dot while an agent waits for you.
 

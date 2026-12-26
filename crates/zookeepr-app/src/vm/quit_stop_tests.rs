@@ -268,6 +268,9 @@ fn what_runs_outside_the_terminals_is_asked_about() {
     let both = "2 programs (tmux, train.sh) end and do not come back by themselves.";
     assert_eq!(quits(&[shell()], false), format!("{both} Everything else comes back."));
     assert_eq!(quits(&[], true), both);
+    // The client in a tab is not a second one, and nothing of its own.
+    assert!(quits(&[runs("tmux: client")], false).starts_with(both));
+    assert!(stake(&[runs("tmux: client")], true).is_nothing());
 }
 
 /// An agent that never said what it does may be at work.
