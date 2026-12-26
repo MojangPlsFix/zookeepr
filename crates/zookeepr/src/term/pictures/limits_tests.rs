@@ -38,6 +38,13 @@ fn a_flood_leaves_the_newest() {
     assert_eq!(on(&rig), (0, STAMP_PLACES_MAX, [9998, 9999]), "again is not one more");
     rig.feed(b"\x1b_Ga=p,i=1029,q=2,C=1\x1b\\");
     assert_eq!(on(&rig), (1, STAMP_PLACES_MAX - 1, [9997, 9999]));
+    rig.feed(b"\x1b_Ga=p,U=1,c=1,r=1,i=1029,q=2,p=1\x1b\\");
+    let newest = [9996, 1];
+    assert_eq!(
+        on(&rig),
+        (1, STAMP_PLACES_MAX - 1, newest),
+        "the one at a cell came later"
+    );
     assert_eq!(rig.vt.stamps().expect("stamps").len(), STAMP_PLACES_MAX);
     assert_eq!(rig.viewer.stamps().expect("stamps").len(), STAMP_PLACES_MAX);
 }
@@ -72,9 +79,13 @@ fn the_oldest_places_go_until_there_is_room() {
     assert_eq!((gone, left(&on)), (vec![picture::delete(100)], (9, 10)));
     let gone = on.make_room(STAMP_BYTES_MAX - taken + 1000 + 1);
     assert_eq!((gone, left(&on)), (vec![picture::delete_placement(2, 100)], (9, 9)));
-    let gone = on.make_room(STAMP_BYTES_MAX - taken + 1000 + IN_TEXT_BYTES + 1000 + IN_TEXT_BYTES);
-    let both = vec![picture::delete(101), picture::delete_placement(2, 101)];
-    assert_eq!((gone, left(&on)), (both, (8, 8)));
+    let gone = on.make_room(STAMP_BYTES_MAX - taken + 1000 + IN_TEXT_BYTES + 1000 + IN_TEXT_BYTES + 1);
+    let three = vec![
+        picture::delete(101),
+        picture::delete_placement(2, 101),
+        picture::delete(102),
+    ];
+    assert_eq!((gone, left(&on)), (three, (7, 8)));
 
     // By their number.
     let mut on = screen(0, STAMP_PLACES_MAX as u32 - 1);
@@ -115,14 +126,14 @@ fn a_place_in_the_text_again_sends_no_stamp_again() {
         let out = String::from_utf8_lossy(&out).into_owned();
         let left = rig.pictures.state.screens[0].in_text.len();
         assert_eq!(rig.vt.stamps().expect("stamps").len(), left);
-        (out.matches("a=t").count(), out.matches("a=p").count(), left)
+        (["a=t", "a=p", "a=d"].map(|command| out.matches(command).count()), left)
     };
-    assert_eq!(place("p,U=1,c=2,r=1,p=5"), (1, 1, 1));
-    assert_eq!(place("p,U=1,c=2,r=1,p=5"), (0, 1, 1));
-    assert_eq!(place("p,U=1,c=2,r=1,p=6"), (0, 1, 2));
-    assert_eq!(place("d,d=i,p=7"), (0, 0, 2));
-    assert_eq!(place("d,d=i,p=5"), (0, 0, 1));
-    assert_eq!(place("d,d=i,p=6"), (0, 0, 0));
+    assert_eq!(place("p,U=1,c=2,r=1,p=5"), ([1, 1, 0], 1));
+    assert_eq!(place("p,U=1,c=2,r=1,p=5"), ([0, 1, 0], 1));
+    assert_eq!(place("p,U=1,c=2,r=1,p=6"), ([0, 1, 0], 2));
+    assert_eq!(place("d,d=i,p=7"), ([0, 0, 0], 2));
+    assert_eq!(place("d,d=i,p=5"), ([0, 0, 1], 1));
+    assert_eq!(place("d,d=i,p=6"), ([0, 0, 1], 0));
 }
 
 /// A few bytes ask for a place of 2,000 rows, whose stamp has thousands: what a repaint takes of them has its limit.
