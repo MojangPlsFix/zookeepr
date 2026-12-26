@@ -31,6 +31,7 @@ use crate::core::info::DaemonInfo;
 use crate::core::lifecycle::hang_up_reason;
 use crate::core::ops::Ops;
 use crate::core::settings::Prefs;
+use crate::core::startup::Run;
 use crate::core::timer::{self, Cmd, Inbox, Recv};
 use crate::env::Probe;
 use crate::term::registry::Terminals;
@@ -280,6 +281,9 @@ pub struct StopHandle(Arc<Shared>);
 
 impl StopHandle {
     pub fn request(&self, kind: StopKind) {
+        if kind == StopKind::Signal {
+            self.0.terminals.system_stops();
+        }
         self.0.request_stop(kind);
     }
 }
@@ -485,9 +489,10 @@ impl Server {
     /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
     /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
     /// pending work (`Lifecycle::pending`). First the pasted files of terminals no record names any more go.
-    pub fn resume_start(&self, safe_mode: bool) {
+    /// `ended` are the runs a boot since the core before ended.
+    pub fn resume_start(&self, safe_mode: bool, ended: Vec<Run>) {
         self.shared.terminals.sweep_files();
-        self.shared.resumer.start(&self.shared, safe_mode);
+        self.shared.resumer.start(&self.shared, safe_mode, ended);
         self.shared.setup.sync(self.shared.prefs_now().0.resume.harness_hooks);
     }
 
@@ -813,7 +818,6 @@ mod tests {
             started_ms: 0,
             env: env_info(zookeepr_proto::layout::Platform::Linux, None, "/", None, 0),
             start_class: StartClass::Clean,
-            rebooted: false,
             safe_mode: false,
             logout_ends: false,
             persistence: Persistence::Durable,

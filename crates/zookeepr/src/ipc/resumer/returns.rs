@@ -60,7 +60,7 @@ impl World for Running<'_> {
     fn is_worktree(&self, path: &str) -> bool {
         self.0.is_worktree(path)
     }
-    fn alive(&self, _pid_start: (u32, u64)) -> bool {
+    fn alive(&self, _rec: &TerminalRec) -> bool {
         false
     }
     fn home(&self) -> &str {

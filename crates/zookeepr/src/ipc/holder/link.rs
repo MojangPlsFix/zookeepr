@@ -318,7 +318,7 @@ impl Holders {
         Ok(found)
     }
 
-    /// Whether holder `key` still listens after its takeover failed with `err`.
+    /// Whether holder `key` still listens after its connection failed with `err`.
     fn outlives(&self, key: &str, err: &io::Error) -> bool {
         let live = || super::live(&self.layout, key);
         live()
@@ -507,7 +507,9 @@ impl Holders {
 
     /// Planned restart: every holder seals its output (`goodbye` → `bye`), `flush` lets the sessions write their
     /// pending input, `screens` gives each terminal's exact screen, which the holder keeps for the next core
-    /// (`done` → `stored`). Returns the terminals whose holder still runs them: their records stay running.
+    /// (`done` → `stored`). Returns the terminals whose holder still runs them: their records stay running. A handover
+    /// that fails costs screens (the next core has the tails), never programs: a holder whose connection broke off keeps
+    /// its terminals as long as it lives.
     pub fn hand_over(&self, flush: &dyn Fn(), screens: &dyn Fn(&str) -> Option<Screen>) -> HashSet<String> {
         self.leave();
         let links: Vec<Arc<Link>> = lock(&self.links).clone();
@@ -528,9 +530,15 @@ impl Holders {
                 .collect();
             let mut sent = true;
             for (id, name) in names {
-                if let Some(screen) = screens(&name) {
-                    sent &= link.send(&proto::frame(proto::SCREEN, id, &screen.encode())).is_ok();
+                let Some(screen) = screens(&name).map(|screen| screen.encode()) else {
+                    continue;
+                };
+                if screen.len() > proto::MAX_PAYLOAD {
+                    // An older holder would drop the whole handover for it.
+                    tracing::warn!(terminal = %name, bytes = screen.len(), "its screen is too large to hand over");
+                    continue;
                 }
+                sent &= link.send(&proto::frame(proto::SCREEN, id, &screen)).is_ok();
             }
             // Before `done` leaves: `stored` may be read before this thread runs again.
             link.step(Step::Sent);
@@ -545,7 +553,13 @@ impl Holders {
         }
         links
             .iter()
-            .filter(|link| !link.dead.load(Ordering::Acquire))
+            .filter(|link| {
+                !link.dead.load(Ordering::Acquire) || {
+                    let lives = self.outlives(&link.key, &io::ErrorKind::BrokenPipe.into());
+                    tracing::warn!(holder = %link.key, lives, "the connection broke off in the handover");
+                    lives
+                }
+            })
             .flat_map(|link| {
                 lock(&link.slots)
                     .values()
@@ -590,10 +604,11 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
     for (_, waiting) in lock(&link.waiting).drain() {
         let _ = waiting.send(Err("the PTY holder is gone".to_owned()));
     }
-    let slots: Vec<Slot> = lock(&link.slots).drain().map(|(_, slot)| slot).collect();
     if link.leaving() {
+        // The handover asks whether the holder still runs what it holds.
         return;
     }
+    let slots: Vec<Slot> = lock(&link.slots).drain().map(|(_, slot)| slot).collect();
     if rules::drained(link.current.load(Ordering::Acquire), slots.len()) {
         tracing::info!(holder = %link.key, build = %link.build, %ended, "a drained holder ended after its last terminal");
         return;

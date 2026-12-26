@@ -177,6 +177,30 @@ fn a_killed_app_leaves_everything_running() {
     assert_eq!(state["core_pid"], core.pid, "{state:#}");
 }
 
+/// Waits until the shell of `id` is at rest: nothing in front of it, which `Quit zookeepr` would ask about. On Unix only once
+/// it has printed `word`-42, for its startup files run programs, not all the time. PowerShell runs none here, and a line
+/// typed before its prompt can get lost.
+fn at_rest(cli: &mut TestApp, id: &str, word: &str) {
+    let alone = |cli: &mut TestApp| {
+        let list = cli.ok("terminal.list", json!({}));
+        let mut tabs = list.as_array().expect("a list").iter();
+        tabs.any(|t| t["id"] == id && t["running"] == true && t.get("foreground").is_none())
+    };
+    if cfg!(unix) {
+        cli.ok(
+            "terminal.send",
+            json!({"id": id, "text": format!("echo {word}-$((6*7))")}),
+        );
+        eventually("the shell's answer", PATIENCE, || {
+            let screen = cli.ok("terminal.read", json!({"id": id}));
+            screen["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(&format!("{word}-42")))
+        });
+    }
+    eventually("the shell at rest", PATIENCE, || alone(cli));
+}
+
 /// AC-CORE-43, AC-MODAL-40, AC-RESUME-39: with an idle agent, a shell at its prompt and a running program, `Quit zookeepr`
 /// asks about the program alone. `Quit, keep them running` leaves everything; `Quit` ends it, and the next start brings the
 /// agent back with its conversation, and the shell and the program's tab as shells. With nothing to lose it asks no more.
@@ -202,13 +226,7 @@ fn quit_stops_everything_and_the_next_start_brings_it_back() {
     let exe = inst.helper("zk-test-block");
     let argv = [exe.to_str().expect("UTF-8"), &block.arg()];
     let program = new(&mut cli, json!({"cwd": cwd, "argv": argv, "title": "watcher"}));
-    // A shell that still starts has a program in front of it.
-    let at_prompt = |cli: &mut TestApp, id: &str| {
-        let list = cli.ok("terminal.list", json!({}));
-        let mut tabs = list.as_array().expect("a list").iter();
-        tabs.any(|t| t["id"] == id && t["running"] == true && t.get("foreground").is_none())
-    };
-    eventually("the prompt", PATIENCE, || at_prompt(&mut cli, &shell));
+    at_rest(&mut cli, &shell, "first");
     drop(cli);
     let launches = || {
         let all = inst.fake().launches().into_iter();
@@ -252,9 +270,9 @@ fn quit_stops_everything_and_the_next_start_brings_it_back() {
         ["--resume", spawned["session_id"].as_str().expect("a session")]
     );
     let mut cli = TestApp::connect_as(&inst, "cli");
-    eventually("all three tabs back", PATIENCE, || {
-        [&agent, &shell, &program].iter().all(|id| at_prompt(&mut cli, id))
-    });
+    for id in [&shell, &program] {
+        at_rest(&mut cli, id, "second");
+    }
     drop(cli);
     // The program was not started again, so nothing would be lost now.
     let core = inst.daemon();

@@ -63,6 +63,15 @@ pub fn take(rest: &mut Map<String, Value>) -> Vec<Loss> {
     }
 }
 
+/// How long before the core is told to end a program may have ended for the same reason. The system tells them within
+/// milliseconds, a busy one within more; nobody quits an agent and shuts the computer down this fast.
+const TOGETHER_MS: u64 = 1000;
+
+/// Whether a program that ended at `ended_ms` ended with the core, which was told to end at `told_ms`.
+pub fn together(ended_ms: u64, told_ms: u64) -> bool {
+    told_ms.saturating_sub(ended_ms) < TOGETHER_MS
+}
+
 /// Whether Windows ended the program that exited with `code` because the computer shuts down or the user logs out: its
 /// terminal is lost, not exited, and comes back at the next start.
 pub fn ended_by_windows(code: Option<i32>) -> bool {
@@ -166,6 +175,14 @@ mod tests {
         for code in [None, Some(0), Some(1), Some(-1_073_741_510)] {
             assert!(!ended_by_windows(code), "{code:?}");
         }
+    }
+
+    #[test]
+    fn what_ends_just_before_the_core_ends_with_it() {
+        // AC-RESUME-43: 27 ms at the shutdown of 2026-12-25; a user's own quit comes first by more.
+        assert!(together(5_000, 5_027) && together(5_000, 5_999));
+        assert!(!together(5_000, 6_000));
+        assert!(together(5_000, 4_990), "a clock set back in between");
     }
 
     #[test]

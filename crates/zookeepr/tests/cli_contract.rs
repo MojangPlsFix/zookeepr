@@ -145,12 +145,16 @@ fn terminal_verbs_autostart_variants() {
     let start = Instant::now();
     assert_eq!(home.run(&["terminal", "list"]).ok(), json!([]));
     assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
-    assert_eq!(daemon_starts(&home), 1);
+    // A daemon answers before it logs its start: the starts are counted once it is gone.
+    let stop = |starts| {
+        home.run(&["core", "stop"]).ok();
+        home.wait_gone();
+        assert_eq!(daemon_starts(&home), starts, "one daemon each time");
+    };
 
     // 16 simultaneous calls start one daemon, 20 times (AC-CORE-04).
     for rep in 0..20 {
-        home.run(&["core", "stop"]).ok();
-        home.wait_gone();
+        stop(rep + 1);
         let calls: Vec<_> = (0..16)
             .map(|_| {
                 home.command(&["terminal", "list"])
@@ -164,8 +168,9 @@ fn terminal_verbs_autostart_variants() {
             let run: cli_home::Run = call.wait_with_output().unwrap().into();
             assert_eq!(run.ok(), json!([]), "repetition {rep}");
         }
-        assert_eq!(daemon_starts(&home), rep + 2, "repetition {rep}: one daemon");
     }
+    stop(21);
+    assert_eq!(home.run(&["terminal", "list"]).ok(), json!([]));
 
     // After `kill -9` the stale socket is replaced by an autostarted daemon (AC-CORE-06).
     let old = home.daemon_pid();

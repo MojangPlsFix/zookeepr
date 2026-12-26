@@ -127,22 +127,31 @@ fn no_such_call(errno: Errno) -> io::Error {
 
 /// Wakes its waiter whenever a name leaves a directory (removed or renamed away) or the directory itself goes: one
 /// inotify watch, nothing done until then.
-pub struct DirWatch(OwnedFd);
+pub struct DirWatch {
+    fd: OwnedFd,
+    watch: i32,
+}
 
 pub fn sys_watch_dir(dir: &Path) -> io::Result<DirWatch> {
     let fd = inotify::init(CreateFlags::CLOEXEC)?;
     let flags = WatchFlags::DELETE | WatchFlags::MOVED_FROM | WatchFlags::DELETE_SELF | WatchFlags::MOVE_SELF;
-    inotify::add_watch(&fd, dir, flags)?;
-    Ok(DirWatch(fd))
+    let watch = inotify::add_watch(&fd, dir, flags)?;
+    Ok(DirWatch { fd, watch })
 }
 
 impl DirWatch {
+    /// Ends the wait on another thread, for good: a user has only 128 of these on many systems, whoever's they are.
+    pub fn stop(&self) {
+        // Fails for a directory that is gone, whose watch ended with it.
+        let _ = inotify::remove_watch(&self.fd, self.watch);
+    }
+
     /// Blocks until the next such change.
     pub fn wait(&self) -> io::Result<()> {
         // Room for one event with the longest name.
         let mut events = [0u8; 512];
         loop {
-            match rustix::io::read(&self.0, &mut events[..]) {
+            match rustix::io::read(&self.fd, &mut events[..]) {
                 Ok(_) => return Ok(()),
                 Err(Errno::INTR) => {}
                 Err(err) => return Err(err.into()),

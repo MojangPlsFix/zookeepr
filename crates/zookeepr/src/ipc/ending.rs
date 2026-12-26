@@ -33,6 +33,12 @@ pub(crate) fn ending() -> bool {
     hooked().map_or_else(platform::sys_ending, |it| it.ending)
 }
 
+/// [`ending`] where the answer costs nothing: on Windows. On Linux it would start a program, and there the core is told
+/// itself (`term`'s `Told`).
+pub(crate) fn ending_told() -> bool {
+    cfg!(windows) && ending()
+}
+
 /// Keeps each of `losses` as an error, unless the end of its login explains it.
 pub(crate) fn judge(losses: Vec<Loss>) {
     if losses.is_empty() {

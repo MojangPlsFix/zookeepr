@@ -36,6 +36,11 @@ fn wide(path: &Path) -> Vec<u16> {
 /// change notification handle, nothing done until then.
 pub struct DirWatch(HANDLE);
 
+// SAFETY: the handle is a process-wide kernel object that any thread may wait on; it is closed once, by `Drop`.
+unsafe impl Send for DirWatch {}
+// SAFETY: as above.
+unsafe impl Sync for DirWatch {}
+
 pub fn sys_watch_dir(dir: &Path) -> io::Result<DirWatch> {
     // SAFETY: the name is NUL-terminated; the handle is closed once, by `Drop`.
     let handle = unsafe {
@@ -52,6 +57,9 @@ pub fn sys_watch_dir(dir: &Path) -> io::Result<DirWatch> {
 }
 
 impl DirWatch {
+    /// Nothing: Windows has handles enough, and the wait ends with the next change.
+    pub fn stop(&self) {}
+
     /// Blocks until the next such change.
     pub fn wait(&self) -> io::Result<()> {
         // SAFETY: `self.0` is a valid change notification handle until `Drop`.

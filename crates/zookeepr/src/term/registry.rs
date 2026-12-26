@@ -24,6 +24,7 @@ use zookeepr_proto::msg::{
 use zookeepr_proto::terminal::TerminalUpdate;
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
+use self::told::Told;
 use super::attach::Key;
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, Lookup, Os, Program};
@@ -60,6 +61,8 @@ pub struct Terminals {
     /// hang-up): an end sees either the record before the start (and the start then refuses) or the started entry.
     /// `true` once the drain closed starts ([`Terminals::close_starts`]).
     lifecycle: Mutex<bool>,
+    /// Which programs end with the core.
+    told: Arc<Told>,
     /// The files still coming in parts, by connection and terminal (`terminal.put_part`).
     uploads: Mutex<Uploads>,
 }
@@ -173,6 +176,7 @@ impl Terminals {
             watch: OnceLock::new(),
             holders: OnceLock::new(),
             lifecycle: Mutex::default(),
+            told: Arc::default(),
             uploads: Mutex::default(),
         }
     }
@@ -477,6 +481,7 @@ impl Terminals {
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
             program: resume_watch.clone(),
+            told: Arc::clone(&self.told),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -803,6 +808,8 @@ impl Lookup for Files {
 /// The session's sink: record updates, status and events.
 #[path = "registry_report.rs"]
 mod report;
+#[path = "registry_told.rs"]
+mod told;
 use report::{Report, status_changed};
 
 /// Every terminal's OSC 7577 records.

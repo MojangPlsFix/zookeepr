@@ -769,8 +769,10 @@ From the wave20 review council; they refine the user decisions "Harness session 
   after the kill grace) and exits, instead of keeping a process and a PTY per program forever. A connected core
   keeps running it, and the check repeats when that core leaves. The holder notices through one watch of its own
   private run dir (inotify on Linux, a change notification on Windows), which costs nothing while idle (D15) and
-  watches no project or worktree, so D36's "no fs watchers" (status refresh) is untouched; where the watch cannot
-  start, the holder runs as before. **Not done**: a reachable holder never times out (it waits for the next core,
+  watches no project or worktree, so D36's "no fs watchers" (status refresh) is untouched. It watches only while no core is
+  connected (agent, 2026-12-26): Linux gives a user 128 inotify instances for all his programs together, and one per
+  holder left none for the settings file of an app when three test suites ran. Where the watch cannot start, the holder
+  runs as before and tries again when the next core leaves. **Not done**: a reachable holder never times out (it waits for the next core,
   however long), and a home moved elsewhere is not noticed.
 - **Test runs audit their PTY holders** (agent): `just test-unit`, `just test-int` and `just e2e` end with
   `ci/holder-audit.sh` (`zk-holder-audit`, testkit). A holder started during the run whose test home is gone, or
@@ -2643,12 +2645,20 @@ app needs of the core, research/refactor-2026-12.md W3.)
   core until alpha 5 called an error. That was the one on Windows: the shutdown ended the terminal first.
 - **Nothing starts while the system stops**: the terminals stay `lost` for the next start, and no keeper is launched, whose `wsl.exe`
   could boot again the distro that `wsl --terminate` stops.
-- **What else fails while the system stops is only in the log**, in the core and in the app (`SM_SHUTTINGDOWN` there on Windows).
-- **A terminal whose program Windows ended is lost, not exited**, so it comes back. Windows gives such a program the exit code
-  `0x40010004`; an agent of the user's ended so that evening and its tab did not come back. While the core lives on its tab offers
-  `Resume`: nothing starts by itself.
-- **On Windows the core asks to be ended before its terminals** (`SetProcessShutdownParameters`, as Chrome does for its processes), so
-  it sees none of them end. It gets no signal there, and asking `SM_SHUTTINGDOWN` would make every core load `user32.dll`.
+- **What else fails while the system stops is only in the log**, in the core and in the app (Windows: `SM_SHUTTINGDOWN`).
+- **A program that ends with the core is lost, not exited**, so its terminal comes back with the session it had. A shutdown and a
+  logout tell every process at about the same time, and an agent that quits at once, with 0 or an error, may be gone before the
+  core hears of it. Its end is recorded as it looks; when the core gets its own `SIGTERM` within 1 s, that is taken back, also
+  for an agent typed into a shell whose prompt returned, and from then on nothing counts as an end or as a failed attempt. An
+  agent the user quit earlier than that stays away. This asks nobody, so it holds without systemd, for an SSH login's core and for
+  terminals an older version started. In 25 stops of a real user manager
+  (`shutdown_systemd.rs`) an agent's end was counted once before this; in another run it did not come back after 21.
+  Not taken: Herdr's third systemd unit that orders the other two. It only works where both are units.
+- **Windows sends the core no signal.** Three things stand in for it: the core asks to be ended before its terminals
+  (`SetProcessShutdownParameters`, as Chrome does for its processes), so it sees none of them end; while `SM_SHUTTINGDOWN` is set an
+  end counts as the system's, also that of an agent that takes the console's end as a goodbye and leaves with 0; and so does the
+  exit code `0x40010004`, which Windows gives the programs it ends. An agent of the user's ended so on 2026-12-25 and its tab did
+  not come back. While the core lives on such a tab offers `Resume`: nothing starts by itself.
 - **Errors older versions kept this way go at the first start** where the log of that core proves it: the holder had drained and
   held no terminal, or a signal ended the core within 2 s of it. What the log does not explain stays.
 - Not taken: every error held back until its login is known to go on (one shown late helps nobody), and a list of its own beside
@@ -2734,8 +2744,12 @@ Amends AC-TREE-12, which left it to the `+`.
 
 - **After a start of the computer or the distro no old program still runs.** The duplicate guard knows a program by its pid and
   start time. Both begin again with a boot, so another program could have both, and the tab stayed `stopped{still_running}`. The
-  core compares its boot id with that of the core before it; when they differ, the guard refuses nothing. A core without a known boot id
-  goes by pid and start time as before. The updaters' record has held its boot from the start.
+  core compares its boot id with that of the core before it; when they differ, it remembers which runs it found in the records that no
+  holder keeps (terminal, pid and start time), and the guard passes over those alone. What runs since is guarded as in every core. A
+  core without a known boot id goes by pid and start time as before. The updaters' record has held its boot from the start.
+- **The records keep their `pid_start`.** Clearing it would be simpler, but an OSC 7577 command comes back only in the run its record
+  names, so every boot would lose it, after a rollback too. The price: what the first core of a boot leaves unstarted (safe mode) goes
+  by pid and start time again in the next one.
 
 ## What we take from Rex, Pi roam and Herdr (user, 2026-12-26)
 
@@ -2754,3 +2768,12 @@ stands against ideas 7 and 11.
 - **A closed tab is kept** as a note of its session or folder, not as a program: the last 20, at most 7 days, over a restart too. Both numbers are
   settings ("yes, also maybe add options for the user to decide").
 
+## A failed handover ends no program (agent, 2026-12-26)
+
+- **What went wrong:** one screen over the 64 MiB of a holder frame made the holder drop the core in the middle of a planned restart. The core
+  then took every terminal of that holder for lost, and the next one ended their programs because no record said that they run.
+- **Now a failed handover costs screens, never programs.** The core sends no screen over the limit, and a holder skips one. When the
+  connection breaks off, the core asks for up to a second whether the holder still listens: if so, its terminals stay running for the next
+  core, which rebuilds them from the output tail as after a crash; if not, they are lost and resume.
+- **Not done:** a lost record does not take back a program that still runs in a holder. `core stop` and Quit leave the same record when the core
+  dies before it ended the programs, and those are to end.
