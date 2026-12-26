@@ -38,6 +38,10 @@ td:first-child { font-weight:600 }
 svg { display:block; width:100%; height:auto; margin-bottom:14px } svg text { font:15px "Geist","Segoe UI",system-ui,sans-serif; fill:var(--fg) }
 svg .m { fill:var(--muted) } svg .c { font-family:"JetBrains Mono","Cascadia Mono",Consolas,monospace; font-size:13px } svg .s { font-size:13px } svg .b { font-weight:600 }
 ul { padding-left:20px } li { margin:7px 0 }
+input { font:inherit; font-size:16px; color:var(--fg); background:var(--fill); border:1px solid var(--line); border-radius:4px; padding:9px 14px; width:100% }
+input::placeholder, textarea::placeholder { color:var(--muted) } input:focus-visible, textarea:focus-visible { outline:2px solid var(--blue); outline-offset:1px }
+.vote input { flex:1; min-width:240px }
+#own { list-style:none; padding:0; margin-top:24px } #own li { display:flex; gap:14px; align-items:flex-start; border-bottom:1px solid var(--line); padding:12px 0; margin:0 } #own span { flex:1; white-space:pre-wrap; overflow-wrap:anywhere } #own button { padding:4px 12px; font-size:14px }
 textarea { width:100%; height:300px; margin-top:22px; color:var(--fg); background:var(--fill); border:1px solid var(--line); border-radius:6px; padding:16px; font:15px/1.6 "JetBrains Mono","Cascadia Mono",Consolas,monospace; resize:vertical }
 footer { position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--line) }
 footer div { max-width:1080px; margin:0 auto; padding:14px 32px; display:flex; align-items:center; gap:14px }
@@ -185,7 +189,7 @@ const pages = [
   <div class="two"><div class="box"><h3>Today</h3>${pics[i][0]}${d.now}</div><div class="box new"><h3>With it</h3>${pics[i][1]}${d.then}</div></div>
   ${d.ex?`<pre>${d.ex}</pre>`:""}
   <p class="take"><b>My suggestion: ${d.say}.</b> ${d.why}</p>${d.note?`<p class="note">${d.note}</p>`:""}
-  <div class="vote" data-i="${i}"><button>Yes</button><button>Later</button><button>No</button></div>`),
+  <div class="vote" data-i="${i}"><button>Yes</button><button>Later</button><button>No</button><input data-c="${i}" placeholder="Your comment, if you have one" aria-label="Your comment"></div>`),
  `<h2>What I would not take</h2>
   <table><tr><th>Idea</th><th>Why not</th></tr>
   <tr><td>Relay servers and accounts</td><td>You want no cloud. Pi roam's relay can read everything that passes through it</td></tr>
@@ -193,6 +197,11 @@ const pages = [
   <tr><td>Plugins and scripts inside the app</td><td>Much to maintain. Agents already control zookeepr by command</td></tr>
   <tr><td>Split windows, chat view, file browser</td><td>You decided against them: zookeepr stays small</td></tr>
   <tr><td>Saving screens to disk</td><td>Passwords and tokens would end up in files</td></tr></table>`,
+ `<h2>Your own ideas</h2>
+  <p class="lead">What is missing in zookeepr, or what annoys you? A few words are enough, in any language. Add as many as you like.</p>
+  <textarea id="idea" style="height:110px" placeholder="For example: I want to see all agents of a project at once" aria-label="Your idea"></textarea>
+  <div class="vote"><button id="add">Add idea</button></div>
+  <ul id="own"></ul>`,
  `<h2>Your choice</h2>
   <p class="lead">Copy the text and send it to me in the terminal. I would start with the web app rules, the keys and the waiting, all in alpha 7.</p>
   <textarea id="list" readonly aria-label="Your choice"></textarea>
@@ -200,7 +209,9 @@ const pages = [
   <p class="note">The full reports with all sources: ideas-rex.md, ideas-pi-roam.md and ideas-herdr.md.</p>`,
 ];
 const $ = s => document.querySelector(s), main = $("#main"), dots = $("#dots");
-let votes = {}; try { votes = JSON.parse(localStorage.getItem("zk-ideas") || "{}") } catch {}
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d } catch { return d } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
+let votes = load("zk-ideas", {}), notes = load("zk-notes", {}), own = load("zk-own", []);
 let at = Math.min(pages.length - 1, Math.max(0, (parseInt(location.hash.slice(1)) || 1) - 1));
 main.innerHTML = pages.map(p => `<section class="slide">${p}</section>`).join("");
 pages.forEach((_, i) => { const b = document.createElement("button"); b.setAttribute("aria-label", "Page " + (i + 1)); b.onclick = () => go(i); dots.append(b) });
@@ -210,16 +221,29 @@ function draw() {
   document.querySelectorAll(".vote[data-i] button").forEach(b => b.setAttribute("aria-pressed", votes[b.parentNode.dataset.i] === b.textContent));
   $("#back").disabled = at === 0; $("#next").disabled = at === pages.length - 1;
   $("#where").textContent = `${at + 1} / ${pages.length}`;
-  $("#list").value = ideas.map((d, i) => `${i + 1}. ${d.t}: ${votes[i] || "?"}`).join("\n");
+  $("#own").replaceChildren(...own.map((text, i) => {
+    const li = document.createElement("li"), span = document.createElement("span"), b = document.createElement("button");
+    span.textContent = text; b.textContent = "Remove"; b.onclick = () => { own.splice(i, 1); save("zk-own", own); draw() };
+    li.append(span, b); return li }));
+  list();
+}
+function list() {
+  const lines = ideas.map((d, i) => `${i + 1}. ${d.t}: ${votes[i] || "?"}${(notes[i] || "").trim() ? ` (${notes[i].trim()})` : ""}`);
+  const mine = own.concat($("#idea").value.trim() || []);
+  if (mine.length) lines.push("", "My own ideas:", ...mine.map(t => "- " + t.replace(/\n+/g, " ")));
+  $("#list").value = lines.join("\n");
 }
 function go(i) { at = Math.max(0, Math.min(pages.length - 1, i)); history.replaceState(null, "", "#" + (at + 1)); scrollTo(0, 0); draw() }
-function vote(i, v) { if (votes[i] === v) delete votes[i]; else votes[i] = v; try { localStorage.setItem("zk-ideas", JSON.stringify(votes)) } catch {} draw() }
+function vote(i, v) { if (votes[i] === v) delete votes[i]; else votes[i] = v; save("zk-ideas", votes); draw() }
 main.onclick = e => { const v = e.target.closest(".vote[data-i]"); if (v && e.target.tagName === "BUTTON") vote(v.dataset.i, e.target.textContent) };
+document.querySelectorAll("[data-c]").forEach(c => { c.value = notes[c.dataset.c] || ""; c.oninput = () => { notes[c.dataset.c] = c.value; save("zk-notes", notes); list() } });
+$("#idea").oninput = list;
+$("#add").onclick = () => { const t = $("#idea").value.trim(); if (t) { own.push(t); save("zk-own", own); $("#idea").value = "" } draw(); $("#idea").focus() };
 $("#back").onclick = () => go(at - 1); $("#next").onclick = () => go(at + 1);
-$("#mine").onclick = () => { ideas.forEach((d, i) => { votes[i] = d.say }); try { localStorage.setItem("zk-ideas", JSON.stringify(votes)) } catch {} draw() };
+$("#mine").onclick = () => { ideas.forEach((d, i) => { votes[i] = d.say }); save("zk-ideas", votes); draw() };
 $("#copy").onclick = () => { const l = $("#list"); l.select(); document.execCommand("copy"); $("#copy").textContent = "Copied"; setTimeout(() => { $("#copy").textContent = "Copy" }, 1500) };
 addEventListener("keydown", e => {
-  if (e.target.tagName === "TEXTAREA" || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (/TEXTAREA|INPUT/.test(e.target.tagName) || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === "ArrowRight") go(at + 1); else if (e.key === "ArrowLeft") go(at - 1);
   else if ("123".includes(e.key) && ideas[at - 3]) vote(at - 3, ["Yes", "Later", "No"][e.key - 1]);
 });
