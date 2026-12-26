@@ -187,9 +187,7 @@ fn places_have_an_end() {
     let mut t = term(20, 4);
     t.write(&picture::store(7, &stamp(1).pixels()));
     let place = Place::Cursor { z: 0, crop: None };
-    for _ in 0..20_000 {
-        t.write(b"\x1b_Ga=p,i=7,c=1,r=1\x1b\\");
-    }
+    t.write(&b"\x1b_Ga=p,i=7,c=1,r=1\x1b\\".repeat(18_000));
     let full = t.stamps().unwrap().len();
     assert!((16384..16384 + 1024).contains(&full), "{full}");
     // There is room again once they are gone.

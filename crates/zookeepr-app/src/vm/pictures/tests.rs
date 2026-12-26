@@ -4,6 +4,30 @@ use super::*;
 
 const SIZE: Size = (10, 10);
 
+/// The rules do not depend on the size: a file that is some MiB in the app is as many KiB here.
+const KIB: usize = 1 << 10;
+
+fn small() -> Pictures<u32> {
+    let limits = Limits {
+        files: 32 * KIB,
+        needed: 48 * KIB,
+    };
+    Pictures {
+        limits,
+        ..Pictures::default()
+    }
+}
+
+#[test]
+fn the_limits_are_the_ones_decided() {
+    let decided = Limits {
+        files: 33_554_432,
+        needed: 50_331_648,
+    };
+    assert_eq!(Pictures::<u32>::default().limits, decided);
+    assert_eq!(PIXELS_MAX, 100_663_296);
+}
+
 fn key(n: u8) -> PictureKey {
     PictureKey([n; 16])
 }
@@ -241,8 +265,8 @@ fn what_no_paint_needs_goes_after_a_rest() {
 
 #[test]
 fn files_used_longest_ago_go_first() {
-    let (mut pictures, now) = (Pictures::default(), Instant::now());
-    let data = vec![0; FILES_MAX / 2];
+    let (mut pictures, now) = (small(), Instant::now());
+    let data = vec![0; 16 * KIB];
     let mut fetch = |n: u8| {
         paint(&mut pictures, 0, &[(n, SIZE)]);
         let asked = !pictures.asks(now).is_empty();
@@ -255,7 +279,7 @@ fn files_used_longest_ago_go_first() {
     assert!(fetch(3) && !fetch(1) && !fetch(3), "the second went");
     assert!(fetch(2));
     // One as large as all of them together is there all the same.
-    let all = vec![0; PICTURE_MAX_BYTES];
+    let all = vec![0; 32 * KIB];
     paint(&mut pictures, 0, &[(9, SIZE)]);
     pictures.asks(now);
     pictures.arrived(0, key(9), Some(&part(all.len(), &all)), now);
@@ -267,8 +291,8 @@ fn files_used_longest_ago_go_first() {
 /// The parts of pictures that are shown no more count as whole ones do; the one the paint waits for stays.
 #[test]
 fn parts_of_pictures_have_a_limit() {
-    let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
-    let third = vec![0; 10 << 20];
+    let (mut pictures, now) = (small(), Instant::now());
+    let third = vec![0; 10 * KIB];
     let bytes = |pictures: &Pictures<u32>| -> usize {
         let coming = pictures.files.values().map(|file| match file {
             Kept::Coming { data, .. } => data.len(),
@@ -279,31 +303,31 @@ fn parts_of_pictures_have_a_limit() {
     for n in 1..=8 {
         paint(&mut pictures, 0, &[(n, SIZE)]);
         assert_eq!(asked(&mut pictures, now), [(0, n, 0)]);
-        pictures.arrived(0, key(n), Some(&part(30 << 20, &third)), now);
-        assert!(bytes(&pictures) <= FILES_MAX, "{n}");
+        pictures.arrived(0, key(n), Some(&part(30 * KIB, &third)), now);
+        assert!(bytes(&pictures) <= 32 * KIB, "{n}");
     }
     // Back at one of a moment ago it goes on where it was.
     paint(&mut pictures, 0, &[(7, SIZE)]);
-    assert_eq!(asked(&mut pictures, now), [(0, 7, 10 << 20)]);
-    pictures.arrived(0, key(7), Some(&part(30 << 20, &third)), now);
+    assert_eq!(asked(&mut pictures, now), [(0, 7, 10 << 10)]);
+    pictures.arrived(0, key(7), Some(&part(30 * KIB, &third)), now);
     // Two at once are more than there is room for: neither starts over.
     pictures.begin_paint();
     pictures.want(0, "t", key(7), SIZE);
     pictures.want(1, "t", key(1), SIZE);
-    assert_eq!(asked(&mut pictures, now), [(0, 7, 20 << 20), (1, 1, 0)]);
-    pictures.arrived(1, key(1), Some(&part(30 << 20, &third)), now);
-    assert_eq!(asked(&mut pictures, now), [(1, 1, 10 << 20)]);
-    pictures.arrived(1, key(1), Some(&part(30 << 20, &third)), now);
+    assert_eq!(asked(&mut pictures, now), [(0, 7, 20 << 10), (1, 1, 0)]);
+    pictures.arrived(1, key(1), Some(&part(30 * KIB, &third)), now);
+    assert_eq!(asked(&mut pictures, now), [(1, 1, 10 << 10)]);
+    pictures.arrived(1, key(1), Some(&part(30 * KIB, &third)), now);
     assert_eq!(pictures.files.len(), 2);
-    pictures.arrived(0, key(7), Some(&part(30 << 20, &third)), now);
+    pictures.arrived(0, key(7), Some(&part(30 * KIB, &third)), now);
     assert!(pictures.next_job().is_some());
 }
 
 /// The same for pictures that all stay on the screen, each new one before the others.
 #[test]
 fn parts_of_pictures_on_the_screen_have_a_limit() {
-    let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
-    let third = part(30 << 20, &vec![0; 10 << 20]);
+    let (mut pictures, now) = (small(), Instant::now());
+    let third = part(30 * KIB, &vec![0; 10 * KIB]);
     for n in 1..=9 {
         let wants: Vec<(u8, Size)> = (1..=n).rev().map(|n| (n, SIZE)).collect();
         paint(&mut pictures, 0, &wants);
@@ -313,10 +337,10 @@ fn parts_of_pictures_on_the_screen_have_a_limit() {
             Kept::Coming { data, .. } => data.len(),
             _ => 0,
         });
-        assert!(coming.sum::<usize>() <= FILES_NEEDED_MAX, "{n}");
+        assert!(coming.sum::<usize>() <= 48 * KIB, "{n}");
         assert_eq!(
             asked(&mut pictures, now),
-            [(0, n, 10 << 20)],
+            [(0, n, 10 << 10)],
             "the first of them goes on"
         );
         pictures.asked.clear();
@@ -328,22 +352,20 @@ fn parts_of_pictures_on_the_screen_have_a_limit() {
 /// Which file goes: one whose pixels are made before one that still waits for them, and never the one of which a part came.
 #[test]
 fn a_file_goes_once_its_pixels_are_made() {
-    const MIB: usize = 1 << 20;
-    assert_eq!(FILES_NEEDED_MAX, 48 * MIB);
     let now = Instant::now();
     let here = |pictures: &Pictures<u32>| {
         let mut here: Vec<u8> = pictures.files.keys().map(|id| id.key.0[0]).collect();
         here.sort_unstable();
         here
     };
-    let come = |pictures: &mut Pictures<u32>, n: u8, mib: usize| {
+    let come = |pictures: &mut Pictures<u32>, n: u8, kib: usize| {
         let ask = asked(pictures, now);
         assert_eq!(ask.len(), 1);
         assert_eq!((ask[0].1, ask[0].2), (n, 0));
-        pictures.arrived(0, key(n), Some(&part(mib * MIB, &vec![0; mib * MIB])), now);
+        pictures.arrived(0, key(n), Some(&part(kib * KIB, &vec![0; kib * KIB])), now);
     };
     for again in [false, true] {
-        let mut pictures = Pictures::<u32>::default();
+        let mut pictures = small();
         paint(&mut pictures, 0, &[(1, SIZE)]);
         come(&mut pictures, 1, 14);
         let job = pictures.next_job().expect("a job");
@@ -361,7 +383,7 @@ fn a_file_goes_once_its_pixels_are_made() {
         assert_eq!(here(&pictures), left);
     }
     // Made since the last paint, which asked for it.
-    let mut pictures = Pictures::<u32>::default();
+    let mut pictures = small();
     paint(&mut pictures, 0, &[(1, SIZE), (2, SIZE), (3, SIZE)]);
     come(&mut pictures, 1, 14);
     let job = pictures.next_job().expect("a job");
@@ -370,7 +392,7 @@ fn a_file_goes_once_its_pixels_are_made() {
     come(&mut pictures, 3, 20);
     assert_eq!(here(&pictures), [2, 3]);
     // Shown no more, but it is the one that comes.
-    let mut pictures = Pictures::<u32>::default();
+    let mut pictures = small();
     paint(&mut pictures, 0, &[(2, SIZE)]);
     come(&mut pictures, 2, 20);
     let job = pictures.next_job().expect("a job");
@@ -378,7 +400,7 @@ fn a_file_goes_once_its_pixels_are_made() {
     paint(&mut pictures, 0, &[(1, SIZE)]);
     assert_eq!(asked(&mut pictures, now), [(0, 1, 0)]);
     paint(&mut pictures, 0, &[(2, SIZE)]);
-    pictures.arrived(0, key(1), Some(&part(15 * MIB, &vec![0; 14 * MIB])), now);
+    pictures.arrived(0, key(1), Some(&part(15 * KIB, &vec![0; 14 * KIB])), now);
     assert_eq!(here(&pictures), [1]);
 }
 
@@ -386,9 +408,9 @@ fn a_file_goes_once_its_pixels_are_made() {
 #[test]
 fn two_that_just_fit_come_together() {
     let now = Instant::now();
-    let half = FILES_MAX / 2;
+    let half = 16 * KIB;
     for (size, goes_on) in [(half, true), (half + 1, false)] {
-        let mut pictures = Pictures::<u32>::default();
+        let mut pictures = small();
         paint(&mut pictures, 0, &[(1, SIZE), (2, SIZE)]);
         pictures.asks(now);
         pictures.arrived(0, key(1), Some(&part(half, &vec![0; half])), now);
@@ -401,9 +423,9 @@ fn two_that_just_fit_come_together() {
 /// Two that do not fit together wait for each other, and neither is asked for twice.
 #[test]
 fn two_large_pictures_come_once_each() {
-    let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
-    let (size, first) = (20 << 20, vec![0; PICTURE_PART_MAX]);
-    let rest = vec![0; size - PICTURE_PART_MAX];
+    let (mut pictures, now) = (small(), Instant::now());
+    let (size, first) = (20 * KIB, vec![0; KIB]);
+    let rest = vec![0; size - KIB];
     paint(&mut pictures, 0, &[(1, SIZE), (2, SIZE), (3, SIZE)]);
     for (n, data) in [(1, &first), (1, &rest), (2, &first)] {
         let from = if data.len() == first.len() {
