@@ -9,7 +9,7 @@ use std::path::Path;
 use rustix::io::FdFlags;
 use rustix::pty::OpenptFlags;
 
-use super::{Foreground, Processes};
+use super::Foreground;
 use crate::resume::program::Proc;
 
 const OS: &str = std::env::consts::OS;
@@ -43,6 +43,14 @@ pub(super) fn read_process(_proc: &Path, _pid: u32) -> io::Result<Foreground> {
         io::ErrorKind::Unsupported,
         format!("reading the foreground process is not implemented on {OS}"),
     ))
+}
+
+/// What reading several terminals' programs shares: nothing here.
+#[derive(Default)]
+pub struct Processes {}
+
+pub fn jobs_of(_leader: u32, _proc: &Path, _seen: &Processes) -> Vec<String> {
+    Vec::new()
 }
 
 pub fn foreground_of(leader: u32, proc: &Path, _seen: &Processes) -> io::Result<Foreground> {

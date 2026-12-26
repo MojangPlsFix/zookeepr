@@ -81,7 +81,7 @@ fn ac_modal_40_it_says_what_is_at_stake_and_follows_the_cores() {
             let interrupted = |n: usize| {
                 format!(
                     "{n} agents stop in the middle of their work. They come back with their conversation. 2 programs \
-                     (pwsh, nvim) end and do not come back by themselves. Everything else comes back at the next start."
+                     (pwsh, nvim) end and do not come back by themselves. Everything else comes back."
                 )
             };
             assert_eq!(body(&mut d), interrupted(3));

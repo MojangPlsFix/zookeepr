@@ -584,3 +584,32 @@ fn floods_keep_their_order_across_a_restart_and_a_killed_core() {
     );
     assert_flooded(&inst, &floods, &printed, &ticker_t);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_first_core_of_a_boot_starts_nothing_beside_a_running_program() {
+    // AC-RESUME-13: what the boot ended is known at the start; what runs since is looked at as in every core.
+    let inst = Instance::builder().boot_id("A").build();
+    inst.start_daemon_direct();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let shell = new_terminal(&inst, &s(&dir), &[]);
+    inst.simulate_reboot();
+    inst.start_daemon_direct();
+    wait_for("the shell of the boot before", PATIENCE, || {
+        (state(&inst, &shell) == "running").then_some(())
+    });
+
+    let stubborn = "trap '' HUP; echo PID=$$; i=0; while :; do i=$((i+1)); echo tick $i; sleep 0.1; done";
+    let t = new_terminal(&inst, &s(&dir), &["sh", "-c", stubborn]);
+    let pid = ticker_pid(&wait_ticks(&inst, &t, 1));
+    let start = procs::start_time(pid).expect("the program runs");
+    inst.home().kill_holders();
+    wait_for("the lost program judged", PATIENCE, || {
+        let workspace = inst.workspace_json()?;
+        let mut records = workspace["terminals"].as_array()?.iter();
+        let record = records.find(|rec| rec["id"] == t.as_str())?;
+        (record["state"] == json!({"type": "stopped", "reason": "still_running"})).then_some(())
+    });
+    assert!(procs::kill9(pid, start), "the program of the lost holder still ran");
+}

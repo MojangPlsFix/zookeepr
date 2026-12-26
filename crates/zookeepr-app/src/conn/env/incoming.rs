@@ -81,7 +81,7 @@ impl EnvConn {
             .pending
             .values()
             .filter_map(|p| match p {
-                Pending::Stop => Some(Update::Stopped(StopResult::Unreachable)),
+                Pending::StopReady | Pending::Stop => Some(Update::Stopped(StopResult::Unreachable)),
                 Pending::QuitCheck => Some(Update::QuitChecked),
                 Pending::PutFile { terminal } => Some(Update::FilePut {
                     terminal: terminal.clone(),
@@ -108,6 +108,7 @@ impl EnvConn {
         self.link = None;
         self.answered = false;
         self.terminals_listed = false;
+        self.reads_programs = false;
         self.tab_move = None;
         self.welcome = None;
         self.refused_build = None;
@@ -244,7 +245,7 @@ impl EnvConn {
                         }
                         refused(TERMINAL_ATTACH, &err)
                     }
-                    Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
+                    Pending::StopReady | Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
                     Pending::QuitCheck => vec![Update::QuitChecked],
                     Pending::TerminalNew { request } | Pending::AgentSpawn { request } => {
                         vec![Update::TerminalNewFailed {
@@ -472,6 +473,7 @@ impl EnvConn {
                 let paths = answers.iter().map(|a| completion_answer(&typed, &routed, a)).collect();
                 vec![Update::Completed { prefix: typed, paths }]
             }
+            Pending::StopReady => self.send_stop(),
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
             Pending::Linger => self.lingers(Ok(value)),
             Pending::WorktreeCreate { branch } => match self.read::<WorktreeCreated>(value) {
@@ -524,41 +526,6 @@ impl EnvConn {
             zookeepr_proto::msg::OpOutcome::Err(err) => Reply::Err(err),
         };
         self.on_reply(id, pending, reply)
-    }
-
-    /// Lists `info`: nothing to tell for a record that arrives equal. A terminal that was not running and now is, under
-    /// the same id (a retried or resumed program), is relaunched: the daemon dropped the old program's streams, so
-    /// nothing is attached to it.
-    fn upsert_terminal(&mut self, mut info: TerminalInfo) -> Vec<Update> {
-        // The record is whole and newer than any status held for it.
-        self.pace.forget(info.id.as_str());
-        let mut updates = vec![Update::Terminals];
-        let known = self.terminals.iter_mut().find(|t| t.id == info.id);
-        // An event does not tell the program in front: what the last list said of it holds until the next one.
-        if let Some(slot) = known.as_ref().filter(|slot| slot.running && info.running) {
-            info.foreground = info.foreground.or_else(|| slot.foreground.clone());
-            info.resumable |= slot.resumable;
-        }
-        match known {
-            Some(slot) if *slot == info => return Vec::new(),
-            Some(slot) => {
-                if !slot.running && info.running {
-                    updates.push(Update::Relaunched(info.id.as_str().to_owned()));
-                }
-                *slot = info;
-            }
-            None => self.terminals.push(info),
-        }
-        updates
-    }
-
-    /// The terminals as the core listed them: nothing held for the old list applies any more.
-    pub(super) fn set_terminals(&mut self, list: Value) {
-        self.pace.clear();
-        if let Some(terminals) = self.records("terminal", list) {
-            self.terminals = terminals;
-            self.terminals_listed = true;
-        }
     }
 
     /// The readable rows of a readings list; true when they changed.

@@ -31,7 +31,7 @@ impl World for Fake {
     fn is_worktree(&self, path: &str) -> bool {
         path == "/w"
     }
-    fn alive(&self, _: (u32, u64)) -> bool {
+    fn alive(&self, _: &TerminalRec) -> bool {
         false
     }
     fn home(&self) -> &str {

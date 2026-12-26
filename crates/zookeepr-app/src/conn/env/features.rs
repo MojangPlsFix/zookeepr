@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
+use zookeepr_proto::msg::TERMINAL_JOBS;
 use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
 
@@ -45,6 +46,12 @@ impl EnvConn {
     /// `[resume]` is on. An older core stops everything for good.
     pub fn resumes_stopped(&self) -> bool {
         self.has_feature(CORE_STOP_RESUME) && self.settings.as_ref().is_none_or(|s| s.resume.enabled)
+    }
+
+    /// Whether the core tells what runs in the background of its shells. One on Windows always did: it names that as the
+    /// program in front.
+    pub fn tells_jobs(&self) -> bool {
+        self.has_feature(TERMINAL_JOBS) || (cfg!(windows) && self.spec.id == "native")
     }
 
     pub(super) fn has_feature(&self, name: &str) -> bool {

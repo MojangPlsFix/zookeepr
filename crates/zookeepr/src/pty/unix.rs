@@ -35,7 +35,9 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
 use rustix::termios::{InputModes, OptionalActions, Winsize};
 
-use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn, escalation, os};
+use super::{
+    EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, Processes, READ_BUFFER, Size, Spawn, escalation, os,
+};
 
 /// Stack size of the reader, writer and waiter threads.
 const THREAD_STACK: usize = 128 * 1024;
@@ -175,10 +177,6 @@ impl Pty {
         Kill::start(Arc::clone(&self.shared), now)
     }
 }
-
-/// What reading several terminals' foreground programs shares: nothing here, a terminal knows its own.
-#[derive(Default)]
-pub struct Processes {}
 
 impl Drop for Pty {
     fn drop(&mut self) {

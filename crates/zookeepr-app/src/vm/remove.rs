@@ -78,7 +78,7 @@ pub struct RunningTab<'a> {
     pub harness: Harness,
     /// The agent state (`None` for a plain shell).
     pub status: Option<TabStatus>,
-    /// The program a shell runs in front, when it is not the shell itself.
+    /// A program a shell runs ([`crate::vm::close::running_program`]).
     pub foreground_child: Option<&'a str>,
 }
 

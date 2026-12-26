@@ -13,7 +13,7 @@ use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, not_conn
 use crate::conn::env::Update;
 
 use crate::ui::{tabs, test_ids::ui_id, theme};
-use crate::vm::close::{Action, Dialog};
+use crate::vm::close::{Action, Dialog, running_program};
 use crate::vm::projects::tab_worktree;
 use crate::vm::remove::{
     self, DISMISS, HideWorktree, HostOs, Notice, NoticeKind, Refusal, RemoveWorktree, RunningTab, WorktreeFacts,
@@ -142,7 +142,7 @@ impl RootView {
             .map(|t| RunningTab {
                 harness: tab_harness(t),
                 status: tab_close_status(t),
-                foreground_child: t.foreground.as_deref(),
+                foreground_child: running_program(t),
             })
             .collect();
         Ok(step(&tabs))

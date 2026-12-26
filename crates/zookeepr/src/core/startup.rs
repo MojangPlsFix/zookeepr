@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::StartClass;
 use zookeepr_proto::model::{TermState, TerminalRec};
 use zookeepr_proto::statefile::StateFile;
@@ -83,6 +84,15 @@ impl CoreRecord {
 /// Whether the machine started since `prev` did: both boot ids are known and differ.
 pub fn rebooted(prev: &CoreRecord, boot_id: Option<&str>) -> bool {
     matches!((prev.boot_id.as_deref(), boot_id), (Some(was), Some(now)) if was != now)
+}
+
+/// One run of a terminal's program: the terminal, and the pid and start time of its first process.
+pub type Run = (TerminalId, (u32, u64));
+
+/// The runs in `records` that a boot since then ended: all but those of the terminals a PTY holder keeps (`kept`).
+pub fn ended_by_boot(records: &[TerminalRec], kept: impl Fn(&str) -> bool) -> Vec<Run> {
+    let ended = records.iter().filter(|rec| !kept(rec.id.as_str()));
+    ended.filter_map(|rec| Some((rec.id.clone(), rec.pid_start?))).collect()
 }
 
 /// Classifies a start from the previous record and returns the crash window to commit.
