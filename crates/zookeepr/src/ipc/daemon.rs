@@ -32,7 +32,9 @@ use crate::core::info::{
 use crate::core::keeper::{self, Keeper};
 use crate::core::lifecycle::{self, Deferred, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
-use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, rebooted, reconcile_state};
+use crate::core::startup::{
+    self, CORE_VERSION, CoreRecord, Facts, Run, StartIo, ended_by_boot, rebooted, reconcile_state,
+};
 use crate::env::{Probe, shell_integration};
 use crate::model::{Service, random_ids};
 use crate::store::{self, RealFs, Schema, Writer, to_bytes};
@@ -211,7 +213,6 @@ fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
             platform::sys_euid(),
         ),
         start_class: StartClass::Clean,
-        rebooted: false,
         safe_mode: false,
         logout_ends: false,
         persistence: Persistence::Durable,
@@ -295,6 +296,10 @@ struct RealStart {
     holders: Arc<Holders>,
     /// What the holders still running hold, until the start adopts it.
     found: Found,
+    /// The machine (or the distro) started since the core before this one.
+    rebooted: bool,
+    /// The runs that boot ended, until the resume is planned.
+    ended: Vec<Run>,
     /// The PTY holders the last core lost and did not live to judge.
     losses: Vec<Loss>,
 }
@@ -340,7 +345,7 @@ impl StartIo for RealStart {
 
     fn take_over(&mut self, previous: Option<&CoreRecord>) -> Result<(), String> {
         let boot = boot_facts().id;
-        self.info.rebooted = previous.is_some_and(|record| rebooted(record, boot.as_deref()));
+        self.rebooted = previous.is_some_and(|record| rebooted(record, boot.as_deref()));
         let run = previous.and_then(|record| record.run_dir.as_deref()).map(Path::new);
         self.found = self.holders.connect_all(run).map_err(|err| err.to_string())?;
         let held = self.found.held.iter().map(|held| held.pid);
@@ -365,6 +370,10 @@ impl StartIo for RealStart {
         // drain there, stopped here (never resumed beside the running originals).
         let held: HashSet<&str> = self.found.held.iter().map(|held| held.name.as_str()).collect();
         let old: HashSet<&str> = self.found.old.iter().map(String::as_str).collect();
+        if self.rebooted {
+            let kept = |id: &str| held.contains(id) || old.contains(id);
+            self.ended = ended_by_boot(&service.workspace().terminals, kept);
+        }
         let changed = service
             .set_terminal_states(|rec| {
                 let id = rec.id.as_str();
@@ -432,7 +441,7 @@ impl StartIo for RealStart {
         server.updates().open(&self.env, &self.versions);
         // Before anything resumes: the launch files no adopted shell still needs go.
         server.terminals().sweep_launches();
-        server.resume_start(safe_mode);
+        server.resume_start(safe_mode, std::mem::take(&mut self.ended));
         Ok(())
     }
 
@@ -639,6 +648,8 @@ fn serve() -> i32 {
         clock,
         holders: Holders::new(layout.clone(), super::launch::own_build().to_owned()),
         found: Found::default(),
+        rebooted: false,
+        ended: Vec::new(),
         losses: Vec::new(),
     };
     let started = match startup::start(&mut io, &facts) {

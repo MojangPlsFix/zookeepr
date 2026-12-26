@@ -359,14 +359,17 @@ fn ac_tray_03_quit_stops_at_once_when_nothing_is_lost() {
     let mut t = Tray::start(&home, true, TrayHost::Present);
     t.connected(&mut home);
     let work = crate::conn::add_work_project(&home.env());
-    home.cli(&["terminal", "new", "--cwd", &work], &[]);
-    // A shell that still starts runs programs, not all the time: it is at rest once it asks for a command.
+    let shell = home.cli(&["terminal", "new", "--cwd", &work], &[])["id"].clone();
+    let shell = shell.as_str().expect("its id");
+    // A shell that still starts has a program in front of it now and then: it is at its prompt once it answers.
+    home.cli(&["terminal", "send", shell, "echo ready-$((6*7))"], &[]);
+    t.wait("the shell's answer", |_| {
+        let read = home.cli(&["terminal", "read", shell], &[]);
+        read["text"].as_str().is_some_and(|text| text.contains("ready-42"))
+    });
     t.wait("the prompt", |_| {
         let list = home.cli(&["terminal", "list"], &[]);
-        let id = list[0]["id"].as_str().unwrap_or_default();
-        let screen = home.cli(&["terminal", "read", id], &[]);
-        let asks = screen["text"].as_str().is_some_and(|text| !text.trim().is_empty());
-        asks && list[0].get("foreground").is_none()
+        list[0]["running"] == true && list[0].get("foreground").is_none()
     });
     t.tray(TrayCommand::Quit);
     t.wait("the core's answer", |t| {

@@ -219,8 +219,8 @@ pub trait World {
     fn transcript(&self, harness: Harness, path: &str) -> Option<bool>;
     /// `path` is a project worktree (a terminal whose worktree is gone belongs to nothing).
     fn is_worktree(&self, path: &str) -> bool;
-    /// The process `pid` started at `start` still runs (the duplicate guard).
-    fn alive(&self, pid_start: (u32, u64)) -> bool;
+    /// The first process of `rec`'s last run (`pid_start`) still runs (the duplicate guard).
+    fn alive(&self, rec: &TerminalRec) -> bool;
     fn home(&self) -> &str;
     /// The OSC 7577 record `rec`'s program reported, if one resumes.
     fn reported(&self, rec: &TerminalRec) -> Option<Reported>;
@@ -253,7 +253,7 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
     if world.is_worktree(worktree) && !world.is_dir(worktree) {
         return Decision::Stop(WORKTREE_MISSING);
     }
-    if rec.pid_start.is_some_and(|pid_start| world.alive(pid_start)) {
+    if world.alive(rec) {
         return Decision::Stop(STILL_RUNNING);
     }
     let last = rec.last_cwd.as_ref().map(|cwd| cwd.as_str());
