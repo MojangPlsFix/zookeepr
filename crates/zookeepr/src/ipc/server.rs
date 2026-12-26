@@ -504,7 +504,7 @@ impl Server {
     /// Takes the workspace model back for the drain (after [`Server::close_admission`]); a request still
     /// running finishes first.
     pub fn take_projects(&self) -> Option<Projects> {
-        self.shared.projects.lock().take()
+        self.shared.projects.take()
     }
 
     /// Closes admission (`Shared::close_admission`).

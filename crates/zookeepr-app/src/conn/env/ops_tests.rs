@@ -290,6 +290,15 @@ fn put_part_answers_with_the_paths_or_why_not() {
         reply: Reply::Err(ErrorBody::new(ErrorCode::Unavailable, "the disk is full")),
     }));
     assert_eq!(c.on_item(link, refused, 4), answer(Err("the disk is full".into())));
+    // A core that shuts down answers so until its connection ends.
+    assert!(c.put_part("t_00000001", part(true)));
+    let req = last_request(&rx);
+    let ending = Item::Msg(DaemonMsg::Response(Response {
+        id: req.id,
+        reply: Reply::Err(ErrorBody::new(ErrorCode::Busy, "the core is shutting down")),
+    }));
+    let ended = answer(Err("the connection ended".into()));
+    assert_eq!(c.on_item(link, ending, 4), ended);
     assert!(c.put_part("t_00000001", part(true)));
     let updates = c.on_item(link, Item::Ended("gone".into()), 5);
     assert!(
