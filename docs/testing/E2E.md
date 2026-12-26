@@ -229,7 +229,7 @@ t.run_cli(["worktree", "current"])                                 // really ins
   - The window is the UI harness's headless window: `HeadlessAppContext` with `gpu-headless` (lavapipe) or `no-gpu` on Linux; `gpu-native-hidden` or `no-gpu` on Windows (TEST-PLAN §2.5).
   - The UI loop is pumped by control requests and by IO wake-ups from the real connection threads.
   - `CoreTransport` is the **production** one: it spawns `zookeepr core connect` for native and `wsl.exe -d … --exec …` for WSL.
-  - `PlatformServices` is the recording fake from TEST-PLAN §2.1 (tray model, toasts, autostart registration under `<h>/autostart/`, window title, OS focus). The exception is the tray suites that need a real StatusNotifierItem against `FakeSessionBus` (E2E-16, INT-15).
+  - `PlatformServices` is the recording fake from TEST-PLAN §2.1 (tray model, toasts, autostart registration under `<h>/autostart/`, window title, OS focus, the file manager). The exception is the tray suites that need a real StatusNotifierItem against `FakeSessionBus` (E2E-16, INT-15).
 - **Assumption to confirm.** M0.S3 answers whether `HeadlessAppContext` can be pumped by external IO (S3 owns only that question; the UI harness is M1.U0). Fallback: the normal `Application` with a hidden window (Windows) or under `weston --backend=headless` (Linux), with the same control protocol.
 
 | Control request | Effect / reply |

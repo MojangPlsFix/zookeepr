@@ -157,6 +157,7 @@ impl Tray {
                     envs: vec![spec],
                     options,
                     icon: Some(Box::new(icon)),
+                    open: Box::new(|_, _| unreachable!("no case here opens a folder")),
                     config,
                 },
             )

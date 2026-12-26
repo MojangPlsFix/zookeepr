@@ -394,7 +394,7 @@ impl RootView {
             .as_ref()
             .and_then(|s| s.envs.iter().find(|c| c.spec.id == env))
             .and_then(paste::automount_root);
-        if let Err(text) = crate::open_path::open(env, path, root) {
+        if let Err(text) = crate::ui::file_manager::open(cx, env, path, root) {
             self.notice = Some(Notice {
                 kind: NoticeKind::Error,
                 text,
