@@ -333,7 +333,8 @@ fn a_viewer_without_pictures_has_the_text_in_its_rows() {
         rig.feed(b"next");
         let text = [&rig.vt, &rig.viewer].map(|vt| vt.read_text(99).expect("text"));
         assert_eq!(text[0], text[1], "{at} {keys}");
-        assert!(rig.vt.scrollback_rows().expect("rows") <= 13, "{at} {keys}");
+        // The last one, which is taller than the screen: a screen's rows.
+        assert!(rig.vt.scrollback_rows().expect("rows") <= 8, "{at} {keys}");
     }
 }
 
