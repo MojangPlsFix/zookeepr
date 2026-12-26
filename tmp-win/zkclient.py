@@ -6,6 +6,7 @@ everything that arrives and how long it took. A request ["sleep", s] waits; ["in
 """
 import json, struct, subprocess, sys, threading, time, queue
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 i = sys.argv.index("--")
 stay, reqs, cmd = float(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[i + 1:]
 t0 = time.time()

@@ -1,6 +1,8 @@
 """Shared by the rounds: ssh to the Windows under test, from the runner itself (hosted) or from the VM's host."""
 import json, os, subprocess, sys, time
 WIN = os.name == "nt"
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+os.environ["PYTHONUTF8"] = "1"
 T = os.environ.get("RUNNER_TEMP", "/tmp")
 KEY = os.path.join(T, "zkkey"); KNOWN = os.path.join(T, "zkknown")
 HERE = os.path.dirname(os.path.abspath(__file__))
