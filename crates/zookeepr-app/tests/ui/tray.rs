@@ -387,6 +387,7 @@ fn ac_tray_03_quit_asks_in_the_window_when_a_program_runs() {
         &["sleep", "120"]
     };
     home.cli(&[&["terminal", "new", "--cwd", &work, "--"], runs].concat(), &[]);
+    t.wait("its tab", |t| t.read(|r, _| !r.terminals().is_empty()));
     t.tray(TrayCommand::Quit);
     t.wait("the window with the question", |t| {
         t.window().is_some() && t.read(|r, cx| r.dialog(cx).is_some())
