@@ -1,0 +1,23 @@
+import sys; sys.path.insert(0, "tmp-win"); from lib import *
+exec(open("tmp-win/desktop.py").read())
+PICK = "Select-String 'user=|session=|elev|admin_|groups|logon|integrity|job|dpapi|cred_l'"
+head("a task that keeps the password, made by the user himself over ssh")
+run("zkuser", rf'schtasks /create /f /tn zk-pw /ru zkuser /rp {pw()} /sc onstart /tr "{X} beat C:\zk\out\task-pw-user 3000" & schtasks /run /tn zk-pw')
+run("zkadmin", rf'schtasks /create /f /tn zk-pwa /ru zkadmin /rp {pw()} /rl LIMITED /sc onstart /tr "{X} beat C:\zk\out\task-pw-admin 3000" & schtasks /run /tn zk-pwa')
+run("zkadmin", rf'schtasks /create /f /tn zk-pwu /ru zkuser /rp {pw()} /sc onstart /tr "{X} beat C:\zk\out\task-pw-user-by-admin 3000" & schtasks /run /tn zk-pwu')
+ps("zkadmin", rf"$a=New-ScheduledTaskAction -Execute '{X}' -Argument 'beat C:\zk\out\task-s4u-user-by-admin 3000'; $p=New-ScheduledTaskPrincipal -UserId zkuser -LogonType S4U; $t=New-ScheduledTaskTrigger -AtStartup; try {{ Register-ScheduledTask zk-s4uu -Action $a -Principal $p -Trigger $t -Force -ErrorAction Stop | Out-Null; Start-ScheduledTask zk-s4uu -ErrorAction Stop; 'started' }} catch {{ 'FAIL ' + $_ }}")
+time.sleep(6); beats()
+ps(CTL, rf"Get-ChildItem C:\zk\out\task-* -Exclude *.beat | ForEach-Object {{ '== ' + $_.Name; Get-Content $_ | {PICK} | ForEach-Object Line }}; schtasks /query /tn zk-pwu /v /fo list | Select-String 'Last R|Logon Mode'")
+head("Smart App Control"); ps(CTL, r"Get-MpComputerStatus | Format-List SmartAppControlState,SmartAppControlExpiration; Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy -ErrorAction SilentlyContinue | Format-List VerifiedAndReputablePolicyState")
+head("restart: what runs before anybody comes"); ps(CTL, "Remove-Item C:\\zk\\out\\task-* -ErrorAction SilentlyContinue", show=False); autologon(False); reboot(); time.sleep(20); beats()
+ps(CTL, rf"Get-ChildItem C:\zk\out\task-* -Exclude *.beat | ForEach-Object {{ '== ' + $_.Name; Get-Content $_ | {PICK} | ForEach-Object Line }}")
+head("a public network"); ps(CTL, "Get-NetFirewallRule -Name *ssh* | Format-Table Name,Enabled,Profile; Get-NetConnectionProfile | Format-List NetworkCategory")
+ps(CTL, r"Set-Content C:\zk\out\pub.ps1 'Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Public; Start-Sleep 45; Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private'; $a=New-ScheduledTaskAction -Execute powershell -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\zk\out\pub.ps1'; Register-ScheduledTask zk-pub -Action $a -User SYSTEM -Force | Out-Null; Start-ScheduledTask zk-pub")
+time.sleep(12); print("--- while public"); run("zkuser", "ver", timeout=20); time.sleep(45); print("--- private again"); run("zkuser", "ver", timeout=20)
+head("the time one connection takes from a Linux client")
+for u, a in (("zkuser", "key"), ("zkuser", "password")):
+    for _ in range(3): client(u, 0, [], Z + " core connect", auth=a)
+for c in ("ver", "powershell -NoProfile -Command 1"): run("zkuser", c)
+head("cut: a dead network for the server's side")
+q = subprocess.Popen(args("zkuser") + [Z + " core connect"], stdin=-1, stdout=-1, stderr=-1); time.sleep(3)
+os.kill(q.pid, 19); print("ssh stopped (SIGSTOP), as a network that went away"); time.sleep(60); procs(("zookeepr.exe",)); os.kill(q.pid, 18); q.kill(); time.sleep(3); procs(("zookeepr.exe",))
