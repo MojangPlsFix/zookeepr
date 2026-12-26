@@ -58,6 +58,15 @@ fn cgroups(text: &str) -> impl Iterator<Item = &str> {
         .flat_map(|path| path.split('/'))
 }
 
+/// The cgroup path in this `/proc/<pid>/cgroup` that is a service whose name begins with `prefix`.
+pub fn own_unit<'a>(cgroup: &'a str, prefix: &str) -> Option<&'a str> {
+    let paths = cgroup.lines().filter_map(|line| line.splitn(3, ':').nth(2));
+    paths.into_iter().find(|path| {
+        let unit = path.rsplit('/').next().unwrap_or_default();
+        unit.starts_with(prefix) && unit.ends_with(".service")
+    })
+}
+
 /// Whether the process with this `/proc/<pid>/cgroup` runs under the user's systemd manager.
 pub fn in_manager(cgroup: &str) -> bool {
     cgroups(cgroup).any(|part| part.starts_with("user@") && part.ends_with(".service"))
@@ -285,6 +294,9 @@ pub mod win {
     /// `CREATE_NO_WINDOW` (ignored with `DETACHED_PROCESS`). A literal: the bits are disjoint, so no operator
     /// spelling of the union could be told apart from another.
     pub const DAEMON_FLAGS: u32 = 0x0100_000c;
+
+    /// `zookeepr core detach <args>` runs `zookeepr <args>` as a process whose parent is gone (`platform::sys_detach`).
+    pub const DETACH: &str = "detach";
 
     /// Whether a suspended daemon may be resumed, from the process ids of the launcher's **immediate** job
     /// (`None`: the launcher is in no job). A daemon listed there did not break away: it is in the caller's kill

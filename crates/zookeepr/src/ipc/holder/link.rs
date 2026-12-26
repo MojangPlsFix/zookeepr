@@ -9,7 +9,8 @@
 //!
 //! A holder that dies takes its programs with it: unless the core is leaving, their records are marked lost (those
 //! a starting core has not adopted yet too: their adoption then fails), then their sessions end, then the
-//! auto-resume engine plans them (D41). A holder of another wire version cannot be taken over: it names what it
+//! auto-resume engine plans them (D41), unless the computer or the login ends. One that drained and exits after its
+//! last terminal is no loss ([`rules::drained`]). A holder of another wire version cannot be taken over: it names what it
 //! runs ([`Found::old`]), and drains.
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +25,7 @@ use std::time::{Duration, Instant};
 use zookeepr_proto::layout::Layout;
 
 use super::super::platform::{self, Stream};
+use crate::core::ending::Unit;
 use crate::core::holder::{self as rules, Handover, Replay, Step, Use};
 use crate::core::holder_proto::{self as proto, ExitMsg, Frame, Goodbye, Previous, Screen};
 use crate::pty::{Exit, Size};
@@ -55,11 +57,22 @@ const THREAD_STACK: usize = 128 * 1024;
 
 /// What the daemon does when a holder dies under it.
 pub trait Events: Send + Sync {
-    /// Terminals `names` were lost with their holder: called before their sessions hear of the end, so their
-    /// records say `lost` rather than `exited`.
-    fn lost(&self, names: &[String]);
+    /// A holder ended with its terminals: called before their sessions hear of the end, so their records say `lost`
+    /// rather than `exited`. Returns whether they are to come back now ([`Events::resume`]): not when the computer or
+    /// the login ends too.
+    fn lost(&self, lost: &Lost) -> bool;
     /// Their sessions ended: the auto-resume engine plans them.
     fn resume(&self);
+}
+
+/// A holder that ended under a core that goes on.
+pub struct Lost {
+    /// The names of the terminals it ran.
+    pub names: Vec<String>,
+    /// How its connection ended.
+    pub ended: String,
+    /// The login it ran in.
+    pub unit: Option<Unit>,
 }
 
 /// What a terminal's delivery thread gets.
@@ -85,6 +98,9 @@ struct Slot {
 pub struct Link {
     key: String,
     build: String,
+    pid: u32,
+    /// The login it runs in.
+    unit: Option<Unit>,
     current: AtomicBool,
     writer: Mutex<Stream>,
     reader: Stream,
@@ -303,7 +319,7 @@ impl Holders {
         Ok(found)
     }
 
-    /// Whether holder `key` still listens after its takeover failed with `err`.
+    /// Whether holder `key` still listens after its connection failed with `err`.
     fn outlives(&self, key: &str, err: &io::Error) -> bool {
         let live = || super::live(&self.layout, key);
         live()
@@ -363,6 +379,8 @@ impl Holders {
         let link = Arc::new(Link {
             key: key.to_owned(),
             build: welcome.build.clone(),
+            pid: welcome.pid,
+            unit: platform::sys_login_unit(welcome.pid),
             current: AtomicBool::new(used == Use::Current),
             writer: Mutex::new(stream),
             reader: platform::sys_try_clone(&reader)?,
@@ -491,7 +509,9 @@ impl Holders {
 
     /// Planned restart: every holder seals its output (`goodbye` → `bye`), `flush` lets the sessions write their
     /// pending input, `screens` gives each terminal's exact screen, which the holder keeps for the next core
-    /// (`done` → `stored`). Returns the terminals whose holder still runs them: their records stay running.
+    /// (`done` → `stored`). Returns the terminals whose holder still runs them: their records stay running. A handover
+    /// that fails costs screens (the next core has the tails), never programs: a holder whose connection broke off keeps
+    /// its terminals as long as it lives.
     pub fn hand_over(&self, flush: &dyn Fn(), screens: &dyn Fn(&str) -> Option<Screen>) -> HashSet<String> {
         self.leave();
         let links: Vec<Arc<Link>> = lock(&self.links).clone();
@@ -512,9 +532,15 @@ impl Holders {
                 .collect();
             let mut sent = true;
             for (id, name) in names {
-                if let Some(screen) = screens(&name) {
-                    sent &= link.send(&proto::frame(proto::SCREEN, id, &screen.encode())).is_ok();
+                let Some(screen) = screens(&name).map(|screen| screen.encode()) else {
+                    continue;
+                };
+                if screen.len() > proto::MAX_PAYLOAD {
+                    // An older holder would drop the whole handover for it.
+                    tracing::warn!(terminal = %name, bytes = screen.len(), "its screen is too large to hand over");
+                    continue;
                 }
+                sent &= link.send(&proto::frame(proto::SCREEN, id, &screen)).is_ok();
             }
             // Before `done` leaves: `stored` may be read before this thread runs again.
             link.step(Step::Sent);
@@ -529,7 +555,15 @@ impl Holders {
         }
         links
             .iter()
-            .filter(|link| !link.dead.load(Ordering::Acquire))
+            .filter(|link| {
+                // A send that failed says so before the reader does.
+                let sound = !link.dead.load(Ordering::Acquire) && *lock(&link.handover) != Handover::Failed;
+                sound || {
+                    let lives = self.outlives(&link.key, &io::ErrorKind::BrokenPipe.into());
+                    tracing::warn!(holder = %link.key, lives, "the connection broke off in the handover");
+                    lives
+                }
+            })
             .flat_map(|link| {
                 lock(&link.slots)
                     .values()
@@ -542,6 +576,17 @@ impl Holders {
     /// The core is leaving: from now on a dropped session does not end its program, which stays with its holder.
     pub fn leave(&self) {
         self.leaving.store(true, Ordering::Release);
+    }
+
+    /// The holders, and the processes that go with their systemd units: the holders themselves, their terminals and all
+    /// that was ever started there. None where a holder has no unit of its own (started without systemd): its end takes
+    /// nothing along but its terminals.
+    pub fn units(&self) -> (Vec<u32>, Vec<u32>) {
+        let links = lock(&self.links).iter().map(|link| link.pid).collect::<Vec<_>>();
+        let prefix = self.layout.holder_unit_prefix();
+        let units = links.iter().flat_map(|pid| platform::sys_unit_processes(*pid, &prefix));
+        let units = units.collect();
+        (links, units)
     }
 
     /// `core stop`: every holder ends its programs and exits.
@@ -574,20 +619,28 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
     for (_, waiting) in lock(&link.waiting).drain() {
         let _ = waiting.send(Err("the PTY holder is gone".to_owned()));
     }
-    let slots: Vec<Slot> = lock(&link.slots).drain().map(|(_, slot)| slot).collect();
     if link.leaving() {
+        // The handover asks whether the holder still runs what it holds.
         return;
     }
-    tracing::error!(holder = %link.key, build = %link.build, %ended, terminals = slots.len(), "PTY holder lost");
+    let slots: Vec<Slot> = lock(&link.slots).drain().map(|(_, slot)| slot).collect();
+    if rules::drained(link.current.load(Ordering::Acquire), slots.len()) {
+        tracing::info!(holder = %link.key, build = %link.build, %ended, "a drained holder ended after its last terminal");
+        return;
+    }
+    // Whether it is an error, the daemon says ([`crate::core::ending`]).
+    tracing::warn!(holder = %link.key, build = %link.build, %ended, terminals = slots.len(), "PTY holder lost");
     let events = events.get();
     // Unclaimed ones too, unless their end is queued already: a starting core that has not adopted them yet finds
     // their records lost, and an adoption that comes after this finds no slot ([`Remote::adopt`]); neither records
     // an ordinary end.
     let slots: Vec<Slot> = slots.into_iter().filter(|slot| slot.end.get().is_none()).collect();
-    let names: Vec<String> = slots.iter().map(|slot| slot.name.clone()).collect();
-    if let Some(events) = events {
-        events.lost(&names);
-    }
+    let loss = Lost {
+        names: slots.iter().map(|slot| slot.name.clone()).collect(),
+        ended,
+        unit: link.unit.clone(),
+    };
+    let events = events.filter(|events| events.lost(&loss));
     let lost = Exit {
         code: None,
         signal: None,

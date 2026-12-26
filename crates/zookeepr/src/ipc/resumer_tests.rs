@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use zookeepr_proto::model::{Creator, EnvId, EnvPath, TypedAgent};
 
 use super::*;
+use crate::core::startup::ended_by_boot;
 use crate::ipc::hub::Hub;
 use crate::ipc::server::{Config, Shared};
 use crate::model::Service;
@@ -88,7 +89,7 @@ fn a_shell_requested_before_the_start_still_comes() {
     let shared = daemon(&MemFs::new(), Vec::new());
     let id = TerminalId::from_u32(1);
     shared.resumer.requeue(&id);
-    shared.resumer.start(&shared, false);
+    shared.resumer.start(&shared, false, Vec::new());
     assert_eq!(lock(&shared.resumer.sched).resuming(), [id]);
 }
 
@@ -122,4 +123,28 @@ fn a_failed_plan_write_changes_nothing_and_one_session_resumes_once() {
         [false, true],
         "only the more recently active shell resumes the session"
     );
+}
+
+/// AC-RESUME-13: a process with the pid and the start time of a terminal's last run is that run, unless a boot ended it.
+#[test]
+fn a_process_of_another_boot_is_not_the_old_program() {
+    let dir = std::env::temp_dir();
+    let dir = dir.to_str().expect("utf-8");
+    let me = crate::pty::sys_pid_start(std::process::id());
+    assert!(me.is_some(), "this test's own process");
+    let ran = |id, pid_start| TerminalRec {
+        pid_start,
+        ..claimant(id, dir, 100)
+    };
+    let shared = daemon(&MemFs::new(), Vec::new());
+    let found = [ran(1, me), ran(2, me), ran(3, Some((1, 1))), ran(4, None)];
+    let ended = ended_by_boot(&found, |id| id == found[1].id.as_str());
+    shared.resumer.start(&shared, false, ended);
+
+    let world = Real::of(&shared);
+    let decide = |id| plan::decide(&ran(id, me), &world);
+    assert!(matches!(decide(1), Decision::Respawn(_)), "ended by the boot");
+    assert_eq!(decide(2), Decision::Stop(plan::STILL_RUNNING), "a holder kept it");
+    assert_eq!(decide(3), Decision::Stop(plan::STILL_RUNNING), "it has run again since");
+    assert_eq!(decide(5), Decision::Stop(plan::STILL_RUNNING), "a new terminal");
 }

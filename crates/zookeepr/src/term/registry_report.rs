@@ -11,8 +11,10 @@ use zookeepr_proto::notify::Attention;
 
 use super::super::session::{Mark, Sink, VtEvent};
 use super::super::{Facts, Host, Records, Watch};
+use super::told::{self, Told};
 use super::{Info, lock, record, upsert};
 use crate::agent::harness::{self, Harness};
+use crate::core::ending::ended_by_windows;
 use crate::pty::Exit;
 use crate::resume;
 use crate::status::attention::{self, Marks};
@@ -31,6 +33,7 @@ pub(super) struct Report {
     pub(super) watch: Option<Arc<dyn Watch>>,
     /// The terminal's OSC 7577 records, when it has a token.
     pub(super) program: Option<Arc<super::program::Watch>>,
+    pub(super) told: Arc<Told>,
 }
 
 impl Report {
@@ -94,7 +97,11 @@ impl Report {
             return;
         };
         let held = info.typed.is_some();
-        if event == Event::PromptStart && held {
+        // An agent that quit with the core comes back in its shell.
+        let ended = event == Event::PromptStart
+            && held
+            && told::running(&*self.records, terminal).is_none_or(|rec| !self.ends_with_the_core(&rec, None));
+        if ended {
             match self.records.update(terminal, &mut |rec| rec.typed_agent = None) {
                 Ok(()) => info.typed = None,
                 Err(err) => tracing::warn!(%terminal, error = %err.message, "cannot forget the hand-typed agent"),
@@ -146,6 +153,14 @@ impl Report {
         }
         watch.requeue(terminal);
         true
+    }
+
+    /// Whether the program in `rec`'s terminal (`exit`), or the agent typed into it, ends because this core ends too: the
+    /// computer shuts down or the user logs out ([`Told`]).
+    fn ends_with_the_core(&self, rec: &TerminalRec, exit: Option<Exit>) -> bool {
+        exit.is_some_and(|exit| ended_by_windows(exit.code))
+            || crate::ipc::ending::ending_told()
+            || self.told.ends(rec, self.host.wall_ms())
     }
 
     /// The pane reported its harness session id (Codex, M3.A7): stored durably unless the tab was removed.
@@ -256,28 +271,32 @@ impl Sink for Report {
 
     /// The exit is on disk before it is announced (AC-PERSIST-15), and the announcement carries the record's
     /// stored state. A failed early resume attempt is `backoff` (or `stopped{resume_failed}`) with its retry count
-    /// instead; any other end clears the retry count. The
+    /// instead; any other end clears the retry count. A program that ended with the core is `lost`. The
     /// record's status ends before the exit is announced, so once the info holds the exit this sink touches the
     /// record no more (a resume may then replace the terminal); the retry is scheduled after that, only once the
     /// record holds it, and only for this launch (never for its replacement).
     fn exited(&self, terminal: &TerminalId, exit: Exit) {
+        // As after a reboot, the terminal of a program that ended with the core is lost and comes back at the next start.
+        // Nothing starts now, and no attempt failed.
+        let running = told::running(&*self.records, terminal);
+        let lost = running
+            .as_ref()
+            .is_some_and(|rec| self.ends_with_the_core(rec, Some(exit)));
         // Classified before the live count drops: a failed attempt is pending work from the same moment on.
-        let (prev, failed) = match &self.watch {
-            Some(watch) => {
-                let prev = self
-                    .records
-                    .terminals()
-                    .into_iter()
-                    .find(|rec| rec.id == *terminal)
-                    .and_then(|rec| rec.retry);
-                let failed = watch.exited(terminal, (exit.code, exit.signal), prev.as_ref());
-                (prev, failed)
-            }
-            None => (None, None),
+        let prev = running.and_then(|rec| rec.retry);
+        let failed = match &self.watch {
+            Some(watch) if !lost => watch.exited(terminal, (exit.code, exit.signal), prev.as_ref()),
+            _ => None,
         };
         let retry = failed.as_ref().map(|(retry, _)| retry);
+        let end = if lost {
+            tracing::info!(%terminal, "the program ended with the computer or the login");
+            TermState::Lost
+        } else {
+            TermState::Exited { code: exit.code }
+        };
         // Keep the terminal counted until its replacement shell is queued; an idle restart must see one or the other.
-        let shelled = failed.is_none() && self.quit_to_shell(terminal, exit);
+        let shelled = failed.is_none() && !lost && self.quit_to_shell(terminal, exit);
         self.running.fetch_sub(1, Ordering::AcqRel);
         self.host.set_live(&self.running);
         if shelled {
@@ -286,12 +305,12 @@ impl Sink for Report {
         // Whether the record took this end (a user stop or a newer start keeps its own).
         let mut took = false;
         let ended = if retry.is_none() && prev.is_none() {
-            self.records.end(terminal, TermState::Exited { code: exit.code })
+            self.records.end(terminal, end)
         } else {
             self.records.update(terminal, &mut |rec| {
                 took = rec.state == TermState::Running;
                 if took {
-                    rec.state = retry.map_or(TermState::Exited { code: exit.code }, resume::retry::state);
+                    rec.state = retry.map_or(end.clone(), resume::retry::state);
                     rec.retry = retry.cloned();
                 }
             })

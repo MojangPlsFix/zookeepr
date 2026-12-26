@@ -66,6 +66,7 @@ mod setup;
 mod statuses;
 mod stop;
 mod taken;
+mod terminals;
 mod twin;
 
 /// A request's params on the wire.
@@ -140,9 +141,13 @@ enum Pending {
     Close {
         terminal: String,
     },
-    /// The sign of life a server gives before it is sent the `core.stop` (`stop.rs`).
-    StopAsk,
-    /// `core.stop` of "Quit and stop all terminals".
+    /// `terminal.list` read before quitting, for the programs that run.
+    QuitCheck,
+    /// `terminal.detached`, asked right before that.
+    Detached,
+    /// `core.status` before the `core.stop` of `Quit zookeepr`: a core that answers gets the `core.stop`.
+    StopReady,
+    /// `core.stop` of `Quit zookeepr`.
     Stop,
     /// `worktree.create` of the new-worktree step (a long operation).
     WorktreeCreate {
@@ -269,6 +274,8 @@ pub enum Update {
     Notify(Notify),
     /// The `attention` event: an agent in an unwatched tab asks for the user.
     Attention(Attention),
+    /// The terminals were read again for quitting, or cannot be.
+    QuitChecked,
     /// The core answered `core.stop` (or was gone).
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
@@ -376,6 +383,10 @@ pub struct EnvConn {
     pub terminals: Vec<TerminalInfo>,
     /// The current link's core listed them; before, they are a snapshot's or an earlier link's.
     terminals_listed: bool,
+    /// What runs outside its terminals, as the core said when it was asked last; `None` until it has.
+    detached: Option<Vec<String>>,
+    /// Asked which programs run ([`EnvConn::check_quit`]), the core has not told: the list is older than the question.
+    reads_programs: bool,
     /// The request of the latest move in the strip, until it is answered ([`EnvConn::tab_moved`]).
     tab_move: Option<u64>,
     /// Projects in the user order.
@@ -446,6 +457,8 @@ impl EnvConn {
             attaching: HashMap::new(),
             terminals: Vec::new(),
             terminals_listed: false,
+            detached: None,
+            reads_programs: false,
             tab_move: None,
             projects: Vec::new(),
             worktrees: Vec::new(),

@@ -267,25 +267,20 @@ fn a_picture_in_parts_is_one_answered_once() {
 }
 
 #[test]
-fn parts_without_end_stop_being_kept() {
-    let mut rig = Rig::new();
-    let part = vec![0; PICTURE_MAX_BYTES / 2];
-    rig.send("a=T,i=7,s=9,v=9,m=1", &part);
-    rig.send("m=1", &part);
-    let bytes = |rig: &Rig| rig.pictures.state.loading.as_ref().map(|loading| loading.data.len());
-    assert_eq!(bytes(&rig), Some(PICTURE_MAX_BYTES));
-    rig.send("m=1", b"x");
-    assert_eq!(bytes(&rig), Some(0));
-    assert_eq!(rig.send("m=0", b""), [format!("i=7;{}", command::TOO_LARGE)]);
-}
-
-#[test]
 fn a_command_that_is_too_long_is_answered() {
     let mut rig = Rig::new();
-    rig.feed(b"\x1b_Ga=T,i=7,f=32;");
-    for _ in 0..=COMMAND_MAX >> 20 {
-        rig.feed(&vec![b'A'; 1 << 20]);
-    }
+    let mut bytes = b"a=T,i=7,f=32;".to_vec();
+    bytes.resize(COMMAND_MAX, b'A');
+    let begun = zookeepr_vt::Unfinished {
+        bytes,
+        ..Default::default()
+    };
+    rig.vt.write(b"\x1b_");
+    rig.vt.resume_unfinished(begun);
+    let kept = |rig: &Rig| rig.vt.unfinished().expect("a command").bytes.len();
+    assert_eq!(kept(&rig), COMMAND_MAX);
+    rig.feed(b"A");
+    assert!(kept(&rig) < 2000);
     rig.feed(b"\x1b\\on");
     assert_eq!(rig.answers, [format!("\x1b_Gi=7;{}\x1b\\", command::TOO_LARGE)]);
     assert_eq!(rig.vt.read_text(9).expect("text"), "on");
@@ -513,31 +508,27 @@ fn mark(high: u32) -> char {
     '\u{2deb}'
 }
 
+/// On a screen on which nothing was placed yet a program clears the places and then shows what it sent before.
 #[test]
-fn a_flood_leaves_the_newest() {
+fn an_alternate_screen_keeps_what_was_sent_there() {
     let mut rig = Rig::new();
-    for n in 1..=IMAGES_MAX as u32 + 5 {
-        rig.send(&format!("a=t,f=100,q=2,i={n}"), &png(n, 1));
-        if n == 1 {
-            rig.send("a=p,i=1", b"");
-        }
+    for clear in ["a=d,d=a", "a=d,d=c", "a=d,d=z,z=1"] {
+        rig.feed(b"\x1b[?1049h");
+        rig.send("a=t,f=100,i=1", &png(10, 20));
+        rig.send(clear, b"");
+        assert_eq!(rig.send("a=p,i=1", b""), ["i=1;OK"], "{clear}");
+        assert_eq!(rig.widths(), [10]);
+        rig.feed(b"\x1b[?1049l");
     }
-    let images = &rig.pictures.state.screens[0].images;
-    assert_eq!(images.len(), IMAGES_MAX);
-    assert!(
-        images.contains_key(&1) && !images.contains_key(&6) && images.contains_key(&7),
-        "what shows stays longer"
+    // What came before a reset is gone and what came after it is not, all in one read.
+    let send = |n: u32| format!("\x1b_Ga=t,q=1,f=100,i={n};{}\x1b\\", base64::encode(&png(10, 20)));
+    let show = "\x1b_Ga=p,q=1,i=";
+    rig.feed(format!("{}{show}1\x1b\\\x1bc{}{show}2\x1b\\{show}1\x1b\\", send(1), send(2)).as_bytes());
+    assert_eq!(
+        rig.answers.pop().expect("an answer"),
+        "\x1b_Gi=1;ENOENT: no such image\x1b\\"
     );
-    for _ in 0..PLACES_MAX + 10 {
-        rig.feed(b"\x1b_Ga=p,i=1029,q=2,C=1;\x1b\\");
-    }
-    assert_eq!(rig.pictures.state.screens[0].stamps.len(), PLACES_MAX);
-    assert_eq!(rig.vt.stamps().expect("stamps").len(), PLACES_MAX);
-    assert_eq!(rig.widths(), [1029; PLACES_MAX]);
-    for n in 0..PLACES_MAX + 10 {
-        rig.feed(format!("\x1b_Ga=p,U=1,c=1,r=1,i=1029,q=2,p={};\x1b\\", n + 1).as_bytes());
-    }
-    assert_eq!(rig.pictures.state.screens[0].in_text.len(), PLACES_MAX);
+    assert_eq!((rig.widths(), rig.kept()), (vec![10], 1));
 }
 
 /// What scrolls out of the scrollback is gone, without a word from the program.
@@ -742,7 +733,7 @@ proptest! {
         prop_assert_eq!(rig.viewer.read_text(99).expect("text"), rig.vt.read_text(99).expect("text"));
         let state = &rig.pictures.state;
         for screen in &state.screens {
-            prop_assert!(screen.images.len() <= IMAGES_MAX && screen.stamps.len() <= PLACES_MAX);
+            prop_assert!(screen.images.len() <= IMAGES_MAX && screen.stamps.len() + screen.in_text.len() <= STAMP_PLACES_MAX);
         }
         let images: BTreeSet<PictureKey> =
             state.screens.iter().flat_map(|screen| screen.images.values()).map(|image| image.key).collect();
@@ -756,3 +747,6 @@ proptest! {
         prop_assert_eq!(next.drawn(), rig.drawn());
     }
 }
+
+#[path = "limits_tests.rs"]
+mod limits;

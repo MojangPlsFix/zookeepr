@@ -39,8 +39,8 @@ use zookeepr_proto::picture::{TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_UPDATE, TerminalClose, TerminalNewAt,
-    TerminalPutFile, TerminalPutPart, TerminalScope, TerminalSend, TerminalUpdate,
+    TERMINAL_DETACHED, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_UPDATE, TerminalClose,
+    TerminalNewAt, TerminalPutFile, TerminalPutPart, TerminalScope, TerminalSend, TerminalUpdate,
 };
 use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
@@ -158,6 +158,7 @@ pub enum Method {
     TerminalNew,
     TerminalList,
     TerminalRead,
+    TerminalDetached,
     TerminalKill,
     TerminalClose,
     TerminalAttach,
@@ -215,7 +216,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 68] = [
+pub const METHODS: [(&str, Method); 69] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -230,6 +231,7 @@ pub const METHODS: [(&str, Method); 68] = [
     (TERMINAL_NEW, Method::TerminalNew),
     (TERMINAL_LIST, Method::TerminalList),
     (TERMINAL_READ, Method::TerminalRead),
+    (TERMINAL_DETACHED, Method::TerminalDetached),
     (TERMINAL_KILL, Method::TerminalKill),
     (TERMINAL_CLOSE, Method::TerminalClose),
     (TERMINAL_ATTACH, Method::TerminalAttach),
@@ -333,8 +335,6 @@ pub enum StopKind {
 pub struct Conn {
     state: ConnState,
     caller: Option<Caller>,
-    /// When it was last answered `core.status` ([`Ctx::now_ms`]).
-    told_ms: Option<u64>,
 }
 
 impl Conn {
@@ -396,6 +396,7 @@ pub enum TermOp {
         caller: Caller,
     },
     List(TerminalScope, Caller),
+    Detached,
     Read(TerminalRead),
     Kill(TerminalTarget),
     Close(TerminalClose),
@@ -586,29 +587,28 @@ pub fn on_msg(conn: &mut Conn, msg: Result<ClientMsg, BadMessage>, ctx: &Ctx<'_>
     }
 }
 
+/// The answer of a core that ends to whatever it no longer does.
+pub fn shutting_down() -> ErrorBody {
+    ErrorBody::new(ErrorCode::Busy, "the core is shutting down")
+}
+
 fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
     if let Err(err) = conn.state.admit(&req.m) {
         return send(req.id, Err(err));
     }
     if ctx.draining {
-        return send(
-            req.id,
-            Err(ErrorBody::new(ErrorCode::Busy, "the core is shutting down")),
-        );
+        return send(req.id, Err(shutting_down()));
     }
     let Some(method) = Method::route(&req.m).filter(|m| *m != Method::TestClock || ctx.test_clock) else {
         return send(req.id, Err(ErrorBody::bad_request(format!("unknown method {}", req.m))));
     };
     let live = ctx.live;
     match method {
-        Method::CoreStatus => {
-            conn.told_ms = Some(ctx.now_ms);
-            send(
-                req.id,
-                req.params::<CoreStatusParams>()
-                    .and_then(|_| to_value(&core_status(ctx))),
-            )
-        }
+        Method::CoreStatus => send(
+            req.id,
+            req.params::<CoreStatusParams>()
+                .and_then(|_| to_value(&core_status(ctx))),
+        ),
         // `status` and `events.subscribe` take no params; unknown ones are ignored (additive protocol).
         Method::Status => Action::Status {
             id: req.id,
@@ -676,7 +676,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(p) => Action::Release(req.id, p.point),
             Err(err) => send(req.id, Err(err)),
         },
-        Method::CoreStop => stop::on_stop(req, live, conn.told_ms, ctx.now_ms),
+        Method::CoreStop => stop::on_stop(req, live),
         Method::CoreRestart => stop::on_restart(req, live),
         Method::TerminalNew => {
             let by = conn.creator();
@@ -733,6 +733,10 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(err) => send(req.id, Err(err)),
         },
         Method::TerminalRead => terminal(req, TermOp::Read),
+        Method::TerminalDetached => Action::Terminal {
+            id: req.id,
+            op: TermOp::Detached,
+        },
         Method::TerminalKill => terminal(req, TermOp::Kill),
         Method::TerminalClose => terminal(req, TermOp::Close),
         Method::TerminalAttach => terminal(req, TermOp::Attach),

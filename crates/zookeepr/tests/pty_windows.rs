@@ -26,6 +26,8 @@ use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, Term
 
 #[path = "pty_windows/grown.rs"]
 mod grown;
+#[path = "pty_windows/left.rs"]
+mod left;
 
 const SIZE: Size = Size::new(120, 30);
 const PATIENCE: Duration = Duration::from_secs(20);

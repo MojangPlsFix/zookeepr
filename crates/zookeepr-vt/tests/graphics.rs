@@ -124,6 +124,92 @@ fn shown(id: u32, cols: u32, rows: u32) -> Vec<u8> {
     .concat()
 }
 
+/// Whatever a core sends, or a program through an older one: what is out of reach goes, and there is an end to the places.
+/// libghostty would keep all of it and walk through all of it for each new one.
+#[test]
+fn stamps_do_not_pile_up() {
+    let mut t = Terminal::with_scrollback(20, 4, Hooks::new(), 10, 1 << 20).unwrap();
+    t.enable_pictures().unwrap();
+    for id in 1..=20_000 {
+        t.write(&shown(id, 1, 1));
+        t.write(b"\r\n\n\n");
+    }
+    let stamps = t.stamps().unwrap();
+    assert!(stamps.len() < 1100, "{}", stamps.len());
+    assert!(stamps.iter().filter(|stamp| stamp.at.is_some()).count() > 1);
+    assert!(stamps.iter().any(|stamp| stamp.image == 20_000));
+
+    // Each screen for itself, also when most of them come on the other one.
+    for id in 30_000..40_000 {
+        let store = picture::store(id, &stamp(1).pixels());
+        t.write(&store);
+        if id % 1000 == 0 {
+            t.write(b"\x1b[?1047h");
+            t.write(&store);
+            t.write(b"\x1b[?1047l");
+        }
+    }
+    let images = t.memory_usage().unwrap().image_bytes;
+    assert!(images < 2000 * 60, "{images}");
+}
+
+/// A program that draws an animation leaves every frame under the next one: the newest is on top, for one that attaches too.
+#[test]
+fn of_pictures_over_one_another_the_newest_is_on_top() {
+    let mut t = term(20, 6);
+    let key = |n: u32| PictureKey(std::array::from_fn(|at| n.to_be_bytes()[at % 4]));
+    let put = |id: u32, z: i32| {
+        let stamp = Stamp {
+            key: key(id),
+            ..stamp(2)
+        };
+        let place = Place::Cursor { z, crop: None };
+        [picture::store(id, &stamp.pixels()), picture::place(id, 1, 2, 2, place)].concat()
+    };
+    for id in 1000..1100 {
+        t.write(&put(id, 0));
+        let keys: Vec<PictureKey> = pictures(&mut t).iter().map(|picture| picture.key).collect();
+        assert_eq!(keys, (1000..=id).map(key).collect::<Vec<_>>());
+    }
+    t.write(&put(1, 5));
+    t.write(&put(2, -5));
+    let keys: Vec<PictureKey> = pictures(&mut t).iter().map(|picture| picture.key).collect();
+    assert_eq!(
+        (keys[0], keys[1], keys[101]),
+        (key(2), key(1000), key(1)),
+        "z comes first"
+    );
+    assert_eq!(pictures(&mut repainted(&t, usize::MAX)), pictures(&mut t));
+}
+
+#[test]
+fn places_have_an_end() {
+    let mut t = term(20, 4);
+    t.write(&picture::store(7, &stamp(1).pixels()));
+    let place = Place::Cursor { z: 0, crop: None };
+    t.write(&b"\x1b_Ga=p,i=7,c=1,r=1\x1b\\".repeat(18_000));
+    let full = t.stamps().unwrap().len();
+    assert!((16384..16384 + 1024).contains(&full), "{full}");
+    // There is room again once they are gone.
+    t.write(&picture::delete(7));
+    t.write(&picture::store(8, &stamp(1).pixels()));
+    for placement in 1..=1100 {
+        t.write(&picture::place(8, placement, 1, 1, place));
+    }
+    let again = t.stamps().unwrap().len();
+    assert!((70..=1100).contains(&again), "{again}");
+
+    // One stored just before the look at them all has its place yet to come.
+    for before in 0..2100 {
+        let id = 100 + before;
+        t.write(&picture::store(id, &stamp(1).pixels()));
+        t.write(b"\x1b[1m");
+        t.write(&picture::place(id, 1, 1, 1, Place::Text));
+        assert!(t.stamps().unwrap().iter().any(|stamp| stamp.image == id), "{before}");
+        t.write(&picture::delete(id - 5));
+    }
+}
+
 fn pictures(term: &mut Terminal) -> Vec<Picture> {
     let mut render = RenderState::new().unwrap();
     render.render(term, Instant::now()).unwrap().pictures.to_vec()

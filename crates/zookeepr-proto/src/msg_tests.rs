@@ -157,6 +157,8 @@ fn terminal_shapes() {
         exit_code: Some(3),
         persistence: Persistence::Durable,
         foreground: None,
+        jobs: Vec::new(),
+        resumable: false,
         status: None,
         state: None,
         last_active_ms: None,
@@ -170,10 +172,15 @@ fn terminal_shapes() {
         running: true,
         exit_code: None,
         foreground: Some("sleep".into()),
+        jobs: vec!["npm run dev".into()],
+        resumable: true,
         ..info
     };
     let value = serde_json::to_value(&busy).unwrap();
-    assert_eq!(value["foreground"], "sleep");
+    assert_eq!(
+        (&value["foreground"], &value["jobs"], &value["resumable"]),
+        (&json!("sleep"), &json!(["npm run dev"]), &json!(true))
+    );
     assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), busy);
     let stopped = TerminalInfo {
         running: false,
@@ -219,6 +226,8 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
         exit_code: None,
         persistence: Persistence::Durable,
         foreground: None,
+        jobs: Vec::new(),
+        resumable: false,
         status: None,
         state: None,
         last_active_ms: None,

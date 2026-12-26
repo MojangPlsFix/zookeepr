@@ -297,6 +297,7 @@ test-root:
 [group('test')]
 test-policy:
     {{ python }} ci/affected.py --selftest
+    {{ python }} ci/target-prune.py --selftest
     {{ python }} ci/test-policy.py --selftest
     {{ python }} ci/test-policy.py
 
@@ -1251,7 +1252,7 @@ perf *args:
 # committed per release. The code-property rows (timers, frames: debug test builds on fake time) run first; then
 # `just perf` with PLAN's statistics (3 × 60 s idle windows, 60 s memory settle, max of 5 runs, 30 latency samples)
 # adds the rest of the table. Fails on a failed row; `human-pending` rows need other hardware or hands. Windows: run
-# it there (`ci/win.sh run perf-budget`); ZOOKEEPR_PERF_WSL_DISTRO and ZOOKEEPR_PERF_WARP_APP as for `just perf`.
+# it there (`ci/win.sh run --on-my-desktop perf-budget`: its windows must be drawn); ZOOKEEPR_PERF_WSL_DISTRO and ZOOKEEPR_PERF_WARP_APP as for `just perf`.
 [group('test')]
 perf-budget *args:
     #!/usr/bin/env bash
@@ -1297,4 +1298,4 @@ perf-win *args: win-preflight
     ci/win.sh sync
     just build-musl
     ci/win.sh stage-linux
-    ci/win.sh run perf {{ args }}
+    ci/win.sh run --on-my-desktop perf {{ args }}

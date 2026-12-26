@@ -20,9 +20,10 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_BASIC_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW, STARTF_USESTDHANDLES,
 };
 
+use super::adopt::job_members;
 use super::win_plan::ProcInfo;
 use super::{Foreground, check, raw, win_plan};
 
@@ -45,7 +46,33 @@ pub(super) fn family(root: u32, seen: &Processes) -> Vec<ProcInfo> {
             .filter(|&&(pid, parent)| parent == root && pid != root)
             .filter_map(|&(pid, _)| proc_info(pid)),
     );
+    mark_helpers(&mut procs);
     procs
+}
+
+/// [`family`], and what else is in the terminal's job.
+pub(super) fn household(root: u32, seen: &Processes) -> Vec<ProcInfo> {
+    let mut procs = family(root, seen);
+    let Some(started) = procs.first().map(|shell| shell.started) else {
+        return procs;
+    };
+    let known: Vec<u32> = procs.iter().map(|proc| proc.pid).collect();
+    let members = job_members(root, started).into_iter();
+    procs.extend(members.filter(|pid| !known.contains(pid)).filter_map(proc_info));
+    mark_helpers(&mut procs);
+    procs
+}
+
+/// The shell comes first in `procs`.
+fn mark_helpers(procs: &mut [ProcInfo]) {
+    let [root, others @ ..] = procs else { return };
+    if others.is_empty() {
+        return;
+    }
+    let Ok((_, shell)) = streams(root.pid) else { return };
+    for other in others {
+        other.helper = streams(other.pid).is_ok_and(|(given, own)| win_plan::is_helper(given, own, shell));
+    }
 }
 
 /// How many snapshots [`processes`] took on this thread.
@@ -146,6 +173,7 @@ pub(super) fn proc_info(pid: u32) -> Option<ProcInfo> {
         parent: u32::try_from(basic.InheritedFromUniqueProcessId).unwrap_or(0),
         started,
         name: image.rsplit('\\').next().unwrap_or_default().to_owned(),
+        helper: false,
     })
 }
 
@@ -158,11 +186,13 @@ struct UnicodeString {
     buffer: usize,
 }
 
-/// Where the x64 PEB keeps `ProcessParameters`, and where those keep `CurrentDirectory.DosPath` and
-/// `CommandLine` (winternl.h layouts).
+/// Where the x64 PEB keeps `ProcessParameters`, and where those keep `StandardInput` (then output and error),
+/// `CurrentDirectory.DosPath`, `CommandLine` and `WindowFlags` (winternl.h layouts).
 const PEB_PARAMETERS: usize = 0x20;
+const PARAMETERS_STREAMS: usize = 0x20;
 const PARAMETERS_CWD: usize = 0x38;
 const PARAMETERS_COMMAND_LINE: usize = 0x70;
+const PARAMETERS_WINDOW_FLAGS: usize = 0xa4;
 
 /// Reads a `T` from `address` in `process`.
 fn read_remote<T: Copy>(process: &OwnedHandle, address: usize) -> io::Result<T> {
@@ -203,6 +233,17 @@ fn read_remote_string(process: &OwnedHandle, string: UnicodeString) -> io::Resul
     })?;
     units.truncate(read / 2);
     Ok(units)
+}
+
+/// Whether `pid` was given its standard streams, and their handles in it. The handles are only compared: asking one what it
+/// is waits for a read that is under way on it.
+fn streams(pid: u32) -> io::Result<(bool, [usize; 3])> {
+    let process = open(pid, PROCESS_QUERY_INFORMATION | PROCESS_VM_READ)?;
+    let peb = basic_info(&process)?.PebBaseAddress as usize;
+    let parameters: usize = read_remote(&process, peb + PEB_PARAMETERS)?;
+    let flags: u32 = read_remote(&process, parameters + PARAMETERS_WINDOW_FLAGS)?;
+    let streams = read_remote(&process, parameters + PARAMETERS_STREAMS)?;
+    Ok((flags & STARTF_USESTDHANDLES != 0, streams))
 }
 
 /// `pid`'s program name, command line and current directory, read from its process parameters.

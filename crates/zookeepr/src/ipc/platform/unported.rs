@@ -36,6 +36,15 @@ pub fn sys_boot_facts() -> BootFacts {
     }
 }
 
+pub fn sys_session() -> String {
+    String::new()
+}
+
+/// Not known.
+pub fn sys_ending() -> bool {
+    false
+}
+
 /// Unknown, so no old version dir is collected.
 pub fn sys_running_exes() -> io::Result<Vec<PathBuf>> {
     unported("listing the running executables")
@@ -72,6 +81,10 @@ pub fn sys_watch_dir(_dir: &Path) -> io::Result<DirWatch> {
 }
 
 impl DirWatch {
+    pub fn stop(&self) {
+        match *self {}
+    }
+
     pub fn wait(&self) -> io::Result<()> {
         match *self {}
     }

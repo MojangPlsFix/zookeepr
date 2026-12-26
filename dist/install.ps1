@@ -24,7 +24,7 @@
     Downloads come from -BaseUrl, else $env:ZOOKEEPR_RELEASE_URL, else the GitHub release; a local directory works too.
 
     PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall is refused in a terminal of the installed
-    instance, which it would end; it stops zookeepr-app.exe (asking first when interactive), the cores and PTY holders (`zookeepr core stop`) and removes zookeepr's setup of the
+    instance, which it would end; it stops zookeepr-app.exe (asking first when interactive), the cores and PTY holders (`zookeepr core stop --no-resume`) and removes zookeepr's setup of the
     agents, session hooks and skills (`zookeepr agent hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
     the shortcut, the Installed apps entry, the Run value `zookeepr`, the toast registration and the PATH entry. It asks
     "Also delete settings and history?" (No by default; never with -Quiet or without a console): Yes, or -Purge, deletes
@@ -420,7 +420,8 @@ main() {
     stop)
         [ -x "$bin" ] || exit 0
         [ "$3" = 1 ] && export ZOOKEEPR_HOME="$root"
-        "$bin" core stop
+        # Exit 2: a program from before 0.1.0-alpha.6, whose plain stop ends everything for good.
+        "$bin" core stop --no-resume || { [ $? = 2 ] && "$bin" core stop; }
         "$bin" agent hooks remove
         exit 3 ;;
     purge)
@@ -548,7 +549,9 @@ function Stop-Environments($Loc, $Inst) {
     $cli = Join-Path $Loc.Install 'zookeepr.exe'
     if (Test-Path -LiteralPath $cli -PathType Leaf) {
         Invoke-AsInstance $Inst {
-            $r = Invoke-Bounded $cli @('core', 'stop') 30000
+            $r = Invoke-Bounded $cli @('core', 'stop', '--no-resume') 30000
+            # A program from before 0.1.0-alpha.6 does not know the flag; its plain stop ends everything for good.
+            if ($r.Code -eq 2) { $r = Invoke-Bounded $cli @('core', 'stop') 30000 }
             if ($r.Code -and $r.Out -like '*no core is running*') { Say 'no zookeepr core was running' }
             elseif ($r.Code) { Write-Warning "core stop failed, so a core or its terminals may still run: $($r.Out)" }
             # Without a core it stops the records itself, and says so on a line of its own when it cannot.

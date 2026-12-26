@@ -302,13 +302,49 @@ pub struct ProcInfo {
     pub started: u64,
     /// Image file name (`pwsh.exe`).
     pub name: String,
+    /// [`is_helper`].
+    pub helper: bool,
 }
 
 /// A pseudo console has no foreground process group. What stands in for one: when the terminal's program `root`
-/// is a known shell, the newest live process it started itself (console hosts aside); otherwise, and while the
+/// is a known shell, the newest live process it started itself (console hosts and helpers aside); otherwise, and while the
 /// shell runs nothing, `root`. A program run directly keeps its place when it starts helpers. A process that names
 /// `root` as its parent but is older than it was started by an earlier process with the same id.
 pub fn in_front(root: u32, procs: &[ProcInfo]) -> u32 {
+    started_by(root, procs)
+        .max_by_key(|proc| proc.started)
+        .map_or(root, |proc| proc.pid)
+}
+
+/// The names of what the shell `root` started beside what is [`in_front`], oldest first, without process `known`. A process
+/// whose starter has ended (`cmd /c start /b`) is one too: everything of the terminal's job is in `procs`.
+pub fn behind(root: u32, procs: &[ProcInfo], known: Option<u32>) -> Vec<String> {
+    let front = in_front(root, procs);
+    let lives = |child: &ProcInfo| {
+        let mut starters = procs.iter().filter(|proc| proc.pid == child.parent);
+        starters.any(|starter| starter.started <= child.started)
+    };
+    let left = procs
+        .iter()
+        .filter(|proc| proc.pid != root && !lives(proc) && !proc.helper && !is_host(&proc.name));
+    let mut jobs: Vec<&ProcInfo> = started_by(root, procs)
+        .chain(left)
+        .filter(|proc| proc.pid != front && Some(proc.pid) != known)
+        .collect();
+    jobs.sort_by_key(|proc| proc.started);
+    jobs.into_iter()
+        .map(|proc| program_name(&proc.name).to_owned())
+        .collect()
+}
+
+fn is_host(name: &str) -> bool {
+    ["conhost.exe", "OpenConsole.exe"]
+        .iter()
+        .any(|host| name.eq_ignore_ascii_case(host))
+}
+
+/// What the shell `root` started for its user; nothing for any other program.
+fn started_by(root: u32, procs: &[ProcInfo]) -> impl Iterator<Item = &ProcInfo> {
     let is_shell = |name: &str| {
         let name = program_name(name).to_ascii_lowercase();
         matches!(
@@ -330,23 +366,22 @@ pub fn in_front(root: u32, procs: &[ProcInfo]) -> u32 {
                 | "ion"
         )
     };
-    let Some(born) = procs
-        .iter()
-        .find(|proc| proc.pid == root && is_shell(&proc.name))
-        .map(|proc| proc.started)
-    else {
-        return root;
-    };
-    let is_host = |name: &str| {
-        ["conhost.exe", "OpenConsole.exe"]
-            .iter()
-            .any(|host| name.eq_ignore_ascii_case(host))
-    };
-    procs
-        .iter()
-        .filter(|proc| proc.parent == root && proc.pid != root && proc.started >= born && !is_host(&proc.name))
-        .max_by_key(|proc| proc.started)
-        .map_or(root, |proc| proc.pid)
+    let shell = procs.iter().find(|proc| proc.pid == root && is_shell(&proc.name));
+    let born = shell.map(|shell| shell.started);
+    procs.iter().filter(move |proc| {
+        proc.parent == root
+            && proc.pid != root
+            && born.is_some_and(|born| proc.started >= born)
+            && !proc.helper
+            && !is_host(&proc.name)
+    })
+}
+
+/// Whether a program with the standard streams `streams` is a helper that its starter, with `shell`, talks to alone
+/// (`oh-my-posh serve` of a PowerShell prompt): all three were given to it (`given`: `STARTF_USESTDHANDLES`) and none is the
+/// shell's own. An inherited handle keeps its value.
+pub fn is_helper(given: bool, streams: [usize; 3], shell: [usize; 3]) -> bool {
+    given && streams.iter().zip(shell).all(|(own, shells)| *own != shells)
 }
 
 /// The processes to put back into a terminal's job. A packaged app's children (pwsh from the Store) start outside

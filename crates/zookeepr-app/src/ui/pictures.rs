@@ -33,19 +33,16 @@ pub struct PictureStore {
 impl EventEmitter<Ask> for PictureStore {}
 
 impl PictureStore {
-    /// The pictures a paint of `terminal` in environment `env` needs, those that are there. The others follow, and then
+    /// The pictures a paint of `terminal` in environment `env` needs, from low to high: those that are there. The others follow, and then
     /// the store notifies.
     pub fn paint(
         &mut self,
         env: usize,
         terminal: &str,
-        wants: impl Iterator<Item = (PictureKey, Size)>,
+        wants: impl DoubleEndedIterator<Item = (PictureKey, Size)>,
         cx: &mut Context<Self>,
     ) -> Vec<Option<Arc<RenderImage>>> {
-        self.pictures.begin_paint();
-        let there = wants
-            .map(|(key, size)| self.pictures.want(env, terminal, key, size))
-            .collect();
+        let there = self.pictures.paint(env, terminal, wants);
         self.go_on(cx);
         if self.rest.is_none() && self.pictures.idle() {
             self.rest = Some(cx.spawn(async move |this, cx| {

@@ -32,6 +32,12 @@ tried in the running program: that, not more test runs, found alpha 6's bugs.
 parallel build makes UI and timing tests fail. (`run lint` ends with `no such command: deny` without cargo-deny there; fmt and
 clippy passed.)
 
+The user works on that PC. `ci/win.sh run` puts everything on a desktop of its own, where he sees nothing and which cannot take
+his focus. Start no window, console or `explorer.exe` on his by hand
+(what a desktop does not keep away: `docs/testing/E2E.md` §2.7). A test that needs the taskbar is skipped there
+(`skipped(taskbar)`: the tray icon, `tray_windows`); only if you changed the tray, and with his consent, run it with
+`ci/win.sh run --on-my-desktop "test-int tray_windows"`. CI has a taskbar and runs them all.
+
 ## Mutation gate (D18a)
 
 - Zero missed mutants in changed code of the critical modules; `mutants-weekly.yml` judges the rest (90 %). A new module that

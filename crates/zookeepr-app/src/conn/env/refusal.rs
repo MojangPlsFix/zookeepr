@@ -10,7 +10,7 @@ use zookeepr_proto::msg::{
 };
 use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
-use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE};
+use zookeepr_proto::terminal::{TERMINAL_DETACHED, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{
@@ -63,7 +63,10 @@ fn method(pending: &Pending) -> &'static str {
     match pending {
         Pending::RestartIfIdle => CORE_RESTART,
         Pending::Subscribe => EVENTS_SUBSCRIBE,
-        Pending::TerminalList | Pending::CloseCheck { .. } | Pending::RemovalCheck(_) => TERMINAL_LIST,
+        Pending::TerminalList | Pending::CloseCheck { .. } | Pending::RemovalCheck(_) | Pending::QuitCheck => {
+            TERMINAL_LIST
+        }
+        Pending::Detached => TERMINAL_DETACHED,
         Pending::ProjectList => PROJECT_LIST,
         Pending::WorktreeList { .. } => WORKTREE_LIST,
         Pending::TerminalNew { .. } => TERMINAL_NEW,
@@ -78,7 +81,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
         Pending::Hide { .. } => WORKTREE_HIDE,
-        Pending::CoreStatus | Pending::StopAsk => CORE_STATUS,
+        Pending::CoreStatus | Pending::StopReady => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,
         Pending::Linger => CORE_LINGER,
         Pending::Harness(HarnessCall::Versions) => AGENT_VERSIONS,
@@ -105,6 +108,8 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::WorktreeList { .. }
         | Pending::CloseCheck { .. }
         | Pending::RemovalCheck(_)
+        | Pending::QuitCheck
+        | Pending::Detached
         | Pending::CoreStatus
         | Pending::Harness(HarnessCall::Versions)
         | Pending::Setup(SetupCall::Status | SetupCall::Answer { .. })

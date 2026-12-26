@@ -36,7 +36,8 @@
 ## Not safe
 
 - `zookeepr core stop` against the instance hosting your terminal ends every terminal of that instance, the one you
-  typed it in too. Inside such a terminal it is refused unless you add `--force`.
+  typed it in too. They come back at the next start, but programs and turns under way are lost, and with `--no-resume` nothing
+  comes back. Inside such a terminal it is refused unless you add `--force`. `Quit zookeepr` in the tray does the same.
 - `install.sh --uninstall --purge` inside a terminal of that install: refused unless you add `--force`, for the same
   reason. On Windows, uninstalling refuses while the app runs.
 - Killing processes by name (`pkill zookeepr`): that kills the daily driver too. Stop only process IDs you started.

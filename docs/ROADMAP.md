@@ -695,11 +695,47 @@ Both moved here on 2026-12-23 (user):
 
 The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). Alpha 7 is now:
 
-- [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
-  added on 2026-12-25 (SolidJS, QR code, no cloud).
+- [ ] **Windows PCs as servers**, before the web app (user, 2026-12-26). First the spike of "Remote servers over SSH" below, with
+  what [Herdr's code](research/ideas-herdr.md) shows: join the core that the app on that PC runs, never start an elevated one.
+- [ ] **What was chosen from Rex and Herdr** (user, 2026-12-26; DECISIONS "What we take from Rex, Pi roam and Herdr"):
+  - [ ] `zookeepr terminal send-key`: keys such as Ctrl+C, Esc and the arrows, never into a blocked agent without saying so.
+  - [ ] `zookeepr terminal wait`: until a program ends, with its exit code, or until a text appears (`--for`).
+  - [ ] A message of an agent waits while the user has an unfinished line in that terminal.
+  - [ ] An agent typed by hand comes back with its options, those that are safe to repeat.
+  - [ ] A closed tab can be opened again: the last 20, at most 7 days, both numbers in the settings.
+  - [ ] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
+  - [ ] Programs may write to the clipboard (OSC 52), never read it.
+  - [ ] The history of quiet tabs is compressed, if a measurement shows that it pays.
+- [ ] **Loose ends of Quit and of pictures** (the review before alpha 6, 2026-12-26):
+  - [ ] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
+  - [ ] A unit whose processes cannot be read counts as one without any: nothing is named, and the holder leaves.
+  - [ ] What an agent's or a command's tab detached inside its own session is not named, nor a detached `codex` run.
+  - [ ] `core stop` does not name agents that do not come back.
+  - [ ] Looking at a job's files can hang on a dead network mount, and with it `core stop`.
+  - [ ] A Windows program started from WSL with a name of over 15 characters is named although it stays open.
+  - [ ] A holder that drains looks for detached programs before the released terminal is hung up.
+  - [ ] A tmux started under a holder of alpha 5 still ends with the last tab there.
+  - [ ] On Windows, a program left by one that ended is not named below a PowerShell from the Store.
+  - [ ] A picture that cannot be made holds up the next large one for good (over 96 MiB of pixels in one view).
+  - [ ] Of more than four pictures of the same size, cell and depth the lowest are lost.
+- [ ] **Typing into a restored Windows tab before its prompt.** What is typed lands inside the "Previous command … ended" line and
+  overwrites a part of it. Seen in a test on native Windows with PowerShell (2026-12-26); the cause is not looked for yet.
 - [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5
   had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
   Find what grew; only the user raises a budget. The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
+- [ ] **What the third review of the pictures left** (2026-12-26), none of it met in ordinary use:
+  - [ ] A changed core can stall the app for seconds: 160,000 pictures with a place each take 12 s to read in.
+  - [ ] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
+  - [ ] The holder has the screens of all terminals in memory at once during a restart: 721 MB with twelve full ones.
+  - [ ] A terminal that prints all the time comes back from its last 1 MiB of output, without the scrollback before it.
+  - [ ] Developers only: a glibc holder grows 17 MB per restart, and the picture tests need nextest, for they share the store.
+
+### Alpha 8
+
+- [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
+  added on 2026-12-25 (SolidJS, QR code, no cloud).
+  With the four rules of [Pi roam and Herdr](research/ideas-pi-roam.md): reconnect at once, an answer counts once, the device's key out of reach of
+  other programs, read on one device is read on all. Two screens on one terminal: see DECISIONS, 2026-12-26.
 
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 

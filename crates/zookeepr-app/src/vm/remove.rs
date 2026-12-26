@@ -78,7 +78,7 @@ pub struct RunningTab<'a> {
     pub harness: Harness,
     /// The agent state (`None` for a plain shell).
     pub status: Option<TabStatus>,
-    /// The program a shell runs in front, when it is not the shell itself.
+    /// A program that ends with it ([`crate::vm::close::running_program`]).
     pub foreground_child: Option<&'a str>,
 }
 
@@ -137,22 +137,24 @@ pub fn worktree_dialog(facts: &WorktreeFacts<'_>) -> Dialog {
 }
 
 /// The confirmation before removing worktree `name` stops what runs in its `tabs`: the close-tab question for the
-/// most urgent one (a blocked agent, a working agent, a program in front of a shell; AC-TABS-20), `stops` ending
+/// most urgent one (a blocked agent, a working agent, a program of a shell; AC-TABS-20), `stops` ending
 /// its sentence, `confirm` and `action` on the red button; `None` when nothing asks.
 fn stop_dialog(name: &str, tabs: &[RunningTab<'_>], stops: &str, confirm: &str, action: Action) -> Option<Dialog> {
-    let ask = |t: &RunningTab<'_>| match (t.harness, t.status) {
-        (Harness::Shell, _) => t
-            .foreground_child
-            .filter(|c| !c.is_empty())
-            .map(|c| (2, TITLE_RUNNING, format!("{c} is still running in {name}."))),
+    let ask = |t: &RunningTab<'_>| match t.status.filter(|_| t.harness != Harness::Shell) {
         // An unseen error is blocked too (D39), as the core's busy guard sees it.
-        (h, Some(s)) if counts_blocked(s) => Some((
+        Some(s) if counts_blocked(s) => Some((
             0,
             TITLE_BLOCKED,
-            format!("{} is waiting for input in {name}.", h.name()),
+            format!("{} is waiting for input in {name}.", t.harness.name()),
         )),
-        (h, Some(TabStatus::Working)) => Some((1, TITLE_WORKING, format!("{} is still working in {name}.", h.name()))),
-        _ => None,
+        Some(TabStatus::Working) => Some((
+            1,
+            TITLE_WORKING,
+            format!("{} is still working in {name}.", t.harness.name()),
+        )),
+        _ => t
+            .foreground_child
+            .map(|c| (2, TITLE_RUNNING, format!("{c} is still running in {name}."))),
     };
     let (_, title, sentence) = tabs.iter().filter_map(ask).min_by_key(|(rank, ..)| *rank)?;
     Some(Dialog {
@@ -512,6 +514,9 @@ mod tests {
             None,
             "an idle shell or agent stops silently"
         );
+        let behind = [tab(Harness::Claude, Some(TabStatus::Idle), Some("npm"))];
+        let asked = hide_step(&hide(false), &behind).expect("a job behind an idle agent");
+        assert!(asked.body.starts_with("npm is still running in Login rework."));
         let running = [
             tab(Harness::Shell, None, Some("npm")),
             tab(Harness::Shell, None, Some("vim")),

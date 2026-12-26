@@ -187,8 +187,9 @@ pub fn sigterm(pid_: u32, start: u64) -> bool {
     signal(pid_, start, Signal::TERM)
 }
 
+/// Sends `sig` to `pid` if it still is the process started at `start`.
 #[cfg(target_os = "linux")]
-fn signal(pid_: u32, start: u64, sig: Signal) -> bool {
+pub fn signal(pid_: u32, start: u64, sig: Signal) -> bool {
     alive(pid_, start) && pid(pid_).is_some_and(|p| rustix::process::kill_process(p, sig).is_ok())
 }
 

@@ -120,9 +120,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-PTY-14 · Foreground process and cwd only on demand
-- **Statement:** In a bash terminal running `cd /tmp && zk-test-block`, the foreground query (used by `tab.close` confirmation and `terminal list`) returns comm `zk-test-block` and cwd `/tmp`. With no query made, the daemon performs 0 reads under `/proc/<pid>/` for that terminal over a 100 ms idle window (read counter, `ZOOKEEPR_TEST_PROC_ROOT`).
+- **Statement:** In a bash terminal running `cd /tmp && zk-test-block`, the foreground query (used by `tab.close` confirmation and `terminal list`) returns comm `zk-test-block` and cwd `/tmp`. `terminal list` also names the jobs in the background of a shell (`jobs`), whatever is in front: on Linux each process group of its session, beside its own and the one in front, of which one process has the terminal on fd 0, 1 or 2 (or streams this user may not read), or all have files and `/dev/null` there; on Windows what the shell started beside the newest, which is the one in front, and what is left in its job of a program that ended. What a prompt keeps running for itself on pipes (gitstatus, `oh-my-posh serve`) is neither a job nor in front. With no query made, the daemon performs 0 reads under `/proc/<pid>/` for that terminal over a 100 ms idle window (read counter, `ZOOKEEPR_TEST_PROC_ROOT`).
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/pty_unix.rs::foreground_and_cwd_on_demand_only`
+- **Test:** `crates/zookeepr/tests/pty_unix.rs::foreground_and_cwd_on_demand_only`, `crates/zookeepr/src/pty/linux_jobs_tests.rs::jobs_are_the_other_groups_that_no_program_talks_to`, `crates/zookeepr/src/pty/win_plan_tests.rs::what_a_shell_runs_beside_the_program_in_front_is_behind_it`, `crates/zookeepr/tests/shell_jobs.rs::a_list_names_the_jobs_of_a_shell_and_no_helper_of_its_prompt`, `crates/zookeepr-app/tests/tray_lifecycle.rs::a_background_job_is_asked_about`
 - **Source:** D20; PLAN §PTY layer ("never polled")
 - **Milestone:** M1
 
@@ -260,6 +260,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Test:** `crates/zookeepr/tests/conpty_passthrough.rs::bundled_passes_pictures`; `crates/zookeepr/src/term/pictures/tests.rs::a_console_host_gets_an_answer_as_keys`
 - **Source:** D20; DECISIONS "Pictures in the terminals" (2026-12-25)
 - **Milestone:** M5
+
+#### AC-PTY-38 · What is detached from a terminal ends only with a stop
+- **Statement:** Where the PTY holder is a systemd unit, a job started with `nohup` and one with `setsid -f` run on after their tab is closed, after `core restart`, and as long as they run in a holder without a terminal. `terminal.detached` names them, a tmux server as `tmux` and once, and no login agent (`ssh-agent`), harness daemon or child of an agent. `core stop` ends them and names them in `ended`. Without a unit nothing is named, since nothing ends. A job with all three streams on files or `/dev/null` that is the shell's own ends with its tab and is one of its `jobs`.
+- **Verify:** unit; integration (`systemd-user`)
+- **Test:** `crates/zookeepr/tests/detached_systemd.rs::what_is_detached_ends_only_with_a_stop_that_names_it`, `crates/zookeepr/src/pty/linux_jobs_tests.rs::what_outlives_its_tab_is_detached`
+- **Source:** user 2026-12-26 (closing the UI stops nothing); agent decision 2026-12-26
+- **Milestone:** Alpha 6
 
 ### Input write queue
 
@@ -512,16 +519,16 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-VT-31 · Stamps stand for pictures in the text
-- **Statement:** With pictures enabled, a program's graphics command never reaches libghostty, whichever way its string starts and wherever the output is cut; the caller gets it in its place in the output. Only the core's stamps are taken in. A stamp moves with its text through scrolling, scrollback, reflow and clears, each screen has its own, and a repaint puts it back at its row, in the history too. A frame lists the pictures with their cells and order; placeholder text is blank for reading, copying and searching.
+- **Statement:** With pictures enabled, a program's graphics command never reaches libghostty, whichever way its string starts and wherever the output is cut; the caller gets it in its place in the output. Only the core's stamps are taken in. A stamp moves with its text through scrolling, scrollback, reflow and clears, each screen has its own, and a repaint puts it back at its row, in the history too. A frame lists the pictures with their cells and order; placeholder text is blank for reading, copying and searching. After 20,000 stamps that scrolled out of the scrollback fewer than 1,100 are left, and of 20,000 places of one image at most 17,408, whatever wrote them. Pictures of one z are in the order they came.
 - **Verify:** unit
 - **Test:** `crates/zookeepr-vt/tests/graphics.rs`; `crates/zookeepr-proto/src/picture.rs`
 - **Source:** DECISIONS "Pictures in the terminals" (2026-12-25)
 - **Milestone:** M5
 
 #### AC-VT-32 · The core speaks the kitty graphics protocol
-- **Statement:** The core stores, shows, answers and deletes pictures as the protocol says: ids and numbers, parts, quiet, sizes from cells or pixels, offsets, crops, z, placeholders, every deletion, both screens, a full reset. A picture from a file or shared memory, an animation, a relative place and anything over a limit is refused with an error, and no path is opened. A flood keeps the newest within the limits, one terminal never gets another's picture, an app without pictures has text and cursor in the same cells, and the next core goes on with all of it, a picture cut in the middle included. Whatever bytes a program sends in whatever pieces, a viewer shows the core's screen and nothing is kept that no image is of (property test).
+- **Statement:** The core stores, shows, answers and deletes pictures as the protocol says: ids and numbers, parts, quiet, sizes from cells or pixels, offsets, crops, z, placeholders, every deletion, both screens, a full reset. A picture from a file or shared memory, an animation, a relative place and anything over a limit is refused with an error, and no path is opened. A flood keeps the newest within the limits, one terminal never gets another's picture, an app without pictures has text and cursor in the same cells, and the next core goes on with all of it, a picture cut in the middle included. Whatever bytes a program sends in whatever pieces, a viewer shows the core's screen and nothing is kept that no image is of (property test). The stamps of a screen take at most 1 MiB in a repaint, the oldest place goes first, of pictures on exactly the same place the newest four stay, and bytes of a picture on its way count as those of kept ones do, in a terminal and in all.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/term/pictures/tests.rs`; `crates/zookeepr/src/term/pictures/command_tests.rs`; `crates/zookeepr/src/term/pictures/store.rs`
+- **Test:** `crates/zookeepr/src/term/pictures/tests.rs`; `crates/zookeepr/src/term/pictures/limits_tests.rs`; `crates/zookeepr/src/term/pictures/command_tests.rs`; `crates/zookeepr/src/term/pictures/store.rs`
 - **Source:** DECISIONS "Pictures in the terminals" (2026-12-25)
 - **Milestone:** M5
 
@@ -837,9 +844,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-WSL-41 · A lost keeper is relaunched with backoff
-- **Statement:** Killing the keeper while the daemon lives flips `core.status.persistence` to `"degraded"`. A new keeper is launched and persistence returns to `"durable"`. When every relaunch fails, consecutive attempts are ≥ 1 s apart and the gaps never shrink, measured in injected time. (The 1 s floor is derived: PLAN says "with backoff" and gives no schedule.)
+- **Statement:** Killing the keeper while the daemon lives flips `core.status.persistence` to `"degraded"`. A new keeper is launched and persistence returns to `"durable"`. When every relaunch fails, consecutive attempts are ≥ 1 s apart and the gaps never shrink, measured in injected time. (The 1 s floor is derived: PLAN says "with backoff" and gives no schedule.) None is launched while the system says that it stops (agent, 2026-12-26).
 - **Verify:** integration (injected clock)
-- **Test:** `crates/zookeepr/tests/wsl_keepalive.rs::keeper_relaunch_backoff`
+- **Test:** `crates/zookeepr/tests/wsl_keepalive.rs::keeper_relaunch_backoff`, `…::no_keeper_boots_a_distro_that_stops`
 - **Source:** D7; PLAN §WSL deploy step 4; PLAN Risks #5a
 - **Milestone:** M1
 

@@ -142,7 +142,7 @@ pub enum EventBody {
     /// Banner state.
     #[serde(rename = "core")]
     Core(CoreEvent),
-    /// Another app ended everything here for good ([`crate::mgmt::CoreStopParams::for_good`]); app-only. The connection
+    /// Another app or `zookeepr core stop` stopped this core on purpose ([`crate::mgmt::CoreStopParams::for_good`]); app-only. The connection
     /// ends next, and the app that reads this makes no new one by itself.
     #[serde(rename = "core.stopped")]
     CoreStopped {
@@ -605,6 +605,10 @@ pub struct TerminalNew {
     pub rows: Option<u16>,
 }
 
+/// The `welcome.features` entry of a daemon that tells [`TerminalInfo::jobs`] and answers
+/// [`crate::terminal::TERMINAL_DETACHED`].
+pub const TERMINAL_JOBS: &str = "terminal.jobs";
+
 /// What a terminal runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -642,6 +646,14 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
+    /// What a shell runs beside the program in front: the name of each job in its background, read with
+    /// [`TerminalInfo::foreground`]. Only a daemon that names [`TERMINAL_JOBS`] tells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<String>,
+    /// A loss brings back what runs in it although no session of it is known: a program told how it is started again
+    /// (OSC 7577), or its agent's harness resumes the latest session. Read with [`TerminalInfo::foreground`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumable: bool,
     /// The agent status as the `status` event carries it; absent until the program first reports one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<StatusView>,

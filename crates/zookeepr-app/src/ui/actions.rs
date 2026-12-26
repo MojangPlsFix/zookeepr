@@ -134,7 +134,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("agents.install_all", "Set up all agents", Ctx::Global),
     def("errors.open", "Show errors", Ctx::Global),
     def("logs.open", "Open logs folder", Ctx::Global),
-    def("core.stop", "Quit and stop all terminals", Ctx::Global),
+    def("core.stop", crate::vm::tray::menu::QUIT, Ctx::Global),
 ];
 
 /// The registry entry for `id`.
@@ -250,7 +250,7 @@ mod tests {
             ("Remove group", "group.remove"),
             ("Reload usage", "usage.refresh"),
             ("Mark as unread", "agent.mark_unread"),
-            ("Quit and stop all terminals", "core.stop"),
+            ("Quit zookeepr (stops terminals)", "core.stop"),
         ] {
             assert_eq!(ACTIONS.iter().find(|a| a.title == title).map(|a| a.id), Some(method));
         }
@@ -265,16 +265,13 @@ mod tests {
         let close = find("tab.close").expect("tab.close");
         assert_eq!((close.title, close.ctx), ("Close tab", Ctx::Terminal));
         let quit = find("core.stop").expect("core.stop");
-        assert_eq!((quit.title, quit.ctx), ("Quit and stop all terminals", Ctx::Global));
+        assert_eq!((quit.title, quit.ctx), ("Quit zookeepr (stops terminals)", Ctx::Global));
         let keymap = Keymap::defaults();
         assert_eq!(
             keymap.chord_for("tab.close").map(|c| c.to_string()).as_deref(),
             Some("Ctrl+Shift+W")
         );
-        assert!(
-            keymap.chord_for("core.stop").is_none(),
-            "quit-and-stop has no default chord"
-        );
+        assert!(keymap.chord_for("core.stop").is_none(), "quitting has no default chord");
         assert!(command_items(&keymap, &|_| true).iter().any(|i| i.id == "core.stop"));
     }
 

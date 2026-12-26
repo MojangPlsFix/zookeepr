@@ -213,9 +213,27 @@ fn a_reported_program_comes_back_and_forged_reports_change_nothing() {
 }
 
 #[test]
-fn a_reported_program_comes_back_after_quit_and_stop_all() {
+fn a_reported_program_comes_back_after_a_stop() {
     // AC-RESUME-39: the end the stop itself causes does not take the record away.
-    let inst = Instance::builder().fake_harnesses(&["pi"]).build();
+    comes_back_after(|inst| {
+        let mut daemon = inst.daemon();
+        let stopped = TestApp::connect(inst).ok("core.stop", json!({"resume": true}));
+        assert_eq!(stopped["stopped"], true);
+        daemon.wait_exit(PATIENCE);
+    });
+}
+
+#[test]
+fn a_reported_program_comes_back_after_a_boot() {
+    // AC-RESUME-32
+    comes_back_after(|inst| {
+        inst.simulate_reboot();
+    });
+}
+
+/// A program a shell reported comes back at the start after `end`.
+fn comes_back_after(end: impl Fn(&Instance)) {
+    let inst = Instance::builder().fake_harnesses(&["pi"]).boot_id("A").build();
     let dir = inst.path("src/w");
     let pi = inst.path("fakebin/pi").to_string_lossy().into_owned();
     inst.fake().plan(
@@ -230,15 +248,13 @@ fn a_reported_program_comes_back_after_quit_and_stop_all() {
         "7577.fixture",
         &fixture(&[&pi, "--session", "{uuid}"], &cwd, "{pid}", "{time}", "{mac}"),
     );
-    let mut daemon = inst.start_daemon_direct();
+    inst.start_daemon_direct();
     inst.add_folder(&dir);
     let t = new_shell(&inst, &cwd);
     ok(&inst, &["terminal", "send", &t, &pi]);
     shown(&inst, &t, "reported");
 
-    let stopped = TestApp::connect(&inst).ok("core.stop", json!({"resume": true}));
-    assert_eq!(stopped["stopped"], true);
-    daemon.wait_exit(PATIENCE);
+    end(&inst);
     inst.start_daemon_direct();
     let resumed = wait_for("the reported program back", PATIENCE, || {
         launches(&inst, &t).get(1).cloned()

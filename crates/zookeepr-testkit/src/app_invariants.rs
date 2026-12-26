@@ -646,7 +646,7 @@ mod tests {
             dialog("remove_project", "p9"),
             ["the open dialog acts on p9, which the tree's projects of native no longer shows"]
         );
-        assert!(broken(|s| s["facts"]["dialog"] = json!({"kind": "quit_and_stop", "target": null})).is_empty());
+        assert!(broken(|s| s["facts"]["dialog"] = json!({"kind": "quit", "target": null})).is_empty());
         // Checked before the link settles: a switch to a stopped distro still drops another env's dialog.
         let v = broken(|s| {
             s["facts"]["phase"] = json!("starting");

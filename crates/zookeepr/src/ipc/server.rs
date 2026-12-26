@@ -31,6 +31,7 @@ use crate::core::info::DaemonInfo;
 use crate::core::lifecycle::hang_up_reason;
 use crate::core::ops::Ops;
 use crate::core::settings::Prefs;
+use crate::core::startup::Run;
 use crate::core::timer::{self, Cmd, Inbox, Recv};
 use crate::env::Probe;
 use crate::term::registry::Terminals;
@@ -280,6 +281,9 @@ pub struct StopHandle(Arc<Shared>);
 
 impl StopHandle {
     pub fn request(&self, kind: StopKind) {
+        if kind == StopKind::Signal {
+            self.0.terminals.system_stops();
+        }
         self.0.request_stop(kind);
     }
 }
@@ -418,11 +422,16 @@ impl Server {
         let timer = {
             let shared = Arc::clone(&shared);
             let mut inbox = TimerInbox { rx, clock: life.clock };
+            let wsl = shared.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl;
             thread::Builder::new()
                 .name("zk-timer".to_owned())
                 .stack_size(CLIENT_STACK)
                 .spawn(move || {
                     timer::run(&mut inbox, |deadline| match deadline {
+                        // Its keeper holds the distro, without which a detached tmux ends.
+                        Deadline::Idle if wsl && !shared.terminals.detached().programs.is_empty() => {
+                            shared.hub.stay_idle();
+                        }
                         Deadline::Idle => {
                             if shared.hub.close_if_idle() {
                                 tracing::info!("idle for 60 s with no live terminals and no clients; exiting");
@@ -435,6 +444,7 @@ impl Server {
                         Deadline::Git => shared.git.tick(&shared),
                         Deadline::Resume => Resumer::wake(&shared),
                         Deadline::Wait => shared.hub.wait_due(shared.clock.mono_ms()),
+                        Deadline::Loss => shared.settle_losses(),
                         Deadline::Usage => shared.usage.tick(),
                     });
                 })?
@@ -484,9 +494,10 @@ impl Server {
     /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
     /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
     /// pending work (`Lifecycle::pending`). First the pasted files of terminals no record names any more go.
-    pub fn resume_start(&self, safe_mode: bool) {
+    /// `ended` are the runs a boot since the core before ended.
+    pub fn resume_start(&self, safe_mode: bool, ended: Vec<Run>) {
         self.shared.terminals.sweep_files();
-        self.shared.resumer.start(&self.shared, safe_mode);
+        self.shared.resumer.start(&self.shared, safe_mode, ended);
         self.shared.setup.sync(self.shared.prefs_now().0.resume.harness_hooks);
     }
 
@@ -498,7 +509,7 @@ impl Server {
     /// Takes the workspace model back for the drain (after [`Server::close_admission`]); a request still
     /// running finishes first.
     pub fn take_projects(&self) -> Option<Projects> {
-        self.shared.projects.lock().take()
+        self.shared.projects.take()
     }
 
     /// Closes admission (`Shared::close_admission`).

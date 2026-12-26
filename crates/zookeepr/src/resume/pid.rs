@@ -22,6 +22,25 @@ pub fn stat_parent_start(stat: &str) -> Option<(u32, u64)> {
     Some((parent, stat_start(stat)?))
 }
 
+/// A live process of a `/proc/<pid>/stat` line: its name, parent, process group and session (fields 2, 4, 5 and 6).
+pub fn stat_member(stat: &str) -> Option<(&str, [u32; 3])> {
+    stat_start(stat)?;
+    let (head, fields) = stat.rsplit_once(')')?;
+    let (_, name) = head.split_once('(')?;
+    let mut fields = fields
+        .split_ascii_whitespace()
+        .skip(1)
+        .map_while(|field| field.parse().ok());
+    Some((name, [fields.next()?, fields.next()?, fields.next()?]))
+}
+
+/// Whether the process of this `/proc/<pid>/status` text ignores `SIGHUP` (`nohup`), so the end of its terminal does not
+/// end it.
+pub fn status_ignores_hangup(status: &str) -> bool {
+    let ignored = status.lines().find_map(|line| line.strip_prefix("SigIgn:"));
+    ignored.is_some_and(|mask| u64::from_str_radix(mask.trim(), 16).is_ok_and(|mask| mask & 1 != 0))
+}
+
 /// The effective uid in a `/proc/<pid>/status` text (`Uid:` real, effective, saved, filesystem).
 pub fn status_uid(status: &str) -> Option<&str> {
     status
@@ -63,5 +82,16 @@ mod tests {
         assert_eq!(status_uid(status), Some("1001"));
         assert_eq!(status_uid("Name:\tsh\n"), None);
         assert_eq!(status_uid("Uid:\t1000\n"), None);
+        assert_eq!(stat_member(line), Some(("a) b (c)", [77, 4242, 4242])));
+        assert_eq!(stat_member(&line.replace(") S ", ") Z ")), None);
+        // `SIGHUP` is the lowest bit.
+        for (mask, ignores) in [
+            ("0000000000000001", true),
+            ("0000000000001001", true),
+            ("0000000000001002", false),
+        ] {
+            assert_eq!(status_ignores_hangup(&format!("SigIgn:\t{mask}\n")), ignores, "{mask}");
+        }
+        assert!(!status_ignores_hangup(status));
     }
 }

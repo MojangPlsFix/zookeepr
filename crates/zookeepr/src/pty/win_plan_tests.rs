@@ -281,7 +281,56 @@ fn proc(pid: u32, parent: u32, started: u64, name: &str) -> ProcInfo {
         parent,
         started,
         name: name.into(),
+        helper: false,
     }
+}
+
+#[test]
+fn what_a_shell_runs_beside_the_program_in_front_is_behind_it() {
+    let helper = ProcInfo {
+        helper: true,
+        ..proc(14, 10, 9, "oh-my-posh.exe")
+    };
+    let procs = [
+        proc(10, 1, 1, "pwsh.exe"),
+        proc(12, 10, 3, "ping.exe"),
+        proc(11, 10, 2, "node.exe"),
+        proc(13, 10, 4, "claude.exe"),
+        proc(15, 10, 5, "conhost.exe"),
+        proc(16, 13, 6, "bash.exe"),
+        helper.clone(),
+    ];
+    assert_eq!(in_front(10, &procs), 13, "a helper is never in front");
+    assert_eq!(behind(10, &procs, None), ["node", "ping"]);
+    assert_eq!(behind(10, &procs, Some(11)), ["ping"]);
+    // `cmd /c start /b server`: its starter ended, and a later process has that id.
+    let left = [
+        proc(10, 1, 1, "pwsh.exe"),
+        proc(20, 19, 3, "server.exe"),
+        proc(21, 20, 4, "worker.exe"),
+        proc(19, 10, 5, "claude.exe"),
+        proc(22, 18, 6, "conhost.exe"),
+    ];
+    assert_eq!(
+        (in_front(10, &left), behind(10, &left, None)),
+        (19, vec!["server".to_owned()])
+    );
+    // At the prompt, with the helper alone.
+    let idle = [proc(10, 1, 1, "pwsh.exe"), helper];
+    assert_eq!((in_front(10, &idle), behind(10, &idle, None)), (10, Vec::new()));
+}
+
+#[test]
+fn a_helper_has_all_its_streams_from_its_starter() {
+    let shell = [4, 8, 12];
+    assert!(is_helper(true, [100, 104, 108], shell));
+    assert!(
+        !is_helper(false, [100, 104, 108], shell),
+        "a program with a window has none"
+    );
+    // `$log = npm run build`: only its output is read.
+    assert!(!is_helper(true, [4, 104, 12], shell));
+    assert!(!is_helper(true, shell, shell));
 }
 
 #[test]

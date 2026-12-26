@@ -41,8 +41,8 @@ impl World for Fake {
     fn is_worktree(&self, path: &str) -> bool {
         self.worktrees.contains(path)
     }
-    fn alive(&self, pid_start: (u32, u64)) -> bool {
-        self.alive.contains(&pid_start)
+    fn alive(&self, rec: &TerminalRec) -> bool {
+        rec.pid_start.is_some_and(|first| self.alive.contains(&first))
     }
     fn home(&self) -> &str {
         "/home/u"

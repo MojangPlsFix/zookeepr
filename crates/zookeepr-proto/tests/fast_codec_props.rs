@@ -240,7 +240,7 @@ proptest! {
     #[test]
     fn management_results_keep_frozen_keys(flag in any::<bool>(), terminals in any::<u32>()) {
         let keys = |v: Value| v.as_object().map(|o| o.keys().cloned().collect::<BTreeSet<_>>()).unwrap_or_default();
-        let stop = serde_json::to_value(CoreStopResult { stopped: flag, terminals }).expect("json");
+        let stop = serde_json::to_value(CoreStopResult { stopped: flag, terminals, ended: Vec::new() }).expect("json");
         prop_assert_eq!(keys(stop), keys(fixture("core_stop.response.json")["ok"].clone()));
         let restart = serde_json::to_value(CoreRestartResult { restarted: flag, terminals }).expect("json");
         prop_assert_eq!(keys(restart), keys(fixture("core_restart.response.json")["ok"].clone()));

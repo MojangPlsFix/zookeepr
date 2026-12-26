@@ -437,8 +437,7 @@ zk_journey! {
                 let note = native.and_then(|e| e["tooltip_note"].as_str()).must("the native environment's note");
                 assert_eq!(note, want.as_str(), "{state:#}");
                 assert!(!note.contains("Can't start a persistent core"), "{note}");
-                app.tray("quit");
-                assert!(app.wait_exit(PATIENCE).is_some_and(|s| s.success()));
+                app.leave();
                 inst.cli().args(["core", "stop"]).run().assert_ok();
             },
         );

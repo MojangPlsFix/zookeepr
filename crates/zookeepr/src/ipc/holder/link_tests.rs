@@ -80,8 +80,9 @@ const IO_THREADS: [&str; 2] = ["pty-r-", "pty-w-"];
 struct Recorder(Arc<Mutex<Vec<&'static str>>>);
 
 impl Events for Recorder {
-    fn lost(&self, _names: &[String]) {
+    fn lost(&self, _lost: &Lost) -> bool {
         lock(&self.0).push("lost");
+        true
     }
 
     fn resume(&self) {
@@ -119,8 +120,10 @@ impl Drop for Pair {
 
 fn link(stream: &Stream) -> Link {
     Link {
+        pid: 0,
         key: "abc123".to_owned(),
         build: "test".to_owned(),
+        unit: None,
         current: AtomicBool::new(true),
         writer: Mutex::new(platform::sys_try_clone(stream).expect("clone")),
         reader: platform::sys_try_clone(stream).expect("clone"),
@@ -135,16 +138,19 @@ fn link(stream: &Stream) -> Link {
     }
 }
 
-/// The names the daemon heard lost.
+/// The names the daemon heard lost, while the computer shuts down.
 #[derive(Default)]
 struct Names(Arc<Mutex<Vec<String>>>);
 
 impl Events for Names {
-    fn lost(&self, names: &[String]) {
-        lock(&self.0).extend(names.iter().cloned());
+    fn lost(&self, lost: &Lost) -> bool {
+        lock(&self.0).extend(lost.names.iter().cloned());
+        false
     }
 
-    fn resume(&self) {}
+    fn resume(&self) {
+        lock(&self.0).push("resumed".to_owned());
+    }
 }
 
 fn unclaimed(link: &Arc<Link>, id: u32, name: &str, ended: bool) -> Held {
@@ -196,7 +202,7 @@ fn a_holder_that_dies_before_the_adoption_loses_its_unclaimed_terminals() {
     let read_thread = thread::spawn(move || read(&reading, reader, &events));
     platform::sys_shutdown(&pair.holder).expect("shutdown");
     read_thread.join().expect("reader");
-    // Its record becomes lost, not exited; the one whose end came first was not lost.
+    // Its record becomes lost, not exited; the one whose end came first was not lost. Nothing resumes in a shutdown.
     assert_eq!(*lock(&heard), ["t_waiting"]);
     // Adopting it now fails as a loss instead of showing a terminal that then records an ordinary end.
     let adopted = Remote::adopt(waiting, |_| {}, |_| {}, Vec::new());
@@ -232,6 +238,28 @@ fn an_end_that_came_before_the_adoption_is_delivered_once_adopted() {
     assert_eq!(exit.code, Some(3));
     assert!(lock(&link.slots).get(&3).is_none(), "nothing more comes for it");
     drop(remote);
+}
+
+#[test]
+fn a_drained_holder_that_exits_is_no_loss() {
+    // AC-ERR-08: after an update the old holder ends with its last terminal.
+    let lost_with = |current: bool, terminals: u32| {
+        let pair = Pair::new();
+        let link = Arc::new(link(&pair.core));
+        link.current.store(current, Ordering::Release);
+        let _held: Vec<Held> = (0..terminals).map(|id| unclaimed(&link, id, "t", false)).collect();
+        let recorder = Recorder::default();
+        let log = Arc::clone(&recorder.0);
+        let events: OnceLock<Arc<dyn Events>> = OnceLock::new();
+        let _ = events.set(Arc::new(recorder));
+        let reader = platform::sys_try_clone(&pair.core).expect("clone");
+        platform::sys_shutdown(&pair.holder).expect("shutdown");
+        read(&link, reader, &events);
+        !lock(&log).is_empty()
+    };
+    assert!(!lost_with(false, 0));
+    assert!(lost_with(false, 1), "it still ran one");
+    assert!(lost_with(true, 0), "nobody told it to end");
 }
 
 fn parse_frame(bytes: &[u8]) -> Frame {
@@ -695,4 +723,75 @@ fn a_panic_of_a_held_terminals_delivery_ends_it_as_lost() {
     assert_eq!((release.kind, release.id), (proto::RELEASE, 6));
     drop(session);
     assert_eq!(exited.try_iter().count(), 0, "a second exit");
+}
+
+/// A planned handover of terminals `t_1` and `t_2`, whose screens have `first` bytes and one, to a holder that listens on
+/// while `lives`; `cut_at` is the frame at which its connection breaks off. Returns the terminals that stay running, and
+/// the frames the holder got.
+fn handed(first: usize, lives: bool, cut_at: Option<u8>) -> (Vec<String>, Vec<(u8, u32)>) {
+    let pair = Pair::new();
+    let link = Arc::new(link(&pair.core));
+    let mut holders = holders(&link);
+    let holders_mut = Arc::get_mut(&mut holders).expect("unshared");
+    holders_mut.layout.run = pair.dir.clone();
+    link.leaving.store(true, Ordering::Release);
+    for (id, name) in [(1, "t_1"), (2, "t_2")] {
+        drop(unclaimed(&link, id, name, false));
+    }
+    let socket = super::super::socket_path(&holders.layout, "abc123");
+    let listener = lives.then(|| platform::sys_bind_owner_only(&socket).expect("bind"));
+    let mut stream = platform::sys_try_clone(&pair.holder).expect("clone");
+    let holder = thread::spawn(move || {
+        let mut got = Vec::new();
+        while let Some(frame) = proto::read(&mut stream).expect("a frame") {
+            got.push((frame.kind, frame.id));
+            if Some(frame.kind) == cut_at {
+                break;
+            }
+            let answer = match frame.kind {
+                proto::GOODBYE => proto::BYE,
+                proto::DONE => proto::STORED,
+                _ => continue,
+            };
+            stream.write_all(&proto::frame(answer, 0, &[])).expect("answer");
+            if answer == proto::STORED {
+                break;
+            }
+        }
+        let _ = platform::sys_shutdown(&stream);
+        got
+    });
+    let (reading, reader) = (Arc::clone(&link), platform::sys_try_clone(&pair.core).expect("clone"));
+    let read_thread = thread::spawn(move || read(&reading, reader, &OnceLock::new()));
+    let screens = |name: &str| {
+        Some(Screen {
+            cols: 80,
+            rows: 24,
+            paint: vec![b' '; if name == "t_1" { first } else { 1 }],
+        })
+    };
+    let mut kept: Vec<String> = holders.hand_over(&|| {}, &screens).into_iter().collect();
+    kept.sort();
+    let mut got = holder.join().expect("holder");
+    read_thread.join().expect("reader");
+    got.sort_unstable();
+    drop(listener);
+    (kept, got)
+}
+
+/// AC-CORE-64: neither a screen over the limit nor a connection that breaks off at any step makes the next core end a program
+/// that its holder still runs; a holder that died has nothing to adopt.
+#[test]
+fn a_handover_that_fails_costs_no_running_program() {
+    let both = ["t_1", "t_2"];
+    let (kept, got) = handed(proto::MAX_PAYLOAD, true, None);
+    assert_eq!(kept, both);
+    // An older holder drops the controller for a frame over the limit: it never gets one.
+    let mut sound = [(proto::GOODBYE, 0), (proto::SCREEN, 2), (proto::DONE, 0)];
+    sound.sort_unstable();
+    assert_eq!(got, sound);
+    for step in [proto::GOODBYE, proto::SCREEN, proto::DONE] {
+        assert_eq!(handed(1, true, Some(step)).0, both, "cut at {step}");
+        assert_eq!(handed(1, false, Some(step)).0, [""; 0], "the holder died at {step}");
+    }
 }

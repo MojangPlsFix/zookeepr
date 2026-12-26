@@ -22,6 +22,7 @@ use super::platform;
 use super::server::{Config, CoreLock, Lifecycle, Server, StopHandle};
 use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
 use crate::core::dispatch::StopKind;
+use crate::core::ending::{self, Loss};
 use crate::core::holder;
 use crate::core::info::{
     BUILD_HOOK, DaemonInfo, LOGOUT_ENDS_TERMINALS, LOGOUT_ENDS_TERMINALS_NOTE, NO_INTEROP, OUTER_KILL_JOB,
@@ -31,7 +32,9 @@ use crate::core::info::{
 use crate::core::keeper::{self, Keeper};
 use crate::core::lifecycle::{self, Deferred, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
-use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
+use crate::core::startup::{
+    self, CORE_VERSION, CoreRecord, Facts, Run, StartIo, ended_by_boot, rebooted, reconcile_state,
+};
 use crate::env::{Probe, shell_integration};
 use crate::model::{Service, random_ids};
 use crate::store::{self, RealFs, Schema, Writer, to_bytes};
@@ -293,6 +296,12 @@ struct RealStart {
     holders: Arc<Holders>,
     /// What the holders still running hold, until the start adopts it.
     found: Found,
+    /// The machine (or the distro) started since the core before this one.
+    rebooted: bool,
+    /// The runs that boot ended, until the resume is planned.
+    ended: Vec<Run>,
+    /// The PTY holders the last core lost and did not live to judge.
+    losses: Vec<Loss>,
 }
 
 fn report(file: &Path, report: &store::LoadReport) {
@@ -312,7 +321,9 @@ impl StartIo for RealStart {
         let loaded = store::load::<CoreRecord>(&self.env, &self.core_path, &Schema::new(CORE_VERSION))
             .map_err(|err| err.to_string())?;
         report(&self.core_path, &loaded.report);
-        Ok(loaded.value)
+        let mut record = loaded.value;
+        self.losses = record.as_mut().map(|it| ending::take(&mut it.rest)).unwrap_or_default();
+        Ok(record)
     }
 
     fn read_records(&mut self) -> Result<(), String> {
@@ -333,6 +344,8 @@ impl StartIo for RealStart {
     }
 
     fn take_over(&mut self, previous: Option<&CoreRecord>) -> Result<(), String> {
+        let boot = boot_facts().id;
+        self.rebooted = previous.is_some_and(|record| rebooted(record, boot.as_deref()));
         let run = previous.and_then(|record| record.run_dir.as_deref()).map(Path::new);
         self.found = self.holders.connect_all(run).map_err(|err| err.to_string())?;
         let held = self.found.held.iter().map(|held| held.pid);
@@ -345,7 +358,10 @@ impl StartIo for RealStart {
 
     fn commit_core(&mut self, record: &CoreRecord) -> Result<(), String> {
         let bytes = to_bytes(record).map_err(|err| err.to_string())?;
-        self.core_writer.commit(&bytes).map_err(|err| err.to_string())
+        self.core_writer.commit(&bytes).map_err(|err| err.to_string())?;
+        // Off `core.json` now.
+        super::ending::judge(std::mem::take(&mut self.losses));
+        Ok(())
     }
 
     fn reconcile(&mut self) -> Result<(), String> {
@@ -354,6 +370,10 @@ impl StartIo for RealStart {
         // drain there, stopped here (never resumed beside the running originals).
         let held: HashSet<&str> = self.found.held.iter().map(|held| held.name.as_str()).collect();
         let old: HashSet<&str> = self.found.old.iter().map(String::as_str).collect();
+        if self.rebooted {
+            let kept = |id: &str| held.contains(id) || old.contains(id);
+            self.ended = ended_by_boot(&service.workspace().terminals, kept);
+        }
         let changed = service
             .set_terminal_states(|rec| {
                 let id = rec.id.as_str();
@@ -421,7 +441,7 @@ impl StartIo for RealStart {
         server.updates().open(&self.env, &self.versions);
         // Before anything resumes: the launch files no adopted shell still needs go.
         server.terminals().sweep_launches();
-        server.resume_start(safe_mode);
+        server.resume_start(safe_mode, std::mem::take(&mut self.ended));
         Ok(())
     }
 
@@ -549,6 +569,10 @@ fn serve() -> i32 {
         cannot_start(msg);
         return 1;
     }
+    crate::errors::forget_shutdowns(&layout);
+    if let Err(err) = platform::sys_shutdown_order(true) {
+        tracing::warn!(%err, "at a shutdown the core may outlive its terminals");
+    }
     let own_job = own_job
         .inspect_err(|err| tracing::warn!(%err, "no daemon job: children may outlive a crash"))
         .ok();
@@ -583,6 +607,7 @@ fn serve() -> i32 {
     info.features.push(zookeepr_proto::picture::TERMINAL_PICTURE.to_owned());
     info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
     info.features.push(zookeepr_proto::mgmt::CORE_STOP_RESUME.to_owned());
+    info.features.push(zookeepr_proto::msg::TERMINAL_JOBS.to_owned());
     info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
     info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
     info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());
@@ -624,6 +649,9 @@ fn serve() -> i32 {
         clock,
         holders: Holders::new(layout.clone(), super::launch::own_build().to_owned()),
         found: Found::default(),
+        rebooted: false,
+        ended: Vec::new(),
+        losses: Vec::new(),
     };
     let started = match startup::start(&mut io, &facts) {
         Ok(started) => started,

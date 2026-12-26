@@ -9,6 +9,8 @@ use crate::msg::TerminalNew;
 /// `terminal.send` [`TerminalSend`] → [`TerminalSent`]: one logical input, admitted whole or refused
 /// (`input_overflow`); a bracketed paste when the program enabled mode 2004, then Enter after 50 ms.
 pub const TERMINAL_SEND: &str = "terminal.send";
+/// `terminal.detached` ([`Detached`]), by a daemon that names [`crate::msg::TERMINAL_JOBS`].
+pub const TERMINAL_DETACHED: &str = "terminal.detached";
 
 /// `terminal.put_file` [`TerminalPutFile`] → [`TerminalFilePut`]: the app's image paste puts the clipboard image on
 /// the terminal's own machine (a WSL daemon writes a Linux path), in `<state>/files/<terminal>/`, which goes with
@@ -149,6 +151,14 @@ pub struct TerminalUpdate {
     /// `true`: the agent's latest result was seen (D39).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<bool>,
+}
+
+/// `terminal.detached` result: the names of what the user left running outside every terminal, or past its terminal's end
+/// (`nohup`, `setsid`, a tmux server), and that ends with the daemon's PTY holders.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detached {
+    #[serde(default)]
+    pub programs: Vec<String>,
 }
 
 #[cfg(test)]

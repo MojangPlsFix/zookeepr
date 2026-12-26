@@ -8,7 +8,8 @@ use std::path::Path;
 
 use rustix::pty::OpenptFlags;
 
-use super::{Foreground, Processes};
+use super::Foreground;
+use super::jobs::Processes;
 use crate::resume::pid;
 use crate::resume::program::{Identity, Proc};
 
@@ -82,7 +83,7 @@ pub fn foreground_of(leader: u32, proc: &Path, _seen: &Processes) -> io::Result<
 }
 
 /// Field 8 of `<proc>/<pid>/stat`: the foreground group of the process's controlling terminal.
-fn tpgid(proc: &Path, pid: u32) -> io::Result<u32> {
+pub(super) fn tpgid(proc: &Path, pid: u32) -> io::Result<u32> {
     let stat = fs::read_to_string(proc.join(pid.to_string()).join("stat"))?;
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "no foreground process group");
     let (_, fields) = stat.rsplit_once(')').ok_or_else(invalid)?;

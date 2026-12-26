@@ -94,7 +94,7 @@ pub struct Content {
     pub projects: Vec<SnapProject>,
     /// The agent rows of the cross-environment AGENTS list (M3); written empty until agent terminals exist.
     pub agents: Vec<serde_json::Value>,
-    /// The tabs in strip order, as `terminal.list` gave them, without their live foreground program.
+    /// The tabs in strip order, as `terminal.list` gave them, without the programs that run in them.
     pub tabs: Vec<TerminalInfo>,
 }
 
@@ -186,11 +186,13 @@ fn live_agents(tabs: &[TerminalInfo]) -> bool {
     tabs.iter().any(|t| t.running && t.harness.is_some())
 }
 
-/// `tabs` without their live foreground program.
+/// `tabs` without the programs that run in them.
 fn kept_tabs(tabs: &[TerminalInfo]) -> Vec<TerminalInfo> {
     tabs.iter()
         .map(|t| TerminalInfo {
             foreground: None,
+            jobs: Vec::new(),
+            resumable: false,
             ..t.clone()
         })
         .collect()
@@ -318,6 +320,8 @@ fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
         exit_code,
         persistence,
         foreground: _,
+        jobs: _,
+        resumable: _,
         status: _,
         state,
         last_active_ms: _,

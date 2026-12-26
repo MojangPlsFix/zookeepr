@@ -82,9 +82,7 @@ zk_journey! {
             assert!(side.root().contains("/.zookeepr-home/"), "the isolated root of this <h>: {}", side.root());
         });
 
-        // Under WSL1 a keeper launched from the bridge's session dies with the app, and the distro with its last
-        // wsl.exe: the test keeps it running itself while it kills and relaunches the app (E2E.md §3.3).
-        let _held = hold(&distro);
+        let held = hold(&distro);
 
         j.step("the bridge is wsl.exe … core connect; the core is this distro's, its socket on the Linux side", &[
             "AC-PROTO-09", "AC-ENV-17", "AC-ENV-10",
@@ -201,6 +199,13 @@ zk_journey! {
             app.kill();
         });
 
+        // WSL1 takes the distro down with the app that booted it, what holds it too, and the service refuses a session
+        // meanwhile (E2E.md §3.3). `--terminate` returns when it is down; the test boots it from here on, so it outlives
+        // the next apps.
+        drop(held);
+        distro.terminate();
+        let _held = hold(&distro);
+
         j.step("a second start does not deploy again; a corrupted core is deployed again", &["AC-WSL-26", "AC-WSL-04"], || {
             let core = deployed(&side);
             let before = identity(&side, &core);
@@ -258,7 +263,8 @@ fn build_of(dir: &str) -> serde_json::Value {
 /// way (a systemd unit, else setsid) and it reports another build; its pid.
 fn start_old_core(app: &mut zookeepr_testkit::app_driver::AppDriver, side: &WslSide, bundle_dir: &str) -> u32 {
     app.kill();
-    let _ = side.cli(&["core", "stop"]);
+    // For good: a terminal that came back would keep the old core busy.
+    let _ = side.cli(&["core", "stop", "--no-resume"]);
     wait_for("no core", PATIENCE, || side.pids("core serve").is_empty().then_some(()));
     let r = sh_quote(side.root());
     side.distro().sh(&format!(

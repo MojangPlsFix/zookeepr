@@ -1,7 +1,7 @@
 //! The pictures terminals show, from the stamp in a terminal's text to the pixels GPUI draws.
 //!
 //! The core sends stamps in the place of pictures. A view that paints says which pictures it needs and how large
-//! ([`Pictures::want`]); this store says which parts to ask the core for ([`Pictures::asks`]), one at a time so that what
+//! ([`Pictures::paint`]); this store says which parts to ask the core for ([`Pictures::asks`]), one at a time so that what
 //! the user types passes between them, and what to turn into pixels next ([`Pictures::next_job`]), one at a time on a
 //! background thread ([`decode`]). What it keeps has two budgets, and what was not painted for longest goes first; what
 //! the last paint needed never goes, and what would not fit beside it is not made, so nothing is made and dropped in turns.
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::base64;
-use zookeepr_proto::picture::{PICTURE_MAX_BYTES, PictureKey, PicturePart};
+use zookeepr_proto::picture::{PICTURE_MAX_BYTES, PICTURE_PART_MAX, PictureKey, PicturePart};
 
 pub mod decode;
 pub mod place;
@@ -24,8 +24,11 @@ pub use place::{Place, place};
 /// Width and height in pixels.
 pub type Size = (u32, u32);
 
-/// The most bytes of files kept, so that another size or tab does not ask the core again.
+/// The most bytes of files kept, whole or not, so that another size or tab does not ask the core again.
 pub const FILES_MAX: usize = 32 << 20;
+/// What a file counts for at least, and pixels: a great many small ones have an end too.
+const FILE_MIN: usize = 256;
+const PIXELS_MIN: usize = 4 << 10;
 /// The most bytes of pixels kept. A window of 3840 × 2160 is 32 MiB.
 pub const PIXELS_MAX: usize = 96 << 20;
 /// A picture the core did not have is asked for again after this, when it is painted again: the program may have sent it.
@@ -36,6 +39,22 @@ pub const REST_AFTER: Duration = Duration::from_secs(30);
 
 /// The most pictures a paint waits for: the ones after them have their turn at the next.
 const WANTED_MAX: usize = 256;
+/// The most bytes of files while the last paint waits for them: beside [`FILES_MAX`] the first part of each, which says how
+/// large it is.
+const FILES_NEEDED_MAX: usize = FILES_MAX + WANTED_MAX * PICTURE_PART_MAX;
+
+/// How many bytes of files are kept: [`FILES_MAX`], and [`FILES_NEEDED_MAX`] while the last paint waits for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Limits {
+    files: usize,
+    needed: usize,
+}
+
+const LIMITS: Limits = Limits {
+    files: FILES_MAX,
+    needed: FILES_NEEDED_MAX,
+};
+
 /// The most pictures known by name; what is only known not to be there goes first.
 const KNOWN_MAX: usize = 2048;
 
@@ -64,10 +83,12 @@ pub struct Job {
 }
 
 enum Kept {
-    /// Its bytes so far; `terminal` shows it.
+    /// Its bytes so far; `terminal` shows it. `size` is of all of them, 0 until the first came.
     Coming {
         terminal: String,
         data: Vec<u8>,
+        size: usize,
+        used: u64,
     },
     Here {
         file: Arc<File>,
@@ -95,6 +116,7 @@ pub struct Pictures<I> {
     /// The picture each environment was asked for.
     asked: HashMap<usize, PictureKey>,
     making: bool,
+    limits: Limits,
 }
 
 impl<I> Default for Pictures<I> {
@@ -106,21 +128,37 @@ impl<I> Default for Pictures<I> {
             wanted: Vec::new(),
             asked: HashMap::new(),
             making: false,
+            limits: LIMITS,
         }
     }
 }
 
 impl<I: Clone> Pictures<I> {
-    /// A view paints: what the last one wanted counts no more.
-    pub fn begin_paint(&mut self) {
+    /// A view of `terminal` paints `wants`, from low to high: those that are there. The highest is what one sees, so it is
+    /// fetched and made first; of an animation the lowest is gone before it came.
+    pub fn paint(
+        &mut self,
+        env: usize,
+        terminal: &str,
+        wants: impl DoubleEndedIterator<Item = (PictureKey, Size)>,
+    ) -> Vec<Option<I>> {
+        self.begin_paint();
+        let highest_first = wants.rev().map(|(key, size)| self.want(env, terminal, key, size));
+        let mut there: Vec<Option<I>> = highest_first.collect();
+        there.reverse();
+        there
+    }
+
+    /// A paint begins: what the last one wanted counts no more.
+    fn begin_paint(&mut self) {
         self.paint += 1;
         self.wanted.clear();
     }
 
     /// Picture `key` of `terminal` at `size` for the paint that began; one of another size until that one is made.
-    pub fn want(&mut self, env: usize, terminal: &str, key: PictureKey, size: Size) -> Option<I> {
+    fn want(&mut self, env: usize, terminal: &str, key: PictureKey, size: Size) -> Option<I> {
         let id = Id { env, key };
-        if let Some(Kept::Here { used, .. }) = self.files.get_mut(&id) {
+        if let Some(Kept::Here { used, .. } | Kept::Coming { used, .. }) = self.files.get_mut(&id) {
             *used = self.paint;
         }
         if let Some(pixels) = self.pixels.get_mut(&(id, size)) {
@@ -144,18 +182,36 @@ impl<I: Clone> Pictures<I> {
                 .retain(|_, file| matches!(file, Kept::Coming { .. } | Kept::Here { .. }));
         }
         let mut asks = Vec::new();
+        let room = self.room();
+        // The files that are here and still to be made into pixels.
+        let mut waiting = 0;
         for (id, size, terminal) in &self.wanted {
             if self.asked.contains_key(&id.env) || self.pixels.contains_key(&(*id, *size)) {
                 continue;
+            }
+            // It could not be made for this paint, and must not hold up one that can.
+            if bytes(*size) > room {
+                continue;
+            }
+            match self.files.get(id) {
+                Some(Kept::Here { file, .. }) => {
+                    waiting += file.data.len();
+                    continue;
+                }
+                // One of them would have to go for it, and then come again for this one to go.
+                Some(Kept::Coming { size, .. }) if waiting + size > self.limits.files => continue,
+                _ => {}
             }
             let file = self.files.entry(*id).or_insert(Kept::Missing(None));
             if matches!(file, Kept::Missing(at) if at.is_none_or(|at| now.saturating_duration_since(at) >= ASK_AGAIN)) {
                 *file = Kept::Coming {
                     terminal: terminal.clone(),
                     data: Vec::new(),
+                    size: 0,
+                    used: self.paint,
                 };
             }
-            if let Kept::Coming { terminal, data } = file {
+            if let Kept::Coming { terminal, data, .. } = file {
                 self.asked.insert(id.env, id.key);
                 asks.push(Ask {
                     env: id.env,
@@ -181,8 +237,11 @@ impl<I: Clone> Pictures<I> {
             *kept = Kept::Missing(Some(now));
             return;
         };
-        let Kept::Coming { data, .. } = kept else { return };
-        let (size, before) = (part.size as usize, data.len());
+        let Kept::Coming { data, size, .. } = kept else {
+            return;
+        };
+        *size = part.size as usize;
+        let (size, before) = (*size, data.len());
         let read = size <= PICTURE_MAX_BYTES && base64::decode_onto(part.data.as_bytes(), data);
         if !read || data.len() > size || data.len() == before {
             *kept = Kept::Broken;
@@ -195,8 +254,8 @@ impl<I: Clone> Pictures<I> {
                 }),
                 used: self.paint,
             };
-            self.trim_files(id);
         }
+        self.trim_files(id);
     }
 
     /// The link of `env` ended: what was on its way starts again.
@@ -206,13 +265,18 @@ impl<I: Clone> Pictures<I> {
             .retain(|id, file| id.env != env || !matches!(file, Kept::Coming { .. } | Kept::Missing(_)));
     }
 
+    /// The bytes of pixels there is room for beside those the last paint needs.
+    fn room(&self) -> usize {
+        let used = self.pixels.values().filter(|pixels| pixels.used == self.paint);
+        PIXELS_MAX.saturating_sub(used.map(|pixels| pixels.bytes).sum())
+    }
+
     /// The next picture to make, for [`Pictures::made`] to take: none while one is being made.
     pub fn next_job(&mut self) -> Option<Job> {
         if self.making {
             return None;
         }
-        let used = |pixels: &Pixels<I>| (pixels.used == self.paint).then_some(pixels.bytes);
-        let room = PIXELS_MAX.saturating_sub(self.pixels.values().filter_map(used).sum());
+        let room = self.room();
         let job = self.wanted.iter().find_map(|(id, size, _)| match self.files.get(id) {
             Some(Kept::Here { file, .. }) if bytes(*size) <= room && !self.pixels.contains_key(&(*id, *size)) => {
                 Some(Job {
@@ -276,22 +340,34 @@ impl<I: Clone> Pictures<I> {
         self.pixels.values().map(|pixels| pixels.bytes).sum()
     }
 
-    /// Lets go of the files used longest ago, but not of `new`, until they fit.
+    /// Lets go of the files used longest ago until they fit, but not of `new`, of which something came, nor of one on its way.
+    /// What the last paint waits for goes only when that alone is far too much, the last it would ask for first: it would be
+    /// asked for again.
     fn trim_files(&mut self, new: Id) {
-        let mut here: Vec<(u64, usize, Id)> = (self.files.iter())
-            .filter_map(|(id, file)| match file {
-                Kept::Here { file, used } if *id != new => Some((*used, file.data.len(), *id)),
-                _ => None,
-            })
-            .collect();
-        here.sort_unstable_by_key(|(used, ..)| *used);
-        let new = match self.files.get(&new) {
-            Some(Kept::Here { file, .. }) => file.data.len(),
-            _ => 0,
+        let mut all = 0;
+        let mut old: Vec<(bool, u64, usize, Id)> = Vec::new();
+        let waits = |id: &Id| {
+            let place = self.wanted.iter().position(|(wanted, ..)| wanted == id)?;
+            let made =
+                (self.wanted.iter()).all(|(wanted, size, _)| wanted != id || self.pixels.contains_key(&(*id, *size)));
+            (!made).then_some((self.wanted.len() - place) as u64)
         };
-        let mut all = new + here.iter().map(|(_, bytes, _)| bytes).sum::<usize>();
-        for (_, bytes, id) in here {
-            if all <= FILES_MAX {
+        for (id, file) in &self.files {
+            let (bytes, used) = match file {
+                Kept::Here { file, used } => (file.data.len(), *used),
+                Kept::Coming { data, used, .. } => (data.len(), *used),
+                Kept::Missing(_) | Kept::Broken => continue,
+            };
+            let bytes = bytes.max(FILE_MIN);
+            all += bytes;
+            if *id != new && self.asked.get(&id.env) != Some(&id.key) {
+                let waits = waits(id);
+                old.push((waits.is_some(), waits.unwrap_or(used), bytes, *id));
+            }
+        }
+        old.sort_unstable_by_key(|(waits, order, ..)| (*waits, *order));
+        for (waits, _, bytes, id) in old {
+            if all <= if waits { self.limits.needed } else { self.limits.files } {
                 break;
             }
             all -= bytes;
@@ -302,7 +378,7 @@ impl<I: Clone> Pictures<I> {
 
 fn bytes(size: Size) -> usize {
     let (width, height) = decode::framed(size);
-    width as usize * height as usize * 4
+    (width as usize * height as usize * 4).max(PIXELS_MIN)
 }
 
 #[cfg(test)]

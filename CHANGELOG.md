@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0-alpha.6] - 2026-12-25
+## [0.1.0-alpha.6] - 2026-12-26
 
 ### In short
 
@@ -21,7 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### New
 
 - Linux servers over SSH: click + on the left, type user@server, and use it like a WSL distro. Remove it again just as easily.
-- Pictures that omp, Pi and other programs send with the kitty graphics protocol appear in the terminal, and are still there after a restart of zookeepr.
+- Pictures that omp, Pi and other programs send with the kitty graphics protocol appear in the terminal, and are still there after an update or a restart of the core.
 - Agents can rename and move tabs, move projects and worktrees, and look for a new zookeepr with `zookeepr update check`.
 - Give Windows, a WSL distro or a server its own name, icon and colour: right-click it in the left bar. Distros and servers can be hidden there.
 - Agents can list, add, connect, move and remove your servers with `zookeepr env`. Passwords and fingerprints stay with you.
@@ -36,16 +36,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Agents can read and change settings with `zookeepr config`, such as the font size or a shortcut. You see each change.
 - OpenCode 1 and 2 as an agent, like Claude Code: new tab, status, image paste, updates, and back in its session after a restart.
 - Pictures and files up to 1 GiB pasted or dropped into a terminal on a server are sent there, with progress and Cancel, and their path is typed.
-- Right-click a project to create a worktree in it.
+- Right-click a project or a worktree to create a worktree there.
 
 ### Changed
 
 - The margins around the terminal are smaller, so more text fits.
 - On Linux, terminals started from an SSH session keep running after you log out.
 - A new version no longer raises a system notification; the rail, the settings page and the tray menu show it.
+- One Quit: it stops this computer's terminals, and they come back at the next start, as after `zookeepr core stop`. It asks when something would be lost.
 
 ### Fixed
 
+- After a restart of the computer or a WSL distro, a tab could stay stopped because another program had its old process number.
 - A big picture as the icon of a project or an environment is clear at its small size.
 - A click on a tab still counts when the pointer moves a little before you release it.
 - Terminals whose core crashed are found again when you come back through another kind of login.
@@ -55,7 +57,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A Windows terminal keeps its lines in place when the window grows, so the next command is no longer drawn over old output.
 - Uninstalling with --purge or -Purge deletes only what is zookeepr's, also where its folders are links or lie elsewhere.
 - With the window closed, zookeepr no longer starts a WSL distro again that you stopped, for example with `wsl --shutdown`.
+- A restart or an update of zookeepr no longer ends your running programs when one terminal's screen is too large to carry over.
+- Shutting down the PC leaves no errors about lost terminals, and an agent that the shutdown ended comes back.
 - A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
+- The tray menu is dark when Windows is.
+- On Windows, ending zookeepr with its whole process tree in the Task Manager no longer ends your terminals.
+- What you started with `nohup`, `setsid` or `tmux` keeps running when you close your last tab or restart the core. Quit asks before it ends it, and `zookeepr core stop` names what it ended.
 
 ## [0.1.0-alpha.5] - 2026-12-24
 

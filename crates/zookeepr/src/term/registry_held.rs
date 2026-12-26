@@ -126,6 +126,7 @@ impl Terminals {
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
             program: program.clone(),
+            told: Arc::clone(&self.told),
         });
         self.running.fetch_add(1, Ordering::AcqRel);
         let quiet = Arc::new(AtomicBool::new(false));
@@ -147,7 +148,12 @@ impl Terminals {
         let session = match Session::adopt(id.clone(), held, settings.scrollback, hooks, as_sink, quiet, safe_mode) {
             Ok(session) => session,
             Err(err) => {
-                tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
+                // A holder that ended meanwhile is judged on its own.
+                if err.kind() == io::ErrorKind::NotConnected {
+                    tracing::warn!(terminal = %id, %err, "a held terminal ended with its holder");
+                } else {
+                    tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
+                }
                 if let Some(exit) = end.get() {
                     // It ended on its own: that end counts as any other does, the live count with it.
                     sink.exited(&id, *exit);
@@ -193,9 +199,7 @@ impl Terminals {
             let Ok(id) = name.parse::<TerminalId>() else { continue };
             let marked = self.records.update(&id, &mut |rec| {
                 if rec.state == TermState::Running {
-                    rec.state = TermState::Lost;
-                    let at = rec.status.since_ms;
-                    crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
+                    super::told::lose(rec);
                 }
             });
             if let Err(err) = marked {

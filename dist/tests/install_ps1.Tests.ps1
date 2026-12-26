@@ -71,6 +71,8 @@ class Stub {
             Console.Error.WriteLine("zookeepr core stop: the next start may bring terminals back: too new");
             return 3;
         }
+        // A program from before `core stop --no-resume`.
+        if (a.Length > 2 && a[2] == "--no-resume" && Environment.GetEnvironmentVariable("ZK_STUB_OLD") != null) return 2;
         if (a.Length > 0 && (a[0] == "core" || a[0] == "agent")) return 0;
         Thread.Sleep(120000);
         return 0;
@@ -647,7 +649,7 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             # Cores, PTY holders and session hooks: natively, then in each distro (the script carries the hook removal);
             # nothing is purged without -Purge.
             $log = @(Get-Content $sb.Log)
-            $want = @('zookeepr.exe core stop', 'zookeepr.exe agent hooks remove',
+            $want = @('zookeepr.exe core stop --no-resume', 'zookeepr.exe agent hooks remove',
                       'wsl.exe -d Ubuntu --exec /bin/sh -s stop .local/share/zookeepr 0 +script',
                       'wsl.exe -d Debian --exec /bin/sh -s stop .local/share/zookeepr 0 +script')
             Assert-True (-not (Compare-Object $want $log -SyncWindow 0)) "uninstall ran: $($log -join ' | ')"
@@ -678,7 +680,7 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             Assert-True ($said -like '*the next start may bring terminals back*' -and $said -like '*no zookeepr core was running*') "nothing about the terminals: $said"
             Assert-True ($r.Code -eq 0) "purge failed: $($r.Out)"
             $log = @(Get-Content $sb.Log)
-            $want = @('zookeepr.exe core stop', 'zookeepr.exe agent hooks remove',
+            $want = @('zookeepr.exe core stop --no-resume', 'zookeepr.exe agent hooks remove',
                       'wsl.exe -d Ubuntu --exec /bin/sh -s stop .local/share/zookeepr 0 +script',
                       'wsl.exe -d Debian --exec /bin/sh -s stop .local/share/zookeepr 0 +script',
                       'wsl.exe -d Ubuntu --exec /bin/sh -s purge .local/share/zookeepr 0 +script')
@@ -695,9 +697,10 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             for ($n = 0; $n -lt 100 -and -not ((Test-Path $sb.Log) -and @(Get-Content $sb.Log) -contains $app); $n++) { Start-Sleep -Milliseconds 100 }
             Assert-True (@(Get-Content $sb.Log) -contains $app) "the app started as: $(Get-Content $sb.Log -Raw)"
             Remove-Item $sb.Log
-            $r = Invoke-Installer @('-Uninstall') -Override $terminal; Assert-True ($r.Code -eq 0) "isolated uninstall failed: $($r.Out)"
+            $r = Invoke-Installer @('-Uninstall') -Override ($terminal + @{ ZK_STUB_OLD = '1' }); Assert-True ($r.Code -eq 0) "isolated uninstall failed: $($r.Out)"
             $log = @(Get-Content $sb.Log)
-            $want = @('zookeepr.exe core stop ZOOKEEPR_HOME=C:\zk-test\Home\', 'zookeepr.exe agent hooks remove ZOOKEEPR_HOME=C:\zk-test\Home\',
+            # An older program is asked again without the flag it does not know.
+            $want = @('zookeepr.exe core stop --no-resume ZOOKEEPR_HOME=C:\zk-test\Home\', 'zookeepr.exe core stop ZOOKEEPR_HOME=C:\zk-test\Home\', 'zookeepr.exe agent hooks remove ZOOKEEPR_HOME=C:\zk-test\Home\',
                       'wsl.exe -d Ubuntu --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script',
                       'wsl.exe -d Debian --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script')
             Assert-True (-not (Compare-Object $want $log -SyncWindow 0)) "isolated uninstall ran: $($log -join ' | ')"
@@ -722,7 +725,7 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
             $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal; Assert-True ($r.Code -eq 0) "purge with a state dir failed: $($r.Out)"
             $log = @(Get-Content $sb.Log)
-            Assert-True ($log -contains "zookeepr.exe core stop ZOOKEEPR_STATE_DIR=$own") "core stop ran as: $($log -join ' | ')"
+            Assert-True ($log -contains "zookeepr.exe core stop --no-resume ZOOKEEPR_STATE_DIR=$own") "core stop ran as: $($log -join ' | ')"
             Assert-True ($log -contains "zookeepr.exe agent hooks remove ZOOKEEPR_STATE_DIR=$own") "hook removal ran as: $($log -join ' | ')"
             Assert-True (-not (Test-Path $own)) 'the purge left the installed state dir'
             Assert-True ((Test-Path (Join-Path $dev 'home\keep')) -and (Test-Path (Join-Path $dev 'state\keep'))) 'the purge deleted the dev instance'

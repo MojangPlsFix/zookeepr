@@ -315,6 +315,29 @@ fn idle_exit_closes_admission_only_once_due() {
     assert!(hub.draining());
 }
 
+/// A core that stays for another reason looks again 60 s later, and only then may leave.
+#[test]
+fn a_core_that_stays_is_due_again_later() {
+    let (timer, rx) = mpsc::channel();
+    let clock = Arc::new(DaemonClock::virtual_at(0));
+    let hook = IdleHook {
+        clock: Arc::clone(&clock),
+        timer,
+    };
+    let hub = Hub::with_idle(hook, 0, 0);
+    let armed = || rx.try_iter().last();
+    assert!(matches!(armed(), Some(Cmd::Arm(Deadline::Idle, 60_000))));
+    clock.advance(30_000);
+    hub.stay_idle();
+    assert!(armed().is_none(), "not due yet");
+    clock.advance(30_000);
+    hub.stay_idle();
+    assert!(matches!(armed(), Some(Cmd::Arm(Deadline::Idle, 120_000))));
+    assert!(!hub.close_if_idle());
+    clock.advance(60_000);
+    assert!(hub.close_if_idle());
+}
+
 /// List replies against the events published while they are built.
 #[cfg(unix)]
 mod lists {

@@ -18,6 +18,8 @@ fn info(harness: Option<&str>, status: Option<StatusView>) -> TerminalInfo {
         exit_code: None,
         persistence: Persistence::Durable,
         foreground: None,
+        jobs: Vec::new(),
+        resumable: false,
         status,
         state: None,
         last_active_ms: None,

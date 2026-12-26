@@ -43,11 +43,12 @@ const FORBIDDEN: [&str; 9] = [
 ];
 
 /// The files that start a program, and why no test starts the user's through them.
-const STARTS_PROGRAMS: [&str; 8] = [
+const STARTS_PROGRAMS: [&str; 9] = [
     "conn/launch.rs", // the bridge a test names itself
     "dozen.rs",       // this program again
     "motion_sys.rs",  // reads a setting; not with `ui-test`
     "open_path.rs",   // given to the app by `ui/window.rs` ([`DESKTOP`])
+    "run_sys.rs",     // asks systemd whether it stops
     "ssh_deploy.rs",  // the `ssh` a test names itself
     "update_sys.rs",  // the installer of an installed app, which a test's is not
     "wsl_deploy.rs",  // the `wsl.exe` a test names itself

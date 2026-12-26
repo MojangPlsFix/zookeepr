@@ -680,8 +680,7 @@ fn unknown_fields_ignored() {
         .params::<CoreStopParams>(),
         Ok(CoreStopParams::default())
     );
-    // "Quit and stop all terminals" (2026-12-24).
-    tolerant::<CoreStopParams>(json!({"resume":true,"for_good":true,"fresh_ms":5000}), json!({}), &[]);
+    tolerant::<CoreStopParams>(json!({"resume":true,"for_good":true}), json!({}), &[]);
     tolerant::<CoreStopParams>(json!({"resume":false,"removed":true}), json!({}), &[]);
 
     for reply in [
@@ -707,7 +706,7 @@ fn unknown_fields_ignored() {
     let status_core: CoreStatus = tolerant(core.clone(), core_min.clone(), &["paths"]);
     assert_eq!(status_core.paths.get("run"), Some(&json!("/r")));
     tolerant::<CoreStopResult>(
-        json!({"stopped":true,"terminals":2}),
+        json!({"stopped":true,"terminals":2,"ended":["npm"]}),
         json!({"stopped":true,"terminals":2}),
         &[],
     );

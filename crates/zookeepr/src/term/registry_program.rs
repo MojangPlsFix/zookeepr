@@ -299,6 +299,11 @@ impl Watch {
         })
     }
 
+    /// The process of the program that a loss resumes by its own record.
+    pub(super) fn resumes(&self) -> Option<u32> {
+        lock(&self.programs).resumable().map(|record| record.owner.pid)
+    }
+
     /// The first process runs as `pid`: it is the root reports must descend from, and the reports held until now
     /// are taken.
     pub(super) fn started(&self, pid: u32) {

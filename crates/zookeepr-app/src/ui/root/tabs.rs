@@ -12,7 +12,8 @@ use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitStop, Subject, TabClose, TabFacts, close_refused,
+    running_program, tab_close,
 };
 use crate::vm::config::CoreOs;
 use crate::vm::palette::{Palette, Step};
@@ -317,7 +318,7 @@ impl RootView {
             harness: tab_harness(info),
             status: tab_close_status(info),
             running: info.running,
-            foreground_child: info.foreground.as_deref(),
+            foreground_child: running_program(info, tab_harness(info)),
             worktree: &worktree,
         }))
     }
@@ -342,12 +343,11 @@ impl RootView {
                     }
                 }
             }
-            Action::QuitAndStop => self.quit_and_stop(cx),
-            // As the tray's Quit.
-            Action::Quit => {
+            Action::Quit => self.stop_and_exit(cx),
+            Action::Leave => {
                 // What did not stop is left alone, and nothing that did is started again.
                 s.quit = Some(QuitStop::start(&[], |_| true));
-                cx.emit(RootEvent::Quit);
+                cx.emit(RootEvent::Exit);
             }
             Action::StayOpen => self.stay_open(cx),
             Action::Paste { terminal, text } => {
@@ -426,7 +426,7 @@ impl RootView {
 
     /// The selected environment's core is gone (a crash, a restart): an open dialog that acts on its tabs,
     /// worktrees or projects closes as Cancel. Its action could not reach that core, and the one the app reconnects
-    /// to may have resumed them differently (I8, E2E-31). `Quit and stop all terminals` spans every environment and
+    /// to may have resumed them differently (I8, E2E-31). `Quit zookeepr` spans every environment and
     /// stays.
     pub(super) fn dismiss_unreachable_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = &self.dialog else { return };

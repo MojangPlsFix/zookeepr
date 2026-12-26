@@ -66,8 +66,12 @@ fn start_class_table() {
     // clean_exit:true → clean; nothing is added, recent entries are kept, old ones dropped.
     let p = prev(true, "A", &[T0 - 6 * MIN, T0 - MIN]);
     assert_eq!(classify(Some(&p), &a, T0), (StartClass::Clean, vec![T0 - MIN]));
-    // A clean previous run is clean even after a reboot.
+    // A clean previous run is clean even after a reboot, but its processes are gone.
     assert_eq!(classify(Some(&p), &boot("B", T0 - MIN), T0).0, StartClass::Clean);
+    assert_eq!(
+        (rebooted(&p, Some("B")), rebooted(&p, Some("A")), rebooted(&p, None)),
+        (true, false, false)
+    );
     // Unclean, same boot → crash; this start joins the window.
     let p = prev(false, "A", &[]);
     assert_eq!(classify(Some(&p), &a, T0), (StartClass::Crash, vec![T0]));

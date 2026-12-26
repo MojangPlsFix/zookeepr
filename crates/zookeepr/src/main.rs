@@ -56,6 +56,10 @@ fn hidden(args: &[OsString]) -> Option<fn(&[OsString]) -> ExitCode> {
         Some([core, keepalive]) if core == "core" && keepalive == "keepalive" && args.len() == 3 => {
             |_| exit(zookeepr::ipc::keepalive::run())
         }
+        // Between a launcher and the daemon on Windows: not part of the public grammar.
+        Some([core, detach]) if core == "core" && detach == zookeepr::ipc::launch::detach::win::DETACH => {
+            |args| exit(zookeepr::ipc::launch::run_detach(&args[3..]))
+        }
         // The PTY holder a core starts (PLAN §PTY holder): not part of the public grammar.
         Some([core, holder]) if core == "core" && holder == "holder" && args.len() == 4 => {
             |args| exit(zookeepr::ipc::holder::serve::run(&args[3].to_string_lossy()))
