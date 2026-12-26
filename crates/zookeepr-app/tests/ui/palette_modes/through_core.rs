@@ -1,11 +1,14 @@
 //! The palette modes through the real root and a real core: every palette row runs, `Add project…` completes
 //! through the core, jump/search/`New worktree…` end to end, and the WSL environments' rows.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{AppContext as _, Context, Window};
 use zookeepr_app::conn::env::EnvSpec;
-use zookeepr_app::ui::actions;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::text_input::bind_keys;
+use zookeepr_app::ui::{actions, file_manager};
 use zookeepr_app::vm::palette::{Mode, Palette, Step};
 use zookeepr_app::vm::ui_state::UiState;
 use zookeepr_proto::msg::Settings;
@@ -75,6 +78,17 @@ fn every_palette_row_runs() {
     app.connected(&mut home);
     add_project(&mut app, &dir);
     app.new_tab_and_run("echo ready", "ready");
+    let opened: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
+    let record = opened.clone();
+    let open = move |program: &str, arg: &str| {
+        record.borrow_mut().push((program.to_owned(), arg.to_owned()));
+        Ok(())
+    };
+    app.driver.cx.update(|cx| file_manager::install(cx, Box::new(open)));
+    let folder = app.read(|r, cx| {
+        let tree = r.projects().read(cx).tree();
+        tree.selected().expect("the worktree").path.as_str().to_owned()
+    });
     assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
     let rows = listed(&mut app);
     for id in ["worktree.create", "session.goto", "project.add", "tab.rename"] {
@@ -98,6 +112,12 @@ fn every_palette_row_runs() {
         );
         dismiss(&mut app);
     }
+    let program = if cfg!(windows) { "explorer.exe" } else { "xdg-open" };
+    assert_eq!(
+        *opened.borrow(),
+        [(program.to_owned(), folder)],
+        "the worktree's folder, once"
+    );
 }
 
 /// AC-STATE-24 against a real core: the add-project step lists the folders `fs.complete` finds.

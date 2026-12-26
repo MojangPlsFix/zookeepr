@@ -84,6 +84,7 @@ fn open() -> Tray {
                 envs: vec![spec],
                 options: tray_options,
                 icon: None,
+                open: Box::new(|_, _| unreachable!("no case here opens a folder")),
                 config,
             },
         )

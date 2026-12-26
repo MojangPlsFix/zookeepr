@@ -12,6 +12,7 @@ pub mod config_watch;
 pub mod edit_modal;
 pub mod env_chooser;
 pub mod errors;
+pub mod file_manager;
 #[cfg(feature = "ui-test")]
 pub mod fixture;
 pub mod fonts;
