@@ -6,9 +6,15 @@
 //! background thread ([`decode`]). What it keeps has two budgets, and what was not painted for longest goes first; what
 //! the last paint needed never goes, and what would not fit beside it is not made, so nothing is made and dropped in turns.
 //!
+//! **What is asked for next, the viewer's half of the rule at [`zookeepr_proto::picture::layers_gone`]: a picture of which
+//! something came goes on; else the place that waits longest has its turn with its highest picture, or, when the last one it
+//! asked for was gone before the question arrived, with its lowest. What is above the picture that shows and what lies under
+//! it are two places, and one whose last picture is not made yet waits for that.** So an animation shows something on a link of
+//! any speed, and holds up neither another one nor a still picture (`pictures/play_tests.rs` plays it through).
+//!
 //! GPUI-free: `I` is what the UI draws, held here and nowhere else.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -65,6 +71,38 @@ struct Id {
     key: PictureKey,
 }
 
+/// Where a picture shows on the screen, exactly, with its z: the frames of an animation have one.
+pub type Spot = ([u32; 4], i32);
+
+/// A picture that a paint needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Want {
+    pub key: PictureKey,
+    pub size: Size,
+    pub spot: Spot,
+}
+
+type Side = (usize, Spot, bool);
+
+/// The turns of a place.
+#[derive(Clone, Copy, Debug, Default)]
+struct Turns {
+    /// The one it last had, or the one it came at.
+    last: u64,
+    /// The core no longer had the picture it was last asked for here.
+    gone: bool,
+}
+
+/// What a paint needs and does not have.
+struct Wanted {
+    id: Id,
+    size: Size,
+    spot: Spot,
+    terminal: String,
+    /// One above it on the same place is there.
+    under: bool,
+}
+
 /// The next part of a picture to ask a core for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
@@ -83,9 +121,8 @@ pub struct Job {
 }
 
 enum Kept {
-    /// Its bytes so far; `terminal` shows it. `size` is of all of them, 0 until the first came.
+    /// Its bytes so far. `size` is of all of them, 0 until the first came.
     Coming {
-        terminal: String,
         data: Vec<u8>,
         size: usize,
         used: u64,
@@ -112,9 +149,13 @@ pub struct Pictures<I> {
     /// Counts the paints.
     paint: u64,
     /// What the last paint wanted and did not have.
-    wanted: Vec<(Id, Size, String)>,
-    /// The picture each environment was asked for.
-    asked: HashMap<usize, PictureKey>,
+    wanted: Vec<Wanted>,
+    /// The places of the last paint, by environment: what is above the picture that is there, and what lies under it (`true`).
+    spots: HashMap<Side, Turns>,
+    /// Counts the turns.
+    turn: u64,
+    /// The picture each environment was asked for, and its place.
+    asked: HashMap<usize, (PictureKey, Side)>,
     making: bool,
     limits: Limits,
 }
@@ -126,6 +167,8 @@ impl<I> Default for Pictures<I> {
             pixels: HashMap::new(),
             paint: 0,
             wanted: Vec::new(),
+            spots: HashMap::new(),
+            turn: 0,
             asked: HashMap::new(),
             making: false,
             limits: LIMITS,
@@ -134,29 +177,44 @@ impl<I> Default for Pictures<I> {
 }
 
 impl<I: Clone> Pictures<I> {
-    /// A view of `terminal` paints `wants`, from low to high: those that are there. The highest is what one sees, so it is
-    /// fetched and made first; of an animation the lowest is gone before it came.
+    /// A view of `terminal` paints `wants`, from low to high: those that are there.
     pub fn paint(
         &mut self,
         env: usize,
         terminal: &str,
-        wants: impl DoubleEndedIterator<Item = (PictureKey, Size)>,
+        wants: impl DoubleEndedIterator<Item = Want>,
     ) -> Vec<Option<I>> {
-        self.begin_paint();
-        let highest_first = wants.rev().map(|(key, size)| self.want(env, terminal, key, size));
-        let mut there: Vec<Option<I>> = highest_first.collect();
+        let before = self.begin_paint();
+        let mut there: Vec<Option<I>> = Vec::new();
+        let mut covered = HashSet::new();
+        for want in wants.rev() {
+            let image = self.want(env, terminal, want, covered.contains(&want.spot), &before);
+            if image.is_some() {
+                covered.insert(want.spot);
+            }
+            there.push(image);
+        }
         there.reverse();
         there
     }
 
-    /// A paint begins: what the last one wanted counts no more.
-    fn begin_paint(&mut self) {
+    /// A paint begins: what the last one wanted counts no more. Returns its places.
+    fn begin_paint(&mut self) -> HashMap<Side, Turns> {
         self.paint += 1;
         self.wanted.clear();
+        std::mem::take(&mut self.spots)
     }
 
-    /// Picture `key` of `terminal` at `size` for the paint that began; one of another size until that one is made.
-    fn want(&mut self, env: usize, terminal: &str, key: PictureKey, size: Size) -> Option<I> {
+    /// The picture `want` of `terminal` for the paint that began, which the last one had `before`; one of another size until
+    /// that one is made. `under`: one above it on the same place is there.
+    fn want(
+        &mut self,
+        env: usize,
+        terminal: &str,
+        Want { key, size, spot }: Want,
+        under: bool,
+        before: &HashMap<Side, Turns>,
+    ) -> Option<I> {
         let id = Id { env, key };
         if let Some(Kept::Here { used, .. } | Kept::Coming { used, .. }) = self.files.get_mut(&id) {
             *used = self.paint;
@@ -165,8 +223,20 @@ impl<I: Clone> Pictures<I> {
             pixels.used = self.paint;
             return Some(pixels.image.clone());
         }
-        if self.wanted.len() < WANTED_MAX && !self.wanted.iter().any(|(wanted, at, _)| (*wanted, *at) == (id, size)) {
-            self.wanted.push((id, size, terminal.to_owned()));
+        if self.wanted.len() < WANTED_MAX && !self.wanted.iter().any(|w| (w.id, w.size) == (id, size)) {
+            let new = Turns {
+                last: self.turn,
+                gone: false,
+            };
+            let side = (env, spot, under);
+            self.spots.insert(side, before.get(&side).copied().unwrap_or(new));
+            self.wanted.push(Wanted {
+                id,
+                size,
+                spot,
+                terminal: terminal.to_owned(),
+                under,
+            });
         }
         let others = self.pixels.iter_mut().filter(|((other, _), _)| *other == id);
         let (_, other) = others.max_by_key(|((_, size), _)| *size)?;
@@ -181,53 +251,104 @@ impl<I: Clone> Pictures<I> {
             self.files
                 .retain(|_, file| matches!(file, Kept::Coming { .. } | Kept::Here { .. }));
         }
+        let envs: Vec<usize> = (self.wanted.iter())
+            .map(|w| w.id.env)
+            .filter(|env| !self.asked.contains_key(env))
+            .collect();
         let mut asks = Vec::new();
-        let room = self.room();
-        // The files that are here and still to be made into pixels.
-        let mut waiting = 0;
-        for (id, size, terminal) in &self.wanted {
-            if self.asked.contains_key(&id.env) || self.pixels.contains_key(&(*id, *size)) {
-                continue;
-            }
-            // It could not be made for this paint, and must not hold up one that can.
-            if bytes(*size) > room {
-                continue;
-            }
-            match self.files.get(id) {
-                Some(Kept::Here { file, .. }) => {
-                    waiting += file.data.len();
-                    continue;
-                }
-                // One of them would have to go for it, and then come again for this one to go.
-                Some(Kept::Coming { size, .. }) if waiting + size > self.limits.files => continue,
-                _ => {}
-            }
-            let file = self.files.entry(*id).or_insert(Kept::Missing(None));
-            if matches!(file, Kept::Missing(at) if at.is_none_or(|at| now.saturating_duration_since(at) >= ASK_AGAIN)) {
-                *file = Kept::Coming {
-                    terminal: terminal.clone(),
-                    data: Vec::new(),
-                    size: 0,
-                    used: self.paint,
-                };
-            }
-            if let Kept::Coming { terminal, data, .. } = file {
-                self.asked.insert(id.env, id.key);
-                asks.push(Ask {
-                    env: id.env,
-                    terminal: terminal.clone(),
-                    key: id.key,
-                    from: data.len() as u32,
-                });
+        for env in envs {
+            if !self.asked.contains_key(&env)
+                && let Some(n) = self.next_ask(env, now)
+            {
+                asks.push(self.ask(n));
             }
         }
         asks
     }
 
+    /// Which of the wanted pictures the core of `env` is asked for next: the rule at the top.
+    fn next_ask(&self, env: usize, now: Instant) -> Option<usize> {
+        let room = self.room();
+        // One that could not be made for this paint must not hold up one that can.
+        let open = |w: &Wanted| bytes(w.size) <= room && !self.pixels.contains_key(&(w.id, w.size));
+        // The files that are here and still to be made into pixels, and their places: the core keeps what a place shows only
+        // until two newer ones were read.
+        let (mut waiting, mut making) = (0, HashSet::new());
+        for w in self.wanted.iter().filter(|w| open(w)) {
+            if let Some(Kept::Here { file, .. }) = self.files.get(&w.id) {
+                waiting += file.data.len();
+                making.insert((w.id.env, w.spot));
+            }
+        }
+        let mut next: Option<(u64, usize, Side)> = None;
+        for (n, w) in self.wanted.iter().enumerate().filter(|(_, w)| w.id.env == env) {
+            let begun = match self.files.get(&w.id) {
+                _ if !open(w) => continue,
+                Some(Kept::Here { .. } | Kept::Broken) => continue,
+                Some(Kept::Missing(Some(at))) if now.saturating_duration_since(*at) < ASK_AGAIN => continue,
+                // One of them would have to go for it, and then come again for this one to go.
+                Some(Kept::Coming { size, .. }) if waiting + size > self.limits.files => continue,
+                Some(Kept::Coming { data, .. }) => !data.is_empty(),
+                _ => false,
+            };
+            if begun {
+                return Some(n);
+            }
+            if making.contains(&(env, w.spot)) {
+                continue;
+            }
+            let side = (env, w.spot, w.under);
+            let Turns { last, gone } = self.spots.get(&side).copied().unwrap_or_default();
+            if next.is_none_or(|(best, _, of)| last < best || (gone && of == side)) {
+                next = Some((last, n, side));
+            }
+        }
+        next.map(|(_, n, _)| n)
+    }
+
+    /// Asks for the wanted picture `n`.
+    fn ask(&mut self, n: usize) -> Ask {
+        let Wanted {
+            id,
+            spot,
+            terminal,
+            under,
+            ..
+        } = &self.wanted[n];
+        let begun = matches!(self.files.get(id), Some(Kept::Coming { data, .. }) if !data.is_empty());
+        let side = (id.env, *spot, *under);
+        if !begun {
+            self.turn += 1;
+            if let Some(turns) = self.spots.get_mut(&side) {
+                turns.last = self.turn;
+            }
+            let coming = Kept::Coming {
+                data: Vec::new(),
+                size: 0,
+                used: self.paint,
+            };
+            self.files.insert(*id, coming);
+        }
+        let from = match self.files.get(id) {
+            Some(Kept::Coming { data, .. }) => data.len() as u32,
+            _ => 0,
+        };
+        self.asked.insert(id.env, (id.key, side));
+        Ask {
+            env: id.env,
+            terminal: terminal.clone(),
+            key: id.key,
+            from,
+        }
+    }
+
     /// The core of `env` answered: the next part of picture `key`, or that it has none.
     pub fn arrived(&mut self, env: usize, key: PictureKey, part: Option<&PicturePart>, now: Instant) {
-        if self.asked.get(&env) == Some(&key) {
+        if let Some((_, side)) = self.asked.get(&env).copied().filter(|(asked, _)| *asked == key) {
             self.asked.remove(&env);
+            if let Some(turns) = self.spots.get_mut(&side) {
+                turns.gone = part.is_none();
+            }
         }
         let id = Id { env, key };
         let Some(kept @ Kept::Coming { .. }) = self.files.get_mut(&id) else {
@@ -277,15 +398,16 @@ impl<I: Clone> Pictures<I> {
             return None;
         }
         let room = self.room();
-        let job = self.wanted.iter().find_map(|(id, size, _)| match self.files.get(id) {
-            Some(Kept::Here { file, .. }) if bytes(*size) <= room && !self.pixels.contains_key(&(*id, *size)) => {
-                Some(Job {
-                    id: *id,
-                    size: *size,
-                    file: Arc::clone(file),
-                })
+        let mut ready = self.wanted.iter().filter_map(|w| match self.files.get(&w.id) {
+            Some(Kept::Here { file, .. }) if bytes(w.size) <= room && !self.pixels.contains_key(&(w.id, w.size)) => {
+                Some((w, file))
             }
             _ => None,
+        });
+        let job = ready.next().map(|(w, file)| Job {
+            id: w.id,
+            size: w.size,
+            file: Arc::clone(file),
         });
         self.making = job.is_some();
         job
@@ -347,9 +469,8 @@ impl<I: Clone> Pictures<I> {
         let mut all = 0;
         let mut old: Vec<(bool, u64, usize, Id)> = Vec::new();
         let waits = |id: &Id| {
-            let place = self.wanted.iter().position(|(wanted, ..)| wanted == id)?;
-            let made =
-                (self.wanted.iter()).all(|(wanted, size, _)| wanted != id || self.pixels.contains_key(&(*id, *size)));
+            let place = self.wanted.iter().position(|w| w.id == *id)?;
+            let made = (self.wanted.iter()).all(|w| w.id != *id || self.pixels.contains_key(&(*id, w.size)));
             (!made).then_some((self.wanted.len() - place) as u64)
         };
         for (id, file) in &self.files {
@@ -360,7 +481,7 @@ impl<I: Clone> Pictures<I> {
             };
             let bytes = bytes.max(FILE_MIN);
             all += bytes;
-            if *id != new && self.asked.get(&id.env) != Some(&id.key) {
+            if *id != new && self.asked.get(&id.env).is_none_or(|(key, _)| *key != id.key) {
                 let waits = waits(id);
                 old.push((waits.is_some(), waits.unwrap_or(used), bytes, *id));
             }

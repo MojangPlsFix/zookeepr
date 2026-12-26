@@ -8,7 +8,7 @@ use image::{Frame, RgbaImage};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 
 pub use crate::vm::pictures::Ask;
-use crate::vm::pictures::{Pictures, REST_AFTER, Size, decode, framed};
+use crate::vm::pictures::{Pictures, REST_AFTER, Size, Want, decode, framed};
 
 /// A picture in a frame of the grid, in window coordinates.
 pub struct Drawn {
@@ -39,7 +39,7 @@ impl PictureStore {
         &mut self,
         env: usize,
         terminal: &str,
-        wants: impl DoubleEndedIterator<Item = (PictureKey, Size)>,
+        wants: impl DoubleEndedIterator<Item = Want>,
         cx: &mut Context<Self>,
     ) -> Vec<Option<Arc<RenderImage>>> {
         let there = self.pictures.paint(env, terminal, wants);

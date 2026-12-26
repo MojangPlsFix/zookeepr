@@ -240,6 +240,52 @@ pub fn delete_placement(id: u32, placement: u32) -> Vec<u8> {
     format!("\x1b_Ga=d,q=2,d=i,i={id},p={placement}\x1b\\").into_bytes()
 }
 
+/// How many of the newest pictures on exactly one place stay. A program that draws an animation this way leaves every frame
+/// behind; more than one stays for what shines through.
+pub const LAYERS_MAX: usize = 4;
+/// How many places later a frame on offer ([`layers_gone`]) is too old: a newer one takes its turn.
+pub const OFFER_MAX: u64 = 256;
+
+/// How far a viewer has read a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Read {
+    /// Its first bytes.
+    Begun,
+    /// All of it.
+    Done,
+}
+
+/// One of the pictures on exactly the same place: when it came, and how far it was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layer {
+    pub order: u64,
+    pub read: Option<Read>,
+}
+
+impl From<(u64, Option<Read>)> for Layer {
+    fn from((order, read): (u64, Option<Read>)) -> Layer {
+        Layer { order, read }
+    }
+}
+
+/// Which of `layers`, the oldest first, go when one more comes as number `order`.
+///
+/// The rule by which an animation shows on a link of any speed. **Of the pictures on one place the newest [`LAYERS_MAX`] stay,
+/// and beside them the last two that were read, the one being read, and one on offer: the oldest that is newer than those.**
+/// So what a viewer began it can finish, what it shows stays until the next one is there, and when a frame is gone before the
+/// viewer's word for it arrives, there is one that waits. The viewer's half is at the app's `vm::pictures`.
+pub fn layers_gone(layers: &[Layer], order: u64) -> Vec<usize> {
+    let old = layers.len().saturating_sub(LAYERS_MAX - 1);
+    let read = |read: Read| (0..layers.len()).rev().filter(move |&n| layers[n].read == Some(read));
+    let done: Vec<usize> = read(Read::Done).take(2).collect();
+    let begun = read(Read::Begun).next().filter(|begun| Some(begun) > done.first());
+    let last = begun.or(done.first().copied());
+    let newer = last.map_or(0, |last| last + 1);
+    let offer = (newer..old).find(|&n| order - layers[n].order <= OFFER_MAX);
+    let stays = |n: &usize| done.contains(n) || [begun, offer].contains(&Some(*n));
+    (0..old).filter(|n| !stays(n)).collect()
+}
+
 /// The longest command of a stamp, between its `G` and its end.
 pub const STAMP_COMMAND_MAX: usize = 16 << 10;
 
@@ -286,6 +332,39 @@ pub fn stamp_command(command: &[u8]) -> Option<StampCommand> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_layers_that_go() {
+        let (no, begun, done) = (None, Some(Read::Begun), Some(Read::Done));
+        let gone = |reads: &[Option<Read>], order: u64| {
+            let layer = |(n, &read): (usize, _)| Layer { order: n as u64, read };
+            layers_gone(&reads.iter().enumerate().map(layer).collect::<Vec<_>>(), order)
+        };
+        for (reads, goes) in [
+            (&[][..], &[][..]),
+            (&[no, no, no], &[]),
+            // Nobody reads: one is on offer, and the one after it goes.
+            (&[no, no, no, no], &[]),
+            (&[no, no, no, no, no], &[1]),
+            // The one being read, and what is newer than it on offer.
+            (&[begun, no, no, no, no], &[]),
+            (&[begun, no, no, no, no, no], &[2]),
+            (&[no, begun, no, no, no, no], &[0]),
+            // The last two that were read; one begun before them is given up.
+            (&[done, done, done, no, no, no, no], &[0]),
+            (&[done, begun, done, no, no, no, no, no], &[1, 4]),
+            (&[done, done, begun, no, no, no, no], &[]),
+            // Among the newest: what is older than those is of no use.
+            (&[no, no, no, done, no], &[0, 1]),
+            (&[done, no, no, begun, no], &[1]),
+            (&[done, done, no, done, no], &[0]),
+        ] {
+            assert_eq!(gone(reads, reads.len() as u64), goes, "{reads:?}");
+        }
+        assert_eq!(gone(&[no; 4], OFFER_MAX), [0usize; 0]);
+        assert_eq!(gone(&[no; 4], OFFER_MAX + 1), [0]);
+        assert_eq!(gone(&[no; 5], OFFER_MAX + 1), [0], "the next one is on offer");
+    }
 
     /// The limits the decision names ("Pictures in the terminals").
     #[test]
