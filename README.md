@@ -58,11 +58,14 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 **Keyboard first.** Only `Ctrl+Shift` chords, `Ctrl+Tab` and the zoom keys are zookeepr's; everything else reaches the program, and every chord can be rebound. `Ctrl+Shift+P` lists every action with its key.
 
 </td><td><img src="docs/assets/palette-crop.png" width="400" alt="The command palette"></td></tr>
+<tr><td>
+
+**Pictures in the terminal.** Pictures that omp, Pi and other programs show appear between the text, on Windows, in WSL and on a server ([more](#pictures-in-the-terminal)).
+
+</td><td><img src="docs/assets/picture.png" width="400" alt="A bar chart between the lines of an agent's text"></td></tr>
 <tr><td colspan="2">
 
 **Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (inside WSL for a WSL tab, on the server for a server's) and pastes the path, which Claude Code, Codex, omp, Pi and OpenCode attach. Dropped files paste as paths, quoted for the shell or agent in front.
-
-**Pictures in the terminal.** Pictures that omp, Pi and other programs show appear between the text, on Windows, in WSL and on a server ([more](#pictures-in-the-terminal)).
 
 **Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 290 ms (warm, p50, without a GPU).
 
