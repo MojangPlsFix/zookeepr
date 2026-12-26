@@ -1,6 +1,8 @@
 //! The barrier after a trigger that makes the cores work on their own ([`Driver::settle_cores`]).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use zookeepr_app::vm::status_pace::WINDOW_MS;
 
 use super::super::report::untimed;
 use super::{Driver, PATIENCE, POLL};
@@ -36,5 +38,7 @@ impl Driver {
             self.cx.update(|cx| root.update(cx, |root, _| root.sync_shown_link()));
             answered(self, "the app's `worktree.list {refresh: true}` reads");
         });
+        // Two statuses of one terminal read here came at one moment of the test's clock: the second is shown later.
+        self.advance(Duration::from_millis(WINDOW_MS));
     }
 }
