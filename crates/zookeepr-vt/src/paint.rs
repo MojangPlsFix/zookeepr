@@ -300,7 +300,10 @@ impl Stamps {
                 above,
             })
         };
-        let mut all: Vec<Stamp> = graphics::placements(t.0)?.into_iter().filter_map(stamp).collect();
+        let mut all: Vec<Stamp> = graphics::placements(t.0, |_| true)?
+            .into_iter()
+            .filter_map(stamp)
+            .collect();
         all.sort_by_key(|stamp| stamp.at.map(|(_, y)| y));
         Ok(Stamps(all))
     }

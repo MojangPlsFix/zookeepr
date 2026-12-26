@@ -2615,8 +2615,12 @@ app needs of the core, research/refactor-2026-12.md W3.)
     for the moment in which it is decoded both forms are there: measured, 88 MB for the largest. What is on its way in all terminals together
     stays under the 128 MiB too; a picture over it is refused as too large.
   - libghostty keeps an image whose row left the scrollback, and walks all places for each new one. So `zookeepr-vt` deletes what shows nowhere
-    every 1,024 stamps and takes no more than about 5,000 places a screen, in the core and in the app, whatever a core sends.
-  - The app: 32 MiB of files, whole or not, and 96 MiB of pixels, for all terminals. What the screen needs is never dropped for something else on it,
+    every 1,024 stamps and takes no more than about 17,000 places a screen, whatever a core sends. That is far above the core's 4,096: the app's
+    mirror has 10,000 lines of scrollback, and what a shorter one of the core dropped still has its place there.
+  - Pictures of one z show in the order they came. chafa draws each frame of an animation over the last and deletes none, so of those that show at
+    exactly the same place the newest four stay: what shines through stays right, and an app that waits for the newest frame has one to show.
+  - The app: 32 MiB of files, whole or not (48 MiB while the screen waits for more than fit), and 96 MiB of pixels, for all terminals. A picture
+    that does not fit beside those waiting to be drawn comes after them. What the screen needs is never dropped for something else on it,
     so nothing is made and dropped in turns. Pixels nobody sees go after 30 seconds.
   - Measured (Linux, debug build, software rendering, so textures count too): core 4.9 MB before, 11 MB with a picture of 4 MB, 42 MB after 60
     of them; app 80 MB before, 87 MB with one, at most 307 MB in a flood.

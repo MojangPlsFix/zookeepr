@@ -711,6 +711,12 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
 - [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5
   had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
   Find what grew; only the user raises a budget. The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
+- [ ] **What the third review of the pictures left** (2026-12-26), none of it met in ordinary use:
+  - [ ] A changed core can stall the app for seconds: 160,000 pictures with a place each take 12 s to read in.
+  - [ ] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
+  - [ ] The holder has the screens of all terminals in memory at once during a restart: 721 MB with twelve full ones.
+  - [ ] A terminal that prints all the time comes back from its last 1 MiB of output, without the scrollback before it.
+  - [ ] Developers only: a glibc holder grows 17 MB per restart, and the picture tests need nextest, for they share the store.
 
 ### Alpha 8
 
