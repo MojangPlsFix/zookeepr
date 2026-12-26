@@ -262,16 +262,15 @@ mod tests {
     #[test]
     fn a_job_whose_streams_cannot_be_read_counts() {
         use std::os::unix::fs::PermissionsExt;
-        if rustix::process::geteuid().is_root() {
-            return;
-        }
         let table = Table::new("sudo");
         table.add(10, "zsh", "S", 10, 10, TTY);
         table.add(20, "sudo", "S", 20, 10, ["pipe:[1]"; 3]);
         assert_eq!(table.jobs(None), [] as [&str; 0]);
         let fds = table.0.join("20/fd");
         fs::set_permissions(&fds, fs::Permissions::from_mode(0o000)).unwrap();
-        assert_eq!(table.jobs(None), ["sudo"]);
+        // Root reads everything.
+        let counted = !rustix::process::geteuid().is_root();
+        assert_eq!(!table.jobs(None).is_empty(), counted);
         fs::set_permissions(&fds, fs::Permissions::from_mode(0o700)).unwrap();
     }
 

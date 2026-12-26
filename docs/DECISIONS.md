@@ -2710,9 +2710,9 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
     of the shell's session beside the shell's own and the one in front, **of which one process has the terminal on its input, output
     or errors**. Every prompt keeps helpers, and a question on every tab is worse than a job missed. Measured (2026-12-26, Linux):
     gitstatus of Powerlevel10k lives as long as the shell in a group of its own, with fifo, pipe and `/dev/null`; `oh-my-posh serve`
-    and what zsh-autosuggestions starts stay in the shell's group; pure (zsh-async), `ssh-agent` and `gpg-agent` have a session of
-    their own; oh-my-posh in bash and fish starts programs for a moment, without the terminal; starship, ble.sh, hydro, direnv and
-    fish leave nothing. *The limit:* a job started with all three redirected (`</dev/null >log 2>&1 &`, `nohup`) is not asked
+    stays in the shell's group; `ssh-agent` and `gpg-agent` leave the session; oh-my-posh in bash and fish starts programs for a
+    moment, without the terminal; pure, zsh-autosuggestions, starship, ble.sh, hydro, direnv and fish by itself keep nothing in the
+    session outside the shell's group. *The limit:* a job started with all three redirected (`</dev/null >log 2>&1 &`, `nohup`) is not asked
     about. One whose streams cannot be read (`sudo`) counts: the user started it, and no prompt's helper is somebody else's.
     On Windows it is what the shell itself started, beside the newest, which is the one in front; not what was given three streams
     of its own, as PowerShell gives `oh-my-posh serve`, which until then stood as the program in front of an idle tab. A suspended
