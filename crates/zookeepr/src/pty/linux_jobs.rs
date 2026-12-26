@@ -29,8 +29,9 @@ impl Processes {
     }
 }
 
-/// Agents of the login and of tools, which start again by themselves when they are needed: no reason to ask.
+/// Detached processes that are nobody's loss, by name: each starts again by itself when it is needed.
 const PASSED_OVER: [&str; 22] = [
+    // Keys and passphrases of the login: asked for again.
     "ssh-agent",
     "gpg-agent",
     "scdaemon",
@@ -38,6 +39,7 @@ const PASSED_OVER: [&str; 22] = [
     "keyboxd",
     "keychain",
     "gnome-keyring-d",
+    // The desktop's bus and what it starts.
     "dbus-daemon",
     "dbus-launch",
     "dbus-broker",
@@ -46,13 +48,33 @@ const PASSED_OVER: [&str; 22] = [
     "gvfsd",
     "at-spi-bus-laun",
     "at-spi2-registr",
+    // Powerlevel10k's, by each prompt.
     "gitstatusd",
+    // They hold what was copied until the next copy.
     "wl-copy",
     "xclip",
     "xsel",
+    // Servers and caches that their own command starts on its next call.
     "adb",
     "watchman",
     "sccache",
+];
+
+/// The same by a part of the command line, where the name says too little (`java`, `git`, `ssh`, `dotnet`). They may stay in
+/// the session of the shell that needed them.
+const PASSED_OVER_COMMANDS: [&str; 8] = [
+    // git's passwords, for 15 minutes.
+    "credential-cache--daemon",
+    // Build daemons that wait for the next build.
+    "GradleDaemon",
+    "KotlinCompileDaemon",
+    "VBCSCompiler.dll",
+    "MSBuild.dll /nologo /nodemode:",
+    "rzc.dll",
+    // `bazel(<workspace>)`, its server.
+    "bazel(",
+    // `ssh: <socket> [mux]`: a shared connection after its last session (`ControlPersist`).
+    "[mux]",
 ];
 
 /// What the streams of a process group are.
@@ -63,7 +85,8 @@ enum Streams {
     Terminal,
     /// Files and `/dev/null`: redirected by who started it.
     Files,
-    /// A pipe or none at all: a program talks to it (gitstatus of Powerlevel10k).
+    /// What was started has a pipe there or nothing at all: a program talks to it (gitstatus of Powerlevel10k). What it
+    /// started in its turn may have pipes as it likes.
     Private,
 }
 
@@ -97,7 +120,11 @@ pub fn detached(shells: &[Shell], holders: &[u32], units: &[u32], proc: &Path, s
             && !of_terminal(member.session)
             && !passed_over(&member.name)
     });
-    names.extend(left.map(|member| program(proc, member)));
+    let left = left.map(|member| Command::of(proc, member));
+    names.extend(
+        left.filter(|command| !command.passed_over())
+            .map(|command| command.name),
+    );
     names
 }
 
@@ -123,7 +150,8 @@ fn groups(shell: Shell, proc: &Path, seen: &Processes) -> Vec<(String, bool)> {
             Streams::Files => ignores() || !of.iter().any(|member| member.parent == shell.pid),
         };
         let named = of.iter().find(|member| member.pid == id).or_else(|| of.first())?;
-        Some((named.name.clone(), lasts))
+        let command = Command::of(proc, named);
+        (!command.passed_over()).then_some((command.name, lasts))
     };
     ids.into_iter().filter_map(group).collect()
 }
@@ -131,6 +159,7 @@ fn groups(shell: Shell, proc: &Path, seen: &Processes) -> Vec<(String, bool)> {
 fn streams(proc: &Path, group: &[&&Member]) -> Streams {
     let mut kind = Streams::Files;
     for member in group {
+        let top = !group.iter().any(|other| other.pid == member.parent);
         let dir = proc.join(member.pid.to_string()).join("fd");
         for fd in ["0", "1", "2"] {
             let fd = dir.join(fd);
@@ -140,7 +169,8 @@ fn streams(proc: &Path, group: &[&&Member]) -> Streams {
                 // By what it is: a fifo has a path too.
                 Ok(_) if fs::metadata(&fd).is_ok_and(|file| file.is_file()) => {}
                 Err(err) if err.kind() == io::ErrorKind::PermissionDenied => return Streams::Terminal,
-                _ => kind = Streams::Private,
+                _ if top => kind = Streams::Private,
+                _ => {}
             }
         }
     }
@@ -158,21 +188,38 @@ fn passed_over(name: &str) -> bool {
     PASSED_OVER.contains(&name) || name.starts_with("gitstatusd") || name.ends_with(".exe") || is_shared_daemon(name)
 }
 
-/// What the user calls detached `member`: `tmux` for `tmux: server`, and the script an interpreter runs.
-fn program(proc: &Path, member: &Member) -> String {
-    let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
-    let line = fs::read(proc.join(member.pid.to_string()).join("cmdline")).unwrap_or_default();
-    let mut args = line.split(|byte| *byte == 0).map(String::from_utf8_lossy);
-    let interpreter = args.next().map(|program| base(&program)).unwrap_or_default();
-    let runs_scripts = ["node", "bun", "deno", "python", "ruby", "perl"]
-        .iter()
-        .any(|name| interpreter.starts_with(name));
-    let script = args
-        .next()
-        .filter(|arg| runs_scripts && !arg.starts_with('-') && !arg.is_empty());
-    match script {
-        Some(script) => base(&script),
-        None => member.name.split(": ").next().unwrap_or_default().to_owned(),
+/// The command of a process.
+struct Command {
+    /// What the user calls it: `tmux` for `tmux: server`, the script an interpreter runs, and else the name.
+    name: String,
+    /// Its arguments, with spaces between them.
+    line: String,
+}
+
+impl Command {
+    fn of(proc: &Path, member: &Member) -> Command {
+        let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
+        let line = fs::read(proc.join(member.pid.to_string()).join("cmdline")).unwrap_or_default();
+        let line = String::from_utf8_lossy(&line).trim_end_matches('\0').replace('\0', " ");
+        let mut args = line.split(' ');
+        let program = args.next().map(base).unwrap_or_default();
+        // A program that gave itself a name is called by that.
+        let runtime = ["node", "bun", "deno", "python", "ruby", "perl"]
+            .iter()
+            .any(|name| program.starts_with(name) && member.name.starts_with(name));
+        let script = args
+            .next()
+            .filter(|arg| !arg.starts_with('-') && arg.contains(['.', '/']));
+        let name = match script {
+            Some(script) if runtime => base(script),
+            _ if runtime => program,
+            _ => member.name.split(": ").next().unwrap_or_default().to_owned(),
+        };
+        Command { name, line }
+    }
+
+    fn passed_over(&self) -> bool {
+        PASSED_OVER_COMMANDS.iter().any(|part| self.line.contains(part))
     }
 }
 

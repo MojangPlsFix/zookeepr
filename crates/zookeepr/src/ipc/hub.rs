@@ -351,6 +351,19 @@ impl Hub {
         expired
     }
 
+    /// The core has a reason to stay beyond the load that is counted here: idle from now on, once it is due.
+    pub(crate) fn stay_idle(&self) {
+        let mut reg = self.lock();
+        let load = reg.load();
+        if let Some(idle) = &mut reg.idle {
+            let now = idle.hook.clock.mono_ms();
+            if idle.timer.expired(now) {
+                idle.timer = IdleTimer::new(load, now);
+            }
+        }
+        reg.retime();
+    }
+
     /// Closes admission: from now on every request is answered `busy` and no connection is accepted.
     pub(crate) fn close_admission(&self) {
         self.lock().gate.close();
