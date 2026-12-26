@@ -706,6 +706,8 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
   - [ ] Programs may write to the clipboard (OSC 52), never read it.
   - [ ] The history of quiet tabs is compressed, if a measurement shows that it pays.
+- [ ] **Typing into a restored Windows tab before its prompt.** What is typed lands inside the "Previous command … ended" line and
+  overwrites a part of it. Seen in a test on native Windows with PowerShell (2026-12-26); the cause is not looked for yet.
 - [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5
   had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
   Find what grew; only the user raises a budget. The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.

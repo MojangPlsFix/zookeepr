@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use zookeepr_proto::model::{Creator, EnvId, TermKind};
+use zookeepr_proto::terminal::TerminalPutPart;
 
 use super::*;
 use crate::core::timer::Cmd;
@@ -14,6 +15,8 @@ use crate::ipc::hub::{Deadline, IdleHook};
 use crate::model::Workspace;
 use crate::store::memfs::{ManualClock, MemFs, env};
 use crate::store::{DEBOUNCE_MS, to_bytes};
+use crate::term::Facts;
+use crate::term::registry::Terminals;
 
 const ROUNDS: u32 = 300;
 const TERMINALS: u32 = 6;
@@ -191,4 +194,44 @@ fn a_failed_write_has_a_timer() {
     assert!(f.armed().is_some_and(|wait| wait <= 2 * DEBOUNCE_MS));
     f.write_all();
     assert_eq!((f.stored(1), f.armed()), (Some(Word::Done), None));
+}
+
+/// AC-SSH-64: a part of an upload that the core took before it began to end finds its terminal after the drain took the
+/// model: the app hears that the connection ended, never that there is no such terminal.
+#[test]
+fn an_upload_under_way_finds_its_terminal_once_the_drain_took_the_model() {
+    let Fixture { model, .. } = fixture();
+    let (hub, model) = (Arc::clone(&model.hub), Arc::new(model));
+    let root = std::env::temp_dir().join(format!("zk-drain-files-{}", std::process::id()));
+    let facts = Facts {
+        env: EnvId::Native,
+        home: std::env::temp_dir(),
+        socket: PathBuf::from("/nonexistent/core.sock"),
+        bin_dir: PathBuf::new(),
+        shell_dir: None,
+        probe: None,
+        persistence: zookeepr_proto::handshake::Persistence::Durable.into(),
+        resume: None,
+        files: Some(root.clone()),
+    };
+    let terms = Terminals::new(hub, facts, Arc::clone(&model) as Arc<dyn Records>);
+    let part = |id: u32, total: Option<u64>| TerminalPutPart {
+        id: TermId::from_u32(id),
+        total,
+        name: total.map(|_| "a.png".to_owned()),
+        data: "aGk=".to_owned(),
+        last: false,
+    };
+    let (first, unknown) = (part(1, Some(6)), part(TERMINALS + 1, Some(6)));
+    for part in [&first, &unknown] {
+        terms.start_upload(1, part);
+    }
+    assert!(terms.put_part(1, &first).is_ok());
+    let taken = model.take().expect("the drain takes it");
+    assert!(terms.put_part(1, &part(1, None)).is_ok());
+    let refused = terms.put_part(1, &unknown).expect_err("no such terminal");
+    assert_eq!(refused.code, ErrorCode::TerminalNotFound);
+    assert_eq!(model.terminals(), taken.workspace().terminals);
+    drop(terms);
+    let _ = std::fs::remove_dir_all(&root);
 }

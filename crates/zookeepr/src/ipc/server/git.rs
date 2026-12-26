@@ -110,10 +110,7 @@ impl Git {
         let dir = match shared.projects.lock().as_ref() {
             Some(model) => model.resolve_path(path)?,
             None => {
-                return Err(ErrorBody::new(
-                    ErrorCode::Internal,
-                    "this server has no workspace model",
-                ));
+                return Err(shared.no_model());
             }
         };
         if !Path::new(dir.as_str()).is_dir() {
@@ -137,10 +134,7 @@ impl Git {
         };
         let mut guard = shared.projects.lock();
         let Some(model) = guard.as_mut() else {
-            return Err(ErrorBody::new(
-                ErrorCode::Internal,
-                "this server has no workspace model",
-            ));
+            return Err(shared.no_model());
         };
         let mut added = model.add_git_project(&repo, name)?;
         let project = added.value.project.clone();

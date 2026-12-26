@@ -54,10 +54,6 @@ fn exists(path: &str) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
-fn no_model() -> ErrorBody {
-    ErrorBody::new(ErrorCode::Internal, "this server has no workspace model")
-}
-
 fn internal(err: impl std::fmt::Display) -> ErrorBody {
     ErrorBody::new(ErrorCode::Internal, err.to_string())
 }
@@ -126,7 +122,7 @@ impl Git {
         path: &str,
     ) -> Result<Worktree, ErrorBody> {
         let mut guard = shared.projects.lock();
-        let model = guard.as_mut().ok_or_else(no_model)?;
+        let model = guard.as_mut().ok_or_else(|| shared.no_model())?;
         let ws = model.workspace();
         let id = ws
             .projects
@@ -162,7 +158,7 @@ impl Git {
     ) -> Result<Value, ErrorBody> {
         let (project, root, style) = {
             let guard = shared.projects.lock();
-            let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
+            let ws = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();
             let (project, root) = target_project(ws, params.project.as_deref(), caller)?;
             (project, root, style(ws))
         };
@@ -188,7 +184,7 @@ impl Git {
         // A worktree removed from the list comes back when it is picked as an existing checkout (user 2026-12-15).
         if worktree.hidden {
             let mut guard = shared.projects.lock();
-            let model = guard.as_mut().ok_or_else(no_model)?;
+            let model = guard.as_mut().ok_or_else(|| shared.no_model())?;
             let done = model.set_worktree_hidden(worktree.id.as_str(), false)?;
             shared.projects.publish(&done.events);
             drop(guard);
@@ -254,7 +250,7 @@ impl Git {
     fn remove(&self, shared: &Shared, params: &WorktreeRemove, caller: &Caller) -> Result<Value, ErrorBody> {
         let (root, path, default_branch, style, inside, main) = {
             let guard = shared.projects.lock();
-            let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
+            let ws = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();
             let records = ws.worktrees(None)?;
             let place = place(ws, caller);
             let cwd = caller.cwd.as_deref().and_then(|c| ws.normalize_path(c).ok());
@@ -339,7 +335,7 @@ impl Git {
     pub(crate) fn branches(&self, shared: &Shared, params: &WorktreeBranches) -> Result<Value, ErrorBody> {
         let (root, env, style) = {
             let guard = shared.projects.lock();
-            let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
+            let ws = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();
             let (_, root) = target_project(ws, Some(&params.project), &Caller::default())?;
             (root, ws.env.clone(), style(ws))
         };
@@ -382,7 +378,7 @@ impl Git {
             .is_some_and(|frame| queue.push(frame))
         };
         let Some(shared) = self.shared() else {
-            return send(queue, Reply::Err(no_model()));
+            return send(queue, Reply::Err(crate::core::dispatch::shutting_down()));
         };
         let id = lock(&shared.ops).start(op.method(), shared.clock.wall_ms());
         let sent = send(queue, Reply::Op(id.clone()));

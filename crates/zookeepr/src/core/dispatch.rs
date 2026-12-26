@@ -584,15 +584,17 @@ pub fn on_msg(conn: &mut Conn, msg: Result<ClientMsg, BadMessage>, ctx: &Ctx<'_>
     }
 }
 
+/// The answer of a core that ends to whatever it no longer does.
+pub fn shutting_down() -> ErrorBody {
+    ErrorBody::new(ErrorCode::Busy, "the core is shutting down")
+}
+
 fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
     if let Err(err) = conn.state.admit(&req.m) {
         return send(req.id, Err(err));
     }
     if ctx.draining {
-        return send(
-            req.id,
-            Err(ErrorBody::new(ErrorCode::Busy, "the core is shutting down")),
-        );
+        return send(req.id, Err(shutting_down()));
     }
     let Some(method) = Method::route(&req.m).filter(|m| *m != Method::TestClock || ctx.test_clock) else {
         return send(req.id, Err(ErrorBody::bad_request(format!("unknown method {}", req.m))));

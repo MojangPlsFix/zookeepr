@@ -65,13 +65,7 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
     let mut hidden_closed: Vec<TerminalId> = Vec::new();
     let mut guard = shared.projects.lock();
     let Some(model) = guard.as_mut() else {
-        return result::<Value>(
-            request,
-            Err(ErrorBody::new(
-                ErrorCode::Internal,
-                "this server has no workspace model",
-            )),
-        );
+        return result::<Value>(request, Err(shared.no_model()));
     };
     let outcome = match op {
         ProjectOp::List => return result(request, Ok(model.list_projects())),
