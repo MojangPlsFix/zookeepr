@@ -69,3 +69,7 @@ pub fn follow() {
         unsafe { (menus.flush)() };
     }
 }
+
+#[cfg(test)]
+#[path = "dark_menu_tests.rs"]
+mod tests;

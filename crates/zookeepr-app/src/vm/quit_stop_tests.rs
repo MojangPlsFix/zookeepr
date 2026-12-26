@@ -49,6 +49,44 @@ fn body(terminals: &[TerminalInfo]) -> String {
     dialog(&stake(terminals, true)).body
 }
 
+/// Every connected environment of this computer that can be asked is waited for, and none that cannot.
+#[test]
+fn it_waits_for_the_environments_that_read_what_runs() {
+    use crate::vm::rail::{EnvIcon, EnvState, Tooltip};
+    let env = |id: &str, state| EnvButton {
+        look: Default::default(),
+        id: id.into(),
+        name: id.into(),
+        icon: EnvIcon::Linux,
+        state,
+        selected: false,
+        blocked: 0,
+        done: 0,
+        tooltip: Tooltip {
+            title: id.into(),
+            note: None,
+        },
+    };
+    let envs = [
+        env("native", EnvState::Connected),
+        env("wsl:Ubuntu", EnvState::Connected),
+        env("wsl:Arch", EnvState::Stopped),
+        env("wsl:Debian", EnvState::Connected),
+        env("ssh:build", EnvState::Connected),
+    ];
+    let mut asked = Vec::new();
+    let mut reads = Reads::start(&envs, |id| {
+        asked.push(id.to_owned());
+        id != "wsl:Debian"
+    });
+    assert_eq!(asked, ["native", "wsl:Ubuntu", "wsl:Debian"]);
+    reads.done("wsl:Ubuntu");
+    assert!(!reads.is_done());
+    reads.done("native");
+    assert!(reads.is_done());
+    assert!(Reads::start(&envs, |_| false).is_done());
+}
+
 /// AC-MODAL-40: what comes back as it was is no reason to ask.
 #[test]
 fn idle_agents_and_shells_at_their_prompt_are_no_reason_to_ask() {

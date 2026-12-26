@@ -262,7 +262,7 @@ fn sys_menu(rows: &[Row]) -> HMENU {
 
 /// Shows the menu of `rows` at screen point `x`, `y` until the user is done with it: the id of the chosen row, 0 for
 /// none.
-fn sys_track(hwnd: HWND, rows: &[Row], x: i32, y: i32) -> i32 {
+pub(super) fn sys_track(hwnd: HWND, rows: &[Row], x: i32, y: i32) -> i32 {
     let menu = sys_menu(rows);
     if menu.is_null() {
         return 0;
