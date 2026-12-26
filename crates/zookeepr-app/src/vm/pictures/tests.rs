@@ -303,6 +303,13 @@ fn one_that_cannot_be_made_holds_up_no_other() {
         pictures.arrived(0, key(3), Some(&part(20 * KIB, &vec![0; 10 * KIB])), now);
     }
     assert_eq!(pictures.next_job().expect("the third").id.key, key(3));
+
+    // One that takes all the room there is comes, and one a row larger does not.
+    for (size, comes) in [((4094, 6142), true), ((4094, 6143), false)] {
+        let mut pictures = small();
+        paint(&mut pictures, 0, &[(1, size)]);
+        assert_eq!(!asked(&mut pictures, now).is_empty(), comes, "{size:?}");
+    }
 }
 
 #[test]
