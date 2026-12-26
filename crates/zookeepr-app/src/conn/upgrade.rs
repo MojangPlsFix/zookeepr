@@ -409,10 +409,12 @@ mod tests {
             Vec::<&str>::new(),
             "no subscribe, attach or anything else"
         );
-        assert!(c.stop_core(), "core.stop goes through the envelope");
+        assert!(c.stop_core(), "a stop goes through the envelope");
         assert!(c.restart_core(), "and so does core.restart");
         let sent = requests(&rx);
-        assert_eq!(names(&sent), ["core.stop", "core.restart"]);
+        assert_eq!(names(&sent), ["core.status", "core.restart"]);
+        c.on_item(link, reply(sent[0].id, Reply::Ok(json!({}))), 2);
+        assert_eq!(names(&requests(&rx)), ["core.stop"]);
         assert_eq!(restarts(&sent), [json!(false)]);
     }
 }

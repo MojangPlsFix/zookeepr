@@ -16,6 +16,8 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use zookeepr_proto::msg::TerminalInfo;
+
 use crate::vm::{
     keymap::{Chord, Key},
     rail::{EnvButton, EnvState},
@@ -194,10 +196,15 @@ pub struct TabFacts<'a> {
     pub status: Option<TabStatus>,
     /// False once the program exited (the tab shows `Exited with code N`).
     pub running: bool,
-    /// The name of the program a shell is running in the foreground, when it is not the shell itself.
+    /// The name of a program a shell runs ([`running_program`]).
     pub foreground_child: Option<&'a str>,
     /// The worktree the tab belongs to, named in the sentence.
     pub worktree: &'a str,
+}
+
+/// The program that ends with terminal `t` when that is a shell: the one in front, else one in its background.
+pub fn running_program(t: &TerminalInfo) -> Option<&str> {
+    t.foreground.as_deref().or_else(|| t.jobs.first().map(String::as_str))
 }
 
 /// What closing a tab does first.

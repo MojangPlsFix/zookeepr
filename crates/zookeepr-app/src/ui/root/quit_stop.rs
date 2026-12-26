@@ -5,6 +5,7 @@
 use gpui::{Context, Task, Window};
 
 use super::{RootEvent, RootView, Session};
+use crate::conn::env::EnvConn;
 use crate::vm::close::{Action, QUIT_READS, QuitProgress, QuitStop, STOP_ANSWERS, StopResult};
 use crate::vm::quit_stop::{self, Env, Reads, Stake};
 use crate::vm::rail::{EnvButton, EnvState};
@@ -28,8 +29,9 @@ fn stake(s: &Session, cx: &gpui::App) -> Stake {
     let (servers, own): (Vec<_>, Vec<_>) = rail.iter().partition(|env| is_server(&env.id));
     let connected = own.iter().filter(|env| env.state == EnvState::Connected);
     let connected = connected.filter_map(|env| conn(env)).map(|conn| Env {
-        terminals: conn.terminals_live().then_some(conn.terminals.as_slice()),
+        terminals: conn.programs(),
         resumes: conn.resumes_stopped(),
+        tells_jobs: conn.tells_jobs(),
     });
     // The rail has no entry before the first environment told anything.
     let starting = rail.is_empty() || own.iter().any(|env| env.state == EnvState::Starting);
@@ -247,6 +249,7 @@ impl RootView {
         if s.quit.take().is_none() {
             return;
         }
+        s.envs.iter_mut().for_each(EnvConn::withdraw_stop);
         let lost: Vec<usize> = (0..s.envs.len())
             .filter(|&env| !s.retry.contains_key(&env) && s.envs[env].state.retry_at(now).is_some())
             .collect();

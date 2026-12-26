@@ -268,6 +268,12 @@ impl Harness {
     }
 }
 
+/// Whether an agent of the harness `key` comes back with its latest session when none is known
+/// ([`Unrecorded::Latest`]).
+pub fn resumes_latest(key: &str) -> bool {
+    Harness::from_key(key).is_some_and(|harness| harness.unrecorded() == Unrecorded::Latest)
+}
+
 /// Whether an agent of the harness `key` gets its session id from its own resume report ([`Spec::session_id`]).
 pub fn captures_session(key: &str) -> bool {
     Harness::from_key(key).is_some_and(|harness| harness.spec().session_id == SessionId::ResumeCommand)

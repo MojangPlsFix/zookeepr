@@ -30,7 +30,7 @@ use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, Lookup, Os, Program};
 use super::uploads::Uploads;
 use super::{Facts, Host, Records, Watch};
-use crate::agent::harness::{Harness, captures_session};
+use crate::agent::harness::{Harness, captures_session, resumes_latest};
 use crate::core::settings;
 use crate::env::shell_integration;
 use crate::ipc::holder::link::Holders;
@@ -599,10 +599,21 @@ impl Terminals {
     /// stored state.
     pub fn list(&self) -> Vec<TerminalInfo> {
         let seen = Processes::default();
-        self.rows(|entry| TerminalInfo {
-            foreground: entry.session.foreground(Path::new(PROC), &seen),
-            resumable: entry.program.as_ref().is_some_and(|watch| watch.resumes()),
-            ..self.record(entry)
+        self.rows(|entry| {
+            let info = self.record(entry);
+            let foreground = entry.session.foreground(Path::new(PROC), &seen);
+            let at_prompt = info.running && info.kind == TerminalKind::Shell && foreground.is_none();
+            TerminalInfo {
+                jobs: if at_prompt {
+                    entry.session.jobs(Path::new(PROC), &seen)
+                } else {
+                    Vec::new()
+                },
+                foreground,
+                resumable: entry.program.as_ref().is_some_and(|watch| watch.resumes())
+                    || (info.kind == TerminalKind::Command && info.harness.as_deref().is_some_and(resumes_latest)),
+                ..info
+            }
         })
     }
 

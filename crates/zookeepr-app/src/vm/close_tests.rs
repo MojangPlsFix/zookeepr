@@ -439,3 +439,22 @@ fn a_dialog_is_moot_once_its_subject_is_gone() {
     assert!(lists(Subject::Project("p_1"), &["p_1"], &["p_1"], &[]));
     assert!(!lists(Subject::App, &[], &[], &[]));
 }
+
+/// AC-TABS-13: what closing a shell ends is the program in front, else a job in its background.
+#[test]
+fn a_shell_runs_what_is_in_front_or_in_its_background() {
+    let shell = |more: serde_json::Value| -> zookeepr_proto::msg::TerminalInfo {
+        let mut tab = serde_json::json!({"id": "t_00000001", "title": "zsh", "env": "native", "cwd": "/w",
+            "kind": "shell", "running": true, "persistence": "durable"});
+        let fields = more.as_object().expect("fields").clone();
+        tab.as_object_mut().expect("a tab").extend(fields);
+        serde_json::from_value(tab).expect("a terminal")
+    };
+    let jobs = serde_json::json!({"jobs": ["npm run dev", "sleep"]});
+    assert_eq!(
+        running_program(&shell(serde_json::json!({"foreground": "nvim"}))),
+        Some("nvim")
+    );
+    assert_eq!(running_program(&shell(jobs)), Some("npm run dev"));
+    assert_eq!(running_program(&shell(serde_json::json!({}))), None);
+}
