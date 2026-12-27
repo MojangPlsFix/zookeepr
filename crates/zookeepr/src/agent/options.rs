@@ -29,7 +29,7 @@ pub enum Arg {
 /// The options that take access away, in every harness's spelling. One that cannot be repeated whole ([`keep`]) leaves
 /// no resume at all: the agent would come back with more access than the user gave it. Environment variables in front
 /// of the command are not seen; an alias is, as the program's own arguments.
-const RESTRICTS: [&str; 37] = [
+const RESTRICTS: [&str; 48] = [
     "--disallowedTools",
     "--disallowed-tools",
     "--tools",
@@ -67,6 +67,17 @@ const RESTRICTS: [&str; 37] = [
     "--trusted-extension",
     "--hook",
     "--no-approve",
+    "--disable-slash-commands",
+    "--no-chrome",
+    "--no-skills",
+    "--no-rules",
+    "--no-context-files",
+    "--no-lsp",
+    "--no-pty",
+    "--offline",
+    "--no-judge",
+    "--no-spotlight",
+    "--max-cost",
 ];
 /// Codex's `-c` settings that say what it may do: the first part of their key.
 const RESTRICTING_KEYS: [&str; 14] = [
