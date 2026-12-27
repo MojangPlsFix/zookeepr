@@ -801,7 +801,7 @@ All git runs in the daemon's own environment through one function (`git/`): `git
 | G2 | resolve repo | `-C <p> rev-parse --path-format=absolute --show-toplevel --git-common-dir --is-bare-repository` | `project add`, `worktree current` | 10 s |
 | G3 | list worktrees | `-C <root> worktree list --porcelain [-z]` | load, refresh, after mutations | 10 s |
 | G4 | branches | `-C <root> for-each-ref --format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix) refs/heads refs/remotes/origin` | with G3 | 10 s |
-| G5 | status | `-C <wt> --no-optional-locks status --porcelain=v2 --branch -z [--untracked-files=no]` | refresh triggers; > 1.5 s → project switches to `-uno` | 10 s |
+| G5 | status | `-C <wt> --no-optional-locks status --porcelain=v2 --branch -z [--untracked-files=no]` | refresh triggers; > 1.5 s → project switches to `-uno` for 20 times as long (30 s to 10 min), then is tried again | 10 s |
 | G8 | default branch | `-C <root> for-each-ref --format=%(refname)%00%(symref) refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master` | create | 5 s |
 | G9 | validate branch | `check-ref-format --branch <b>` | create | 5 s |
 | G10 | fetch base | `-C <root> fetch --quiet --no-tags origin <default>` | create, best-effort, fixed 10 s timeout (D33) | 10 s |

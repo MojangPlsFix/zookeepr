@@ -11,7 +11,7 @@ use zookeepr_proto::files::{ChangeGroup, Part, STALE_DIFF};
 
 use super::parse::{self, Raw, UNMERGED};
 use super::part::{self, Refused, Way};
-use super::{Range, empty_tree, new_stamp, stamp, untracked};
+use super::{Range, content_ids, empty_tree, new_stamp, stamp, untracked};
 use crate::exec::{ExecError, ExecOutput, ExecRequest};
 use crate::files::path;
 use crate::git::run::{GitIo, mutation};
@@ -203,7 +203,13 @@ pub fn stage_part(view: &View<'_>, path: &str, part: &Part, stage: bool) -> Resu
     let records = parse::records(&listing).raw;
     let record = records.iter().find(|record| record.path == path);
     let (now, truth, shown) = if let Some(record) = record {
-        let Some(now) = stamp(record) else {
+        let worktree = if stage && record.status != b'D' {
+            &[path][..]
+        } else {
+            &[]
+        };
+        let ids = content_ids(view, worktree)?;
+        let Some(now) = stamp(record, ids.get(path).map(String::as_str)) else {
             return Err(refused(Refused::Whole));
         };
         if now != part.stamp {

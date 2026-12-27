@@ -11,7 +11,7 @@ use zookeepr_proto::files::{ChangeGroup, ChangeId, ChangesDiff, DiffLine, FileDi
 use super::ends;
 use super::parse::{self, Raw, UNMERGED};
 use super::patch::{self, Budget, Section};
-use super::{MAX_CHANGES, New, Range, new_stamp, read_new, runs, stamp, untracked, wrong_group};
+use super::{MAX_CHANGES, New, Range, content_ids, new_stamp, read_new, runs, stamp, untracked, wrong_group};
 use crate::files::path;
 use crate::git::view::{View, succeeded};
 
@@ -150,13 +150,20 @@ impl Patch<'_> {
         if cut && let Some(last) = sections.last_mut() {
             last.more = true;
         }
-        let mut sections = sections.into_iter();
+        let mut sections = sections.into_iter().peekable();
         let mut files = Vec::new();
         for record in &records.raw {
-            let Some(mut section) = sections.next() else { break };
+            let Some(mut section) = sections.next_if(|section| section.names(record.path)) else {
+                if cut && sections.peek().is_none() {
+                    break;
+                }
+                // Listed, and nothing of it differs.
+                files.push((record, Section::default()));
+                continue;
+            };
             // A file that became a link: it goes, then it comes.
             if record.status == b'T'
-                && let Some(second) = sections.next()
+                && let Some(second) = sections.next_if(|section| section.names(record.path))
             {
                 section.hunks.extend(second.hunks);
                 section.binary |= second.binary;
@@ -167,8 +174,15 @@ impl Patch<'_> {
         }
         self.close_ends(&mut files)?;
         let answered = files.len();
+        let worktree: Vec<&str> = files
+            .iter()
+            .filter(|(record, _)| !self.range.cached && self.range.stages() && record.status != b'D')
+            .map(|(record, _)| record.path)
+            .collect();
+        let ids = content_ids(&self.view, &worktree)?;
         for (record, section) in files {
-            let stamped = self.range.stages().then(|| stamp(record)).flatten();
+            let content = ids.get(record.path).map(String::as_str);
+            let stamped = self.range.stages().then(|| stamp(record, content)).flatten();
             let (id, diff) = file_diff(group, record.path, section, stamped);
             into.insert(id, diff);
         }
@@ -239,28 +253,6 @@ fn added(view: &View<'_>, path: &str, budget: &mut Budget, bytes: &mut Vec<u8>) 
         });
     }
     section
-}
-
-/// The ids git would give the content of the new files `paths`, its filters applied; none for a link, or for a name git
-/// cannot be handed on a line.
-fn content_ids<'a>(view: &View<'_>, paths: &'a [String]) -> Result<HashMap<&'a str, String>, ErrorBody> {
-    let files: Vec<&str> = paths
-        .iter()
-        .map(String::as_str)
-        .filter(|path| {
-            !path.contains('\n')
-                && fs::symlink_metadata(Path::new(view.root).join(path)).is_ok_and(|meta| meta.is_file())
-        })
-        .collect();
-    if files.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let names: String = files.iter().flat_map(|path| [path, "\n"]).collect();
-    let request = view
-        .request(view.root, &[], &["hash-object", "--stdin-paths"])?
-        .stdin(names);
-    let (ids, _) = succeeded("hash-object", view.call("hash-object", request)?)?;
-    Ok(files.into_iter().zip(ids.lines().map(str::to_owned)).collect())
 }
 
 /// The diffs of `params.files`, in their order. A file that did not change has no hunks.
@@ -350,14 +342,17 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
                 let names = untracked(view, paths)?.0;
                 new.extend(names.into_iter().filter(|name| paths.contains(&name.as_str())));
             }
+            let names: Vec<&str> = new.iter().map(String::as_str).collect();
             let mut ids = if range.group == ChangeGroup::Unstaged {
-                content_ids(view, &new)?
+                content_ids(view, &names)?
             } else {
                 HashMap::new()
             };
             for name in &new {
                 let section = added(view, name, &mut budget, &mut bytes);
-                let stamped = ids.remove(name.as_str()).map(|id| new_stamp(&id));
+                // A link's target is shown, but has no lines to take.
+                let link = fs::symlink_metadata(Path::new(view.root).join(name)).is_ok_and(|meta| meta.is_symlink());
+                let stamped = ids.remove(name.as_str()).filter(|_| !link).map(|id| new_stamp(&id));
                 let (id, diff) = file_diff(range.group, name, section, stamped);
                 found.insert(id, diff);
             }

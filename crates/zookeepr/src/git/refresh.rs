@@ -1,10 +1,10 @@
 //! Status refresh decisions (M2.G4; PLAN "Git command table" G5, "Refresh policy"): single flight per project with
 //! one pending rerun that absorbs every trigger arriving meanwhile, the per-project `-uno` downgrade after a G5
-//! slower than [`SLOW_STATUS`] (kept until the daemon restarts), and which worktrees get a G5. [`Triggers`]
+//! slower than [`SLOW_STATUS`] (for a pause, [`retry_after`]), and which worktrees get a G5. [`Triggers`]
 //! (M2.G5, D36) decides when the event, focus and fallback triggers refresh what.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::porcelain::{Batch, Worktree};
 use super::script::Untracked;
@@ -38,6 +38,14 @@ impl Scope {
             _ => Self::Project,
         }
     }
+}
+
+/// How long a project is left alone after something of it took `took`, more than [`SLOW_STATUS`]: a busy minute passes,
+/// a project that is slow by itself is rarely tried.
+#[must_use]
+pub fn retry_after(took: Duration) -> Duration {
+    took.saturating_mul(20)
+        .clamp(Duration::from_secs(30), Duration::from_secs(600))
 }
 
 /// A refresh result: the parsed sections (a `None` section keeps the previous value) and the untracked mode used
@@ -80,7 +88,8 @@ impl Report {
 
 #[derive(Debug, Default)]
 struct Project {
-    slow: bool,
+    /// Until when G5 leaves the untracked files out.
+    slow_until: Option<Instant>,
     known: usize,
 }
 
@@ -104,7 +113,7 @@ impl<W> Default for Flights<W> {
 impl<W> Flights<W> {
     /// A refresh of `root` was asked for. Returns the run to start, or `None` when one is in flight: the request
     /// then joins the single pending rerun.
-    pub fn request(&mut self, root: &str, scope: Scope, waiter: W) -> Option<Run<W>> {
+    pub fn request(&mut self, root: &str, scope: Scope, waiter: W, now: Instant) -> Option<Run<W>> {
         if let Some(pending) = self.flights.get_mut(root) {
             let (scope, mut waiters) = match pending.take() {
                 Some((queued, waiters)) => (queued.merge(scope), waiters),
@@ -115,13 +124,16 @@ impl<W> Flights<W> {
             return None;
         }
         self.flights.insert(root.to_owned(), None);
-        Some(self.run(root, scope, vec![waiter]))
+        Some(self.run(root, scope, vec![waiter], now))
     }
 
     /// The run of `root` finished. Returns the pending rerun to start, if any; otherwise the project is idle.
-    pub fn finish(&mut self, root: &str, report: Report) -> Option<Run<W>> {
+    pub fn finish(&mut self, root: &str, report: Report, now: Instant) -> Option<Run<W>> {
         let project = self.projects.entry(root.to_owned()).or_default();
-        project.slow |= report.slowest_status.is_some_and(|d| d > SLOW_STATUS);
+        // A quick run without the untracked files says nothing: the pause runs out by itself.
+        if let Some(took) = report.slowest_status.filter(|&took| took > SLOW_STATUS) {
+            project.slow_until = Some(now + retry_after(took));
+        }
         if let Some(n) = report.listed {
             project.known = n;
         }
@@ -130,7 +142,7 @@ impl<W> Flights<W> {
             self.flights.remove(root);
             return None;
         };
-        Some(self.run(root, scope, waiters))
+        Some(self.run(root, scope, waiters, now))
     }
 
     /// `true` while a refresh of `root` runs.
@@ -141,19 +153,24 @@ impl<W> Flights<W> {
 
     /// The untracked mode G5 uses for `root`.
     #[must_use]
-    pub fn untracked(&self, root: &str) -> Untracked {
-        if self.projects.get(root).is_some_and(|p| p.slow) {
+    pub fn untracked(&self, root: &str, now: Instant) -> Untracked {
+        if self
+            .projects
+            .get(root)
+            .and_then(|p| p.slow_until)
+            .is_some_and(|until| now < until)
+        {
             Untracked::No
         } else {
             Untracked::Normal
         }
     }
 
-    fn run(&self, root: &str, scope: Scope, waiters: Vec<W>) -> Run<W> {
+    fn run(&self, root: &str, scope: Scope, waiters: Vec<W>, now: Instant) -> Run<W> {
         let known = self.projects.get(root).map_or(0, |p| p.known);
         Run {
             scope,
-            untracked: self.untracked(root),
+            untracked: self.untracked(root, now),
             known,
             waiters,
         }
@@ -348,60 +365,70 @@ mod tests {
     }
 
     /// Runs one refresh of `root` to completion with the given G5 duration; returns the mode it used.
-    fn refresh(f: &mut Flights<u32>, root: &str, took: Duration) -> Untracked {
-        let run = f.request(root, Scope::Project, 0).unwrap();
-        assert!(f.finish(root, slow(took)).is_none());
-        run.untracked
-    }
-
     #[test]
     fn slow_status_downgrades_to_uno() {
         let mut f = Flights::default();
-        assert_eq!(refresh(&mut f, "/p", ms(1400)), Untracked::Normal);
-        assert_eq!(refresh(&mut f, "/p", ms(1500)), Untracked::Normal);
+        let start = Instant::now();
+        let run = |f: &mut Flights<u32>, root: &str, took: Duration, at: Duration| {
+            let now = start + at;
+            let run = f.request(root, Scope::Project, 0, now).unwrap();
+            assert!(f.finish(root, slow(took), now).is_none());
+            run.untracked
+        };
+        let s = Duration::from_secs;
+        assert_eq!(run(&mut f, "/p", ms(1400), s(0)), Untracked::Normal);
+        assert_eq!(run(&mut f, "/p", ms(1500), s(0)), Untracked::Normal);
         assert_eq!(
-            f.untracked("/p"),
+            f.untracked("/p", start),
             Untracked::Normal,
             "1.4 s and exactly 1.5 s do not switch"
         );
-        assert_eq!(refresh(&mut f, "/p", ms(1600)), Untracked::Normal);
-        for _ in 0..3 {
-            assert_eq!(
-                refresh(&mut f, "/p", ms(10)),
-                Untracked::No,
-                "the switch stays for the daemon's life"
-            );
-        }
+        assert_eq!(run(&mut f, "/p", ms(1600), s(0)), Untracked::Normal);
+        // 20 times as long, so 32 s: the quick runs without the untracked files do not end it.
+        assert_eq!(run(&mut f, "/p", ms(10), s(1)), Untracked::No);
+        assert_eq!(run(&mut f, "/p", ms(10), s(31)), Untracked::No);
         assert_eq!(
-            refresh(&mut f, "/q", ms(10)),
+            run(&mut f, "/q", ms(10), s(1)),
             Untracked::Normal,
             "project Q is unaffected"
         );
-        assert_eq!(f.untracked("/q"), Untracked::Normal);
+        // Tried again, slow again: a longer pause. Then one quick run, and all is as before.
+        assert_eq!(run(&mut f, "/p", s(5), s(32)), Untracked::Normal);
+        assert_eq!(run(&mut f, "/p", ms(10), s(131)), Untracked::No);
+        assert_eq!(run(&mut f, "/p", ms(10), s(132)), Untracked::Normal);
+        assert_eq!(run(&mut f, "/p", ms(10), s(132)), Untracked::Normal);
+    }
+
+    #[test]
+    fn the_pause_grows_with_the_time_taken_within_its_bounds() {
+        assert_eq!(retry_after(ms(1400)), Duration::from_secs(30));
+        assert_eq!(retry_after(ms(1600)), Duration::from_secs(32));
+        assert_eq!(retry_after(Duration::from_secs(10)), Duration::from_secs(200));
+        assert_eq!(retry_after(Duration::from_secs(60)), Duration::from_secs(600));
     }
 
     #[test]
     fn single_flight_with_one_pending_rerun() {
         let mut f = Flights::default();
-        let first = f.request("/p", Scope::worktree("/p/a"), 1).unwrap();
+        let first = f.request("/p", Scope::worktree("/p/a"), 1, Instant::now()).unwrap();
         assert_eq!((first.scope, first.waiters), (Scope::worktree("/p/a"), vec![1]));
         assert!(f.in_flight("/p"));
-        assert!(f.request("/p", Scope::worktree("/p/b"), 2).is_none());
-        assert!(f.request("/p", Scope::worktree("/p/a"), 3).is_none());
-        assert!(f.request("/p", Scope::worktree("/p/c"), 4).is_none());
-        let q = f.request("/q", Scope::Project, 9).unwrap();
+        assert!(f.request("/p", Scope::worktree("/p/b"), 2, Instant::now()).is_none());
+        assert!(f.request("/p", Scope::worktree("/p/a"), 3, Instant::now()).is_none());
+        assert!(f.request("/p", Scope::worktree("/p/c"), 4, Instant::now()).is_none());
+        let q = f.request("/q", Scope::Project, 9, Instant::now()).unwrap();
         assert_eq!(q.waiters, [9], "another project runs in parallel");
-        let rerun = f.finish("/p", Report::default()).unwrap();
+        let rerun = f.finish("/p", Report::default(), Instant::now()).unwrap();
         let want: BTreeSet<String> = ["/p/a", "/p/b", "/p/c"].map(String::from).into();
         assert_eq!((rerun.scope, rerun.waiters), (Scope::Worktrees(want), vec![2, 3, 4]));
         assert!(f.in_flight("/p"), "the rerun is the new flight");
-        assert!(f.request("/p", Scope::Project, 5).is_none());
-        let again = f.finish("/p", Report::default()).unwrap();
+        assert!(f.request("/p", Scope::Project, 5, Instant::now()).is_none());
+        let again = f.finish("/p", Report::default(), Instant::now()).unwrap();
         assert_eq!((again.scope, again.waiters), (Scope::Project, vec![5]));
-        assert!(f.finish("/p", Report::default()).is_none());
+        assert!(f.finish("/p", Report::default(), Instant::now()).is_none());
         assert!(!f.in_flight("/p") && f.in_flight("/q"));
         assert!(
-            f.request("/p", Scope::Project, 6).is_some(),
+            f.request("/p", Scope::Project, 6, Instant::now()).is_some(),
             "idle again: starts at once"
         );
     }
@@ -409,15 +436,15 @@ mod tests {
     #[test]
     fn finish_of_an_idle_project_starts_nothing() {
         let mut f = Flights::<u32>::default();
-        assert!(f.finish("/p", Report::default()).is_none());
+        assert!(f.finish("/p", Report::default(), Instant::now()).is_none());
         assert!(!f.in_flight("/p"));
     }
 
     #[test]
     fn known_count_follows_successful_listings() {
         let mut f = Flights::default();
-        assert_eq!(f.request("/p", Scope::Project, 0).unwrap().known, 0);
-        assert!(f.request("/p", Scope::Project, 1).is_none());
+        assert_eq!(f.request("/p", Scope::Project, 0, Instant::now()).unwrap().known, 0);
+        assert!(f.request("/p", Scope::Project, 1, Instant::now()).is_none());
         let rerun = f
             .finish(
                 "/p",
@@ -425,6 +452,7 @@ mod tests {
                     slowest_status: None,
                     listed: Some(7),
                 },
+                Instant::now(),
             )
             .unwrap();
         assert_eq!((rerun.known, rerun.untracked), (7, Untracked::Normal));
@@ -434,11 +462,12 @@ mod tests {
                 Report {
                     slowest_status: Some(ms(1501)),
                     listed: None
-                }
+                },
+                Instant::now()
             )
             .is_none()
         );
-        let next = f.request("/p", Scope::Project, 2).unwrap();
+        let next = f.request("/p", Scope::Project, 2, Instant::now()).unwrap();
         assert_eq!(
             (next.known, next.untracked),
             (7, Untracked::No),

@@ -522,13 +522,13 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 
 #### AC-GIT-12 · Slow repos switch to `-uno`
 - **Statement:** With an injected clock and a fake runner:
-  - A G5 of project P that takes 1.6 s makes every later G5 for P include `--untracked-files=no` and report `untracked:null`.
+  - A G5 of project P that takes 1.6 s makes the G5s for P of the next 32 s include `--untracked-files=no` and report `untracked:null`; after that pause (20 times the time taken, at least 30 s, at most 10 min) it is tried with them again.
   - A G5 that takes 1.4 s causes no switch.
   - Project Q is unaffected.
   - The switch lasts until the daemon restarts.
 - **Verify:** unit
 - **Test:** `crates/zookeepr/src/git/refresh.rs::tests::slow_status_downgrades_to_uno`
-- **Source:** PLAN §Git command table G5 ("> 1.5 s → project switches to `-uno`"); M2.G4
+- **Source:** PLAN §Git command table G5 ("> 1.5 s → project switches to `-uno`" for a pause); M2.G4
 - **Milestone:** M2
 
 #### AC-GIT-13 · Index-lock retry for mutations
@@ -660,7 +660,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-28 · The line count of a status
-- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While that window is visible without the focus a refresh keeps the number and counts nothing. A clean worktree and one not selected have no `lines` and run no command for them. A project whose count took more than 1.5 s is not counted again while the core runs.
+- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While that window is visible without the focus a refresh keeps the number and counts nothing. A clean worktree and one not selected have no `lines` and run no command for them. A project whose count took more than 1.5 s is not counted for a pause of 20 times as long (30 s to 10 min); one quick count ends it.
 - **Verify:** e2e; unit
 - **Test:** `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests`
 - **Source:** DECISIONS "Files and changes" (user; agent, 2026-12-27)

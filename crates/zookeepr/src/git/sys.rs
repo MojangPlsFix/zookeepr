@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::list;
 use super::porcelain::Batch;
@@ -93,7 +93,7 @@ impl Refresher {
         if self.inner.stopped.load(Ordering::Acquire) {
             return;
         }
-        let Some(run) = lock(&self.inner.flights).request(root, scope, done) else {
+        let Some(run) = lock(&self.inner.flights).request(root, scope, done, Instant::now()) else {
             return;
         };
         let slot = Arc::new(Mutex::new(Some(run)));
@@ -124,7 +124,7 @@ fn drive(
         for done in run.waiters.drain(..) {
             done(&result);
         }
-        match lock(&inner.flights).finish(root, report) {
+        match lock(&inner.flights).finish(root, report, Instant::now()) {
             Some(next) => run = next,
             None => return,
         }
