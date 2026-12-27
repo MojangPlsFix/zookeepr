@@ -465,7 +465,8 @@ fn the_setup_lets_the_key_in_once() {
         let done = run.wait_with_output().expect("its end");
         let said = String::from_utf8_lossy(&done.stdout).into_owned();
         assert!(
-            said.contains("Ready. Add this server"),
+            said.contains("Ready. Add this server")
+                && said.contains("shows this fingerprint when it first connects: SHA256:"),
             "{said} {}",
             String::from_utf8_lossy(&done.stderr)
         );
