@@ -281,7 +281,98 @@ fn proc(pid: u32, parent: u32, started: u64, name: &str) -> ProcInfo {
         parent,
         started,
         name: name.into(),
+        helper: false,
     }
+}
+
+#[test]
+fn what_a_shell_runs_beside_the_program_in_front_is_behind_it() {
+    let helper = ProcInfo {
+        helper: true,
+        ..proc(14, 10, 9, "oh-my-posh.exe")
+    };
+    let procs = [
+        proc(10, 1, 1, "pwsh.exe"),
+        proc(12, 10, 3, "ping.exe"),
+        proc(11, 10, 2, "node.exe"),
+        proc(13, 10, 4, "claude.exe"),
+        proc(15, 10, 5, "conhost.exe"),
+        proc(16, 13, 6, "bash.exe"),
+        helper.clone(),
+    ];
+    assert_eq!(in_front(10, &procs), 13, "a helper is never in front");
+    assert_eq!(behind(10, &procs, None), ["node", "ping"]);
+    assert_eq!(behind(10, &procs, Some(11)), ["ping"]);
+    // `cmd /c start /b server`: its starter ended, and a later process has that id.
+    let left = [
+        proc(10, 1, 1, "pwsh.exe"),
+        proc(20, 19, 3, "server.exe"),
+        proc(21, 20, 4, "worker.exe"),
+        proc(19, 10, 5, "claude.exe"),
+        proc(22, 18, 6, "conhost.exe"),
+    ];
+    assert_eq!(
+        (in_front(10, &left), behind(10, &left, None)),
+        (19, vec!["server".to_owned()])
+    );
+    // At the prompt, with the helper alone.
+    let idle = [proc(10, 1, 1, "pwsh.exe"), helper];
+    assert_eq!((in_front(10, &idle), behind(10, &idle, None)), (10, Vec::new()));
+}
+
+#[test]
+fn a_child_is_younger_than_the_process_that_has_its_parents_id() {
+    for (child, parent, is) in [
+        ((11, 10, 6), (10, 5), true),
+        ((11, 10, 5), (10, 5), true),
+        ((11, 10, 4), (10, 5), false),
+        ((11, 12, 6), (10, 5), false),
+        ((10, 10, 5), (10, 5), false),
+        ((4, 0, 0), (10, 5), false),
+    ] {
+        assert_eq!(is_child(child, parent), is, "{child:?} of {parent:?}");
+    }
+}
+
+/// `csrss` names the ended process that started it, and the new shell has got that number: neither it nor what it started
+/// is the shell's, and nobody is asked about it.
+#[test]
+fn a_system_process_whose_parents_id_the_shell_got_is_not_its_child() {
+    let shell = || proc(10, 1, 50, "powershell.exe");
+    let csrss = || proc(11, 10, 2, "csrss.exe");
+    let idle = family(shell(), [shell(), csrss(), proc(12, 10, 3, "wininit.exe")]);
+    assert_eq!(idle, [shell()]);
+    assert_eq!((in_front(10, &idle), behind(10, &idle, None)), (10, Vec::new()));
+    let busy = family(
+        shell(),
+        [csrss(), proc(13, 10, 60, "ping.exe"), proc(14, 10, 70, "node.exe")],
+    );
+    assert_eq!(
+        (in_front(10, &busy), behind(10, &busy, None)),
+        (14, vec!["ping".to_owned()])
+    );
+    // Nor is it, or what is below it, ever put into the terminal's job, which would end it.
+    let started = |pid| {
+        [(11, 2), (15, 90), (13, 60)]
+            .iter()
+            .find(|(p, _)| *p == pid)
+            .map(|(_, at)| *at)
+    };
+    let entries = [(11, 10), (15, 11), (13, 10)];
+    assert_eq!(strays(&[(10, 50)], &[10], &entries, started), [(13, 60)]);
+}
+
+#[test]
+fn a_helper_has_all_its_streams_from_its_starter() {
+    let shell = [4, 8, 12];
+    assert!(is_helper(true, [100, 104, 108], shell));
+    assert!(
+        !is_helper(false, [100, 104, 108], shell),
+        "a program with a window has none"
+    );
+    // `$log = npm run build`: only its output is read.
+    assert!(!is_helper(true, [4, 104, 12], shell));
+    assert!(!is_helper(true, shell, shell));
 }
 
 #[test]

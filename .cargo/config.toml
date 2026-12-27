@@ -5,3 +5,8 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # Fully static musl `zookeepr` (non-PIE), so `ldd` reports "not a dynamic executable" (M0.S1 gate, D13).
 [target.x86_64-unknown-linux-musl]
 rustflags = ["-C", "relocation-model=static"]
+
+# Supply chain: the resolver takes no version younger than this (`cargo update`, `cargo add`; `--locked` builds keep
+# what Cargo.lock has). `just deps-check` lists what is newer (zk-release skill).
+[registry]
+global-min-publish-age = "7 days"

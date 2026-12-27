@@ -2,7 +2,8 @@
 //!
 //! Options (D23, D46, PLAN §`zookeepr-vt` usage), applied in `Terminal::with_scrollback` before any byte is
 //! written: continuation tracking ([`CONTINUATION_MAX_BYTES`]), the scrollback limits (`Terminal::new`: the
-//! [`SCROLLBACK_MAX_LINES`] / [`SCROLLBACK_MAX_BYTES`] defaults), kitty image storage 0, grapheme clustering
+//! [`SCROLLBACK_MAX_LINES`] / [`SCROLLBACK_MAX_BYTES`] defaults), kitty image storage 0 (until
+//! [`Terminal::enable_pictures`]), grapheme clustering
 //! (mode 2027) on by default and across RIS, and the "zookeepr-oled" colours.
 
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
@@ -10,6 +11,7 @@
 
 use crate::callbacks::{self, HookState, Hooks};
 use crate::find::Finder;
+use crate::graphics::{Split, Stamped};
 use ghostty_vt_sys::*;
 use std::fmt;
 use std::panic::resume_unwind;
@@ -72,7 +74,7 @@ pub(crate) fn check(op: &'static str, code: GhosttyResult) -> Result<(), Error> 
 
 /// A terminal mode: a DEC private mode (`CSI ? n h`) or an ANSI mode (`CSI n h`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Mode(GhosttyMode);
+pub struct Mode(pub(crate) GhosttyMode);
 
 impl Mode {
     /// Grapheme clustering (DEC 2027).
@@ -86,15 +88,6 @@ impl Mode {
 
     pub const fn ansi(value: u16) -> Mode {
         Mode(mode_new(value, true))
-    }
-
-    /// The mode number (0–32767).
-    pub const fn value(self) -> u16 {
-        self.0 & 0x7FFF
-    }
-
-    pub const fn is_ansi(self) -> bool {
-        self.0 >> 15 != 0
     }
 }
 
@@ -243,6 +236,10 @@ pub struct Terminal {
     state: *mut HookState,
     /// The search in progress (`find.rs`).
     pub(crate) finder: Option<Finder>,
+    /// Where the output stands in a graphics command; None while pictures are off (`graphics.rs`).
+    pub(crate) split: Option<Split>,
+    /// What came in of stamps: on the main screen and on the alternate one.
+    pub(crate) stamped: [Stamped; 2],
 }
 
 // SAFETY: libghostty keeps no thread-affine state in a terminal or its search (no thread-locals, no thread handles); it
@@ -283,6 +280,8 @@ impl Terminal {
             raw,
             state,
             finder: None,
+            split: None,
+            stamped: Default::default(),
         };
         terminal.configure(max_lines, max_bytes)?;
         Ok(terminal)
@@ -339,6 +338,21 @@ impl Terminal {
         })
     }
 
+    /// Whether a resize may bring rows back out of the scrollback (libghostty's default: a taller screen with the
+    /// cursor on its last row, a wider one whose text needs fewer rows). Off for a program behind a console host
+    /// (ConPTY), whose screen has no scrollback to bring back: the rows are added below, and the cursor and every
+    /// line stay where the host has them. Survives a full reset.
+    pub fn set_resize_pulls_scrollback(&mut self, on: bool) -> Result<(), Error> {
+        // SAFETY: `raw` is live; the option takes a bool pointer to a local.
+        check("ghostty_terminal_set(RESIZE_PULL_SCROLLBACK)", unsafe {
+            ghostty_terminal_set(
+                self.raw,
+                GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_RESIZE_PULL_SCROLLBACK,
+                (&raw const on).cast(),
+            )
+        })
+    }
+
     /// Sets the default foreground, background, cursor and palette.
     pub fn set_colors(&mut self, colors: &Colors) -> Result<(), Error> {
         for (option, rgb) in [
@@ -372,9 +386,23 @@ impl Terminal {
     /// Parses PTY output. Hooks run during the call; a panicking hook resumes here once libghostty has returned
     /// (the terminal stays valid, and the rest of `bytes` is still parsed, with hooks skipped).
     pub fn write(&mut self, bytes: &[u8]) {
+        if self.split.is_some() {
+            self.write_stamps(bytes);
+        } else {
+            self.write_raw(bytes);
+        }
+        self.wrote();
+    }
+
+    /// Gives libghostty `bytes` as they are.
+    pub(crate) fn write_raw(&mut self, bytes: &[u8]) {
         // SAFETY: `raw` is live and `bytes` is readable for its length; hooks reach the state through userdata while
         // this function holds no reference to it.
         unsafe { ghostty_terminal_vt_write(self.raw, bytes.as_ptr(), bytes.len()) };
+    }
+
+    /// After a write.
+    pub(crate) fn wrote(&mut self) {
         self.changed();
         self.resume_hook_panic();
     }
@@ -638,8 +666,6 @@ mod tests {
         assert_eq!(Mode::ansi(4).0, 0x8004);
         assert_eq!(Mode::dec(0xFFFF).0, 0x7FFF);
         assert_eq!(Mode::ansi(0xFFFF).0, 0xFFFF);
-        assert_eq!((Mode::ansi(20).value(), Mode::ansi(20).is_ansi()), (20, true));
-        assert_eq!((Mode::dec(9001).value(), Mode::dec(9001).is_ansi()), (9001, false));
     }
 
     #[test]

@@ -11,6 +11,8 @@ fn conn(id: u64, role: Option<Role>, subscribed: bool) -> AppConn<'static> {
         role,
         subscribed,
         view: None,
+        focused: 0,
+        place: Place::OverSsh,
     }
 }
 
@@ -32,6 +34,91 @@ fn the_newest_subscribed_app_connection_is_current() {
     assert_eq!(current(unsubscribed).map(|c| c.id), Some(4));
     assert_eq!(current([conn(4, Some(Role::Cli), true), conn(6, None, true)]), None);
     assert_eq!(current([]), None);
+}
+
+/// AC-SSH-76: of two apps on one core, what asks for a window goes where the user was last.
+#[test]
+fn the_app_the_user_looked_at_last_is_current() {
+    let looked = |id, subscribed, focused| AppConn {
+        focused,
+        ..conn(id, Some(Role::App), subscribed)
+    };
+    let of = |conns: [AppConn<'static>; 3]| current(conns).map(|c| c.id);
+    assert_eq!(
+        of([looked(1, true, 7), looked(2, true, 4), looked(3, true, 0)]),
+        Some(1)
+    );
+    assert_eq!(
+        of([looked(1, true, 7), looked(2, true, 9), looked(3, true, 0)]),
+        Some(2)
+    );
+    assert_eq!(
+        of([looked(1, true, 0), looked(2, true, 0), looked(3, false, 9)]),
+        Some(2)
+    );
+    // One that never said what it shows comes last, however new.
+    let tray = AppView::default();
+    let hidden = AppConn {
+        view: Some(&tray),
+        ..looked(1, true, 0)
+    };
+    assert_eq!(current([hidden, looked(2, true, 0)]).map(|c| c.id), Some(1));
+}
+
+/// AC-SSH-89: whose settings are in force.
+#[test]
+fn this_computers_app_leads_then_the_one_he_is_at_then_an_old_one_alone() {
+    let view = |focused| AppView {
+        visible: true,
+        focused,
+        ..AppView::default()
+    };
+    let (at, away) = (view(true), view(false));
+    let app = |id, place, focused, view| AppConn {
+        place,
+        focused,
+        view: Some(view),
+        ..conn(id, Some(Role::App), true)
+    };
+    let of = |conns: &[AppConn<'static>]| leading(conns.iter().copied()).map(|c| c.id);
+    let lead = |conns: &[AppConn<'_>]| leading(conns.iter().copied()).map(|c| c.id);
+    let old = |id| AppConn {
+        place: Place::Unsaid,
+        ..conn(id, Some(Role::App), true)
+    };
+    let cli = conn(9, Some(Role::Cli), true);
+    assert_eq!(
+        lead(&[app(1, Place::Here, 0, &away), app(2, Place::OverSsh, 5, &at)]),
+        Some(1)
+    );
+    assert_eq!(
+        lead(&[app(1, Place::OverSsh, 4, &at), app(2, Place::OverSsh, 5, &at)]),
+        Some(2)
+    );
+    assert_eq!(
+        lead(&[app(1, Place::OverSsh, 4, &at), app(2, Place::OverSsh, 5, &away)]),
+        None
+    );
+    assert_eq!(
+        of(&[conn(1, Some(Role::App), true), cli]),
+        None,
+        "maybe the first of two"
+    );
+    assert_eq!(of(&[old(1), cli]), Some(1));
+    assert_eq!(of(&[old(1), old(2)]), None);
+    assert_eq!(of(&[old(1), conn(2, Some(Role::App), true)]), None);
+    let says = |words: &[&str]| Place::of(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>());
+    assert_eq!(says(&["app.asked", LOCAL_APP]), Place::Here);
+    assert_eq!(says(&["app.asked", SSH_APP]), Place::OverSsh);
+    assert_eq!(says(&["app.asked"]), Place::Unsaid);
+}
+
+#[test]
+fn a_hello_replaces_the_older_connections_of_its_app_and_no_newer_one() {
+    assert_eq!(older(7, []), Some(vec![]));
+    assert_eq!(older(7, [3, 5]), Some(vec![3, 5]));
+    assert_eq!(older(7, [3, 7]), Some(vec![3]), "itself stays");
+    assert_eq!(older(7, [3, 9]), None, "its hello came late");
 }
 
 #[test]

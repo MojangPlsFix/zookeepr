@@ -102,7 +102,9 @@ pub fn case(name: &str, ac: Option<&str>, scenario: &str, method: &str, body: im
     let outcome = catch_unwind(AssertUnwindSafe(body));
     let state = CURRENT.with(|current| current.borrow_mut().take()).unwrap_or_default();
     let ms = started.elapsed().saturating_sub(state.untimed).as_millis() as u64;
-    let budget = Spec::get().limits.max_test_ms;
+    // The limit is that of the optimized build `ui-linux` makes. The everyday build is not, and shares its machine.
+    let slack = if cfg!(unoptimized) { 3 } else { 1 };
+    let budget = Spec::get().limits.max_test_ms * slack;
     let (panic, payload) = match outcome {
         Ok(()) => (None, None),
         Err(payload) => (Some(panic_message(payload.as_ref())), Some(payload)),

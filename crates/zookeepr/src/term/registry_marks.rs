@@ -1,18 +1,19 @@
-//! What the user saw (D39): a result is seen when its tab is looked at, and `agent.mark_unread` takes that back. A
-//! mark made on the app's visible tab is held (the record's `unread_hold`) until an `app.view` shows that tab no
-//! more; one made elsewhere is an ordinary unseen result.
+//! What the user saw (D39): a result is seen when its tab is looked at in any app, and `agent.mark_unread` takes that back.
+//! A mark made on a visible tab is held (the record's `unread_hold`) until no app shows that tab any more, or an app goes to
+//! it from another place; one made elsewhere is an ordinary unseen result.
 
 use zookeepr_proto::msg::AppView;
 
 use super::*;
 
 impl Terminals {
-    /// The app's new view (`app.view`): held marks of tabs it shows no more are released, and the tab it shows in a
-    /// focused window is seen.
-    pub fn viewed(&self, view: &AppView) {
+    /// An app's new view (`app.view`) after `before`, its last on this connection: held marks of the tab it went to and of
+    /// tabs no app shows any more are released, and the tab it shows in a focused window is seen.
+    pub fn viewed(&self, before: Option<&AppView>, view: &AppView) {
         let shown = status::on_screen(view);
+        let went = shown.filter(|_| before.is_some_and(|before| status::on_screen(before) != shown));
         for rec in self.records.terminals() {
-            if rec.unread_hold && shown != Some(&rec.id) {
+            if rec.unread_hold && (went == Some(&rec.id) || !self.host.on_screen(&rec.id)) {
                 self.release_hold(&rec.id);
             }
         }

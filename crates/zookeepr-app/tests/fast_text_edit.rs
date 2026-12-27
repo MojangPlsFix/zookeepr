@@ -767,3 +767,21 @@ fn scroll_keeps_the_caret_inside_the_field() {
         );
     }
 }
+
+/// A field for a secret shows one bullet for each character, and a place in one is a place in the other.
+#[test]
+fn a_secret_is_drawn_as_bullets() {
+    let mut edit = TextEdit::with_capacity(64);
+    assert!(edit.is_empty() && edit.masked().is_empty());
+    edit.insert("aü€");
+    assert_eq!(edit.masked(), "•••");
+    for (text, shown) in [(0, 0), (1, 3), (3, 6), (6, 9)] {
+        assert_eq!(edit.to_masked(text), shown);
+        assert_eq!(edit.from_masked(shown), text);
+    }
+    assert_eq!(edit.to_masked(2), 6, "inside of ü: behind it");
+    let text = edit.take();
+    assert_eq!(text, "aü€");
+    assert!(text.capacity() >= 64, "the buffer it was typed into");
+    assert!(edit.is_empty() && edit.cursor() == 0);
+}

@@ -94,7 +94,7 @@ pub struct Content {
     pub projects: Vec<SnapProject>,
     /// The agent rows of the cross-environment AGENTS list (M3); written empty until agent terminals exist.
     pub agents: Vec<serde_json::Value>,
-    /// The tabs in strip order, as `terminal.list` gave them, without their live foreground program.
+    /// The tabs in strip order, as `terminal.list` gave them, without the programs that run in them.
     pub tabs: Vec<TerminalInfo>,
 }
 
@@ -186,11 +186,13 @@ fn live_agents(tabs: &[TerminalInfo]) -> bool {
     tabs.iter().any(|t| t.running && t.harness.is_some())
 }
 
-/// `tabs` without their live foreground program.
+/// `tabs` without the programs that run in them.
 fn kept_tabs(tabs: &[TerminalInfo]) -> Vec<TerminalInfo> {
     tabs.iter()
         .map(|t| TerminalInfo {
             foreground: None,
+            jobs: Vec::new(),
+            resumable: false,
             ..t.clone()
         })
         .collect()
@@ -238,6 +240,7 @@ pub fn tree(content: &Content, env: &EnvId) -> (Vec<ProjectView>, Vec<Worktree>)
                     root: p.root.clone(),
                     kind: p.kind,
                     default_branch: p.default_branch.clone(),
+                    waits_for: None,
                     order: index(i),
                     worktrees: p
                         .worktrees
@@ -318,6 +321,8 @@ fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
         exit_code,
         persistence,
         foreground: _,
+        jobs: _,
+        resumable: _,
         status: _,
         state,
         last_active_ms: _,
@@ -476,6 +481,30 @@ impl Snapshots {
             retired: false,
         });
         opened
+    }
+
+    /// Environment `id` is gone for good, and its file with it, whether it was opened or not; returns the failures for the
+    /// log.
+    pub fn remove(&mut self, ui: &UiStore, id: &str) -> Vec<String> {
+        let key = EnvKey {
+            id: id.to_owned(),
+            name: String::new(),
+            guid: None,
+        };
+        let at = self.entries.iter().position(|entry| entry.key.id == id);
+        let saver = match (at, key.relative()) {
+            (Some(at), _) => self.entries.remove(at).saver,
+            (None, Some(relative)) => Saver::new(ui.sibling::<EnvSnapshot>(&relative)),
+            (None, None) => return Vec::new(),
+        };
+        let failed = saver.delete().err();
+        let told = failed.map(|e| format!("{}: {e}", saver.store().file().display()));
+        told.into_iter().collect()
+    }
+
+    /// Whether environment `id`'s lists are kept.
+    pub fn keeps(&self, id: &str) -> bool {
+        self.position(id).is_some()
     }
 
     /// The entry environment `id`'s lists go to.

@@ -55,6 +55,7 @@ impl FakeCore {
                 env: env_info(Platform::Linux, None, "/home/u", Some("/bin/sh"), 1000),
                 start_class: StartClass::Clean,
                 safe_mode: false,
+                logout_ends: false,
                 persistence: Persistence::Durable,
                 features: Vec::new(),
                 warnings: Vec::new(),
@@ -75,6 +76,7 @@ impl FakeCore {
         let ctx = Ctx {
             info: &self.info,
             live: self.gate.live(),
+            now_ms: 0,
             harnesses: &lookup,
             draining: self.gate.closed(),
             test_clock: false,

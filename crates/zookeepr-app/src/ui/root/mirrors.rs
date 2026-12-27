@@ -4,9 +4,12 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Subscription, Window};
 
+use zookeepr_proto::picture::{PictureKey, PicturePart};
+
 use super::RootView;
 use crate::conn::mirror::{MirrorFeed, Port, StreamPort, StreamSink};
 use crate::conn::{StreamFrame, Wire};
+use crate::ui::pictures::PictureStore;
 use crate::ui::terminal_view::{InputOwner, TerminalEvent, TerminalView, Vt};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::keymap::Keymap;
@@ -27,26 +30,45 @@ type Targets = Rc<RefCell<HashMap<String, PasteTarget>>>;
 
 /// The mirrors by tab id, which of their views owns text input (the focused tab's), and the paste targets.
 #[derive(Default)]
-pub struct Mirrors(HashMap<String, Mirror>, InputOwner, Targets);
+pub struct Mirrors(HashMap<String, Mirror>, InputOwner, Targets, Option<Shown>);
+
+/// The store of the pictures, and what asks the cores for them.
+struct Shown(Entity<PictureStore>, #[allow(dead_code)] Subscription);
 
 impl Mirrors {
-    /// A mirror for `id` with `font` at terminal zoom `zoom`, created when missing (before its attach is sent);
-    /// `open` is whether its environment takes input now.
+    /// The picture `ask`ed for came from environment `env`, or none (`part`).
+    pub fn picture(&self, env: usize, key: PictureKey, part: Option<&PicturePart>, cx: &mut Context<RootView>) {
+        if let Some(Shown(store, _)) = &self.3 {
+            store.update(cx, |store, cx| store.arrived(env, key, part, cx));
+        }
+    }
+
+    /// The link of environment `env` ended.
+    pub fn pictures_lost(&self, env: usize, cx: &mut Context<RootView>) {
+        if let Some(Shown(store, _)) = &self.3 {
+            store.update(cx, |store, _| store.link_lost(env));
+        }
+    }
+
+    /// A mirror for `id` of environment `env` with `font` at terminal zoom `zoom`, created when missing (before its attach is sent);
+    /// `open` is whether its environment takes input now, `console_host` whether its core's terminals run behind one.
     #[allow(clippy::too_many_arguments)]
     pub fn ensure(
         &mut self,
         id: &str,
+        env: usize,
         keymap: &Keymap,
         font: TerminalFont,
         zoom: ZoomStep,
         open: bool,
+        console_host: bool,
         window: &mut Window,
         cx: &mut Context<RootView>,
     ) {
         if self.0.contains_key(id) {
             return;
         }
-        let vt = match Vt::new() {
+        let vt = match Vt::new(console_host) {
             Ok(vt) => vt,
             Err(error) => {
                 tracing::error!(%error, "a terminal has no mirror to draw from");
@@ -66,6 +88,12 @@ impl Mirrors {
             view
         });
         let tab = Rc::new(RefCell::new(id.to_owned()));
+        let Shown(pictures, _) = self.3.get_or_insert_with(|| {
+            let store = cx.new(|_| PictureStore::default());
+            let asks = cx.subscribe(&store, |root, _, ask, cx| root.ask_picture(ask, cx));
+            Shown(store, asks)
+        });
+        view.update(cx, |v, cx| v.set_pictures(pictures.clone(), env, Rc::clone(&tab), cx));
         let (targets, target_tab) = (Rc::clone(&self.2), Rc::clone(&tab));
         view.update(cx, |v, _| {
             v.set_paste_target(Rc::new(move || targets.borrow().get(&*target_tab.borrow()).cloned()));
@@ -98,6 +126,11 @@ impl Mirrors {
         if *self.2.borrow() != targets {
             *self.2.borrow_mut() = targets;
         }
+    }
+
+    /// The paste target of tab `id`.
+    pub fn target(&self, id: &str) -> Option<PasteTarget> {
+        self.2.borrow().get(id).cloned()
     }
 
     pub fn drop_ids(&mut self, ids: &[String]) {
@@ -147,6 +180,11 @@ impl Mirrors {
             StreamFrame::SizeApplied(_) => {}
             StreamFrame::Close(_) => m.port.borrow_mut().detached(),
         }
+    }
+
+    /// The bytes of output the views have not parsed yet.
+    pub fn waiting(&self) -> usize {
+        self.0.values().map(|m| m.port.borrow().waiting()).sum()
     }
 
     /// The end of a batch: the mirrors take the output it brought.
@@ -201,13 +239,19 @@ impl Mirrors {
         }
     }
 
-    /// Focuses tab `id`'s view; it owns text input from now on, before any frame draws it.
-    pub fn focus(&self, id: &str, window: &mut Window, cx: &mut Context<RootView>) {
-        if let Some(m) = self.0.get(id) {
-            *self.1.borrow_mut() = Some(m.view.downgrade());
-            let handle = m.view.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
+    /// Focuses tab `id`'s view; it owns text input from now on, before any frame draws it. False without one.
+    pub fn focus(&self, id: &str, window: &mut Window, cx: &mut Context<RootView>) -> bool {
+        let Some(m) = self.0.get(id) else { return false };
+        *self.1.borrow_mut() = Some(m.view.downgrade());
+        let handle = m.view.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        true
+    }
+
+    /// Whether tab `id`'s view has the focus.
+    pub fn is_focused(&self, id: &str, window: &Window, cx: &gpui::App) -> bool {
+        let view = self.0.get(id).map(|m| m.view.read(cx));
+        view.is_some_and(|view| view.focus_handle(cx).is_focused(window))
     }
 
     /// `event` to tab `id`'s view while it has the focus (`text`: take text keys too); true when taken.
@@ -219,19 +263,17 @@ impl Mirrors {
         window: &Window,
         cx: &mut Context<RootView>,
     ) -> bool {
-        let Some(m) = self.0.get(id) else { return false };
-        if !m.view.read(cx).focus_handle(cx).is_focused(window) {
+        let Some(m) = self.0.get(id).filter(|_| self.is_focused(id, window, cx)) else {
             return false;
-        }
+        };
         m.view.update(cx, |v, cx| v.host_key(event, text, cx))
     }
 
     /// A key release to tab `id`'s view while it has the focus; true when taken.
     pub fn key_up(&self, id: &str, event: &gpui::KeyUpEvent, window: &Window, cx: &mut Context<RootView>) -> bool {
-        let Some(m) = self.0.get(id) else { return false };
-        if !m.view.read(cx).focus_handle(cx).is_focused(window) {
+        let Some(m) = self.0.get(id).filter(|_| self.is_focused(id, window, cx)) else {
             return false;
-        }
+        };
         m.view.update(cx, |v, _| v.host_key_up(event))
     }
 

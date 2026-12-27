@@ -225,7 +225,6 @@ fn new_state() -> UiState {
         last_new_tab_kind: Some("codex".into()),
         updates: serde_json::from_value(serde_json::json!({
             "offer": {"version": "0.1.0-alpha.4", "in_short": ["Tabs."]},
-            "notified": "0.1.0-alpha.4",
             "seen": "0.1.0-alpha.3",
         }))
         .expect("updates"),
@@ -422,7 +421,7 @@ fn recovery_from_bak_and_quarantine() {
 
 #[test]
 fn newer_or_unreadable_files_block_saving() {
-    for (primary, bak) in [(Some("{\"version\":2}"), None), (None, Some("{\"version\":9}"))] {
+    for (primary, bak) in [(Some("{\"version\":3}"), None), (None, Some("{\"version\":9}"))] {
         let fs = Fs::default();
         if let Some(p) = primary {
             fs.put(FILE_NAME, p.as_bytes());
@@ -469,7 +468,7 @@ fn quarantine_gives_up_after_1000_names() {
 #[test]
 fn parse_verdicts_and_defaults() {
     assert_eq!(parse(b"{\"version\":1}"), Kind::Ok(UiState::default()));
-    assert_eq!(parse::<UiState>(b"{\"version\":2}"), Kind::TooNew(2));
+    assert_eq!(parse::<UiState>(b"{\"version\":3}"), Kind::TooNew(3));
     assert_eq!(parse::<UiState>(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
     for bad in [
         &b"{}"[..],
@@ -511,7 +510,7 @@ fn parse_verdicts_and_defaults() {
         ..new_state()
     };
     assert_eq!(parse(&to_bytes(&odd)), Kind::Ok(new_state()));
-    assert_eq!(version_of(&to_bytes(&UiState::default())), Some(1));
+    assert_eq!(version_of(&to_bytes(&UiState::default())), Some(VERSION));
     assert!(!String::from_utf8_lossy(&to_bytes(&UiState::default())).contains("window"));
 }
 
@@ -647,17 +646,8 @@ fn window_placement() {
 
 #[test]
 fn panel_column() {
-    let mut panel = PanelState::default();
-    assert_eq!((panel.width, panel.visible, panel.shown_width()), (220, true, 220));
-    panel.visible = false;
-    assert_eq!(panel.shown_width(), 0);
-    panel = PanelState {
-        width: 300,
-        visible: true,
-        agents_collapsed: false,
-        ..PanelState::default()
-    };
-    assert_eq!(panel.shown_width(), 300);
+    let panel = PanelState::default();
+    assert_eq!((panel.width, panel.visible), (220, true));
 }
 
 #[test]
@@ -786,7 +776,7 @@ fn pre_d2_ui_json_migrates_with_its_keys() {
     let json: serde_json::Value = serde_json::from_slice(&fs.get(FILE_NAME).expect("ui.json")).expect("json");
     assert_eq!(
         (json["version"].as_u64(), json["panel"]["width"].as_u64()),
-        (Some(1), Some(300))
+        (Some(VERSION.into()), Some(300))
     );
     assert_eq!(json["selected_env"].as_str(), Some("native"));
     assert_eq!(json["selection"]["native"]["worktree"].as_str(), Some("w_1"));
@@ -858,10 +848,39 @@ fn the_last_new_tab_kind_is_remembered() {
     let back: UiState = serde_json::from_str(&json).expect("parse");
     assert_eq!(back.new_tab_kind(), Some(Harness::Codex));
     let unknown: UiState = serde_json::from_str(r#"{"last_new_tab_kind":"emacs"}"#).expect("parse");
-    assert_eq!(unknown.new_tab_kind(), None);
+    assert_eq!((unknown.new_tab_kind(), unknown.new_tab_program()), (None, None));
+    // AC-TABS-29: one of the user's own programs too, until another is chosen.
+    let mut own = back;
+    assert!(own.record_new_tab_program("program:lazygit"));
+    assert!(!own.record_new_tab_program("program:lazygit"));
+    assert_eq!(
+        (own.new_tab_kind(), own.new_tab_program()),
+        (None, Some("program:lazygit"))
+    );
+    assert!(own.record_new_tab_kind(Harness::Codex));
+    assert_eq!(own.new_tab_program(), None);
     assert!(
         !serde_json::to_string(&UiState::default())
             .expect("serialise")
             .contains("last_new_tab_kind")
     );
+}
+
+/// AC-SSH-42: a removed environment leaves nothing, and the others keep theirs.
+#[test]
+fn a_forgotten_environment_is_gone_from_the_state() {
+    let mut state = UiState {
+        env_order: ["ssh:a", "native", "ssh:b"].map(str::to_owned).to_vec(),
+        selected_env: Some("ssh:a".to_owned()),
+        ..UiState::default()
+    };
+    for env in ["ssh:a", "ssh:b"] {
+        state.record_worktree(env, "p_00000001", "w_00000001");
+    }
+    state.forget_env("ssh:b");
+    assert_eq!(state.env_order, ["ssh:a", "native"]);
+    assert_eq!(state.selected_env.as_deref(), Some("ssh:a"), "another one was selected");
+    assert!(state.env_selection("ssh:a").is_some() && state.env_selection("ssh:b").is_none());
+    state.forget_env("ssh:a");
+    assert_eq!((state.env_order.len(), &state.selected_env), (1, &None));
 }

@@ -296,7 +296,8 @@ fn ac_tree_12_more_without_a_prior_move() {
 }
 
 /// AC-TREE-12 against base-c3's FakeCore: `+` on a project (or on one of its worktrees) opens `New worktree ›` for
-/// that project, not the current worktree's; `⋯` lists the connected row actions too (remove, reveal).
+/// that project, not the current worktree's, and so does `New worktree…` in the row's right-click menu; `⋯` lists the
+/// connected row actions too (remove, reveal).
 #[test]
 fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
     case(
@@ -316,7 +317,23 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
             };
             let (herdr, zk) = (id("p_herdr_app"), id("p_zookeepr"));
             driver.hover(&row(&herdr)).click(&add(&herdr));
-            assert_eq!(step_project(&mut driver), Some(herdr));
+            assert_eq!(step_project(&mut driver), Some(herdr.clone()));
+            driver.keys("escape");
+            driver.right_click(&row(&herdr));
+            let root = root_of(&mut driver);
+            let rows = driver.cx.update(|cx| palette(root.read(cx), cx).map(|(_, rows)| rows));
+            assert_eq!(
+                rows.and_then(|r| r.first().cloned()).as_deref(),
+                Some("worktree.create")
+            );
+            driver.keys("enter");
+            assert_eq!(step_project(&mut driver), Some(herdr), "the clicked project's");
+            driver.keys("escape ctrl-shift-n");
+            assert_eq!(
+                step_project(&mut driver),
+                Some(zk.clone()),
+                "the chord's is the current one's again"
+            );
             driver.keys("escape");
             let fix = id("w_fix_pty");
             driver.hover(&row(&fix)).click(&add(&fix));
@@ -327,6 +344,7 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
             let root = root_of(&mut driver);
             let rows = driver.cx.update(|cx| palette(root.read(cx), cx).map(|(_, rows)| rows));
             let want = [
+                "worktree.create",
                 "worktree.rename",
                 "worktree.move",
                 "worktree.remove",
@@ -335,6 +353,14 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
                 "worktree.move_down",
             ];
             assert_eq!(rows, Some(want.map(String::from).to_vec()));
+            driver.keys("escape");
+            let other = id("w_herdr_main");
+            driver.right_click(&row(&other)).keys("enter");
+            assert_eq!(
+                step_project(&mut driver),
+                Some(id("p_herdr_app")),
+                "the clicked worktree's"
+            );
             driver.keys("escape");
             let current = driver.cx.update(|cx| {
                 root.read(cx)
@@ -349,13 +375,12 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
     );
 }
 
-/// AC-PANEL-16: the header's `+` draws nothing at rest, appears while the header is hovered and while it has
-/// keyboard focus, and runs Add project on a click or Enter. It is no Tab stop (FIXTURES §7.2.1 goes Attention →
-/// tree): keyboard focus comes back to it when the Add project prompt it opened is cancelled (AC-KEY-07).
+/// AC-PANEL-16: the header's `+` draws nothing at rest, appears while the header is hovered, and runs Add project on a
+/// click. It is no Tab stop (FIXTURES §7.2.1 goes Attention → tree), and Escape gives the keys back to where they were.
 #[test]
-fn ac_panel_16_header_add_shows_on_hover_and_keyboard_focus() {
+fn ac_panel_16_header_add_shows_on_hover_and_takes_no_focus() {
     case(
-        "ac_panel_16_header_add_shows_on_hover_and_keyboard_focus",
+        "ac_panel_16_header_add_shows_on_hover_and_takes_no_focus",
         Some("AC-PANEL-16"),
         "s-hover-header",
         "probe",
@@ -393,15 +418,11 @@ fn ac_panel_16_header_add_shows_on_hover_and_keyboard_focus() {
             app.driver.hover(HEADER).click(HEADER_ADD);
             assert!(add_step(&app), "a click runs Add project");
             app.driver.hover(&row(W_FIX)).keys("escape");
-            assert!(!tree_focused(&mut app));
             let shot = app.driver.capture();
-            assert_eq!(shot.focus(), Some(HEADER_ADD), "Escape returns focus to the `+`");
+            assert_ne!(shot.focus(), Some(HEADER_ADD));
             if pixels {
-                assert!(muted_icon(&shot, HEADER_ADD, Icon::Add), "shown with keyboard focus");
+                assert!(blank(&shot, HEADER_ADD), "gone with the pointer");
             }
-            app.driver.keys("enter");
-            assert!(add_step(&app), "Enter runs Add project");
-            app.driver.keys("escape");
         },
     );
 }

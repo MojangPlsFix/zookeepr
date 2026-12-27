@@ -51,6 +51,8 @@ impl Screen {
 /// One attach stream.
 pub struct Mirror {
     pub stream: u32,
+    /// The core's terminals run behind a console host (ConPTY): growing brings no scrollback back.
+    pub console_host: bool,
     vt: Option<Terminal>,
     pub painting: bool,
     pub paints: Vec<PaintBegin>,
@@ -75,6 +77,7 @@ impl Mirror {
     pub fn new(stream: u32) -> Mirror {
         Mirror {
             stream,
+            console_host: false,
             vt: None,
             painting: false,
             paints: Vec::new(),
@@ -203,6 +206,7 @@ impl Mirror {
                     ));
                 }
                 let vt = Terminal::new(begin.cols, begin.rows, Hooks::new())
+                    .and_then(|mut vt| vt.set_resize_pulls_scrollback(!self.console_host).map(|()| vt))
                     .map_err(|err| format!("stream {stream}: mirror terminal: {err}"))?;
                 self.vt = Some(vt);
                 self.painting = true;

@@ -106,8 +106,7 @@ zk_journey! {
             let tab_b = live_shell(&mut app);
             echo_product(&mut app, 3, 13);
             select_env(&mut app, "native");
-            app.tray("quit");
-            assert!(app.wait_exit(PATIENCE).is_some(), "Quit exits the app");
+            app.leave();
             (tab_a, tab_b)
         };
         // The distro stops with everything in it.

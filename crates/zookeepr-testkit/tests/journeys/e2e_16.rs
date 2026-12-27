@@ -1,9 +1,9 @@
-//! E2E-16 · Lifecycle and quit semantics (M2.X4): the tray menu, a second launch, Quit, Quit and stop all, an app
-//! crash, `core stop` shapes, idle exit and (Linux) no tray host.
+//! E2E-16 · Lifecycle and quit semantics (M2.X4): the tray menu, a second launch, an app crash, an app that ends without
+//! Quit, Quit, `core stop` shapes, idle exit and (Linux) no tray host.
 //!
 //! Linux runs the app's real StatusNotifierItem on a `FakeSessionBus` (with its watcher for the tray-host steps,
 //! without it for the no-host step); Windows uses the recorded tray. The daemon runs on the virtual clock, so idle
-//! exit is a `clock.advance`. After Quit, a fake `claude` agent going blocked raises no notification on the bus
+//! exit is a `clock.advance`. Without the app, a fake `claude` agent going blocked raises no notification on the bus
 //! (AC-TRAY-21).
 
 use std::process::Stdio;
@@ -71,17 +71,6 @@ fn second_launch(inst: &Instance) -> (Option<i32>, String) {
     (status.code(), out)
 }
 
-/// The clients that connected in `log`, a tail of `core.log`, and have not left.
-fn clients(log: &str) -> usize {
-    let ids = |what: &str| -> std::collections::BTreeSet<String> {
-        let id = |line: &str| Some(line.split_once(what)?.1.split_whitespace().next()?.to_owned());
-        log.lines().filter_map(id).collect()
-    };
-    ids("client connected client=")
-        .difference(&ids("client disconnected client="))
-        .count()
-}
-
 /// Waits up to 2 s for the app to exit and checks it exited 0 through the tray lifecycle.
 fn assert_quits(app: &mut AppDriver) {
     let status = app.wait_exit(TWO_SECONDS).expect("the app exits within 2 s");
@@ -99,7 +88,7 @@ zk_journey! {
         let inst = j.instance(|b| {
             b.virtual_clock()
                 .fake_harnesses(&["claude"])
-                .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::conn=debug")
+                .log_clients()
         });
         inst.fake().plan("[default]\nscript = \"ctl.zkfake\"\n");
         inst.fake().script("ctl.zkfake", "wait ctl\n");
@@ -114,12 +103,11 @@ zk_journey! {
         app.add_folder_project("proj");
         let tab = new_shell_tab(&mut app);
 
-        j.step("window close: the tray menu is Open, Settings and the two ways to quit", &["AC-TRAY-02"], || {
+        j.step("window close: the tray menu is Open, Settings and Quit", &["AC-TRAY-02"], || {
             app.window_close();
             let state = app.wait(json!({"path": "$.window_open", "eq": false}));
             // One shell runs, no agent and no reading.
-            let stop = copy("tray_quit_stop_count").replace("{n}", "1");
-            let expected = [copy("tray_open"), copy("tray_settings"), "-".to_owned(), copy("tray_quit"), stop];
+            let expected = [copy("tray_open"), copy("tray_settings"), "-".to_owned(), copy("tray_quit")];
             assert_eq!(state["tray_menu"], json!(expected), "{state:#}");
             #[cfg(target_os = "linux")]
             {
@@ -162,8 +150,8 @@ zk_journey! {
         });
 
         j.step(
-            "Quit: the app exits 0 within 2 s, its bridges exit, the core keeps its pid and terminals",
-            &["AC-CORE-42", "AC-TRAY-03"],
+            "an app that ends without Quit exits 0, its bridges exit, the core keeps its pid and terminals",
+            &["AC-CORE-42"],
             || {
                 let core = inst.daemon();
                 let live = core.core_status()["live_terminals"].clone();
@@ -173,20 +161,19 @@ zk_journey! {
                     .into_iter()
                     .map(|(_, pid)| (pid, procs::start_time(pid).expect("a live bridge")))
                     .collect();
-                app.tray("quit");
-                assert_quits(&mut app);
+                app.leave();
                 for (pid, start) in bridges {
                     eventually("the bridge exits", TWO_SECONDS, || !procs::alive(pid, start));
                 }
                 let after = inst.daemon();
-                assert!(after.same_process(&core), "Quit stops no core");
+                assert!(after.same_process(&core), "it stops no core");
                 assert_eq!(after.core_status()["live_terminals"], live);
                 // The core learns of the app's exit from its connection's EOF, after the bridges are gone.
                 eventually("the core sees no app", TWO_SECONDS, || after.core_status()["app_attached"] == false);
             },
         );
 
-        j.step("after Quit, a blocked agent raises no notification", &["AC-TRAY-21"], || {
+        j.step("without the app, a blocked agent raises no notification", &["AC-TRAY-21"], || {
             let cwd = inst.path("src/claude");
             inst.add_folder(&cwd);
             let spawned = inst
@@ -217,20 +204,20 @@ zk_journey! {
             // toasts to read once the app exited, so this is what both platforms can assert.
             assert_eq!(inst.daemon().core_status()["app_attached"], false, "no app to notify");
             #[cfg(target_os = "linux")]
-            assert_eq!(bus.notify_calls(), [], "no Notify after Quit");
+            assert_eq!(bus.notify_calls(), [], "no Notify without the app");
         });
 
         j.step(
-            "Quit and stop all: the dialog counts, the core gets core.stop, terminals are lost, the core and app exit",
+            "Quit: the question names the interrupted agent, the core gets core.stop, terminals are lost, the core and app exit",
             &["AC-CORE-43", "AC-TRAY-03", "AC-MODAL-40"],
             || {
                 app.relaunch();
                 connected(&mut app);
                 let mut core = inst.daemon();
-                app.tray("quit_and_stop");
-                // The item confirms in the window first; nothing is stopped before.
-                let says = "1 agent and 1 other terminal end. The agent comes back with its conversation at the next \
-                            start. Everything else running in a terminal is lost.";
+                app.tray("quit");
+                // Nothing is stopped before the answer.
+                let says = "1 agent stops in the middle of its work. It comes back with its conversation. Everything else \
+                            comes back.";
                 let state = app.wait(json!({"path": "$.dialog.body", "eq": says}));
                 assert!(core.is_alive(), "nothing stopped before the confirmation: {state:#}");
                 app.click("dialog.btn:action");
@@ -254,34 +241,42 @@ zk_journey! {
                 let resumed = wait_for("the resumed agent", PATIENCE, || inst.fake().launches().get(first).cloned());
                 assert_eq!(launch_argv(&resumed)[0], "--resume");
                 assert_eq!(inst.fake().launches().len(), first + 1, "once");
-                app.tray("quit");
-                assert_quits(&mut app);
+                app.leave();
             },
         );
 
         j.step(
-            "core stop with 4 live terminals: {stopped:true, terminals:4}; the next start is clean and resumes nothing",
+            "core stop with 4 live terminals: {stopped:true, terminals:4}; the next start is clean and, with --no-resume, resumes nothing",
             &["AC-CORE-17", "AC-CLI-18", "AC-RESUME-07"],
             || {
-                let launches = inst.fake().launches().len();
                 let mut wire = TestApp::connect_as(&inst, "cli");
                 let block = zookeepr_testkit::BlockHandle::new(&inst);
                 let block_exe = inst.helper("zk-test-block");
                 let argv = [block_exe.to_str().expect("UTF-8"), &block.arg()];
                 let ids = [wire.terminal(&argv, None), wire.terminal(&argv, None), tab.clone()];
                 drop(wire);
-                let mut core = inst.daemon();
-                let stopped = inst.cli().args(["core", "stop"]).run().assert_ok().clone();
-                assert_eq!(stopped, json!({"stopped": true, "terminals": 4}));
-                core.wait_exit(TWO_SECONDS);
-                for id in &ids {
-                    assert_eq!(record_state(&inst, id), json!({"type": "stopped", "reason": "user"}));
+                // The two programs end with the first stop and come back as shells; for good, the agent ends too.
+                let block_name = format!("zk-test-block{}", std::env::consts::EXE_SUFFIX);
+                let programs = json!({"stopped": true, "terminals": 4, "ended": [block_name, block_name]});
+                for (flags, state, live, answer) in [
+                    (&[][..], json!({"type": "lost"}), 4, programs),
+                    (&["--no-resume"], json!({"type": "stopped", "reason": "user"}), 0, json!({"stopped": true, "terminals": 4, "ended": ["claude"]})),
+                ] {
+                    let mut core = inst.daemon();
+                    let stopped = inst.cli().args(["core", "stop"]).args(flags.iter().copied()).run().assert_ok().clone();
+                    assert_eq!(stopped, answer);
+                    core.wait_exit(TWO_SECONDS);
+                    for id in &ids {
+                        assert_eq!(record_state(&inst, id), state);
+                    }
+                    let launches = inst.fake().launches().len();
+                    inst.cli().args(["project", "list"]).run().assert_ok();
+                    let next = inst.daemon();
+                    assert_eq!(next.core_status()["start_class"], "clean");
+                    eventually("what is resumed", PATIENCE, || next.core_status()["live_terminals"] == live);
+                    let again = usize::from(live > 0);
+                    eventually("the agent", PATIENCE, || inst.fake().launches().len() == launches + again);
                 }
-                inst.cli().args(["project", "list"]).run().assert_ok();
-                let next = inst.daemon();
-                assert_eq!(next.core_status()["start_class"], "clean");
-                assert_eq!(next.core_status()["live_terminals"], 0, "nothing is resumed");
-                assert_eq!(inst.fake().launches().len(), launches, "the agent is not relaunched");
             },
         );
 
@@ -311,7 +306,7 @@ zk_journey! {
                 drop(cli);
                 // The 60 s count from when the core sees the last CLI client leave, not from when it left.
                 eventually("only the keeper and the reporter are connected", PATIENCE, || {
-                    clients(&inst.core_log()[before..]) == 2
+                    inst.clients_since(before) == 2
                 });
                 clock.advance(Duration::from_millis(59_999));
                 assert!(core.is_alive(), "still running at 59 999 ms");

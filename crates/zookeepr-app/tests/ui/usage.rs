@@ -16,6 +16,7 @@ use crate::harness::{
     spec::Rgb,
     usage_fixture,
 };
+use crate::pal::{terminal_focused, walk_to};
 use crate::stat::{assert_glyph, focus, peak, status, token};
 use crate::tree::root_of;
 
@@ -470,35 +471,40 @@ fn ac_usage_09_open_dismiss_and_focus_return() {
             );
             d.keys("escape");
             assert!(!popover_open(&mut d), "Escape dismisses it");
-            assert_eq!(
-                rail_focus(&mut d),
-                Some(Stop::Usage(Provider::Claude)),
-                "focus back on the trigger"
+            assert!(
+                terminal_focused(&mut d),
+                "opened with the pointer: the keys are the terminal's"
             );
+            walk_to(&mut d, "rail.usage:claude");
             d.keys("enter");
             assert!(
                 popover_open(&mut d) && refresh_focused(&mut d),
                 "Enter on the trigger opens it"
             );
+            d.keys("escape");
+            assert_eq!(
+                rail_focus(&mut d),
+                Some(Stop::Usage(Provider::Claude)),
+                "opened with the keyboard: focus back on the trigger"
+            );
             // The same icon again closes it.
+            d.keys("ctrl-shift-e escape");
+            assert!(terminal_focused(&mut d));
+            d.click("rail.usage:claude");
             d.click("rail.usage:claude");
             assert!(!popover_open(&mut d), "a second click closes it");
-            assert_eq!(rail_focus(&mut d), Some(Stop::Usage(Provider::Claude)));
-            // Switched to another provider, Escape returns to that one's trigger.
+            assert!(terminal_focused(&mut d));
+            // Switched to another provider, Escape still returns to the terminal.
             d.click("rail.usage:claude");
             d.click("rail.usage:codex");
             assert!(popover_open(&mut d) && refresh_focused(&mut d), "switched in one click");
             d.keys("escape");
-            assert_eq!(rail_focus(&mut d), Some(Stop::Usage(Provider::Codex)));
+            assert!(terminal_focused(&mut d));
             d.click("rail.usage:claude");
             // An outside click on the rail's empty middle.
             d.click_at((22.0, 300.0));
             assert!(!popover_open(&mut d), "an outside click dismisses it");
-            assert_eq!(
-                rail_focus(&mut d),
-                Some(Stop::Usage(Provider::Claude)),
-                "focus back on the trigger"
-            );
+            assert!(terminal_focused(&mut d));
         },
     );
 }

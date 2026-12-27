@@ -32,6 +32,7 @@ if grep -q '\.rs$' <<<"$staged"; then
 fi
 run "$python" ci/file-size-check.py
 run "$python" ci/ac-ids-check.py
+run ci/merge-markers.sh
 if grep -q -E '^(\.github/|justfile$|ci/ci-lint\.py$|ci/ci_lint_[a-z_]+\.py$)' <<<"$staged"; then
     run env CI_LINT_REQUIRE_ACTIONLINT=1 "$python" ci/ci-lint.py
 fi

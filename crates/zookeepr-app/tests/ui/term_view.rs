@@ -38,6 +38,9 @@ mod links;
 mod memory;
 mod output;
 mod paste;
+mod pictures;
+mod server_links;
+mod taller;
 
 /// Output waiting for the mirror, shared with the test.
 #[derive(Clone, Default)]

@@ -111,7 +111,8 @@ pub fn json(kind: u8, id: u32, msg: &impl Serialize) -> Vec<u8> {
 }
 
 /// Reads one frame; `Ok(None)` at a clean end of stream (no byte of a next frame). A payload over [`MAX_PAYLOAD`] or
-/// a stream that ends inside a frame is an error.
+/// a stream that ends inside a frame is an error. A `screen` over it is skipped and comes without its payload: it costs
+/// its terminal the exact screen, not every terminal of the holder its handover.
 pub fn read(r: &mut impl Read) -> io::Result<Option<Frame>> {
     let mut header = [0u8; HEADER];
     let mut got = 0;
@@ -127,6 +128,16 @@ pub fn read(r: &mut impl Read) -> io::Result<Option<Frame>> {
     let id = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
     let len = u32::from_le_bytes([header[5], header[6], header[7], header[8]]) as usize;
     if len > MAX_PAYLOAD {
+        if header[0] == SCREEN {
+            if io::copy(&mut r.by_ref().take(len as u64), &mut io::sink())? < len as u64 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            return Ok(Some(Frame {
+                kind: SCREEN,
+                id,
+                payload: Vec::new(),
+            }));
+        }
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("holder frame of {len} bytes"),
@@ -169,12 +180,18 @@ pub struct Spawn {
     pub env: Vec<(Vec<u8>, Vec<u8>)>,
     pub cols: u16,
     pub rows: u16,
+    /// A cell's width and height in pixels ([`crate::pty::Size::cell`]).
+    #[serde(default)]
+    pub cell: (u16, u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+    /// As [`Spawn::cell`].
+    #[serde(default)]
+    pub cell: (u16, u16),
 }
 
 /// How the controller leaves.
@@ -246,6 +263,9 @@ pub struct Held {
     pub pid: u32,
     pub cols: u16,
     pub rows: u16,
+    /// As [`Spawn::cell`].
+    #[serde(default)]
+    pub cell: (u16, u16),
     /// Set once the program ended (its end was not released yet).
     pub exit: Option<ExitMsg>,
     /// Output position of the first byte of the tail.

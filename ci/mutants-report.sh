@@ -14,7 +14,7 @@
 # timeout counts as caught, zero mutants is a pass shown as n/a. The check is done in integers:
 # 100 * (caught + timeout) >= 90 * (caught + timeout + missed).
 #
-# `--full-tree N` judges the N shards of the whole tree (release.yml's `mutation-gate`, mutants-nightly.yml), where
+# `--full-tree N` judges the N shards of the whole tree (release.yml's `mutation-gate`, mutants-weekly.yml), where
 # "nothing" is no pass: it fails unless there are N dirs, each with a readable result whose baseline succeeded, and at
 # least one mutant was judged. A PR's diff may hold no mutant, so its merge runs without it.
 set -euo pipefail

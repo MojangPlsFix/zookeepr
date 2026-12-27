@@ -80,6 +80,45 @@ fn switch(app: &mut App, env: &str) {
     );
 }
 
+/// Native's core with its reading on screen and a second environment whose core holds three more. The app comes first,
+/// so it goes before the homes its cores run in.
+struct TwoCores {
+    app: App,
+    _native: Home,
+    fake: Home,
+}
+
+fn two_cores() -> TwoCores {
+    let mut native = Home::new();
+    let fake = Home::beside(&native);
+    seed(&native, native_readings());
+    seed(&fake, ubuntu_readings());
+    let distros = vec![Distro {
+        name: "Fake".into(),
+        state: EnvState::Connected,
+        guid: None,
+    }];
+    let specs = vec![native.spec(), fake.spec_as(FAKE, "Fake")];
+    let mut app = App::open_envs(specs, Some(config(distros)));
+    untimed(|| {
+        app.connected(&mut native);
+        app.wait("native's reading", |a| shown(a).0 == ["claude"]);
+    });
+    TwoCores {
+        app,
+        _native: native,
+        fake,
+    }
+}
+
+fn switch_to_the_fake(cores: &mut TwoCores) {
+    switch(&mut cores.app, FAKE);
+    untimed(|| {
+        cores.app.connected(&mut cores.fake);
+        cores.app.wait("the other core's readings", |a| shown(a).0.len() == 3);
+    });
+}
+
 #[test]
 fn ac_rail_09_switching_environment_replaces_the_usage_buttons() {
     case(
@@ -88,33 +127,32 @@ fn ac_rail_09_switching_environment_replaces_the_usage_buttons() {
         "s-env-native",
         "interact",
         || {
-            let mut native = Home::new();
-            let mut fake = Home::beside(&native);
-            seed(&native, native_readings());
-            seed(&fake, ubuntu_readings());
-            let distros = vec![Distro {
-                name: "Fake".into(),
-                state: EnvState::Connected,
-                guid: None,
-            }];
-            let specs = vec![native.spec(), fake.spec_as(FAKE, "Fake")];
-            let mut app = App::open_envs(specs, Some(config(distros)));
-            untimed(|| {
-                app.connected(&mut native);
-                app.wait("native's reading", |a| shown(a).0 == ["claude"]);
-            });
-            assert_eq!(shown(&mut app), (vec!["claude".to_owned()], vec!["18%".to_owned()]));
-            switch(&mut app, FAKE);
-            untimed(|| {
-                app.connected(&mut fake);
-                app.wait("the other core's readings", |a| shown(a).0.len() == 3);
-            });
-            let (buttons, values) = shown(&mut app);
+            let mut cores = two_cores();
+            assert_eq!(
+                shown(&mut cores.app),
+                (vec!["claude".to_owned()], vec!["18%".to_owned()])
+            );
+            switch_to_the_fake(&mut cores);
+            let (buttons, values) = shown(&mut cores.app);
             assert_eq!(buttons, ["claude", "codex", "copilot"]);
             assert_eq!(values, ["42%", "82%", "93%"], "never native's 18 %");
-            switch(&mut app, "native");
+        },
+    );
+}
+
+#[test]
+fn ac_rail_09_switching_back_shows_the_first_environments_reading_at_once() {
+    case(
+        "ac_rail_09_switching_back_shows_the_first_environments_reading_at_once",
+        Some("AC-RAIL-09"),
+        "s-env-native",
+        "interact",
+        || {
+            let mut cores = two_cores();
+            switch_to_the_fake(&mut cores);
+            switch(&mut cores.app, "native");
             assert_eq!(
-                shown(&mut app),
+                shown(&mut cores.app),
                 (vec!["claude".to_owned()], vec!["18%".to_owned()]),
                 "back on native: its own reading only, at once"
             );

@@ -70,6 +70,7 @@ pub enum Harness {
     Codex,
     Omp,
     Pi,
+    OpenCode,
     /// A harness the app has no presentation of, by its key.
     Other(&'static str),
 }
@@ -224,23 +225,27 @@ pub enum TabsEvent {
     /// The caption close button (Linux CSD; on Windows the OS sends the close request).
     CloseWindow,
     /// A drag or `tab.move_left`/`tab.move_right` moved a tab and sent its order; the host's tab list follows the
-    /// strip ([`follow_strip`]), since the daemon sends no event for an order change.
+    /// strip ([`follow_strip`]).
     Moved,
 }
 
-/// The host's tab list after the strip moved its tabs: the tabs the strip shows (ids in `strip`, in its order)
-/// take the list positions they held, in the strip's order; every other tab keeps its place.
-pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[String]) {
+/// The tabs of `strip` take the places they had in `list`, in its order. True when one moved.
+pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[String]) -> bool {
     let slots: Vec<usize> = (0..list.len())
         .filter(|&i| strip.iter().any(|s| s == id(&list[i])))
         .collect();
-    let moved: Vec<T> = strip
+    let wanted: Vec<usize> = strip
         .iter()
-        .filter_map(|s| list.iter().find(|t| id(t) == s).cloned())
+        .filter_map(|s| list.iter().position(|t| id(t) == s))
         .collect();
+    if slots == wanted {
+        return false;
+    }
+    let moved: Vec<T> = wanted.into_iter().map(|at| list[at].clone()).collect();
     for (slot, item) in slots.into_iter().zip(moved) {
         list[slot] = item;
     }
+    true
 }
 
 #[path = "tabs/harness.rs"]
@@ -379,13 +384,6 @@ fn full_title(user: Option<&str>, osc: Option<&str>, name: &str) -> String {
         .find(|t| !t.is_empty())
         .unwrap_or_else(|| clean(name));
     cut(&mut title, TOOLTIP_TITLE_MAX_CHARS);
-    title
-}
-
-/// The title the strip shows: the precedence of [`full_title`], cut to [`TITLE_MAX_CHARS`].
-pub fn display_title(user: Option<&str>, osc: Option<&str>, name: &str) -> String {
-    let mut title = full_title(user, osc, name);
-    cut(&mut title, TITLE_MAX_CHARS);
     title
 }
 
@@ -561,6 +559,19 @@ struct Drag {
     /// Pointer x minus the tab's left edge when the drag began.
     grab: f32,
     to: usize,
+    /// The pointer is over the tab in its own slot.
+    on_itself: bool,
+}
+
+/// What a drag came to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DragEnd {
+    /// The tab went to another slot.
+    Moved,
+    /// The pointer never left the tab `id`, or came back to it.
+    OnItself(String),
+    /// Beside the tab, which stays in its slot.
+    Back,
 }
 
 /// The strip's state: tabs in the daemon's order, measured title widths, hover and a drag in progress.
@@ -767,7 +778,12 @@ impl TabStrip {
     /// Starts dragging tab `id`, held `grab` px right of its left edge.
     pub fn begin_drag(&mut self, id: &str, grab: f32) {
         if let Some(from) = self.index(id) {
-            self.drag = Some(Drag { from, grab, to: from });
+            self.drag = Some(Drag {
+                from,
+                grab,
+                to: from,
+                on_itself: true,
+            });
         }
     }
 
@@ -791,6 +807,11 @@ impl TabStrip {
                 best = (slot + 1, distance);
             }
         }
+        let start: f32 = (0..from).map(|i| self.width(i)).sum();
+        let on_itself = best.0 == from && (start..start + self.width(from)).contains(&pointer);
+        if let Some(drag) = &mut self.drag {
+            drag.on_itself = on_itself;
+        }
         match &mut self.drag {
             Some(drag) if drag.to != best.0 => {
                 drag.to = best.0;
@@ -800,15 +821,20 @@ impl TabStrip {
         }
     }
 
-    /// Ends a drag: a tab dropped in a new slot moves there and its order is sent (AC-TABS-14). True when it
-    /// moved.
-    pub fn end_drag(&mut self, requests: &mut dyn TabRequests) -> bool {
+    /// Ends a drag: a tab dropped in a new slot moves there and its order is sent (AC-TABS-14).
+    pub fn end_drag(&mut self, requests: &mut dyn TabRequests) -> DragEnd {
         match self.drag.take() {
             Some(Drag { from, to, .. }) if from != to => {
                 self.move_tab(from, to, requests);
-                true
+                DragEnd::Moved
             }
-            _ => false,
+            Some(Drag {
+                from, on_itself: true, ..
+            }) => self
+                .tabs
+                .get(from)
+                .map_or(DragEnd::Back, |tab| DragEnd::OnItself(tab.id.clone())),
+            _ => DragEnd::Back,
         }
     }
 

@@ -1,6 +1,6 @@
 # zookeepr — Roadmap
 
-Status: planning, 2026-12-13. `DECISIONS.md` is authoritative (cited as `D<n>`); `PLAN.md` explains the design; this file lists the work.
+Status: planning, 2026-12-13. `DECISIONS.md` is authoritative (cited as `D<n>`); `PLAN.md` is the first design, no longer kept up; this file lists the work.
 Every `## Work items` entry from `docs/research/*.md` and every plan delta in `research/other-ades.md §Implications` (cited as `OA-D<n>` so they don't collide with `D<n>`) is mapped to a task below, listed in [Deferred past v1](#deferred-past-v1), or listed in [Dropped / superseded work items](#dropped--superseded-work-items).
 
 ## Conventions
@@ -8,7 +8,7 @@ Every `## Work items` entry from `docs/research/*.md` and every plan delta in `r
 - **IDs**: `M<milestone>.<area><n>`, e.g. `M1.T6`. Areas: `B` build/CI, `S` spike, `D` daemon, `T` terminal, `W` environments/WSL, `G` git, `P` projects/worktrees, `A` agents, `U` UI, `C` CLI, `Q` usage, `X` tests/perf, `O` docs.
 - **Size** (one engineer plus coding agents, including review, integration and the task's own tests): **S** = 0.5–1 engineer-day, **M** = 2–4, **L** = 5–10. [Effort](#effort) sums these per milestone; M1+ is re-estimated after M0.
 - **Ordering**: a task with no `⟵` can start as soon as its milestone starts and runs in parallel with siblings. `⟵ X` means it starts after task X. Cross-milestone order is implied: nothing depends on a later milestone.
-- **Contracts**: PLAN's command table, protocol tables (requests, events, frames) and `config.toml` sketch are the canonical names for CLI verbs, wire methods and config keys. PLAN's performance budget table is the only performance matrix. Research docs are background, never a spec.
+- **Contracts**: `zookeepr-proto` has the names of the wire methods, the CLI and `config.toml` those of the verbs and keys (PLAN's tables are their first sketch). PLAN's performance budget table is the only performance matrix. Research docs are background, never a spec.
 - **Sources** (shorthand for `research/<file>.md §Work items` unless a section is named): `tc` terminal-core, `us` ui-stack, `ul` ui-layout-v2, `pw` projects-worktrees, `ag` agents, `u1` usage, `u2` usage-orca-parity, `ar` architecture, `cd` core-daemon, `OA-Dn` other-ades §Implications, `RA-Fn` / `RS-Fn` review findings in `research/_review-arch.md` / `research/_review-scope.md`.
 - **Names**: binaries `zookeepr` (CLI + `core serve|connect|keepalive|stop|restart|status`) and `zookeepr-app` (GUI); crates `ghostty-vt-sys`, `zookeepr-vt`, `zookeepr-proto`, `zookeepr`, `zookeepr-app` (D13, D14) plus the **test-only** `zookeepr-testkit` (dev-dependency only, never in a release graph; created in M1.X7, D18b); env vars `ZOOKEEPR_*`; env ids `native`, `wsl:<distro>`; files `core.sock`, `workspace.json`, `core.json`, `ui.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `config.toml` (D9, D52).
 - **Acceptance** ([`ACCEPTANCE.md`](ACCEPTANCE.md)): a task is done only when `just mutants-diff` shows no missed mutants in the code it changed (D18a; a missed mutant is fixed by a better test, never by a skip without a reason or by weaker code) and its acceptance criteria in `docs/acceptance/*.md` and `docs/ui/ACCEPTANCE.md` pass, as the Definition of done there describes. Each criterion names its test file, and every test file names the task that creates it. UI tasks also run `just ui-test` and review the `just ui-report` side-by-side report. A task whose area an integration suite or journey covers also runs that tier (`just test-int <area>`, `just e2e <id>`; `just e2e-acs <task>` lists them) and extends the journey steps for its criteria (`testing/E2E.md` §6). Never edit `ui/ui-spec.toml`, acceptance files, fixtures or approved goldens to make a test pass.
@@ -676,11 +676,78 @@ Both moved here on 2026-12-23 (user):
 - [x] **Find in the terminal.** One line over the terminal steps through matches in the screen and the history
   (libghostty-vt's search), opened with `Ctrl+Shift+F`.
 
+### Alpha 6
+
+- [x] **`cmd.exe` after the window grows** (review of alpha 5): scrollback comes down and the core's cursor row differs from the
+  console host's, so the next command is drawn over old output. On a ConPTY terminal keep the cursor's row when rows are added.
+
 ### Later, after alpha 4 (user, 2026-12-22)
 
-- [ ] **Own programs in the new-tab menu.** `[[programs]]` in `config.toml` (name and command) adds entries after the
+- [x] **Own programs in the new-tab menu.** `[[programs]]` in `config.toml` (name and command) adds entries after the
   built-in ones and to the palette, for example lazygit or an agent zookeepr does not know. App only: `terminal.new` takes
   an `argv` already. It adds no harness and no resume command (D4); a program that reports OSC 7501 gets a status.
+  (DECISIONS "Own programs in the new-tab menu".)
+
+### Alpha 7
+
+- [x] **Settings from a WSL distro.** An agent there reads and changes `config.toml` with `zookeepr config`, asked of the app
+  like `zookeepr env`, instead of looking for the file on Windows. (DECISIONS "Agents and the settings".) Ships in alpha 6.
+
+The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). Alpha 7 is now:
+
+- [ ] **Windows PCs as servers**, before the web app (user, 2026-12-26). First the spike of "Remote servers over SSH" below, with
+  what [Herdr's code](research/ideas-herdr.md) shows: join the core that the app on that PC runs, never start an elevated one.
+- [ ] **What was chosen from Rex and Herdr** (user, 2026-12-26; DECISIONS "What we take from Rex, Pi roam and Herdr"):
+  - [ ] `zookeepr terminal send-key`: keys such as Ctrl+C, Esc and the arrows, never into a blocked agent without saying so.
+  - [ ] `zookeepr terminal wait`: until a program ends, with its exit code, or until a text appears (`--for`).
+  - [ ] A message of an agent waits while the user has an unfinished line in that terminal.
+  - [ ] An agent typed by hand comes back with its options, those that are safe to repeat.
+  - [ ] A closed tab can be opened again: the last 20, at most 7 days, both numbers in the settings.
+  - [ ] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
+  - [ ] Programs may write to the clipboard (OSC 52), never read it.
+  - [ ] The history of quiet tabs is compressed, if a measurement shows that it pays.
+- [ ] **Loose ends of Quit and of pictures** (the review before alpha 6, 2026-12-26):
+  - [ ] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
+  - [ ] A unit whose processes cannot be read counts as one without any: nothing is named, and the holder leaves.
+  - [ ] What an agent's or a command's tab detached inside its own session is not named, nor a detached `codex` run.
+  - [ ] In a WSL distro without systemd, Quit does not name what was detached, though it ends when Windows stops the distro.
+  - [ ] `core stop` does not name agents that do not come back.
+  - [ ] Looking at a job's files can hang on a dead network mount, and with it `core stop`.
+  - [ ] A Windows program started from WSL with a name of over 15 characters is named although it stays open.
+  - [ ] A holder that drains looks for detached programs before the released terminal is hung up.
+  - [ ] A tmux started under a holder of alpha 5 still ends with the last tab there.
+  - [ ] On Windows, a program left by one that ended is not named below a PowerShell from the Store.
+  - [ ] A picture that cannot be made holds up the next large one for good (over 96 MiB of pixels in one view).
+  - [ ] Of more than four pictures of the same size, cell and depth the lowest are lost.
+- [ ] **Typing into a restored Windows tab before its prompt.** What is typed lands inside the "Previous command … ended" line and
+  overwrites a part of it. Seen in a test on native Windows with PowerShell (2026-12-26); the cause is not looked for yet.
+- [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5
+  had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
+  Find what grew; only the user raises a budget. The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
+- [ ] **What the third review of the pictures left** (2026-12-26), none of it met in ordinary use:
+  - [ ] A changed core can stall the app for seconds: 160,000 pictures with a place each take 12 s to read in.
+  - [ ] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
+  - [ ] The holder has the screens of all terminals in memory at once during a restart: 721 MB with twelve full ones.
+  - [ ] A terminal that prints all the time comes back from its last 1 MiB of output, without the scrollback before it.
+  - [ ] Developers only: a glibc holder grows 17 MB per restart, and the picture tests need nextest, for they share the store.
+- [ ] **What the seventh review left** (2026-12-27), all of it old or rare:
+  - [ ] A repository added with `--folder` through a linked path never becomes a git project, though adding it again answers ok.
+  - [ ] A submodule project of alpha 5 at `.git/modules/…` stays beside the one at its top, and a linked worktree is in both under one id.
+  - [ ] Worktrees of a submodule land inside the checkout around it, which then shows them as untracked.
+  - [ ] A folder that waits for git and has a `.git` logs a line at every focus of the window.
+  - [ ] nushell and tcsh give no login `PATH`, so the core finds only its own git there.
+  - [ ] The thumb of the settings' category column lies 2 to 3 px over the chosen category's fill and focus ring.
+  - [ ] The core reads the foreground of every adopted shell before it looks whether its status names an agent; on Windows that is a
+    snapshot of all processes per shell at each start.
+  - [ ] An agent typed by hand that runs as `node` (an npm shim) is not recognised after a restart of the core.
+  - [ ] In a 349×360 window with a config error, the control that has the focus is cut at the bottom until one scrolls.
+
+### Alpha 8
+
+- [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
+  added on 2026-12-25 (SolidJS, QR code, no cloud).
+  With the four rules of [Pi roam and Herdr](research/ideas-pi-roam.md): reconnect at once, an answer counts once, the device's key out of reach of
+  other programs, read on one device is read on all. Two screens on one terminal: see DECISIONS, 2026-12-26.
 
 Ideas that are not planned are in [`IDEAS.md`](IDEAS.md).
 
@@ -693,11 +760,12 @@ uses the shared contracts rather than adding a second implementation of existing
 
 **Goal:** add a machine such as `user@server` in the GUI and get it in the rail like a WSL distro, with its own projects,
 worktrees, agents and usage. The core runs on the server, so its terminals keep running when the connection drops or
-the PC is off. Comes before the browser companion (user, 2026-12-22); D2 changes when the first item starts.
+the PC is off. Comes in alpha 6 (user, 2026-12-24), before the browser companion; DECISIONS "Linux servers over SSH".
 
-- [ ] **Prove it with one Linux server.** Run `zookeepr core connect` over the system's `ssh` and deploy the static Linux
-  core the way the WSL deploy does (same check, versions and cleanup), in the user's home, without root. Nothing listens
-  on the network but the server's own SSH. arm64 servers need an arm64 core (D3).
+- [x] **Prove it with one Linux server.** (`docs/spikes/f-ssh.md`, with the slices A to H of what
+  follows.) Run `zookeepr core connect` over the system's `ssh` and deploy the static Linux core the way the WSL deploy does
+  (same check, versions and cleanup), in the user's home, without root. Nothing listens on the network but the server's own
+  SSH. arm64 servers need an arm64 core (D3).
 - [ ] **Settle the security rules first.** `ssh` owns keys, agent, config and known hosts: zookeepr stores no password or key
   and never accepts an unknown host by itself. Decide how `ssh` asks for a password, a passphrase or a host key in the
   GUI. Agent logins, tokens and usage stay on the server. Threat model in `docs/security.md`, and a security review.
@@ -727,9 +795,10 @@ projects, worktrees or session records.
   to an existing terminal and replying. Desktop keeps setup and worktree management. Test that either client can
   close or reconnect without ending the terminal, and that attaching the browser does not steal desktop focus,
   notification routing or resize ownership. Keep browser access authenticated and same-origin even on loopback.
-- [ ] **Several clients at once** (Fable review 7). The core sends app-only events, "watched" and seen to one current app,
-  and a second size owner detaches the first. Move notification routing, its rate limit and the size-owner policy to the
-  core for several clients. Roll-ups, Attention order and status pacing stay in each client.
+- [ ] **Several clients at once** (Fable review 7). The core no longer assumes one app: git state, settings, what was seen and
+  what is told follow the rules in DECISIONS ("Several apps on one core"). What is left: one app with a second connection that only
+  watches ([refactor-2026-12.md](research/refactor-2026-12.md) W2), and a list of what such a client may ask (W4). Roll-ups,
+  Attention order, status pacing and the rate limit of notifications stay in each client.
 - [ ] **Reuse decisions when the browser is a real second caller.** Keep PTYs, session restore, status and
   persisted project/worktree state authoritative in the core. Reuse shared protocol types and the attach/repaint
   contract; the gateway adapts them without inventing a second state model. Share pure view decisions and test

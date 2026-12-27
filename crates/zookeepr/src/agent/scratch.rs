@@ -23,3 +23,15 @@ impl Drop for Scratch {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// Makes the folder `link` lead to `target`, as a junction, which needs no right of its own.
+#[cfg(windows)]
+pub(crate) fn junction(link: &Path, target: &Path) {
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "mklink /J: {made:?}");
+}

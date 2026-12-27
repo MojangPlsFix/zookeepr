@@ -9,7 +9,7 @@ mod git_fixture;
 use std::time::Duration;
 
 use git_fixture::{Repo, s};
-use serde_json::Value;
+use serde_json::{Value, json};
 use zookeepr_proto::msg::EventBody;
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
@@ -98,6 +98,7 @@ fn create_with_agent_starts_immediately() {
     assert!(focus_events(&app).is_empty(), "{:?}", focus_events(&app));
 
     // Reuse: the same command on the existing checkout starts another agent there, focused when asked.
+    app.ok("app.view", json!({"visible": true, "focused": true}));
     let mut again = create.to_vec();
     again.push("--focus");
     let r = ok(&inst, &again);

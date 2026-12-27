@@ -9,8 +9,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::vm::env_look::Look;
 use crate::vm::metrics::TerminalFont;
+use crate::vm::rail::NativeOs;
 use crate::vm::wsl_id;
+use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
     UsageSwitches,
@@ -21,6 +24,8 @@ mod edit;
 pub mod keys;
 mod load;
 mod notice;
+mod programs;
+pub mod servers;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
 pub use edit::{Edit, EditError, Key, change};
@@ -29,6 +34,7 @@ pub use load::{
     watched_dirs,
 };
 pub use notice::Notice;
+pub use programs::Program;
 
 /// File name inside the config directory (PLAN §Paths).
 pub const FILE_NAME: &str = "config.toml";
@@ -82,7 +88,7 @@ impl From<CodexNoDaemon> for CodexNoDaemonRaw {
 pub struct App {
     /// D12: background tray client at login.
     pub start_at_login: bool,
-    /// D55: ask GitHub for a newer zookeepr at the app's start and once a day.
+    /// D55: ask GitHub for a newer zookeepr at the app's start and every hour.
     pub check_updates: bool,
 }
 
@@ -197,6 +203,9 @@ impl Default for ShellIntegration {
 pub struct Environments {
     /// Environment ids that are not shown. `docker-desktop*` distros are always hidden on top of this.
     pub hidden: Vec<String>,
+    /// The names and icons the user gave, by environment id; a server's stand in its entry.
+    #[serde(flatten)]
+    pub looks: BTreeMap<String, Look>,
 }
 
 impl Environments {
@@ -376,6 +385,10 @@ pub struct Config {
     pub shell: Shell,
     pub shell_integration: ShellIntegration,
     pub environments: Environments,
+    /// The Linux servers over SSH, by their keys ([`Config::servers`]).
+    pub servers: BTreeMap<String, servers::Entry>,
+    /// The user's own programs, in file order.
+    pub programs: Vec<Program>,
     pub resume: Resume,
     pub agents: Agents,
     pub notify: Notify,
@@ -394,6 +407,8 @@ pub enum Section {
     Shell,
     ShellIntegration,
     Environments,
+    Servers,
+    Programs,
     Resume,
     Agents,
     Notify,
@@ -405,12 +420,14 @@ pub enum Section {
 
 impl Section {
     /// Every section in file order.
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 14] = [
         Section::App,
         Section::Terminal,
         Section::Shell,
         Section::ShellIntegration,
         Section::Environments,
+        Section::Servers,
+        Section::Programs,
         Section::Resume,
         Section::Agents,
         Section::Notify,
@@ -428,6 +445,8 @@ impl Section {
             Section::Shell => "shell",
             Section::ShellIntegration => "shell_integration",
             Section::Environments => "environments",
+            Section::Servers => "servers",
+            Section::Programs => "programs",
             Section::Resume => "resume",
             Section::Agents => "agents",
             Section::Notify => "notify",
@@ -463,11 +482,24 @@ impl ConfigDiff {
 }
 
 /// The OS a core runs on, which picks its `[shell]` entry (D24): `windows` for the native Windows core, `unix`
-/// for a Linux core (native Linux or a WSL distro).
+/// for a Linux core of this computer (native Linux or a WSL distro). A path from here means nothing on a server, whose
+/// core finds its shell itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoreOs {
     Windows,
     Unix,
+    Server,
+}
+
+impl CoreOs {
+    /// The OS of environment `env`'s core, on a computer that runs `native`.
+    pub fn of(env: &str, native: NativeOs) -> CoreOs {
+        match (env.parse(), native) {
+            (Ok(EnvId::Native), NativeOs::Windows) => CoreOs::Windows,
+            (Ok(EnvId::Native), NativeOs::Linux) | (Ok(EnvId::Wsl(_)), _) => CoreOs::Unix,
+            (Ok(EnvId::Ssh(_)) | Err(_), _) => CoreOs::Server,
+        }
+    }
 }
 
 impl Config {
@@ -483,12 +515,13 @@ impl Config {
     /// entry, `[shell_integration]`, `[terminal]` scrollback, `[resume]`, `[agents]` and the `[usage.*]` switches.
     pub fn core_settings(&self, os: CoreOs) -> Settings {
         let shell = match os {
-            CoreOs::Windows => &self.shell.windows,
-            CoreOs::Unix => &self.shell.unix,
+            CoreOs::Windows => self.shell.windows.clone(),
+            CoreOs::Unix => self.shell.unix.clone(),
+            CoreOs::Server => Settings::default().shell,
         };
         let usage = &self.usage;
         Settings {
-            shell: shell.clone(),
+            shell,
             shell_integration: self.shell_integration.enabled,
             scrollback: Scrollback {
                 lines: self.terminal.scrollback_lines,
@@ -538,6 +571,8 @@ impl Config {
                 Section::Shell => self.shell != new.shell,
                 Section::ShellIntegration => self.shell_integration != new.shell_integration,
                 Section::Environments => self.environments != new.environments,
+                Section::Servers => self.servers != new.servers,
+                Section::Programs => self.programs != new.programs,
                 Section::Resume => self.resume != new.resume,
                 Section::Agents => self.agents != new.agents,
                 Section::Notify => self.notify != new.notify,

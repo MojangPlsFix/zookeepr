@@ -7,6 +7,8 @@
 # does otherwise. Prints the app's process id last.
 # Started from a zookeepr terminal (the daily driver), the app gets none of that terminal's variables and not its bin
 # dir on PATH, so it never reaches the core hosting that terminal (DECISIONS, Agent decisions 2026-12-20: dogfooding).
+# WMI starts the app, not this script: a program started from WSL is in the kill-on-close job of the WSL VM, which its
+# core could not leave, so its terminals would end with WSL.
 param(
     [string]$Dir = (Join-Path $env:LOCALAPPDATA 'zookeepr-dev'),
     [string]$ZkHome = (Join-Path $env:LOCALAPPDATA 'zookeepr-dev-home'),
@@ -26,6 +28,12 @@ New-Item -ItemType Directory -Force $ZkHome | Out-Null
 $env:ZOOKEEPR_HOME = $ZkHome
 if ($Isolated) { Remove-Item Env:ZOOKEEPR_ALLOW_REAL_HOME -ErrorAction SilentlyContinue } else { $env:ZOOKEEPR_ALLOW_REAL_HOME = '1' }
 if ($Network) { $env:ZOOKEEPR_ALLOW_NETWORK = '1' } else { Remove-Item Env:ZOOKEEPR_ALLOW_NETWORK -ErrorAction SilentlyContinue }
-$app = Start-Process -FilePath $exe -WorkingDirectory $Dir -PassThru
+$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{
+    EnvironmentVariables = [string[]](Get-ChildItem Env: | ForEach-Object { "$($_.Name)=$($_.Value)" })
+}
+$app = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+    CommandLine = "`"$exe`""; CurrentDirectory = $Dir; ProcessStartupInformation = $startup
+}
+if ($app.ReturnValue -ne 0) { throw "$exe did not start: Win32_Process.Create returned $($app.ReturnValue)" }
 "win: launched $exe with ZOOKEEPR_HOME=$ZkHome$(if (-not $Isolated) { ' and ZOOKEEPR_ALLOW_REAL_HOME=1' })"
-$app.Id
+$app.ProcessId

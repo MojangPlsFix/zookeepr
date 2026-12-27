@@ -74,6 +74,8 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - `<tmp>/src/app/sub/dir`;
   - a linked worktree path `<tmp>/elsewhere/wt` (created by the test with plain git);
   - a symlink `<tmp>/link → <tmp>/src/app`.
+
+  A submodule and a repository made with `--separate-git-dir` are projects at their top, never at the git directory that `git worktree list` names first (`projects_no_git.rs::a_submodule_is_a_project_at_its_top`).
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/projects_git.rs::add_resolves_to_main_checkout_and_dedupes`
 - **Source:** D31; PLAN §Command table ("path inside a linked worktree resolves to main", idempotent on root); M2.G2, M2.D1 (same-physical-path guard)
@@ -375,6 +377,23 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** D9; RS-F3, RA-F22; M2.D2; M2 exit (two distros)
 - **Milestone:** M2
 
+#### AC-PROJ-36 · Git is no prerequisite
+- **Statement:** On a core whose PATH has no git:
+  - `project add <dir>` outside every repository, the home folder included, adds a folder project with `waits_for: "repository"`. Only the `.git` entries of the directory and of those above it are read.
+  - `project add <repo>`, or a path in it or in a linked worktree of it, adds the main checkout as a folder project with `waits_for: "git"`; with a git older than 2.31 it is `"newer_git"`.
+  - `worktree create` there is refused with `not_a_repo`, `git_missing` or `git_too_old`; no message names an OS error.
+  - Once git is there, or `git init` was run in the folder, it is a git project under the same id with its terminals: at `worktree create` or `worktree list --refresh`, when a window gets the focus, or after a command in one of its terminals while a window has the focus.
+  - A repository added with `--folder` stays a folder. A git project whose git was removed keeps its worktrees in the list.
+  - A folder that waits is added under its physical path. When git runs and makes no project of it (a worktree of a bare repository), `waits_for` goes and the refusals call it a plain folder.
+
+  "No git" means none for the user's terminals either: the core runs the `git`, and the `sh` of a refresh, of the login shell's `PATH`, then of its own; in WSL no folder of a Windows drive counts (one letter below the automount root, which may be `/`), and on Windows the `PATH` of a new terminal does. Before the login shell has answered, a git the core finds itself is used if it is new enough; else `project add` waits for the answer, and `worktree list` answers at once with what is known.
+
+  With or without git, a folder in a home folder that is itself a repository is not taken for that repository.
+- **Verify:** integration · unit
+- **Test:** `crates/zookeepr/tests/projects_no_git.rs`; `crates/zookeepr/src/git/find.rs`
+- **Source:** user 2026-12-27; D37
+- **Milestone:** M5
+
 ---
 
 ## GIT — git CLI, parsing, refresh
@@ -415,19 +434,15 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M2
 
 #### AC-GIT-05 · Missing git, and never `git.exe` from Linux
-- **Statement:** With no `git` on the daemon's PATH:
-  - `project add <repo>` returns `git_missing` with a `hint` that names git;
-  - `project add --folder <dir>` still succeeds.
-
-  A Linux daemon whose PATH contains only a fake `git.exe` (which records any execution) also returns `git_missing`, and the fake `git.exe` is never executed. This proves a Linux or WSL daemon never uses Windows git through interop.
+- **Statement:** With no `git` on the daemon's PATH, what needs git returns `git_missing` with a `hint` that names git, and projects are added as AC-PROJ-36 says. A Linux daemon whose PATH contains only a fake `git.exe` does the same and never executes it. This proves a Linux or WSL daemon never uses Windows git through interop.
 - **Verify:** integration · secondary wsl (automatable: WSL distro with `appendWindowsPath=true` and no Linux git)
-- **Test:** `crates/zookeepr/src/git/resolve.rs::spawn_failures_are_git_missing_others_git_failed` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/projects_no_git.rs::a_repository_without_git_is_a_folder_until_git_is_installed`; `crates/zookeepr/src/git/resolve.rs::spawn_failures_are_git_missing_others_git_failed`
 - **Source:** D32 ("`git` in Linux/WSL", never Windows git on WSL paths); PLAN §Error codes
 - **Milestone:** M2
 
 #### AC-GIT-06 · Version gate and porcelain form
 - **Statement:**
-  - `SHIM_VERSION="git version 2.30.9"` makes `project add` return `git_too_old`, with a message naming 2.31.
+  - `SHIM_VERSION="git version 2.30.9"` makes `worktree create` return `git_too_old`, with a message naming 2.31 (`project add` adds a folder, AC-PROJ-36).
   - With `2.31.0`, G3 runs without `-z`.
   - With `2.36.0`, G3 runs with `-z`.
   - Version parsing gives `(2,45,1)` for `git version 2.45.1.windows.1`, `(2,39,5)` for `git version 2.39.5 (Apple Git-154)` and `(2,43,0)` for `git version 2.43.0`.
@@ -639,7 +654,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - `--from v1.0` (a tag) creates with `base:"v1.0"`, HEAD at `v1.0^{commit}`, and no fetch in the shim log.
   - A repo with no `origin` remote runs no fetch and uses `base:"main"` (local default).
   - A repo with no `origin` and only a `trunk` branch uses `base:"trunk"` (R10).
-  - An unborn repo (no commits) returns `git_failed` and creates no directory and no branch.
+  - An unborn repo (no commits) returns `git_failed` with `<name> has no commit yet. Commit once, then create the worktree.` and creates no directory and no branch.
   - `--from does-not-exist` returns `invalid_branch` and creates nothing.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/worktree_create.rs::base_resolution_without_fetch`
@@ -909,6 +924,8 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - its absolute path;
   - a path relative to the caller's cwd;
   - `current` from inside one of its terminals.
+
+  A branch no listing has told yet (the core just started) makes git list the project once, not once per request.
 
   An unknown selector returns `worktree_not_found`. A `<project>/<x>` that matches one worktree's slug and another's branch returns `ambiguous`, with both ids in `hint`.
 - **Verify:** integration

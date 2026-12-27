@@ -300,6 +300,7 @@ fn a_drain_with_idle_clients_takes_under_200_ms() {
         env: env_info(home.layout.platform, None, work.to_str().unwrap(), None, 0),
         start_class: StartClass::Clean,
         safe_mode: false,
+        logout_ends: false,
         persistence: Persistence::Durable,
         features: Vec::new(),
         warnings: Vec::new(),

@@ -9,6 +9,7 @@ use zookeepr_proto::msg::{CoreEvent, DaemonMsg, Event, EventBody};
 
 use super::*;
 use crate::vm::conn_state::{Banner, Phase};
+use crate::vm::server::End;
 
 fn spec() -> toml::Table {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
@@ -248,4 +249,15 @@ fn a_forgotten_environment_keeps_no_lists() {
     assert_eq!(c.spec.launch, None);
     let (tx, _rx) = mpsc::channel();
     assert_eq!(c.adopt(Wire::new(tx), 0), link + 1);
+}
+
+/// The reason a server's link ended comes just before its end, and decides whether it is tried again.
+#[test]
+fn a_link_says_why_it_ends_before_it_ends() {
+    for (end, again) in [(End::UnknownHost, false), (End::Lost, true)] {
+        let (mut c, link, _sent) = conn("ssh:build", "Build box");
+        assert_eq!(c.on_item(link, Item::Why(end.clone()), 10), []);
+        c.on_item(link, Item::Ended("exit 255".into()), 10);
+        assert_eq!((c.state.end(), c.state.retry_at(10).is_some()), (Some(&end), again));
+    }
 }

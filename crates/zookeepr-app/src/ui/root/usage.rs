@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use gpui::{AppContext as _, Context, Entity, Pixels, Point, Subscription, Task, Window};
+use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, Pixels, Point, Subscription, Task, Window};
 use zookeepr_proto::usage::Provider;
 
 use super::RootView;
@@ -22,8 +22,10 @@ use crate::vm::usage::{self as usage_vm, Popover, UsageStore};
 
 /// The open usage popover.
 pub(super) struct OpenUsage {
-    /// The rail button it was opened from: its anchor, filled while open, and where focus returns.
+    /// The rail button it was opened from: its anchor, filled while open.
     provider: Provider,
+    /// What had the keys before the popover, or before the one it took the place of.
+    invoker: Option<FocusHandle>,
     view: Entity<UsagePopover>,
     /// The next repaint of its clock texts; only while the window is focused.
     tick: Option<Task<()>>,
@@ -99,9 +101,14 @@ impl RootView {
             cx.observe_window_activation(window, |this, window, cx| this.sync_usage(window, cx)),
             cx.observe_global_in::<AppConfig>(window, |this, window, cx| this.sync_usage(window, cx)),
         ];
-        view.update(cx, |view, cx| view.focus_refresh(window, cx));
+        let invoker = match self.usage.take() {
+            Some(open) => open.invoker,
+            None => self.chrome_focus(window, cx),
+        };
+        window.focus(&view.focus_handle(cx), cx);
         self.usage = Some(OpenUsage {
             provider,
+            invoker,
             view,
             tick: None,
             _subs: subs,
@@ -123,16 +130,11 @@ impl RootView {
         usage_vm::on_trigger((f32::from(at.x), f32::from(at.y)), window_height, insets, height)
     }
 
-    /// Escape, a click outside or on the trigger: the popover goes and focus returns to its trigger.
+    /// Escape, a click outside or on the trigger: the popover goes and focus returns to where it was.
     pub(super) fn close_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.usage.take() else { return };
         self.refresh_rail(cx);
-        let stop = Stop::Usage(open.provider);
-        let rail = self.session.as_ref().map(|s| s.rail.clone());
-        let refocused = rail.is_some_and(|rail| rail.update(cx, |rail, cx| rail.focus_stop(&stop, window, cx)));
-        if !refocused {
-            self.focus_terminal(window, cx);
-        }
+        self.refocus(open.invoker, window, cx);
         cx.notify();
     }
 

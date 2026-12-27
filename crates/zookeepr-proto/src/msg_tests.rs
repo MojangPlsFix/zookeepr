@@ -20,12 +20,6 @@ fn rgb_parses_only_hash_and_six_hex_digits() {
 }
 
 #[test]
-fn rgb_x11_scales_each_channel_to_16_bits() {
-    assert_eq!(Rgb([0, 0, 0]).x11(), "rgb:0000/0000/0000");
-    assert_eq!(Rgb([0xd0, 0x01, 0xff]).x11(), "rgb:d0d0/0101/ffff");
-}
-
-#[test]
 fn settings_default_to_the_config_defaults() {
     let s: Settings = serde_json::from_value(json!({})).unwrap();
     assert_eq!(s, Settings::default());
@@ -163,6 +157,8 @@ fn terminal_shapes() {
         exit_code: Some(3),
         persistence: Persistence::Durable,
         foreground: None,
+        jobs: Vec::new(),
+        resumable: false,
         status: None,
         state: None,
         last_active_ms: None,
@@ -176,10 +172,15 @@ fn terminal_shapes() {
         running: true,
         exit_code: None,
         foreground: Some("sleep".into()),
+        jobs: vec!["npm run dev".into()],
+        resumable: true,
         ..info
     };
     let value = serde_json::to_value(&busy).unwrap();
-    assert_eq!(value["foreground"], "sleep");
+    assert_eq!(
+        (&value["foreground"], &value["jobs"], &value["resumable"]),
+        (&json!("sleep"), &json!(["npm run dev"]), &json!(true))
+    );
     assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), busy);
     let stopped = TerminalInfo {
         running: false,
@@ -225,6 +226,8 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
         exit_code: None,
         persistence: Persistence::Durable,
         foreground: None,
+        jobs: Vec::new(),
+        resumable: false,
         status: None,
         state: None,
         last_active_ms: None,
@@ -243,4 +246,64 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
     let mut old = value;
     old.as_object_mut().unwrap().remove("worktree");
     assert_eq!(serde_json::from_value::<TerminalInfo>(old).unwrap().worktree, "");
+}
+
+/// What is lost with a terminal: its program in front, but not the client of a tmux or screen, whose sessions go on.
+#[test]
+fn a_client_of_a_multiplexer_is_not_lost() {
+    let front = |name: serde_json::Value| -> TerminalInfo {
+        serde_json::from_value(
+            json!({"id": "t_00000001", "title": "sh", "env": "native", "cwd": "/", "kind": "shell",
+            "running": true, "persistence": "durable", "foreground": name}),
+        )
+        .unwrap()
+    };
+    assert_eq!(front(json!("nvim")).lost_in_front(), Some("nvim"));
+    for nothing in [json!(null), json!(""), json!("tmux: client"), json!("screen")] {
+        assert_eq!(front(nothing.clone()).lost_in_front(), None, "{nothing}");
+    }
+}
+
+/// What a stop ends for good: an agent whose session nobody knows, a command, and a shell's program in front; with nothing
+/// resumed also what else comes back. Neither an ended terminal nor a shell at its prompt loses anything.
+#[test]
+fn what_does_not_come_back_is_lost() {
+    let lost = |fields: serde_json::Value, resumes: bool| {
+        let mut info = json!({"id": "t_00000001", "title": "tab", "env": "native", "cwd": "/", "kind": "shell",
+            "running": true, "persistence": "durable"});
+        info.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let info: TerminalInfo = serde_json::from_value(info).unwrap();
+        match info.lost(resumes) {
+            Some(Lost::Agent(name)) => format!("agent {name}"),
+            Some(Lost::Program(name)) => name.to_owned(),
+            None => String::new(),
+        }
+    };
+    let done = json!({"state": "done", "seq": 1, "at_ms": 1, "harness": "claude", "seen": false});
+    for (fields, resumed, not) in [
+        (json!({}), "", ""),
+        (json!({"foreground": "vim"}), "vim", "vim"),
+        (json!({"foreground": "vim", "resumable": true}), "", "vim"),
+        (
+            json!({"harness": "claude", "foreground": "node"}),
+            "agent claude",
+            "agent claude",
+        ),
+        (json!({"harness": "claude", "sessions": 1}), "", "agent claude"),
+        // The result of an agent that ended in a shell stays until it is seen; a command's program may still report.
+        (json!({"status": done}), "", ""),
+        (
+            json!({"kind": "command", "status": done}),
+            "agent claude",
+            "agent claude",
+        ),
+        (json!({"kind": "command"}), "tab", "tab"),
+        (json!({"kind": "command", "foreground": "make"}), "make", "make"),
+        (json!({"kind": "command", "running": false}), "", ""),
+    ] {
+        assert_eq!(lost(fields.clone(), true), resumed, "{fields}");
+        assert_eq!(lost(fields.clone(), false), not, "{fields}");
+    }
 }

@@ -87,6 +87,7 @@ fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
                 status,
                 markable: false,
                 msg: field(tab, "msg"),
+                known_ms: 0,
                 since_ms: field(tab, "since")
                     .or_else(|| field(tab, "last_active"))
                     .map(|since| stamp(&since)),

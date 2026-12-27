@@ -1,0 +1,263 @@
+# docs/ui/FIXTURES.md `base-site`: the pictures of the website and the README (`ci/site-assets.sh`). Windows, a WSL distro
+# and a Linux server over SSH, each with its own projects; the server is selected. All names are invented.
+
+[meta]
+source = "invented for the website"
+
+[clock]
+now = "2026-12-13T14:32:00+00:00"
+
+[app]
+env_order = ["native", "wsl:Ubuntu", "ssh:build"]
+selected_env = "ssh:build"
+selected = { "ssh:build" = { project = "p_ledgerline", worktree = "w_invoice_export", tab = "t_invoice_claude" }, "wsl:Ubuntu" = { project = "p_zookeepr", worktree = "w_landing_page", tab = "t_landing_claude" }, "native" = { project = "p_mc_modpack", worktree = "w_mc_main", tab = "t_mc_pwsh" } }
+
+[[env]]
+id = "native"
+name = "Windows"
+state = "connected"
+
+[[env]]
+id = "wsl:Ubuntu"
+name = "WSL · Ubuntu"
+distro = "Ubuntu"
+state = "connected"
+
+# In the scenes' `config.toml` as `[servers.build]`.
+[[env]]
+id = "ssh:build"
+name = "build"
+state = "connected"
+
+# ---------- the server ----------
+
+[[project]]
+env = "ssh:build"
+id = "p_ledgerline"
+name = "ledgerline"
+path = "~/src/ledgerline"
+kind = "git"
+default_branch = "main"
+icon = "turtle"
+color = "sage"
+open = true
+order = ["w_ledger_main", "w_invoice_export", "w_tax_rules"]
+
+[[worktree]]
+id = "w_ledger_main"
+project = "p_ledgerline"
+name = "main"
+branch = "main"
+path = "~/src/ledgerline"
+main = true
+git = { dirty = false, ahead = 0, behind = 0 }
+
+[[worktree]]
+id = "w_invoice_export"
+project = "p_ledgerline"
+name = "invoice-export"
+branch = "invoice-export"
+path = "~/src/ledgerline.worktrees/invoice-export"
+base = "main"
+git = { dirty = true, ahead = 2, behind = 0 }
+
+[[worktree]]
+id = "w_tax_rules"
+project = "p_ledgerline"
+name = "tax-rules"
+branch = "tax-rules"
+path = "~/src/ledgerline.worktrees/tax-rules"
+base = "main"
+git = { dirty = false, ahead = 1, behind = 3 }
+
+[[project]]
+env = "ssh:build"
+id = "p_status_page"
+name = "status-page"
+path = "~/src/status-page"
+kind = "git"
+default_branch = "main"
+icon = "rocket"
+color = "clay"
+open = true
+order = ["w_status_main", "w_dark_mode"]
+
+[[worktree]]
+id = "w_status_main"
+project = "p_status_page"
+name = "main"
+branch = "main"
+path = "~/src/status-page"
+main = true
+git = { dirty = false, ahead = 0, behind = 1 }
+
+[[worktree]]
+id = "w_dark_mode"
+project = "p_status_page"
+name = "dark-mode"
+branch = "dark-mode"
+path = "~/src/status-page.worktrees/dark-mode"
+base = "main"
+git = { dirty = true, ahead = 0, behind = 0 }
+
+[[tab]]
+id = "t_invoice_claude"
+worktree = "w_invoice_export"
+kind = "agent"
+harness = "claude"
+title = "Invoice export"
+status = "working"
+since = "2026-12-13T14:29:00+00:00"
+msg = "Running the tests"
+screen = "site-server"
+active = true
+
+[[tab]]
+id = "t_invoice_sh"
+worktree = "w_invoice_export"
+kind = "shell"
+harness = "shell"
+title = "bash"
+screen = "blank"
+
+[[tab]]
+id = "t_tax_opencode"
+worktree = "w_tax_rules"
+kind = "agent"
+harness = "opencode"
+title = "Tax rules"
+status = "blocked"
+since = "2026-12-13T14:30:00+00:00"
+msg = "Round per line or per invoice?"
+seen = false
+screen = "blank"
+active = true
+
+[[tab]]
+id = "t_dark_codex"
+worktree = "w_dark_mode"
+kind = "agent"
+harness = "codex"
+title = "Dark mode"
+status = "done"
+since = "2026-12-13T14:18:00+00:00"
+msg = "Dark mode done, 12 tests pass"
+seen = false
+screen = "blank"
+active = true
+
+# ---------- WSL · Ubuntu ----------
+
+[[project]]
+env = "wsl:Ubuntu"
+id = "p_zookeepr"
+name = "zookeepr"
+path = "~/src/zookeepr"
+kind = "git"
+default_branch = "main"
+icon = "owl"
+color = "clay"
+open = true
+order = ["w_zk_main", "w_landing_page"]
+
+[[worktree]]
+id = "w_zk_main"
+project = "p_zookeepr"
+name = "main"
+branch = "main"
+path = "~/src/zookeepr"
+main = true
+git = { dirty = false, ahead = 0, behind = 0 }
+
+[[worktree]]
+id = "w_landing_page"
+project = "p_zookeepr"
+name = "landing-page"
+branch = "landing-page"
+path = "~/src/zookeepr.worktrees/landing-page"
+base = "main"
+git = { dirty = false, ahead = 2, behind = 0 }
+
+[[tab]]
+id = "t_landing_claude"
+worktree = "w_landing_page"
+kind = "agent"
+harness = "claude"
+title = "Landing page"
+status = "working"
+since = "2026-12-13T14:21:00+00:00"
+msg = "Writing site/index.html"
+screen = "blank"
+active = true
+
+[[tab]]
+id = "t_zk_pi"
+worktree = "w_zk_main"
+kind = "agent"
+harness = "pi"
+title = "pi"
+status = "idle"
+since = "2026-12-13T12:32:00+00:00"
+screen = "blank"
+active = true
+
+# ---------- Windows ----------
+
+[[project]]
+env = "native"
+id = "p_mc_modpack"
+name = "mc-modpack"
+path = 'C:\Users\okafor\src\mc-modpack'
+kind = "git"
+default_branch = "main"
+open = true
+order = ["w_mc_main"]
+
+[[worktree]]
+id = "w_mc_main"
+project = "p_mc_modpack"
+name = "main"
+branch = "main"
+path = 'C:\Users\okafor\src\mc-modpack'
+main = true
+git = { dirty = false, ahead = 0, behind = 0 }
+
+[[tab]]
+id = "t_mc_pwsh"
+worktree = "w_mc_main"
+kind = "shell"
+harness = "shell"
+title = "pwsh"
+screen = "blank"
+active = true
+
+# ---------- usage readings of the server ----------
+
+[[usage]]
+env = "ssh:build"
+provider = "claude"
+account = "n.okafor@fastmail.com"
+fetched_at = "2026-12-13T14:29:00+00:00"
+windows = [
+  { key = "five_hour", label = "5-hour", used_pct = 42, resets_at = "2026-12-13T16:45:00+00:00" },
+  { key = "weekly", label = "Weekly", used_pct = 18, resets_at = "2026-12-17T09:00:00+00:00" },
+]
+
+[[usage]]
+env = "ssh:build"
+provider = "codex"
+account = "n.okafor@fastmail.com"
+fetched_at = "2026-12-13T14:29:00+00:00"
+windows = [
+  { key = "five_hour", label = "5-hour", used_pct = 82, resets_at = "2026-12-13T15:10:00+00:00" },
+  { key = "weekly", label = "Weekly", used_pct = 47, resets_at = "2026-12-14T14:20:00+00:00" },
+]
+
+[[usage]]
+env = "ssh:build"
+provider = "copilot"
+account = "mojangplsfix"
+fetched_at = "2026-12-13T14:29:00+00:00"
+windows = [
+  { key = "premium", label = "Premium requests", used_pct = 61, resets_at = "2027-01-01T00:00:00+00:00" },
+]

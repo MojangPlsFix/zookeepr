@@ -5,9 +5,11 @@
   ci/dist-manifest.py --expect linux|windows  print the expected entries (one per line)
 
 Entries are relative to the archive's single top-level folder `zookeepr-<ver>-<platform>/`. `licenses/…` is every file
-of the repository's licenses/. The Linux binaries must be mode 0755 (AC-PKG-04). Python 3.10 (the CI image's).
+of the repository's licenses/. The Linux binaries must be mode 0755 (AC-PKG-04), and the `zookeepr` for
+distros and servers static (AC-SSH-72). Python 3.10 (the CI image's).
 """
 import re
+import struct
 import sys
 import tarfile
 import zipfile
@@ -54,6 +56,23 @@ def members(archive: Path) -> dict[str, int | None]:
         return out
 
 
+def read(archive: Path, name: str) -> bytes:
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            return z.read(name)
+    with tarfile.open(archive) as t:
+        return t.extractfile(name).read()
+
+
+def static(elf: bytes) -> bool:
+    """Whether a 64-bit little-endian ELF program names no loader (PT_INTERP): it runs on any Linux."""
+    if elf[:6] != b"\x7fELF\x02\x01":
+        return False
+    table, = struct.unpack_from("<Q", elf, 32)
+    size, count = struct.unpack_from("<HH", elf, 54)
+    return all(struct.unpack_from("<I", elf, table + i * size)[0] != 3 for i in range(count))
+
+
 def check(archive: Path) -> int:
     m = NAME.match(archive.name)
     if not m:
@@ -79,6 +98,10 @@ def check(archive: Path) -> int:
         for name in EXECUTABLES:
             if name in found and found[name] != 0o755:
                 problems.append(f"{name} has mode {found[name]:04o}, not 0755")
+    # What the app puts into distros and on servers.
+    core = "bin/zookeepr" if platform == "linux" else "linux/zookeepr"
+    if core in found and not static(read(archive, top + core)):
+        problems.append(f"{core} is no static Linux program")
     for p in problems:
         print(f"dist-manifest: {archive.name}: {p}", file=sys.stderr)
     if problems:

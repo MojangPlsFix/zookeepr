@@ -67,7 +67,11 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
     fs::write(roots.claude.join("settings.json"), settings).unwrap();
     fs::write(roots.codex.join("config.toml"), "model = \"o4\" # mine\n").unwrap();
 
-    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Installed; 4]);
+    fs::create_dir_all(&roots.opencode).unwrap();
+    let theirs = "{\n  // mine\n  \"plugin\": [\"theirs\"]\n}\n";
+    fs::write(roots.opencode.join(plugin::CONFIG), theirs).unwrap();
+
+    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Installed; 5]);
     let claude = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
     assert!(
         claude.contains("// mine") && claude.contains("agent report-session claude"),
@@ -89,13 +93,23 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
         fs::read_to_string(roots.pi.join(ext::FILE)).unwrap(),
         ext::text(Harness::Pi)
     );
+    let opencode = hook_file(Hook::TuiPlugin, &roots.opencode);
+    assert_eq!(fs::read_to_string(&opencode).unwrap(), ext::text(Harness::OpenCode));
+    let settings_of = || fs::read_to_string(roots.opencode.join(plugin::CONFIG)).unwrap();
+    assert!(
+        settings_of().contains("\"./plugins/zookeepr-session/tui.js\"") && settings_of().contains("\"theirs\""),
+        "{}",
+        settings_of()
+    );
 
     // Idempotent.
-    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Kept; 4]);
+    assert_eq!(done(&install_all(&roots, Os::Unix, ALL)), vec![Done::Kept; 5]);
     assert_eq!(fs::read_to_string(roots.codex.join("config.toml")).unwrap(), config);
 
     // Off: only ours goes.
-    assert_eq!(done(&remove(&roots)), vec![Done::Removed; 4]);
+    assert_eq!(done(&remove(&roots)), vec![Done::Removed; 5]);
+    assert_eq!(settings_of(), theirs);
+    assert!(!roots.opencode.join("plugins").exists(), "it was not there before");
     assert_eq!(
         fs::read_to_string(roots.claude.join("settings.json")).unwrap(),
         settings
@@ -109,6 +123,62 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
             .contains("report-session")
     );
     assert_eq!(remove(&roots), []);
+}
+
+/// A plugin without its entry in the settings, or an entry without its plugin, is no hook: it is offered again, and a
+/// removal takes what is there.
+#[test]
+fn half_a_plugin_is_completed_or_removed() {
+    let tmp = Scratch::new("hooks-plugin");
+    let roots = roots(tmp.path());
+    let opencode = &[Harness::OpenCode];
+    let part = || inspect(&roots, Os::Unix, Harness::OpenCode).unwrap().0;
+    let file = hook_file(Hook::TuiPlugin, &roots.opencode);
+    let settings = roots.opencode.join(plugin::CONFIG);
+    install_all(&roots, Os::Unix, opencode);
+    assert_eq!(part(), HookPart::Current);
+
+    fs::remove_file(&settings).unwrap();
+    assert_eq!(part(), HookPart::Outdated);
+    assert_eq!(done(&install_all(&roots, Os::Unix, opencode)), [Done::Installed]);
+    fs::remove_file(&file).unwrap();
+    assert_eq!(part(), HookPart::Missing);
+    assert_eq!(done(&remove(&roots)), [Done::Removed]);
+    assert!(!settings.exists(), "it held nothing else");
+    assert_eq!(remove(&roots), []);
+
+    // A file and a folder that were there stay, the folder also when it is a link to an empty one.
+    let plugins = roots.opencode.join("plugins");
+    let own = plugins.join("own.js");
+    fs::create_dir(&plugins).unwrap();
+    fs::write(&own, "mine").unwrap();
+    fs::write(&settings, "{}").unwrap();
+    install_all(&roots, Os::Unix, opencode);
+    assert_eq!(done(&remove(&roots)), [Done::Removed]);
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "{}");
+    assert!(own.is_file() && !file.parent().unwrap().exists());
+    fs::remove_dir_all(&plugins).unwrap();
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&elsewhere, &plugins).unwrap();
+    #[cfg(windows)]
+    super::super::super::scratch::junction(&plugins, &elsewhere);
+    install_all(&roots, Os::Unix, opencode);
+    assert_eq!(done(&remove(&roots)), [Done::Removed]);
+    assert!(plugins.is_dir() && fs::read_dir(&elsewhere).unwrap().next().is_none());
+
+    // The user's own file beside ours stays, and so do settings zookeepr cannot read, with the plugin they list.
+    install_all(&roots, Os::Unix, opencode);
+    let beside = file.with_file_name("notes.md");
+    fs::write(&beside, "mine").unwrap();
+    assert_eq!(done(&remove(&roots)), [Done::Removed]);
+    assert!(beside.is_file() && !file.exists());
+    install_all(&roots, Os::Unix, opencode);
+    fs::write(&settings, "{\"plugin\": [").unwrap();
+    assert!(matches!(part(), HookPart::Failed { ours: true, .. }));
+    assert!(matches!(done(&remove(&roots))[..], [Done::Failed(_)]));
+    assert!(file.is_file());
 }
 
 #[test]

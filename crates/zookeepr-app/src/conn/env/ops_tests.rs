@@ -1,10 +1,14 @@
 //! Worktree, project and usage operations over a live connection: replies, `op` progress and refusals.
 
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
-use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
+use zookeepr_proto::picture::{PictureFormat, PictureKey, PicturePart, TERMINAL_PICTURE};
+use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART};
+use zookeepr_proto::workspace::PROJECT_REMOVE;
+use zookeepr_proto::worktree::WORKTREE_CREATE;
 use zookeepr_proto::worktree::WORKTREE_REMOVE;
 
 use super::*;
+use crate::vm::paste::send::Part;
 use crate::vm::remove::NoticeKind;
 
 #[test]
@@ -118,7 +122,7 @@ fn project_remove_refusal_is_reported() {
     let req = last_request(&rx);
     assert_eq!(
         (req.m.as_str(), req.p.clone()),
-        (PROJECT_REMOVE, json!({"id": "p_00000001"}))
+        (PROJECT_REMOVE, json!({"id": "p_00000001", "force": false}))
     );
     let err = ErrorBody::new(ErrorCode::Busy, "busy");
     assert_eq!(
@@ -240,6 +244,115 @@ fn put_file_answers_with_the_path_or_why_not() {
         "{updates:?}"
     );
     assert!(!c.put_file("t_00000002", "image.png", "aGk=".to_owned()), "no link");
+}
+
+/// Files for a server go with `terminal.put_part`: the first part tells the total and the name, and the paths, the core's
+/// refusal or the link's end comes back for the terminal.
+#[test]
+fn put_part_answers_with_the_paths_or_why_not() {
+    let (mut c, rx, link) = live();
+    let part = |first: bool| Part {
+        total: first.then_some(5),
+        name: first.then(|| "a.png".to_owned()),
+        data: "aGk=".into(),
+        last: !first,
+    };
+    let answer = |result: Result<Vec<String>, String>| {
+        vec![Update::PartPut {
+            terminal: "t_00000001".into(),
+            result,
+        }]
+    };
+    assert!(c.put_part("t_00000001", part(true)));
+    let req = last_request(&rx);
+    assert_eq!(
+        (req.m.as_str(), req.p),
+        (
+            TERMINAL_PUT_PART,
+            json!({"id": "t_00000001", "total": 5, "name": "a.png", "data": "aGk=", "last": false})
+        )
+    );
+    assert_eq!(
+        c.on_item(link, ok(req.id, json!({"paths": []})), 2),
+        answer(Ok(Vec::new()))
+    );
+    assert!(c.put_part("t_00000001", part(false)));
+    let req = last_request(&rx);
+    assert_eq!(req.p, json!({"id": "t_00000001", "data": "aGk=", "last": true}));
+    assert_eq!(
+        c.on_item(link, ok(req.id, json!({"paths": ["/s/a.png"]})), 3),
+        answer(Ok(vec!["/s/a.png".into()]))
+    );
+    assert!(c.put_part("t_00000001", part(true)));
+    let req = last_request(&rx);
+    let refused = Item::Msg(DaemonMsg::Response(Response {
+        id: req.id,
+        reply: Reply::Err(ErrorBody::new(ErrorCode::Unavailable, "the disk is full")),
+    }));
+    assert_eq!(c.on_item(link, refused, 4), answer(Err("the disk is full".into())));
+    // A core that shuts down answers so until its connection ends.
+    assert!(c.put_part("t_00000001", part(true)));
+    let req = last_request(&rx);
+    let ending = Item::Msg(DaemonMsg::Response(Response {
+        id: req.id,
+        reply: Reply::Err(ErrorBody::new(ErrorCode::Busy, "the core is shutting down")),
+    }));
+    let ended = answer(Err("the connection ended".into()));
+    assert_eq!(c.on_item(link, ending, 4), ended);
+    assert!(c.put_part("t_00000001", part(true)));
+    let updates = c.on_item(link, Item::Ended("gone".into()), 5);
+    assert!(
+        updates.contains(&answer(Err("the connection ended".into()))[0]),
+        "{updates:?}"
+    );
+    assert!(!c.put_part("t_00000001", part(true)), "no link");
+}
+
+/// A picture is asked for part by part; none comes back for one the core no longer has, and nothing is said of it.
+#[test]
+fn a_picture_comes_or_not() {
+    let (mut c, rx, link) = live();
+    let key = PictureKey([7; 16]);
+    assert!(c.ask_picture("t_00000001", key, 300));
+    let req = last_request(&rx);
+    let ask = json!({"id": "t_00000001", "key": "07".repeat(16), "from": 300});
+    assert_eq!((req.m.as_str(), req.p), (TERMINAL_PICTURE, ask));
+    let part = PicturePart {
+        format: PictureFormat::Png,
+        width: 4,
+        height: 3,
+        size: 302,
+        data: "aGk=".into(),
+    };
+    let answer = serde_json::to_value(&part).expect("json");
+    let updates = c.on_item(link, ok(req.id, answer), 2);
+    assert_eq!(updates, [Update::Picture { key, part: Some(part) }]);
+    assert!(c.ask_picture("t_00000001", key, 0));
+    let refused = Item::Msg(DaemonMsg::Response(Response {
+        id: last_request(&rx).id,
+        reply: Reply::Err(ErrorBody::new(ErrorCode::NotAvailable, "gone")),
+    }));
+    assert_eq!(c.on_item(link, refused, 3), [Update::Picture { key, part: None }]);
+    assert!(!c.ask_picture("p_1", key, 0), "a tab without a terminal");
+    c.on_item(link, Item::Ended("gone".into()), 4);
+    assert!(!c.ask_picture("t_00000001", key, 0), "no link");
+}
+
+/// A cell's size goes to the core when it changes, and to the next one on connecting.
+#[test]
+fn a_new_cell_size_is_told() {
+    let (mut c, rx, link) = live();
+    let cell = c.display.cell;
+    sent(&rx);
+    c.set_cell(cell, [9, 9]);
+    assert_eq!(sent(&rx).len(), 0);
+    c.set_cell([18, 40], [90, 30]);
+    let req = last_request(&rx);
+    assert_eq!((req.m.as_str(), &req.p["cell"]), ("display.set", &json!([18, 40])));
+    assert_eq!(req.p["grid"], json!([90, 30]));
+    c.on_item(link, Item::Ended("gone".into()), 4);
+    c.set_cell([9, 20], [90, 30]);
+    assert_eq!(c.display.cell, [9, 20]);
 }
 
 /// `agent.mark_unread` is offered only with a core that lists the feature: an alpha 2 core does not.

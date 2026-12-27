@@ -86,7 +86,7 @@ zk_journey! {
                 std::thread::sleep(zookeepr_testkit::POLL);
             }
             // `workspace.json` is at schema 3 (older documents are migrated).
-            for (name, version) in [("workspace.json", 3), ("core.json", 1), ("ui.json", 1)] {
+            for (name, version) in [("workspace.json", 3), ("core.json", 1), ("ui.json", 2)] {
                 let text = std::fs::read_to_string(dir.join(name)).must(name);
                 let doc: Value = serde_json::from_str(&text).must(name);
                 assert_eq!(doc["version"], version, "{name}: {doc}");

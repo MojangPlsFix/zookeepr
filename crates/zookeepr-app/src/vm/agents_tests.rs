@@ -67,6 +67,7 @@ impl Env {
             id: self.id,
             label: self.label,
             stale: self.stale,
+            known_ms: 0,
             projects: &self.projects,
             worktrees: &self.worktrees,
             terminals: &self.terminals,
@@ -738,4 +739,32 @@ fn the_lists_are_drawn_again_only_for_what_they_draw() {
         sessions(&[env.lists()])
     };
     assert!(!drawn_alike((&two(1, 2), NOW), (&two(2, 1), NOW)));
+}
+
+/// AC-SSH-67: an agent of a server that says it waits since 1970 stands behind this computer's that waited before the app
+/// started, keeps its place among its server's, and the user reads the time it gives.
+#[test]
+fn a_server_is_not_first_by_claiming_an_old_time() {
+    const BUILD: &str = "ssh:build";
+    let blocked = |env, id, ago| tab(env, id, "/src", "claude", Some("claude"), Some(("blocked", ago, "")));
+    let server = [
+        blocked(BUILD, "t_later", 180),
+        blocked(BUILD, "t_forever", NOW / MIN),
+        blocked(BUILD, "t_since", 5),
+    ];
+    let own = [blocked(UB, "t_before", 60), blocked(UB, "t_after", 7)];
+    let lists = |id, known_ms, terminals| EnvLists {
+        id,
+        label: id,
+        stale: false,
+        known_ms,
+        projects: &[],
+        worktrees: &[],
+        terminals,
+    };
+    let all = sessions(&[lists(BUILD, NOW - 10 * MIN, &server), lists(UB, 0, &own)]);
+    let order: Vec<&str> = attention(&all).iter().map(|s| s.tab.as_str()).collect();
+    assert_eq!(order, ["t_before", "t_forever", "t_later", "t_after", "t_since"]);
+    assert_eq!(next_blocked(&all, None).map(|s| s.tab.as_str()), Some("t_before"));
+    assert_eq!(all[0].age(NOW).as_deref(), Some("3h"));
 }

@@ -7,6 +7,9 @@ use std::fmt::Display;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+/// How many kinds are logged: a core names the events itself.
+const KINDS_MAX: usize = 100;
+
 /// The kinds already logged.
 #[derive(Debug, Default)]
 pub(super) struct Skipped(BTreeSet<String>);
@@ -14,7 +17,7 @@ pub(super) struct Skipped(BTreeSet<String>);
 impl Skipped {
     /// A `kind` was skipped because of `why`: logged the first time only. Returns whether it was.
     pub(super) fn note(&mut self, kind: &str, why: &dyn Display) -> bool {
-        if self.0.contains(kind) {
+        if self.0.len() >= KINDS_MAX || self.0.contains(kind) {
             return false;
         }
         tracing::warn!(target: "conn", "skipping a {kind} from the core that this build cannot read: {why}");
@@ -54,5 +57,7 @@ mod tests {
         assert!(skipped.note("other", &"new kind"));
         assert_eq!(skipped.rows::<u8>("list", json!({"no": "list"})), None);
         assert!(!skipped.note("list", &"already logged"));
+        let logged = (0..2 * KINDS_MAX).filter(|n| skipped.note(&n.to_string(), &"invented"));
+        assert_eq!(logged.count(), KINDS_MAX - 3);
     }
 }

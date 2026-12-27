@@ -50,7 +50,7 @@ impl Render for GlyphScene {
                     .iter()
                     .enumerate()
                     .filter_map(|(i, s)| match s.glyph {
-                        StatusGlyph::Icon(icon) => Some((format!("status{i}"), icon.source())),
+                        StatusGlyph::Icon(icon) => Some((format!("status{i}"), icon.source()?)),
                         StatusGlyph::Text(_) => None,
                     }),
             )

@@ -35,7 +35,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once, PoisonError, Weak, mpsc};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -63,10 +63,10 @@ use env::user_env;
 pub use foreground::Processes;
 #[cfg(test)]
 pub(crate) use foreground::snapshots;
-use foreground::{family, read_process};
+use foreground::{created, family, household, read_process};
 
 use super::win_plan;
-use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn, escalation};
+use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Shell, Size, Spawn, escalation};
 
 mod adopt;
 mod conpty;
@@ -277,8 +277,7 @@ impl Pty {
         let console = Console::create(api, spec.size, &in_read, &out_write)?;
         // The console host holds its own duplicates: from here on its end of each pipe is the only one.
         drop((in_read, out_write));
-        let job = kill_on_close_job()?;
-        let (process, pid) = start(&console, &job, &application, &mut line, &block, &cwd)?;
+        let (process, pid, job) = start(&console, &application, &mut line, &block, &cwd)?;
         let shared = Arc::new(Shared {
             pid,
             process,
@@ -337,11 +336,6 @@ impl Pty {
         foreground_of(self.shared.pid, proc, seen)
     }
 
-    /// A handle on the program in front that never keeps the terminal open.
-    pub fn front(&self) -> Front {
-        Front(Arc::downgrade(&self.shared))
-    }
-
     /// Starts killing the program: the console closes now (`CTRL_CLOSE_EVENT` to everything attached). The caller
     /// drives [`Kill::poll`] with its clock for the job's termination after [`KILL_GRACE`].
     pub fn kill(&self, now: Instant) -> Kill {
@@ -359,22 +353,15 @@ pub fn foreground_of(pid: u32, _proc: &Path, seen: &Processes) -> io::Result<For
     read_process(win_plan::in_front(pid, &family(pid, seen)))
 }
 
-/// [`Front::pid`] of the program `pid` a PTY holder runs.
-pub fn front_of(pid: u32) -> Option<u32> {
-    let front = win_plan::in_front(pid, &family(pid, &Processes::default()));
-    (front != pid).then_some(front)
+/// The names of what `shell` started and runs beside the program in front, and what else is in the terminal's job without
+/// anyone above it ([`win_plan::behind`]). At its prompt the newest of what it started is the one in front.
+pub fn jobs_of(shell: Shell, _proc: &Path, seen: &Processes) -> Vec<String> {
+    win_plan::behind(shell.pid, &household(shell.pid, seen), shell.known)
 }
 
-/// The program in front of a terminal's own program, read on demand.
-pub struct Front(Weak<Shared>);
-
-impl Front {
-    /// The process [`win_plan::in_front`] picks while it is not the terminal's own program (a command its shell
-    /// runs); `None` while the program itself is in front, and once the terminal is gone.
-    pub fn pid(&self) -> Option<u32> {
-        let shared = self.0.upgrade()?;
-        front_of(shared.pid)
-    }
+/// Everything ends with its terminal's job here, so [`jobs_of`] names it.
+pub fn detached(_: &[Shell], _: &[u32], _: &[u32], _: &Path, _: &Processes) -> Vec<String> {
+    Vec::new()
 }
 
 impl Drop for Pty {
@@ -486,10 +473,16 @@ fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     }
 }
 
+/// The name of the job of the terminal whose program is `pid`, started at `started`: the core finds the job of a holder's
+/// terminal by it. Known in this login only.
+fn job_name(pid: u32, started: u64) -> Vec<u16> {
+    wide(OsStr::new(&format!("Local\\zookeepr-terminal-{pid}-{started}")))
+}
+
 /// A job that kills everything in it when its last handle closes and lets members break away explicitly.
-fn kill_on_close_job() -> io::Result<OwnedHandle> {
-    // SAFETY: no name and default security; the new handle is owned only here.
-    let job = unsafe { CreateJobObjectW(null(), null()) };
+fn kill_on_close_job(name: &[u16]) -> io::Result<OwnedHandle> {
+    // SAFETY: a NUL-terminated name and default security; the handle is owned only here.
+    let job = unsafe { CreateJobObjectW(null(), name.as_ptr()) };
     if job.is_null() {
         return Err(io::Error::last_os_error());
     }
@@ -510,16 +503,15 @@ fn kill_on_close_job() -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-/// Starts the program on `console`, suspended; puts it in `job`; then lets it run. Its std handles are null, so
+/// Starts the program on `console`, suspended; puts it in a job of its own; then lets it run. Its std handles are null, so
 /// it gets the console's and never the daemon's.
 fn start(
     console: &Console,
-    job: &OwnedHandle,
     application: &[u16],
     line: &mut [u16],
     block: &[u16],
     cwd: &[u16],
-) -> io::Result<(OwnedHandle, u32)> {
+) -> io::Result<(OwnedHandle, u32, OwnedHandle)> {
     let Some(hpc) = *console.handle() else {
         return Err(io::Error::other("the pseudo console is closed"));
     };
@@ -569,19 +561,24 @@ fn start(
     drop(attributes);
     // SAFETY: both handles are new and owned only here.
     let (process, thread) = unsafe { (owned(info.hProcess), owned(info.hThread)) };
-    // SAFETY: both handles are valid; the child has not run a single instruction yet.
-    let joined = check(unsafe { AssignProcessToJobObject(raw(job), raw(&process)) })
+    let started = created(&process).unwrap_or_default();
+    let joined = kill_on_close_job(&job_name(info.dwProcessId, started)).and_then(|job| {
+        // SAFETY: both handles are valid; the child has not run a single instruction yet.
+        check(unsafe { AssignProcessToJobObject(raw(&job), raw(&process)) })?;
         // SAFETY: `thread` is the child's suspended main thread.
-        .and_then(|()| match unsafe { ResumeThread(raw(&thread)) } {
+        match unsafe { ResumeThread(raw(&thread)) } {
             u32::MAX => Err(io::Error::last_os_error()),
-            _ => Ok(()),
-        });
-    if let Err(error) = joined {
-        // SAFETY: `process` is valid; ending a child that never ran.
-        unsafe { TerminateProcess(raw(&process), 1) };
-        return Err(error);
+            _ => Ok(job),
+        }
+    });
+    match joined {
+        Ok(job) => Ok((process, info.dwProcessId, job)),
+        Err(error) => {
+            // SAFETY: `process` is valid; ending a child that never ran.
+            unsafe { TerminateProcess(raw(&process), 1) };
+            Err(error)
+        }
     }
-    Ok((process, info.dwProcessId))
 }
 
 /// An initialised attribute list, deleted on drop (its storage is freed by its owner afterwards).

@@ -77,15 +77,17 @@ impl Driver {
                         .map(|t| t.title.as_str());
                     let mirror = r.terminal_view(&id).map(|v| {
                         let v = v.read(cx);
-                        (v.paints(), v.holds_render(), v.text(SCREEN_LINES).unwrap_or_default())
+                        let text = v.text(SCREEN_LINES).unwrap_or_default();
+                        (v.paints(), v.holds_render(), v.pictures_drawn(), text)
                     });
                     tab_entry(
                         &id,
                         title,
                         active.as_deref() == Some(id.as_str()),
-                        mirror.as_ref().map(|(paints, render, text)| MirrorFacts {
+                        mirror.as_ref().map(|(paints, render, pictures, text)| MirrorFacts {
                             paints: *paints,
                             render: *render,
+                            pictures: *pictures,
                             text,
                         }),
                     )
@@ -186,8 +188,15 @@ impl Driver {
                 rows.iter().map(row).collect::<Vec<Value>>()
             });
             let dialog = r.dialog(cx).map(|d| {
-                json!({"title": d.title, "body": d.body, "action": d.confirm, "option": d.option,
+                json!({"title": d.title, "body": r.dialog_body(cx), "action": d.confirm, "option": d.option.as_ref().map(|choice| &choice.label),
                        "alternate": d.alternate.as_ref().map(|a| a.label.clone())})
+            });
+            // What the field holds is told to nobody.
+            let ask = r.ask_view().map(|view| {
+                let sheet = view.read(cx).sheet();
+                json!({"title": sheet.title, "body": sheet.body, "quote": sheet.quote, "again": sheet.again,
+                       "facts": sheet.facts, "command": sheet.command, "field": sheet.field.map(|f| f.name),
+                       "confirm": sheet.confirm, "cancel": sheet.cancel})
             });
             let notice = r
                 .notice()
@@ -260,6 +269,7 @@ impl Driver {
                 "selected_worktree": tree.selected().map(|w| w.id.as_str()),
                 "zoom": {"terminal": r.zoom().terminal.step(), "ui": r.zoom().ui.step()},
                 "dialog": dialog,
+                "ask": ask,
                 "skills": skills,
                 "errors": {"unseen": unseen, "rows": error_rows},
                 "notice": notice,

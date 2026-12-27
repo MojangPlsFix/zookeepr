@@ -146,7 +146,7 @@ fn ac_term_10_dropped_files_paste_their_paths_in_the_distro() {
             assert!(t.take_sent().is_empty());
             assert_eq!(
                 t.take_events(),
-                [TerminalEvent::PasteNotice(
+                [TerminalEvent::Refused(
                     "Can't paste a file from Debian into a terminal in Ubuntu.".into()
                 )]
             );
@@ -161,10 +161,46 @@ fn ac_term_10_dropped_files_paste_their_paths_in_the_distro() {
             assert!(t.take_sent().is_empty());
             assert_eq!(
                 t.take_events(),
-                [TerminalEvent::PasteNotice(
+                [TerminalEvent::Refused(
                     r#"Can't paste C:\%PATH%.txt into cmd: it would change its % ! ^ or "."#.into()
                 )]
             );
+        },
+    );
+}
+
+/// AC-SSH-58: a server has none of this computer's files: a drop and a picture go to the host with their real paths, whatever the
+/// core takes, and the paths there are pasted in the form the program in front reads.
+#[test]
+fn a_drop_on_a_server_is_sent_not_typed() {
+    case(
+        "a_drop_on_a_server_is_sent_not_typed",
+        None,
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("\x1b[?2004h");
+            t.set_target(PasteTarget::new(
+                "ssh:build",
+                "/bin/tcsh",
+                true,
+                None,
+                Some(Harness::Claude),
+                false,
+            ));
+            let dropped = [r"C:\Users\me\a b.png", r"\\nas\x"];
+            t.drop_files(&dropped, 2, 1);
+            t.set_clipboard_item(png());
+            t.driver.keys("ctrl-v");
+            assert!(t.take_sent().is_empty());
+            let events = t.take_events();
+            let [TerminalEvent::SendFiles(sent), TerminalEvent::PasteImage(_)] = &events[..] else {
+                panic!("{events:?}");
+            };
+            assert_eq!(*sent, dropped.map(PathBuf::from));
+            t.update(|v, cx| v.paste_sent_files(&["/h/it's.png".to_owned(), "/h/b".to_owned()], cx));
+            assert_eq!(t.take_sent(), [b"\x1b[200~/h/it\\'s.png /h/b \x1b[201~".to_vec()]);
         },
     );
 }

@@ -100,7 +100,8 @@ impl DaemonHandle {
         self.pid == other.pid && self.start_time == other.start_time
     }
 
-    /// SIGKILL (Windows: `TerminateProcess`).
+    /// SIGKILL (Windows: `TerminateProcess`), and until it has exited: a dying core still holds `core.lock`, so a test
+    /// that ends at once would send `core stop` to a core that is gone, which starts another for the holder's terminals.
     #[track_caller]
     pub fn kill9(&self) {
         assert!(
@@ -109,6 +110,11 @@ impl DaemonHandle {
             self.pid
         );
         journey::record("kill9", serde_json::json!({"pid": self.pid}));
+        let start = Instant::now();
+        while self.is_alive() {
+            assert!(start.elapsed() < PATIENCE, "daemon {} survives SIGKILL", self.pid);
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// SIGKILL of the core, then of every PTY holder of its home: the terminals are lost as in a reboot or a holder

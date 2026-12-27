@@ -14,6 +14,7 @@ branches that still collide fails here (pre-commit, pre-merge-commit and CI's te
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,11 +63,11 @@ def branch_ids(root: Path, area: str) -> dict[str, str]:
     refs = [r for r in refs if not r.endswith("/HEAD")]
     if not refs:
         return {}
-    r = subprocess.run(["git", "grep", "-h", "-o", "-E", rf"^(\| *|#{{2,6}} )AC-{area}-[0-9]+[a-z]?\b", *refs, "--",
+    r = subprocess.run(["git", "grep", "-o", "-E", rf"^(\| *|#{{2,6}} )AC-{area}-[0-9]+[a-z]?\b", *refs, "--",
                         *SOURCES], cwd=root, capture_output=True, text=True)
     found: dict[str, str] = {}
     for line in r.stdout.splitlines():
-        ref, _, text = line.partition(":")
+        ref, _, text = line.split(":", 2)  # `<ref>:<path>:<match>`
         m = DEFINITION.match(text)
         if m:
             found.setdefault(m.group(1), ref)
@@ -127,6 +128,15 @@ def selftest() -> int:
         failures.append("next_id of a new area is not 01")
     if next_id("CORE", {"AC-CORE-99", "AC-CORE-100a"}) != "AC-CORE-101":
         failures.append("next_id ignores a suffixed id or three digits")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "docs/acceptance").mkdir(parents=True)
+        (root / "docs/acceptance/a.md").write_text("| AC-CORE-07 | x |\n")
+        for args in (["init", "-q", "-b", "agent/other"], ["add", "."], ["commit", "-q", "-m", "x"]):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null", *args],
+                           cwd=root, check=True)
+        if branch_ids(root, "CORE") != {"AC-CORE-07": "agent/other"}:
+            failures.append(f"an id on another branch not found: {branch_ids(root, 'CORE')}")
     for f in failures:
         print(f"ac-ids: selftest: {f}", file=sys.stderr)
     if failures:

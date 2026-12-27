@@ -301,7 +301,7 @@ impl Shared {
     /// An app shows this environment: the publishers whose answer ran out are asked in the background, so the page has
     /// it when it opens. No timer: an environment nobody looks at asks nothing.
     pub(crate) fn agents_viewed(self: &Arc<Self>) {
-        let visible = self.hub.app_view().is_some_and(|view| view.visible);
+        let visible = self.hub.any_view(|view| view.visible);
         if !visible || !self.updates.online() || !checks(self) {
             return;
         }

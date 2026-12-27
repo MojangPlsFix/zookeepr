@@ -327,3 +327,32 @@ fn refresh_runs_read_only_commands() {
     settle("the last refresh", n, || lists(&inst, &repo.root));
     assert_read_only(&inst);
 }
+
+/// AC-SSH-88: two computers on one core, each at its own project. Both stay fresh, whichever got the focus last.
+#[test]
+fn the_projects_of_two_apps_are_both_refreshed() {
+    let Setup {
+        inst, repo, project, ..
+    } = setup();
+    let other = Repo::new(&inst.path("u"));
+    let added = ok(&inst, &["project", "add", &s(&other.root), "--name", "other"]);
+    settle("the second add's", 2, || lists(&inst, &other.root));
+    let counts = || (lists(&inst, &repo.root), lists(&inst, &other.root));
+    let [mut desk, mut laptop] = [(); 2].map(|()| {
+        let mut app = TestApp::connect(&inst);
+        app.subscribe();
+        app
+    });
+    view(&mut desk, true, &project);
+    settle("the desk's focus", 3, || counts().0);
+    view(&mut laptop, true, &added["id"]);
+    settle("the laptop's focus", 3, || counts().1);
+    inst.clock().advance(Duration::from_secs(60));
+    settle("the desk's project by the timer", 4, || counts().0);
+    settle("the laptop's project by the timer", 4, || counts().1);
+
+    view(&mut laptop, false, &added["id"]);
+    inst.clock().advance(Duration::from_secs(60));
+    settle("the desk's goes on", 5, || counts().0);
+    settle("nobody looks at the laptop's", 4, || counts().1);
+}

@@ -79,6 +79,7 @@ must_exclude = [
   "crates/zookeepr-app/src/vm/mod.rs",
 ]
 T
+    printf '# comment\ncrates/zookeepr-app/src/vm/**/*.rs\n' >"$d/ci/mutants-critical.txt"
 }
 mkfx "$work/ok"
 check_py --root "$work/ok" >/dev/null || check "the scratch workspace fails the scope check"
@@ -91,6 +92,10 @@ mkfx "$work/unclassified"
 printf 'pub mod vm;\npub mod io;\npub mod fresh;\n' >"$work/unclassified/crates/zookeepr-app/src/lib.rs"
 printf 'pub fn g() -> u8 { 2 }\n' >"$work/unclassified/crates/zookeepr-app/src/fresh.rs"
 expect_fail unclassified 'fresh.rs: top-level module .* neither must_include nor must_exclude' --root "$work/unclassified"
+
+mkfx "$work/critical"
+echo 'crates/zookeepr-app/src/vm/gone.rs' >>"$work/critical/ci/mutants-critical.txt"
+expect_fail critical 'vm/gone.rs: ci/mutants-critical.txt names no file' --root "$work/critical"
 
 mkfx "$work/dropped"
 sed -i 's|^pub mod tabs;|// not declared|' "$work/dropped/crates/zookeepr-app/src/vm/mod.rs"

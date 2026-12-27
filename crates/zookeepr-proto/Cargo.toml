@@ -14,6 +14,8 @@ workspace = true
 # JSON messages on stream 0 and JSON frame payloads (PLAN §Protocol).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# `ssh_ask.rs`: what the user answers `ssh` is wiped from memory. Already in the tree (the core uses it).
+zeroize = "1"
 
 [dev-dependencies]
 # Codec and handshake properties (testing/E2E.md INT-01); fork/timeout off: pure in-process tests.

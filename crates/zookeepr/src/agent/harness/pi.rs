@@ -7,18 +7,20 @@ use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
 
-use super::{Hook, Published, Spec, Unrecorded, Updates, Version, session_id_launch, words};
+use super::{Hook, Published, SessionId, Spec, Unrecorded, Updates, Version, operand_prompt, session_id_launch, words};
 use crate::agent::hooks::Roots;
 
 pub(super) const SPEC: Spec = Spec {
     key: "pi",
     name: "Pi",
     app_ids: &["pi"],
-    min_version: Version(1, 1, 0),
+    min_versions: &[Version(1, 1, 0)],
+    reports_done: true,
     launch: session_id_launch,
+    prompt: operand_prompt,
     resume: |value| words(&["--session", value]),
     resumes_by_path: true,
-    owns_session_id: true,
+    session_id: SessionId::Launch,
     uuid_sessions: false,
     unrecorded: Unrecorded::Invalid,
     transcript: None,

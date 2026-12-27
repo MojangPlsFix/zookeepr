@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use super::check::{Problem, check};
 use super::edit::{Edit, EditError, Key, change};
+use super::servers::{self, Listed, Step};
 use super::{Config, ConfigDiff, FILE_NAME, TEMPLATE};
 
 /// What tells one state of the file from another without reading it. The size and the file a link leads to count
@@ -238,6 +239,19 @@ pub enum ChangeError {
     NotSaved(String),
 }
 
+fn mistake() -> ChangeError {
+    ChangeError::NotSaved(format!("{FILE_NAME} has a mistake. Fix it first"))
+}
+
+fn not_edited(e: EditError) -> ChangeError {
+    match e {
+        EditError::Unparsable(_) => mistake(),
+        EditError::ByHand => ChangeError::NotSaved(format!(
+            "change it in {FILE_NAME}, which sets it in a form this page does not"
+        )),
+    }
+}
+
 /// What triggered a reload check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
@@ -344,10 +358,36 @@ impl<F: ConfigFs> ConfigLoader<F> {
     /// they wrote, so an edit from outside is neither lost nor decided against unseen. True when the file was written:
     /// the settings in force follow with the next [`ConfigLoader::check`].
     pub fn change(&self, path: &str, edit: impl Fn(&Config) -> Result<Edit, String>) -> Result<bool, ChangeError> {
+        self.rewrite(|text, now| {
+            let value = match edit(now).map_err(ChangeError::Refused)? {
+                Edit::Keep => return Ok(None),
+                Edit::Set(value) => Some(value),
+                Edit::Reset => None,
+            };
+            change(text, Key::at(path), value.as_ref())
+                .map(Some)
+                .map_err(not_edited)
+        })
+    }
+
+    /// [`ConfigLoader::change`] for `[servers]`: what `edit` makes of the entries the file has now, in one write.
+    pub fn change_servers(&self, edit: impl Fn(&Listed) -> Result<Vec<Step>, String>) -> Result<bool, ChangeError> {
+        self.rewrite(|text, now| {
+            let steps = edit(&now.listed(text)).map_err(ChangeError::Refused)?;
+            servers::apply(text, &steps, &now.environments)
+                .map(Some)
+                .map_err(not_edited)
+        })
+    }
+
+    /// Writes what `make` makes of the file's text and settings as they are now; `None` leaves it.
+    fn rewrite(
+        &self,
+        make: impl Fn(&str, &Config) -> Result<Option<String>, ChangeError>,
+    ) -> Result<bool, ChangeError> {
         let file = self.paths.file();
         let not_saved = |e: io::Error| ChangeError::NotSaved(e.to_string());
         let unread = |e: io::Error| ChangeError::NotSaved(format!("{FILE_NAME} cannot be read ({e})"));
-        let mistake = || ChangeError::NotSaved(format!("{FILE_NAME} has a mistake. Fix it first"));
         for _ in 0..CHANGE_ROUNDS {
             self.ensure_template().map_err(ChangeError::NotSaved)?;
             let stamp = self.fs.stamp(file).map_err(unread)?;
@@ -355,20 +395,9 @@ impl<F: ConfigFs> ConfigLoader<F> {
                 continue;
             };
             let now = check(&text, &self.config, &self.actions).map_err(|_| mistake())?;
-            let value = match edit(&now.config).map_err(ChangeError::Refused)? {
-                Edit::Keep => return Ok(false),
-                Edit::Set(value) => Some(value),
-                Edit::Reset => None,
-            };
-            let new = change(&text, Key::at(path), value.as_ref()).map_err(|e| match e {
-                EditError::Unparsable(_) => mistake(),
-                EditError::ByHand => ChangeError::NotSaved(format!(
-                    "change it in {FILE_NAME}, which sets it in a form this page does not"
-                )),
-            })?;
-            if new == text {
+            let Some(new) = make(&text, &now.config)?.filter(|new| *new != text) else {
                 return Ok(false);
-            }
+            };
             if self.fs.replace(file, &stamp, &new).map_err(not_saved)? {
                 return Ok(true);
             }

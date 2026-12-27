@@ -199,16 +199,17 @@ impl TerminalView {
         };
         let line = links::as_painted(line, frame, self.painter.over(), offset);
         let on = &line.cells[line.at];
+        let on_server = self.target().server.is_some();
         // An address longer than any that opens is a link all the same: its text is not taken instead.
         let link = match self.term.hyperlink((on.x, on.y), usize::MAX)? {
-            None => links::from_text(&line),
+            None => links::from_text(&line, on_server),
             Some(url) => {
                 let target = url.clone();
                 let same = |c: &LineCell| {
                     let url = self.term.hyperlink((c.x, c.y), target.len());
                     matches!(url, Ok(Some(url)) if url == target)
                 };
-                links::from_osc8(&line, url, same)
+                links::from_osc8(&line, url, on_server, same)
             }
         };
         Ok(link.map(|link| link.seen(offset, self.grid.1, self.covered_rows())))
@@ -265,7 +266,11 @@ impl TerminalView {
         // The pointer may be gone with Ctrl or the focus, and what the press was on stands.
         let same = self.pointer.is_none() || self.shown_at(at).is_some_and(|s| s.url == pressed.url);
         if same && self.viewport_cell(at).is_some_and(|cell| pressed.covers(cell)) {
-            cx.emit(TerminalEvent::OpenLink(pressed.url));
+            let refused = self
+                .target()
+                .server
+                .and_then(|server| links::refused(&pressed.url, &server));
+            cx.emit(refused.map_or(TerminalEvent::OpenLink(pressed.url), TerminalEvent::Refused));
         }
         true
     }
@@ -283,12 +288,15 @@ impl TerminalView {
             return None;
         }
         let cell = self.cells?.grid.cell;
+        let server = self.target().server;
         let pointer = self.pointer.as_mut()?;
         let link = pointer.link.as_ref().filter(|l| pointer.hint || l.tell)?;
         let (first, last) = (link.spans.first()?, link.spans.last()?);
-        let tip = pointer
-            .tip
-            .get_or_insert_with(|| link_tooltip(link.tell.then(|| link.told()), cx));
+        let tip = pointer.tip.get_or_insert_with(|| {
+            let refused = server.and_then(|server| links::refused(&link.url, &server));
+            let hint = refused.unwrap_or_else(|| links::OPEN_HINT.to_owned());
+            link_tooltip(link.tell.then(|| link.told()), hint, cx)
+        });
         let left = self.origin.x + cell.width * first.from as f32;
         let above = self.origin.y + cell.height * first.row as f32 - px(TIP_GAP);
         let below = self.origin.y + cell.height * (last.row + 1) as f32 + px(TIP_GAP);

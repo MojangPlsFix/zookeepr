@@ -21,7 +21,7 @@
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::worktree::{BranchKept, WorktreeRemoved};
 
-use crate::vm::close::{Action, Alternate, Dialog, TITLE_BLOCKED, TITLE_RUNNING, TITLE_WORKING};
+use crate::vm::close::{Action, Alternate, Choice, Dialog, TITLE_BLOCKED, TITLE_RUNNING, TITLE_WORKING};
 use crate::vm::status::counts_blocked;
 use crate::vm::tabs::{Harness, TabStatus};
 
@@ -78,7 +78,7 @@ pub struct RunningTab<'a> {
     pub harness: Harness,
     /// The agent state (`None` for a plain shell).
     pub status: Option<TabStatus>,
-    /// The program a shell runs in front, when it is not the shell itself.
+    /// A program that ends with it ([`crate::vm::close::running_program`]).
     pub foreground_child: Option<&'a str>,
 }
 
@@ -132,27 +132,29 @@ pub fn worktree_dialog(facts: &WorktreeFacts<'_>) -> Dialog {
             }),
         })),
         decline: None,
-        option,
+        option: option.map(|label| Choice { label, body: None }),
     }
 }
 
 /// The confirmation before removing worktree `name` stops what runs in its `tabs`: the close-tab question for the
-/// most urgent one (a blocked agent, a working agent, a program in front of a shell; AC-TABS-20), `stops` ending
+/// most urgent one (a blocked agent, a working agent, a program of a shell; AC-TABS-20), `stops` ending
 /// its sentence, `confirm` and `action` on the red button; `None` when nothing asks.
 fn stop_dialog(name: &str, tabs: &[RunningTab<'_>], stops: &str, confirm: &str, action: Action) -> Option<Dialog> {
-    let ask = |t: &RunningTab<'_>| match (t.harness, t.status) {
-        (Harness::Shell, _) => t
-            .foreground_child
-            .filter(|c| !c.is_empty())
-            .map(|c| (2, TITLE_RUNNING, format!("{c} is still running in {name}."))),
+    let ask = |t: &RunningTab<'_>| match t.status.filter(|_| t.harness != Harness::Shell) {
         // An unseen error is blocked too (D39), as the core's busy guard sees it.
-        (h, Some(s)) if counts_blocked(s) => Some((
+        Some(s) if counts_blocked(s) => Some((
             0,
             TITLE_BLOCKED,
-            format!("{} is waiting for input in {name}.", h.name()),
+            format!("{} is waiting for input in {name}.", t.harness.name()),
         )),
-        (h, Some(TabStatus::Working)) => Some((1, TITLE_WORKING, format!("{} is still working in {name}.", h.name()))),
-        _ => None,
+        Some(TabStatus::Working) => Some((
+            1,
+            TITLE_WORKING,
+            format!("{} is still working in {name}.", t.harness.name()),
+        )),
+        _ => t
+            .foreground_child
+            .map(|c| (2, TITLE_RUNNING, format!("{c} is still running in {name}."))),
     };
     let (_, title, sentence) = tabs.iter().filter_map(ask).min_by_key(|(rank, ..)| *rank)?;
     Some(Dialog {
@@ -295,12 +297,6 @@ pub fn create_failed(branch: &str, message: &str) -> Notice {
 pub fn spawn_failed(agent: bool, message: &str) -> Notice {
     let what = if agent { "start the agent" } else { "open the terminal" };
     Notice::new(NoticeKind::Error, format!("Could not {what}: {message}"))
-}
-
-/// "Quit and stop all terminals" stays open: these cores did not stop, each with the reason.
-pub fn not_stopped(failed: &[(String, String)]) -> Notice {
-    let failed: Vec<String> = failed.iter().map(|(env, why)| format!("{env}: {why}")).collect();
-    Notice::new(NoticeKind::Error, format!("Could not stop {}", failed.join("; ")))
 }
 
 /// `copy.notice_remove_failed`: a project or worktree the core did not remove.
@@ -458,7 +454,10 @@ mod tests {
                 action: Action::HideWorktree(hide(false)),
             }))
         );
-        assert_eq!(d.option.as_deref(), Some("Also delete branch feat/login"));
+        assert_eq!(
+            d.option.as_ref().map(|choice| choice.label.as_str()),
+            Some("Also delete branch feat/login")
+        );
         // The checkbox applies to Delete only.
         assert_eq!(
             d.action_for(Resolution::Confirmed, true),
@@ -515,6 +514,9 @@ mod tests {
             None,
             "an idle shell or agent stops silently"
         );
+        let behind = [tab(Harness::Claude, Some(TabStatus::Idle), Some("npm"))];
+        let asked = hide_step(&hide(false), &behind).expect("a job behind an idle agent");
+        assert!(asked.body.starts_with("npm is still running in Login rework."));
         let running = [
             tab(Harness::Shell, None, Some("npm")),
             tab(Harness::Shell, None, Some("vim")),
@@ -747,11 +749,6 @@ mod tests {
         assert_eq!(
             spawn_failed(false, "no pty").text,
             "Could not open the terminal: no pty"
-        );
-        let stopped = not_stopped(&[("native".into(), "busy".into()), ("wsl:A".into(), "gone".into())]);
-        assert_eq!(
-            (stopped.kind, stopped.text.as_str()),
-            (NoticeKind::Error, "Could not stop native: busy; wsl:A: gone")
         );
     }
 

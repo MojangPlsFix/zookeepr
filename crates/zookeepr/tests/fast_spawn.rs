@@ -88,10 +88,13 @@ fn required_vars_set() {
         ("ZOOKEEPR_BIN_DIR", bin),
         ("PATH", "/opt/zk/core/0.1.0-abcd1234:/usr/bin:/bin"),
         ("HOME", "/home/u"),
+        ("PI_FORCE_IMAGE_PROTOCOL", "kitty"),
+        ("PI_KITTY_PLACEHOLDERS", "1"),
+        ("PI_IMAGE_PROTOCOL", "kitty"),
     ] {
         assert_eq!(get(&env, key), [value], "{key} in {env:?}");
     }
-    assert_eq!(env.len(), 10, "{env:?}");
+    assert_eq!(env.len(), 13, "{env:?}");
     for cut in ["ZOOKEEPR_ROOT_PATH", "ZOOKEEPR_WORKTREE_PATH", "ZOOKEEPR_WORKTREE_NAME"] {
         assert!(get(&env, cut).is_empty());
     }
@@ -147,6 +150,9 @@ fn stale_vars_stripped() {
             "PSModulePath",
             "ZOOKEEPR_HOME",
             "PATH",
+            "PI_FORCE_IMAGE_PROTOCOL",
+            "PI_KITTY_PLACEHOLDERS",
+            "PI_IMAGE_PROTOCOL",
             "TERM",
             "COLORTERM",
             "TERM_PROGRAM",
@@ -166,6 +172,16 @@ fn stale_vars_stripped() {
     );
 }
 
+/// What the user set about pictures stands.
+#[test]
+fn a_users_word_on_pictures_stands() {
+    let base = [("PI_FORCE_IMAGE_PROTOCOL", "none"), ("PI_KITTY_PLACEHOLDERS", "0")];
+    let env = Facts::new(EnvId::Native).plan(Os::Unix, &base);
+    assert_eq!(get(&env, "PI_FORCE_IMAGE_PROTOCOL"), ["none"]);
+    assert_eq!(get(&env, "PI_KITTY_PLACEHOLDERS"), ["0"]);
+    assert_eq!(get(&env, "PI_IMAGE_PROTOCOL"), ["kitty"]);
+}
+
 /// Windows names ignore case: `Path` keeps its name and gets `;`, `wt_session` is stripped, `Term` replaced.
 #[test]
 fn windows_env_names_ignore_case() {
@@ -180,16 +196,18 @@ fn windows_env_names_ignore_case() {
             ("Term", "cygwin"),
             ("zookeepr_socket", "old"),
             ("SystemRoot", r"C:\Windows"),
+            ("pi_image_protocol", "none"),
         ],
     );
     assert_eq!(
-        env[..2],
+        env[..3],
         vars(&[
             ("SystemRoot", r"C:\Windows"),
+            ("pi_image_protocol", "none"),
             ("Path", r"C:\zk\core\0.1.0-abcd1234;C:\Windows;C:\Tools"),
         ])
     );
-    assert_eq!(env.len(), 10, "{env:?}");
+    assert_eq!(env.len(), 13, "{env:?}");
     assert!(get(&env, "PATH").is_empty());
     assert_eq!(get(&env, "TERM"), ["xterm-256color"]);
     assert_eq!(get(&env, "ZOOKEEPR_SOCKET"), [r"C:\zk\zookeepr.sock"]);

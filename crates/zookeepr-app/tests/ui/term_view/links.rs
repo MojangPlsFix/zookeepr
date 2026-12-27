@@ -9,17 +9,17 @@ use zookeepr_app::ui::terminal_view::TerminalEvent;
 use super::{Term, cells, open};
 use crate::harness::{Backend, Spec, case, render::Shot};
 
-const CTRL: Modifiers = Modifiers {
+pub(super) const CTRL: Modifiers = Modifiers {
     control: true,
     alt: false,
     shift: false,
     platform: false,
     function: false,
 };
-const PLAIN: Modifiers = Modifiers { control: false, ..CTRL };
-const HINT: &str = "Ctrl+click to open";
+pub(super) const PLAIN: Modifiers = Modifiers { control: false, ..CTRL };
+pub(super) const HINT: &str = "Ctrl+click to open";
 
-fn hover(t: &mut Term, (col, row): (usize, usize), modifiers: Modifiers) {
+pub(super) fn hover(t: &mut Term, (col, row): (usize, usize), modifiers: Modifiers) {
     let position = t.at(col, row);
     t.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
         position,
@@ -46,12 +46,12 @@ fn opened(t: &mut Term) -> Vec<String> {
 }
 
 /// Whether a tooltip on the screen has `address`.
-fn tells(t: &mut Term, address: &str) -> bool {
+pub(super) fn tells(t: &mut Term, address: &str) -> bool {
     t.driver.capture();
     t.driver.text_dump().flow().iter().any(|l| l.contains(address))
 }
 
-fn ctrl_click(t: &mut Term, (col, row): (usize, usize), clicks: usize) -> Vec<String> {
+pub(super) fn ctrl_click(t: &mut Term, (col, row): (usize, usize), clicks: usize) -> Vec<String> {
     let at = t.at(col, row);
     t.press(MouseButton::Left, at, clicks, CTRL);
     t.release(MouseButton::Left, at, clicks);
@@ -59,7 +59,7 @@ fn ctrl_click(t: &mut Term, (col, row): (usize, usize), clicks: usize) -> Vec<St
 }
 
 /// Cells `cols` of `row` have a line under them, or not. A backend without pixels (Windows' CI) checks the rest of a test.
-fn underlined(t: &mut Term, cols: (usize, usize), row: usize, want: bool) {
+pub(super) fn underlined(t: &mut Term, cols: (usize, usize), row: usize, want: bool) {
     let shot = t.driver.capture();
     if Backend::selected().has_pixels() {
         let (x0, y0, x1, y1) = cells(t, &shot, cols, row);

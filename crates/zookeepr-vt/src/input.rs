@@ -60,13 +60,6 @@ impl Mods {
     pub const CTRL: Mods = Mods(GHOSTTY_MODS_CTRL as u16);
     pub const ALT: Mods = Mods(GHOSTTY_MODS_ALT as u16);
     pub const SUPER: Mods = Mods(GHOSTTY_MODS_SUPER as u16);
-    pub const CAPS_LOCK: Mods = Mods(GHOSTTY_MODS_CAPS_LOCK as u16);
-    pub const NUM_LOCK: Mods = Mods(GHOSTTY_MODS_NUM_LOCK as u16);
-    /// Set together with the modifier when it is the right-hand key.
-    pub const SHIFT_RIGHT: Mods = Mods(GHOSTTY_MODS_SHIFT_SIDE as u16);
-    pub const CTRL_RIGHT: Mods = Mods(GHOSTTY_MODS_CTRL_SIDE as u16);
-    pub const ALT_RIGHT: Mods = Mods(GHOSTTY_MODS_ALT_SIDE as u16);
-    pub const SUPER_RIGHT: Mods = Mods(GHOSTTY_MODS_SUPER_SIDE as u16);
 
     pub const fn contains(self, other: Mods) -> bool {
         self.0 & other.0 == other.0

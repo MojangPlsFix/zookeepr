@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use zookeepr_proto::frame::SizeMsg;
+use zookeepr_proto::frame::{DATA_CHUNK, SizeMsg};
 
 use super::Wire;
 
@@ -39,6 +39,8 @@ pub struct StreamPort {
     wire: Option<(Wire, u32)>,
     /// Output not yet parsed, with whether it is live (credited) or paint.
     chunks: VecDeque<(Vec<u8>, bool)>,
+    /// The bytes in `chunks`.
+    waiting: usize,
     /// Between `PAINT_BEGIN` and `PAINT_END`.
     painting: bool,
     /// This is the visible attachment, the only one that resizes.
@@ -61,6 +63,7 @@ impl StreamPort {
         self.wire = Some((wire, stream));
         self.open = true;
         self.chunks.clear();
+        self.waiting = 0;
         self.painting = false;
     }
 
@@ -97,6 +100,7 @@ impl StreamPort {
         {
             wire.credit(*stream, u32::try_from(live).unwrap_or(u32::MAX));
         }
+        self.waiting = 0;
         self.painting = true;
     }
 
@@ -107,7 +111,14 @@ impl StreamPort {
     /// `DATA`: paint bytes until `PAINT_END`, live bytes after.
     pub fn data(&mut self, bytes: Vec<u8>) {
         let live = !self.painting;
-        self.chunks.push_back((bytes, live));
+        self.waiting += bytes.len();
+        // The view parses whole chunks between two looks at the clock; a core sends none longer than this.
+        if bytes.len() > DATA_CHUNK {
+            let parts = bytes.chunks(DATA_CHUNK).map(|part| (part.to_vec(), live));
+            self.chunks.extend(parts);
+        } else {
+            self.chunks.push_back((bytes, live));
+        }
     }
 
     /// Whether output waits for the mirror.
@@ -117,7 +128,7 @@ impl StreamPort {
 
     /// Bytes waiting for the mirror.
     pub fn waiting(&self) -> usize {
-        self.chunks.iter().map(|(c, _)| c.len()).sum()
+        self.waiting
     }
 }
 
@@ -128,6 +139,7 @@ impl ByteSource for MirrorFeed {
     fn next_chunk(&mut self) -> Option<Vec<u8>> {
         let mut port = self.0.borrow_mut();
         let (chunk, live) = port.chunks.pop_front()?;
+        port.waiting -= chunk.len();
         if live && let Some((wire, stream)) = &port.wire {
             wire.credit(*stream, u32::try_from(chunk.len()).unwrap_or(u32::MAX));
         }
@@ -229,6 +241,31 @@ mod tests {
         let sent = frames(&rx);
         let credits: Vec<_> = sent.iter().map(|f| (f.stream(), f.parse_payload().unwrap())).collect();
         assert_eq!(credits, [(4, Payload::Credit(5)), (4, Payload::Credit(6))]);
+    }
+
+    /// A chunk longer than a core sends is parsed in parts, or the window would stand still for it.
+    #[test]
+    fn a_long_chunk_is_taken_in_parts() {
+        let (port, _rx) = port();
+        let whole = vec![b'x'; DATA_CHUNK];
+        let at = whole.as_ptr();
+        port.borrow_mut().data(whole);
+        port.borrow_mut().data(vec![b'y'; 2 * DATA_CHUNK + 1]);
+        assert_eq!(port.borrow().waiting(), 3 * DATA_CHUNK + 1);
+        let mut feed = MirrorFeed(port.clone());
+        let whole = feed.next_chunk().expect("a chunk");
+        assert_eq!(
+            (whole.len(), whole.as_ptr()),
+            (DATA_CHUNK, at),
+            "as long as a core sends: not copied"
+        );
+        assert_eq!(port.borrow().waiting(), 2 * DATA_CHUNK + 1);
+        let parts: Vec<usize> = std::iter::from_fn(|| feed.next_chunk()).map(|c| c.len()).collect();
+        assert_eq!(parts, [DATA_CHUNK, DATA_CHUNK, 1]);
+        assert_eq!(port.borrow().waiting(), 0);
+        port.borrow_mut().data(b"dropped".to_vec());
+        port.borrow_mut().paint_begin();
+        assert_eq!(port.borrow().waiting(), 0);
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 use zookeepr_proto::model::Shown;
 use zookeepr_proto::msg::CoreEvent;
+use zookeepr_proto::msg::EVENTS_SUBSCRIBE;
+use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_LIST};
 
 use super::*;
 
@@ -164,10 +166,10 @@ fn events_update_tabs_projects_and_banners() {
 
     assert!(c.add_project("/srv/notes"));
     let (id, p) = last_add(&rx);
-    assert_eq!(p, json!({"path": "/srv/notes", "folder": false}));
+    assert_eq!(p, json!({"path": "/srv/notes", "folder": false, "focus": false}));
     assert!(c.on_item(link, refuse(id, ErrorCode::NotARepo), 5).is_empty());
     let (id, p) = last_add(&rx);
-    assert_eq!(p, json!({"path": "/srv/notes", "folder": true}));
+    assert_eq!(p, json!({"path": "/srv/notes", "folder": true, "focus": false}));
     assert_eq!(
         c.on_item(link, refuse(id, ErrorCode::NotARepo), 5),
         [Update::ProjectAddFailed {
@@ -314,6 +316,7 @@ fn adding_a_project_on_a_windows_drive_in_a_distro_brings_the_drvfs_notice() {
     c.on_item(link, ok(3, json!({"seq": 0})), 2);
     c.on_item(link, ok(4, json!([])), 2);
     let added = |c: &mut EnvConn, env: &str, root: &str, kind: &str| {
+        c.spec.id = env.to_owned();
         assert!(c.add_project(root));
         let id = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
         let view = json!({"env": env, "id": "p_x", "name": "app", "root": root, "kind": kind, "order": 0});

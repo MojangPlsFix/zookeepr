@@ -205,6 +205,7 @@ mod tests {
                 root: EnvPath(format!("/src/{name}")),
                 kind: ProjectKind::Git,
                 default_branch: default.map(Into::into),
+                waits_for: None,
                 order: 0,
                 worktrees: Vec::new(),
             },
@@ -326,7 +327,8 @@ mod tests {
                 "tab.new_claude",
                 "tab.new_codex",
                 "tab.new_omp",
-                "tab.new_pi"
+                "tab.new_pi",
+                "tab.new_opencode"
             ]
         );
     }

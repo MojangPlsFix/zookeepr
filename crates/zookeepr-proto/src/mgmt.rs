@@ -77,14 +77,24 @@ pub struct CoreStopParams {
     /// not name [`CORE_STOP_RESUME`] ignores it.
     #[serde(default)]
     pub resume: bool,
+    /// The user stopped this core on purpose: the other apps are told ([`crate::msg::EventBody::CoreStopped`]), so that
+    /// none starts the core again by itself. An older daemon ignores it, and an older app starts it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_good: bool,
+    /// Like `for_good`, and zookeepr itself leaves this computer: the other apps are told that too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 /// `core.stop` result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoreStopResult {
     pub stopped: bool,
     /// Terminals stopped.
     pub terminals: u32,
+    /// The names of the programs that ended with them and do not come back by themselves; absent from an older daemon.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended: Vec<String>,
 }
 
 /// `core.restart {if_idle}` params. With `if_idle`, a daemon with live terminals or outstanding work answers

@@ -2,8 +2,8 @@
 //! for the harness the way the real one does. Claude Code: every `hooks.SessionStart` command handler of
 //! `settings.json` whose matcher takes `source`, through `sh -c` (Windows: PowerShell for `"shell": "powershell"`),
 //! with the `SessionStart` JSON on stdin. Codex: the same from `hooks.json`, only for a handler `config.toml`
-//! trusts (`hooks.state."<hooks.json>:session_start:<g>:<h>".trusted_hash`, Codex's hash). omp and Pi: what the
-//! installed extension runs, when it is installed. Config dirs: the harness's own variable, else the isolated
+//! trusts (`hooks.state."<hooks.json>:session_start:<g>:<h>".trusted_hash`, Codex's hash). omp, Pi and OpenCode: what
+//! the installed extension or plugin runs, when it is installed. Config dirs: the harness's own variable, else the isolated
 //! instance's `<h>/providers/<harness>`. Each run is logged to `<h>/fake/hooks.jsonl`.
 
 use std::fs;
@@ -196,6 +196,22 @@ pub fn run(home: &Path, harness: &str, id: &str, source: &str) -> Result<(), Str
                         "--source",
                         source,
                     ])
+                    .stdin(Stdio::null())
+                    .status()
+                    .map_err(err)?;
+                ran += 1;
+            }
+        }
+        "opencode" => {
+            let dir = config_dir(home, "opencode", "OPENCODE_CONFIG_DIR");
+            let plugin = fs::read_to_string(dir.join("plugins/zookeepr-session/tui.js")).unwrap_or_default();
+            let settings = fs::read_to_string(dir.join("tui.jsonc")).unwrap_or_default();
+            let listed = settings.contains("\"./plugins/zookeepr-session/tui.js\"");
+            let bin = std::env::var_os("ZOOKEEPR_BIN_DIR").filter(|v| !v.is_empty());
+            if let Some(bin) = bin.filter(|_| listed && plugin.contains("ZOOKEEPR_INTEGRATION=opencode\n")) {
+                let exe = Path::new(&bin).join(if cfg!(windows) { "zookeepr.exe" } else { "zookeepr" });
+                Command::new(exe)
+                    .args(["agent", "report-session", "opencode", "--id", id])
                     .stdin(Stdio::null())
                     .status()
                     .map_err(err)?;

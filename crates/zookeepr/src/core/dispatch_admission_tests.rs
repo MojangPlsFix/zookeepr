@@ -19,6 +19,7 @@ fn launches_and_mutations_are_pending_work() {
         ("agent.spawn", json!({"harness":"claude"})),
         ("terminal.resume", json!({"id":"t_9f2c1a00"})),
         ("core.resume_all", json!({})),
+        ("core.linger", json!({})),
         ("project.add", json!({"path":"/srv/repo"})),
         ("project.remove", json!({"id":"p_1"})),
         ("project.update", json!({"id":"app","order":2})),

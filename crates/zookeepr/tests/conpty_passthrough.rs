@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use zookeepr::pty::{Exit, Pty, Size, Spawn};
+use zookeepr::term::pictures::typed;
 #[cfg(feature = "test-hooks")]
-use zookeepr_testkit::sys_windows::{image_path, module_paths, processes};
+use zookeepr_testkit::sys_windows::{image_path, module_paths, process_counters};
 #[cfg(feature = "test-hooks")]
 use zookeepr_testkit::{Instance, wait_for};
 
@@ -20,6 +21,10 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// ConPTY asks for the device attributes at startup; the daemon's VT answers.
 const DA1: &[u8] = b"\x1b[c";
 const DA1_REPLY: &[u8] = b"\x1b[?62;22c";
+
+/// The question of a program that wants to show pictures, and the core's answer.
+const QUERY: &[u8] = b"\x1b_Ga=q,";
+const QUERY_REPLY: &[u8] = b"\x1b_Gi=9;OK\x1b\\";
 
 /// `$e` is ESC; the trailing `\` of each sequence completes its ST.
 const SCRIPT: &str = r#"$e = [char]27
@@ -36,13 +41,11 @@ const SEQUENCES: [&str; 7] = [
     "\x1b]9;hello\x1b\\",
 ];
 
-#[test]
-fn bundled_passes_osc_7_133_7501_9() {
-    // The test binary has `conpty\` beside it (build.rs), so the bundle loads and nothing is degraded.
-    assert!(zookeepr::pty::warnings().is_empty(), "{:?}", zookeepr::pty::warnings());
-    let dir = std::env::temp_dir().join(format!("zk-passthrough-{}", std::process::id()));
+/// What reaches the reader when pwsh 7 runs `script`.
+fn printed(name: &str, script: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("zk-passthrough-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("emit.ps1"), SCRIPT).unwrap();
+    std::fs::write(dir.join("emit.ps1"), script).unwrap();
     let argv = [
         "pwsh",
         "-NoLogo",
@@ -56,7 +59,7 @@ fn bundled_passes_osc_7_133_7501_9() {
         argv: argv.iter().map(OsString::from).collect(),
         cwd: dir.clone(),
         env: std::env::vars_os().collect(),
-        size: Size { cols: 120, rows: 30 },
+        size: Size::new(120, 30),
     };
     let output = Arc::new(Mutex::new(Vec::new()));
     let (input, input_rx) = mpsc::channel::<Vec<u8>>();
@@ -69,6 +72,10 @@ fn bundled_passes_osc_7_133_7501_9() {
             move |chunk: &[u8]| {
                 if chunk.windows(DA1.len()).any(|w| w == DA1) {
                     let _ = input.send(DA1_REPLY.to_vec());
+                }
+                if chunk.windows(QUERY.len()).any(|w| w == QUERY) {
+                    let _ = input.send(b"\x1b[6;18;9t".to_vec());
+                    let _ = input.send(typed(QUERY_REPLY, true).into_owned());
                 }
                 output.lock().unwrap().extend_from_slice(chunk);
             }
@@ -85,6 +92,38 @@ fn bundled_passes_osc_7_133_7501_9() {
     let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(exit.expect("pwsh exits").code, Some(0), "{text:?}");
+    text
+}
+
+/// AC-PTY-37: pictures get through as they are, in the order of the text, and so do the answers to a program that asks: a
+/// cell's size as it is, the one about pictures key by key.
+#[test]
+fn bundled_passes_pictures() {
+    let script = r#"$e = [char]27
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$cell = [char]::ConvertFromUtf32(0x10EEEE) + [char]0x305
+[Console]::Write("one$e[4;3H$($e)_Ga=T,f=24,s=1,v=1,i=7,q=2;AAAA$e\two")
+[Console]::Write("$($e)_Ga=t,f=24,s=1,v=1,i=8,m=1;AA$e\$($e)_Gm=0;AA$e\$e[38;5;8m$cell$cell$e[39mthree")
+[Console]::Write("$e[16t$($e)_Ga=q,i=9,s=1,v=1,f=24;AAAA$e\")
+$got = ""
+while (-not $got.EndsWith("$e\", [StringComparison]::Ordinal)) { $got += [Console]::ReadKey($true).KeyChar }
+[Console]::Write("got " + ($got -replace $e, "ESC"))
+"#;
+    let text = printed("pictures", script);
+    for sequence in [
+        "one\x1b[4;3H\x1b_Ga=T,f=24,s=1,v=1,i=7,q=2;AAAA\x1b\\two\x1b_Ga=t,f=24,s=1,v=1,i=8,m=1;AA\x1b\\\x1b_Gm=0;AA\x1b\\",
+        "\x1b[38;5;8m\u{10EEEE}\u{305}\u{10EEEE}\u{305}\x1b[39mthree\x1b[16t",
+        "got ESC[6;18;9tESC_Gi=9;OKESC\\",
+    ] {
+        assert_eq!(text.matches(sequence).count(), 1, "{sequence:?} in {text:?}");
+    }
+}
+
+#[test]
+fn bundled_passes_osc_7_133_7501_9() {
+    // The test binary has `conpty\` beside it (build.rs), so the bundle loads and nothing is degraded.
+    assert!(zookeepr::pty::warnings().is_empty(), "{:?}", zookeepr::pty::warnings());
+    let text = printed("osc", SCRIPT);
     for sequence in SEQUENCES {
         assert_eq!(text.matches(sequence).count(), 1, "{sequence:?} in {text:?}");
     }
@@ -155,10 +194,10 @@ fn conpty_is_loaded_by_full_path_past_decoys_in_the_cwd_and_on_path() {
         assert_eq!(conpty, [&bundled], "{who}");
     }
     let console = lower(&versioned.join(r"conpty\x64\OpenConsole.exe"));
-    let hosts: Vec<String> = processes()
+    let hosts: Vec<String> = process_counters()
         .into_iter()
-        .filter(|&(_, parent)| parent == holder)
-        .filter_map(|(pid, _)| image_path(pid))
+        .filter(|p| p.ppid == holder)
+        .filter_map(|p| image_path(p.pid))
         .map(|image| lower(&image))
         .filter(|image| image.ends_with(r"\openconsole.exe"))
         .collect();

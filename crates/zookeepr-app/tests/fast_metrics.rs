@@ -521,11 +521,6 @@ fn zoom_steps_walk_the_table_and_clamp() {
     assert_eq!(ZoomStep::DEFAULT.offset(-2).step(), -2);
     assert_eq!(ZoomStep::MAX.offset(i32::MAX), ZoomStep::MAX);
     assert_eq!(ZoomStep::MIN.offset(i32::MIN), ZoomStep::MIN);
-
-    assert!(ZoomStep::DEFAULT.can_zoom_in() && ZoomStep::DEFAULT.can_zoom_out());
-    assert!(!ZoomStep::MAX.can_zoom_in() && ZoomStep::MAX.can_zoom_out());
-    assert!(ZoomStep::MIN.can_zoom_in() && !ZoomStep::MIN.can_zoom_out());
-    assert!(ZoomStep::new(6).can_zoom_in() && ZoomStep::new(-4).can_zoom_out());
 }
 
 #[test]
@@ -555,25 +550,6 @@ fn zoom_factor_and_scaling() {
         assert_eq!(ZoomStep::DEFAULT.scaled(v).to_bits(), v.to_bits(), "{v}");
     }
     assert_eq!(ZoomStep::new(3).scaled(24.0), 36.0);
-}
-
-/// The fixture's `ui_zoom = 2.0` (s-ui-zoom) is the +5 step; other factors land on the nearest step.
-#[test]
-fn from_factor_picks_the_nearest_step() {
-    assert_eq!(ZoomStep::from_factor(2.0).step(), 5);
-    assert_eq!(ZoomStep::from_factor(1.0), ZoomStep::DEFAULT);
-    assert_eq!(ZoomStep::from_factor(0.5), ZoomStep::MIN);
-    assert_eq!(ZoomStep::from_factor(1.3).percent(), 125);
-    assert_eq!(ZoomStep::from_factor(1.4).percent(), 150);
-    assert_eq!(ZoomStep::from_factor(0.0), ZoomStep::MIN);
-    assert_eq!(ZoomStep::from_factor(-3.0), ZoomStep::MIN);
-    assert_eq!(ZoomStep::from_factor(9.0), ZoomStep::MAX);
-    assert_eq!(ZoomStep::from_factor(f32::NAN), ZoomStep::DEFAULT);
-    assert_eq!(ZoomStep::from_factor(f32::INFINITY), ZoomStep::DEFAULT);
-    for step in ZoomStep::MIN.step()..=ZoomStep::MAX.step() {
-        let step = ZoomStep::new(step);
-        assert_eq!(ZoomStep::from_factor(step.factor()), step);
-    }
 }
 
 #[test]

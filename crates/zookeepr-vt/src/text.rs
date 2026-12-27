@@ -12,7 +12,9 @@
 //! [`Gesture::for_click_count`] and calls [`Terminal::select`] with the press cell as `anchor` and the pointer cell
 //! as `to`. Nothing here depends on the viewport position except cells given in [`Space::Viewport`] coordinates.
 
+use crate::placeholder::blanked;
 use crate::terminal::{Error, Terminal, check};
+use crate::wraps::Rows;
 use ghostty_vt_sys::*;
 use std::ptr;
 
@@ -265,7 +267,7 @@ impl Formatter {
         let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(out, len) }).into_owned();
         // SAFETY: `out`/`len` came from `format_alloc` with the default allocator and are freed exactly once.
         unsafe { ghostty_free(ptr::null(), out, len) };
-        Ok(text)
+        Ok(blanked(text))
     }
 }
 
@@ -336,21 +338,35 @@ impl Terminal {
 
     /// Plain text of the screen from row `first` (a [`Space::Screen`] row) to its end; all of it for 0.
     fn format_from(&self, first: usize) -> Result<String, Error> {
-        let f = Formatter::plain(self.raw_terminal())?;
-        if first > 0 {
-            let (cols, rows) = self.size()?;
-            let last = self
-                .scrollback_rows()?
-                .saturating_add(usize::from(rows))
-                .saturating_sub(1);
+        let (cols, rows) = self.size()?;
+        let last = self
+            .scrollback_rows()?
+            .saturating_add(usize::from(rows))
+            .saturating_sub(1);
+        let grid = Rows {
+            terminal: self.raw_terminal(),
+            cols,
+        };
+        let mut text = String::new();
+        // As for a paint: at a cell left empty for the next row's wide character that one would come twice.
+        let end = cols.saturating_sub(1);
+        for (from, to) in grid.parts_under_blanks(to_row(first), to_row(last)) {
+            let f = Formatter::plain(self.raw_terminal())?;
             let sel = GhosttySelection {
-                start: self.grid_ref(Pos::screen(0, to_row(first)))?,
-                end: self.grid_ref(Pos::screen(cols.saturating_sub(1), to_row(last)))?,
+                start: self.grid_ref(Pos::screen(0, from))?,
+                end: self.grid_ref(Pos::screen(end - u16::from(grid.spacer(end, to)), to))?,
                 rectangle: false,
             };
             f.set(GhosttyFormatterOption_GHOSTTY_FORMATTER_OPT_SELECTION, &sel)?;
+            text.push_str(&f.format()?);
+            if to < to_row(last) {
+                // The empty rows at its end are left out.
+                let blanks = (from..=to).rev().take_while(|&y| grid.blank(y)).count();
+                let line = usize::from(blanks <= (to - from) as usize);
+                text.extend(std::iter::repeat_n('\n', blanks + line));
+            }
         }
-        f.format()
+        Ok(text)
     }
 
     pub(crate) fn grid_ref(&self, pos: Pos) -> Result<GhosttyGridRef, Error> {

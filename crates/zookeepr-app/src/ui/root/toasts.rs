@@ -4,16 +4,20 @@
 //! `vm::attention`; the platform's `show` is installed as the [`Toasts`] global (`notify_sys` in the app, a recorder
 //! under the e2e control channel). Without it (the UI suite) no toast is raised.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use gpui::{App, BorrowAppContext as _, Context, Global, Window};
 
 use super::{Errand, RootView, Update};
+use crate::conn::env::EnvConn;
 use crate::notify_sys;
 use crate::tray_sys::Sink;
 use crate::ui::window::AppConfig;
 use crate::vm::agents::{Session, with_latest_msgs};
 use crate::vm::attention::{Facts, Notifier, Route, Toast, click_target};
+use crate::vm::rail::env_label;
+use crate::vm::trust;
 use zookeepr_proto::notify::Attention;
 
 /// The app's notifications: the platform's `show` and the toasts raised so far.
@@ -41,16 +45,16 @@ impl Toasts {
             .ok()
     }
 
-    /// The notification of a newer zookeepr.
-    pub(super) fn raise_update(&mut self, title: String, body: &str, now_ms: u64) {
-        let toast = self.notifier.on_update(title, body, now_ms);
-        (self.show)(&toast);
-    }
-
     /// Installs the started OS notifications.
     pub fn install_platform(cx: &mut App, platform: notify_sys::Handle) {
         Toasts::install(cx, platform.route(), Box::new(move |toast| platform.show(toast)));
     }
+}
+
+/// What a notification calls the environment of `conn` when it is a server.
+fn server_label(conn: &EnvConn) -> Option<String> {
+    let spec = &conn.spec;
+    trust::is_server(&spec.id).then(|| env_label(&spec.id, &spec.name))
 }
 
 impl RootView {
@@ -63,6 +67,7 @@ impl RootView {
         let Some(s) = self.session.as_ref() else { return };
         let Some(conn) = s.envs.get(env) else { return };
         let env_id = conn.spec.id.clone();
+        let server = server_label(conn);
         let terminal = match update {
             Update::Attention(attention) => Some(attention.terminal.as_str()),
             Update::Notify(notify) => notify.terminal.as_ref().map(|t| t.as_str()),
@@ -75,6 +80,7 @@ impl RootView {
             watched,
             now_ms: self.now_ms(cx),
             session: terminal.and_then(|t| sessions.iter().find(|x| x.env == env_id && x.tab == t)),
+            server: server.as_deref(),
         };
         cx.update_global::<Toasts, _>(|toasts, _| {
             let toast = match update {
@@ -96,6 +102,10 @@ impl RootView {
         let sessions = self.toast_sessions(cx);
         let enabled = AppConfig::get(cx).config().notify.os_toasts;
         let now_ms = self.now_ms(cx);
+        let envs = self.session.iter().flat_map(|s| &s.envs);
+        let servers: HashMap<&str, String> = envs
+            .filter_map(|conn| Some((conn.spec.id.as_str(), server_label(conn)?)))
+            .collect();
         let facts_of = |env: &str, attention: &Attention| {
             let terminal = attention.terminal.as_str();
             Facts {
@@ -103,6 +113,7 @@ impl RootView {
                 watched: focused && self.sees(env, terminal),
                 now_ms,
                 session: sessions.iter().find(|x| x.env == env && x.tab == terminal),
+                server: servers.get(env).map(String::as_str),
             }
         };
         cx.update_global::<Toasts, _>(|toasts, _| {
@@ -124,13 +135,9 @@ impl RootView {
         sessions
     }
 
-    /// What a click on toast `id` shows, in the lists as they are now: its tab, or the update card.
+    /// What a click on toast `id` shows, in the lists as they are now: its tab.
     pub fn toast_errand(&self, id: u64, cx: &App) -> Option<Errand> {
-        let notifier = &cx.try_global::<Toasts>()?.notifier;
-        if notifier.is_update(id) {
-            return Some(Errand::Update);
-        }
-        let (env, terminal) = notifier.clicked(id)?;
+        let (env, terminal) = cx.try_global::<Toasts>()?.notifier.clicked(id)?;
         click_target(env, terminal, &self.sessions_now(cx)).map(Errand::Tab)
     }
 

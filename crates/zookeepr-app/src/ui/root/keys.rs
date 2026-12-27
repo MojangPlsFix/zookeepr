@@ -25,6 +25,7 @@ impl RootView {
     ) {
         if self.dialog.is_none()
             && self.palette.is_none()
+            && self.ask_view().is_none()
             && !self.terminal_covered()
             && let Some(view) = self.active_tab().and_then(|tab| self.terminal_view(tab))
         {
@@ -57,6 +58,8 @@ impl RootView {
             || self.dialog.is_some()
             || self.page_open()
             || self.edit_modal().is_some()
+            || self.server_dialog().is_some()
+            || self.ask_view().is_some()
             || self.usage.is_some();
         if let Some(step) = Traverse::from_chord(chord)
             && !overlay
@@ -78,13 +81,22 @@ impl RootView {
         }
         let Some(s) = self.session.as_ref() else { return false };
         let Some(id) = s.active.as_deref() else { return false };
+        // Another app shows it: the banner says so, and what is typed has nowhere to go but Enter, its button.
+        if s.taken().is_some()
+            && event.keystroke.key == "enter"
+            && !event.keystroke.modifiers.modified()
+            && s.mirrors.is_focused(id, window, cx)
+        {
+            self.take_back(window, cx);
+            return true;
+        }
         s.mirrors.key(id, event, s.pending.contains(id), window, cx)
     }
 
     /// A key release goes where its press went: the visible tab's view, while nothing covers it
     /// (win32-input mode needs every release, `TerminalView::release_key`).
     pub(super) fn capture_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() || self.palette.is_some() || self.terminal_covered() {
+        if self.dialog.is_some() || self.palette.is_some() || self.ask_view().is_some() || self.terminal_covered() {
             return;
         }
         let Some(s) = self.session.as_ref() else { return };
@@ -97,6 +109,9 @@ impl RootView {
     /// An open dialog takes its keys and swallows every other chord; while the palette is open its keys come
     /// first (palette → global → query field); otherwise the visible tab's view takes its keys.
     pub(super) fn capture_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_key(event, window, cx) {
+            return;
+        }
         let chord = actions::chord_from_keystroke(&event.keystroke);
         if let Some(dialog) = self.dialog.clone() {
             if let Some(key) = chord.and_then(DialogKey::from_chord) {
@@ -108,7 +123,7 @@ impl RootView {
         if self.palette.is_none() && (self.skills_key(event, cx) || self.errors_key(event, cx)) {
             return;
         }
-        if self.edit_key(event, window, cx) {
+        if self.server_key(event, window, cx) || self.edit_key(event, window, cx) {
             return;
         }
         if self.palette.is_none() && self.recording_key(event, cx) {

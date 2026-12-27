@@ -141,29 +141,6 @@ pub fn parse_iso_ms(text: &str) -> Option<i64> {
     Some(secs * 1000 + millis)
 }
 
-/// [`parse_iso_ms`] in whole seconds (floored).
-pub fn parse_iso_secs(text: &str) -> Option<i64> {
-    parse_iso_ms(text).map(|ms| ms.div_euclid(1000))
-}
-
-/// The time left until a reset: `now` at or past it, `<1m`, `42m`, `2h 15m`, `3h`, `4d 6h`, `2d`. Whole units,
-/// rounded down.
-pub fn fmt_countdown(remaining_ms: i64) -> String {
-    if remaining_ms <= 0 {
-        return "now".to_owned();
-    }
-    let minutes = remaining_ms / 60_000;
-    let (days, hours, mins) = (minutes / 1440, minutes % 1440 / 60, minutes % 60);
-    match (days, hours, mins) {
-        (0, 0, 0) => "<1m".to_owned(),
-        (0, 0, m) => format!("{m}m"),
-        (0, h, 0) => format!("{h}h"),
-        (0, h, m) => format!("{h}h {m}m"),
-        (d, 0, _) => format!("{d}d"),
-        (d, h, _) => format!("{d}d {h}h"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,7 +164,6 @@ mod tests {
         assert_eq!(parse_iso_ms("2025-01-31T12:00:00.5Z"), Some(base + 500));
         assert_eq!(parse_iso_ms("2025-01-31T12:00:00.123456Z"), Some(base + 123));
         assert_eq!(parse_iso_ms("2025-01-31T12:00:00,007+00:00"), Some(base + 7));
-        assert_eq!(parse_iso_secs("2025-01-31T12:00:00.999Z"), Some(base / 1000));
         assert_eq!(parse_iso_ms("2025-01-31T12:00:00.Z"), None, "a dot needs digits");
     }
 
@@ -196,9 +172,9 @@ mod tests {
         assert_eq!(parse_iso_ms("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_iso_ms("1969-12-31T23:59:59Z"), Some(-1000));
         assert_eq!(
-            parse_iso_secs("1969-12-31T23:59:59.5Z"),
-            Some(-1),
-            "floored, not truncated toward zero"
+            parse_iso_ms("1969-12-31T23:59:59.5Z"),
+            Some(-500),
+            "the fraction counts forward before 1970 too"
         );
         assert_eq!(parse_iso_ms("2024-02-29T00:00:00Z"), Some(1_709_164_800_000));
         assert_eq!(
@@ -285,26 +261,5 @@ mod tests {
         assert_eq!(epoch_to_ms(0), 0);
         assert_eq!(epoch_to_ms(-5), -5000);
         assert_eq!(epoch_to_ms(i64::MIN), i64::MIN);
-    }
-
-    #[test]
-    fn countdown_units() {
-        let m = 60_000;
-        assert_eq!(fmt_countdown(-1), "now");
-        assert_eq!(fmt_countdown(0), "now");
-        assert_eq!(fmt_countdown(1), "<1m");
-        assert_eq!(fmt_countdown(m - 1), "<1m");
-        assert_eq!(fmt_countdown(m), "1m");
-        assert_eq!(fmt_countdown(59 * m + 59_999), "59m");
-        assert_eq!(fmt_countdown(60 * m), "1h");
-        assert_eq!(fmt_countdown(135 * m), "2h 15m");
-        assert_eq!(fmt_countdown(24 * 60 * m - 1), "23h 59m");
-        assert_eq!(fmt_countdown(24 * 60 * m), "1d");
-        assert_eq!(
-            fmt_countdown((24 * 60 + 59) * m),
-            "1d",
-            "minutes are dropped from a day count"
-        );
-        assert_eq!(fmt_countdown((4 * 24 * 60 + 6 * 60 + 5) * m), "4d 6h");
     }
 }

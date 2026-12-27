@@ -159,7 +159,7 @@ fn a_section_says_what_limits_it() {
     assert_eq!(section(&page, "native").note, Some(OLDER_CORE));
     assert_eq!(
         rows(&page, "native")[1].icons(),
-        [Harness::Codex, Harness::Omp, Harness::Pi]
+        [Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode]
     );
     assert!(!page.offers_all(), "it takes no Set up all");
     assert!(page.activate(&action("native", "agents")).is_some());
@@ -769,7 +769,7 @@ fn copy_matches_the_ui_spec() {
     let text = |key: &str| copy[key].as_str().unwrap_or_else(|| panic!("copy.{key}")).to_owned();
     assert_eq!(
         text("skills_start_env").replace("{distro}", "Ubuntu-22.04"),
-        start_line("wsl:Ubuntu-22.04")
+        start_line("Ubuntu-22.04")
     );
     for (key, words) in [
         ("skills_title", TITLE),
@@ -779,5 +779,23 @@ fn copy_matches_the_ui_spec() {
         ("skills_none", NONE),
     ] {
         assert_eq!(text(key), words, "{key}");
+    }
+}
+
+/// Each is called what its label says, without its kind in front.
+#[test]
+fn an_environment_that_is_not_connected_is_asked_for_by_its_name() {
+    let line = |id: &str, label: &str, state: EnvState| match body_for(&env(id, label, state)) {
+        Body::Stopped(line) | Body::Starting(line) => line,
+        other => panic!("{other:?}"),
+    };
+    let (stopped, starting) = (EnvState::Stopped, EnvState::Starting);
+    assert_eq!(
+        line("wsl:Arch", "WSL · Work", stopped),
+        "Start Work to set up its agents"
+    );
+    assert_eq!(line("wsl:Arch", "WSL · Work", starting), "Starting Work");
+    for state in [stopped, EnvState::Away] {
+        assert_eq!(line("ssh:b", "SSH · Bee", state), "Connect to Bee to set up its agents");
     }
 }

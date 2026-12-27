@@ -188,6 +188,13 @@ impl Agents {
         }
     }
 
+    /// The `PATH` a new Windows terminal gets, unless the instance is isolated.
+    pub fn terminal_path(&self) -> Option<String> {
+        let fresh = self.fence.is_open().then(pty::base_env)?;
+        let path = fresh.into_iter().find(|(name, _)| name.eq_ignore_ascii_case("PATH"))?;
+        path.1.into_string().ok()
+    }
+
     /// Where `harness` is installed, if anywhere: an executable file the fence allows, found where a typed
     /// command would be. A Unix one found in an install folder appends those folders to its launch's `PATH`
     /// ([`launch::unix_tail`]).

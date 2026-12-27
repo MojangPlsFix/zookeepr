@@ -2,14 +2,17 @@
 //!
 //! Boundary: no deciding logic here; excluded from mutation testing and covered by the UI pixel tests (D18a).
 
+pub mod about;
 pub mod actions;
 pub mod agents;
+pub mod ask_dialog;
 pub mod clock;
 pub mod close_confirm;
 pub mod config_watch;
 pub mod edit_modal;
 pub mod env_chooser;
 pub mod errors;
+pub mod file_manager;
 #[cfg(feature = "ui-test")]
 pub mod fixture;
 pub mod fonts;
@@ -21,11 +24,14 @@ pub mod palette;
 pub mod panel;
 pub mod panel_filter;
 pub mod panel_search;
+pub mod picture;
+pub mod pictures;
 pub mod press;
 pub mod projects;
 pub mod rail;
 pub mod root;
 pub mod scrollbar;
+pub mod server_dialog;
 pub mod settings;
 pub mod skills;
 pub mod smoke;

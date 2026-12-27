@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::model::EnvId;
 
@@ -289,11 +289,6 @@ impl Layout {
         format!("{}-{}", self.unit_prefix(), build.replace('+', "-"))
     }
 
-    /// The stable `bin/zookeepr` link the WSL deploy reconciles (D54).
-    pub fn bin_link(&self) -> PathBuf {
-        self.data.join("bin").join("zookeepr")
-    }
-
     /// `<core>/<ver>-<hash8>` for a build string `<ver>+<hash8>`.
     pub fn core_version_dir(&self, build: &str) -> PathBuf {
         self.core.join(build.replace('+', "-"))
@@ -388,6 +383,11 @@ pub fn resolve(inputs: &Inputs<'_>) -> Result<Layout, LayoutError> {
 pub fn state_dir(platform: Platform, env: &Env, cwd: &str) -> Result<PathBuf, LayoutError> {
     let home = env.get("ZOOKEEPR_HOME").map(|h| absolutize(platform, cwd, h));
     Ok(roots(platform, env, cwd, home.as_deref())?.state.into())
+}
+
+/// Whether `state` is the folder zookeepr makes for itself, and not one that `ZOOKEEPR_STATE_DIR` names.
+pub fn owns_state(platform: Platform, env: &Env, cwd: &str, state: &Path) -> bool {
+    state_dir(platform, &env.without("ZOOKEEPR_STATE_DIR"), cwd).is_ok_and(|own| own == state)
 }
 
 /// The config directory alone (`config.toml`): exactly [`Layout::config`], without [`resolve`]'s filesystem facts.
@@ -652,13 +652,14 @@ pub fn hash8(s: &str) -> String {
 /// The app's per-environment snapshot directory inside the state dir (`<state>/envs/`, D9, D52).
 pub const ENVS_DIR: &str = "envs";
 
-/// The snapshot file name of environment `env` inside [`ENVS_DIR`] (D9, AC-ENV-15): `native.json`, else
+/// The snapshot file name of environment `env` inside [`ENVS_DIR`] (D9, AC-ENV-15): `native.json`, `ssh-<key>.json`, or
 /// `wsl-<hash8>.json` of the distro's registration GUID, or of its name when no GUID is known, lowercased first
 /// (WSL compares both case-insensitively). The logical id is never part of it, so it never contains `:`.
 pub fn env_snapshot_file(env: &EnvId, guid: Option<&str>) -> String {
     match env {
         EnvId::Native => "native.json".to_owned(),
         EnvId::Wsl(name) => format!("wsl-{}.json", hash8(&guid.unwrap_or(name).to_lowercase())),
+        EnvId::Ssh(key) => format!("ssh-{key}.json"),
     }
 }
 

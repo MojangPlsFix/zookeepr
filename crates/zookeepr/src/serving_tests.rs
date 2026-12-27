@@ -284,3 +284,25 @@ fn a_process_the_os_does_not_name_goes_by_how_it_was_started() {
     assert_eq!(own_exe(unknown(), None, bin), copy);
     assert_eq!(own_exe(unknown(), Some(&bare), None), None);
 }
+
+/// AC-SSH-80: the terminals' executable takes no room of its own beside the build it is, and outlives it. One that a build
+/// may write again is copied.
+#[cfg(unix)]
+#[test]
+fn the_copy_shares_the_file_of_a_versioned_build() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let file = |path: &Path| fs::metadata(path).unwrap().ino();
+    let rig = Rig::new();
+    let versioned = rig.root.join("core").join("0.1.0-0123abcd");
+    fs::rename(rig.root.join("core/new"), &versioned).unwrap();
+    let source = versioned.join(copy::exe_name());
+    install(&rig.root, &source).unwrap();
+    assert_eq!(file(&exe(&rig.root)), file(&source));
+    fs::remove_dir_all(&versioned).unwrap();
+    assert_eq!(fs::read(exe(&rig.root)).unwrap(), b"new");
+
+    let rig = Rig::new();
+    install(&rig.root, &rig.build("old")).unwrap();
+    assert_ne!(file(&exe(&rig.root)), file(&rig.build("old")));
+}

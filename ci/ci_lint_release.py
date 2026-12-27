@@ -142,7 +142,7 @@ def check_gates(lint, rel: str, jobs: dict) -> None:
         if re.search(r"\b90\b|MIN_PERCENT", runs):
             lint.err(MUTATION_GATE, f"{rel}: job `mutation-gate` must not state the threshold: ci/mutants-report.sh owns it")
         nightly_shards = re.search(r"--shard \$\{\{ matrix\.k \}\}/(\d+)",
-                                   (lint.ROOT / ".github/workflows/mutants-nightly.yml").read_text())
+                                   (lint.ROOT / ".github/workflows/mutants-weekly.yml").read_text())
         want = f"ci/mutants-report.sh --full-tree {nightly_shards.group(1) if nightly_shards else 'N'} "
         if want not in runs:
             lint.err(MUTATION_GATE, f"{rel}: job `mutation-gate` must judge the whole tree: `{want}…` (the nightly's shard count)")

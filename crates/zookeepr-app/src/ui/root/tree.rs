@@ -21,7 +21,7 @@ impl RootView {
     pub(super) fn feed_tree(&mut self, env: usize, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
         let conn = &s.envs[env];
-        let stale = s.stale[env];
+        let stale = s.envs[env].stale;
         let remembered = self.ui.env_selection(&conn.spec.id).and_then(|e| e.worktree.as_deref());
         self.projects.update(cx, |view, cx| {
             view.refresh(conn.projects(), &conn.listed_worktrees(), cx);
@@ -56,7 +56,7 @@ impl RootView {
         // of the same batch would otherwise make the previous worktree current again.
         self.remember_worktree(worktree, cx);
         self.leave_settings(window, cx);
-        self.focus_terminal(window, cx);
+        self.focus_shown(window, cx);
     }
 
     /// One [`ProjectsEvent`] of the tree.
@@ -73,9 +73,9 @@ impl RootView {
             }
             ProjectsEvent::Opened(_) => {
                 self.leave_settings(window, cx);
-                self.focus_terminal(window, cx);
+                self.focus_shown(window, cx);
             }
-            ProjectsEvent::Leave => self.focus_terminal(window, cx),
+            ProjectsEvent::Leave => self.focus_shown(window, cx),
             ProjectsEvent::Remove(key) => {
                 let action = if matches!(key, RowKey::Project(_)) {
                     PROJECT_REMOVE
@@ -103,9 +103,11 @@ impl RootView {
 
     /// A row's `⋯` (AC-TREE-12): the palette of the actions that run on that row now (the tree's cursor is on it).
     fn open_row_actions(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
-        let items = actions::listed_items(row_actions(key), &self.keymap, &|id| self.handles(id, cx));
+        let worktrees = self.projects.read(cx).tree().has_worktrees(key);
+        let items = actions::listed_items(row_actions(key, worktrees), &self.keymap, &|id| self.handles(id, cx));
         if !items.is_empty() {
             self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+            self.menu_project = self.projects.read(cx).tree().project_of(key).map(str::to_owned);
         }
     }
 

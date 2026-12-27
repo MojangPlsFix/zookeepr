@@ -2,6 +2,7 @@
 //! collapsed project's blocked count. Split from `projects.rs` (file size).
 
 use super::*;
+use crate::ui::picture::picture;
 
 /// The lead slot: `metrics.tree.lead` square with `lead_margin` after it; a chevron, or (M3) a status glyph.
 fn lead(key: &str, content: Option<AnyElement>) -> impl IntoElement {
@@ -55,11 +56,7 @@ pub(super) fn folder_cells(key: &str, folder: &Folder, row: &Row, marks: &Marks)
     let ink = tint(folder.color.as_deref(), &theme::SWATCHES).map_or(theme::MUTED, Color::hex);
     let icon = match icon_draw(folder.icon.as_ref(), &theme::CURATED_ICONS) {
         Some(IconDraw::Glyph(c)) => icons::glyph(c, ICON_BOX, ink).into_any_element(),
-        Some(IconDraw::Image(path)) => img(std::path::PathBuf::from(path))
-            .w(px(CUSTOM_ICON))
-            .h(px(CUSTOM_ICON))
-            .flex_none()
-            .into_any_element(),
+        Some(IconDraw::Image(path)) => picture(&path, CUSTOM_ICON).into_any_element(),
         None => icons::icon(Icon::Folder, ICON_BOX, theme::MUTED).into_any_element(),
     };
     let weight = if marks.ancestor {

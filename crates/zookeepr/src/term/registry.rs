@@ -21,14 +21,16 @@ use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind,
 use zookeepr_proto::msg::{
     Display, EventBody, RecordKind, Settings, TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalText,
 };
+use zookeepr_proto::terminal::TerminalUpdate;
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
+use self::told::Told;
 use super::attach::Key;
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, Lookup, Os, Program};
+use super::uploads::Uploads;
 use super::{Facts, Host, Records, Watch};
-use crate::agent::harness::{Harness, captures_session};
-use crate::core::dispatch::TerminalUpdate;
+use crate::agent::harness::{Harness, captures_session, resumes_latest};
 use crate::core::settings;
 use crate::env::shell_integration;
 use crate::ipc::holder::link::Holders;
@@ -59,6 +61,10 @@ pub struct Terminals {
     /// hang-up): an end sees either the record before the start (and the start then refuses) or the started entry.
     /// `true` once the drain closed starts ([`Terminals::close_starts`]).
     lifecycle: Mutex<bool>,
+    /// Which programs end with the core.
+    told: Arc<Told>,
+    /// The files still coming in parts, by connection and terminal (`terminal.put_part`).
+    uploads: Mutex<Uploads>,
 }
 
 /// Where a terminal's program comes from.
@@ -170,6 +176,8 @@ impl Terminals {
             watch: OnceLock::new(),
             holders: OnceLock::new(),
             lifecycle: Mutex::default(),
+            told: Arc::default(),
+            uploads: Mutex::default(),
         }
     }
 
@@ -437,7 +445,7 @@ impl Terminals {
             argv: launch.argv,
             cwd: cwd.clone(),
             env,
-            size: Size { cols, rows },
+            size: Size::new(cols, rows).with_cell(settings::cell_px(display)),
         };
         let info = Arc::new(Mutex::new(Info {
             user_title: params.title,
@@ -473,6 +481,7 @@ impl Terminals {
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
             program: resume_watch.clone(),
+            told: Arc::clone(&self.told),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -586,13 +595,14 @@ impl Terminals {
     }
 
     /// `terminal.list`: every terminal in the records' order (live ones without a record follow in creation
-    /// order), each running one with the program in front read now, each ended one with its stored state.
+    /// order), each running one with the program in front and its resume record read now, each ended one with its
+    /// stored state.
     pub fn list(&self) -> Vec<TerminalInfo> {
-        let seen = Processes::default();
-        self.rows(|entry| TerminalInfo {
-            foreground: entry.session.foreground(Path::new(PROC), &seen),
-            ..self.record(entry)
-        })
+        self.list_among(&Processes::default())
+    }
+
+    fn list_among(&self, seen: &Processes) -> Vec<TerminalInfo> {
+        self.rows(|entry| with_programs(self.record(entry), entry, seen))
     }
 
     /// [`Terminals::list`] with no `foreground`: looks at no process.
@@ -710,7 +720,7 @@ mod marks;
 
 #[path = "registry_records.rs"]
 mod records;
-use records::{dormant, record, upsert};
+use records::{dormant, record, upsert, with_programs};
 
 /// A program-status report that outlives the VT's parse buffer.
 fn owned(status: ProgramStatus<'_>) -> ProgramStatus<'static> {
@@ -786,6 +796,8 @@ impl Lookup for Files {
 /// The session's sink: record updates, status and events.
 #[path = "registry_report.rs"]
 mod report;
+#[path = "registry_told.rs"]
+mod told;
 use report::{Report, status_changed};
 
 /// Every terminal's OSC 7577 records.

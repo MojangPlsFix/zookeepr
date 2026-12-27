@@ -10,8 +10,8 @@ description: >-
 
 ## Slots
 
-Each agent works in its own git worktree with its own `target/`, so nobody builds a peer's half-written edit or waits on
-its cargo lock. Slots are `s1` to `s12`; dependencies come from the shared sccache.
+Each agent works in its own git worktree with its own `target/`. Slots are `s1` to `s12`; dependencies come from a shared
+sccache. Give the next task to a slot whose `target/` is warm rather than to a new one.
 
 - Orchestrator: `ci/agent.sh new <slot>` creates `../zk-wt/<slot>` on branch `agent/<slot>`; `ci/agent.sh list` shows them;
   `ci/agent.sh done <slot>` removes one after its merge.
@@ -21,9 +21,9 @@ its cargo lock. Slots are `s1` to `s12`; dependencies come from the shared sccac
 
 ## Brief a subagent
 
-It sees none of the conversation. Give it the slot's absolute path, the files it owns, the observable result, the checks to
-run, and what the parent does instead (merging, native Windows runs, pushing). Two agents never own the same file. For a
-new acceptance id it runs `just ac-next <AREA>`.
+It sees none of the conversation. Give it the slot's absolute path, the files it owns (no two agents the same one) and the
+observable result. Its check is `just test-affected <base>` once after its last edit; merging, Windows, `just precheck` and
+pushing are the parent's. For a new acceptance id it runs `just ac-next <AREA>`.
 
 Match the model to the task, and don't use Opus for everything. The user's latest instruction on models wins.
 
@@ -34,9 +34,10 @@ Match the model to the task, and don't use Opus for everything. The user's lates
 ## Merge a wave
 
 1. Merge each `agent/<slot>`, then `ci/agent.sh done <slot>` and delete the branch.
-2. Run the checks of the merged tree once (the `zk-verify` skill), native Windows included.
-3. Hold the review council, fix what it finds, then open or update the PR.
-4. `just gc` after the wave.
+2. `just test-affected` once on the merged tree, native Windows once if it says so (`zk-verify`).
+3. Push to a **draft** pull request: CI runs what changed. Hold the review council and fix what it finds.
+4. `gh pr ready` runs everything and reports `ci-passed`; `gh pr ready --undo` for more work.
+5. `just gc` after the wave.
 
 ## Review council
 
@@ -51,7 +52,10 @@ decisions and acceptance, Windows/WSL behaviour, test gaps, security.
 
 ## Disk
 
-- A Windows debug target is tens of GB. At most one Windows clone per agent, named `C:\dev\zk-<agent>`
+- One state of the code is about 8 GB of `target/`, on Windows too, and cargo keeps every earlier one. `ci/win.sh run` and
+  `ci/agent.sh env` delete what a later build replaced (`ci/target-prune.py`, not while a cargo builds there); in the Windows
+  clone all builds go above 40 GB, so that the next one is cold.
+- At most one Windows clone per agent, named `C:\dev\zk-<agent>`
   (`WIN_CLONE`/`WIN_BARE`), deleted when the task ends.
 - `just gc` removes every mutation tree and agent target under `target/` and every `C:\dev\zk-*`. Don't run it while an
   agent is still working.

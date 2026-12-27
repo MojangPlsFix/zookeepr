@@ -120,9 +120,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-PTY-14 · Foreground process and cwd only on demand
-- **Statement:** In a bash terminal running `cd /tmp && zk-test-block`, the foreground query (used by `tab.close` confirmation and `terminal list`) returns comm `zk-test-block` and cwd `/tmp`. With no query made, the daemon performs 0 reads under `/proc/<pid>/` for that terminal over a 100 ms idle window (read counter, `ZOOKEEPR_TEST_PROC_ROOT`).
+- **Statement:** In a bash terminal running `cd /tmp && zk-test-block`, the foreground query (used by `tab.close` confirmation and `terminal list`) returns comm `zk-test-block` and cwd `/tmp`. `terminal list` also names the jobs in the background of a shell (`jobs`), whatever is in front: on Linux each process group of its session, beside its own and the one in front, of which one process has the terminal on fd 0, 1 or 2 (or streams this user may not read), or all have files and `/dev/null` there; on Windows what the shell started beside the newest, which is the one in front, and what is left in its job of a program that ended. What a prompt keeps running for itself on pipes (gitstatus, `oh-my-posh serve`) is neither a job nor in front. With no query made, the daemon performs 0 reads under `/proc/<pid>/` for that terminal over a 100 ms idle window (read counter, `ZOOKEEPR_TEST_PROC_ROOT`).
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/pty_unix.rs::foreground_and_cwd_on_demand_only`
+- **Test:** `crates/zookeepr/tests/pty_unix.rs::foreground_and_cwd_on_demand_only`, `crates/zookeepr/src/pty/linux_jobs_tests.rs::jobs_are_the_other_groups_that_no_program_talks_to`, `crates/zookeepr/src/pty/win_plan_tests.rs::what_a_shell_runs_beside_the_program_in_front_is_behind_it`, `crates/zookeepr/tests/shell_jobs.rs::a_list_names_the_jobs_of_a_shell_and_no_helper_of_its_prompt`, `crates/zookeepr-app/tests/tray_lifecycle.rs::a_background_job_is_asked_about`
 - **Source:** D20; PLAN §PTY layer ("never polled")
 - **Milestone:** M1
 
@@ -239,6 +239,34 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Test:** `crates/zookeepr/tests/pty_windows.rs::conpty_rows_are_the_visible_rows`
 - **Source:** D20
 - **Milestone:** M1
+
+#### AC-PTY-35 · A larger ConPTY terminal keeps its screen where the console host has it
+- **Statement:** `cmd.exe` in an 80×24 terminal prints `F1` to `F60`. After a resize to 80×40, `echo zk-after` stands on the prompt right below `F60`, its output below that, and `F1` to `F60` are all still there in order. The same holds after 80×28 then 80×45, after 120×40, after 80×16 then 80×40, and in pwsh. A Unix terminal at the same size change brings its scrollback down and keeps the cursor on the last row.
+- **Verify:** windows (secondary: integration, unit)
+- **Test:** `crates/zookeepr/tests/pty_windows/grown.rs::a_command_after_the_window_grew_is_not_drawn_over_old_output`; `crates/zookeepr/tests/term_session.rs::a_taller_terminal_shows_more_scrollback`; `crates/zookeepr-vt/tests/options.rs::a_resize_brings_scrollback_back_unless_it_is_off`
+- **Source:** D20; DECISIONS "A Windows terminal that grows" (agent 2026-12-24)
+- **Milestone:** M5
+
+#### AC-PTY-36 · Programs hear how large a cell is
+- **Statement:** With an app whose cells are 9×18 device pixels, the kernel's window size of an 80×24 terminal is 720×432 pixels. When the app's cells become 18×36 it is 1440×864 at once, and after a resize to 100×30 `CSI 14 t`, `CSI 16 t` and `CSI 18 t` are answered `4;1080;1800`, `6;36;18` and `8;30;100`. Before a cell's size is known there is no answer. In-band size reports (mode 2048) follow each change.
+- **Verify:** integration (secondary: unit)
+- **Test:** `crates/zookeepr/tests/attach_repaint.rs::programs_know_how_large_a_cell_is`; `crates/zookeepr-vt/tests/hooks.rs::size_queries_have_the_cells_in_pixels`
+- **Source:** DECISIONS "Pictures in the terminals" (2026-12-25)
+- **Milestone:** M5
+
+#### AC-PTY-37 · Pictures pass the bundled ConPTY
+- **Statement:** pwsh prints a graphics command between two words, one in two parts, placeholders and `CSI 16 t`: the reader gets all of it unchanged and in order. The answers `CSI 6;…t` and `ESC _G i=9;OK ESC \` reach the program whole.
+- **Verify:** windows (secondary: unit)
+- **Test:** `crates/zookeepr/tests/conpty_passthrough.rs::bundled_passes_pictures`; `crates/zookeepr/src/term/pictures/tests.rs::a_console_host_gets_an_answer_as_keys`
+- **Source:** D20; DECISIONS "Pictures in the terminals" (2026-12-25)
+- **Milestone:** M5
+
+#### AC-PTY-38 · What is detached from a terminal ends only with a stop
+- **Statement:** Where the PTY holder is a systemd unit, a job started with `nohup` and one with `setsid -f` run on after their tab is closed, after `core restart`, and as long as they run in a holder without a terminal. `terminal.detached` names them, a tmux server as `tmux` and once, and no login agent (`ssh-agent`), harness daemon or child of an agent. `core stop` ends them and names them in `ended`. Without a unit nothing is named, since nothing ends. A job with all three streams on files or `/dev/null` that is the shell's own ends with its tab and is one of its `jobs`.
+- **Verify:** unit; integration (`systemd-user`)
+- **Test:** `crates/zookeepr/tests/detached_systemd.rs::what_is_detached_ends_only_with_a_stop_that_names_it`, `crates/zookeepr/src/pty/linux_jobs_tests.rs::what_outlives_its_tab_is_detached`
+- **Source:** user 2026-12-26 (closing the UI stops nothing); agent decision 2026-12-26
+- **Milestone:** Alpha 6
 
 ### Input write queue
 
@@ -441,11 +469,11 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D23; PLAN §Performance budgets (Daemon RSS)
 - **Milestone:** M1
 
-#### AC-VT-24 · Kitty graphics are off
-- **Statement:** Transmitting a valid 1×1 PNG with `ESC_Ga=T,f=100,i=1;<base64> ESC\` stores no image (image count 0, image bytes 0). No reply containing `;OK` is written to the PTY (`zk-probe` expects 0 replies). `xy` written afterwards renders at the cursor position the APC left.
+#### AC-VT-24 · libghostty gets no program's graphics
+- **Statement:** A `zookeepr-vt` terminal keeps no image unless pictures are enabled, and then only stamps (AC-VT-31). Without them, transmitting a valid 1×1 PNG with `ESC_Ga=T,f=100,i=1;<base64> ESC\` stores no image (image count 0, image bytes 0). No reply containing `;OK` is written to the PTY (`zk-probe` expects 0 replies). `xy` written afterwards renders at the cursor position the APC left.
 - **Verify:** unit
 - **Test:** `crates/zookeepr-vt/tests/options.rs::kitty_graphics_disabled`
-- **Source:** D23 (fixed, no config switch); PLAN §`zookeepr-vt` usage (kitty image storage 0)
+- **Source:** D23; DECISIONS "Pictures in the terminals" (2026-12-25)
 - **Milestone:** M1
 
 #### AC-VT-25 · Mode 9001 drives the win32-input key encoder and survives repaint
@@ -490,6 +518,20 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D16; ROADMAP M1.T1
 - **Milestone:** M1
 
+#### AC-VT-31 · Stamps stand for pictures in the text
+- **Statement:** With pictures enabled, a program's graphics command never reaches libghostty, whichever way its string starts and wherever the output is cut; the caller gets it in its place in the output. Only the core's stamps are taken in. A stamp moves with its text through scrolling, scrollback, reflow and clears, each screen has its own, and a repaint puts it back at its row, in the history too. A frame lists the pictures with their cells and order; placeholder text is blank for reading, copying and searching. After 20,000 stamps that scrolled out of the scrollback fewer than 1,100 are left, and of 20,000 places of one image at most 17,408, whatever wrote them. Pictures of one z are in the order they came.
+- **Verify:** unit
+- **Test:** `crates/zookeepr-vt/tests/graphics.rs`; `crates/zookeepr-proto/src/picture.rs`
+- **Source:** DECISIONS "Pictures in the terminals" (2026-12-25)
+- **Milestone:** M5
+
+#### AC-VT-32 · The core speaks the kitty graphics protocol
+- **Statement:** The core stores, shows, answers and deletes pictures as the protocol says: ids and numbers, parts, quiet, sizes from cells or pixels, offsets, crops, z, placeholders, every deletion, both screens, a full reset. A picture from a file or shared memory, an animation, a relative place and anything over a limit is refused with an error, and no path is opened. A flood keeps the newest within the limits, one terminal never gets another's picture, an app without pictures has text and cursor in the same cells, and the next core goes on with all of it, a picture cut in the middle included. Whatever bytes a program sends in whatever pieces, a viewer shows the core's screen and nothing is kept that no image is of (property test). The stamps of a screen take at most 1 MiB in a repaint, the oldest place goes first, of pictures on exactly the same place the newest four stay and those a viewer reads, and bytes of a picture on its way count as those of kept ones do, in a terminal and in all.
+- **Verify:** unit
+- **Test:** `crates/zookeepr/src/term/pictures/tests.rs`; `crates/zookeepr/src/term/pictures/limits_tests.rs`; `crates/zookeepr/src/term/pictures/command_tests.rs`; `crates/zookeepr/src/term/pictures/store.rs`
+- **Source:** DECISIONS "Pictures in the terminals" (2026-12-25)
+- **Milestone:** M5
+
 ---
 
 ## WSL
@@ -525,9 +567,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M0
 
 #### AC-WSL-05 · The link is reconciled even when the binary exists
-- **Statement:** With a valid binary in place and (a) `bin/zookeepr` missing, (b) `bin/` missing, or (c) `bin/zookeepr` pointing to an older `<ver>-<hash8>`, connect leaves `bin/zookeepr` as a symlink to the current versioned binary, with 0 binary bytes piped (spawn recorder: no deploy step ran).
+- **Statement:** With a valid binary in place and (a) `bin/zookeepr` missing, (b) `bin/` missing, or (c) `bin/zookeepr` pointing to an older `<ver>-<hash8>`, connect leaves `bin/zookeepr` as a symlink to the current versioned binary, with 0 binary bytes piped (spawn recorder: no deploy step ran). A zookeepr installed in the distro itself keeps its `bin/zookeepr`: beside an `.install-manifest`, or where that is a file, no link is made.
 - **Verify:** integration
-- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::link_reconciled_without_redeploy`
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::link_reconciled_without_redeploy`; `crates/zookeepr-app/tests/int_wsl_deploy.rs::a_command_that_is_no_link_of_ours_stays`
 - **Source:** D54; ROADMAP S5 gate, M1.W2; RA-F7; RS-F1
 - **Milestone:** M0
 
@@ -739,7 +781,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-32 · Bridge argv is an exec of an absolute path
 - **Statement:** For `wsl:Ubuntü`, the app spawns exactly `wsl.exe -d Ubuntü --exec <absolute versioned bin> core connect`; in isolated mode it is `wsl.exe -d Ubuntü --exec env ZOOKEEPR_HOME=<root> <bin> core connect`. The argv contains no `sh`, `-c`, `--cd` or `$`. The process is created with `CREATE_NO_WINDOW` and placed in the app's bridge job. The distro name is passed byte-exact.
 - **Verify:** unit (spawn recorder)
-- **Test:** `crates/zookeepr-app/src/conn/mod.rs::wsl_launch_execs_the_deployed_core`; `crates/zookeepr-app/src/vm/deploy.rs::bridge_execs_the_versioned_binary_with_the_isolated_home` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr-app/src/conn/launch.rs::wsl_launch_execs_the_deployed_core`; `crates/zookeepr-app/src/vm/deploy.rs::bridge_execs_the_versioned_binary_with_the_isolated_home` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D7, D14; PLAN §WSL deploy step 3
 - **Milestone:** M1
 
@@ -802,9 +844,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-WSL-41 · A lost keeper is relaunched with backoff
-- **Statement:** Killing the keeper while the daemon lives flips `core.status.persistence` to `"degraded"`. A new keeper is launched and persistence returns to `"durable"`. When every relaunch fails, consecutive attempts are ≥ 1 s apart and the gaps never shrink, measured in injected time. (The 1 s floor is derived: PLAN says "with backoff" and gives no schedule.)
+- **Statement:** Killing the keeper while the daemon lives flips `core.status.persistence` to `"degraded"`. A new keeper is launched and persistence returns to `"durable"`. When every relaunch fails, consecutive attempts are ≥ 1 s apart and the gaps never shrink, measured in injected time. (The 1 s floor is derived: PLAN says "with backoff" and gives no schedule.) None is launched while the system says that it stops (agent, 2026-12-26).
 - **Verify:** integration (injected clock)
-- **Test:** `crates/zookeepr/tests/wsl_keepalive.rs::keeper_relaunch_backoff`
+- **Test:** `crates/zookeepr/tests/wsl_keepalive.rs::keeper_relaunch_backoff`, `…::no_keeper_boots_a_distro_that_stops`
 - **Source:** D7; PLAN §WSL deploy step 4; PLAN Risks #5a
 - **Milestone:** M1
 
@@ -1074,7 +1116,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### Terminal environment (D22)
 
 #### AC-SHELL-18 · Required variables are set
-- **Statement:** In a native Linux terminal created by `terminal.new`, `env` shows `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, and `TERM_PROGRAM_VERSION` equal to the version `zookeepr --version` prints. It also shows `ZOOKEEPR_TERMINAL_ID` equal to the returned `t_…` id, `ZOOKEEPR_ENV=native`, `ZOOKEEPR_SOCKET` equal to the daemon's resolved socket (`core.status.paths`), and `ZOOKEEPR_BIN_DIR` equal to `<state>/terminal-bin`, which is also the first entry of `PATH`. On Windows (pwsh `$env:…`) the same holds. In WSL, `ZOOKEEPR_ENV` is `wsl:<$WSL_DISTRO_NAME>`. None of `ZOOKEEPR_ROOT_PATH`, `ZOOKEEPR_WORKTREE_PATH` or `ZOOKEEPR_WORKTREE_NAME` is set, in a linked worktree or anywhere else (`zookeepr worktree current` is the way to ask).
+- **Statement:** In a native Linux terminal created by `terminal.new`, `env` shows `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, and `TERM_PROGRAM_VERSION` equal to the version `zookeepr --version` prints. It also shows `ZOOKEEPR_TERMINAL_ID` equal to the returned `t_…` id, `ZOOKEEPR_ENV=native`, `ZOOKEEPR_SOCKET` equal to the daemon's resolved socket (`core.status.paths`), and `ZOOKEEPR_BIN_DIR` equal to `<state>/terminal-bin`, which is also the first entry of `PATH`. `PI_FORCE_IMAGE_PROTOCOL=kitty`, `PI_KITTY_PLACEHOLDERS=1` and `PI_IMAGE_PROTOCOL=kitty` are set unless the daemon's environment has them. On Windows (pwsh `$env:…`) the same holds. In WSL, `ZOOKEEPR_ENV` is `wsl:<$WSL_DISTRO_NAME>`. None of `ZOOKEEPR_ROOT_PATH`, `ZOOKEEPR_WORKTREE_PATH` or `ZOOKEEPR_WORKTREE_NAME` is set, in a linked worktree or anywhere else (`zookeepr worktree current` is the way to ask).
 - **Verify:** integration (secondary: windows; wsl, automatable)
 - **Test:** `crates/zookeepr/tests/fast_spawn.rs::required_vars_set`
 - **Source:** D22, D7; PLAN §Terminal environment; ROADMAP M1.T11
@@ -1150,7 +1192,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 | D20 (own PTY module: rustix on Unix, ConPTY via `windows-sys`, bundled hash-pinned ConPTY, inbox fallback = degraded) | AC-PTY-01 – 30 | The ConPTY version choice is a process step (AC-PTY-03 checks the recorded pin and hash). |
 | D21 (shell integration: OSC 7/133 for bash, zsh, fish, pwsh; cmd cwd prompt; preserved hooks; one global opt-out) | AC-SHELL-01 – 14, 16, 17 (AC-SHELL-15 withdrawn); AC-VT-15, 16 | — |
 | D22 (terminal env vars, stripped vars) | AC-SHELL-13, 18, 19, 20, 22; AC-PTY-15 | AC-SHELL-21 withdrawn: the worktree path variables are cut. |
-| D23 (scrollback 10,000 lines / 8 MiB in the daemon, kitty graphics off, 64 KiB read buffer, 4 MiB viewer repaint, memory-only scrollback) | AC-VT-06, 22, 23, 24, 27, 28 | Cursor blink and ligatures are fixed off with no config switch; rendering is covered in `docs/ui/`. The 64 KiB read buffer has no observable behaviour of its own; it is covered indirectly by the throughput criteria (AC-VT-06). |
+| D23 (scrollback 10,000 lines / 8 MiB in the daemon, pictures, 64 KiB read buffer, 4 MiB viewer repaint, memory-only scrollback) | AC-VT-06, 22, 23, 24, 27, 28, 31, 32; AC-PTY-36, 37 | Cursor blink and ligatures are fixed off with no config switch; rendering is covered in `docs/ui/`. The 64 KiB read buffer has no observable behaviour of its own; it is covered indirectly by the throughput criteria (AC-VT-06). |
 | D24 (default shells) | AC-SHELL-04, 12, 16, 23, 24, 25 | — |
 | D37, WSL part (all registered user distros except `docker-desktop*`; discovery never boots) | AC-WSL-20, 21, 22, 23, 24, 25, 59 | The plain-folder half of D37 belongs to the projects acceptance file. |
 | D42 (boot only distros with live agents plus the selected one; daemons never autostart) | AC-WSL-53, 54, 55, 56 | The known headless limitation (an agent created while the app is closed only counts if the app saw it, PLAN §WSL deploy) is documented behaviour, not a criterion. |

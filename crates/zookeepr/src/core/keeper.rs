@@ -56,8 +56,9 @@ pub fn backoff_ms(failures: u32) -> u64 {
 
 /// The persistence a daemon reports: its start-up value (`degraded` in an outer kill-on-close job), and for a WSL
 /// daemon also `degraded` until a keeper is connected (never `durable` by default, P6).
-pub fn persistence(base: Persistence, wsl: bool, keeper_connected: bool) -> Persistence {
-    if base == Persistence::Degraded || (wsl && !keeper_connected) {
+/// On a server that ends its user's programs at logout (`logout_ends`) it is `degraded` too.
+pub fn persistence(base: Persistence, wsl: bool, keeper_connected: bool, logout_ends: bool) -> Persistence {
+    if base == Persistence::Degraded || (wsl && !keeper_connected) || logout_ends {
         Persistence::Degraded
     } else {
         Persistence::Durable
@@ -65,28 +66,38 @@ pub fn persistence(base: Persistence, wsl: bool, keeper_connected: bool) -> Pers
 }
 
 /// The persistence terminal records report, readable from any thread: [`persistence`] over the daemon's start-up
-/// value and the hub's keeper flag.
+/// value and the hub's flags.
 #[derive(Clone, Debug)]
 pub struct Durability {
     base: Persistence,
     wsl: bool,
-    keeper: Arc<AtomicBool>,
+    flags: Flags,
+}
+
+/// What of the hub's state decides the persistence, readable without its lock.
+#[derive(Clone, Debug, Default)]
+pub struct Flags {
+    /// A `keepalive` connection is accepted.
+    pub keeper: Arc<AtomicBool>,
+    /// `Live::logout_ends`.
+    pub logout_ends: Arc<AtomicBool>,
 }
 
 impl Durability {
-    pub fn new(base: Persistence, wsl: bool, keeper: Arc<AtomicBool>) -> Self {
-        Self { base, wsl, keeper }
+    pub fn new(base: Persistence, wsl: bool, flags: Flags) -> Self {
+        Self { base, wsl, flags }
     }
 
     pub fn get(&self) -> Persistence {
-        persistence(self.base, self.wsl, self.keeper.load(Ordering::Acquire))
+        let on = |flag: &AtomicBool| flag.load(Ordering::Acquire);
+        persistence(self.base, self.wsl, on(&self.flags.keeper), on(&self.flags.logout_ends))
     }
 }
 
 /// A daemon without a keeper: `base` always.
 impl From<Persistence> for Durability {
     fn from(base: Persistence) -> Self {
-        Self::new(base, false, Arc::default())
+        Self::new(base, false, Flags::default())
     }
 }
 
@@ -210,6 +221,11 @@ impl Keeper {
         }
     }
 
+    /// Whether a launch now comes after one that failed or a keeper that went away.
+    pub fn again(&self) -> bool {
+        self.failures > 0
+    }
+
     /// The outcome of the launch [`Keeper::step`] asked for: started (now waiting for the keeper's `hello`), or
     /// failed (the next attempt after the backoff).
     pub fn launched(&mut self, ok: bool, now: u64) {
@@ -245,16 +261,25 @@ mod tests {
     #[test]
     fn durable_only_with_a_keeper_in_wsl() {
         use Persistence::{Degraded, Durable};
-        assert_eq!(persistence(Durable, false, false), Durable, "native needs no keeper");
-        assert_eq!(persistence(Durable, true, false), Degraded);
-        assert_eq!(persistence(Durable, true, true), Durable);
-        assert_eq!(persistence(Degraded, true, true), Degraded, "an outer kill job wins");
-        assert_eq!(persistence(Degraded, false, true), Degraded);
+        assert_eq!(
+            persistence(Durable, false, false, false),
+            Durable,
+            "native needs no keeper"
+        );
+        assert_eq!(persistence(Durable, true, false, false), Degraded);
+        assert_eq!(persistence(Durable, true, true, false), Durable);
+        assert_eq!(
+            persistence(Degraded, true, true, false),
+            Degraded,
+            "an outer kill job wins"
+        );
+        assert_eq!(persistence(Degraded, false, true, false), Degraded);
+        assert_eq!(persistence(Durable, false, false, true), Degraded, "a logout ends it");
 
-        let flag = Arc::new(AtomicBool::new(false));
-        let wsl = Durability::new(Durable, true, Arc::clone(&flag));
+        let flags = Flags::default();
+        let wsl = Durability::new(Durable, true, flags.clone());
         assert_eq!(wsl.get(), Degraded);
-        flag.store(true, Ordering::Release);
+        flags.keeper.store(true, Ordering::Release);
         assert_eq!(wsl.get(), Durable);
         assert_eq!(Durability::from(Durable).get(), Durable);
         assert_eq!(Durability::from(Degraded).get(), Degraded);
@@ -370,7 +395,9 @@ mod tests {
         assert_eq!(k.step(false, 0), LAUNCH);
         k.launched(true, 0);
         assert_eq!(k.step(true, 100), CHANGED);
+        assert!(!k.again());
         assert_eq!(k.step(false, 5_000), CHANGED);
+        assert!(k.again());
         assert_eq!(k.deadline(), Some(6_000));
         assert_eq!(k.step(false, 5_999), NO);
         assert_eq!(k.step(false, 6_000), LAUNCH);

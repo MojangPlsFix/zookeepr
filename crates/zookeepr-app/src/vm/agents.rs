@@ -38,6 +38,8 @@ pub struct EnvLists<'a> {
     pub label: &'a str,
     /// Drawn from the environment's snapshot, not (yet) from its core.
     pub stale: bool,
+    /// No agent here ranks as waiting since before this (Unix ms): a server's could claim any time. 0 for this computer's.
+    pub known_ms: u64,
     pub projects: &'a [ProjectView],
     pub worktrees: &'a [Worktree],
     pub terminals: &'a [TerminalInfo],
@@ -69,6 +71,8 @@ pub struct Session {
     /// The last status change (Unix ms) when there is a status record, else the terminal's last activity (its last
     /// PTY output, else its start): what a shell row's time reads (`TerminalInfo::last_active_ms`).
     pub since_ms: Option<u64>,
+    /// Its environment's [`EnvLists::known_ms`]: for its rank in Attention only.
+    pub known_ms: u64,
 }
 
 impl Session {
@@ -155,6 +159,7 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         markable: view.is_some_and(can_mark_unread),
         msg: msg_of(view),
         since_ms: view.map(|v| v.status.since_ms).or(t.last_active_ms),
+        known_ms: env.known_ms,
     }
 }
 
@@ -230,9 +235,10 @@ pub fn drawn_alike((old, old_ms): (&[Session], u64), (new, new_ms): (&[Session],
 }
 
 /// The Attention strip (AC-PANEL-20): blocked (unseen errors included) oldest first, then done-unseen oldest
-/// first; none from a stale environment.
+/// first; none from a stale environment. One that has waited since before its environment was known ranks from then on,
+/// among its like by the time it gives.
 pub fn attention(sessions: &[Session]) -> Vec<&Session> {
-    let mut items: Vec<(u8, u64, &Session)> = sessions
+    let mut items: Vec<((u8, u64, u64), &Session)> = sessions
         .iter()
         .filter(|s| !s.stale)
         .filter_map(|s| {
@@ -241,11 +247,12 @@ pub fn attention(sessions: &[Session]) -> Vec<&Session> {
                 TabStatus::Done => 1,
                 _ => return None,
             };
-            Some((rank, s.since_ms.unwrap_or(0), s))
+            let since = s.since_ms.unwrap_or(0);
+            Some(((rank, since.max(s.known_ms), since), s))
         })
         .collect();
-    items.sort_by_key(|&(rank, since, _)| (rank, since));
-    items.into_iter().map(|(_, _, s)| s).collect()
+    items.sort_by_key(|&(key, _)| key);
+    items.into_iter().map(|(_, s)| s).collect()
 }
 
 /// `agent.next_blocked`: the blocked agents (unseen errors included) of the connected environments, oldest first

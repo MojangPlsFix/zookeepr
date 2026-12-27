@@ -25,7 +25,8 @@ fn resize(d: &mut Driver, width: f32) {
     resize_to(d, (width, HEIGHT));
 }
 
-fn resize_to(d: &mut Driver, (width, height): (f32, f32)) {
+/// The window is resized, as the OS reports it.
+pub(crate) fn resize_to(d: &mut Driver, (width, height): (f32, f32)) {
     d.cx.update_window(d.window, |_, window, _| window.resize(size(px(width), px(height))))
         .expect("window open");
     let scale =
@@ -95,55 +96,62 @@ fn assert_caption_inside(d: &mut Driver, logical_width: f32) {
     }
 }
 
+/// One case per width (`limits.max_test_ms`).
+fn caption_buttons_stay_inside(name: &str, width: f32) {
+    case(name, Some("AC-TABS-27"), "c3-main", "layout", || {
+        let mut d = open(width);
+        assert_caption_inside(&mut d, width);
+        let work = work_min(&mut d);
+        let shot = d.capture();
+        if let Some(room) = zookeepr_app::vm::panel::room(width, work) {
+            assert_eq!(
+                shot.bounds_of("panel").w,
+                room.min(220) as f32,
+                "{width}: the panel fits"
+            );
+            assert!(
+                shot.bounds_of("tabs").w >= work - 0.5,
+                "{width}: the work column keeps its minimum"
+            );
+            let viewport = shot.bounds_of("tabs.viewport");
+            assert!(
+                viewport.w >= zookeepr_app::vm::tabs::TAB_MIN_WIDTH - 0.5,
+                "{width}: one tab"
+            );
+        } else {
+            shot.assert_absent("panel");
+            shot.assert_absent("tabs.show_panel");
+            // Below the window's minimum width (the OS keeps it there) the label may have no room left.
+            let min = f32::from(zookeepr_app::ui::titlebar::min_size().width);
+            if width >= min {
+                assert!(shot.has_id("tabs.worktree"), "{width}: the worktree label shows");
+            }
+        }
+        assert_eq!(
+            saved_panel(&mut d),
+            (true, 220),
+            "{width}: the saved preference is unchanged"
+        );
+    });
+}
+
 /// At 300, 480 and 640 px the caption buttons stay inside the window, and the panel is drawn as wide as fits beside
 /// the work column's minimum (with custom chrome: narrowed at 640, collapsed on its own at 480 and 300): collapsed,
 /// there is no panel, the worktree label shows without the show-panel tool, and `ui.json` still says shown at its
 /// width.
 #[test]
 fn ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows() {
-    case(
-        "ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows",
-        Some("AC-TABS-27"),
-        "c3-main",
-        "layout",
-        || {
-            for width in [300.0, 480.0, 640.0] {
-                let mut d = open(width);
-                assert_caption_inside(&mut d, width);
-                let work = work_min(&mut d);
-                let shot = d.capture();
-                if let Some(room) = zookeepr_app::vm::panel::room(width, work) {
-                    assert_eq!(
-                        shot.bounds_of("panel").w,
-                        room.min(220) as f32,
-                        "{width}: the panel fits"
-                    );
-                    assert!(
-                        shot.bounds_of("tabs").w >= work - 0.5,
-                        "{width}: the work column keeps its minimum"
-                    );
-                    let viewport = shot.bounds_of("tabs.viewport");
-                    assert!(
-                        viewport.w >= zookeepr_app::vm::tabs::TAB_MIN_WIDTH - 0.5,
-                        "{width}: one tab"
-                    );
-                } else {
-                    shot.assert_absent("panel");
-                    shot.assert_absent("tabs.show_panel");
-                    // Below the window's minimum width (the OS keeps it there) the label may have no room left.
-                    let min = f32::from(zookeepr_app::ui::titlebar::min_size().width);
-                    if width >= min {
-                        assert!(shot.has_id("tabs.worktree"), "{width}: the worktree label shows");
-                    }
-                }
-                assert_eq!(
-                    saved_panel(&mut d),
-                    (true, 220),
-                    "{width}: the saved preference is unchanged"
-                );
-            }
-        },
-    );
+    caption_buttons_stay_inside("ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows", 300.0);
+}
+
+#[test]
+fn ac_tabs_27_a_caption_buttons_stay_inside_a_480_window() {
+    caption_buttons_stay_inside("ac_tabs_27_a_caption_buttons_stay_inside_a_480_window", 480.0);
+}
+
+#[test]
+fn ac_tabs_27_a_caption_buttons_stay_inside_a_640_window() {
+    caption_buttons_stay_inside("ac_tabs_27_a_caption_buttons_stay_inside_a_640_window", 640.0);
 }
 
 fn chrome(d: &mut Driver) -> zookeepr_app::vm::tabs::Chrome {

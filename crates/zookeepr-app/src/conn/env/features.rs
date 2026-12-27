@@ -1,11 +1,35 @@
 //! The requests only some cores take (`welcome.features`): offered only where they are listed.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
-use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
+use zookeepr_proto::msg::TERMINAL_JOBS;
+use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
+use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
 
-use super::{EnvConn, Pending};
+use super::{EnvConn, Pending, Update, params};
+use crate::vm::paste::send::Part;
+
+/// The core's answer `value` to a part for `terminal`.
+pub(super) fn part_put(terminal: String, value: Value) -> Update {
+    let put = serde_json::from_value::<TerminalFilesPut>(value);
+    Update::PartPut {
+        terminal,
+        result: put.map(|put| put.paths).map_err(|err| err.to_string()),
+    }
+}
+
+/// What a request is told whose connection ended before its answer.
+pub(super) const LINK_ENDED: &str = "the connection ended";
+
+/// Why the core took no file. One that shuts down is busy with that alone, and the connection ends with it.
+pub(super) fn not_put(err: ErrorBody) -> String {
+    if err.code == ErrorCode::Busy {
+        return LINK_ENDED.to_owned();
+    }
+    err.message
+}
 
 impl EnvConn {
     /// Whether the core takes `terminal.put_file` (`welcome.features`): only then is a clipboard image put there.
@@ -22,6 +46,12 @@ impl EnvConn {
     /// `[resume]` is on. An older core stops everything for good.
     pub fn resumes_stopped(&self) -> bool {
         self.has_feature(CORE_STOP_RESUME) && self.settings.as_ref().is_none_or(|s| s.resume.enabled)
+    }
+
+    /// Whether the core tells what runs in the background of its shells. One on Windows always did: it names that as the
+    /// program in front.
+    pub fn tells_jobs(&self) -> bool {
+        self.has_feature(TERMINAL_JOBS) || (cfg!(windows) && self.spec.id == "native")
     }
 
     pub(super) fn has_feature(&self, name: &str) -> bool {
@@ -47,5 +77,29 @@ impl EnvConn {
             terminal: terminal.to_owned(),
         };
         self.live_request(TERMINAL_PUT_FILE, params, pending)
+    }
+
+    /// `terminal.picture`: the bytes from `from` on of picture `key`, which `terminal` shows; the answer comes as
+    /// [`Update::Picture`]. False (nothing sent) without a live connection.
+    pub fn ask_picture(&mut self, terminal: &str, key: PictureKey, from: u32) -> bool {
+        let Ok(id) = terminal.parse() else { return false };
+        let ask = params(TerminalPicture { id, key, from });
+        self.live_request(TERMINAL_PICTURE, ask, Pending::Picture { key })
+    }
+
+    /// `terminal.put_part` of `part` for `terminal`; the answer comes as [`Update::PartPut`]. False (nothing sent) without
+    /// a live connection.
+    pub fn put_part(&mut self, terminal: &str, part: Part) -> bool {
+        let mut params = json!({ "id": terminal, "data": part.data, "last": part.last });
+        if let Some(total) = part.total {
+            params["total"] = total.into();
+        }
+        if let Some(name) = part.name {
+            params["name"] = name.into();
+        }
+        let pending = Pending::PutPart {
+            terminal: terminal.to_owned(),
+        };
+        self.live_request(TERMINAL_PUT_PART, params, pending)
     }
 }

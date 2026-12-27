@@ -19,7 +19,7 @@ use zookeepr::term::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
 
-const SIZE: Size = Size { cols: 120, rows: 30 };
+const SIZE: Size = Size::new(120, 30);
 const PATIENCE: Duration = Duration::from_secs(30);
 const DA1: &[u8] = b"\x1b[c";
 const DA1_REPLY: &[u8] = b"\x1b[?62;22c";

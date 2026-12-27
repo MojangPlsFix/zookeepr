@@ -32,7 +32,7 @@ impl Term {
             argv: ["/bin/sh", "-c", script].map(Into::into).to_vec(),
             cwd: PathBuf::from("/"),
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
-            size: Size { cols: 80, rows: 24 },
+            size: Size::new(80, 24),
         };
         let output = sink.clone();
         let pty = Pty::spawn(
@@ -73,7 +73,7 @@ impl Term {
 fn a_program_talks_on_its_terminal_and_exits() {
     let mut term = Term::sh("stty size; read line; stty size; echo \"got $line\"; exit 7");
     term.wait_for("24 80");
-    term.pty.resize(Size { cols: 100, rows: 30 }).expect("resize");
+    term.pty.resize(Size::new(100, 30)).expect("resize");
     term.input.send(b"hello\n".to_vec()).expect("the writer runs");
     term.wait_for("30 100");
     term.wait_for("got hello");

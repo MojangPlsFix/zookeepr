@@ -61,9 +61,80 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The value of each character, and [`NONE`] for those outside the alphabet.
+const VALUES: [u8; 256] = {
+    let mut values = [NONE; 256];
+    let mut i = 0;
+    while i < ALPHABET.len() {
+        values[ALPHABET[i] as usize] = i as u8;
+        i += 1;
+    }
+    values
+};
+const NONE: u8 = 0xff;
+
+/// Two parts of a byte that share no bit.
+fn joined(high: u8, low: u8) -> u8 {
+    high | low
+}
+
+/// Appends what `text` stands for to `out`, as programs write it: padding may be missing, and the bits under it may be
+/// anything. False, with some of it appended, for what is no base64.
+pub fn decode_onto(text: &[u8], out: &mut Vec<u8>) -> bool {
+    let pad = text.iter().rev().take(2).take_while(|&&c| c == b'=').count();
+    let (groups, rest) = text[..text.len() - pad].as_chunks::<4>();
+    out.reserve(text.len());
+    let mut seen = 0;
+    for group in groups {
+        let [a, b, c, d] = group.map(|c| VALUES[usize::from(c)]);
+        seen |= a | b | c | d;
+        out.extend_from_slice(&[joined(a << 2, b >> 4), joined(b << 4, c >> 2), joined(c << 6, d)]);
+    }
+    match rest.iter().map(|&c| VALUES[usize::from(c)]).collect::<Vec<_>>()[..] {
+        [] => {}
+        [a, b] => {
+            seen |= a | b;
+            out.push(joined(a << 2, b >> 4));
+        }
+        [a, b, c] => {
+            seen |= a | b | c;
+            out.extend_from_slice(&[joined(a << 2, b >> 4), joined(b << 4, c >> 2)]);
+        }
+        _ => return false,
+    }
+    // A value has six bits; only NONE has the seventh.
+    seen & 0x40 == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_programs_write_reads_with_and_without_padding() {
+        let loose = |text: &str| {
+            let mut out = b"-".to_vec();
+            decode_onto(text.as_bytes(), &mut out).then_some(out)
+        };
+        let all: Vec<u8> = (0..=255).collect();
+        for len in [0, 1, 2, 3, 4, 254, 255, 256] {
+            let coded = encode(&all[..len]);
+            let want = [b"-", &all[..len]].concat();
+            assert_eq!(loose(&coded).as_ref(), Some(&want), "{len}");
+            assert_eq!(loose(coded.trim_end_matches('=')).as_ref(), Some(&want), "{len} bare");
+        }
+        assert_eq!(loose("Zh==").as_deref(), Some(&b"-f"[..]), "bits under the padding");
+        assert_eq!(loose("TWE").as_deref(), Some(&b"-Ma"[..]));
+        // Two that are none do not make up for each other.
+        for bad in ["!!AA", "A!!A", "AA!!", "!!", "!!A", "A!!", "!AA", "A!A", "AA!"] {
+            assert_eq!(loose(bad), None, "{bad:?}");
+        }
+        for bad in [
+            "Z", "Zm9vZ", "Zm 9", "Zm9!", "!m9v", "Zm=v", "Z===", "Z!==", "Zm!=", "\u{e9}Zm",
+        ] {
+            assert_eq!(loose(bad), None, "{bad:?}");
+        }
+    }
 
     #[test]
     fn rfc4648_vectors_round_trip() {

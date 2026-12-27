@@ -6,8 +6,9 @@
 //!   `$SHELL -lic 'PATH="$ZOOKEEPR_BIN_DIR:$PATH"; exec "$@"' zookeepr <argv…>` for bash and zsh, `exec $argv` for
 //!   fish, `/bin/sh -c` for any other shell. A harness found in an install folder the login `PATH` lacks gets those
 //!   folders appended to it ([`unix_tail`]), so its `#!/usr/bin/env node` finds nvm's node.
-//! - Windows: a real `<harness>.exe` on `PATH` first, then the node entry point behind an npm `.cmd` shim
-//!   (`node.exe <entry.js> …`), and only then the shim itself, which the PTY runs via `cmd.exe /d /s /c`.
+//! - Windows: a real `<harness>.exe` on `PATH` first, then what an npm `.cmd` shim runs, its package's own `.exe` or
+//!   the node entry point (`node.exe <entry.js> …`), and only then the shim itself, which the PTY runs via
+//!   `cmd.exe /d /s /c`.
 //!
 //! An isolated instance (`ZOOKEEPR_HOME` without `ZOOKEEPR_ALLOW_REAL_HOME=1`, D52) finds no harness under the real
 //! home, and runs no shim whose entry script or node is there: see [`Fence`] and [`Access`].
@@ -21,6 +22,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 
 use super::harness::{self, Harness, Options, Start};
 use super::prompt::{self, PromptError};
+use crate::env::probe::on_windows_drive;
 use crate::pty::win_plan;
 use crate::resume::plan::is_uuid;
 
@@ -71,19 +73,19 @@ pub fn unix_tail(program: &str, installs: &[String]) -> String {
 }
 
 /// The first `<dir>/<program>` of the `:`-separated `path` that `usable` (an executable file the [`Fence`]
-/// allows), skipping relative directories (the daemon's cwd is no harness location) and directories under `skip`
-/// (a WSL daemon's Windows drives: Windows programs are not this environment's harnesses).
+/// allows), skipping relative directories (the daemon's cwd is no harness location) and directories on a drive
+/// below `skip` (where WSL mounts those of Windows: its programs are not this environment's harnesses).
 pub fn unix_find(program: &str, path: &str, skip: Option<&str>, usable: impl Fn(&str) -> bool) -> Option<String> {
     path.split(':')
-        .filter(|dir| dir.starts_with('/') && !skip.is_some_and(|skip| dir.starts_with(skip)))
+        .filter(|dir| dir.starts_with('/') && !skip.is_some_and(|root| on_windows_drive(root, dir)))
         .map(|dir| format!("{}/{program}", dir.trim_end_matches('/')))
         .find(|file| usable(file))
 }
 
 /// Where harness installers put their programs, under the home: `~/.local/bin` (Claude Code's and Codex's
-/// installers), `~/.bun/bin` (omp and pi through bun) and `~/.npm-global/bin` (a common npm prefix); nvm's node
-/// versions follow them ([`unix_search_path`]).
-pub const INSTALL_DIRS: [&str; 3] = [".local/bin", ".bun/bin", ".npm-global/bin"];
+/// installers), `~/.bun/bin` (omp and pi through bun), `~/.npm-global/bin` (a common npm prefix) and `~/.opencode/bin`
+/// (OpenCode's installer); nvm's node versions follow them ([`unix_search_path`]).
+pub const INSTALL_DIRS: [&str; 4] = [".local/bin", ".bun/bin", ".npm-global/bin", ".opencode/bin"];
 
 /// The harness install folders under `home`: [`INSTALL_DIRS`], then the `bin` of nvm's `nvm` versions newest first.
 pub fn unix_install_dirs(home: &str, nvm: &[String]) -> Vec<String> {
@@ -252,8 +254,8 @@ pub fn windows_find(
     Some(shim.into_inner().unwrap_or(Resolved::Exe(found)))
 }
 
-/// What runs the batch file `shim` (`None`: it would run a forbidden file). An npm shim's entry script runs under
-/// node directly when both are usable; otherwise the shim runs, unless its entry script or the node it would pick
+/// What runs the batch file `shim` (`None`: it would run a forbidden file). A program an npm shim runs is run directly
+/// when it is usable, its entry script under node when both are; otherwise the shim runs, unless its entry script or the node it would pick
 /// (the one beside it, else the first `node` on `PATH`) is forbidden. An opaque shim runs as it is.
 fn windows_shim(
     shim: &str,
@@ -269,6 +271,13 @@ fn windows_shim(
     let entry_access = access(&entry);
     if entry_access == Access::Forbidden {
         return None;
+    }
+    if is_exe(&entry) {
+        return if entry_access == Access::Usable {
+            Some(Resolved::Exe(entry))
+        } else {
+            run_shim()
+        };
     }
     let beside = format!("{}\\node.exe", parent(shim));
     let beside_access = access(&beside);
@@ -299,15 +308,19 @@ fn parent(file: &str) -> &str {
     file.rfind(['\\', '/']).map_or("", |i| &file[..i])
 }
 
-/// The node entry script an npm `.cmd` shim at `shim` runs: its `%dp0%\node_modules\…\x.js` (or `%~dp0\…`)
-/// token, made absolute against the shim's directory.
+fn is_exe(file: &str) -> bool {
+    file.to_ascii_lowercase().ends_with(".exe")
+}
+
+/// The node entry script or program an npm `.cmd` shim at `shim` runs: its `%dp0%\node_modules\…\x.js` or `….exe` (or
+/// `%~dp0\…`) token, made absolute against the shim's directory.
 pub fn npm_entry(shim: &str, text: &str) -> Option<String> {
     text.split(|c: char| c == '"' || c.is_whitespace()).find_map(|token| {
         let rest = token.strip_prefix("%dp0%").or_else(|| token.strip_prefix("%~dp0"))?;
         let rest = rest.trim_start_matches(['\\', '/']);
         let lower = rest.to_ascii_lowercase();
-        let script = [".js", ".mjs", ".cjs"].iter().any(|ext| lower.ends_with(ext));
-        (script && lower.starts_with("node_modules")).then(|| format!("{}\\{rest}", parent(shim)))
+        let entry = [".js", ".mjs", ".cjs", ".exe"].iter().any(|ext| lower.ends_with(ext));
+        (entry && lower.starts_with("node_modules")).then(|| format!("{}\\{rest}", parent(shim)))
     })
 }
 

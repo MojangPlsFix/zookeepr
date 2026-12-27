@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scripted stand-in agent for the site and README demo recording (`just site-assets`, ci/site-assets.sh). Installed
+# Scripted stand-in agent for the README's demo recording (`just site-assets`, ci/site-assets.sh). Installed
 # as `claude`, `codex` and `pi` on the PATH of the demo's throwaway HOME; the name it is called by picks the part
 # it plays. It draws a plausible agent screen and reports its status with OSC 7501, the protocol the real harnesses
 # speak, so zookeepr shows it exactly as it shows them. It never runs anything and never touches the network.
@@ -7,6 +7,8 @@
 # claude   works on the landing page, asks before an edit (waits for a key), then finishes
 # codex    works for a few seconds, then finishes
 # pi       sits idle at its prompt
+# claude and codex say how to come back as the real ones do: claude keeps a transcript file (where an isolated
+# instance looks for it), codex reports its resume command with OSC 7577.
 # Any of them started with `--resume <id>` (or `resume <id>`) prints the session it resumed and goes idle.
 set -u
 
@@ -29,6 +31,16 @@ status() { # status <state> [msg]
     local body="state=$1:app=$name"
     [[ -n ${2:-} ]] && body+=":msg=$(printf %s "$2" | base64 -w0)"
     printf '\e]7501;%s\e\\' "$body"
+}
+
+b64() { printf %s "$1" | base64 -w0; }
+
+resume_with() { # resume_with <program> <args…>: the authenticated OSC 7577 report
+    local body argv='' word
+    [[ -n ${OSC7577_TOKEN:-} ]] || return 0
+    for word in "$@"; do argv+=${argv:+,}$(b64 "$word"); done
+    body="pid=$$:time=$(date +%s):argv=$argv"
+    printf '\e]7577;%s:mac=%s\e\\' "$body" "$(printf %s "$body:$OSC7577_TOKEN" | sha256sum | cut -d' ' -f1)"
 }
 
 beat() { sleep "${1:-0.6}"; }
@@ -63,6 +75,8 @@ fi
 
 case $name in
 claude)
+    store=${0%/bin/claude}/zk/providers/claude/projects/$(printf %s "$PWD" | tr -c 'A-Za-z0-9' -)
+    mkdir -p "$store" && echo '{}' >"$store/$session.jsonl"
     line "${bold}✻ Claude Code${off}  ${dim}session ${session:0:8}${off}"
     line "${dim}  ~/src/${PWD##*/src/}${off}"
     line ""
@@ -80,7 +94,7 @@ claude)
     boxed ""
     boxed " 40   <h1>zookeepr</h1>"
     boxed " 41 - <p>A terminal multiplexer for coding agents.</p>" "$red"
-    boxed " 41 + <p>Run Claude Code, Codex, omp and Pi side by side.</p>" "$green"
+    boxed " 41 + <p>Run Claude Code, Codex and OpenCode side by side.</p>" "$green"
     boxed " 42   <pre class=\"install\">"
     printf '%s╰%s╯%s\n' "$grey" "$(rule 66)" "$off"
     line "Do you want to make this edit to index.html?"
@@ -98,6 +112,7 @@ claude)
     while :; do read -rsn1 _ || sleep 3600; done
     ;;
 codex)
+    resume_with codex resume 019f2c9a-7b41-7c1e-9d0a-5e8f2b6c4d17
     line "${bold}>_ OpenAI Codex${off}  ${dim}~/src/${PWD##*/src/}${off}"
     line ""
     line "${grey}›${off} ${prompt:-Add CSV export to the invoice list}"

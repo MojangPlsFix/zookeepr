@@ -4,9 +4,10 @@
 use super::*;
 
 impl ProjectsView {
-    /// The header. Its glyphs are drawn only while it is hovered or they have keyboard focus, the filter's also while a
-    /// filter is on; they stay laid out, so they stay focusable. Without projects there is nothing to filter.
-    pub(super) fn header(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The header. Its glyphs are drawn only while it is hovered, the filter's also while a filter is on. They are for the
+    /// pointer, which gives them no focus: the keyboard has the palette's actions. Without projects there is nothing to
+    /// filter.
+    pub(super) fn header(&self, zoom: ZoomStep, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self
             .tree
             .count()
@@ -19,31 +20,23 @@ impl ProjectsView {
                 .glyph(
                     "panel.tree.header.filter",
                     (panel_filter::PLACEHOLDER, Icon::Filter),
-                    &self.header_filter,
                     filtering,
                     Self::filter_pressed,
-                    window,
                     cx,
                 )
                 .when_some(chord, |d, chord| d.aria_keyshortcuts(chord.to_string()))
                 .tooltip(move |_, cx| tooltip(&tip, cx));
             // A press leaves the focus where it is, so a second one finds the open line still focused and closes it.
-            ui_focus_id(
-                keep_focus(button),
-                "panel.tree.header.filter",
-                self.header_filter.is_focused(window),
-            )
+            ui_id(button, "panel.tree.header.filter")
         });
         let add = self.glyph(
             "panel.tree.header.add",
             (HEADER_ADD_NAME, Icon::Add),
-            &self.header_add,
             false,
             |_, _, cx| cx.emit(ProjectsEvent::AddRequested),
-            window,
             cx,
         );
-        let add = ui_focus_id(add, "panel.tree.header.add", self.header_add.is_focused(window));
+        let add = ui_id(add, "panel.tree.header.add");
         ui_id(
             div()
                 .id("panel.tree.header")
@@ -71,27 +64,19 @@ impl ProjectsView {
         )
     }
 
-    /// One `muted` glyph of the header in a `lead` square; a click or Enter runs `press`.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one private helper for the header's two glyphs"
-    )]
+    /// One `muted` glyph of the header in a `lead` square; a click runs `press`.
     fn glyph(
         &self,
         id: &'static str,
         (name, icon): (&'static str, Icon),
-        focus: &FocusHandle,
         on: bool,
         press: fn(&mut Self, &mut Window, &mut Context<Self>),
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let focused = focus.is_focused(window) && window.last_input_was_keyboard();
         div()
             .id(id)
             .role(Role::Button)
             .aria_label(name)
-            .track_focus(focus)
             .relative()
             .w(px(LEAD))
             .h(px(LEAD))
@@ -99,17 +84,9 @@ impl ProjectsView {
             .flex()
             .items_center()
             .justify_center()
-            .opacity(if on || focused || self.header_hovered { 1.0 } else { 0.0 })
+            .opacity(if on || self.header_hovered { 1.0 } else { 0.0 })
             .child(icons::icon(icon, ICON_SMALL, theme::MUTED))
-            .when(focused, |d| d.child(outline(theme::MUTED, window)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| press(this, window, cx)))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                let stroke = &event.keystroke;
-                if stroke.key == "enter" && !stroke.modifiers.modified() {
-                    cx.stop_propagation();
-                    press(this, window, cx);
-                }
-            }))
     }
 
     /// The filter glyph: opens the line with focus, or closes it when it is open without a text.

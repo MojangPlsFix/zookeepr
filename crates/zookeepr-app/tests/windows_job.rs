@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 
 use zookeepr_app::conn::{Inbox, Item, Launch, Link};
 use zookeepr_app::win_job::{self, BRIDGE_LIMITS};
-use zookeepr_proto::handshake::Role;
 use zookeepr_proto::msg::DaemonMsg;
 
 const APP_VAR: &str = "ZK_JOB_APP";
@@ -47,7 +46,7 @@ fn app_probe() {
     launch.env = vec![("ZOOKEEPR_HOME".into(), home)];
     let inbox = Inbox::default();
     let link = Link::spawn(&launch, &inbox, 0, 1).expect("spawn the bridge");
-    link.wire.hello(Role::App);
+    link.wire.hello_app("native");
     let deadline = Instant::now() + Duration::from_secs(30);
     'welcome: loop {
         assert!(Instant::now() < deadline, "no welcome");
@@ -97,8 +96,15 @@ fn bridge_job_flags_and_daemon_survival() {
         // not-a-skip: the app half is `app_probe`; the outer assertions ran in the parent
         return;
     }
+    for tree in [false, true] {
+        an_ended_app_leaves_its_core(tree);
+    }
+}
+
+/// The app is ended alone, or with `tree` with every process below it, as "End process tree" of the Task Manager does.
+fn an_ended_app_leaves_its_core(tree: bool) {
     let zookeepr = zookeepr_bin();
-    let home = std::env::temp_dir().join(format!("zk-winjob-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("zk-winjob-{tree}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).expect("home");
 
@@ -124,7 +130,11 @@ fn bridge_job_flags_and_daemon_survival() {
     let daemon = daemon_pid(&zookeepr, &home).expect("the bridge autostarted the daemon");
 
     // TerminateProcess(app): the job's last handle closes with it.
-    app.kill().expect("terminate the app");
+    if tree {
+        assert!(zookeepr_testkit::procs::kill_tree(app.id()), "the app's tree");
+    } else {
+        app.kill().expect("terminate the app");
+    }
     let _ = app.wait();
     let killed = Instant::now();
     zookeepr_testkit::eventually("the bridge died with the app", Duration::from_secs(2), || {

@@ -46,6 +46,53 @@ fn the_running_release_is_found_with_its_points() {
 }
 
 #[test]
+fn the_latest_release_is_read_from_where_its_page_leads() {
+    let page = "https://github.com/MojangPlsFix/zookeepr/releases";
+    assert_eq!(latest_url(&Source::GitHub), format!("{page}/latest"));
+    let tag = format!("{page}/tag/v0.1.0-alpha.7");
+    assert_eq!(latest_of(&tag), Some(version("0.1.0-alpha.7")));
+    for location in [
+        page,
+        "",
+        &format!("{page}/tag/nightly"),
+        &format!("{tag}/x"),
+        &format!("{tag}?x"),
+    ] {
+        assert_eq!(latest_of(location), None, "{location:?}");
+    }
+}
+
+/// AC-PKG-30: a refusal lasts as long as it says, by either way GitHub says it.
+#[test]
+fn a_refusal_says_how_long_it_lasts() {
+    const NOW: i64 = 1_800_000_000_500;
+    let limits = |retry_after, remaining, reset| Limits {
+        retry_after,
+        remaining,
+        reset,
+    };
+    let none = limits(None, None, None);
+    let reset = limits(None, Some("0"), Some("1800000600"));
+    for (status, limits, wait) in [
+        (429, limits(Some("90"), None, None), Some(90)),
+        (403, limits(Some("90"), Some("0"), Some("1800000600")), Some(90)),
+        (429, reset, Some(601)),
+        (403, reset, Some(601)),
+        (403, limits(None, Some("0"), Some("1799999999")), Some(0)),
+        (403, limits(None, Some("0"), Some("9999999999")), Some(86_400)),
+        // Not used up, so the 403 is about something else.
+        (403, limits(None, Some("12"), Some("1800000600")), None),
+        (403, limits(None, Some("0"), Some("soon")), None),
+        (403, none, None),
+        (429, none, Some(60)),
+        (200, reset, None),
+        (503, limits(Some("90"), None, None), None),
+    ] {
+        assert_eq!(refusal(status, limits, NOW), wait, "{status} {limits:?}");
+    }
+}
+
+#[test]
 fn a_body_that_is_no_list_is_an_error() {
     for body in [
         "",

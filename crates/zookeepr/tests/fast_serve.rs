@@ -69,6 +69,7 @@ impl Home {
             env: env_info(self.layout.platform, None, "/home/u", Some("/bin/zsh"), 1000),
             start_class: StartClass::Clean,
             safe_mode: false,
+            logout_ends: false,
             persistence: Persistence::Durable,
             features: Vec::new(),
             warnings: Vec::new(),
@@ -237,7 +238,14 @@ fn management_envelope_after_refused() {
         ok(&c.call(4, "core.stop", json!({}))),
         &json!({"stopped":true,"terminals":0})
     );
-    assert_eq!(server.wait_stop(), StopKind::Stop { resume: false });
+    assert_eq!(
+        server.wait_stop(),
+        StopKind::Stop {
+            resume: false,
+            for_good: false,
+            removed: false
+        }
+    );
     server.shutdown();
     assert!(c.recv().is_none(), "drained client gets EOF");
     assert!(
@@ -462,6 +470,49 @@ fn small_queue_cap_applies_per_client() {
     assert_eq!(ok(&other.call(1, "core.status", json!({})))["running"], true);
 }
 
+/// "One app, one connection": a new `hello` of the same running app closes its older connection before the answer, whether
+/// it is accepted or refused; another app's, one without an id and a CLI's stay.
+#[test]
+fn a_new_hello_of_an_app_closes_its_older_connection() {
+    let home = Home::new();
+    let _server = home.serve(CLIENT_QUEUE_CAP);
+    let connect = |proto: u32, client: &str, app: Option<&str>| {
+        let mut c = home.client();
+        let mut hello = json!({"proto":proto,"client":client,"build":"t"});
+        if let Some(app) = app {
+            hello["app"] = json!(app);
+        }
+        c.send(&json!({ "hello": hello }));
+        let answer = c.recv().expect("handshake reply");
+        assert_eq!(matches!(answer, DaemonMsg::Welcome(_)), proto == PROTO);
+        c
+    };
+    let mut stay = [
+        connect(PROTO, "app", Some("another computer")),
+        connect(PROTO, "app", None),
+        connect(PROTO, "cli", Some("this one")),
+    ];
+    let mut first = connect(PROTO, "app", Some("this one"));
+    let mut second = connect(PROTO, "app", Some("this one"));
+    assert!(first.recv().is_none(), "closed");
+    let mut refused = connect(PROTO + 1, "app", Some("this one"));
+    assert!(second.recv().is_none(), "closed by a hello of another protocol");
+    let mut third = connect(PROTO, "app", Some("this one"));
+    assert!(refused.recv().is_none(), "a refused one still takes core.stop");
+    for c in stay.iter_mut().chain([&mut third]) {
+        assert_eq!(ok(&c.call(1, "core.status", json!({})))["running"], true);
+    }
+}
+
+/// `core.linger` where no logout ends anything: nothing is turned on or moved, and the answer says that all is well.
+#[test]
+fn linger_is_left_alone_where_nothing_ends_at_logout() {
+    let home = Home::new();
+    let _server = home.serve(CLIENT_QUEUE_CAP);
+    let mut c = Client::welcomed(&home, "app");
+    assert_eq!(ok(&c.call(1, "core.linger", json!({}))), &json!({"state": "kept"}));
+}
+
 #[test]
 fn restart_request_stops_the_server() {
     let home = Home::new();
@@ -479,4 +530,65 @@ fn restart_request_stops_the_server() {
     let mut c = Client::welcomed(&home, "cli");
     assert_eq!(ok(&c.call(1, "core.status", json!({})))["pid"], PID);
     drop(again);
+}
+
+fn next_event(c: &mut Client) -> EventBody {
+    match c.recv() {
+        Some(DaemonMsg::Event(event)) => event.body,
+        other => panic!("an event, got {other:?}"),
+    }
+}
+
+/// AC-SSH-76: two apps on one core are both told what there is to tell; what asks for a window reaches the one the user
+/// looked at last, although the other connected later.
+#[test]
+fn every_app_is_told_and_one_is_asked_for_its_window() {
+    let home = Home::new();
+    let server = home.serve(CLIENT_QUEUE_CAP);
+    let [mut desk, mut laptop] = ["desk", "laptop"].map(|_| Client::welcomed(&home, "app"));
+    desk.subscribe(1);
+    laptop.subscribe(1);
+    let mut cli = Client::welcomed(&home, "cli");
+    assert_eq!(ok(&cli.call(1, "notify", json!({"body": "hi"})))["shown"], true);
+    for app in [&mut desk, &mut laptop] {
+        assert!(matches!(next_event(app), EventBody::Notify(told) if told.body == "hi"));
+    }
+    let look = |app: &mut Client, focused: bool| {
+        ok(&app.call(2, "app.view", json!({"visible": true, "focused": focused})));
+    };
+    look(&mut desk, true);
+    look(&mut laptop, false);
+    assert_eq!(ok(&cli.call(2, "app.activate", json!({})))["shown"], true);
+    assert!(matches!(next_event(&mut desk), EventBody::AppActivate(_)));
+    look(&mut laptop, true);
+    look(&mut desk, false);
+    assert_eq!(ok(&cli.call(3, "app.activate", json!({})))["shown"], true);
+    assert!(matches!(next_event(&mut laptop), EventBody::AppActivate(_)));
+    drop(server);
+}
+
+/// AC-SSH-77: a stop for good tells the other apps before the core goes, and not the one that asked; any other stop, a
+/// restart too, tells nobody, so that they connect again.
+#[test]
+fn the_other_apps_are_told_of_a_stop_for_good() {
+    for (m, params, told) in [
+        ("core.stop", json!({"resume": true, "for_good": true}), Some(false)),
+        ("core.stop", json!({"removed": true}), Some(true)),
+        ("core.stop", json!({"resume": true}), None),
+        ("core.restart", json!({}), None),
+    ] {
+        let home = Home::new();
+        let server = home.serve(CLIENT_QUEUE_CAP);
+        let [mut asks, mut other] = ["asks", "other"].map(|_| Client::welcomed(&home, "app"));
+        asks.subscribe(1);
+        other.subscribe(1);
+        ok(&asks.call(2, m, params.clone()));
+        server.wait_stop();
+        server.shutdown();
+        assert!(asks.recv().is_none(), "{m} {params}: nothing but its answer");
+        if let Some(removed) = told {
+            assert_eq!(next_event(&mut other), EventBody::CoreStopped { removed });
+        }
+        assert!(other.recv().is_none(), "{m} {params}");
+    }
 }

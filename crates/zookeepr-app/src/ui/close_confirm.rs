@@ -257,7 +257,7 @@ impl Render for ConfirmView {
                 .text_size(px(BODY_SIZE))
                 .line_height(px(LINE_HEIGHT))
                 .text_color(theme::FG)
-                .child(SharedString::from(self.dialog.body.clone())),
+                .child(SharedString::from(self.dialog.body(self.state.checked()).to_owned())),
             "dialog.body",
         );
         let buttons = div()
@@ -275,14 +275,15 @@ impl Render for ConfirmView {
                     .then(|| self.button(Button::Alternate, window, cx)),
             )
             .child(self.button(Button::Confirm, window, cx));
-        let option = self.dialog.option.clone().map(|label| self.option(label, window, cx));
+        let option = self.dialog.option.as_ref().map(|choice| choice.label.clone());
+        let option = option.map(|label| self.option(label, window, cx));
         // Title and body are the dialog's accessible name and description (AC-A11Y-08).
         let dialog = div()
             .id("dialog")
             .relative()
             .role(Role::AlertDialog)
             .aria_label(SharedString::from(self.dialog.title.clone()))
-            .aria_description(SharedString::from(self.dialog.body.clone()))
+            .aria_description(SharedString::from(self.dialog.body(self.state.checked()).to_owned()))
             .w(px(WIDTH))
             .max_w(window.viewport_size().width - px(2.0 * EDGE))
             .max_h(window.viewport_size().height - px(2.0 * EDGE))

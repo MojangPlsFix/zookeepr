@@ -47,6 +47,7 @@ use super::{render::Driver, test_bin, test_home, ui_dir};
 mod client;
 mod envs;
 mod extra;
+pub use extra::Extra;
 mod pool;
 mod quiet;
 mod seed;
@@ -175,6 +176,8 @@ fn screen_lines(vt: &str) -> Vec<String> {
                     }
                 }
             }
+            // APC (a picture): up to ST.
+            '\x1b' if chars.peek() == Some(&'_') => while chars.next().is_some_and(|c| c != '\\') {},
             '\r' => {}
             c => text.push(c),
         }
@@ -198,6 +201,8 @@ struct Expect {
     agents: usize,
     /// Each seeded tab's screen text by the core's tab id: the active tab must show its own.
     screens: HashMap<String, Vec<String>>,
+    /// How many pictures each screen that has some draws, by the same id.
+    pictures: HashMap<String, usize>,
 }
 
 /// One `[[env]]` of a data base.
@@ -241,9 +246,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl FakeCore {
-    /// The core of `base` this case is on ([`pool`]), seeded on first use.
+    /// The core of `base` this case is on ([`pool`]). It is seeded and started once per process, by whichever case asks
+    /// first, so outside of that case's time, also when it only wants an id.
     pub fn get(base: &str) -> Arc<FakeCore> {
-        copy_of(base, |_| false).1.core(base)
+        super::report::untimed(|| copy_of(base, |_| false).1.core(base))
     }
 
     /// The core's id of fixture id `fixture` (a group's tree key).
@@ -293,8 +299,8 @@ pub struct Connected {
 
 /// Connects the scenario's root view (the window's root) to the environments of `base` and waits for its state.
 pub fn connect(driver: &mut Driver, base: &str) {
-    // Seeded and started once per process for every case of the base; then queued behind the app connected to it.
-    let core = super::report::untimed(|| FakeCore::get(base));
+    let core = FakeCore::get(base);
+    // Queued behind the app connected to it.
     let turn = super::report::untimed(|| AppTurn::take(copy_of(base, |_| false).1));
     if let (_, Some(scenario)) = split_key(base) {
         super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));
@@ -452,6 +458,12 @@ pub fn settle(driver: &mut Driver) {
                 .map(|v| v.read(cx))
                 .filter(|v| !v.input_held())
                 .and_then(|v| v.text(200).ok());
+            let drawn = (r.active_tab().and_then(|id| r.terminal_view(id))).map_or(0, |v| v.read(cx).pictures_drawn());
+            let pictures = r
+                .active_tab()
+                .and_then(|id| expect?.pictures.get(id))
+                .copied()
+                .unwrap_or(0);
             let tree = r.projects().read(cx).tree();
             let worktrees = tree.worktrees();
             let with_status = worktrees.iter().filter(|w| w.status.is_some()).count();
@@ -484,7 +496,7 @@ pub fn settle(driver: &mut Driver) {
                 (tree.projects().len(), worktrees.len(), with_status),
                 (r.tab_ids(cx).len(), want_tabs, agents),
                 (active, screen),
-                (branches, skills),
+                (branches, skills && drawn >= pictures),
             )
         });
         let (

@@ -3,9 +3,9 @@
 //! Decisions only; `ui/tray.rs` performs them and `tray_sys/` talks to the platform tray:
 //!
 //! - [`Lifecycle`] is the app's window/tray state machine (AC-CORE-40): closing the window with a tray host keeps
-//!   the app as a tray client on the same connections; Open recreates the window; Quit exits without stopping a
-//!   core; Quit and stop all terminals confirms in the window, then stops every core ([`crate::vm::close`]); with
-//!   no tray host, closing the window quits (AC-TRAY-04).
+//!   the app as a tray client on the same connections; Open recreates the window; Quit stops the cores
+//!   of this computer and exits ([`crate::vm::close`]); with no tray host, closing the window exits and stops nothing
+//!   (AC-TRAY-04).
 //! - [`menu`] is what the icon says: its menu, its tooltip and whether an agent needs the user.
 //! - [`icon`] is its pixels.
 
@@ -17,6 +17,16 @@ use crate::vm::close::{TrayCommand, TrayHost, TrayStep, on_tray, on_window_close
 /// The tray tooltip and SNI title (`copy.window_title`).
 pub const TITLE: &str = "zookeepr";
 
+/// The first Windows build (10, 1903) whose menus can be dark in the way `tray_sys/dark_menu.rs` asks for.
+const DARK_MENUS_SINCE: u32 = 18_362;
+
+/// Whether menus of the Windows build `build` can follow the dark theme; one that is not told stays as it always was.
+pub fn knows_dark_menus(build: Option<&str>) -> bool {
+    build
+        .and_then(|build| build.parse::<u32>().ok())
+        .is_some_and(|build| build >= DARK_MENUS_SINCE)
+}
+
 /// What the app does next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -27,8 +37,8 @@ pub enum Effect {
     /// The window is gone: drop its views and mirrors, keep every connection, send
     /// `app.view{visible:false,focused:false}`.
     ReleaseWindow,
-    /// With the window `OpenWindow` or `RaiseWindow` shows: the Quit-and-stop confirmation in it; confirming stops every core, then exits.
-    ConfirmQuitStop,
+    /// Quit: the question in the window when something would be lost, then the stop and the exit.
+    Quit,
     /// Exit the app; no core is stopped.
     Exit,
 }
@@ -83,12 +93,7 @@ impl Lifecycle {
             Event::Activate => self.show(),
             Event::Tray(command) => match on_tray(command) {
                 TrayStep::ShowWindow => self.show(),
-                TrayStep::Exit => vec![Effect::Exit],
-                TrayStep::Confirm => {
-                    let mut effects = self.show();
-                    effects.push(Effect::ConfirmQuitStop);
-                    effects
-                }
+                TrayStep::Quit => vec![Effect::Quit],
             },
             Event::Host(host) => {
                 self.host = host;
@@ -118,7 +123,7 @@ mod tests {
     use super::*;
     use crate::vm::close::TrayHost::{Absent, Present};
 
-    /// AC-CORE-40 (a)–(e), AC-TRAY-03, AC-TRAY-04.
+    /// AC-CORE-40, AC-TRAY-03, AC-TRAY-04.
     #[test]
     fn close_open_quit_rules() {
         // (a) close with a host: tray-only, the window released, connections kept.
@@ -131,23 +136,26 @@ mod tests {
         assert_eq!(app.on(Event::Tray(TrayCommand::Open)), [Effect::OpenWindow]);
         assert!(app.window_open());
         assert_eq!(app.on(Event::Tray(TrayCommand::Open)), [Effect::RaiseWindow]);
-        // (c) Quit exits without a stop, with or without a window.
-        assert_eq!(app.on(Event::Tray(TrayCommand::Quit)), [Effect::Exit]);
+        // (c) Quit opens no window by itself: the root shows one when it has something to ask.
+        assert_eq!(app.on(Event::Tray(TrayCommand::Quit)), [Effect::Quit]);
         app.on(Event::WindowClosed);
-        assert_eq!(app.on(Event::Tray(TrayCommand::Quit)), [Effect::Exit]);
-        // (d) Quit and stop all confirms in the window, opening it from tray-only first.
-        assert_eq!(
-            app.on(Event::Tray(TrayCommand::QuitAndStop)),
-            [Effect::OpenWindow, Effect::ConfirmQuitStop]
-        );
-        assert_eq!(
-            app.on(Event::Tray(TrayCommand::QuitAndStop)),
-            [Effect::RaiseWindow, Effect::ConfirmQuitStop],
-            "it may be minimized or behind others"
-        );
-        // (e) no host: closing the window quits.
+        assert_eq!(app.on(Event::Tray(TrayCommand::Quit)), [Effect::Quit]);
+        assert!(!app.window_open());
+        // (d) no host: closing the window exits without a stop.
         let (mut bare, _) = Lifecycle::start(false, Absent);
         assert_eq!(bare.on(Event::WindowClosed), [Effect::Exit]);
+    }
+
+    /// AC-TRAY-33.
+    #[test]
+    fn only_a_windows_known_to_have_them_is_asked_for_dark_menus() {
+        for build in ["18362", "19045", "26300"] {
+            assert!(knows_dark_menus(Some(build)), "{build}");
+        }
+        // Before 1903 the same ordinal is another function.
+        for build in [Some("18361"), Some("17763"), Some(""), Some("new"), None] {
+            assert!(!knows_dark_menus(build), "{build:?}");
+        }
     }
 
     #[test]

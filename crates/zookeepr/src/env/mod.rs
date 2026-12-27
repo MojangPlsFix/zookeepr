@@ -1,4 +1,4 @@
-//! Environment facts: once-per-start probe (home, shell, login PATH, automount root), lazy git facts (M1.W6).
+//! Environment facts: once-per-start probe (home, shell, login PATH, automount root; M1.W6).
 
 pub mod probe;
 pub mod shell_integration;
@@ -13,19 +13,8 @@ use crate::exec::Pending;
 /// Bound on each login-shell run of the probe at daemon start ([`probe::login_runs`]): an interactive rc file can be
 /// slow (VS Code and Orca allow 10 s too).
 pub const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(10);
-/// Bound on `git --version`.
-pub const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Git location and version.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitFacts {
-    pub path: PathBuf,
-    pub version: String,
-}
-
-type GitLoader = Box<dyn Fn(Option<&str>) -> Option<GitFacts> + Send + Sync>;
-
-/// Facts probed once per daemon start; git facts are fetched on first request only.
+/// Facts probed once per daemon start.
 pub struct Probe {
     pub home: Option<PathBuf>,
     pub shell: Option<PathBuf>,
@@ -37,8 +26,6 @@ pub struct Probe {
     login_path: OnceLock<Option<String>>,
     /// The harness config variables the login shell reported ([`probe::VARS`]), set with `login_path`.
     login_vars: OnceLock<Vec<(String, String)>>,
-    git: OnceLock<Option<GitFacts>>,
-    git_loader: GitLoader,
 }
 
 impl std::fmt::Debug for Probe {
@@ -66,19 +53,16 @@ impl Probe {
             login: Mutex::new(login),
             login_path: OnceLock::new(),
             login_vars: OnceLock::new(),
-            git: OnceLock::new(),
-            git_loader: Box::new(|lp| sys::git_facts(lp, GIT_TIMEOUT)),
         }
     }
 
-    /// Assemble a probe from known facts and a git loader (tests).
+    /// Assemble a probe from known facts (tests).
     #[must_use]
     pub fn from_parts(
         home: Option<PathBuf>,
         shell: Option<PathBuf>,
         login_path: Option<String>,
         automount_root: String,
-        git_loader: GitLoader,
     ) -> Self {
         Self {
             home,
@@ -87,8 +71,6 @@ impl Probe {
             login: Mutex::new(None),
             login_path: OnceLock::from(login_path),
             login_vars: OnceLock::from(Vec::new()),
-            git: OnceLock::new(),
-            git_loader,
         }
     }
 
@@ -121,14 +103,14 @@ impl Probe {
             .map(|(_, value)| value.as_str())
     }
 
+    /// Whether the login shell has answered, or failed to: [`Probe::login_path`] waits no more.
+    pub fn login_done(&self) -> bool {
+        self.login_path.get().is_some()
+    }
+
     /// The login shell's PATH if it is known already; never waits for the queued run.
     pub fn login_path_ready(&self) -> Option<&str> {
         self.login_path.get().and_then(Option::as_deref)
-    }
-
-    /// Git path and version; computed on first call, cached after.
-    pub fn git(&self) -> Option<&GitFacts> {
-        self.git.get_or_init(|| (self.git_loader)(self.login_path())).as_ref()
     }
 }
 
@@ -149,13 +131,7 @@ mod tests {
     }
 
     fn probe(login_path: Option<&str>) -> Probe {
-        Probe::from_parts(
-            None,
-            None,
-            login_path.map(str::to_owned),
-            "/mnt/".to_owned(),
-            Box::new(|_| None),
-        )
+        Probe::from_parts(None, None, login_path.map(str::to_owned), "/mnt/".to_owned())
     }
 
     #[test]

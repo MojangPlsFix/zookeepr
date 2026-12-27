@@ -1,19 +1,22 @@
 //! The settings page in the work column (AC-CONFIG-07..16): `Settings`, the search field over the categories
-//! (`settings/side.rs`), and beside them the rows in view of what `config.toml` holds, each with its control and
-//! `Reset`. In a narrow column the search and the categories stand above the rows.
+//! (`settings/side.rs`), and beside them the rows in view of what `config.toml` holds (`settings/row.rs`), each with its
+//! control and `Reset`. In a narrow column the search and the categories stand above the rows.
 //!
 //! Paints what a [`Shown`] has in view and decides nothing: the rows, what a control asks for, what a search finds and
 //! where the keys go are in `vm/settings.rs`. The view holds what is only here: the focus, a value being typed, the
 //! shortcut being recorded and why the last change was refused. It emits [`SettingsEvent`]; the root writes the file.
 
+mod foot;
+mod row;
 mod side;
 
 use std::collections::BTreeMap;
 
 use gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, point, prelude::FluentBuilder as _, px,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Task, Toggled, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use toml::Value;
 
@@ -31,37 +34,74 @@ use crate::vm::a11y::activates;
 use crate::vm::config::keys_path;
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
-use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, Step, TITLE, entered};
+use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, ServerAct, Step, TITLE, entered};
+use crate::vm::update;
 
-// The Agents page's sizes (`ui/skills.rs`), without its box.
-const WIDTH: f32 = 736.0;
+// The grid (DECISIONS "The settings page has a grid"): the list and the content beside each other, centred together. What
+// has a fill or a line starts `FILL_INSET` before its text; what takes a value away hangs in the margin behind the content.
+const SIDE_WIDTH: f32 = 176.0;
+const GRID_GAP: f32 = 32.0;
+const CONTENT_WIDTH: f32 = 600.0;
+/// The content gets narrower down to this; then the list goes above it.
+const CONTENT_MIN: f32 = 440.0;
+/// The least room around the page.
 const PADDING: f32 = 16.0;
+const FILL_INSET: f32 = 8.0;
+const MARGIN: f32 = COLUMN_GAP + TRAIL_WIDTH;
+const BESIDE: f32 = 2.0 * PADDING + SIDE_WIDTH + GRID_GAP + CONTENT_MIN + MARGIN;
+
 const TITLE_SIZE: f32 = 15.0;
 const TITLE_WEIGHT: u16 = 600;
 const BODY_SIZE: f32 = 13.0;
 const SMALL_SIZE: f32 = 12.0;
 const LINE_HEIGHT: f32 = 20.0;
 const SMALL_LINE_HEIGHT: f32 = 16.0;
-const SECTION_GAP: f32 = 16.0;
+/// Below the title, before a heading, and between a sentence and what it is about.
+const SPACE: f32 = 16.0;
 const HEADER_HEIGHT: f32 = 24.0;
 const ROW_PADDING: f32 = 4.0;
+/// Of a row with an explanation, which belongs to its own title.
+const TALL_ROW_PADDING: f32 = 8.0;
 const COLUMN_GAP: f32 = 8.0;
-/// The names never get less: the controls go below them first.
-const NAMES_WIDTH: f32 = 240.0;
-const CELLS_WIDTH: f32 = 264.0;
-const RESET_WIDTH: f32 = 56.0;
+/// Less room than this for a row's names, and its controls go below them.
+const NAMES_WIDTH: f32 = 200.0;
+/// A name without an explanation is short.
+const SHORT_WIDTH: f32 = 120.0;
+/// An explanation gets no longer lines.
+const NAMES_MAX: f32 = 440.0;
 const CELL_HEIGHT: f32 = 24.0;
 const FIELD_WIDTH: f32 = 72.0;
 const EDIT_WIDTH: f32 = 176.0;
-/// The search field and the categories beside the rows, from the title's left edge to the rows'.
-const SIDE_WIDTH: f32 = 144.0;
-/// Below this width a row's controls would go under its names: the categories go above the rows first.
-const BESIDE: f32 = 2.0 * PADDING + SIDE_WIDTH + NAMES_WIDTH + CELLS_WIDTH + RESET_WIDTH + 2.0 * COLUMN_GAP;
+/// Behind the values: the cross of a shortcut, then `Reset`. The values end on one line whether something is there or not.
+const TRAIL_WIDTH: f32 = CELL_HEIGHT + 52.0;
+/// Below this width a row's widest control would lose its left end beside that.
+const TIGHT: f32 = 2.0 * PADDING + EDIT_WIDTH + COLUMN_GAP + TRAIL_WIDTH;
+/// The entries of a list start this much further in than the row they belong to.
+const INDENT: f32 = 16.0;
 const CLOSE_SIZE: f32 = 24.0;
 const CLOSE_ICON: f32 = 12.0;
 // The switch: a frame with a square knob, as angular as everything else.
 const SWITCH: (f32, f32) = (26.0, 14.0);
 const KNOB: f32 = 8.0;
+
+/// Where the grid stands in a page that has the list beside the content.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Grid {
+    /// The room before the list.
+    left: f32,
+    /// The content's width.
+    content: f32,
+}
+
+impl Grid {
+    fn of(width: f32) -> Grid {
+        let content = (width - (BESIDE - CONTENT_MIN)).clamp(CONTENT_MIN, CONTENT_WIDTH);
+        let spare = width - SIDE_WIDTH - GRID_GAP - content;
+        // In the middle, as soon as the margin behind the content has its room.
+        let left = (spare / 2.0).min(spare - MARGIN - PADDING).max(PADDING).floor();
+        Grid { left, content }
+    }
+}
 
 /// What the page tells the root.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +117,13 @@ pub enum SettingsEvent {
     Show {
         id: String,
         shown: bool,
+    },
+    /// Do this about a newer zookeepr.
+    Update(update::Action),
+    /// Do this to the server `id`.
+    Server {
+        id: String,
+        what: ServerAct,
     },
     Close,
 }
@@ -94,6 +141,9 @@ pub struct SettingsView {
     shown: Shown,
     /// Whether the categories stand above the rows.
     narrow: bool,
+    /// Not even a row's widest control and its `Reset` fit beside each other: `Reset` goes below.
+    tight: bool,
+    grid: Grid,
     search: Entity<TextInput>,
     /// The list of categories is one focus stop.
     categories: FocusHandle,
@@ -111,6 +161,9 @@ pub struct SettingsView {
     /// The row that has something to say scrolls into view.
     reveal: Option<String>,
     scroll: ScrollHandle,
+    side_scroll: ScrollHandle,
+    /// The version was copied a moment ago.
+    copied: Option<Task<()>>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -130,6 +183,8 @@ impl SettingsView {
         let mut view = Self {
             shown: Shown::new(page, last),
             narrow: false,
+            tight: false,
+            grid: Grid::default(),
             search,
             categories: cx.focus_handle().tab_stop(true),
             stops: BTreeMap::new(),
@@ -140,6 +195,8 @@ impl SettingsView {
             refused: None,
             reveal: None,
             scroll: ScrollHandle::new(),
+            side_scroll: ScrollHandle::new(),
+            copied: None,
         };
         view.reveal = view.shown.problem().map(str::to_owned);
         view.sync_stops(cx);
@@ -157,9 +214,9 @@ impl SettingsView {
 
     /// The page gets `width` px: too few, and the categories go above the rows.
     pub fn fit(&mut self, width: f32, cx: &mut Context<Self>) {
-        let narrow = width < BESIDE;
-        if self.narrow != narrow {
-            self.narrow = narrow;
+        let now = (width < BESIDE, width < TIGHT, Grid::of(width));
+        if (self.narrow, self.tight, self.grid) != now {
+            (self.narrow, self.tight, self.grid) = now;
             cx.notify();
         }
     }
@@ -195,8 +252,12 @@ impl SettingsView {
         }
         self.stops.retain(|id, _| ids.contains(id));
         for id in ids {
-            // The close button is drawn first and comes last.
-            let index = isize::from(id == CLOSE_ID);
+            // The close button is drawn first and comes last, after the version, which may stand before the rows.
+            let index = match id.as_str() {
+                CLOSE_ID => 2,
+                id if id == self.page().foot.cell.id => 1,
+                _ => 0,
+            };
             let stop = || cx.focus_handle().tab_index(index).tab_stop(true);
             self.stops.entry(id).or_insert_with(stop);
         }
@@ -226,9 +287,14 @@ impl SettingsView {
         window.focus(first.unwrap_or(&self.categories), cx);
     }
 
-    /// The focus back on the page: the control it was last on, else the first.
+    /// The focus back on the page: the control it was last on or what took its place,
+    /// else the first.
     pub fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.focused.as_ref().and_then(|id| self.handle(id, cx)) {
+        let last = self.focused.as_ref().and_then(|id| {
+            let instead = || self.handle(self.shown.stand_in(id)?, cx);
+            self.handle(id, cx).or_else(instead)
+        });
+        match last {
             Some(handle) => window.focus(&handle, cx),
             None => self.focus_first(window, cx),
         }
@@ -265,6 +331,15 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Brings the row `id` into view with its category.
+    pub fn show_row(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.shown.reveal(id) {
+            self.other_rows(cx);
+        }
+        self.reveal = Some(id.to_owned());
+        cx.notify();
+    }
+
     /// A click, Enter or Space on the control `id`.
     fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(act) = self.page().cell(id).and_then(|cell| cell.act.clone()) else {
@@ -278,6 +353,10 @@ impl SettingsView {
             Act::Run(action) => cx.emit(SettingsEvent::Run(action)),
             Act::Set { path, value } => cx.emit(SettingsEvent::Set { path, value }),
             Act::Show { id, shown } => cx.emit(SettingsEvent::Show { id, shown }),
+            Act::Copy(text) => self.copy(text, cx),
+            Act::Open(address) => cx.open_url(&address),
+            Act::Update(action) => cx.emit(SettingsEvent::Update(action)),
+            Act::Server { id, what } => cx.emit(SettingsEvent::Server { id, what }),
             Act::Edit { path, text } => self.edit(path, id, text, window, cx),
             Act::Record(action) => self.recording = Some(action),
         }
@@ -422,172 +501,6 @@ impl SettingsView {
         })
     }
 
-    /// The field of `cell` while its value is typed.
-    fn input(&self, cell: &Cell, window: &Window) -> Option<AnyElement> {
-        let edit = self.editing.as_ref().filter(|edit| edit.stop == cell.id)?;
-        let field = div()
-            .relative()
-            .w(px(EDIT_WIDTH))
-            .max_w_full()
-            .h(px(CELL_HEIGHT))
-            .px(px(COLUMN_GAP))
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .rounded(px(theme::RADIUS_MAX))
-            .child(edit.input.clone())
-            .hairline_frame(theme::FG_STRONG, window);
-        Some(ui_focus_id(field, cell.id.clone(), true).into_any_element())
-    }
-
-    fn cell(&self, cell: &Cell, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(input) = self.input(cell, window) {
-            return input;
-        }
-        let live = cell.act.is_some();
-        let recording =
-            self.recording.is_some() && matches!(cell.act, Some(Act::Record(id)) if self.recording == Some(id));
-        let (label, name) = if recording {
-            (RECORDING.to_owned(), format!("{RECORDING}, Escape cancels"))
-        } else {
-            (cell.label.clone(), cell.name.clone())
-        };
-        let ink = match cell.look {
-            _ if !live => theme::FAINT,
-            _ if recording => theme::FG_STRONG,
-            Look::Word { chosen: true } => theme::FG_STRONG,
-            Look::Switch(true) | Look::Field { set: true } | Look::Action => theme::FG,
-            _ => theme::MUTED,
-        };
-        let base = div()
-            .id(SharedString::from(cell.id.clone()))
-            .aria_label(name)
-            .relative()
-            .h(px(CELL_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(COLUMN_GAP))
-            .rounded(px(theme::RADIUS_MAX))
-            .text_color(ink)
-            .when(live, |d| {
-                d.hover(|s| s.bg(theme::FILL_HOVER).text_color(theme::FG_STRONG))
-            });
-        let toggled = |on: bool| if on { Toggled::True } else { Toggled::False };
-        let drawn = match cell.look {
-            Look::Switch(on) => base
-                .role(Role::Switch)
-                .aria_toggled(toggled(on))
-                .gap(px(COLUMN_GAP))
-                // Its frame ends where the fields' do.
-                .mr(px(-COLUMN_GAP))
-                .child(label)
-                .child(switch(on, if live { ink } else { theme::FAINT }, window)),
-            Look::Word { chosen } => base
-                .role(Role::RadioButton)
-                .aria_toggled(toggled(chosen))
-                .when(chosen, |d| d.bg(theme::FILL_SELECTED))
-                .child(label),
-            Look::Field { .. } | Look::Action => base
-                .role(Role::Button)
-                .min_w(px(FIELD_WIDTH))
-                .font(tabular_font(400))
-                .child(label)
-                .hairline_frame(
-                    if recording {
-                        theme::FG_STRONG
-                    } else {
-                        theme::LINE_STRONG
-                    },
-                    window,
-                ),
-            Look::Button => base.role(Role::Button).child(label),
-        };
-        let Some(handle) = self.stops.get(&cell.id).filter(|_| live) else {
-            return ui_id(drawn, cell.id.clone()).into_any_element();
-        };
-        let focused = handle.is_focused(window);
-        let id = cell.id.clone();
-        let drawn = drawn
-            .track_focus(handle)
-            .when(focused && !recording && window.last_input_was_keyboard(), |d| {
-                d.child(theme::focus_ring(window))
-            })
-            // Enter and Space act on key down; GPUI's key-up click for them is ignored.
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if !event.is_keyboard() {
-                    this.activate(&id, window, cx);
-                }
-            }));
-        ui_focus_id(drawn, cell.id.clone(), focused).into_any_element()
-    }
-
-    fn row(&self, row: &Row, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let small = |text: String, color: theme::Color| {
-            div()
-                .text_size(px(SMALL_SIZE))
-                .line_height(px(SMALL_LINE_HEIGHT))
-                .text_color(color)
-                .child(text)
-        };
-        let refused = self.refused.as_ref().filter(|(path, _)| *path == row.id);
-        let wrong = refused.map(|(_, why)| why.clone()).or_else(|| row.problem.clone());
-        let names = div()
-            .flex_grow_1()
-            .flex_basis(px(NAMES_WIDTH))
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .line_height(px(LINE_HEIGHT))
-                    .text_color(theme::FG)
-                    .child(row.title.clone()),
-            )
-            .children(row.about.clone().map(|about| small(about, theme::MUTED)))
-            .children(wrong.map(|why| ui_id(small(why, theme::BLOCKED.color), format!("settings.error:{}", row.id))));
-        let cells: Vec<AnyElement> = row.cells.iter().map(|cell| self.cell(cell, window, cx)).collect();
-        let reset = row.reset.as_ref().map(|cell| self.cell(cell, window, cx));
-        let controls = div()
-            .flex_none()
-            .max_w_full()
-            .flex()
-            .gap(px(COLUMN_GAP))
-            .child(
-                div()
-                    .w(px(CELLS_WIDTH))
-                    .min_w_0()
-                    .flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap(px(COLUMN_GAP / 2.0))
-                    .children(cells),
-            )
-            .child(
-                div()
-                    .w(px(RESET_WIDTH))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .children(reset),
-            );
-        let bare = row.cells.is_empty() && row.reset.is_none();
-        ui_id(
-            div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x(px(COLUMN_GAP))
-                .py(px(ROW_PADDING))
-                .child(names)
-                .when(!bare, |d| d.child(controls)),
-            format!("settings.row:{}", row.id),
-        )
-        .into_any_element()
-    }
-
     fn section_head(&self, section: &Section, first: bool) -> AnyElement {
         let title = section.title;
         let head = div()
@@ -603,12 +516,11 @@ impl SettingsView {
             .flex()
             .items_center()
             .font(ui_font(500))
-            .text_size(px(SMALL_SIZE))
-            .text_color(theme::MUTED)
+            .text_color(theme::FG_STRONG)
             .child(title);
         div()
             .w_full()
-            .when(!first, |d| d.pt(px(SECTION_GAP)))
+            .when(!first, |d| d.pt(px(SPACE)))
             .child(ui_id(head, format!("settings.section:{title}")))
             .children(section.about.map(|about| {
                 div()
@@ -618,6 +530,23 @@ impl SettingsView {
                     .child(about)
             }))
             .into_any_element()
+    }
+
+    /// The quiet heading above the first row of a group.
+    fn group_head(title: &'static str) -> AnyElement {
+        let head = div()
+            .id(SharedString::from(format!("settings.group:{title}")))
+            .role(Role::Heading)
+            .aria_label(title)
+            .h(px(HEADER_HEIGHT))
+            .mt(px(SPACE))
+            .flex()
+            .items_center()
+            .font(ui_font(500))
+            .text_size(px(SMALL_SIZE))
+            .text_color(theme::MUTED)
+            .child(title);
+        ui_id(head, format!("settings.group:{title}")).into_any_element()
     }
 
     fn head(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -640,36 +569,59 @@ impl SettingsView {
             .line_height(px(LINE_HEIGHT))
             .text_color(theme::FG_STRONG)
             .child(TITLE);
-        div()
-            .flex_none()
+        let place = div().flex_none().w_full();
+        let place = if self.narrow {
+            place.px(px(PADDING)).pt(px(PADDING)).pb(px(COLUMN_GAP))
+        } else {
+            place
+                .flex()
+                .child(div().flex_none().w(px(self.grid.left + FILL_INSET)))
+                .pt(px(PADDING))
+                .pb(px(SPACE))
+        };
+        let inside = div()
             .w_full()
-            .max_w(px(SIDE_WIDTH + WIDTH + 2.0 * PADDING))
-            .mx_auto()
-            .px(px(PADDING))
-            .pt(px(PADDING))
-            .pb(px(COLUMN_GAP))
+            // The categories' texts stand below the title, the values end below the button.
+            .map(|d| {
+                if self.narrow {
+                    d.max_w(px(CONTENT_WIDTH)).mx_auto()
+                } else {
+                    d.max_w(px(SIDE_WIDTH - FILL_INSET + GRID_GAP + self.grid.content))
+                }
+            })
             .flex()
             .flex_col()
-            .gap(px(COLUMN_GAP / 2.0))
+            .gap(px(COLUMN_GAP))
             .child(
                 div()
+                    .h(px(HEADER_HEIGHT))
                     .flex()
                     .items_center()
                     .justify_between()
                     .child(ui_id(title, "settings.title"))
-                    // The glyph last: the button's hover fill is under it.
-                    .child(div().relative().size(px(CLOSE_SIZE)).child(close).child(glyph)),
+                    // The glyph last: the button's hover fill is under it. It ends where the values do.
+                    .child(
+                        div()
+                            .relative()
+                            .size(px(CLOSE_SIZE))
+                            .left(px((CLOSE_SIZE - CLOSE_ICON) / 2.0))
+                            .child(close)
+                            .child(glyph),
+                    ),
             )
-            .children(self.page().broken.clone().map(|why| {
-                ui_id(
-                    div()
-                        .line_height(px(LINE_HEIGHT))
-                        .text_color(theme::BLOCKED.color)
-                        .child(format!("{why} Nothing can be changed here meanwhile.")),
-                    "settings.broken",
-                )
-            }))
-            .into_any_element()
+            .children(self.broken().filter(|_| !self.narrow));
+        place.child(inside).into_any_element()
+    }
+
+    /// The mistake that makes the file unusable: below the title, in a narrow page the first line of the rows, whose
+    /// room it would take.
+    fn broken(&self) -> Option<AnyElement> {
+        let why = self.page().broken.as_ref()?;
+        let line = div()
+            .line_height(px(LINE_HEIGHT))
+            .text_color(theme::BLOCKED.color)
+            .child(format!("{why} Nothing can be changed here meanwhile."));
+        Some(ui_id(line, "settings.broken").into_any_element())
     }
 
     /// Follows the focus: it moves on from a control that is gone, abandoned typing or recording ends, and the row a key
@@ -706,31 +658,30 @@ impl SettingsView {
             self.shown.place(|row| row.id == id)
         } else if now.is_some() && now != self.focused && window.last_input_was_keyboard() {
             let focused = |cell: &Cell| Some(&cell.id) == now.as_ref();
-            self.shown.place(|row| row.cells.iter().chain(&row.reset).any(focused))
+            let at_foot = focused(&self.page().foot.cell);
+            if !self.narrow {
+                // A window too low for the column scrolls it.
+                let part = match now.as_deref() {
+                    Some(SEARCH_ID) => Some(side::SEARCH),
+                    _ if self.categories.is_focused(window) => Some(side::LIST),
+                    _ => at_foot.then_some(side::FOOT),
+                };
+                if let Some(part) = part {
+                    self.side_scroll.scroll_to_item(part);
+                }
+            }
+            let at_foot = at_foot && self.narrow;
+            let row = self.shown.place(|row| row.cells.iter().chain(&row.reset).any(focused));
+            row.or(at_foot.then(|| self.shown.lines_in_view()))
         } else {
             None
         };
         if let Some(place) = place {
-            self.scroll.scroll_to_item(place);
+            let above = usize::from(self.narrow && self.page().broken.is_some());
+            self.scroll.scroll_to_item(above + place);
         }
         self.focused = now.or(self.focused.take());
     }
-}
-
-/// The frame and knob of a switch.
-fn switch(on: bool, ink: theme::Color, window: &Window) -> impl IntoElement {
-    div()
-        .relative()
-        .flex_none()
-        .w(px(SWITCH.0))
-        .h(px(SWITCH.1))
-        .px(px(2.0))
-        .flex()
-        .items_center()
-        .when(on, |d| d.justify_end())
-        .rounded(px(theme::RADIUS_MAX))
-        .child(div().size(px(KNOB)).rounded(px(theme::HAIRLINE)).bg(ink))
-        .hairline_frame(if on { theme::MUTED } else { theme::LINE_STRONG }, window)
 }
 
 impl Render for SettingsView {
@@ -739,13 +690,30 @@ impl Render for SettingsView {
         let head = self.head(window, cx);
         let side = self.side(window, cx);
         // Every row is a child of the scrolling list, so that it can be scrolled to (`Shown::place`).
-        let mut children: Vec<AnyElement> = Vec::new();
+        let mut children: Vec<AnyElement> = self.broken().filter(|_| self.narrow).into_iter().collect();
+        let above = children.len();
         for (section, rows) in self.shown.sections() {
-            children.push(self.section_head(section, children.is_empty()));
-            children.extend(rows.into_iter().map(|row| self.row(row, window, cx)));
+            children.push(self.section_head(section, children.len() == above));
+            let mut group = None;
+            let mut entry = false;
+            for row in rows {
+                // After the entries of a list something else begins.
+                let apart = std::mem::replace(&mut entry, row.entry()) && !entry;
+                // One child with its first row, so that the rows are counted as before and it comes into view with it.
+                let head = row.group.filter(|title| group.replace(*title) != Some(*title));
+                let row = self.row(row, window, cx);
+                children.push(match head {
+                    Some(title) => div().child(Self::group_head(title)).child(row).into_any_element(),
+                    None if apart => div().pt(px(SPACE)).child(row).into_any_element(),
+                    None => row,
+                });
+            }
         }
-        if children.is_empty() {
+        if children.len() == above {
             children.push(Self::nothing_found());
+        }
+        if self.narrow {
+            children.push(self.foot(window, cx));
         }
         let list = div()
             .id("settings.body")
@@ -756,12 +724,16 @@ impl Render for SettingsView {
             .flex_col()
             .pb(px(PADDING))
             .children(children.into_iter().map(|child| {
-                div()
-                    .flex_none()
-                    .w_full()
-                    .max_w(px(WIDTH + 2.0 * PADDING))
-                    .px(px(PADDING))
-                    .child(child)
+                let place = div().flex_none().w_full().pr(px(PADDING));
+                if self.narrow {
+                    place.max_w(px(CONTENT_WIDTH + 2.0 * PADDING)).mx_auto().pl(px(PADDING))
+                } else {
+                    place
+                        .w(px(GRID_GAP + self.grid.content + MARGIN))
+                        .pl(px(GRID_GAP))
+                        .pr_0()
+                }
+                .child(child)
             }));
         let body = div()
             .relative()
@@ -773,12 +745,11 @@ impl Render for SettingsView {
         let below = if self.narrow {
             below.flex_col().child(side).child(body.flex_1())
         } else {
-            // The room left over goes half before the categories and half behind the rows, whose scrollbar stays at the
-            // page's edge.
+            // The rows' scrollbar stays at the page's edge.
             below
-                .child(div().flex_1())
+                .child(div().flex_none().w(px(self.grid.left)))
                 .child(side)
-                .child(body.flex_grow_1().flex_shrink_1().flex_basis(px(WIDTH + 2.0 * PADDING)))
+                .child(body.flex_1())
         };
         let page = div()
             .id("settings.page")

@@ -98,9 +98,15 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     }
     .to_string_lossy()
     .into_owned();
+    // OpenCode keeps its sessions in a database.
+    let path = if harness == "opencode" {
+        Value::Null
+    } else {
+        json!(file)
+    };
     wait_for("the session on the record", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
-        (typed["harness"] == harness && typed["session_id"] == U && typed["path"] == file.as_str()).then_some(())
+        (typed["harness"] == harness && typed["session_id"] == U && typed["path"] == path).then_some(())
     });
 
     lose(&inst);
@@ -229,6 +235,12 @@ fn hand_typed_omp_resumes_inside_its_shell() {
     hand_typed_agent_resumes_inside_its_shell("omp", "omp", &["--resume={file}"]);
 }
 
+/// AC-RESUME-41
+#[test]
+fn hand_typed_opencode_resumes_inside_its_shell() {
+    hand_typed_agent_resumes_inside_its_shell("opencode", "opencode", &["--session", U]);
+}
+
 #[test]
 fn hand_typed_pi_resumes_inside_its_shell() {
     hand_typed_agent_resumes_inside_its_shell("pi", "pi", &["--session", "{file}"]);
@@ -256,6 +268,40 @@ fn run_claude(inst: &Instance, t: &str) -> u64 {
         (agent_of(inst, t) == named).then_some(())
     });
     launch["pid"].as_u64().unwrap()
+}
+
+/// AC-AGENT-21, AC-CLI-18: an agent without the session hook is one for the CLI after a core restart too, until its shell's
+/// prompt returns; a stop, which it does not come back from, names it.
+#[test]
+fn a_hand_typed_agent_stays_one_across_a_core_restart() {
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    inst.fake().script(
+        "typed.zkfake",
+        "emit 7501 state=working app=claude-code\nemit 7501 state=idle app=claude-code\nwait ctl\n",
+    );
+    inst.start_daemon_direct();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pid = run_claude(&inst, &t);
+    let mut daemon = inst.daemon();
+    daemon.sigterm();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+    wait_for("the shell adopted", PATIENCE, || running(&inst, &t).then_some(()));
+    let agents = || ok(&inst, &["agent", "list"]).as_array().unwrap().len();
+    assert_eq!((agent_of(&inst, &t).0, agents()), (json!("claude"), 1));
+    ok(&inst, &["agent", "output", &t]);
+
+    inst.fake().ctl(pid).send("exit 0");
+    wait_for("the agent dropped", PATIENCE, || (agents() == 0).then_some(()));
+
+    run_claude(&inst, &t);
+    assert_eq!(ok(&inst, &["core", "stop"])["ended"], json!(["claude"]));
 }
 
 #[test]

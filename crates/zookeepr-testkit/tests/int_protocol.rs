@@ -588,7 +588,7 @@ fn abrupt_gui_death_ends_the_bridge_and_idle_exit_follows() {
     // AC-PROTO-35 (c), RA-F20: a GUI stand-in process holds both ends of the bridge's pipes and dies by SIGKILL
     // while the bridge is blocked writing a stream to it. The bridge exits within 1 s, the daemon counts no app,
     // and once the terminal has ended the daemon idle-exits on virtual time.
-    let inst = Instance::builder().virtual_clock().build();
+    let inst = Instance::builder().virtual_clock().log_clients().build();
     let clock = inst.clock();
     let (stdin_r, mut stdin_w) = std::io::pipe().must("pipe");
     let (mut stdout_r, stdout_w) = std::io::pipe().must("pipe");
@@ -689,6 +689,7 @@ fn abrupt_gui_death_ends_the_bridge_and_idle_exit_follows() {
     eventually("the app uncounted", ONE_SECOND, || !app_attached(&inst));
 
     let mut daemon = inst.daemon();
+    eventually("only the control connection", PATIENCE, || inst.clients_since(0) == 1);
     clock.advance(Duration::from_secs(60));
     daemon.wait_exit(PATIENCE);
     assert!(!daemon.is_alive());

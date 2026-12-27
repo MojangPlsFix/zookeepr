@@ -1,0 +1,185 @@
+# Weekly full mutation run on `main` (ROADMAP M2.X2; PLAN §Mutation testing "CI", D18a; weekly since DECISIONS 2026-12-25
+# "Development speed"). A release uses the last good one (ci/release-gate.py); dispatch it by hand when that is too old.
+# The whole in-scope tree is mutated in 16 shards (`--shard k/16 --sharding round-robin --no-shuffle`, the same arguments
+# everywhere), each shard uploads its `mutants.out` as `mutants-shard-k`, and `report` merges them with
+# ci/mutants-report.sh: report.md + report.html (job summary and the `mutants-report` artifact), red below 90 %.
+# The shards share their rust cache with ci.yml's mutants-pr* jobs (one `shared-key`), saved from `main` only.
+# `mutants-canary` runs the gate selftests and the seeded-mutant fixture (a green run means the gate can fail).
+# `just ci-lint` guards this file's shape (rule `mutants-weekly-shape`). The pins mirror ci.yml's and are checked
+# against the justfile by the same rules.
+name: mutants-weekly
+
+on:
+  schedule:
+    - cron: "7 7 * * 6"
+  workflow_dispatch:
+
+concurrency:
+  group: mutants-weekly-${{ github.ref }}
+  # A scheduled run waits for the one in progress, and ends at once if that was green.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  ZIG_VERSION: "0.17.1"
+  ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+  GHOSTTY_VT_VERSION: "1.1.0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # A commit with a green run already is not mutated again on schedule; the gate then uses that run.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.due.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: anything new since the last green run
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci/scheduled-run.sh mutants-weekly.yml | tee -a "$GITHUB_OUTPUT"
+
+  shard:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      # On schedule most of the account's 20 runners stay free for pull requests.
+      max-parallel: ${{ github.event_name == 'schedule' && 6 || 16 }}
+      matrix:
+        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-linux-deps
+      - uses: ./.github/actions/setup-zig
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          sha256: ${{ env.ZIG_SHA256 }}
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just@1.59.0
+      - uses: ./.github/actions/cargo-tools
+        with:
+          crates: cargo-nextest@=0.9.154 cargo-mutants@=27.1.0
+      - uses: ./.github/actions/rust-cache
+        with:
+          # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
+          cache-bin: "false"
+          shared-key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # libghostty-vt for the scratch trees (ci/mutants-gate.sh builds it with Zig when missing: minutes per shard).
+      - uses: ./.github/actions/vt-lib
+        with:
+          target: x86_64-linux-gnu
+          build: "false"
+      - name: fetch
+        run: just fetch
+      - name: mutants shard ${{ matrix.k }}/16
+        run: ci/mutants-gate.sh shard --shard ${{ matrix.k }}/16 --sharding round-robin --no-shuffle
+      - name: upload mutants.out
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-shard-${{ matrix.k }}
+          path: mutants.out
+          if-no-files-found: error
+
+  report:
+    needs: [plan, shard]
+    if: ${{ always() && needs.plan.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-shard-*
+          path: shards
+      - name: merge and judge
+        # The ratio and the 90 % threshold live in ci/mutants-report.sh only; a missing shard makes the run red.
+        env:
+          REPORT_DIR: report
+          SHARD_RESULT: ${{ needs.shard.result }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dirs=(shards/mutants-shard-*)
+          if [[ ${#dirs[@]} -ne 16 ]]; then
+            echo "mutants-weekly: ${#dirs[@]} of 16 shard artifacts downloaded (shard job: $SHARD_RESULT)" >&2
+            mkdir -p report
+            echo "**FAIL**: ${#dirs[@]} of 16 shard artifacts, the ratio would not cover the whole tree." >report/report.md
+            exit 1
+          fi
+          ci/mutants-report.sh --full-tree 16 "${dirs[@]}"
+      - name: job summary
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f report/report.md ]]; then cat report/report.md >>"$GITHUB_STEP_SUMMARY"; fi
+      - name: upload mutants-report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-report
+          path: report
+          if-no-files-found: ignore
+      - name: every shard succeeded
+        if: always()
+        env:
+          SHARD_RESULT: ${{ needs.shard.result }}
+        run: |
+          if [[ $SHARD_RESULT != success ]]; then
+            echo "mutants-weekly: the shard job is $SHARD_RESULT" >&2
+            exit 1
+          fi
+
+  mutants-canary:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-linux-deps
+      - uses: ./.github/actions/setup-zig
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          sha256: ${{ env.ZIG_SHA256 }}
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just@1.59.0
+      - uses: ./.github/actions/cargo-tools
+        with:
+          crates: cargo-nextest@=0.9.154 cargo-mutants@=27.1.0
+      - uses: ./.github/actions/rust-cache
+        with:
+          cache-bin: "false"
+          shared-key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          # Restore only: the fixtures' builds are not the shards' dependency cache.
+          save-if: "false"
+      - name: fetch
+        run: just fetch
+      - name: gate and report selftests
+        run: just mutants-selftest
+      - name: mutants-canary
+        run: just mutants-canary

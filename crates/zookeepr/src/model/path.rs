@@ -17,7 +17,7 @@ impl PathStyle {
     pub fn of(env: &EnvId, windows_host: bool) -> Self {
         match env {
             EnvId::Native if windows_host => PathStyle::Windows,
-            _ => PathStyle::Posix,
+            EnvId::Native | EnvId::Wsl(_) | EnvId::Ssh(_) => PathStyle::Posix,
         }
     }
 

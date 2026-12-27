@@ -71,6 +71,8 @@ class Stub {
             Console.Error.WriteLine("zookeepr core stop: the next start may bring terminals back: too new");
             return 3;
         }
+        // A program from before `core stop --no-resume`.
+        if (a.Length > 2 && a[2] == "--no-resume" && Environment.GetEnvironmentVariable("ZK_STUB_OLD") != null) return 2;
         if (a.Length > 0 && (a[0] == "core" || a[0] == "agent")) return 0;
         Thread.Sleep(120000);
         return 0;
@@ -647,7 +649,7 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             # Cores, PTY holders and session hooks: natively, then in each distro (the script carries the hook removal);
             # nothing is purged without -Purge.
             $log = @(Get-Content $sb.Log)
-            $want = @('zookeepr.exe core stop', 'zookeepr.exe agent hooks remove',
+            $want = @('zookeepr.exe core stop --no-resume', 'zookeepr.exe agent hooks remove',
                       'wsl.exe -d Ubuntu --exec /bin/sh -s stop .local/share/zookeepr 0 +script',
                       'wsl.exe -d Debian --exec /bin/sh -s stop .local/share/zookeepr 0 +script')
             Assert-True (-not (Compare-Object $want $log -SyncWindow 0)) "uninstall ran: $($log -join ' | ')"
@@ -678,7 +680,7 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             Assert-True ($said -like '*the next start may bring terminals back*' -and $said -like '*no zookeepr core was running*') "nothing about the terminals: $said"
             Assert-True ($r.Code -eq 0) "purge failed: $($r.Out)"
             $log = @(Get-Content $sb.Log)
-            $want = @('zookeepr.exe core stop', 'zookeepr.exe agent hooks remove',
+            $want = @('zookeepr.exe core stop --no-resume', 'zookeepr.exe agent hooks remove',
                       'wsl.exe -d Ubuntu --exec /bin/sh -s stop .local/share/zookeepr 0 +script',
                       'wsl.exe -d Debian --exec /bin/sh -s stop .local/share/zookeepr 0 +script',
                       'wsl.exe -d Ubuntu --exec /bin/sh -s purge .local/share/zookeepr 0 +script')
@@ -695,9 +697,10 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             for ($n = 0; $n -lt 100 -and -not ((Test-Path $sb.Log) -and @(Get-Content $sb.Log) -contains $app); $n++) { Start-Sleep -Milliseconds 100 }
             Assert-True (@(Get-Content $sb.Log) -contains $app) "the app started as: $(Get-Content $sb.Log -Raw)"
             Remove-Item $sb.Log
-            $r = Invoke-Installer @('-Uninstall') -Override $terminal; Assert-True ($r.Code -eq 0) "isolated uninstall failed: $($r.Out)"
+            $r = Invoke-Installer @('-Uninstall') -Override ($terminal + @{ ZK_STUB_OLD = '1' }); Assert-True ($r.Code -eq 0) "isolated uninstall failed: $($r.Out)"
             $log = @(Get-Content $sb.Log)
-            $want = @('zookeepr.exe core stop ZOOKEEPR_HOME=C:\zk-test\Home\', 'zookeepr.exe agent hooks remove ZOOKEEPR_HOME=C:\zk-test\Home\',
+            # An older program is asked again without the flag it does not know.
+            $want = @('zookeepr.exe core stop --no-resume ZOOKEEPR_HOME=C:\zk-test\Home\', 'zookeepr.exe core stop ZOOKEEPR_HOME=C:\zk-test\Home\', 'zookeepr.exe agent hooks remove ZOOKEEPR_HOME=C:\zk-test\Home\',
                       'wsl.exe -d Ubuntu --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script',
                       'wsl.exe -d Debian --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script')
             Assert-True (-not (Compare-Object $want $log -SyncWindow 0)) "isolated uninstall ran: $($log -join ' | ')"
@@ -722,12 +725,63 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
             $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal; Assert-True ($r.Code -eq 0) "purge with a state dir failed: $($r.Out)"
             $log = @(Get-Content $sb.Log)
-            Assert-True ($log -contains "zookeepr.exe core stop ZOOKEEPR_STATE_DIR=$own") "core stop ran as: $($log -join ' | ')"
+            Assert-True ($log -contains "zookeepr.exe core stop --no-resume ZOOKEEPR_STATE_DIR=$own") "core stop ran as: $($log -join ' | ')"
             Assert-True ($log -contains "zookeepr.exe agent hooks remove ZOOKEEPR_STATE_DIR=$own") "hook removal ran as: $($log -join ' | ')"
             Assert-True (-not (Test-Path $own)) 'the purge left the installed state dir'
             Assert-True ((Test-Path (Join-Path $dev 'home\keep')) -and (Test-Path (Join-Path $dev 'state\keep'))) 'the purge deleted the dev instance'
+            # A folder of the user's that holds the state, or is given as the install dir, keeps his files (AC-SSH-85).
+            $mine = Join-Path $sb.Root 'mine'
+            New-Item -ItemType Directory (Join-Path $mine 'core\src') -Force | Out-Null
+            Set-Content (Join-Path $mine 'core\src\main.c') 'x'; Set-Content (Join-Path $mine 'notes.txt') 'x'
+            Set-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_STATE_DIR -Value $mine
+            Prepare
+            Set-Content (Join-Path $mine 'workspace.json') '{}'
+            # The state dir is a junction to another drive, with a file of his in it.
+            $disk = Join-Path $sb.Root 'disk'
+            Move-Item $sb.LocalData $disk; Set-Content (Join-Path $disk 'photo.txt') 'x'
+            New-Item -ItemType Junction -Path $sb.LocalData -Value $disk | Out-Null
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal; Assert-True ($r.Code -eq 0) "purge of a shared state dir failed: $($r.Out)"
+            Assert-True ((Test-Path (Join-Path $mine 'core\src\main.c')) -and (Test-Path (Join-Path $mine 'notes.txt'))) 'the purge took files of the user'
+            Assert-True (-not (Test-Path (Join-Path $mine 'workspace.json'))) 'the purge left the state'
+            Assert-True ((Test-Path (Join-Path $disk 'photo.txt')) -and -not (Test-Path (Join-Path $disk 'workspace.json')) -and -not (Test-Path $sb.LocalData)) 'the purge of a junction'
+            Remove-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_STATE_DIR
+            foreach ($a in @('-Archive', $rel.Zip, '-NoLaunch', '-InstallDir', $mine), @('-Uninstall', '-Purge', '-InstallDir', $mine)) {
+                $r = Invoke-Installer $a; Assert-True ($r.Code -ne 0) "a folder of the user was taken as the install dir: $($r.Out)"
+                Assert-True (Test-Path (Join-Path $mine 'notes.txt')) "$($a[0]) took files of the user"
+            }
+            # At the top of a ZOOKEEPR_HOME that is a project of his only what zookeepr puts there goes.
+            Set-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_HOME -Value $mine
+            Prepare
+            foreach ($f in 'config.toml', 'usage.json', 'hooks\hooks.json', 'envs\dev.json', 'update\ready') {
+                New-Item -ItemType Directory (Split-Path (Join-Path $mine $f)) -Force | Out-Null; Set-Content (Join-Path $mine $f) 'x'
+            }
+            foreach ($d in 'state', 'core\0.0.1-abcd1234', 'files') { New-Item -ItemType Directory (Join-Path $mine $d) -Force | Out-Null }
+            Set-Content (Join-Path $mine 'state\workspace.json') '{}'
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal; Assert-True ($r.Code -eq 0) "purge of a project as the home failed: $($r.Out)"
+            foreach ($f in 'config.toml', 'usage.json', 'hooks\hooks.json', 'envs\dev.json', 'update\ready', 'files', 'core\src\main.c') {
+                Assert-True (Test-Path (Join-Path $mine $f)) "the purge took $f of the user"
+            }
+            Assert-True (-not (Test-Path (Join-Path $mine 'state')) -and -not (Test-Path (Join-Path $mine 'core\0.0.1-abcd1234'))) 'the purge left the instance'
+            Remove-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_HOME
             $r = Invoke-Installer @('-Purge'); Assert-True ($r.Code -ne 0) '-Purge without -Uninstall was accepted'
         }
+    }
+
+    # Every folder in OneDrive is a reparse point that is no link: what is in it goes with it. A junction's target stays.
+    It 'onedrive_folders_are_no_links' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile($ctx.Installer, [ref]$null, [ref]$null)
+        foreach ($name in 'Test-Link', 'Remove-Tree', 'Same-Dir') {
+            . ([scriptblock]::Create($ast.Find({ param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $name }, $true).Extent.Text))
+        }
+        $reparse = [IO.FileAttributes]'Directory, ReparsePoint'
+        Assert-True (-not (Test-Link ([pscustomobject]@{ Attributes = $reparse; LinkType = $null }))) 'a OneDrive folder is taken for a link'
+        $dir = Join-Path $ctx.Scratch 'links'; $target = Join-Path $ctx.Scratch 'links-target'
+        New-Item -ItemType Directory (Join-Path $dir 'sub') -Force | Out-Null; New-Item -ItemType Directory $target -Force | Out-Null
+        Set-Content (Join-Path $dir 'sub\file') 'x'; Set-Content (Join-Path $target 'mine') 'x'
+        New-Item -ItemType Junction -Path (Join-Path $dir 'junction') -Value $target | Out-Null
+        Assert-True (Test-Link (Get-Item -LiteralPath (Join-Path $dir 'junction') -Force)) 'a junction is no link'
+        Remove-Tree $dir
+        Assert-True (-not (Test-Path $dir) -and (Test-Path (Join-Path $target 'mine'))) 'the junction was followed'
     }
 
     # AC-PKG-29: uninstall stops the installed app first; someone who can answer is asked, and a "no" changes nothing.

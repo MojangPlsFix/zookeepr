@@ -220,7 +220,7 @@ proptest! {
     /// 6. Negotiation over any offered proto is exact-match only, for every role; management stays admitted after a refusal.
     #[test]
     fn exact_match_handshake(daemon in any::<u32>(), offered in any::<u32>(), role in prop_oneof![Just(Role::App), Just(Role::Cli), Just(Role::Keepalive), Just(Role::Reporter)], method in "[a-z]{1,6}(\\.[a-z]{1,8})?") {
-        let hello = Hello { proto: offered, client: role, build: "b".into(), features: vec![], caller: None };
+        let hello = Hello { proto: offered, client: role, build: "b".into(), features: vec![], caller: None, app: None };
         let decision = decide_hello(daemon, &hello, false);
         if offered == daemon {
             prop_assert_eq!(decision, HelloDecision::Welcome(role));
@@ -240,7 +240,7 @@ proptest! {
     #[test]
     fn management_results_keep_frozen_keys(flag in any::<bool>(), terminals in any::<u32>()) {
         let keys = |v: Value| v.as_object().map(|o| o.keys().cloned().collect::<BTreeSet<_>>()).unwrap_or_default();
-        let stop = serde_json::to_value(CoreStopResult { stopped: flag, terminals }).expect("json");
+        let stop = serde_json::to_value(CoreStopResult { stopped: flag, terminals, ended: Vec::new() }).expect("json");
         prop_assert_eq!(keys(stop), keys(fixture("core_stop.response.json")["ok"].clone()));
         let restart = serde_json::to_value(CoreRestartResult { restarted: flag, terminals }).expect("json");
         prop_assert_eq!(keys(restart), keys(fixture("core_restart.response.json")["ok"].clone()));

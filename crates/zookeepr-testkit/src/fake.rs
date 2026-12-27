@@ -66,7 +66,7 @@ impl FakeHarness {
             program: program.to_owned(),
         };
         for name in names {
-            if cfg!(windows) && matches!(*name, "pi" | "omp") {
+            if cfg!(windows) && matches!(*name, "pi" | "omp" | "opencode") {
                 fake.npm_shim(name);
             } else {
                 fake.exe(name);
@@ -92,8 +92,12 @@ impl FakeHarness {
         let entry = npm_entry(harness).must(format!("{harness} has no npm entry point"));
         let entry = bin.join("node_modules").join(entry);
         std::fs::create_dir_all(entry.parent().must("entry dir")).must("create the npm package");
-        std::fs::write(&entry, format!("// zk-fake-harness: the {harness} entry point\n")).must("write the entry");
-        link(&self.program, &self.exe("node"));
+        if entry.extension().is_some_and(|ext| ext == "exe") {
+            link(&self.program, &entry);
+        } else {
+            std::fs::write(&entry, format!("// zk-fake-harness: the {harness} entry point\n")).must("write the entry");
+            link(&self.program, &self.exe("node"));
+        }
         let shim = bin.join(format!("{harness}.cmd"));
         std::fs::write(&shim, npm_shim(harness).must("npm shim")).must(format!("write {}", shim.display()));
         shim

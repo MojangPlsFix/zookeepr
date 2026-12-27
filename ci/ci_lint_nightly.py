@@ -78,7 +78,7 @@ def check_e2e_nightly(lint, root: Path, rel: str, doc, pins: dict) -> None:
         if not any((u.get("with") or {}).get("retention-days") == 1 for u in uploads(lint, job)):
             err(f"{name} must upload its test bundle with `retention-days: 1`")
 
-    container = (jobs.get("build-linux") or {}).get("container")
+    container = lint.container_of(jobs.get("build-linux") or {})
     if not isinstance(container, str) or not lint.CONTAINER.match(container):
         err("build-linux must run in a pinned `ubuntu:22.04@sha256:` container")
     for name, cmd in (("int-linux-full", "test-int"), ("e2e-linux-full", "e2e --tier full")):

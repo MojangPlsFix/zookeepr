@@ -12,22 +12,26 @@
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::rail::env_icon;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icon_picker, icons,
+    picture::picture,
     scrollbar::scrollbar,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
 };
-use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, ModalKey, Outcome, Request, Stop};
+use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, Kind, ModalKey, Outcome, Request, Stop};
+use crate::vm::env_look::EnvEdit;
 use crate::vm::keymap::{Chord, Key};
+use crate::vm::server_dialog::{ADDRESS, ADDRESS_PLACEHOLDER};
 
 /// `metrics.modal.*`.
 const WIDTH: f32 = 420.0;
@@ -47,8 +51,8 @@ const BUTTONS_MARGIN_TOP: f32 = 24.0;
 const BUTTONS_GAP: f32 = 8.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const BUTTON_PADDING_X: f32 = 12.0;
-/// The rows of the body before those of [`icon_picker::rows`]: the name, its error and the info line.
-const FIRST_ROW: usize = 3;
+/// The rows of the body before those of [`icon_picker::rows`]: the address, the name, its error and the info line.
+const FIRST_ROW: usize = 4;
 /// `metrics.icon_box`, `limits.custom_icon_px`.
 pub const ICON_BOX: f32 = 14.0;
 const CUSTOM_ICON: f32 = 16.0;
@@ -65,6 +69,8 @@ pub enum ModalEvent {
     Closed,
     /// Closed; send this request.
     Save(Request),
+    /// Change environment `id` so; the modal waits for [`EditModal::refuse`] or to be closed.
+    SaveEnv(String, EnvEdit),
     /// Open the file chooser for a PNG or SVG; answer with [`EditModal::chosen`].
     ChooseImage,
 }
@@ -96,6 +102,7 @@ pub enum Drag {
 
 pub struct EditModal {
     pub(crate) edit: Edit,
+    address: Entity<TextInput>,
     name: Entity<TextInput>,
     query: Entity<TextInput>,
     hex: Entity<TextInput>,
@@ -122,9 +129,20 @@ impl EditModal {
     /// Builds the modal; the host focuses [`Focusable::focus_handle`] (the name) after [`EditModal::prefill`].
     pub fn new(edit: Edit, cx: &mut Context<Self>) -> Self {
         // Accessible names (AC-A11Y-08): the fields carry no visible label of their own.
-        let name = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Name"));
+        let address = cx.new(|cx| TextInput::new(ADDRESS_PLACEHOLDER, TextInputStyle::field(), cx).named(ADDRESS));
+        // Without a name an environment has its own.
+        let own = match edit.kind() {
+            Kind::Env { own, .. } => own.clone(),
+            _ => String::new(),
+        };
+        let name = cx.new(|cx| TextInput::new(own, TextInputStyle::field(), cx).named("Name"));
         let query = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Glyph name or codepoint"));
         let hex = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Hex colour"));
+        cx.subscribe(&address, |this, input, _: &TextInputEvent, cx| {
+            this.edit.set_address(input.read(cx).text());
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&name, |this, input, _: &TextInputEvent, cx| {
             this.edit.set_name(input.read(cx).text());
             cx.notify();
@@ -142,6 +160,7 @@ impl EditModal {
         .detach();
         Self {
             edit,
+            address,
             name,
             query,
             hex,
@@ -164,6 +183,10 @@ impl EditModal {
 
     /// Puts the current name in the field, selected for a worktree (AC-MODAL-20), and the colour in the hex field.
     pub fn prefill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(address) = self.edit.address().map(str::to_owned) {
+            self.address
+                .update(cx, |input, cx| input.set_text(&address, window, cx));
+        }
         let text = self.edit.initial_name().to_owned();
         let select = self.edit.selects_name();
         self.name.update(cx, |input, cx| {
@@ -179,9 +202,9 @@ impl EditModal {
     pub fn takes(&self, key: ModalKey) -> bool {
         match key {
             ModalKey::Next | ModalKey::Prev | ModalKey::Enter | ModalKey::Escape => true,
-            ModalKey::Up | ModalKey::Down => self.edit.focus() != Stop::Name && self.edit.focus() != Stop::Hex,
+            ModalKey::Up | ModalKey::Down => !matches!(self.edit.focus(), Stop::Address | Stop::Name | Stop::Hex),
             ModalKey::Left | ModalKey::Right | ModalKey::Space => {
-                !matches!(self.edit.focus(), Stop::Name | Stop::Hex | Stop::Glyphs)
+                !matches!(self.edit.focus(), Stop::Address | Stop::Name | Stop::Hex | Stop::Glyphs)
             }
         }
     }
@@ -199,6 +222,12 @@ impl EditModal {
         cx.notify();
     }
 
+    /// The change was not saved.
+    pub fn refuse(&mut self, why: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit.refuse(why);
+        self.after(Outcome::Stay, window, cx);
+    }
+
     /// Applies an outcome: focus follows the stop; the host closes, sends or chooses.
     pub(crate) fn after(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         match outcome {
@@ -208,6 +237,7 @@ impl EditModal {
             }
             Outcome::Close => cx.emit(ModalEvent::Closed),
             Outcome::Save(request) => cx.emit(ModalEvent::Save(request)),
+            Outcome::SaveEnv(id, change) => cx.emit(ModalEvent::SaveEnv(id, change)),
             Outcome::ChooseImage => cx.emit(ModalEvent::ChooseImage),
         }
         cx.notify();
@@ -216,21 +246,17 @@ impl EditModal {
     /// Moves GPUI focus to the stop the model has; a newly opened search starts empty, a newly opened picker
     /// shows its colour.
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = match self.edit.focus() {
-            Stop::Name => self.name.focus_handle(cx),
+        match self.edit.focus() {
             Stop::Glyphs => {
                 if self.edit.glyphs().is_some_and(|(hits, _)| hits.is_empty()) && !self.query.read(cx).text().is_empty()
                 {
                     self.query.update(cx, |input, cx| input.set_text("", window, cx));
                 }
-                self.query.focus_handle(cx)
             }
-            Stop::Hex => {
-                self.sync_hex(window, cx);
-                self.hex.focus_handle(cx)
-            }
-            Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => self.focus.clone(),
-        };
+            Stop::Hex => self.sync_hex(window, cx),
+            Stop::Address | Stop::Name | Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => {}
+        }
+        let target = self.focus_handle(cx);
         if !target.is_focused(window) {
             window.focus(&target, cx);
         }
@@ -239,7 +265,8 @@ impl EditModal {
     /// Scrolls the row that has the focus into view.
     fn reveal_focus(&self) {
         let row = match self.edit.focus() {
-            Stop::Name => 0,
+            Stop::Address => 0,
+            Stop::Name => 1,
             Stop::Icons | Stop::Glyphs => FIRST_ROW + icon_picker::ICONS_ROW,
             Stop::Colors => FIRST_ROW + icon_picker::COLOURS_ROW,
             Stop::Hex => FIRST_ROW + icon_picker::PICKER_ROW,
@@ -309,13 +336,18 @@ impl EditModal {
         let icon = self.edit.styled().then(|| {
             ui_id(
                 div()
-                    .w(px(ICON_BOX))
+                    .min_w(px(ICON_BOX))
                     .h(px(ICON_BOX))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon_element(self.edit.icon(), self.edit.tint())),
+                    .child(match (self.edit.icon(), self.edit.own_icon()) {
+                        (IconPick::Folder, Some(own)) => {
+                            env_icon(own, self.edit.tint().map_or(theme::MUTED, Color::hex), window)
+                        }
+                        (icon, _) => icon_element(icon, self.edit.tint()),
+                    }),
                 "modal.name.icon",
             )
         });
@@ -334,6 +366,47 @@ impl EditModal {
                 cx.listener(|this, _, window, cx| this.field_clicked(Stop::Name, window, cx)),
             );
         ui_focus_id(field, "modal.name", focused)
+    }
+
+    /// A server's address, over its name.
+    fn address_field(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        self.edit.address()?;
+        let focused = self.edit.focus() == Stop::Address && self.address.focus_handle(cx).is_focused(window);
+        let error = self.edit.address_error();
+        let line = match (error, focused) {
+            (Some(_), _) => theme::ERROR.color,
+            (None, true) => theme::FG,
+            (None, false) => theme::LINE,
+        };
+        let field = div()
+            .id("modal.address")
+            .relative()
+            .h(px(FIELD_HEIGHT))
+            .flex()
+            .items_center()
+            .child(div().flex_1().min_w_0().child(self.address.clone()))
+            .hairlines(theme::Sides::BOTTOM, line, window)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.field_clicked(Stop::Address, window, cx)),
+            );
+        let error = error.map(|why| {
+            ui_id(
+                div()
+                    .pt(px(ERROR_PADDING_TOP))
+                    .text_size(px(SMALL_SIZE))
+                    .line_height(px(ERROR_LINE))
+                    .text_color(theme::ERROR.color)
+                    .child(why.to_owned()),
+                "modal.address.error",
+            )
+        });
+        Some(
+            div()
+                .mb(px(FIELD_GAP))
+                .child(ui_focus_id(field, "modal.address", focused))
+                .children(error),
+        )
     }
 
     fn indent(&self) -> f32 {
@@ -376,6 +449,7 @@ impl EditModal {
             .text_color(theme::MUTED);
         let row = match info {
             Info::Path(path) => row.child(mono(path)),
+            Info::Text(text) => row.text_size(px(SMALL_SIZE)).child(text.clone()),
             Info::Branch(branch) => row
                 .child(icons::icon(Icon::BranchInfo, ICON_BOX, theme::MUTED))
                 .child(mono(branch)),
@@ -420,8 +494,15 @@ impl EditModal {
 }
 
 impl Focusable for EditModal {
+    /// Of the stop the model has: the name in a new modal.
     fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
-        self.name.focus_handle(cx)
+        match self.edit.focus() {
+            Stop::Address => self.address.focus_handle(cx),
+            Stop::Name => self.name.focus_handle(cx),
+            Stop::Glyphs => self.query.focus_handle(cx),
+            Stop::Hex => self.hex.focus_handle(cx),
+            Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => self.focus.clone(),
+        }
     }
 }
 
@@ -432,11 +513,7 @@ pub fn icon_element(icon: &IconPick, tint: Option<u32>) -> AnyElement {
     match icon {
         IconPick::Glyph(c) => icons::glyph(*c, ICON_BOX, ink).into_any_element(),
         IconPick::Folder => icons::icon(Icon::Folder, ICON_BOX, ink).into_any_element(),
-        IconPick::Image(path) => img(std::path::PathBuf::from(path))
-            .w(px(CUSTOM_ICON))
-            .h(px(CUSTOM_ICON))
-            .flex_none()
-            .into_any_element(),
+        IconPick::Image(path) => picture(path, CUSTOM_ICON).into_any_element(),
     }
 }
 
@@ -466,6 +543,7 @@ impl Render for EditModal {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .child(div().children(self.address_field(window, cx)))
             .child(self.name_field(window, cx))
             .child(div().children(self.error_line()))
             .child(div().children(self.info_line()))

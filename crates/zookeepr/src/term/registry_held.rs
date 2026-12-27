@@ -4,26 +4,37 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{TermKind, TermState};
+use zookeepr_proto::model::{AgentStatus, TermKind, TermState};
 use zookeepr_proto::msg::{Display, Settings, TerminalKind};
 use zookeepr_vt::Hooks;
 
 use super::report::{self, Report};
-use super::{Entry, Info, Session, Sink, Terminals, VtEvent, colors, flush_due, lock, owned, program, program_name};
-use crate::agent::harness::captures_session;
+use super::{
+    Entry, Info, PROC, Session, Sink, Terminals, VtEvent, colors, flush_due, lock, owned, program, program_name,
+};
+use crate::agent::harness::{Harness, captures_session};
 use crate::agent::relaunch_sys;
 use crate::core::holder::{self as rules, Adopt};
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::Held;
+use crate::pty::{self, Processes};
 use crate::status::attention::Marks;
 
 /// How long a handover waits for the sessions' queued input to reach the holder.
 const INPUT_DRAIN: Duration = Duration::from_secs(2);
+
+/// The harness of the agent that reported `status` in a shell and whose session nobody told, while its program is the one in
+/// `front` of the shell. An agent that ended while no core ran is none, and the status it left is no other's.
+fn still_in_front(status: &AgentStatus, front: Option<&str>) -> Option<String> {
+    let harness = status.app.as_deref().and_then(Harness::from_app)?;
+    harness.is_program(front?).then(|| harness.key().to_owned())
+}
 
 impl Terminals {
     /// Adopts `held` at the daemon start when its record is running (it shows again with the program it runs, its
@@ -68,11 +79,18 @@ impl Terminals {
                 let argv: Vec<OsString> = rec.argv.iter().map(OsString::from).collect();
                 (
                     program_name(&argv),
-                    rec.typed_agent.as_ref().map(|typed| typed.harness.clone()),
+                    match &rec.typed_agent {
+                        Some(typed) => Some(typed.harness.clone()),
+                        None if rec.kind == TermKind::Shell => {
+                            let front = pty::foreground_of(held.pid, Path::new(PROC), &Processes::default()).ok();
+                            still_in_front(&rec.status, front.map(|front| front.comm).as_deref())
+                        }
+                        None => None,
+                    },
                 )
             }
         };
-        // A shell adopted without its hand-typed agent's session runs no harness its status may still name (a
+        // A shell adopted without its hand-typed agent runs no harness its status may still name (a
         // record from before the prompt's return cleared it): that status goes (Agent decisions 2026-12-20).
         if rec.kind == TermKind::Shell
             && report::settle(&mut rec.status, false, harness.as_deref(), self.host.wall_ms())
@@ -126,6 +144,7 @@ impl Terminals {
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
             program: program.clone(),
+            told: Arc::clone(&self.told),
         });
         self.running.fetch_add(1, Ordering::AcqRel);
         let quiet = Arc::new(AtomicBool::new(false));
@@ -147,7 +166,12 @@ impl Terminals {
         let session = match Session::adopt(id.clone(), held, settings.scrollback, hooks, as_sink, quiet, safe_mode) {
             Ok(session) => session,
             Err(err) => {
-                tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
+                // A holder that ended meanwhile is judged on its own.
+                if err.kind() == io::ErrorKind::NotConnected {
+                    tracing::warn!(terminal = %id, %err, "a held terminal ended with its holder");
+                } else {
+                    tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
+                }
                 if let Some(exit) = end.get() {
                     // It ended on its own: that end counts as any other does, the live count with it.
                     sink.exited(&id, *exit);
@@ -193,9 +217,7 @@ impl Terminals {
             let Ok(id) = name.parse::<TerminalId>() else { continue };
             let marked = self.records.update(&id, &mut |rec| {
                 if rec.state == TermState::Running {
-                    rec.state = TermState::Lost;
-                    let at = rec.status.since_ms;
-                    crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
+                    super::told::lose(rec);
                 }
             });
             if let Err(err) = marked {

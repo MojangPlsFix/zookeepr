@@ -15,9 +15,9 @@ const NEAR_MS: u64 = 1000;
 const MAX_LINE: usize = 400;
 
 /// One record of a log and the lines that go on from it.
-struct Record<'a> {
-    at_ms: Option<u64>,
-    line: &'a str,
+pub(super) struct Record<'a> {
+    pub(super) at_ms: Option<u64>,
+    pub(super) line: &'a str,
     more: Vec<&'a str>,
 }
 
@@ -26,7 +26,7 @@ impl Record<'_> {
         self.line.split_whitespace().nth(n)
     }
 
-    fn is_error(&self) -> bool {
+    pub(super) fn is_error(&self) -> bool {
         self.word(1) == Some("ERROR")
     }
 
@@ -36,7 +36,7 @@ impl Record<'_> {
     }
 }
 
-fn records(log: &str) -> Vec<Record<'_>> {
+pub(super) fn records(log: &str) -> Vec<Record<'_>> {
     let mut records: Vec<Record<'_>> = Vec::new();
     for line in log.lines() {
         let at = line.split_whitespace().next().filter(|stamp| stamp.ends_with('Z'));
@@ -53,17 +53,20 @@ fn records(log: &str) -> Vec<Record<'_>> {
     records
 }
 
-/// The lines of `log` around the error of `at_ms`; none when the log does not reach back to it.
+/// The lines of `log` around the error of `at_ms`; none when the log does not reach back to it. One that was judged an
+/// error only later (a lost PTY holder) is a warning there.
 pub fn around(log: &str, at_ms: u64, scrub: &Scrub) -> Vec<String> {
     let records = records(log);
-    let nearest = records
-        .iter()
-        .enumerate()
-        .filter(|(_, record)| record.is_error())
-        .filter_map(|(i, record)| record.at_ms.map(|at| (at.abs_diff(at_ms), i)))
-        .filter(|&(off, _)| off <= NEAR_MS)
-        .min();
-    let Some((_, i)) = nearest else {
+    let nearest = |level: &str| {
+        records
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| record.word(1) == Some(level))
+            .filter_map(|(i, record)| record.at_ms.map(|at| (at.abs_diff(at_ms), i)))
+            .filter(|&(off, _)| off <= NEAR_MS)
+            .min()
+    };
+    let Some((_, i)) = nearest("ERROR").or_else(|| nearest("WARN")) else {
         return Vec::new();
     };
     let shown = |line: &str| {
@@ -122,6 +125,17 @@ mod tests {
         let ends = line(1, "ERROR", "a") + &line(3, "INFO", "ERROR") + &line(3, "ERROR", "b");
         assert_eq!(texts(&around(&ends, at(3), &Scrub::default())), ["a", "ERROR", "b"]);
         assert!(around("", at(3), &Scrub::default()).is_empty());
+        // Judged an error later: its line is a warning. An error as near is meant first.
+        let late = line(1, "INFO", "a") + &line(3, "WARN", "lost") + &line(9, "WARN", "judged");
+        assert_eq!(texts(&around(&late, at(3), &Scrub::default())), ["a", "lost", "judged"]);
+        assert!(around(&late, at(1), &Scrub::default()).is_empty(), "no warning then");
+        let both =
+            (0..9).map(|_| line(1, "INFO", "a")).collect::<String>() + &line(3, "WARN", "w") + &line(4, "ERROR", "e");
+        assert_eq!(
+            texts(&around(&both, at(3), &Scrub::default())).len(),
+            9,
+            "8 before the error"
+        );
     }
 
     /// AC-ERR-04: what git or a program wrote over several lines is not shown; a crash's own backtrace is.

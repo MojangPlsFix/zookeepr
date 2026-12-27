@@ -184,16 +184,11 @@ pub fn fake_harnesses(home: &Path, user_home: &Path, names: &[&str]) -> zookeepr
 
 /// Kills process `pid` (and, on Windows, its tree) by id, never by pattern; a process already gone is fine.
 pub fn kill_pid(pid: u32) {
-    let mut command = if cfg!(windows) {
-        let mut c = std::process::Command::new("taskkill");
-        c.args(["/F", "/T", "/PID", &pid.to_string()]);
-        c
-    } else {
-        let mut c = std::process::Command::new("kill");
-        c.args(["-9", &pid.to_string()]);
-        c
-    };
-    let _ = command
+    #[cfg(windows)]
+    zookeepr_testkit::procs::kill_tree(pid);
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();

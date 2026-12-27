@@ -2,7 +2,7 @@
 //! real tab strip, palette and confirmation dialog with a fake daemon that records `terminal.close` and
 //! `core.stop` (`s-confirm-shell-child`, `s-confirm-quit-stop-all`).
 //! AC-TABS-13, AC-TABS-20; AC-MODAL-26, 27, 28, 29, 30, 31; AC-KEY-08 (dialog part).
-//! The pure rules (exit outcome AC-STATE-16, window close AC-TRAY-01/04, tray items AC-TRAY-02/03, quit-and-stop
+//! The pure rules (exit outcome AC-STATE-16, window close AC-TRAY-01/04, tray items AC-TRAY-02/03, the quit
 //! progress) are unit tests in `src/vm/close.rs`.
 
 use std::{cell::Cell, cell::RefCell, rc::Rc};
@@ -132,6 +132,7 @@ fn strip(active: &str) -> StripInput {
 /// c3-main's environments: Windows and Ubuntu connected, Arch stopped.
 fn envs() -> Vec<EnvButton> {
     RailModel::build(&RailInput {
+        looks: Default::default(),
         native: Some(EnvState::Connected),
         host: rail::NativeOs::Windows,
         distros: vec![
@@ -146,6 +147,8 @@ fn envs() -> Vec<EnvButton> {
                 guid: None,
             },
         ],
+        servers: Vec::new(),
+        add_server: false,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some("native".into()),
@@ -213,7 +216,7 @@ impl Host {
     fn perform(&mut self, action: Action) {
         match action {
             Action::CloseTab { id, .. } => self.daemon.borrow_mut().push(Request::TerminalClose(id)),
-            Action::QuitAndStop => {
+            Action::Quit => {
                 let stop = close::QuitStop::start(&envs(), |env| {
                     self.daemon.borrow_mut().push(Request::CoreStop(env.to_string()));
                     true
@@ -224,7 +227,9 @@ impl Host {
             Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
             // This harness opens none of these.
             Action::RemoveProject { .. }
-            | Action::Quit
+            | Action::RemoveServer { .. }
+            | Action::Leave
+            | Action::StayOpen
             | Action::Paste { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => {}

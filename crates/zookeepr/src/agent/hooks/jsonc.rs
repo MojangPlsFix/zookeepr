@@ -221,8 +221,9 @@ pub fn indented(value: &serde_json::Value, indent: &str) -> String {
 }
 
 /// `text` with `value` added at the end of the container `node`, as member `key` of an object or as an item of an
-/// array (`key` `None`), indented one level (two spaces) deeper than the line the container starts on. The comments
-/// inside an empty container stay, before the new entry.
+/// array (`key` `None`), indented one level (two spaces) deeper than the line the container starts on, with the line
+/// breaks of `text`. The comments inside an empty container stay, before the new entry, and one behind the last entry
+/// stays on its line.
 pub fn append(text: &str, node: &Node, key: Option<&str>, value: &serde_json::Value) -> String {
     let span = node.span();
     let indent = indent_at(text, span.start).to_owned();
@@ -230,16 +231,28 @@ pub fn append(text: &str, node: &Node, key: Option<&str>, value: &serde_json::Va
         .map(|key| format!("{}: ", serde_json::Value::from(key)))
         .unwrap_or_default();
     entry.push_str(&indented(value, &format!("{indent}  ")));
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let entry = entry.replace('\n', nl);
     let last = match node {
         Node::Object { members, .. } => members.last().map(|m| m.span.end),
         Node::Array { items, .. } => items.last().map(|i| i.span().end),
         _ => None,
     };
     match last {
-        Some(end) => format!("{},\n{indent}  {entry}{}", &text[..end], &text[end..]),
+        Some(end) => {
+            let comma = comma_after(text, end);
+            match line_comment_end(text, comma.map_or(end, |at| at + 1)) {
+                Some(at) => {
+                    let (before, behind) = if comma.is_some() { ("", ",") } else { (",", "") };
+                    let (last, rest) = (&text[end..at], &text[at..]);
+                    format!("{}{before}{last}{nl}{indent}  {entry}{behind}{rest}", &text[..end])
+                }
+                None => format!("{},{nl}{indent}  {entry}{}", &text[..end], &text[end..]),
+            }
+        }
         // An empty container keeps its comments; whitespace after them gives way to the entry's own line.
         None => format!(
-            "{}{}\n{indent}  {entry}\n{indent}{}",
+            "{}{}{nl}{indent}  {entry}{nl}{indent}{}",
             &text[..=span.start],
             text[span.start + 1..span.end - 1].trim_end(),
             &text[span.end - 1..]
@@ -252,6 +265,19 @@ fn comma_after(text: &str, at: usize) -> Option<usize> {
     let mut parser = Parser { text, at };
     parser.skip().ok()?;
     (parser.peek() == Some(b',')).then_some(parser.at)
+}
+
+/// The end of the comments between `at` and the end of its line; `None` when there is none or something else follows.
+fn line_comment_end(text: &str, at: usize) -> Option<usize> {
+    let line = text[at..].lines().next()?;
+    let mut rest = line.trim_start_matches([' ', '\t']);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    while let Some(block) = rest.strip_prefix("/*") {
+        rest = block.split_once("*/")?.1.trim_start_matches([' ', '\t']);
+    }
+    (rest.is_empty() || rest.starts_with("//")).then_some(at + line.len())
 }
 
 /// The spans of a container's members or items; none for a scalar.
@@ -294,6 +320,16 @@ pub fn remove(text: &str, node: &Node, index: usize) -> String {
     let prev = index.checked_sub(1).and_then(|p| spans.get(p));
     let own = comma_after(text, span.end);
     let blank = |range: Range<usize>| text[range].trim().is_empty();
+    // On a line of its own and closed there with its comma (`1,\n  2,]`): the line break before it goes too.
+    if let (Some(comma), Some(prev)) = (own, prev)
+        && let Some(before) = comma_after(text, prev.end)
+        && let (gap, tail) = (&text[before + 1..span.start], &text[comma + 1..outer.end - 1])
+        && (gap.trim().is_empty() && gap.contains('\n'))
+        && blank(span.end..comma)
+        && (tail.trim().is_empty() && !tail.contains('\n'))
+    {
+        return replace(text, before + 1..comma + 1, "");
+    }
     if spans.len() == 1 {
         let rest = own.map_or(span.end, |comma| comma + 1);
         if blank(outer.start + 1..span.start) && blank(rest..outer.end - 1) {

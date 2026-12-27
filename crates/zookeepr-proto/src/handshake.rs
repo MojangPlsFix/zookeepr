@@ -19,6 +19,12 @@ pub const PROTO: u32 = 2;
 /// terminals.
 pub const PTY_HOLDER: &str = "pty_holder";
 
+/// What an app says in `hello.features` to a core of its own computer (its native environment, a WSL distro): its settings are
+/// in force there.
+pub const LOCAL_APP: &str = "app.local";
+/// What an app says there to the core of a server. One that says neither is older than both words.
+pub const SSH_APP: &str = "app.over_ssh";
+
 /// The connecting client's role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,6 +60,11 @@ pub struct Hello {
     pub features: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<Caller>,
+    /// The running app and its environment: a random id, the same on every connection it makes for that one. An `app`
+    /// connection with it closes the older ones that sent the same, so nothing they still carry arrives after it.
+    /// Absent from every other client and from an app that predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 /// Environment kind.

@@ -86,7 +86,8 @@ pub fn answer(published: &Published, body: &[u8]) -> Option<Release> {
 
 /// The warning of an installed version that reports no status to zookeepr.
 pub fn too_old(harness: Harness, installed: Option<&Release>) -> Option<String> {
-    let (installed, needed) = (installed?, harness.min_version());
+    let installed = installed?;
+    let needed = harness.min_version(installed.numbers()[0]);
     (installed.numbers() < [needed.0, needed.1, needed.2]).then(|| {
         format!(
             "{} {installed} is too old to report its status to zookeepr ({}.{}.{} or newer does)",
@@ -95,14 +96,6 @@ pub fn too_old(harness: Harness, installed: Option<&Release>) -> Option<String> 
             needed.1,
             needed.2
         )
-    })
-}
-
-/// Whether the program in front of a terminal is `harness`'s own (`claude`, `codex.exe`).
-fn in_front(harness: Harness, foreground: Option<&str>) -> bool {
-    foreground.is_some_and(|name| {
-        let name = name.to_ascii_lowercase();
-        name.strip_suffix(".exe").unwrap_or(&name) == harness.program()
     })
 }
 
@@ -120,7 +113,7 @@ pub fn running(
         .filter(|info| info.running)
         .filter(|info| {
             info.harness.as_deref() == Some(harness.key())
-                || in_front(harness, info.foreground.as_deref())
+                || info.foreground.as_deref().is_some_and(|name| harness.is_program(name))
                 || (info.foreground.is_some() && reported(&info.id))
         })
         .map(describe)

@@ -422,3 +422,11 @@ fn prompt_scroll_moves_between_shell_prompts() {
     plain.scroll_viewport(Scroll::Prompt(-1)).unwrap();
     assert_eq!(plain.scrollbar().unwrap(), at);
 }
+
+/// A row that goes on with one that is empty by now starts where it stands, and every empty row counts.
+#[test]
+fn text_under_an_erased_row_of_its_line_does_not_move() {
+    let mut t = Terminal::new(20, 8, Hooks::new()).unwrap();
+    t.write(b"\x1b[2;1H12345678901234567890\x1b[5Ttext\x1b[Habc");
+    assert_eq!(t.read_text(99).unwrap(), "abc\n\ntext\n\n\n\n12345678901234567890");
+}

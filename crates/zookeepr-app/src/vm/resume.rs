@@ -117,6 +117,8 @@ mod tests {
             exit_code: None,
             persistence: Persistence::Durable,
             foreground: None,
+            jobs: Vec::new(),
+            resumable: false,
             status: None,
             state: None,
             last_active_ms: None,

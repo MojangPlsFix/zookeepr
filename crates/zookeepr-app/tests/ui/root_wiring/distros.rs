@@ -2,6 +2,7 @@
 //! root, with connect stand-ins that never answer.
 
 use zookeepr_app::vm::distro_list::DistroList;
+use zookeepr_app::wsl_deploy::Deploy;
 
 use super::through_root::{open_root, selected_env, silent};
 use super::*;
@@ -250,5 +251,154 @@ fn ac_rail_23_distros_join_and_leave_while_the_app_runs() {
             assert!(!linked(&mut driver, "wsl:New"));
             let _ = std::fs::remove_dir_all(&dir);
         },
+    );
+}
+
+/// Ubuntu's launch with a stand-in for `wsl.exe` in `dir`: every call adds a line to `dir/calls` and fails, so the link is
+/// lost. The real one boots the distro with each call.
+fn failing_wsl(dir: &Path) -> Launch {
+    #[cfg(unix)]
+    let (program, prefix) = {
+        let call = format!("echo call >> '{}'; exit 1", dir.join("calls").display());
+        ("/bin/sh", ["-c".into(), call.into()])
+    };
+    #[cfg(windows)]
+    let (program, prefix) = {
+        let script = dir.join("wsl.cmd");
+        std::fs::write(&script, "@echo call>>\"%~dp0calls\"\r\n@exit /b 1\r\n").expect("the stand-in");
+        (
+            "cmd",
+            ["/d".into(), "/c".into(), "call".into(), script.into_os_string()],
+        )
+    };
+    let bundle = dir.join("bundle");
+    std::fs::write(&bundle, "core").expect("what would be deployed");
+    Launch::wsl(Deploy {
+        label: "Ubuntu".into(),
+        program: program.into(),
+        prefix: prefix.into(),
+        bundle,
+        root: ".local/share/zookeepr".into(),
+        isolated: false,
+    })
+}
+
+/// Ubuntu's link ends, with the window or (`tray`) without one. While the distro runs it is connected again. Once it does
+/// not, it is drawn stopped and `wsl.exe` is not called again, also when it is started outside the app; `Start Ubuntu`
+/// connects it.
+fn ubuntu_is_lost(tray: bool) {
+    let dir = crate::harness::test_home(true);
+    let calls = || std::fs::read_to_string(dir.join("calls")).map_or(0, |text| text.lines().count());
+    let running = Arc::new(Mutex::new(true));
+    let answer = running.clone();
+    let ubuntu = Distro {
+        name: "Ubuntu".into(),
+        state: EnvState::Connected,
+        guid: None,
+    };
+    let mut config = super::through_root::config(&MemConfig::default(), vec![ubuntu]);
+    config.set_distro_query(Arc::new(move |name| {
+        assert_eq!(name, "Ubuntu");
+        Some(*answer.lock().expect("answer"))
+    }));
+    let env = |id: &str, name: &str, launch| EnvSpec {
+        id: id.into(),
+        name: name.into(),
+        launch: Some(launch),
+    };
+    let envs = vec![
+        env("native", "native", silent("native", None)),
+        env("wsl:Ubuntu", "Ubuntu", failing_wsl(&dir)),
+    ];
+    let (mut driver, root) = open_root("s-wsl-stopped", config);
+    let in_window =
+        |driver: &mut Driver, act: &mut dyn FnMut(&mut RootView, &mut gpui::Window, &mut gpui::Context<RootView>)| {
+            driver
+                .cx
+                .update_window(driver.window, |_, window, cx| {
+                    root.update(cx, |r, cx| act(r, window, cx))
+                })
+                .expect("window");
+        };
+    let mut envs = Some(envs);
+    in_window(&mut driver, &mut |r, window, cx| {
+        r.connect(envs.take().expect("once"), Settings::default(), window, cx)
+    });
+    // Nothing of the lost link was handled yet.
+    if tray {
+        driver.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+    }
+    let pass = |driver: &mut Driver, seconds| {
+        std::thread::sleep(POLL);
+        driver.cx.advance_clock(Duration::from_secs(seconds));
+        driver.cx.run_until_parked();
+    };
+    let state = |driver: &mut Driver| {
+        let envs = driver.cx.update(|cx| root.read(cx).rail_envs(cx));
+        envs.into_iter().find(|e| e.id == "wsl:Ubuntu").map(|e| e.state)
+    };
+    let start = Instant::now();
+    while calls() < 3 {
+        assert!(start.elapsed() < PATIENCE, "a running distro is connected again");
+        pass(&mut driver, 1);
+    }
+
+    *running.lock().expect("answer") = false;
+    let start = Instant::now();
+    while state(&mut driver) != Some(EnvState::Stopped) {
+        assert!(start.elapsed() < PATIENCE, "still connecting after {} calls", calls());
+        pass(&mut driver, 1);
+    }
+    let stopped = calls();
+    for started_outside in [false, true] {
+        *running.lock().expect("answer") = started_outside;
+        for _ in 0..3 {
+            pass(&mut driver, 60);
+        }
+        assert_eq!(
+            (calls(), state(&mut driver)),
+            (stopped, Some(EnvState::Stopped)),
+            "{started_outside}"
+        );
+    }
+
+    if tray {
+        in_window(&mut driver, &mut |r, window, cx| r.attach_window(window, cx));
+    }
+    driver.capture();
+    driver.click("rail.env:wsl:Ubuntu");
+    driver.capture();
+    assert_eq!(calls(), stopped, "selecting is no start");
+    driver.click("panel.notice.action:stopped");
+    driver.keys("enter");
+    let start = Instant::now();
+    while calls() == stopped {
+        assert!(start.elapsed() < PATIENCE, "not started");
+        pass(&mut driver, 1);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AC-STATE-06, D37: a distro that was stopped while the app runs is not started again by the reconnect.
+#[test]
+fn ac_state_06_a_lost_distro_stays_stopped_with_the_window() {
+    case(
+        "ac_state_06_a_lost_distro_stays_stopped_with_the_window",
+        Some("AC-STATE-06"),
+        "s-wsl-stopped",
+        "interact",
+        || ubuntu_is_lost(false),
+    );
+}
+
+/// AC-STATE-06, D37: nor with the window closed to the tray.
+#[test]
+fn ac_state_06_a_lost_distro_stays_stopped_in_the_tray() {
+    case(
+        "ac_state_06_a_lost_distro_stays_stopped_in_the_tray",
+        Some("AC-STATE-06"),
+        "s-wsl-stopped",
+        "interact",
+        || ubuntu_is_lost(true),
     );
 }

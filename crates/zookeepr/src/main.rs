@@ -17,6 +17,10 @@ fn exit(code: i32) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
+    // Before all else: started by `ssh` to ask the user, its one argument is a question and never a command.
+    if let Some(code) = zookeepr::ssh_ask::sys::asked(&args) {
+        return exit(code);
+    }
     let hidden = hidden(&args);
     let bin_dir = std::env::var_os("ZOOKEEPR_BIN_DIR");
     if let Some(exe) = zookeepr::serving::own_exe(std::env::current_exe(), args.first(), bin_dir) {
@@ -52,6 +56,10 @@ fn hidden(args: &[OsString]) -> Option<fn(&[OsString]) -> ExitCode> {
         Some([core, keepalive]) if core == "core" && keepalive == "keepalive" && args.len() == 3 => {
             |_| exit(zookeepr::ipc::keepalive::run())
         }
+        // Between a launcher and the daemon on Windows: not part of the public grammar.
+        Some([core, detach]) if core == "core" && detach == zookeepr::ipc::launch::detach::win::DETACH => {
+            |args| exit(zookeepr::ipc::launch::run_detach(&args[3..]))
+        }
         // The PTY holder a core starts (PLAN §PTY holder): not part of the public grammar.
         Some([core, holder]) if core == "core" && holder == "holder" && args.len() == 4 => {
             |args| exit(zookeepr::ipc::holder::serve::run(&args[3].to_string_lossy()))
@@ -86,10 +94,17 @@ fn hidden(args: &[OsString]) -> Option<fn(&[OsString]) -> ExitCode> {
                 exit(zookeepr::update::sys::run(&words))
             }
         }
+        // The same as an app of alpha 5 calls it. Delete after alpha 7.
+        _ if args.get(1..).is_some_and(zookeepr::update::sys::asked_by_alpha_5) => |args| {
+            let words: Vec<String> = args[2..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            exit(zookeepr::update::sys::run_for_alpha_5(&words))
+        },
         // The resumed shell's helper (D41): runs its hand-typed agent's launch file.
         _ if args.len() == 2 && args[1] == zookeepr::agent::relaunch::VERB => {
             |_| exit(zookeepr::agent::relaunch_sys::run())
         }
+        // The app's way to the questions of a server's `ssh`: hidden, reaches no core.
+        _ if args.len() == 2 && args[1] == zookeepr_proto::ssh_ask::VERB => |_| exit(zookeepr::ssh_ask::sys::listen()),
         _ => return None,
     };
     Some(run)

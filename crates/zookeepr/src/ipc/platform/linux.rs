@@ -4,6 +4,7 @@
 
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -13,7 +14,7 @@ use rustix::io::Errno;
 use rustix::path::Arg;
 use zookeepr_proto::layout::{Env, Platform};
 
-use super::{Stream, sys_spawn_daemon};
+use super::{Stream, sys_euid, sys_login, sys_spawn_daemon};
 use crate::core::boot::{BootFacts, parse_btime_ms, parse_linux_boot_id};
 use crate::ipc::launch::detach::{self, Detach};
 use crate::ipc::launch::{DaemonCommand, SpawnError};
@@ -46,7 +47,8 @@ pub fn sys_running_exes() -> io::Result<Vec<PathBuf>> {
 }
 
 /// Starts `cmd` detached from this process: as the transient user service `unit` where `caller` has a user systemd
-/// manager (which gives it its own log and working directory), else, or without `systemd-run`, by [`sys_spawn_daemon`].
+/// manager that outlives its login (it gives the service its own log and working directory), else, or without
+/// `systemd-run`, by [`sys_spawn_daemon`].
 pub fn sys_start_detached(unit: &str, caller: &Env, cmd: &DaemonCommand) -> Result<(), SpawnError> {
     if !user_manager(caller) {
         return sys_spawn_daemon(cmd);
@@ -82,10 +84,12 @@ pub fn sys_service_busy(unit_prefix: &str, caller: &Env) -> io::Result<bool> {
     }
 }
 
-/// Whether a user systemd manager runs for `caller`.
+/// Whether what `caller` starts goes to its user systemd manager: one runs, and outlives the login. Another user's
+/// (`$XDG_RUNTIME_DIR` after `su`) refuses the caller.
 fn user_manager(caller: &Env) -> bool {
     let private = detach::systemd_private(Platform::Linux, caller);
-    detach::choose(private.is_some_and(|path| path.exists())) == Detach::Systemd
+    let ours = |path: PathBuf| std::fs::metadata(path).is_ok_and(|md| md.uid() == sys_euid());
+    private.is_some_and(ours) && detach::choose(true, sys_login(caller)) == Detach::Systemd
 }
 
 /// Runs `systemctl`/`systemd-run`, which reach the user manager through the caller's runtime dir.
@@ -123,22 +127,31 @@ fn no_such_call(errno: Errno) -> io::Error {
 
 /// Wakes its waiter whenever a name leaves a directory (removed or renamed away) or the directory itself goes: one
 /// inotify watch, nothing done until then.
-pub struct DirWatch(OwnedFd);
+pub struct DirWatch {
+    fd: OwnedFd,
+    watch: i32,
+}
 
 pub fn sys_watch_dir(dir: &Path) -> io::Result<DirWatch> {
     let fd = inotify::init(CreateFlags::CLOEXEC)?;
     let flags = WatchFlags::DELETE | WatchFlags::MOVED_FROM | WatchFlags::DELETE_SELF | WatchFlags::MOVE_SELF;
-    inotify::add_watch(&fd, dir, flags)?;
-    Ok(DirWatch(fd))
+    let watch = inotify::add_watch(&fd, dir, flags)?;
+    Ok(DirWatch { fd, watch })
 }
 
 impl DirWatch {
+    /// Ends the wait on another thread, for good: a user has only 128 of these on many systems, whoever's they are.
+    pub fn stop(&self) {
+        // Fails for a directory that is gone, whose watch ended with it.
+        let _ = inotify::remove_watch(&self.fd, self.watch);
+    }
+
     /// Blocks until the next such change.
     pub fn wait(&self) -> io::Result<()> {
         // Room for one event with the longest name.
         let mut events = [0u8; 512];
         loop {
-            match rustix::io::read(&self.0, &mut events[..]) {
+            match rustix::io::read(&self.fd, &mut events[..]) {
                 Ok(_) => return Ok(()),
                 Err(Errno::INTR) => {}
                 Err(err) => return Err(err.into()),

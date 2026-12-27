@@ -23,10 +23,17 @@ fn go(script: &str, timeout: Duration, stop: &AtomicBool) -> (Result<End, ExecEr
 
 const LONG: Duration = Duration::from_secs(30);
 
-/// Whether process `pid` (printed by the script) is gone, zombies included.
+/// Whether process `pid` (printed by the script), which was killed, goes: at once, or when the kernel gets to it.
 fn gone(pid: &str) -> bool {
-    let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
-    stat.map_or(true, |stat| stat.contains(") Z "))
+    let path = format!("/proc/{}/stat", pid.trim());
+    let since = Instant::now();
+    while std::fs::read_to_string(&path).is_ok_and(|stat| !stat.contains(") Z ")) {
+        if since.elapsed() > LONG / 6 {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
 }
 
 #[test]

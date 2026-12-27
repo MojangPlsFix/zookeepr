@@ -1,5 +1,5 @@
 //! Close semantics: confirmation when a foreground child runs, exit-code tab outcome, window close and
-//! quit-and-stop (M1.U14, D12; PLAN §Tab strip, §Tray and login lifecycle; R13).
+//! `Quit zookeepr` (M1.U14, D12; PLAN §Tab strip, §Tray and login lifecycle; R13).
 //!
 //! Decisions only. `ui/close_confirm.rs` paints [`Dialog`] and `ui/root.rs` sends the requests:
 //!
@@ -10,16 +10,20 @@
 //!   `Restart` and `Close tab` ([`on_exit`], AC-STATE-16).
 //! - Closing the window destroys it and its GPU resources and keeps the tray client connected to daemon events;
 //!   with no tray host it quits the app. Neither path stops a core ([`on_window_close`], AC-TRAY-01, AC-TRAY-04).
-//! - `Quit and stop all terminals` (palette `core.stop`, tray) says what ends ([`crate::vm::quit_stop`]), then sends
-//!   `core.stop` to every connected core and exits once each answered ([`QuitStop`], AC-TRAY-03).
+//! - `Quit zookeepr` (palette `core.stop`, tray) asks about what would be lost ([`crate::vm::quit_stop`]), sends
+//!   `core.stop` to every connected core of this computer and exits once each answered ([`QuitStop`], AC-TRAY-03).
 
 use std::collections::BTreeMap;
+use std::time::Duration;
+
+use zookeepr_proto::msg::TerminalInfo;
 
 use crate::vm::{
     keymap::{Chord, Key},
     rail::{EnvButton, EnvState},
     status::counts_blocked,
     tabs::{Harness, TabStatus},
+    trust::is_server,
 };
 
 // Copy (`ui-spec [copy]`, R13, R17).
@@ -43,10 +47,13 @@ pub enum Action {
     /// `terminal.close {id, force}`: the daemon kills the process tree and removes the tab. `force` (past its
     /// busy-agent guard) once the user confirmed, or when the program already ended.
     CloseTab { id: String, force: bool },
-    /// `core.stop` to every connected core, then exit ([`QuitStop`]).
-    QuitAndStop,
-    /// The plain Quit: the app exits, every core keeps running.
+    /// `core.stop` to every connected core of this computer, then exit ([`QuitStop`]).
     Quit,
+    /// The app exits, every core keeps running.
+    Leave,
+    /// The app stays although a core did not stop ([`crate::vm::quit_stop::unstopped`]): the stopped ones are connected
+    /// again.
+    StayOpen,
     /// `worktree.remove` (M2.U3, `vm/remove.rs`).
     RemoveWorktree(crate::vm::remove::RemoveWorktree),
     /// `project.remove {id}`: the project leaves the list; nothing on disk changes.
@@ -55,6 +62,11 @@ pub enum Action {
     HideWorktree(crate::vm::remove::HideWorktree),
     /// A multi-line paste into a program without bracketed paste, sent once confirmed (`vm/paste.rs`).
     Paste { terminal: String, text: String },
+    /// The server leaves the list, and with `uninstall` zookeepr the server first (`vm/server_remove.rs`).
+    RemoveServer {
+        key: zookeepr_proto::model::ServerKey,
+        uninstall: bool,
+    },
     /// The answer to `Set up your agents?`, for every connected environment (`vm/setup.rs`).
     Agents(crate::vm::setup::Reply),
     /// The answer to `Update agents before they resume?`, for the harnesses it `named` (`vm/session_updates.rs`).
@@ -65,7 +77,7 @@ pub enum Action {
 }
 
 /// Another action between `Cancel` and the red button (`Remove from list` beside `Delete worktree`, `Quit, keep them
-/// running` beside `Stop all terminals`).
+/// running` beside `Quit`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alternate {
     pub label: String,
@@ -85,14 +97,33 @@ pub struct Dialog {
     pub alternate: Option<Box<Alternate>>,
     /// A question rather than a destructive confirmation: its left button says this in place of `Cancel` and runs it, as
     /// Escape and the scrim do, its confirm button is not red, and the focus starts on the alternate action, or without one
-    /// on this.
+    /// on this; where it asks whether to quit, on that.
     pub decline: Option<Box<Alternate>>,
     /// A checkbox under the sentence, off on open, that applies to the red button only (`Also delete branch x`).
-    pub option: Option<String>,
+    pub option: Option<Choice>,
+}
+
+/// The checkbox of a [`Dialog`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub label: String,
+    /// The sentence while it is checked; `None`: the same.
+    pub body: Option<String>,
 }
 
 impl Dialog {
-    /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete).
+    /// The sentence, with the checkbox `checked`.
+    pub fn body(&self, checked: bool) -> &str {
+        let ticked = self
+            .option
+            .as_ref()
+            .filter(|_| checked)
+            .and_then(|choice| choice.body.as_deref());
+        ticked.unwrap_or(&self.body)
+    }
+
+    /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete, and takes
+    /// zookeepr off a server that is removed).
     pub fn action_for(&self, resolution: Resolution, checked: bool) -> Option<Action> {
         match resolution {
             Resolution::Cancelled => self.decline.as_ref().map(|a| a.action.clone()),
@@ -102,6 +133,10 @@ impl Dialog {
                     delete_branch: r.delete_branch || checked,
                     ..r.clone()
                 }),
+                Action::RemoveServer { key, uninstall } => Action::RemoveServer {
+                    key: key.clone(),
+                    uninstall: *uninstall || checked,
+                },
                 other => other.clone(),
             }),
         }
@@ -115,7 +150,12 @@ impl Dialog {
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),
-            Action::QuitAndStop | Action::Quit | Action::Agents(_) | Action::UpdateFirst { .. } => Subject::App,
+            Action::Quit
+            | Action::Leave
+            | Action::StayOpen
+            | Action::Agents(_)
+            | Action::UpdateFirst { .. }
+            | Action::RemoveServer { .. } => Subject::App,
         }
     }
 }
@@ -126,7 +166,7 @@ pub enum Subject<'a> {
     Tab(&'a str),
     Worktree(&'a str),
     Project(&'a str),
-    /// Every environment (`Quit and stop all terminals`, the questions about agents): never gone.
+    /// Every environment (`Quit zookeepr`, the questions about agents) or a server as a whole: never gone.
     App,
 }
 
@@ -156,10 +196,18 @@ pub struct TabFacts<'a> {
     pub status: Option<TabStatus>,
     /// False once the program exited (the tab shows `Exited with code N`).
     pub running: bool,
-    /// The name of the program a shell is running in the foreground, when it is not the shell itself.
+    /// The name of a program that ends with it ([`running_program`]).
     pub foreground_child: Option<&'a str>,
     /// The worktree the tab belongs to, named in the sentence.
     pub worktree: &'a str,
+}
+
+/// The program that ends with terminal `t`, which shows `harness`: the one in front of a shell, else one in its background,
+/// also behind an agent.
+pub fn running_program(t: &TerminalInfo, harness: Harness) -> Option<&str> {
+    let front = t.lost_in_front().filter(|_| harness == Harness::Shell);
+    let mut programs = front.into_iter().chain(t.jobs.iter().map(String::as_str));
+    programs.find(|name| !name.is_empty())
 }
 
 /// What closing a tab does first.
@@ -216,19 +264,19 @@ pub fn tab_close(tab: &TabFacts<'_>) -> TabClose {
         return TabClose::Now(close_action(tab.id, true));
     }
     let unasked = || TabClose::Now(close_action(tab.id, false));
-    match (tab.harness, tab.status) {
-        (Harness::Shell, _) => match tab.foreground_child.filter(|c| !c.is_empty()) {
-            Some(child) => {
-                let body = format!(
-                    "{child} is still running in {}. Closing the tab stops it.",
-                    tab.worktree
-                );
-                TabClose::Confirm(ask(tab, TITLE_RUNNING, body))
-            }
-            None => unasked(),
-        },
-        (_, Some(TabStatus::Working)) => TabClose::Confirm(ask_working(tab)),
-        (_, Some(TabStatus::Blocked)) => TabClose::Confirm(ask_blocked(tab)),
+    match (
+        tab.status.filter(|_| tab.harness != Harness::Shell),
+        tab.foreground_child,
+    ) {
+        (Some(TabStatus::Working), _) => TabClose::Confirm(ask_working(tab)),
+        (Some(TabStatus::Blocked), _) => TabClose::Confirm(ask_blocked(tab)),
+        (_, Some(child)) => {
+            let body = format!(
+                "{child} is still running in {}. Closing the tab stops it.",
+                tab.worktree
+            );
+            TabClose::Confirm(ask(tab, TITLE_RUNNING, body))
+        }
         _ => unasked(),
     }
 }
@@ -328,10 +376,10 @@ impl DialogState {
     /// The state of `dialog`: three buttons when it has an alternate action.
     pub fn of(dialog: &Dialog) -> Self {
         DialogState {
-            focus: if dialog.decline.is_some() && dialog.alternate.is_some() {
-                Button::Alternate
-            } else {
-                Button::Cancel
+            focus: match &dialog.decline {
+                Some(_) if dialog.alternate.is_some() => Button::Alternate,
+                Some(_) if dialog.action == Action::Leave => Button::Confirm,
+                _ => Button::Cancel,
             },
             alternate: dialog.alternate.is_some(),
             option: dialog.option.is_some(),
@@ -454,7 +502,7 @@ pub struct WindowClose {
     pub keep_events: bool,
     /// The app exits (no tray host).
     pub exit_app: bool,
-    /// Cores are stopped. Never: only `Quit and stop all terminals` does that.
+    /// Cores are stopped. Never: only `Quit zookeepr` does that.
     pub stop_cores: bool,
 }
 
@@ -474,7 +522,6 @@ pub fn on_window_close(tray: TrayHost) -> WindowClose {
 pub enum TrayCommand {
     Open,
     Quit,
-    QuitAndStop,
 }
 
 /// What a tray item does.
@@ -482,21 +529,18 @@ pub enum TrayCommand {
 pub enum TrayStep {
     /// Create the window (or raise it) with the previous selection (AC-TRAY-03).
     ShowWindow,
-    /// Exit the app; no core is stopped.
-    Exit,
-    /// Show the window like `ShowWindow` and confirm in it first.
-    Confirm,
+    /// Quit, after the question about what would be lost, if anything is.
+    Quit,
 }
 
 pub fn on_tray(command: TrayCommand) -> TrayStep {
     match command {
         TrayCommand::Open => TrayStep::ShowWindow,
-        TrayCommand::Quit => TrayStep::Exit,
-        TrayCommand::QuitAndStop => TrayStep::Confirm,
+        TrayCommand::Quit => TrayStep::Quit,
     }
 }
 
-// Quit and stop all terminals.
+// Quit zookeepr.
 
 /// How one core answered `core.stop`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -507,43 +551,63 @@ pub enum StopResult {
     Unreachable,
     /// The core refused or errored; its terminals may still run.
     Failed(String),
+    /// It said nothing for [`STOP_ANSWERS`], or its link ended before it was sent the stop: what runs there may go on.
+    Unconfirmed,
 }
+
+/// How long the app waits for a core's answer to the stop before it asks what to do.
+pub const STOP_ANSWERS: Duration = Duration::from_secs(5);
+/// How long `Quit zookeepr` waits to hear which programs run; what is not known then is asked about.
+pub const QUIT_READS: Duration = Duration::from_secs(2);
 
 /// Why an environment did not stop when its `core.stop` could not be sent.
 pub const NOT_SENT: &str = "no connection to its core, so no stop was sent";
 
-/// Where a quit-and-stop stands.
+/// Where the stop of `Quit zookeepr` stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QuitProgress {
     /// Some core has not answered.
     Waiting,
     /// Every core is stopped or gone: exit the app.
     Exit,
-    /// Every core answered and these environments (with the reason) did not stop: stay open and say so.
-    Failed(Vec<(String, String)>),
+    /// No answer is waited for any more, and these environments did not stop, or not for sure: the user says whether the
+    /// app stays.
+    Failed(Vec<(String, StopResult)>),
 }
 
-/// `core.stop` to every connected core, then exit (D12). Stopped distros have no core and are never started to
-/// be stopped (D37).
+/// Whether `Quit zookeepr` stops the core of `env`: a connected one of this computer. What runs on a server goes on
+/// without it (user, 2026-12-26), and a stopped distro has no core and is never started to be stopped (D37).
+pub fn stops_with_quit(env: &EnvButton) -> bool {
+    env.state == EnvState::Connected && !is_server(&env.id)
+}
+
+/// `core.stop` to every core that quitting stops, then exit (D12).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuitStop {
     answers: BTreeMap<String, Option<StopResult>>,
+    asked: bool,
 }
 
 impl QuitStop {
-    /// Starts the stop: `send` submits `core.stop` to each environment whose core is connected. One it cannot send
+    /// Starts the stop: `send` submits `core.stop` to each environment that [`stops_with_quit`]. One it cannot send
     /// ends that environment's part at once, as not stopped: no answer would ever come.
     pub fn start(envs: &[EnvButton], mut send: impl FnMut(&str) -> bool) -> QuitStop {
         QuitStop {
             answers: envs
                 .iter()
-                .filter(|e| e.state == EnvState::Connected)
+                .filter(|e| stops_with_quit(e))
                 .map(|e| {
                     let unsent = (!send(&e.id)).then(|| StopResult::Failed(NOT_SENT.to_owned()));
                     (e.id.clone(), unsent)
                 })
                 .collect(),
+            asked: false,
         }
+    }
+
+    /// Whether the user was asked about what did not stop; from now on he was.
+    pub fn ask(&mut self) -> bool {
+        std::mem::replace(&mut self.asked, true)
     }
 
     /// Records an answer; an environment that is not a target is ignored.
@@ -554,18 +618,23 @@ impl QuitStop {
         self.progress()
     }
 
+    /// The environments that have not answered.
+    pub fn waiting(&self) -> impl Iterator<Item = &str> {
+        let open = self.answers.iter().filter(|(_, answer)| answer.is_none());
+        open.map(|(env, _)| env.as_str())
+    }
+
     pub fn progress(&self) -> QuitProgress {
         if self.answers.values().any(Option::is_none) {
             return QuitProgress::Waiting;
         }
-        let failed: Vec<(String, String)> = self
+        let ended = |answer: &StopResult| matches!(answer, StopResult::Stopped | StopResult::Unreachable);
+        let answers = self
             .answers
             .iter()
-            .filter_map(|(env, answer)| match answer {
-                Some(StopResult::Failed(why)) => Some((env.clone(), why.clone())),
-                _ => None,
-            })
-            .collect();
+            .filter_map(|(env, answer)| Some((env, answer.as_ref()?)));
+        let failed = answers.filter(|(_, answer)| !ended(answer));
+        let failed: Vec<_> = failed.map(|(env, answer)| (env.clone(), answer.clone())).collect();
         if failed.is_empty() {
             QuitProgress::Exit
         } else {

@@ -5,6 +5,7 @@
 
 use std::time::{Duration, Instant};
 
+use gpui::MouseButton;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::tree::RowKey;
@@ -71,6 +72,123 @@ fn ac_key_06_palette_and_filter_chords_from_any_focus() {
                     }
                     assert!(terminal_focused(&mut d), "{name}/{chord}: back at the terminal");
                 }
+            }
+        },
+    );
+}
+
+/// AC-KEY-17: a press on a button of the rail leaves the keys where they are, and so does what it opened once it closes, or
+/// a press that slides off it: the next word typed reaches the shell and no button.
+#[test]
+fn ac_key_17_the_rail_by_pointer_keeps_no_keys() {
+    case(
+        "ac_key_17_the_rail_by_pointer_keeps_no_keys",
+        Some("AC-KEY-17"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let _updates = crate::update::watch(&mut d, crate::update::offer(), None, true);
+            crate::update::until(&mut d, "the update", |d| d.capture().has_id("rail.update"));
+            for id in [
+                "rail.env:native",
+                "rail.add",
+                "rail.update",
+                "rail.config",
+                "rail.search",
+            ] {
+                if id == "rail.search" {
+                    d.keys("ctrl-shift-b");
+                }
+                d.capture();
+                let (x, y) = d.hold(id);
+                d.drag_to((x + 300.0, y)).release((x + 300.0, y));
+                assert!(terminal_focused(&mut d), "{id}: slid off");
+                d.capture();
+                d.click(id);
+                let opened = !terminal_focused(&mut d);
+                assert_eq!(opened, id != "rail.env:native", "{id}: it opened");
+                if opened {
+                    d.keys("escape");
+                }
+                assert!(terminal_focused(&mut d), "{id}: closed");
+            }
+        },
+    );
+}
+
+/// AC-KEY-17: no press takes the keys from the terminal: on nothing that can be clicked in `scene`, `more` shown on hover
+/// too, nor on an empty place. The press slides off, so that nothing is run.
+fn no_press_takes_the_keys(name: &str, scene: &str, hover: Option<&str>, known: &[&str]) {
+    case(name, Some("AC-KEY-17"), scene, "interact", || {
+        let mut d = Scenario::new(scene).open();
+        if let Some(row) = hover {
+            d.hover(&format!("panel.tree.row:{}", real_id("base-c3", row)));
+        }
+        let shot = d.layout();
+        let pressed: Vec<_> = shot.ids.iter().filter(|b| b.visible && b.click).collect();
+        for known in known {
+            assert!(
+                pressed.iter().any(|b| b.id.starts_with(known)),
+                "{known} is not pressed"
+            );
+        }
+        let places = pressed.iter().map(|b| (b.id.as_str(), b.bounds.center()));
+        let empty = shot.bounds_of("panel");
+        let empty = [("an empty place", (empty.right() - 20.0, empty.bottom() - 6.0))];
+        for (id, at) in places.chain(empty) {
+            for button in [MouseButton::Left, MouseButton::Right] {
+                // A right click on a row or an environment opens its menu.
+                if button == MouseButton::Right && (id.contains(".row") || id.starts_with("rail.env")) {
+                    continue;
+                }
+                d.press_and_slide_off(at, button);
+                assert!(terminal_focused(&mut d), "{id} {button:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn ac_key_17_no_press_in_the_window_takes_the_keys() {
+    no_press_takes_the_keys(
+        "ac_key_17_no_press_in_the_window_takes_the_keys",
+        "c3-main",
+        Some("w_fix_pty"),
+        &[
+            "rail.add",
+            "panel.head.more",
+            "panel.head.hide",
+            "panel.search",
+            "panel.tree.header.add",
+            "panel.tree.row.actions.more.hit",
+            "panel.attention.row",
+            "tabs.add",
+        ],
+    );
+}
+
+/// AC-KEY-17: what a press opened gives the keys back to the terminal, so the next word typed reaches the shell.
+#[test]
+fn ac_key_17_what_a_press_in_the_panel_opened_gives_the_keys_back() {
+    case(
+        "ac_key_17_what_a_press_in_the_panel_opened_gives_the_keys_back",
+        Some("AC-KEY-17"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let row = format!("panel.tree.row:{}", real_id("base-c3", "w_fix_pty"));
+            for id in ["panel.head.more", "panel.tree.header.add", "panel.search", &row] {
+                d.capture();
+                if *id == row {
+                    d.right_click(id);
+                } else {
+                    d.click(id);
+                }
+                assert!(palette(&mut d).is_some(), "{id}: it opened");
+                d.keys("escape");
+                assert!(terminal_focused(&mut d), "{id}: closed");
             }
         },
     );

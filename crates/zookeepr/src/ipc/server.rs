@@ -30,7 +30,8 @@ use crate::core::dispatch::StopKind;
 use crate::core::info::DaemonInfo;
 use crate::core::lifecycle::hang_up_reason;
 use crate::core::ops::Ops;
-use crate::core::settings::{self, Prefs, Push};
+use crate::core::settings::Prefs;
+use crate::core::startup::Run;
 use crate::core::timer::{self, Cmd, Inbox, Recv};
 use crate::env::Probe;
 use crate::term::registry::Terminals;
@@ -45,6 +46,7 @@ mod records;
 mod setup;
 mod usage;
 
+use crate::git::search::Search;
 use crate::usage::Usage;
 pub(crate) use git::CLOSE_WAIT;
 use git::Git;
@@ -193,12 +195,15 @@ impl Shared {
         let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
         let wsl = config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl;
         let agents = Arc::new(Agents::new(probe.clone(), wsl));
-        let setup = setup::Setup::new(PathBuf::from(&config.info.env.home), probe, &agents);
+        let setup = setup::Setup::new(PathBuf::from(&config.info.env.home), probe.clone(), &agents);
         let facts = facts::term_facts(&config.info, &config.socket, terminals, &hub);
         let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
-        let git = Arc::new(Git::new());
+        let known = Arc::clone(&agents);
+        let search = Search::new(probe, wsl, Box::new(move || known.terminal_path()));
+        let git = Arc::new(Git::new(search));
         let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
         hub.set_safe_mode(config.info.safe_mode);
+        hub.set_ends(|ends| ends.session = config.info.logout_ends);
         let resumer = Arc::new(Resumer::new(Arc::clone(&hub), Arc::clone(&clock), config.info.clone()));
         let terminals = Terminals::new(
             Arc::clone(&hub) as Arc<dyn Host>,
@@ -231,20 +236,6 @@ impl Shared {
         }
     }
 
-    /// Applies an app push; a change is committed to `core.json` before this returns.
-    fn apply_prefs(&self, push: Push) -> Result<(), String> {
-        let mut prefs = self.prefs.lock().unwrap_or_else(PoisonError::into_inner);
-        if !prefs.apply(push) {
-            return Ok(());
-        }
-        self.usage.switches(prefs.effective_settings().usage);
-        self.setup.sync(prefs.effective_settings().resume.harness_hooks);
-        match &self.core_file {
-            Some(file) => file.update(|record| prefs.store(&mut record.rest)),
-            None => Ok(()),
-        }
-    }
-
     fn lock_prefs(&self) -> std::sync::MutexGuard<'_, Prefs> {
         self.prefs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -253,11 +244,6 @@ impl Shared {
     pub(crate) fn prefs_now(&self) -> (Settings, Option<Display>) {
         let prefs = self.lock_prefs();
         (prefs.effective_settings(), prefs.display.clone())
-    }
-
-    /// The cell size in px for the terminals' size reports.
-    pub(crate) fn cell(&self) -> (u32, u32) {
-        settings::cell_px(self.lock_prefs().display.as_ref())
     }
 
     /// Records the first accepted stop reason and wakes [`Server::wait_stop`].
@@ -298,6 +284,9 @@ pub struct StopHandle(Arc<Shared>);
 
 impl StopHandle {
     pub fn request(&self, kind: StopKind) {
+        if kind == StopKind::Signal {
+            self.0.terminals.system_stops();
+        }
         self.0.request_stop(kind);
     }
 }
@@ -436,11 +425,16 @@ impl Server {
         let timer = {
             let shared = Arc::clone(&shared);
             let mut inbox = TimerInbox { rx, clock: life.clock };
+            let wsl = shared.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl;
             thread::Builder::new()
                 .name("zk-timer".to_owned())
                 .stack_size(CLIENT_STACK)
                 .spawn(move || {
                     timer::run(&mut inbox, |deadline| match deadline {
+                        // Its keeper holds the distro, without which a detached tmux ends.
+                        Deadline::Idle if wsl && !shared.terminals.detached().programs.is_empty() => {
+                            shared.hub.stay_idle();
+                        }
                         Deadline::Idle => {
                             if shared.hub.close_if_idle() {
                                 tracing::info!("idle for 60 s with no live terminals and no clients; exiting");
@@ -453,6 +447,7 @@ impl Server {
                         Deadline::Git => shared.git.tick(&shared),
                         Deadline::Resume => Resumer::wake(&shared),
                         Deadline::Wait => shared.hub.wait_due(shared.clock.mono_ms()),
+                        Deadline::Loss => shared.settle_losses(),
                         Deadline::Usage => shared.usage.tick(),
                     });
                 })?
@@ -502,9 +497,10 @@ impl Server {
     /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
     /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
     /// pending work (`Lifecycle::pending`). First the pasted files of terminals no record names any more go.
-    pub fn resume_start(&self, safe_mode: bool) {
+    /// `ended` are the runs a boot since the core before ended.
+    pub fn resume_start(&self, safe_mode: bool, ended: Vec<Run>) {
         self.shared.terminals.sweep_files();
-        self.shared.resumer.start(&self.shared, safe_mode);
+        self.shared.resumer.start(&self.shared, safe_mode, ended);
         self.shared.setup.sync(self.shared.prefs_now().0.resume.harness_hooks);
     }
 
@@ -516,7 +512,7 @@ impl Server {
     /// Takes the workspace model back for the drain (after [`Server::close_admission`]); a request still
     /// running finishes first.
     pub fn take_projects(&self) -> Option<Projects> {
-        self.shared.projects.lock().take()
+        self.shared.projects.take()
     }
 
     /// Closes admission (`Shared::close_admission`).
@@ -535,7 +531,7 @@ impl Server {
     }
 
     /// Routes a `focus_requested` for a target in this daemon's environment to the attached app (a request
-    /// with `focus:true`, D44). Returns whether it was sent; with no app it is dropped, never replayed later.
+    /// with `focus:true`, D44). Returns whether a window was asked; with no app it is dropped, never replayed later.
     pub fn request_focus(
         &self,
         project: Option<ProjectId>,
@@ -543,7 +539,7 @@ impl Server {
         terminal: Option<TerminalId>,
     ) -> bool {
         let body = app::focus_requested(&self.shared.info.env.id, project, worktree, terminal);
-        self.shared.hub.to_app(&body)
+        self.shared.hub.ask_focus(&body)
     }
 
     /// The settings in force: the app's last push (this run or a previous one), else the defaults.
@@ -831,6 +827,7 @@ mod tests {
             env: env_info(zookeepr_proto::layout::Platform::Linux, None, "/", None, 0),
             start_class: StartClass::Clean,
             safe_mode: false,
+            logout_ends: false,
             persistence: Persistence::Durable,
             features: Vec::new(),
             warnings: Vec::new(),
@@ -846,7 +843,11 @@ mod tests {
         )
         .expect("start");
         server.shared.request_stop(StopKind::Restart);
-        server.shared.request_stop(StopKind::Stop { resume: false });
+        server.shared.request_stop(StopKind::Stop {
+            resume: false,
+            for_good: false,
+            removed: false,
+        });
         assert_eq!(server.wait_stop(), StopKind::Restart);
         server.shutdown();
     }

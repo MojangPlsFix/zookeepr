@@ -374,8 +374,7 @@ zk_journey! {
             assert!(requests.iter().any(|r| r.to_string().contains(SENTINEL)), "the provider's own view carries it");
             assert_eq!(file_facts(&claude_file), claude_before, "Claude's credentials are byte-identical");
             assert_eq!(file_facts(&codex_file), codex_before, "Codex's credentials are byte-identical");
-            app.tray("quit");
-            assert!(app.wait_exit(PATIENCE).is_some_and(|s| s.success()));
+            app.leave();
         });
     }
 }

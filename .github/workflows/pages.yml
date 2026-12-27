@@ -42,7 +42,7 @@ jobs:
           while IFS= read -r ref; do
             path=${ref%%#*}
             [[ -z $path || -e site/$path ]] || { echo "missing: site/$path" >&2; missing=1; }
-          done < <(grep -ohE '(href|src|poster)="[^"]*"' site/*.html | sed -E 's/^[a-z]+="//; s/"$//' |
+          done < <(grep -ohE '(href|src|srcset|poster)="[^"]*"' site/*.html | sed -E 's/^[a-z]+="//; s/"$//' |
             grep -vE '^([a-z]+:|#)' | sort -u)
           (cd site/fonts && sha256sum --check --quiet SHA256SUMS)
           exit "$missing"

@@ -7,6 +7,7 @@ use zookeepr_app::vm::palette::Mode;
 
 use crate::conn::{App, Home};
 use crate::harness::case;
+use crate::harness::report::untimed;
 
 /// Both test apps read the root the same way.
 trait Reads {
@@ -54,7 +55,7 @@ fn ac_tabs_25_a_chord_for_a_program_off_path_opens_the_chooser() {
         || {
             let mut home = Home::new();
             let mut app = App::open(&home);
-            app.connected(&mut home);
+            untimed(|| app.connected(&mut home));
             app.in_project();
             let before = app.read(|r, cx| r.tab_ids(cx));
             app.driver.keys("ctrl-shift-2");
@@ -73,7 +74,13 @@ fn ac_tabs_25_a_chord_for_a_program_off_path_opens_the_chooser() {
             for listed in ["tab.new_shell", "agent.next_blocked"] {
                 assert!(rows.iter().any(|r| r == listed), "{listed} is listed: {rows:?}");
             }
-            for hidden in ["tab.new_claude", "tab.new_codex", "tab.new_omp", "tab.new_pi"] {
+            for hidden in [
+                "tab.new_claude",
+                "tab.new_codex",
+                "tab.new_omp",
+                "tab.new_pi",
+                "tab.new_opencode",
+            ] {
                 assert!(!rows.iter().any(|r| r == hidden), "{hidden} is hidden: {rows:?}");
             }
         },

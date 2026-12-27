@@ -25,7 +25,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
@@ -35,7 +35,9 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
 use rustix::termios::{InputModes, OptionalActions, Winsize};
 
-use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn, escalation, os};
+use super::{
+    EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, Processes, READ_BUFFER, Size, Spawn, escalation, os,
+};
 
 /// Stack size of the reader, writer and waiter threads.
 const THREAD_STACK: usize = 128 * 1024;
@@ -173,28 +175,6 @@ impl Pty {
     /// The caller drives [`Kill::poll`] with its clock for the `SIGKILL` after [`KILL_GRACE`].
     pub fn kill(&self, now: Instant) -> Kill {
         Kill::start(Arc::clone(&self.shared), now)
-    }
-
-    /// A handle on the program in front that never keeps the terminal open.
-    pub fn front(&self) -> Front {
-        Front(Arc::downgrade(&self.shared))
-    }
-}
-
-/// What reading several terminals' foreground programs shares: nothing here, a terminal knows its own.
-#[derive(Default)]
-pub struct Processes {}
-
-/// The program in front of a terminal's own program, read on demand.
-pub struct Front(Weak<Shared>);
-
-impl Front {
-    /// The foreground group's leader while it is not the terminal's own program (a command its shell runs);
-    /// `None` while the program itself is in front, and once the terminal is gone.
-    pub fn pid(&self) -> Option<u32> {
-        let shared = self.0.upgrade()?;
-        let group = rustix::termios::tcgetpgrp(&shared.master).ok()?;
-        (group != shared.leader).then(|| group.as_raw_nonzero().get().unsigned_abs())
     }
 }
 
@@ -357,8 +337,8 @@ fn winsize(size: Size) -> Winsize {
     Winsize {
         ws_row: size.rows,
         ws_col: size.cols,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
+        ws_xpixel: size.cols.saturating_mul(size.cell.0),
+        ws_ypixel: size.rows.saturating_mul(size.cell.1),
     }
 }
 

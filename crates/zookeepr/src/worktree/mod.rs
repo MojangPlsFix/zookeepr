@@ -12,12 +12,13 @@ pub mod slug;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 
+use crate::git::list;
 use crate::git::porcelain::Worktree;
 use crate::git::resolve;
 use crate::git::run::GitIo;
 use crate::git::script;
 
-/// G3 now: the project's worktrees as git lists them, the main checkout first.
+/// G3 now: the worktrees of the project at `root` as git lists them, the main checkout first.
 pub fn listing(io: &mut impl GitIo, root: &str) -> Result<Vec<Worktree>, ErrorBody> {
     let out = io
         .run(script::list_request(root))
@@ -25,8 +26,10 @@ pub fn listing(io: &mut impl GitIo, root: &str) -> Result<Vec<Worktree>, ErrorBo
     if out.code != Some(0) {
         return Err(resolve::exited("worktree list", &out));
     }
-    script::list_result(&out)
-        .ok_or_else(|| ErrorBody::new(ErrorCode::GitFailed, "git worktree list printed no usable listing"))
+    let mut listing = script::list_result(&out)
+        .ok_or_else(|| ErrorBody::new(ErrorCode::GitFailed, "git worktree list printed no usable listing"))?;
+    list::name_main(&mut listing, root);
+    Ok(listing)
 }
 
 /// The local branch name of a listed worktree's checkout.

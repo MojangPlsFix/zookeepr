@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::app_ask::AppAsked;
 use crate::error::ErrorBody;
 use crate::errors::ErrorsChanged;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
@@ -22,6 +23,8 @@ use crate::update::SessionUpdate;
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
 /// envelope, so a client of a mismatched `proto` cannot use it.
 pub const STATUS: &str = "status";
+/// `events.subscribe {}` → the snapshot; events follow on the connection.
+pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 /// `op.result {op}` → [`OpPoll`]; an expired or unknown op is an `err`.
 pub const OP_RESULT: &str = "op.result";
 /// `core.settings` [`Settings`] → `{}`: the app pushes the daemon-relevant `config.toml` keys on every connect
@@ -127,6 +130,9 @@ pub enum EventBody {
     /// Native core → attached app: raise and focus the window.
     #[serde(rename = "app.activate")]
     AppActivate(Activate),
+    /// A terminal asks the app through its core; app-only.
+    #[serde(rename = "app.asked")]
+    AppAsked(AppAsked),
     #[serde(rename = "input_rejected")]
     InputRejected(InputRejected),
     #[serde(rename = "op.done")]
@@ -136,6 +142,14 @@ pub enum EventBody {
     /// Banner state.
     #[serde(rename = "core")]
     Core(CoreEvent),
+    /// Another app or `zookeepr core stop` stopped this core on purpose ([`crate::mgmt::CoreStopParams::for_good`]); app-only. The connection
+    /// ends next, and the app that reads this makes no new one by itself.
+    #[serde(rename = "core.stopped")]
+    CoreStopped {
+        /// zookeepr is being removed there ([`crate::mgmt::CoreStopParams::removed`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
     /// The kept errors changed; app-only. The app reads them with `errors.list`.
     #[serde(rename = "errors")]
     Errors(ErrorsChanged),
@@ -425,12 +439,6 @@ impl Rgb {
         let channel = |at: usize| hex.get(at..at + 2).and_then(|pair| u8::from_str_radix(pair, 16).ok());
         Some(Rgb([channel(0)?, channel(2)?, channel(4)?]))
     }
-
-    /// The X11 form of an OSC 10/11/12 reply: `rgb:rrrr/gggg/bbbb` (each channel scaled to 16 bits).
-    pub fn x11(self) -> String {
-        let [r, g, b] = self.0;
-        format!("rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}")
-    }
 }
 
 impl std::fmt::Display for Rgb {
@@ -597,6 +605,10 @@ pub struct TerminalNew {
     pub rows: Option<u16>,
 }
 
+/// The `welcome.features` entry of a daemon that tells [`TerminalInfo::jobs`] and answers
+/// [`crate::terminal::TERMINAL_DETACHED`].
+pub const TERMINAL_JOBS: &str = "terminal.jobs";
+
 /// What a terminal runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -634,6 +646,14 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
+    /// What a shell runs beside the program in front: the name of each job in its background, read with
+    /// [`TerminalInfo::foreground`]. Only a daemon that names [`TERMINAL_JOBS`] tells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<String>,
+    /// A loss brings back what runs in it although no session of it is known: a program told how it is started again
+    /// (OSC 7577), or its agent's harness resumes the latest session. Read with [`TerminalInfo::foreground`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumable: bool,
     /// The agent status as the `status` event carries it; absent until the program first reports one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<StatusView>,
@@ -651,6 +671,51 @@ pub struct TerminalInfo {
     /// another session, so whether a resume brings the agent back may have changed.
     #[serde(default, skip_serializing_if = "no_session")]
     pub sessions: u32,
+}
+
+/// The process names of clients of tmux and screen. Their server and what runs in it live outside the terminal.
+pub const MULTIPLEXER_CLIENTS: [&str; 2] = ["tmux: client", "screen"];
+
+/// What ends for good when a terminal's core stops ([`TerminalInfo::lost`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lost<'a> {
+    /// An agent, by its harness.
+    Agent(&'a str),
+    /// A program, by its name; a command tab's by the tab's title.
+    Program(&'a str),
+}
+
+impl TerminalInfo {
+    /// The harness of the agent that runs in it: the record's, or the one of the program that reports its status. A
+    /// shell's is the record's alone: the status of an agent that ended there stays until somebody saw it.
+    pub fn agent(&self) -> Option<&str> {
+        let reported = self.status.as_ref().filter(|_| self.kind != TerminalKind::Shell);
+        self.harness
+            .as_deref()
+            .or(reported.and_then(|s| s.status.harness.as_deref()))
+    }
+
+    /// What does not come back at the next start when its core stops, beside its [`TerminalInfo::jobs`]; `resumes`: that
+    /// start resumes what the stop ended. A shell loses nothing, and without a session the core knows, only what it says
+    /// comes back does. The app's question and the answer to `core.stop` go by this.
+    pub fn lost(&self, resumes: bool) -> Option<Lost<'_>> {
+        if !self.running || (resumes && (self.sessions > 0 || self.resumable)) {
+            return None;
+        }
+        let front = self.lost_in_front();
+        match self.agent() {
+            Some(harness) => Some(Lost::Agent(harness)),
+            None if self.kind == TerminalKind::Shell => front.map(Lost::Program),
+            None => Some(Lost::Program(front.unwrap_or(&self.title))),
+        }
+    }
+
+    /// The program in front that is lost with the terminal: not a client of tmux or screen, whose sessions go on or are told
+    /// by themselves ([`crate::terminal::Detached`]).
+    pub fn lost_in_front(&self) -> Option<&str> {
+        let front = self.foreground.as_deref().filter(|name| !name.is_empty());
+        front.filter(|name| !MULTIPLEXER_CLIENTS.contains(name))
+    }
 }
 
 fn no_session(sessions: &u32) -> bool {

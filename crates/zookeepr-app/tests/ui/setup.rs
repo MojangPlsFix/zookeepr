@@ -19,7 +19,7 @@ use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::setup::{BODY, BODY_NO_HOOKS, Offer};
 use zookeepr_app::vm::skills::Body;
 use zookeepr_proto::msg::DaemonMsg;
-use zookeepr_proto::release::{Answer, Release, Version};
+use zookeepr_proto::release::{Answer, Checked, Release, Version};
 use zookeepr_proto::setup::{SetupState, SetupStatus};
 
 use crate::conn::{App, Home};
@@ -533,11 +533,11 @@ fn ac_state_27_the_question_and_the_news_take_turns() {
     };
     let news = |app: &mut App| {
         let jobs = UpdateJobs {
-            check: Arc::new(move |()| {
-                Ok(Answer {
+            check: Arc::new(move |_| {
+                Ok(Checked::Listed(Answer {
                     newer: None,
                     running: Some(release("0.1.0-alpha.3")),
-                })
+                }))
             }),
             fetch: Arc::new(|_| Err("not in this test".into())),
             install: Arc::new(|()| Err("not in this test".into())),

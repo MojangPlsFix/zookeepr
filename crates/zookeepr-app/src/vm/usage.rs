@@ -428,7 +428,7 @@ pub fn on_trigger(at: (f32, f32), window_height: f32, insets: impl IntoIterator<
 
 /// `3m ago`; `just now` under a minute (AC-COPY-13).
 pub fn ago_text(now_ms: i64, then_ms: i64) -> String {
-    if now_ms - then_ms < MINUTE_MS {
+    if now_ms.saturating_sub(then_ms) < MINUTE_MS {
         return "just now".to_owned();
     }
     let ms = |t: i64| u64::try_from(t).unwrap_or(0);
@@ -463,10 +463,28 @@ fn month_day(days: i64) -> (usize, i64) {
     (month as usize, day)
 }
 
+/// `14:05` at the local second `local_s`.
+fn time_of_day(local_s: i64) -> String {
+    let minute = local_s.rem_euclid(86_400) / 60;
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+/// The moment `at_ms` read at `now_ms`, with the local offset `offset_s`: `14:05` on the same day, else `Dec 22 14:05`.
+pub fn moment_text(now_ms: i64, at_ms: i64, offset_s: i32) -> String {
+    let local_s = |ms: i64| ms.div_euclid(1000) + i64::from(offset_s);
+    let day = |ms| local_s(ms).div_euclid(86_400);
+    let time = time_of_day(local_s(at_ms));
+    if day(at_ms) == day(now_ms) {
+        return time;
+    }
+    let (month, date) = month_day(day(at_ms));
+    format!("{} {date} {time}", MONTHS[month - 1])
+}
+
 /// A reset as the popover reads it at `now_ms`, with the local offset `offset_s` at the reset: `resets in 2h 13m`
 /// within 12 hours, `resets Thu 09:00` within a week, else `resets Jan 1`; `resets now` once due.
 pub fn reset_text(now_ms: i64, at_ms: i64, offset_s: i32) -> String {
-    let left = at_ms - now_ms;
+    let left = at_ms.saturating_sub(now_ms);
     if left <= 0 {
         return "resets now".to_owned();
     }
@@ -476,9 +494,8 @@ pub fn reset_text(now_ms: i64, at_ms: i64, offset_s: i32) -> String {
     let local_s = at_ms.div_euclid(1000) + i64::from(offset_s);
     let days = local_s.div_euclid(86_400);
     if left < WEEKDAY_MS {
-        let minute_of_day = local_s.rem_euclid(86_400) / 60;
         let weekday = WEEKDAYS[days.rem_euclid(7) as usize];
-        return format!("resets {weekday} {:02}:{:02}", minute_of_day / 60, minute_of_day % 60);
+        return format!("resets {weekday} {}", time_of_day(local_s));
     }
     let (month, day) = month_day(days);
     format!("resets {} {day}", MONTHS[month - 1])
@@ -493,9 +510,9 @@ pub fn next_change_ms(readings: &[Reading], provider: Provider, now_ms: i64) -> 
             .windows
             .iter()
             .filter_map(|w| w.resets_at_ms)
-            .map(|at| to_next_minute(now_ms - at))
-            .fold(to_next_minute(now_ms - r.checked_at_ms), i64::min),
-        Some(Shown::Error(r)) => to_next_minute(now_ms - r.checked_at_ms),
+            .map(|at| to_next_minute(now_ms.saturating_sub(at)))
+            .fold(to_next_minute(now_ms.saturating_sub(r.checked_at_ms)), i64::min),
+        Some(Shown::Error(r)) => to_next_minute(now_ms.saturating_sub(r.checked_at_ms)),
         None => MINUTE_MS,
     };
     u64::try_from(next).unwrap_or(0)

@@ -23,7 +23,13 @@ impl TempDir {
             N.fetch_add(1, Ordering::SeqCst)
         ));
         fs::create_dir_all(&dir).expect("mkdir");
-        Self(dir)
+        // The path a folder is recorded under: a runner's temp folder can be a link, or a short name on Windows.
+        let real = fs::canonicalize(&dir).expect("its path");
+        let plain = real
+            .to_str()
+            .and_then(|path| path.strip_prefix(r"\\?\"))
+            .map(PathBuf::from);
+        Self(plain.unwrap_or(real))
     }
 
     fn state(&self) -> PathBuf {

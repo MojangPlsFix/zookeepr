@@ -19,17 +19,24 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
+#[path = "linux_jobs.rs"]
+mod jobs;
+#[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod os;
+#[cfg(target_os = "linux")]
+pub use jobs::{Processes, detached, jobs_of};
+#[cfg(all(unix, not(target_os = "linux")))]
+pub use os::{Processes, detached, jobs_of};
 #[cfg(all(unix, not(target_os = "linux")))]
 #[path = "unported.rs"]
 mod os;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use os::{foreground_of, front_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
+pub use os::{foreground_of, sys_pid_start, sys_process, sys_process_cwd, sys_resume_user};
 #[cfg(unix)]
-pub use unix::{Front, Kill, Processes, Pty, hostname, sys_new_session};
+pub use unix::{Kill, Pty, hostname, sys_new_session};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;
@@ -38,7 +45,12 @@ pub use windows::process::{sys_pid_start, sys_process, sys_process_cwd, sys_resu
 #[cfg(all(windows, test))]
 pub(crate) use windows::snapshots;
 #[cfg(windows)]
-pub use windows::{Front, Kill, Processes, Pty, foreground_of, front_of, hostname, profile_dir};
+pub use windows::{Kill, Processes, Pty, detached, foreground_of, hostname, jobs_of, profile_dir};
+
+/// Whether a console host stands between a program and its terminal, with a screen of its own and no scrollback:
+/// ConPTY. A terminal that grows then gets its rows below, where the host has them ([`Terminal::
+/// set_resize_pulls_scrollback`](zookeepr_vt::Terminal::set_resize_pulls_scrollback)).
+pub const CONSOLE_HOST: bool = cfg!(windows);
 
 /// The bytes of an OS string for the PTY holder's wire: Unix, exactly its bytes; Windows, its UTF-8 (an unpaired
 /// surrogate becomes U+FFFD).
@@ -122,6 +134,28 @@ fn escalation(exited: bool, now: Instant, deadline: Instant) -> Escalation {
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+    /// Width and height of a cell in pixels, which programs size pictures by; 0 is not known.
+    pub cell: (u16, u16),
+}
+
+impl Size {
+    /// A size whose cells have no known size in pixels.
+    pub const fn new(cols: u16, rows: u16) -> Size {
+        Size {
+            cols,
+            rows,
+            cell: (0, 0),
+        }
+    }
+
+    /// The same with cells of `width` × `height` pixels.
+    pub fn with_cell(self, (width, height): (u32, u32)) -> Size {
+        let px = |n| u16::try_from(n).unwrap_or(0);
+        Size {
+            cell: (px(width), px(height)),
+            ..self
+        }
+    }
 }
 
 /// What to start on a new terminal.
@@ -142,6 +176,13 @@ pub struct Spawn {
 pub struct Exit {
     pub code: Option<i32>,
     pub signal: Option<i32>,
+}
+
+/// A shell of a terminal: its process, and that of the program in it that comes back by its own record.
+#[derive(Clone, Copy, Debug)]
+pub struct Shell {
+    pub pid: u32,
+    pub known: Option<u32>,
 }
 
 /// The terminal's foreground process, read on demand only (never polled).

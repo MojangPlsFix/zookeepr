@@ -6,6 +6,7 @@
 //! plain shell starts gets the kill's pass only.
 
 use std::mem::size_of;
+use std::os::windows::io::OwnedHandle;
 use std::ptr::null_mut;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
@@ -14,7 +15,7 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, GetLastError};
 use windows_sys::Win32::Storage::Packaging::Appx::GetPackageFullName;
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, JobObjectBasicProcessIdList, QueryInformationJobObject,
+    AssignProcessToJobObject, JobObjectBasicProcessIdList, OpenJobObjectW, QueryInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
 
@@ -24,6 +25,9 @@ use super::{Shared, THREAD_STACK, raw, win_plan};
 /// How long a packaged app's child may run outside its terminal's job: a daemon that dies within it leaves the
 /// child behind.
 const ADOPT_EVERY: Duration = Duration::from_millis(250);
+
+/// `JOB_OBJECT_QUERY` (winnt.h).
+const JOB_OBJECT_QUERY: u32 = 0x4;
 
 /// Most processes of a job looked at.
 const JOB_MEMBERS: usize = 64;
@@ -70,7 +74,7 @@ fn rounds() {
 /// the jobs of one round.
 pub(super) fn adopt(shared: &Shared, all: &mut Option<Vec<(u32, u32)>>) {
     let started = |pid| proc_info(pid).map(|info| info.started);
-    let members = members(shared);
+    let members = members(&shared.job);
     let mut adopted = shared.adopted.lock().unwrap_or_else(PoisonError::into_inner);
     win_plan::keep_adopted(&mut adopted, &members, started);
     let mut roots: Vec<(u32, u64)> = members
@@ -103,8 +107,21 @@ pub(super) fn adopt(shared: &Shared, all: &mut Option<Vec<(u32, u32)>>) {
     }
 }
 
-/// The pids in `shared`'s job, as far as the first [`JOB_MEMBERS`] go.
-fn members(shared: &Shared) -> Vec<u32> {
+/// The pids in the job of the terminal whose program is `pid`, started at `started`; none for a terminal of a holder that
+/// gave it no name (alpha 5).
+pub(super) fn job_members(pid: u32, started: u64) -> Vec<u32> {
+    let name = super::job_name(pid, started);
+    // SAFETY: a NUL-terminated name; a non-null result is a new handle owned only here.
+    let job = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, name.as_ptr()) };
+    if job.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: as above.
+    members(&unsafe { super::owned(job) })
+}
+
+/// The pids in `job`, as far as the first [`JOB_MEMBERS`] go.
+fn members(job: &OwnedHandle) -> Vec<u32> {
     #[repr(C)]
     struct Ids {
         assigned: u32,
@@ -119,7 +136,7 @@ fn members(shared: &Shared) -> Vec<u32> {
     // SAFETY: `list` is a JOBOBJECT_BASIC_PROCESS_ID_LIST with room for JOB_MEMBERS ids, of the given size.
     let ok = unsafe {
         QueryInformationJobObject(
-            raw(&shared.job),
+            raw(job),
             JobObjectBasicProcessIdList,
             (&raw mut list).cast(),
             size_of::<Ids>() as u32,

@@ -138,6 +138,13 @@ pub fn start(state: &Path, config: &Path, fs: fn() -> Box<dyn UiFs>) -> KeepLaye
     let (files, changed) = (Files::new(state, fs), Signal::default());
     let (writes, told) = (files.clone(), changed.clone());
     let recorder = Recorder::new(PAUSE, move |errors| {
+        if crate::run_sys::ending() {
+            tracing::info!(
+                errors = errors.len(),
+                "the computer or the login ends: what fails now is no error to keep"
+            );
+            return;
+        }
         let written = writes.change(|file| {
             for error in errors {
                 add(&mut file.errors, error);

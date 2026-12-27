@@ -2,7 +2,7 @@
 //! zookeepr commands) and the session hook ([`super::hooks`]: an agent typed by hand comes back after a restart) of one
 //! harness, with one status and one action. Nothing is written before the user agreed: what they chose is the
 //! environment's [`Record`], and only what it says is set up follows the running build at the core's start. Harnesses
-//! that read the same skill root (Codex, Pi and omp) share its file: it goes with the last of them. Pure: [`sys`]
+//! that read the same skill root (all but Claude Code) share its file: it goes with the last of them. Pure: [`sys`]
 //! reads and writes.
 
 use std::collections::BTreeMap;

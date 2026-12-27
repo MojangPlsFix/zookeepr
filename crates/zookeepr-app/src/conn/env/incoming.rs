@@ -5,53 +5,33 @@ use serde_json::{Value, json};
 use zookeepr_proto::agent::AgentSpawned;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
-use zookeepr_proto::handshake::Persistence;
+use zookeepr_proto::handshake::{PROTO, Persistence};
 use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
 use zookeepr_proto::model::{ProjectView, TermState, Worktree};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo,
 };
-use zookeepr_proto::terminal::TerminalFilePut;
+use zookeepr_proto::terminal::{Detached, TerminalFilePut};
 use zookeepr_proto::usage::USAGE_REFRESH;
+use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST, WorktreeList};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
+use super::features::{self, LINK_ENDED};
 use super::refusal::{log_refusal, refused};
-use super::{
-    EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, TAB_UPDATE_IDS, TERMINAL_UPDATE, Update,
-    WORKTREE_HIDE, WORKTREE_LIST,
-};
+use super::{EnvConn, Item, Pending, StreamFrame, TAB_UPDATE_IDS, Update, params};
 use crate::vm::close::StopResult;
-use crate::vm::conn_state::Phase;
 use crate::vm::palette::completion_answer;
+use crate::vm::server::End;
+use crate::vm::server_state::Linger;
 use crate::vm::status_pace::Offer;
 use crate::vm::tabs::Harness;
 use crate::vm::upgrade::{Upgrade, Welcomed};
 
-/// Why a request has no answer: its link is gone.
-const LINK_ENDED: &str = "the connection ended";
 /// Why a tab that was attached shows nothing.
 const NO_STREAM: &str = "the core opened no stream";
 
 impl EnvConn {
-    /// Whether the link is subscribed and the core's first lists arrived: only then does the app get the core's
-    /// events and app-only requests (`focus_requested`), which a core drops while no subscribed app is attached.
-    /// The `welcome` (phase `Connected`) comes before both.
-    pub fn listed(&self) -> bool {
-        self.link.is_some()
-            && self.state.phase() == Phase::Connected
-            && self.upgrade.connects()
-            && !self.pending.values().any(|p| {
-                matches!(
-                    p,
-                    Pending::Subscribe
-                        | Pending::TerminalList
-                        | Pending::ProjectList
-                        | Pending::WorktreeList { project: None }
-                )
-            })
-    }
-
     /// One item from the reader thread at `now`.
     pub fn on_item(&mut self, link_no: u64, item: Item, now: u64) -> Vec<Update> {
         if link_no != self.link_no || self.link.is_none() {
@@ -69,18 +49,27 @@ impl EnvConn {
                 };
                 if let StreamFrame::Close(reason) = frame {
                     self.streams.remove(&stream);
-                    self.plan.forget(&terminal);
+                    self.stream_closed(&terminal, reason.as_ref());
                     return vec![Update::Closed { terminal, reason }];
                 }
                 vec![Update::Stream { terminal, frame }]
             }
+            Item::Installing(percent) => {
+                self.installing = Some(percent);
+                vec![Update::Phase]
+            }
+            Item::Why(end) => {
+                self.state.ended_by(end);
+                Vec::new()
+            }
             Item::Ended(_) => self.end_link(now),
             Item::Build(build) => {
                 self.link_build = Some(build);
+                self.installing = None;
                 Vec::new()
             }
-            // Dropping the link closes the bridge's stdin, which ends it; its reader's late `Ended` is stale. A
-            // `welcome` queued before the deadline item cleared the deadline: then nothing ends.
+            // Dropping the link closes the bridge's stdin, which ends it; its late `Ended` is stale. A `welcome` queued
+            // before the deadline item cleared the deadline: nothing ends.
             Item::NoWelcome if self.state.timed_out(now) => self.end_link(now),
             Item::NoWelcome => Vec::new(),
         }
@@ -88,12 +77,18 @@ impl EnvConn {
 
     /// The current link is over: every stream and request with it.
     pub(super) fn end_link(&mut self, now: u64) -> Vec<Update> {
-        let stopping = self.pending.values().any(|p| *p == Pending::Stop);
         let unanswered: Vec<Update> = self
             .pending
             .values()
             .filter_map(|p| match p {
+                Pending::StopReady => Some(Update::Stopped(StopResult::Unconfirmed)),
+                Pending::Stop => Some(Update::Stopped(StopResult::Unreachable)),
+                Pending::QuitCheck => Some(Update::QuitChecked),
                 Pending::PutFile { terminal } => Some(Update::FilePut {
+                    terminal: terminal.clone(),
+                    result: Err(LINK_ENDED.to_owned()),
+                }),
+                Pending::PutPart { terminal } => Some(Update::PartPut {
                     terminal: terminal.clone(),
                     result: Err(LINK_ENDED.to_owned()),
                 }),
@@ -114,11 +109,16 @@ impl EnvConn {
         self.link = None;
         self.answered = false;
         self.terminals_listed = false;
+        self.reads_programs = false;
+        self.tab_move = None;
         self.welcome = None;
+        self.refused_build = None;
         self.setup = None;
         self.upgrade = Upgrade::Current;
         self.held_view = None;
         self.link_build = None;
+        self.installing = None;
+        self.linger = Linger::Untold;
         self.pending.clear();
         self.ops.clear();
         self.streams.clear();
@@ -131,9 +131,6 @@ impl EnvConn {
             },
             Update::Phase,
         ];
-        if stopping {
-            updates.push(Update::Stopped(StopResult::Unreachable));
-        }
         updates.extend(unanswered);
         updates
     }
@@ -157,9 +154,14 @@ impl EnvConn {
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
                 self.state.set_features(&welcome.features);
-                let (upgrade, next) = Upgrade::welcome(&welcome.build, self.link_build.as_deref());
+                let (upgrade, next) = if self.on_server() {
+                    Upgrade::server_welcome(&welcome.build, self.link_build.as_deref())
+                } else {
+                    Upgrade::welcome(&welcome.build, self.link_build.as_deref())
+                };
                 self.upgrade = upgrade;
                 Harness::describe(&welcome.harness_descriptors);
+                self.lead_to(&welcome);
                 self.welcome = Some(*welcome);
                 match next {
                     Welcomed::Connect => self.connect_sequence(),
@@ -170,10 +172,16 @@ impl EnvConn {
                 }
                 vec![Update::Phase]
             }
+            DaemonMsg::Refused(refused) if self.on_server() && refused.have > PROTO => {
+                // Nothing here may restart it into this app's older build.
+                self.state.ended_by(End::NewerCore);
+                self.end_link(now)
+            }
             DaemonMsg::Refused(refused) => {
                 self.watchdog = None;
                 self.answered = true;
                 self.upgrade = Upgrade::Mismatch;
+                self.refused_build = Some(refused.build);
                 self.state.set_features(&refused.features);
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]
@@ -189,20 +197,11 @@ impl EnvConn {
                     self.ops.retain(|_, id| *id != response.id);
                     self.on_reply(response.id, pending, reply)
                 }
-                (None, Reply::Err(err)) if response.id >= TAB_UPDATE_IDS => {
-                    log_refusal(&Pending::Fire(TERMINAL_UPDATE), &err);
-                    refused(TERMINAL_UPDATE, &err)
-                }
+                (None, reply) if response.id >= TAB_UPDATE_IDS => self.tab_answered(response.id, &reply),
                 (None, _) => Vec::new(),
             },
             DaemonMsg::Event(event) => self.on_event(event.body, now),
         }
-    }
-
-    /// After `welcome` (or a refused silent restart): `core.settings`, `display.set`, then `events.subscribe`.
-    pub(super) fn connect_sequence(&mut self) {
-        self.send_preferences();
-        self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
     }
 
     /// The answer `reply` to request `id`.
@@ -247,7 +246,8 @@ impl EnvConn {
                         }
                         refused(TERMINAL_ATTACH, &err)
                     }
-                    Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
+                    Pending::StopReady | Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
+                    Pending::QuitCheck => vec![Update::QuitChecked],
                     Pending::TerminalNew { request } | Pending::AgentSpawn { request } => {
                         vec![Update::TerminalNewFailed {
                             request,
@@ -274,10 +274,15 @@ impl EnvConn {
                     }],
                     Pending::Harness(call) => self.harness_answer(call, Err(err.message)),
                     Pending::Setup(call) => self.setup_answered(id, call, Err(err.message)),
-                    Pending::PutFile { terminal } => vec![Update::FilePut {
-                        terminal,
-                        result: Err(err.message),
-                    }],
+                    Pending::PutFile { terminal } => {
+                        let result = Err(features::not_put(err));
+                        vec![Update::FilePut { terminal, result }]
+                    }
+                    Pending::PutPart { terminal } => {
+                        let result = Err(features::not_put(err));
+                        vec![Update::PartPut { terminal, result }]
+                    }
+                    Pending::Picture { key } => vec![Update::Picture { key, part: None }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -288,6 +293,7 @@ impl EnvConn {
                     Pending::WorktreeList { project: None } => vec![Update::Projects],
                     Pending::Close { .. } => refused(TERMINAL_CLOSE, &err),
                     Pending::ResumeAll => refused(CORE_RESUME_ALL, &err),
+                    Pending::Linger => self.lingers(Err(&err)),
                     Pending::Fire(CORE_RESTART) => self.restart_refused(&err),
                     Pending::Fire(method) => refused(method, &err),
                     _ => Vec::new(),
@@ -340,21 +346,26 @@ impl EnvConn {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::RemovalChecked(removal)]
             }
-            Pending::Hide { hidden, .. } => match serde_json::from_value::<Worktree>(value) {
+            Pending::Hide { hidden, .. } => match self.read::<Worktree>(value) {
                 Ok(worktree) => {
                     let id = worktree.id.as_str().to_owned();
                     self.upsert_worktree(worktree);
-                    let mut updates = vec![Update::Projects];
-                    if !hidden {
-                        updates.push(Update::WorktreeShown(id));
-                    }
-                    updates
+                    let shown = (!hidden).then_some(Update::WorktreeShown(id));
+                    [Update::Projects].into_iter().chain(shown).collect()
                 }
                 Err(err) => {
-                    tracing::error!(%err, "the answer to {WORKTREE_HIDE} cannot be read");
+                    tracing::error!(%err, "answer to {WORKTREE_HIDE}");
                     Vec::new()
                 }
             },
+            Pending::Detached => {
+                self.detached = self.read::<Detached>(value).ok().map(|told| told.programs);
+                Vec::new()
+            }
+            Pending::QuitCheck => {
+                self.set_terminals(value);
+                vec![Update::Terminals, Update::QuitChecked]
+            }
             Pending::CloseCheck { terminal } => {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::CloseChecked(terminal)]
@@ -370,10 +381,15 @@ impl EnvConn {
                     result: put.map(|put| put.path).map_err(|err| err.to_string()),
                 }]
             }
+            Pending::PutPart { terminal } => vec![features::part_put(terminal, value)],
+            Pending::Picture { key } => vec![Update::Picture {
+                key,
+                part: serde_json::from_value(value).ok(),
+            }],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {
-                if let Some(projects) = self.skipped.rows("project", value) {
+                if let Some(projects) = self.records("project", value) {
                     self.projects = projects;
                     self.projects.sort_by_key(|p| p.project.order);
                 }
@@ -381,7 +397,7 @@ impl EnvConn {
                 Vec::new()
             }
             Pending::WorktreeList { project } => {
-                if let Some(listed) = self.skipped.rows::<Worktree>("worktree", value) {
+                if let Some(listed) = self.records::<Worktree>("worktree", value) {
                     match project {
                         Some(id) => {
                             self.worktrees.retain(|w| w.project.as_str() != id);
@@ -393,7 +409,7 @@ impl EnvConn {
                 self.sort_worktrees();
                 vec![Update::Projects]
             }
-            Pending::TerminalNew { request } => match serde_json::from_value::<TerminalInfo>(value) {
+            Pending::TerminalNew { request } => match self.read::<TerminalInfo>(value) {
                 Ok(info) => {
                     let terminal = info.id.as_str().to_owned();
                     self.upsert_terminal(info);
@@ -404,7 +420,7 @@ impl EnvConn {
                     message: err.to_string(),
                 }],
             },
-            Pending::AgentSpawn { request } => match serde_json::from_value::<AgentSpawned>(value) {
+            Pending::AgentSpawn { request } => match self.read::<AgentSpawned>(value) {
                 Ok(spawned) => {
                     let terminal = spawned.terminal.id.as_str().to_owned();
                     self.upsert_terminal(spawned.terminal);
@@ -435,17 +451,19 @@ impl EnvConn {
             }
             Pending::ProjectAdd { .. } => {
                 let mut updates = vec![Update::Projects];
-                if let Some(view) = self.skipped.row::<ProjectView>("project", value) {
+                if let Some(view) = self.record::<ProjectView>("project", value) {
                     let id = view.project.id.as_str().to_owned();
-                    self.request(
-                        WORKTREE_LIST,
-                        json!({ "project": id }),
-                        Pending::WorktreeList {
-                            project: Some(id.clone()),
-                        },
-                    );
+                    let project = Some(id.clone());
+                    let refresh = false;
+                    let list = params(WorktreeList {
+                        project: project.clone(),
+                        refresh,
+                    });
+                    self.request(WORKTREE_LIST, list, Pending::WorktreeList { project });
                     updates.push(Update::ProjectAdded(id));
-                    updates.extend(crate::vm::drvfs::warning(&view.env, &view.project).map(Update::ProjectNotice));
+                    let notice = crate::vm::drvfs::warning(&view.env, &view.project);
+                    let notice = notice.or_else(|| crate::vm::folder::added(&view.project));
+                    updates.extend(notice.map(Update::ProjectNotice));
                     self.upsert_project(view);
                 }
                 updates
@@ -462,8 +480,10 @@ impl EnvConn {
                 let paths = answers.iter().map(|a| completion_answer(&typed, &routed, a)).collect();
                 vec![Update::Completed { prefix: typed, paths }]
             }
+            Pending::StopReady => self.send_stop(),
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
-            Pending::WorktreeCreate { branch } => match serde_json::from_value::<WorktreeCreated>(value) {
+            Pending::Linger => self.lingers(Ok(value)),
+            Pending::WorktreeCreate { branch } => match self.read::<WorktreeCreated>(value) {
                 Ok(done) => {
                     self.upsert_worktree(done.worktree.clone());
                     vec![
@@ -515,39 +535,9 @@ impl EnvConn {
         self.on_reply(id, pending, reply)
     }
 
-    /// Lists `info`: nothing to tell for a record that arrives equal. A terminal that was not running and now is, under
-    /// the same id (a retried or resumed program), is relaunched: the daemon dropped the old program's streams, so
-    /// nothing is attached to it.
-    fn upsert_terminal(&mut self, info: TerminalInfo) -> Vec<Update> {
-        // The record is whole and newer than any status held for it.
-        self.pace.forget(info.id.as_str());
-        let mut updates = vec![Update::Terminals];
-        match self.terminals.iter_mut().find(|t| t.id == info.id) {
-            Some(slot) if *slot == info => return Vec::new(),
-            Some(slot) => {
-                if !slot.running && info.running {
-                    updates.push(Update::Relaunched(info.id.as_str().to_owned()));
-                }
-                *slot = info;
-            }
-            None => self.terminals.push(info),
-        }
-        updates
-    }
-
-    /// The terminals as the core listed them: nothing held for the old list applies any more.
-    pub(super) fn set_terminals(&mut self, list: Value) {
-        self.pace.clear();
-        if let Some(terminals) = self.skipped.rows("terminal", list) {
-            self.terminals = terminals;
-            self.terminals_listed = true;
-        }
-    }
-
     /// The readable rows of a readings list; true when they changed.
     fn set_usage(&mut self, readings: Value) -> bool {
-        self.skipped
-            .rows("usage reading", readings)
+        self.records("usage reading", readings)
             .is_some_and(|readings| self.usage.set(readings))
     }
 
@@ -556,7 +546,7 @@ impl EnvConn {
             EventBody::Upsert {
                 kind: RecordKind::Terminal,
                 value,
-            } => match self.skipped.row::<TerminalInfo>("terminal", value) {
+            } => match self.record::<TerminalInfo>("terminal", value) {
                 Some(info) => self.upsert_terminal(info),
                 None => Vec::new(),
             },
@@ -576,9 +566,8 @@ impl EnvConn {
                 kind: RecordKind::Project,
                 value,
             } => {
-                let view = self.skipped.row::<ProjectView>("project", value);
-                let changed = view.is_some_and(|view| self.upsert_project(view));
-                changed.then_some(Update::Projects).into_iter().collect()
+                let view = self.record::<ProjectView>("project", value);
+                view.map_or_else(Vec::new, |view| self.upsert_project(view))
             }
             EventBody::Remove {
                 kind: RecordKind::Project,
@@ -592,7 +581,7 @@ impl EnvConn {
                 kind: RecordKind::Worktree,
                 value,
             } => {
-                let worktree = self.skipped.row::<Worktree>("worktree", value);
+                let worktree = self.record::<Worktree>("worktree", value);
                 let changed = worktree.is_some_and(|worktree| self.upsert_worktree(worktree));
                 changed.then_some(Update::Projects).into_iter().collect()
             }
@@ -636,8 +625,10 @@ impl EnvConn {
             }
             EventBody::AppActivate(target) => vec![Update::Activate(target)],
             EventBody::FocusRequested(target) => vec![Update::FocusRequested(target)],
+            EventBody::AppAsked(asked) => self.app_asked(asked),
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
+            EventBody::CoreStopped { removed } => self.stopped_elsewhere(removed),
             EventBody::OpDone(done) => self.on_op_done(done),
             EventBody::Errors(changed) => {
                 self.read_errors();

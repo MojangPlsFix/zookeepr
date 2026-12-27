@@ -11,6 +11,9 @@ use std::{borrow::Cow, ops::Range};
 
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Stands for a character of a secret.
+pub const MASK: char = '•';
+
 /// A cursor movement; [`TextEdit::move_cursor`] applies it with or without extending the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motion {
@@ -121,6 +124,40 @@ impl TextEdit {
     /// The IME composition range, when one is active.
     pub fn marked(&self) -> Option<Range<usize>> {
         self.marked.clone()
+    }
+
+    /// The text itself, which leaves nothing here.
+    pub fn take(&mut self) -> String {
+        std::mem::take(self).content
+    }
+
+    /// A field for a secret: with room for `bytes`, so that typing leaves no copy where a shorter buffer was.
+    pub fn with_capacity(bytes: usize) -> Self {
+        Self {
+            content: String::with_capacity(bytes),
+            ..Self::default()
+        }
+    }
+
+    // ---- masked display --------------------------------------------------------------------------------
+
+    /// What a field for a secret shows: a [`MASK`] for each character.
+    pub fn masked(&self) -> String {
+        self.content.chars().map(|_| MASK).collect()
+    }
+
+    /// Where the byte `offset` of the content is in [`TextEdit::masked`].
+    pub fn to_masked(&self, offset: usize) -> usize {
+        self.content.char_indices().take_while(|(at, _)| *at < offset).count() * MASK.len_utf8()
+    }
+
+    /// The byte of the content that `offset` of [`TextEdit::masked`] stands for.
+    pub fn from_masked(&self, offset: usize) -> usize {
+        let nth = offset / MASK.len_utf8();
+        self.content
+            .char_indices()
+            .nth(nth)
+            .map_or(self.content.len(), |(at, _)| at)
     }
 
     pub fn selected_text(&self) -> &str {

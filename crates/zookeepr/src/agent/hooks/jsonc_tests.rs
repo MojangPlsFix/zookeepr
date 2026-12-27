@@ -75,6 +75,24 @@ fn appending_keeps_everything_else_byte_for_byte() {
 }
 
 #[test]
+fn an_appended_entry_leaves_the_last_ones_line_as_it_was() {
+    for (text, with) in [
+        ("[\n  1 // one\n]", "[\n  1, // one\n  2\n]"),
+        ("[\n  1, // one\n]", "[\n  1, // one\n  2,\n]"),
+        ("[\n  1, /* a */ /* b */\n]", "[\n  1, /* a */ /* b */\n  2,\n]"),
+        ("[\r\n  1, // one\r\n]", "[\r\n  1, // one\r\n  2,\r\n]"),
+        ("[\r\n  1,\r\n]", "[\r\n  1,\r\n  2,\r\n]"),
+        ("[1 /* a */]", "[1,\n  2 /* a */]"),
+        ("[1 /* a\n */]", "[1,\n  2 /* a\n */]"),
+        ("[1,]", "[1,\n  2,]"),
+    ] {
+        let out = append(text, &parse(text).unwrap(), None, &json!(2));
+        assert_eq!(out, with);
+        assert_eq!(remove(&out, &parse(&out).unwrap(), 1), text, "{with:?}");
+    }
+}
+
+#[test]
 fn appending_to_an_empty_container_keeps_its_comments() {
     let text = "{\n  \"hooks\": { /* none yet */ }\n}";
     let hooks = parse(text).unwrap().get("hooks").unwrap().value.clone();
@@ -111,6 +129,8 @@ fn removing_keeps_the_comments_around_the_entry() {
     let trailing = "[1, 2,]";
     assert_eq!(remove(trailing, &parse(trailing).unwrap(), 1), "[1, ]");
     assert_eq!(remove("[ 1, ]", &parse("[ 1, ]").unwrap(), 0), "[]");
+    let noted = "[1,\n  2, /* c */]";
+    assert_eq!(remove(noted, &parse(noted).unwrap(), 1), "[1,\n  /* c */]");
     let crlf = "[\r\n  // c\r\n  1\r\n]";
     assert_eq!(remove(crlf, &parse(crlf).unwrap(), 0), "[\r\n  // c\r\n]");
 }

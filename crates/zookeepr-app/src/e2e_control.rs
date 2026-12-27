@@ -10,12 +10,13 @@
 //!   the real connection threads (the scheduler unparks this thread, docs/spikes/b-gpui.md §5). Timers run on
 //!   the virtual clock, which moves with `advance` and while a `wait` request waits.
 //! - The platform services are recorded: the tray is a model (host present, its menu in every query, an
-//!   icon removed on exit) and every tray, window and focus request lands in `platform_log`. Every OS
+//!   icon removed on exit) and every tray, window, focus and file manager request lands in `platform_log`. Every OS
 //!   notification is recorded in `toasts` (M3.U9), and `toast activate` clicks one. WSL discovery is off: only the
 //!   native environment is shown, plus the pseudo distros of `ZOOKEEPR_TEST_ENVS` (E2E.md §2.10): each is listed
 //!   as a running (or `stopped`) distro and bridged by its own argv (a second instance's `core connect`) instead
 //!   of `wsl.exe`. A `real` entry (Windows, E2E.md §3.3) is the real distro of that name: discovery (registry and
 //!   one `wsl.exe -l --running -q`) gives its state, and the production deploy and `wsl.exe` bridge connect it.
+//!   A server (`ssh:build`) is bridged the same way instead of over `ssh`.
 //! - On Linux with `DBUS_SESSION_BUS_ADDRESS` set (the testkit's `FakeSessionBus`), the tray is the real
 //!   StatusNotifierItem on that bus instead, for the tray suites (INT-15, E2E-16); its host comes and goes with
 //!   the bus's watcher. Notifications then also go to the bus's `org.freedesktop.Notifications`, whose
@@ -38,6 +39,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::conn::Launch;
+use crate::conn::env::EnvSpec;
 use crate::conn::instance::{self, Instance};
 use crate::tray_sys::TrayEvent;
 use crate::ui::fonts;
@@ -142,9 +144,15 @@ pub fn run(background: bool) -> ! {
     let mut config = AppConfig::load(distros);
     config.follow();
     let mut envs = config.environments(window::native_launch());
-    for spec in &mut envs {
-        if let Some(t) = pseudo.iter().find(|t| t.id == spec.id && !t.real) {
-            spec.launch = Some(pseudo_launch(t));
+    for t in pseudo.iter().filter(|t| !t.real) {
+        let launch = Some(pseudo_launch(t));
+        match envs.iter_mut().find(|spec| spec.id == t.id) {
+            Some(spec) => spec.launch = launch,
+            None => envs.extend(t.server().map(|key| EnvSpec {
+                id: t.id.clone(),
+                name: key.to_string(),
+                launch,
+            })),
         }
     }
     let mut driver = Driver::start(backend, background, loaded, envs, config, read_stdin());
@@ -161,10 +169,10 @@ pub fn run(background: bool) -> ! {
     std::process::exit(0)
 }
 
-/// A pseudo distro's bridge: its argv with exactly its variables, no deploy.
+/// A pseudo environment's bridge: its argv with exactly its variables, no deploy.
 fn pseudo_launch(t: &TestEnv) -> Launch {
     Launch {
-        label: t.distro().to_owned(),
+        label: t.distro().unwrap_or(&t.id).to_owned(),
         program: t.argv[0].clone().into(),
         args: t.argv[1..].iter().map(Into::into).collect(),
         env: t.env.iter().map(|(k, v)| (k.into(), v.into())).collect(),
@@ -308,7 +316,7 @@ impl Driver {
             crate::vm::ui_state::UiStore,
             crate::vm::ui_state::Source,
         )>,
-        envs: Vec<crate::conn::env::EnvSpec>,
+        envs: Vec<EnvSpec>,
         config: AppConfig,
         lines: Receiver<String>,
     ) -> Driver {
@@ -321,6 +329,8 @@ impl Driver {
         let toasts: Rc<RefCell<Vec<Value>>> = Rc::default();
         let recorded = toasts.clone();
         let real = real_toasts(&mailbox);
+        let platform_log: Rc<RefCell<Vec<Value>>> = Rc::default();
+        let opened = platform_log.clone();
         let app = cx.update(move |cx: &mut App| {
             if let Err(e) = fonts::register(cx) {
                 tracing::error!(error = %format_args!("{e:#}"), "the embedded fonts did not load");
@@ -353,6 +363,10 @@ impl Driver {
                     envs,
                     options: window::window_options,
                     icon: Some(Box::new(icon)),
+                    open: Box::new(move |program, arg| {
+                        opened.borrow_mut().push(json!({"open": [program, arg]}));
+                        Ok(())
+                    }),
                     config,
                 },
             );
@@ -371,7 +385,7 @@ impl Driver {
             scaled: None,
             drawn_at: None,
             thief: Rc::default(),
-            platform_log: Rc::default(),
+            platform_log,
             toasts,
             out: std::io::stdout().lock(),
             lines,
@@ -484,11 +498,22 @@ impl Driver {
                 let (command, name) = match item {
                     TrayItem::Open => (TrayCommand::Open, "open"),
                     TrayItem::Quit => (TrayCommand::Quit, "quit"),
-                    TrayItem::QuitAndStop => (TrayCommand::QuitAndStop, "quit_and_stop"),
                 };
                 self.log(json!({"tray": name}));
                 self.mailbox.push(TrayEvent::Command(command));
                 self.pump();
+                Ok(Value::Null)
+            }
+            Request::Leave => {
+                self.log(json!({"app": "leave"}));
+                self.mailbox.push(TrayEvent::Host(TrayHost::Absent));
+                self.pump();
+                if let Some(window) = self.window() {
+                    self.cx
+                        .update_window(window, |_, window, _| window.remove_window())
+                        .map_err(|e| format!("leave: {e:#}"))?;
+                    self.pump();
+                }
                 Ok(Value::Null)
             }
             Request::TrayRow { label } => {

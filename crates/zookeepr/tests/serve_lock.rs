@@ -178,6 +178,9 @@ fn fresh_home_is_private_under_umask_000() {
     assert_eq!(run.permissions().mode() & 0o777, 0o700);
     let socket = std::fs::metadata(&home.layout.socket).expect("socket");
     assert_eq!(socket.permissions().mode() & 0o777, 0o600);
+    // AC-SEC-19: nobody else gets to `workspace.json` or the log either.
+    let state = std::fs::metadata(&home.layout.state).expect("state dir");
+    assert_eq!(state.permissions().mode() & 0o777, 0o700);
     stop(client, &mut daemon, 1);
 }
 

@@ -53,9 +53,9 @@ fn states(page: &Page, env: &str) -> Vec<(String, SetupState)> {
 }
 
 #[test]
-fn ac_panel_34_36_real_root_palette_status_install_and_remove() {
+fn ac_panel_34_36_real_root_palette_and_status() {
     case(
-        "ac_panel_34_36_real_root_palette_status_install_and_remove",
+        "ac_panel_34_36_real_root_palette_and_status",
         Some("AC-PANEL-36"),
         "s4-skills",
         "interact",
@@ -78,16 +78,32 @@ fn ac_panel_34_36_real_root_palette_status_install_and_remove() {
                 crate::pal::palette(&mut d).is_none(),
                 "the palette closed when the page opened"
             );
+            // Escape closes the page and focus returns to the terminal.
+            d.keys("escape");
+            assert!(page_of(&mut d).is_none());
+            assert!(crate::pal::terminal_focused(&mut d));
+        },
+    );
+}
+
+#[test]
+fn ac_panel_36_real_root_installs_and_removes() {
+    case(
+        "ac_panel_36_real_root_installs_and_removes",
+        Some("AC-PANEL-36"),
+        "s4-skills",
+        "interact",
+        || {
+            let mut d = Scenario::new("s4-skills").open();
+            settled_page(&mut d);
+            let of = |claude, codex| [("claude".to_owned(), claude), ("codex".to_owned(), codex)];
+            use SetupState::{Installed, NotInstalled};
             // Install over the wire to the core: the row shows the reply, its action is now Remove.
             d.click("skills.row.action:native:codex");
             assert_eq!(states(&settled_page(&mut d), "native"), of(Installed, Installed));
             // Remove restores it, by the keyboard: focus is on the clicked action.
             d.keys("enter");
             assert_eq!(states(&settled_page(&mut d), "native"), of(Installed, NotInstalled));
-            // Escape closes the page and focus returns to the terminal.
-            d.keys("escape");
-            assert!(page_of(&mut d).is_none());
-            assert!(crate::pal::terminal_focused(&mut d));
         },
     );
 }

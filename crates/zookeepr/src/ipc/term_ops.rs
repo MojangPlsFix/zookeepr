@@ -14,14 +14,10 @@ use crate::core::list_order::List;
 use crate::term::control;
 use crate::term::registry::Terminals;
 
-fn no_model() -> ErrorBody {
-    ErrorBody::new(ErrorCode::Internal, "this server has no workspace model")
-}
-
 /// The path of the worktree `sel` selects for `caller`.
 fn worktree_path(shared: &Shared, sel: &str, caller: &Caller) -> Result<String, ErrorBody> {
     let guard = shared.projects.lock();
-    let model = guard.as_ref().ok_or_else(no_model)?;
+    let model = guard.as_ref().ok_or_else(|| shared.no_model())?;
     let worktree = model.workspace().select_worktree(sel, caller)?;
     Ok(worktree.path.0)
 }
@@ -38,6 +34,7 @@ pub fn placed(
     caller: &Caller,
 ) -> Result<TerminalNew, ErrorBody> {
     if let Some(sel) = worktree {
+        shared.git.read_branches(shared, worktree, caller);
         params.cwd = Some(worktree_path(shared, sel, caller)?);
         return Ok(params);
     }
@@ -69,13 +66,14 @@ fn scope_paths(shared: &Shared, scope: &TerminalScope, caller: &Caller) -> Resul
         return Ok(None);
     };
     let guard = shared.projects.lock();
-    let model = guard.as_ref().ok_or_else(no_model)?;
+    let model = guard.as_ref().ok_or_else(|| shared.no_model())?;
     let list = model.worktrees(Some(project))?;
     Ok(Some(list.into_iter().map(|w| w.path.0).collect()))
 }
 
 /// Answers request `request` of client `id`, a `terminal.list`; false when the client is gone or takes no such answer.
 pub fn list(shared: &Shared, (id, request): (ClientId, u64), scope: &TerminalScope, caller: &Caller) -> bool {
+    shared.git.read_branches(shared, scope.worktree.as_deref(), caller);
     shared.hub.reply_list(id, List::Terminals, || {
         let response = result(request, scoped(shared, scope, caller, Terminals::list));
         shared.holds.listed(TERMINAL_LIST);

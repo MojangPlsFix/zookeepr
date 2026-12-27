@@ -26,6 +26,14 @@ pub use tree_unix::*;
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::*;
+#[cfg(target_os = "linux")]
+mod login;
+#[cfg(target_os = "linux")]
+pub use login::*;
+#[cfg(not(target_os = "linux"))]
+mod no_login;
+#[cfg(not(target_os = "linux"))]
+pub use no_login::*;
 #[cfg(all(unix, not(target_os = "linux")))]
 mod unported;
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -36,17 +44,30 @@ mod windows;
 #[cfg(windows)]
 pub use windows::*;
 #[cfg(windows)]
+mod windows_detach;
+#[cfg(windows)]
+pub use windows_detach::*;
+#[cfg(windows)]
+mod windows_end;
+#[cfg(windows)]
+pub use windows_end::*;
+#[cfg(windows)]
 mod windows_hand;
 #[cfg(windows)]
 pub use windows_hand::*;
 #[cfg(windows)]
 mod windows_file;
 #[cfg(windows)]
+mod windows_socket;
+#[cfg(windows)]
 pub use windows_file::*;
 #[cfg(windows)]
 mod tree_windows;
 #[cfg(windows)]
 pub use tree_windows::*;
+
+#[cfg(test)]
+mod socket_tests;
 
 /// Whether a Windows security descriptor in SDDL (owner and DACL) keeps an object to the user `user` (a SID
 /// string): the owner is that user, and every ACE that is not a deny allows that user, `SYSTEM` or the

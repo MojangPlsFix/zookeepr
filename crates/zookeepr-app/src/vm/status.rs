@@ -132,11 +132,6 @@ fn urgency(status: TabStatus) -> usize {
         .unwrap_or(ROLLUP_PRIORITY.len())
 }
 
-/// A worktree row's glyph: the most urgent of its tabs' states; `None` when no tab has one.
-pub fn rollup(statuses: impl IntoIterator<Item = Option<TabStatus>>) -> Option<TabStatus> {
-    statuses.into_iter().flatten().min_by_key(|s| urgency(*s))
-}
-
 /// The tree's status marks (M3.U3): each worktree row's roll-up glyph (with the message of the tab it comes from)
 /// and each project's blocked count.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -381,16 +376,19 @@ mod tests {
     #[test]
     fn ac_tree_20_rollup_takes_the_most_urgent_state() {
         use TabStatus::*;
-        assert_eq!(rollup([]), None);
-        assert_eq!(rollup([None, None]), None, "no agent: no glyph");
+        let rollup = |tabs: &[Option<TabStatus>]| {
+            let tabs = tabs.iter().map(|status| ("/w", *status, None));
+            TreeStatus::new(&[worktree("w_a", "p_1", "/w")], tabs).glyph("w_a")
+        };
+        assert_eq!(rollup(&[None, None]), None, "no agent: no glyph");
         // Each state beats every one after it in `status.rollup_priority`.
         for (i, a) in ROLLUP_PRIORITY.iter().enumerate() {
             for b in &ROLLUP_PRIORITY[i + 1..] {
-                assert_eq!(rollup([Some(*b), None, Some(*a)]), Some(*a), "{a:?} over {b:?}");
-                assert_eq!(rollup([Some(*a), Some(*b)]), Some(*a), "{a:?} over {b:?}");
+                assert_eq!(rollup(&[Some(*b), None, Some(*a)]), Some(*a), "{a:?} over {b:?}");
+                assert_eq!(rollup(&[Some(*a), Some(*b)]), Some(*a), "{a:?} over {b:?}");
             }
         }
-        assert_eq!(rollup([Some(Idle)]), Some(Idle));
+        assert_eq!(rollup(&[Some(Idle)]), Some(Idle));
     }
 
     fn worktree(id: &str, project: &str, path: &str) -> Worktree {

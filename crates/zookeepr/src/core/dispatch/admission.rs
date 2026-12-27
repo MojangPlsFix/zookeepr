@@ -39,11 +39,12 @@ impl Action {
 }
 
 impl TermOp {
-    /// Whether it starts programs: `terminal.new`, `agent.spawn`, `terminal.resume`, `core.resume_all`.
+    /// Whether it starts programs (`terminal.new`, `agent.spawn`, `terminal.resume`, `core.resume_all`), or moves them
+    /// (`core.linger`).
     fn launches(&self) -> bool {
         matches!(
             self,
-            TermOp::New { .. } | TermOp::Spawn { .. } | TermOp::Resume(_) | TermOp::ResumeAll
+            TermOp::New { .. } | TermOp::Spawn { .. } | TermOp::Resume(_) | TermOp::ResumeAll | TermOp::Linger
         )
     }
 }

@@ -16,8 +16,9 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 
 - `docs/DECISIONS.md` is authoritative. When anything else (PLAN, ROADMAP, acceptance files, code) disagrees with
   it, DECISIONS wins. A decision changes only with the user's approval.
-- Design: `docs/PLAN.md`. Tasks: `docs/ROADMAP.md`. Acceptance: `docs/ACCEPTANCE.md`, `docs/acceptance/*.md`,
-  `docs/ui/*`. Test tiers: `docs/testing/E2E.md`.
+- `docs/PLAN.md` is the first design, no longer kept up: only its performance budgets count.
+- Tasks: `docs/ROADMAP.md`. Acceptance: `docs/ACCEPTANCE.md`, `docs/acceptance/*.md`, `docs/ui/*`. Test tiers:
+  `docs/testing/E2E.md`.
 - When a criterion is ambiguous or contradicts `DECISIONS.md`, stop and ask. Don't pick silently.
 - A new AC id is the one `just ac-next <AREA>` prints (it reads every branch); `just ac-ids` fails on a duplicate.
 
@@ -26,8 +27,8 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 - Set up once: `just install-tools`, `just fetch`, `just vt-lib`, then `export GHOSTTY_VT_LIB_DIR=$PWD/target/ghostty-vt`.
   Needs `rustup`, `zig` and a C toolchain; `rust-toolchain.toml` pins Rust.
 - `just build`, `just dev` (the app with an isolated `.dev-home`), `just fmt`, `just lint`.
-- `just test-affected` lists what your change needs tested; `just precheck` is every check that needs no test run,
-  Windows clippy included. `just --list` shows the rest.
+- `just test-affected` once after the last edit: every test your change can break, one to three minutes. More only as the `zk-verify`
+  skill says; the pull request and the release run everything. `just --list` shows the rest.
 - Git hooks run the fast checks on commit and `just precheck` on push. Any `just` recipe installs them. Don't skip them
   to get a push through: CI runs the same checks.
 
@@ -53,6 +54,7 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 - No abstraction before a second caller. Keep files under 32 KB (`just lint` runs `ci/file-size-check.py`; files in `ci/file-size-allow.txt` may only shrink).
 - No new dependency without a stated reason (`docs/research/architecture.md` §12); `cargo-deny` must stay green.
 - Copied Herdr files carry a "Derived from herdr-… <path>, Apache-2.0; modified" header (D19).
+- What the UI can do an agent can do: a new action comes with its CLI command, or `ci/agent-commands.txt` says why not.
 - A change users notice adds one plain line in `changes/<name>.md` (format: `changes/README.md`), not in `CHANGELOG.md`.
 
 ## Tests

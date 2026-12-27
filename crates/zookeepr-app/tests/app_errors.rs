@@ -34,15 +34,21 @@ impl TempRoot {
 
     /// One run of the app in this state dir, ending as `end` says, in login `session`.
     fn run(&self, end: &str, session: &str) {
-        let status = Command::new(std::env::current_exe().expect("exe"))
-            .args(["--exact", "one_run", "--nocapture", "--test-threads=1"])
+        let status = self.command(end, session).status().expect("child");
+        assert_eq!(status.code(), Some(if end == "close" { 0 } else { 9 }));
+    }
+}
+
+impl TempRoot {
+    /// [`TempRoot::run`], not started yet.
+    fn command(&self, end: &str, session: &str) -> Command {
+        let mut run = Command::new(std::env::current_exe().expect("exe"));
+        run.args(["--exact", "one_run", "--nocapture", "--test-threads=1"])
             .env("ZK_ERRORS_STATE", &self.0)
             .env("ZK_ERRORS_END", end)
             .env("ZK_ERRORS_SESSION", session)
-            .env_remove("ZOOKEEPR_LOG")
-            .status()
-            .expect("child");
-        assert_eq!(status.code(), Some(if end == "close" { 0 } else { 9 }));
+            .env_remove("ZOOKEEPR_LOG");
+        run
     }
 }
 
@@ -118,6 +124,34 @@ fn an_error_is_logged_and_kept_once() {
     home.files().clear().expect("cleared");
     assert_eq!(home.read().errors, []);
     assert!(!home.0.join("app-errors.json.bak").exists());
+}
+
+/// AC-ERR-08: what fails while systemd stops the computer or the login is in the log only.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_fails_at_a_shutdown_is_no_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = TempRoot::new();
+    let bin = home.0.join("bin");
+    std::fs::create_dir(&bin).expect("bin");
+    let systemctl = bin.join("systemctl");
+    std::fs::write(
+        &systemctl,
+        "#!/bin/sh\n[ \"$*\" = is-system-running ] && echo stopping\n",
+    )
+    .expect("systemctl");
+    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let status = home
+        .command("close", "s")
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH")),
+        )
+        .status();
+    assert!(status.expect("child").success());
+    let log = std::fs::read_to_string(home.0.join("app.log")).expect("app.log");
+    assert_eq!(log.matches("an injected error").count(), 3, "{log}");
+    assert_eq!(home.read().errors, []);
 }
 
 /// AC-ERR-05: a run that vanished is told at the next start, once, but not when its login is over; a panic says itself

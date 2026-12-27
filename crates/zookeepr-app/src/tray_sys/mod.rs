@@ -14,6 +14,8 @@ use crate::vm::close::{TrayCommand, TrayHost};
 use crate::vm::dev_mark::DevMark;
 use crate::vm::tray::menu::View;
 
+#[cfg(windows)]
+mod dark_menu;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]

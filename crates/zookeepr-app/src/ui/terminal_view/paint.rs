@@ -100,8 +100,12 @@ impl TerminalView {
             (grid_paint::PADDING_X, grid_paint::PADDING_Y),
             (f32::from(c.grid.cell.width), f32::from(c.grid.cell.height)),
         );
+        let cell = (c.metrics.advance, c.metrics.height);
+        if grid != self.grid || cell != self.cell {
+            report(self.term.resize(grid.0, grid.1, cell.0, cell.1));
+            self.cell = cell;
+        }
         if grid != self.grid {
-            report(self.term.resize(grid.0, grid.1, c.metrics.advance, c.metrics.height));
             self.grid = grid;
             self.sink.resize(grid.0, grid.1);
             // The marks were read before the resize moved their cells.
@@ -147,7 +151,9 @@ impl TerminalView {
                 len: scrollbar.len,
             }),
         };
-        self.painter.paint_grid(bounds, &frame, &c.grid, view, window, cx);
+        let pictures = self.drawn(&frame, &c, scale, cx);
+        self.painter
+            .paint_grid(bounds, &frame, &pictures, &c.grid, view, window, cx);
         self.paint_link(&c, frame.colors.foreground, frame.held && !reselected, window, cx);
         if let (Some(text), Some((x, y))) = (self.marked.as_deref(), frame.cursor.position) {
             let at = self.origin + point(c.grid.cell.width * f32::from(x), c.grid.cell.height * f32::from(y));

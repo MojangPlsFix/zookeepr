@@ -9,18 +9,21 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
 use super::batch::Changes;
+use crate::conn::env::EnvConn;
 use crate::ui::status::Spinner;
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume;
 use crate::vm::status::{self as status_vm, TreeStatus};
 use crate::vm::tabs::{Harness, TabStatus};
+use crate::vm::trust;
 
 /// A count over an environment's terminal glyphs (`status_vm::blocked_count`, `status_vm::done_count`).
 type Statuses = fn(&mut dyn Iterator<Item = Option<TabStatus>>) -> u32;
 
-/// What a terminal's glyph shows.
-pub(super) fn tab_status(t: &TerminalInfo) -> Option<TabStatus> {
-    status_vm::shown(t.status.as_ref(), resume::resuming(t.state.as_ref()))
+/// What the glyph of terminal `t` of `conn` shows.
+pub(super) fn tab_status(conn: &EnvConn, t: &TerminalInfo) -> Option<TabStatus> {
+    let status = status_vm::shown(t.status.as_ref(), resume::resuming(t.state.as_ref()));
+    trust::marked(status, conn.is_marked(t.id.as_str()))
 }
 
 /// The status a close of the terminal is decided by ([`status_vm::close_status`]).
@@ -112,7 +115,10 @@ impl RootView {
             .map(|e| {
                 (
                     e.spec.id.clone(),
-                    status_vm::badge_count(e.terminals_live(), count(&mut e.terminals.iter().map(tab_status))),
+                    status_vm::badge_count(
+                        e.terminals_live(),
+                        count(&mut e.terminals.iter().map(|t| tab_status(e, t))),
+                    ),
                 )
             })
             .filter(|(_, n)| *n > 0)
@@ -125,7 +131,7 @@ impl RootView {
             status_vm::title_count(s.envs.iter().map(|e| {
                 (
                     e.terminals_live(),
-                    status_vm::blocked_count(e.terminals.iter().map(tab_status)),
+                    status_vm::blocked_count(e.terminals.iter().map(|t| tab_status(e, t))),
                 )
             }))
         })
@@ -145,14 +151,14 @@ impl RootView {
     /// The tree's worktree glyphs and collapsed-project counts from the selected environment's tabs.
     pub(super) fn feed_tree_status(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_ref() else { return };
-        let terminals = &s.env().terminals;
+        let conn = s.env();
         let status = {
             let tree = self.projects.read(cx).tree();
             TreeStatus::new(
                 tree.worktrees(),
-                terminals.iter().map(|t| {
+                conn.terminals.iter().map(|t| {
                     let msg = t.status.as_ref().and_then(|v| v.status.msg.as_deref());
-                    (tab_worktree(&t.worktree, &t.cwd), tab_status(t), msg)
+                    (tab_worktree(&t.worktree, &t.cwd), tab_status(conn, t), msg)
                 }),
             )
         };

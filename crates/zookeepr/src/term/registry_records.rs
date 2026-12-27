@@ -1,6 +1,10 @@
 //! The wire records of the registry's terminals: live (`record`), from an earlier run (`dormant`), and their `upsert` event.
 
+use zookeepr_proto::msg::Lost;
+use zookeepr_proto::terminal::Detached;
+
 use super::*;
+use crate::pty::{self, Shell};
 
 impl Terminals {
     /// Terminal `id`'s record as its next `upsert` would say it; `None` once its tab is gone.
@@ -12,6 +16,76 @@ impl Terminals {
             }
             Err(_) => self.persisted(id).map(|rec| dormant(&rec, &self.facts)),
         }
+    }
+
+    /// `terminal.detached`: what the user left running outside every terminal, or past its terminal's end, that ends with
+    /// the PTY holders. Read now.
+    pub fn detached(&self) -> Detached {
+        self.detached_among(&Processes::default())
+    }
+
+    fn detached_among(&self, seen: &Processes) -> Detached {
+        let Some(holders) = self.holders.get() else {
+            return Detached::default();
+        };
+        let entries = self.lock().entries.clone();
+        let is_shell = |entry: &&Arc<Entry>| {
+            let info = lock(&entry.info);
+            info.exit.is_none() && info.kind == TerminalKind::Shell
+        };
+        let shells: Vec<Shell> = entries.iter().filter(is_shell).map(|entry| shell(entry)).collect();
+        let (pids, units) = holders.units();
+        Detached {
+            programs: pty::detached(&shells, &pids, &units, Path::new(PROC), seen),
+        }
+    }
+
+    /// The names of the agents and programs that a stop ends and the next start does not bring back; `resumes`: it resumes
+    /// what it can ([`TerminalInfo::lost`]).
+    pub fn ending(&self, resumes: bool) -> Vec<String> {
+        let seen = Processes::default();
+        let mut names = Vec::new();
+        for t in self.list_among(&seen) {
+            if let Some(Lost::Agent(name) | Lost::Program(name)) = t.lost(resumes) {
+                names.push(name.to_owned());
+            }
+            names.extend(t.jobs);
+        }
+        names.extend(self.detached_among(&seen).programs);
+        names
+    }
+}
+
+fn shell(entry: &Entry) -> Shell {
+    Shell {
+        pid: entry.session.pid(),
+        known: entry.program.as_ref().and_then(|watch| watch.resumes()),
+    }
+}
+
+/// `info` of terminal `entry` with what runs in it now: the program in front, and the jobs in the background of a shell. A
+/// suspended program that comes back, by its own record or as the agent typed into the shell, is no job.
+pub(super) fn with_programs(info: TerminalInfo, entry: &Entry, seen: &Processes) -> TerminalInfo {
+    if !info.running {
+        return info;
+    }
+    let proc = Path::new(PROC);
+    let foreground = entry.session.foreground(proc, seen);
+    let resumes = shell(entry).known;
+    let mut jobs = Vec::new();
+    if info.kind == TerminalKind::Shell {
+        jobs = pty::jobs_of(shell(entry), proc, seen);
+        let agent = info.harness.as_deref().filter(|key| foreground.as_deref() != Some(key));
+        if let Some(at) = agent.and_then(|key| jobs.iter().position(|job| job == key)) {
+            jobs.remove(at);
+        }
+    }
+    let latest = info.kind == TerminalKind::Command && info.harness.as_deref().is_some_and(resumes_latest);
+    TerminalInfo {
+        foreground,
+        jobs,
+        resumable: resumes.is_some() || latest,
+        ..info
     }
 }
 
@@ -38,6 +112,8 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
             .filter(|_| info.state != Some(TermState::Pending)),
         persistence: facts.persistence.get(),
         foreground: None,
+        jobs: Vec::new(),
+        resumable: false,
         status: status_view(&info.status),
         state: info.state.clone(),
         last_active_ms: Some(info.last_active_ms),
@@ -77,6 +153,8 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         },
         persistence: facts.persistence.get(),
         foreground: None,
+        jobs: Vec::new(),
+        resumable: false,
         status: status_view(&rec.status),
         state: Some(rec.state.clone()),
         last_active_ms: None,

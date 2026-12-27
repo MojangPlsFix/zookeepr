@@ -7,6 +7,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Frame, Kind, Payload};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::msg::{AttachResult, TerminalAttach};
+use zookeepr_proto::picture::{PicturePart, TerminalPicture};
 
 use super::super::attach::{Key, Outlet};
 use super::super::owner;
@@ -38,13 +39,11 @@ impl Terminals {
             key
         };
         if reply(AttachResult { stream: key.stream }) {
-            let size = Size {
-                cols: params.cols,
-                rows: params.rows,
-            };
-            entry
-                .session
-                .attach(key, outlet, owner::is_owner(role, params.owner), size, cell);
+            let size = Size::new(params.cols, params.rows).with_cell(cell);
+            let owner = owner::is_owner(role, params.owner);
+            for conn in entry.session.attach(key, outlet, owner, size) {
+                self.host.taken_from(conn, &params.id);
+            }
         }
         Ok(())
     }
@@ -80,8 +79,24 @@ impl Terminals {
         }
     }
 
-    /// Connection `conn` is gone: its streams end.
+    /// The cells of connection `conn`'s app are `cell` pixels now: programs in the terminals it owns the size of hear of it.
+    /// Not in one of another size than `grid`, the app's: its new size is on the way, and one change is told once.
+    pub fn recell(&self, conn: u64, cell: (u32, u32), grid: (u16, u16)) {
+        let of = |(key, entry): (&Key, &Arc<Entry>)| (key.conn == conn).then(|| (*key, Arc::clone(entry)));
+        let shown: Vec<(Key, Arc<Entry>)> = self.lock().streams.iter().filter_map(of).collect();
+        for (key, entry) in shown {
+            entry.session.recell(key, cell, grid);
+        }
+    }
+
+    /// `terminal.picture`: the next bytes of a picture terminal `id` shows.
+    pub fn picture(&self, params: &TerminalPicture) -> Result<PicturePart, ErrorBody> {
+        self.find(&params.id)?.session.picture(params.key, params.from)
+    }
+
+    /// Connection `conn` is gone: its streams end, and the files it did not finish sending go.
     pub fn disconnect(&self, conn: u64) {
+        self.drop_uploads(|of, _| of == conn);
         let mut ended: Vec<Arc<Entry>> = Vec::new();
         {
             let mut inner = self.lock();

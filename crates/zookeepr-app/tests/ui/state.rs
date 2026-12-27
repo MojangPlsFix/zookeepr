@@ -141,7 +141,7 @@ impl App {
     }
 
     /// Kills the bridges alone: the fake bridge's EOF. Never their tree: on Windows the core a `core connect`
-    /// autostarted is still that bridge's child by pid, and `taskkill /T` would take the core and its terminals
+    /// autostarted is still that bridge's child by pid, and [`kill_pid`] would take the core and its terminals
     /// with it (the cores are killed by `Home` and `Lost`).
     pub(crate) fn kill_bridges(&mut self) {
         for (_, pid) in self.read(|r, _| r.bridge_pids()) {
@@ -472,8 +472,6 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
                 1,
                 "icons.disconnected painted in the banner"
             );
-            // Typed while disconnected: it must never reach the shell, not even after the reconnect.
-            t.app.driver.type_text("echo gated").keys("enter");
             if t.lost.backend.has_pixels() {
                 let error = hex_color(&["status", "error", "color"]);
                 assert!(
@@ -489,6 +487,21 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
                 );
                 assert!(dimmed(before, after), "terminal content dimmed: {before} → {after}");
             }
+        },
+    );
+}
+
+#[test]
+fn ac_state_08_keys_typed_while_disconnected_never_reach_the_shell() {
+    case(
+        "ac_state_08_keys_typed_while_disconnected_never_reach_the_shell",
+        Some("AC-STATE-08"),
+        "s-disconnected",
+        "interact",
+        || {
+            let mut t = disconnected("s-disconnected");
+            // Typed while disconnected: it must never reach the shell, not even after the reconnect.
+            t.app.driver.type_text("echo gated").keys("enter");
             t.bridge.restore();
             t.app.driver.advance(Duration::from_secs(1));
             t.app.wait("the reconnect", |a| a.phase() == Some(Phase::Connected));

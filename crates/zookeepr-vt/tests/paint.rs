@@ -2,7 +2,7 @@
 //! then the remaining bytes, gives the source's screen at every split offset; the alternate screen keeps the main
 //! screen it hid; history and soft wraps survive; mode 9001 comes from Ghostty. AC-VT-04, AC-VT-20 (unit half).
 
-use zookeepr_vt::{CONTINUATION_MAX_BYTES, Cell, Hooks, Mode, Terminal};
+use zookeepr_vt::{CONTINUATION_MAX_BYTES, Cell, CellWidth, Hooks, Mode, Terminal};
 
 fn term(cols: u16, rows: u16) -> Terminal {
     Terminal::new(cols, rows, Hooks::new()).unwrap()
@@ -230,4 +230,126 @@ fn an_over_bound_sequence_has_no_repaint_until_it_ends() {
     let v = viewer(&source, 0, b"");
     assert_eq!(screen(&v), screen(&source));
     assert!(!screen(&v).text.contains('x'));
+}
+
+/// A repaint within a size has the last of the history, on both screens, and never more bytes.
+#[test]
+fn a_repaint_within_a_size() {
+    let mut t = term(30, 5);
+    for row in 0..2000 {
+        t.write(format!("\x1b[3{}mrow {row} \x1b[1mbold\x1b[m\r\n", row % 8).as_bytes());
+    }
+    // A line that goes on from the history into the screen.
+    t.write("long ".repeat(60).as_bytes());
+    for alt in [false, true] {
+        if alt {
+            t.write(b"\x1b[?1049h other");
+        }
+        let whole = t.repaint_final(usize::MAX).unwrap();
+        let screen = t.repaint_final(0).unwrap().bytes.len();
+        assert_eq!(t.repaint_within(whole.bytes.len() + 64).unwrap().unwrap(), whole);
+        assert!(t.repaint_within(screen - 1).unwrap().is_none());
+        assert_eq!(t.repaint_within(screen).unwrap().unwrap().history_lines, 0);
+        let mut before = 0;
+        for max in [
+            screen + 2000,
+            screen + 9000,
+            whole.bytes.len() / 2,
+            whole.bytes.len() - 1,
+        ] {
+            let paint = t.repaint_within(max).unwrap().unwrap();
+            assert!(
+                paint.bytes.len() <= max && paint.bytes.len() + 6000 > max,
+                "{max}: {}",
+                paint.bytes.len()
+            );
+            assert!(paint.history_lines > before);
+            before = paint.history_lines;
+            let mut v = term(30, 5);
+            v.write(&paint.bytes);
+            v.write(b"\x1b[?1049l");
+            let mut source = term(30, 5);
+            source.write(&whole.bytes);
+            source.write(b"\x1b[?1049l");
+            let text = v.read_text(100_000).unwrap();
+            assert!(
+                source.read_text(100_000).unwrap().ends_with(&text) && text.contains("row 1999"),
+                "{max}"
+            );
+        }
+    }
+}
+
+/// A line over several rows of which a program erased or overwrote a part (`ESC [ 2 K` in the second row, a scroll): its
+/// rows are written apart, so nothing of it moves or is lost.
+#[test]
+fn a_wrapped_line_with_a_gap_is_painted_where_it_stands() {
+    let same = |input: &[u8]| {
+        let mut source = term(20, 8);
+        source.write(input);
+        let paint = source.repaint_final(usize::MAX).unwrap().bytes;
+        let mut next = term(20, 8);
+        next.write(&paint);
+        let (want, got) = (screen(&source), screen(&next));
+        // An empty cell looks the same whether it is a space or not; one left for a wide character that did not fit may
+        // lose its background.
+        let same = |(a, b): (&Cell, &Cell)| {
+            a == b
+                || a.text.trim().is_empty()
+                    && b.text.trim().is_empty()
+                    && (a.bg == b.bg || a.width == CellWidth::SpacerHead)
+        };
+        let words = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        let rows = |t: &Terminal| t.scrollback_rows().unwrap();
+        assert!(
+            want.cells.iter().zip(&got.cells).all(same)
+                && (want.cursor, rows(&source), words(&want.text)) == (got.cursor, rows(&next), words(&got.text)),
+            "{:?}",
+            String::from_utf8_lossy(input)
+        );
+    };
+    let pieces: [&[u8]; 29] = [
+        b"abcdefghijklmnopqrst",
+        b"abcdefghijklmnopqrstuvwxy",
+        "a漢字漢字漢字漢字漢字漢字".as_bytes(),
+        b"text ",
+        b"      ",
+        b"\r\n",
+        b"\r\n\r\n",
+        b"\r",
+        b"\x1b[A",
+        b"\x1b[H",
+        b"\x1b[4;3H",
+        b"\x1b[K",
+        b"\x1b[1K",
+        b"\x1b[2K",
+        b"\x1b[J",
+        b"\x1b[1X",
+        b"\x1b[5T",
+        b"\x1b[S",
+        b"\x1bM",
+        b"\x1b[L",
+        b"\x1b[41m",
+        b"\x1b[0m",
+        b"\x1b[?1049h",
+        b"\x1b[?1049l",
+        b"\x1b[3;6r",
+        b"\x1b[r",
+        b"\x1b[4h",
+        b"\x1b[?7l",
+        b"\x1b[?7h",
+    ];
+    same(&[pieces[1], b"\x1b[2K", b"text"].concat());
+    same(&[pieces[0], b"\x1b[5T", b"text", b"\x1b[H", b"abc"].concat());
+    let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut below = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % n as u64) as usize
+    };
+    for _ in 0..2000 {
+        let input: Vec<&[u8]> = (0..=below(14)).map(|_| pieces[below(pieces.len())]).collect();
+        same(&input.concat());
+    }
 }

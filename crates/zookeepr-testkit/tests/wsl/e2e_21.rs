@@ -1,7 +1,7 @@
 //! E2E-21 · Headless start and keepalive with every WSL window closed (testing/E2E.md §3.3). The `wsl` test (WSL1 in
 //! CI, and WSL2): a CLI spawn in a stopped distro with no app starts the core, which launches exactly one Windows-side
 //! keeper before it reports the agent durable; a second keeper is refused; a killed keeper is relaunched; with
-//! interop off everything is `degraded`; Quit and stop all stops the core and its keeper. The `wsl2` test: with every
+//! interop off everything is `degraded`; `Quit zookeepr` stops the core and its keeper. The `wsl2` test: with every
 //! `wsl.exe` the test started closed, the distro and the core outlive WSL's idle timeouts, and once everything is
 //! stopped the distro stops within the idle timeout; what runs in a terminal, a Windows program too, outlives the app.
 
@@ -15,7 +15,7 @@ use zookeepr_testkit::{Must, PATIENCE, wait_for, zk_journey};
 use crate::app_steps::{connected, shows};
 use crate::e2e_22::HOLD_PLAN;
 use crate::git_steps::until;
-use crate::steps::{distro_repo, hold, launch_real, quit_and_stop, select_and_start};
+use crate::steps::{distro_repo, hold, launch_real, quit, select_and_start};
 
 /// The Windows-side keepers (`wsl.exe … core keepalive`) of the side; a `wsl.exe` the keeper itself started (WSL1
 /// runs it as a pair) is the same keeper.
@@ -84,11 +84,11 @@ zk_journey! {
             });
         });
 
-        j.step("Quit and stop all stops the distro's core too, and its keeper exits", &["AC-CORE-43"], || {
+        j.step("Quit stops the distro's core too, and its keeper exits", &["AC-CORE-43"], || {
             let mut app = launch_real(&inst, &[&distro]);
             connected(&mut app);
             select_and_start(&mut app, &distro);
-            quit_and_stop(&mut app);
+            quit(&mut app);
             wait_for("the core gone", PATIENCE, || side.pids("core serve").is_empty().then_some(()));
             wait_for("the keeper gone", PATIENCE, || keepers(&side).is_empty().then_some(()));
             assert!(!agent.is_empty());
@@ -155,7 +155,7 @@ zk_journey! {
             select_and_start(&mut app, &distro);
             let running = side.ok(&["terminal", "list"]);
             assert!(running.as_array().must("list").iter().any(|t| t["id"] == agent.as_str() && t["running"] == true));
-            quit_and_stop(&mut app);
+            quit(&mut app);
         });
 
         j.step("with everything stopped the distro stops within the idle timeout", &["AC-WSL-12"], || {

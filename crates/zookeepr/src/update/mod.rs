@@ -1,6 +1,7 @@
 //! The app's own update (D55): which release is newer, its "In short", and the files an install needs with the check
 //! against the release's `SHA256SUMS`. Pure; the requests and the files are [`sys`], which the app runs as
-//! `zookeepr update check` and `zookeepr update fetch <version> <dir>` (hidden). The install itself is the release's
+//! `zookeepr app-update check [<known>]` and `zookeepr app-update fetch <version> <dir>` (hidden; `zookeepr update check` is
+//! the user's and asks the app). The install itself is the release's
 //! own `install.sh` / `install.ps1` (`--update`, `-Update`), which the app starts.
 //!
 //! `SHA256SUMS` comes from the same release as the files: the check catches a damaged or incomplete download, not a
@@ -13,15 +14,22 @@ use serde_json::Value;
 use zookeepr_proto::release::{Answer, Release, Source, Version};
 use zookeepr_proto::text::{hidden, joiner};
 
+use crate::usage::http::{RETRY_AFTER_CAP, parse_retry_after};
+
 /// The verbs `main` hands to [`sys::run`].
-pub const NOUN: &str = "update";
+pub const NOUN: &str = "app-update";
 pub const CHECK: &str = "check";
 pub const FETCH: &str = "fetch";
+/// What [`NOUN`] was called up to alpha 5, whose app runs it until it is started again: after an install beside it the
+/// program is this one already. To be deleted after alpha 7, with [`sys::run_for_alpha_5`].
+pub const NOUN_OF_ALPHA_5: &str = "update";
 
 const API: &str = "https://api.github.com/repos/MojangPlsFix/zookeepr/releases";
-const DOWNLOADS: &str = "https://github.com/MojangPlsFix/zookeepr/releases/download";
+const PAGES: &str = "https://github.com/MojangPlsFix/zookeepr/releases";
 /// Releases one check looks at, newest first: enough to find the newest finished one behind a run of alphas.
 const PER_PAGE: u32 = 20;
+/// What GitHub asks to wait at least when it refuses without saying how long.
+const UNSAID_WAIT_S: u64 = 60;
 /// The list of the hashes of a release's other files.
 pub const SUMS: &str = "SHA256SUMS";
 /// At most this many points of an "In short" are shown (`ci/release-changes.py` allows as many) …
@@ -38,10 +46,52 @@ pub fn list_url(source: &Source) -> String {
     format!("{base}?per_page={PER_PAGE}")
 }
 
+/// The page that redirects to the latest release. It is no part of the API: GitHub does not count it against the 60
+/// requests an hour that everybody behind one address shares, and it answers without a body.
+pub fn latest_url(source: &Source) -> String {
+    match source {
+        Source::GitHub => format!("{PAGES}/latest"),
+        Source::Server(url) => format!("{url}/releases/latest"),
+    }
+}
+
+/// The version [`latest_url`] redirects to; `None` when `location` names none (a repository without a release).
+pub fn latest_of(location: &str) -> Option<Version> {
+    Version::parse(location.rsplit_once("/releases/tag/")?.1)
+}
+
+/// What a refusal says about when to come back: `Retry-After`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Limits<'a> {
+    pub retry_after: Option<&'a str>,
+    pub remaining: Option<&'a str>,
+    /// Unix seconds.
+    pub reset: Option<&'a str>,
+}
+
+/// The seconds to wait when `status` refuses this address for asking too often, at most a day; `None` when it does not.
+/// A 403 without a word about that is another kind of no (a proxy's).
+pub fn refusal(status: u16, limits: Limits<'_>, now_unix_ms: i64) -> Option<u64> {
+    if !matches!(status, 403 | 429) {
+        return None;
+    }
+    let after = limits
+        .retry_after
+        .and_then(|raw| parse_retry_after(raw, now_unix_ms))
+        .map(|wait| wait.as_secs());
+    let reset = || {
+        let at: i64 = limits.reset.filter(|_| limits.remaining == Some("0"))?.parse().ok()?;
+        // The second it names is still refused.
+        let wait = at.saturating_sub(now_unix_ms.div_euclid(1000)).saturating_add(1);
+        Some(u64::try_from(wait).unwrap_or(0).min(RETRY_AFTER_CAP.as_secs()))
+    };
+    after.or_else(reset).or((status == 429).then_some(UNSAID_WAIT_S))
+}
+
 /// The address of `file` of release `version`.
 pub fn file_url(source: &Source, version: &Version, file: &str) -> String {
     match source {
-        Source::GitHub => format!("{DOWNLOADS}/v{version}/{file}"),
+        Source::GitHub => format!("{PAGES}/download/v{version}/{file}"),
         Source::Server(url) => format!("{url}/download/v{version}/{file}"),
     }
 }

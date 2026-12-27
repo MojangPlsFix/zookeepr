@@ -2,17 +2,15 @@
 //! `zookeepr_proto::layout`; the `sys_*` functions are thin syscall wrappers.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use zookeepr_proto::layout::{
     DirFacts, ENV_KEYS, Env, Facts, Inputs, Layout, LayoutError, Platform, SOCKET_NAME, SocketSource, check_run_dir,
-    resolve,
+    owns_state, resolve,
 };
 
-use crate::ipc::holder;
-
-#[cfg(windows)]
-use crate::ipc::platform;
+use crate::ipc::launch::{caller_env, detach::Login};
+use crate::ipc::{holder, platform};
 
 /// The real [`Facts`]: `stat`, `realpath` and `statfs` on the live filesystem.
 #[derive(Debug, Clone, Copy)]
@@ -47,10 +45,7 @@ impl Facts for RealFacts {
 
     fn on_drvfs(&self, path: &str) -> bool {
         // The socket dir may not exist yet; its nearest existing ancestor decides the filesystem.
-        let Some((dir, magic)) = Path::new(path)
-            .ancestors()
-            .find_map(|dir| sys_fs_magic(dir).ok().map(|magic| (dir, magic)))
-        else {
+        let Some((dir, magic)) = nearest_magic(Path::new(path)) else {
             return false;
         };
         if magic != WSLFS_MAGIC {
@@ -60,6 +55,12 @@ impl Facts for RealFacts {
         let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
         is_drvfs(magic, mount_fstype(&mounts, &dir.to_string_lossy()))
     }
+}
+
+/// The nearest existing ancestor of `path` and its `statfs` magic.
+fn nearest_magic(path: &Path) -> Option<(&Path, i128)> {
+    path.ancestors()
+        .find_map(|dir| sys_fs_magic(dir).ok().map(|magic| (dir, magic)))
 }
 
 /// `statfs` magic of 9p (WSL2 drvfs), which cannot host an `AF_UNIX` socket.
@@ -110,6 +111,12 @@ pub fn process_env() -> Result<Env, LayoutError> {
             env.insert(key, &value);
         }
     }
+    // The user's own, where an SSH login names another's.
+    if env.get("XDG_RUNTIME_DIR").is_some()
+        && let Some(own) = caller_env().get("XDG_RUNTIME_DIR")
+    {
+        env.insert("XDG_RUNTIME_DIR", own);
+    }
     Ok(env)
 }
 
@@ -118,10 +125,30 @@ pub fn current_platform() -> Platform {
     Platform::detect(cfg!(windows), std::env::var("WSL_DISTRO_NAME").ok().as_deref())
 }
 
-/// Resolves this process's layout from its env, working directory and the real filesystem, in the run dir the instance
-/// runs in ([`in_use`]). Creates nothing; the records of PTY holders that are gone may be forgotten.
-pub fn resolve_current() -> Result<Layout, LayoutError> {
-    let env = process_env()?;
+/// Whether the file system with `statfs` magic `magic` may be shared with other hosts: NFS, SMB, AFS, Ceph, Lustre, GPFS,
+/// BeeGFS, and FUSE, which others use. A socket there is no socket on the next host, or cannot be made at all.
+pub fn is_shared_fs(magic: i128) -> bool {
+    // The kernel's `f_type` may be sign-extended.
+    let magic = magic & 0xffff_ffff;
+    [
+        0x6969,
+        0x517b,
+        0xff53_4d42,
+        0xfe53_4d42,
+        0x5346_414f,
+        0x00c3_6400,
+        0x0bd0_0bd0,
+        0x6573_5546,
+    ]
+    .contains(&magic)
+}
+
+/// `env` without `$XDG_RUNTIME_DIR`: the run dir is in the state dir.
+fn without_runtime_dir(env: &Env) -> Env {
+    env.without("XDG_RUNTIME_DIR")
+}
+
+fn resolve_in(env: &Env) -> Result<Layout, LayoutError> {
     let cwd = std::env::current_dir()
         .map_err(|e| io_error(".", &e))?
         .into_os_string()
@@ -129,11 +156,46 @@ pub fn resolve_current() -> Result<Layout, LayoutError> {
         .map_err(|_| LayoutError::NotUnicode("PWD"))?;
     resolve(&Inputs {
         platform: current_platform(),
-        env: &env,
+        env,
         cwd: &cwd,
         facts: &RealFacts::new(),
     })
-    .map(in_use)
+}
+
+/// Resolves this process's layout from its env, working directory and the real filesystem, in the run dir the instance
+/// runs in ([`in_use`]). Creates nothing; the records of PTY holders that are gone may be forgotten.
+pub fn resolve_current() -> Result<Layout, LayoutError> {
+    resolve_from(&process_env()?, platform::sys_login(&caller_env()))
+}
+
+/// [`resolve_current`] for `env` and `login`. From a login that `$XDG_RUNTIME_DIR` ends with, a new run dir is in the
+/// state dir, unless that is shared with other hosts or cannot hold it: then the runtime dir, which stays as long as the
+/// core does, in the session it runs in.
+fn resolve_from(env: &Env, login: Login) -> Result<Layout, LayoutError> {
+    if login.outlasts_manager()
+        && let Ok(layout) = resolve_in(&without_runtime_dir(env))
+        && !nearest_magic(&layout.run).is_some_and(|(_, magic)| is_shared_fs(magic))
+    {
+        return Ok(in_use(layout));
+    }
+    resolve_in(env).map(in_use)
+}
+
+/// Every socket this instance may use when `ZOOKEEPR_SOCKET` is ignored: a core may start where its PTY holders still are,
+/// and another login of its user may find the other of the two run dirs.
+pub fn own_sockets() -> Result<Vec<PathBuf>, LayoutError> {
+    let env = process_env()?.without("ZOOKEEPR_SOCKET");
+    let first = resolve_in(&env);
+    let layouts = [first.clone(), resolve_in(&without_runtime_dir(&env))];
+    let sockets: Vec<PathBuf> = layouts
+        .into_iter()
+        .flatten()
+        .flat_map(|layout| [layout.socket.clone(), in_use(layout).socket])
+        .collect();
+    if sockets.is_empty() {
+        first?;
+    }
+    Ok(sockets)
 }
 
 /// `layout` in the run dir its running core or PTY holders use. `$XDG_RUNTIME_DIR` may differ from the one the core was
@@ -143,7 +205,7 @@ pub fn resolve_current() -> Result<Layout, LayoutError> {
 fn in_use(layout: Layout) -> Layout {
     #[derive(serde::Deserialize)]
     struct Recorded {
-        run_dir: Option<std::path::PathBuf>,
+        run_dir: Option<PathBuf>,
     }
     if !matches!(layout.socket_source, SocketSource::Runtime | SocketSource::StateRun) {
         return layout;
@@ -167,10 +229,23 @@ fn in_use(layout: Layout) -> Layout {
     }
 }
 
+/// Makes the state dir, whose files say what the user's terminals run: his alone, whatever the login's umask, also where
+/// an older version made it for more. One that the user names or links himself keeps its mode.
+pub fn prepare_state_dir(layout: &Layout) -> io::Result<()> {
+    let state = &layout.state;
+    let env = process_env().map_err(io::Error::other)?;
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let own = owns_state(layout.platform, &env, &cwd.to_string_lossy(), state);
+    sys_state_dir(state, own)
+}
+
 /// Creates the run dir (mode 0700; Windows: a DACL for this user alone) when it is missing, then re-checks owner and
 /// mode (Windows: owner and DACL). An existing dir that fails the check is an error and is left untouched.
 pub fn prepare_run_dir(layout: &Layout) -> Result<(), LayoutError> {
     let run = &layout.run;
+    if run.starts_with(&layout.state) {
+        prepare_state_dir(layout).map_err(|e| io_error(&layout.state.to_string_lossy(), &e))?;
+    }
     if let Some(parent) = run.parent() {
         std::fs::create_dir_all(parent).map_err(|e| io_error(&parent.to_string_lossy(), &e))?;
     }
@@ -243,6 +318,26 @@ fn sys_mkdir_private(path: &Path) -> io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
+#[cfg(unix)]
+fn sys_state_dir(dir: &Path, own: bool) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let found = std::fs::symlink_metadata(dir)?;
+    if own && found.is_dir() && found.permissions().mode() & 0o777 != 0o700 {
+        // A file system without modes is no reason not to start.
+        if let Err(error) = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+            tracing::warn!(%error, dir = %dir.display(), "others may read the state");
+        }
+    }
+    Ok(())
+}
+
+/// `%LOCALAPPDATA%` is the user's alone already.
+#[cfg(windows)]
+fn sys_state_dir(dir: &Path, _own: bool) -> io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
 #[cfg(windows)]
 fn sys_mkdir_private(path: &Path) -> io::Result<()> {
     platform::sys_create_private_dir(path)
@@ -251,6 +346,35 @@ fn sys_mkdir_private(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AC-SEC-19: the files in it name the user's folders and what he started.
+    #[cfg(unix)]
+    #[test]
+    fn the_state_dir_is_made_the_users_alone_and_his_own_folders_stay() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let root = std::env::temp_dir().join(format!("zk-state-dir-{}", std::process::id()));
+        let chmod = |dir: &Path, mode| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+        let (home, state) = (root.join("user"), root.join("user/zookeepr"));
+        std::fs::create_dir_all(&home).unwrap();
+        chmod(&home, 0o755);
+        sys_state_dir(&state.join("new/zookeepr"), true).unwrap();
+        for made in [state.clone(), state.join("new"), state.join("new/zookeepr")] {
+            assert_eq!(mode(&made), 0o700, "{}", made.display());
+        }
+        for old in [0o775, 0o755, 0o500] {
+            chmod(&state, old);
+            sys_state_dir(&state, true).unwrap();
+            assert_eq!((mode(&state), mode(&home)), (0o700, 0o755), "{old:o}");
+        }
+        // Named by the user, or a link of his.
+        chmod(&state, 0o750);
+        sys_state_dir(&state, false).unwrap();
+        symlink(&state, home.join("link")).unwrap();
+        sys_state_dir(&home.join("link"), true).unwrap();
+        assert_eq!(mode(&state), 0o750);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn drvfs_is_9p_and_wsl1_drvfs_not_the_wsl1_root() {
@@ -262,6 +386,61 @@ mod tests {
         assert!(!is_drvfs(WSLFS_MAGIC, Some("lxfs")));
         assert!(!is_drvfs(0xef53, None));
         assert!(!is_drvfs(0x0102_1994, Some("drvfs")));
+    }
+
+    #[test]
+    fn a_shared_file_system_is_known_by_its_magic() {
+        // NFS, and SMB2 as a 32-bit and as a sign-extended 64-bit `f_type`; ext4, tmpfs, btrfs and ZFS are local.
+        for magic in [0x6969, 0xfe53_4d42, i128::from(0xfe53_4d42_u32.cast_signed())] {
+            assert!(is_shared_fs(magic), "{magic:x}");
+        }
+        for magic in [0xef53, 0x0102_1994, 0x9123_683e, 0x2fc1_2fc1] {
+            assert!(!is_shared_fs(magic), "{magic:x}");
+        }
+    }
+
+    /// From an SSH login that takes the runtime dir with it, a new run dir is in the state dir; the core that already runs
+    /// in the runtime dir is found there, and a state dir too deep for a socket leaves it there too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_ssh_login_without_linger_puts_the_run_dir_in_the_state_dir() {
+        let root = std::env::temp_dir().join(format!("zkrl{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+        std::fs::create_dir_all(root.join("s/zookeepr")).unwrap();
+        sys_mkdir_private(&root.join("rt")).unwrap();
+        sys_mkdir_private(&root.join("rt/zookeepr")).unwrap();
+        let env = Env::new()
+            .with("HOME", &path("home"))
+            .with("XDG_STATE_HOME", &path("s"))
+            .with("XDG_RUNTIME_DIR", &path("rt"));
+        let ssh = Login {
+            ssh: true,
+            ..Login::default()
+        };
+        let run = |env: &Env, login| resolve_from(env, login).unwrap().run.to_str().unwrap().to_owned();
+        let (state, runtime) = (path("s/zookeepr/run"), path("rt/zookeepr"));
+        assert_eq!(run(&env, ssh), state);
+        for other in [
+            Login::default(),
+            Login { linger: true, ..ssh },
+            Login { in_unit: true, ..ssh },
+        ] {
+            assert_eq!(run(&env, other), runtime, "{other:?}");
+        }
+        let deep = env.clone().with("XDG_STATE_HOME", &path(&"d".repeat(100)));
+        assert_eq!(run(&deep, ssh), runtime, "a socket path over the limit");
+
+        std::fs::write(
+            root.join("s/zookeepr/core.json"),
+            format!(r#"{{"run_dir":"{runtime}"}}"#),
+        )
+        .unwrap();
+        assert_eq!(run(&env, ssh), state, "nothing runs there any more");
+        let core = platform::sys_bind_owner_only(&root.join("rt/zookeepr/core.sock")).unwrap();
+        assert_eq!(run(&env, ssh), runtime, "the core started without SSH");
+        drop(core);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A WSL1 `/proc/self/mountinfo` (Windows 11 26100).

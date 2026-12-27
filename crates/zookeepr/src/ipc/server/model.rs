@@ -6,15 +6,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{AgentStatus, EnvPath, ProjectEvent, TermId, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, RecordKind, Reply, Response};
 
 use super::Shared;
 use super::git::Git;
-use crate::core::dispatch::StopKind;
+use crate::core::dispatch::{StopKind, shutting_down};
 use crate::core::lifecycle::final_state;
-use crate::ipc::hub::Hub;
+use crate::ipc::hub::{ClientId, Hub};
 use crate::model::{Outcome, Service};
 use crate::store::{Due, to_bytes};
 use crate::term::{Host, Records, control};
@@ -35,11 +35,19 @@ impl Shared {
         self.resumer.close();
     }
 
+    /// Why there is no workspace model: the drain took it, or this server never had one (tests).
+    pub(crate) fn no_model(&self) -> ErrorBody {
+        if self.hub.draining() {
+            return shutting_down();
+        }
+        ErrorBody::new(ErrorCode::Internal, "this server has no workspace model")
+    }
+
     /// The reply to an accepted stop. `core.stop` is answered only once every terminal is `stopped` on disk, so a
     /// core killed right after the answer cannot bring one back (AC-PERSIST-14), or `lost`, so the next one resumes it
-    /// (AC-RESUME-39); admission closes first, so the
-    /// set stays whole and no exit overwrites it. A failed write answers with its error; the core stops anyway.
-    pub(crate) fn before_stop(&self, kind: StopKind, response: Response) -> Response {
+    /// (AC-RESUME-39); admission closes first, so the set stays whole and no exit overwrites it. A failed write answers
+    /// with its error; the core stops anyway. The apps other than client `id` are told of a stop for good.
+    pub(crate) fn before_stop(&self, id: ClientId, kind: StopKind, response: Response) -> Response {
         if !matches!(kind, StopKind::Stop { .. }) {
             return response;
         }
@@ -49,6 +57,14 @@ impl Shared {
             .lock()
             .as_mut()
             .map(|model| model.set_terminal_states(|rec| final_state(kind, &rec.state, false)));
+        if let StopKind::Stop {
+            for_good: true,
+            removed,
+            ..
+        } = kind
+        {
+            self.hub.to_apps_but(Some(id), &EventBody::CoreStopped { removed });
+        }
         match committed {
             Some(Err(err)) => Response {
                 id: response.id,
@@ -71,6 +87,8 @@ pub(crate) struct Model {
 #[derive(Default)]
 struct Slot {
     projects: Option<Projects>,
+    /// The terminals' records as the drain took them with the model: a request still under way finds its terminal.
+    ended: Vec<TerminalRec>,
     /// The deadline the timer was armed for, on the writer's clock.
     armed: Option<u64>,
 }
@@ -89,6 +107,16 @@ impl Model {
             slot: self.slot.lock().unwrap_or_else(PoisonError::into_inner),
             hub: &self.hub,
         }
+    }
+
+    /// Takes the model for the drain. The terminals' records can still be read; nothing changes them any more.
+    pub(super) fn take(&self) -> Option<Projects> {
+        let mut guard = self.lock();
+        let taken = guard.slot.projects.take();
+        if let Some(model) = &taken {
+            guard.slot.ended.clone_from(&model.workspace().terminals);
+        }
+        taken
     }
 
     /// Broadcasts model changes as `upsert` / `remove` events. Callers hold the model lock: events built under it
@@ -232,10 +260,12 @@ fn unchanged<T>(value: T) -> Outcome<T> {
 
 impl Records for Model {
     fn terminals(&self) -> Vec<TerminalRec> {
-        self.lock()
+        let guard = self.lock();
+        let ended = &guard.slot.ended;
+        guard
             .as_ref()
-            .map(|model| model.workspace().terminals.clone())
-            .unwrap_or_default()
+            .map_or(ended, |model| &model.workspace().terminals)
+            .clone()
     }
 
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {

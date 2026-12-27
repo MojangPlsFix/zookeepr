@@ -16,7 +16,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
 use zookeepr_vt::{Hooks, Terminal};
 
-pub const SIZE: Size = Size { cols: 120, rows: 24 };
+pub const SIZE: Size = Size::new(120, 24);
 pub const PATIENCE: Duration = Duration::from_secs(5);
 pub const BUILD_DIR: &str = "0.0.0-test0000";
 

@@ -14,7 +14,7 @@
 # inputs (ci/image-inputs.sh): the `linux` and `smoke-2204` jobs fail when the pinned image was built from other inputs.
 # Zig, Rust and cargo-nextest are installed by the workflow (pinned in ci.yml and rust-toolchain.toml), not baked in.
 ARG INPUTS_SHA256=local
-FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb AS base
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS base
 
 FROM base AS smoke
 ARG INPUTS_SHA256

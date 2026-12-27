@@ -9,7 +9,7 @@ use crate::agent::hooks::ext;
 use crate::agent::scratch::Scratch;
 use crate::skill::{seal, stub};
 
-const ALL: [Harness; 4] = harness::ALL;
+const ALL: [Harness; 5] = harness::ALL;
 const EDITED: &str = "# my own skill\n";
 
 /// An instance under `base` whose state is in `base/<name>`.
@@ -117,9 +117,10 @@ fn removed_stays_removed_and_leaves_the_shared_skill_to_the_others() {
     assert_eq!(told(&restarted), told(&after));
 
     removed(Harness::Omp);
+    removed(Harness::Pi);
     assert!(skill.is_file());
-    let last = removed(Harness::Pi);
-    assert!(!skill.exists(), "the last of the three takes the skill");
+    let last = removed(Harness::OpenCode);
+    assert!(!skill.exists(), "the last of them takes the skill");
     start(&place, &ALL);
     assert!(!skill.exists());
     assert_eq!(told(&status(&place.site(), &ALL, true)), told(&last));
@@ -194,10 +195,13 @@ fn both_parts_follow_the_running_build_but_never_an_edited_skill() {
     let done = install(&place.site(), &ALL, true, None).unwrap();
     let outcomes: Vec<_> = done.harnesses.iter().map(|row| row.outcome).collect();
     let modified = Some(SetupOutcome::Modified);
-    assert_eq!(outcomes, [Some(SetupOutcome::Done), modified, modified, modified]);
+    assert_eq!(
+        outcomes,
+        [Some(SetupOutcome::Done), modified, modified, modified, modified]
+    );
     assert_eq!(fs::read_to_string(&extension).unwrap(), ext::text(Harness::Pi));
     // Remove takes the hooks and leaves the user's file.
-    for harness in [Harness::Codex, Harness::Omp, Harness::Pi] {
+    for harness in [Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode] {
         remove(&place.site(), &ALL, true, harness).unwrap();
     }
     assert!(!extension.exists());
@@ -421,7 +425,7 @@ fn the_uninstall_takes_the_whole_setup() {
     fs::write(skills.agents.join("SKILL.md"), EDITED).unwrap();
     let (text, code) = remove_all(&place.site());
     assert_eq!(code, 0, "{text}");
-    assert_eq!(text.matches("session hook from").count(), 4, "{text}");
+    assert_eq!(text.matches("session hook from").count(), 5, "{text}");
     assert!(text.contains(&format!(
         "removed the zookeepr skill {}",
         skills.claude.join("SKILL.md").display()

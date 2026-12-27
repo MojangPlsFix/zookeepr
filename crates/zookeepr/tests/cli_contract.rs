@@ -83,7 +83,7 @@ fn command_error_envelope_exit_1() {
 
 #[test]
 fn usage_errors_exit_2_no_daemon_contact() {
-    // AC-CLI-03 (and AC-CLI-10's `--env` / `env` refusals).
+    // AC-CLI-03 (and AC-CLI-10's `--env` refusals).
     let home = Home::new();
     for argv in [
         &["project", "frobnicate"][..],
@@ -93,7 +93,7 @@ fn usage_errors_exit_2_no_daemon_contact() {
         &["core", "restart", "--now"],
         &["core"],
         &["project", "list", "--env", "native"],
-        &["env", "list"],
+        &["env", "edit", "native"],
         &[],
     ] {
         let run = home.run(argv);
@@ -145,12 +145,16 @@ fn terminal_verbs_autostart_variants() {
     let start = Instant::now();
     assert_eq!(home.run(&["terminal", "list"]).ok(), json!([]));
     assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
-    assert_eq!(daemon_starts(&home), 1);
+    // A daemon answers before it logs its start: the starts are counted once it is gone.
+    let stop = |starts| {
+        home.run(&["core", "stop"]).ok();
+        home.wait_gone();
+        assert_eq!(daemon_starts(&home), starts, "one daemon each time");
+    };
 
     // 16 simultaneous calls start one daemon, 20 times (AC-CORE-04).
     for rep in 0..20 {
-        home.run(&["core", "stop"]).ok();
-        home.wait_gone();
+        stop(rep + 1);
         let calls: Vec<_> = (0..16)
             .map(|_| {
                 home.command(&["terminal", "list"])
@@ -164,8 +168,9 @@ fn terminal_verbs_autostart_variants() {
             let run: cli_home::Run = call.wait_with_output().unwrap().into();
             assert_eq!(run.ok(), json!([]), "repetition {rep}");
         }
-        assert_eq!(daemon_starts(&home), rep + 2, "repetition {rep}: one daemon");
     }
+    stop(21);
+    assert_eq!(home.run(&["terminal", "list"]).ok(), json!([]));
 
     // After `kill -9` the stale socket is replaced by an autostarted daemon (AC-CORE-06).
     let old = home.daemon_pid();
@@ -370,7 +375,8 @@ fn help_lists_public_verbs_hides_reporter() {
     assert_eq!(help.code, 0);
     assert!(!help.stdout.starts_with('{'));
     for noun in [
-        "status", "project", "worktree", "group", "terminal", "agent", "notify", "skill", "core",
+        "status", "project", "worktree", "group", "terminal", "agent", "env", "config", "update", "notify", "skill",
+        "core",
     ] {
         assert!(
             help.stdout.lines().any(|line| line.trim_start().starts_with(noun)),
@@ -379,12 +385,7 @@ fn help_lists_public_verbs_hides_reporter() {
         );
     }
     assert!(!help.stdout.contains("report-claude"));
-    assert!(
-        !help
-            .stdout
-            .lines()
-            .any(|l| l.trim_start().starts_with("env ") || l.trim_start().starts_with("usage "))
-    );
+    assert!(!help.stdout.lines().any(|l| l.trim_start().starts_with("usage ")));
     home.assert_untouched();
 
     let version = home.run(&["--version"]);

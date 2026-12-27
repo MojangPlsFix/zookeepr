@@ -19,7 +19,7 @@ use zookeepr_proto::worktree::{
     Branches, WorktreeBranches, WorktreeCreate, WorktreeCreated, WorktreeRemove, WorktreeRemoved,
 };
 
-use super::{Git, Scope, lock};
+use super::{Git, Scope, folders, lock};
 use crate::core::app;
 use crate::core::dispatch::LongOp;
 use crate::core::list_order::RecordReply;
@@ -32,7 +32,7 @@ use crate::ipc::agent_update;
 use crate::ipc::conn::{ClientQueue, encode};
 use crate::ipc::hub::{ClientId, Work};
 use crate::ipc::server::Shared;
-use crate::model::{PathStyle, Workspace, contains, normalize};
+use crate::model::{PathStyle, Workspace, contains, no_worktrees, normalize};
 use crate::term::ExitWait;
 use crate::worktree::{self, branches, create, remove, select};
 
@@ -52,10 +52,6 @@ impl GitIo for Live<'_> {
 /// Whether anything (a file, a directory, a dangling link) is at `path`.
 fn exists(path: &str) -> bool {
     std::fs::symlink_metadata(path).is_ok()
-}
-
-fn no_model() -> ErrorBody {
-    ErrorBody::new(ErrorCode::Internal, "this server has no workspace model")
 }
 
 fn internal(err: impl std::fmt::Display) -> ErrorBody {
@@ -80,8 +76,8 @@ fn place(ws: &Workspace, caller: &Caller) -> Option<EnvPath> {
         .or_else(|| caller.cwd.as_deref().and_then(|cwd| ws.normalize_path(cwd).ok()))
 }
 
-/// The git project a create targets: `project`, else the one holding the caller. A folder project is `not_a_repo`
-/// (R13).
+/// The git project a create targets: `project`, else the one holding the caller. A folder project is refused with
+/// what it lacks (R13).
 fn target_project(ws: &Workspace, project: Option<&str>, caller: &Caller) -> Result<(ProjectId, String), ErrorBody> {
     let at = match project {
         Some(reference) => ws.resolve(reference)?,
@@ -101,10 +97,7 @@ fn target_project(ws: &Workspace, project: Option<&str>, caller: &Caller) -> Res
     };
     let p = &ws.projects[at];
     if p.kind != ProjectKind::Git {
-        return Err(ErrorBody::new(
-            ErrorCode::NotARepo,
-            format!("{} is a folder project, not a git repository", p.name),
-        ));
+        return Err(no_worktrees(p));
     }
     Ok((p.id.clone(), p.root.as_str().to_owned()))
 }
@@ -126,7 +119,7 @@ impl Git {
         path: &str,
     ) -> Result<Worktree, ErrorBody> {
         let mut guard = shared.projects.lock();
-        let model = guard.as_mut().ok_or_else(no_model)?;
+        let model = guard.as_mut().ok_or_else(|| shared.no_model())?;
         let ws = model.workspace();
         let id = ws
             .projects
@@ -160,9 +153,10 @@ impl Git {
         caller: &Caller,
         by: &Creator,
     ) -> Result<Value, ErrorBody> {
+        self.settle(shared, &folders::waiting(shared, params.project.as_deref()));
         let (project, root, style) = {
             let guard = shared.projects.lock();
-            let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
+            let ws = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();
             let (project, root) = target_project(ws, params.project.as_deref(), caller)?;
             (project, root, style(ws))
         };
@@ -188,7 +182,7 @@ impl Git {
         // A worktree removed from the list comes back when it is picked as an existing checkout (user 2026-12-15).
         if worktree.hidden {
             let mut guard = shared.projects.lock();
-            let model = guard.as_mut().ok_or_else(no_model)?;
+            let model = guard.as_mut().ok_or_else(|| shared.no_model())?;
             let done = model.set_worktree_hidden(worktree.id.as_str(), false)?;
             shared.projects.publish(&done.events);
             drop(guard);
@@ -209,7 +203,7 @@ impl Git {
             _ => None,
         };
         let focused = params.focus
-            && shared.hub.to_app(&app::focus_requested(
+            && shared.hub.ask_focus(&app::focus_requested(
                 &shared.info.env.id,
                 Some(project),
                 Some(worktree.id.clone()),
@@ -252,9 +246,10 @@ impl Git {
 
     /// `worktree.remove`.
     fn remove(&self, shared: &Shared, params: &WorktreeRemove, caller: &Caller) -> Result<Value, ErrorBody> {
+        self.read_branches(shared, Some(&params.id), caller);
         let (root, path, default_branch, style, inside, main) = {
             let guard = shared.projects.lock();
-            let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
+            let ws = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();
             let records = ws.worktrees(None)?;
             let place = place(ws, caller);
             let cwd = caller.cwd.as_deref().and_then(|c| ws.normalize_path(c).ok());
@@ -339,7 +334,7 @@ impl Git {
     pub(crate) fn branches(&self, shared: &Shared, params: &WorktreeBranches) -> Result<Value, ErrorBody> {
         let (root, env, style) = {
             let guard = shared.projects.lock();
-            let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
+            let ws = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();
             let (_, root) = target_project(ws, Some(&params.project), &Caller::default())?;
             (root, ws.env.clone(), style(ws))
         };
@@ -382,7 +377,7 @@ impl Git {
             .is_some_and(|frame| queue.push(frame))
         };
         let Some(shared) = self.shared() else {
-            return send(queue, Reply::Err(no_model()));
+            return send(queue, Reply::Err(crate::core::dispatch::shutting_down()));
         };
         let id = lock(&shared.ops).start(op.method(), shared.clock.wall_ms());
         let sent = send(queue, Reply::Op(id.clone()));

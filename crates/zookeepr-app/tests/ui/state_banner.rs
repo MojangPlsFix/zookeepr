@@ -279,12 +279,35 @@ fn ac_state_20_banners_span_the_work_column() {
             });
             let (dump, shot) = (lost.driver.text_dump(), lost.driver.capture());
             assert_banner_layout(&shot, &dump, "disconnected", "Core disconnected, reconnecting", &[]);
-            drop(lost);
+        },
+    );
+}
+
+#[test]
+fn ac_state_20_the_degraded_banner_spans_the_work_column() {
+    case(
+        "ac_state_20_the_degraded_banner_spans_the_work_column",
+        Some("AC-STATE-20"),
+        "s-degraded",
+        "probe",
+        || {
             let mut app = banner_app("s-degraded", &degraded_welcome(), "degraded");
             let (dump, shot) = (app.driver.text_dump(), app.driver.capture());
             app.kill_bridge_trees();
             let text = "Terminals in Ubuntu won't survive closing WSL windows";
             assert_banner_layout(&shot, &dump, "degraded", text, &[]);
+        },
+    );
+}
+
+#[test]
+fn ac_state_20_the_update_banner_spans_the_work_column() {
+    case(
+        "ac_state_20_the_update_banner_spans_the_work_column",
+        Some("AC-STATE-20"),
+        "s-update-refused",
+        "probe",
+        || {
             let mut app = banner_app("s-update-refused", &refused(), "update");
             let (dump, shot) = (app.driver.text_dump(), app.driver.capture());
             app.kill_bridge_trees();

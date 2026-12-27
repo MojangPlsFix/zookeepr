@@ -13,11 +13,10 @@ fn native(shell: &str) -> PasteTarget {
 
 #[test]
 fn a_chord_pastes_text_then_files_then_an_image() {
-    let files = || vec![r"C:\a.png".to_owned()];
-    assert_eq!(clip(["ab", "c"], files(), true), Clip::Text("abc".into()));
-    assert_eq!(clip([], files(), true), Clip::Files(files()));
-    assert_eq!(clip([""], Vec::new(), true), Clip::Image);
-    assert_eq!(clip([], Vec::new(), false), Clip::Nothing);
+    assert_eq!(clip(["ab", "c"], true, true), Clip::Text("abc".into()));
+    assert_eq!(clip([], true, true), Clip::Files);
+    assert_eq!(clip([""], false, true), Clip::Image);
+    assert_eq!(clip([], false, false), Clip::Nothing);
 }
 
 #[test]
@@ -63,7 +62,12 @@ fn the_target_follows_environment_and_shell() {
     assert_eq!(native("fish").shell, ShellKind::Posix);
     assert_eq!(native("nu.exe").shell, ShellKind::PowerShell);
     let linux = PasteTarget::new("native", "/bin/bash", false, None, None, true);
-    assert_eq!((linux.shell, linux.wsl), (ShellKind::Posix, None));
+    assert_eq!((linux.shell, linux.wsl, linux.server), (ShellKind::Posix, None, None));
+    for shell in ["/bin/bash", "/bin/tcsh", "/usr/bin/pwsh"] {
+        let server = PasteTarget::new("ssh:build", shell, true, Some("/mnt/"), None, true);
+        assert_eq!((server.shell, server.wsl), (ShellKind::Posix, None), "{shell}");
+        assert_eq!(server.server.as_deref(), Some("build"));
+    }
     assert_eq!(
         PasteTarget::new("native", "cmd.exe", false, None, None, true).shell,
         ShellKind::Posix
@@ -261,7 +265,7 @@ fn refusals_read_as_notices() {
         r#"Can't paste C:\%x% into cmd: it would change its % ! ^ or "."#
     );
     assert_eq!(
-        ImageError::TooLarge.to_string(),
+        ImageError::TooLarge(8 << 20).to_string(),
         "Can't paste the image: it is larger than 8 MiB."
     );
     assert_eq!(ImageError::Unsupported.to_string(), "Can't paste this kind of image.");
@@ -302,7 +306,7 @@ fn clipboard_bitmaps_become_png_under_the_cap() {
     assert_eq!(png_bytes(ImageFormat::Png, png.clone(), png.len()), Ok(png.clone()));
     assert_eq!(
         png_bytes(ImageFormat::Png, png.clone(), png.len() - 1),
-        Err(ImageError::TooLarge)
+        Err(ImageError::TooLarge(png.len() - 1))
     );
     assert_eq!(
         png_bytes(ImageFormat::Other, png, 1 << 20),

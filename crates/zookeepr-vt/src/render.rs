@@ -14,12 +14,18 @@
 //! after [`RENDER_HOLD_CAP`], when the mode is forced off. The clock is injected (`now`), and it starts the first
 //! time an update observes the mode set.
 //!
+//! Pictures. [`Frame::pictures`] lists what is drawn where, from the stamps libghostty tracks (`graphics.rs`) and the
+//! placeholders in the rows (`placeholder.rs`); it is the same allocation as last frame while nothing about them changed.
+//!
 //! The terminal is only touched in [`RenderState::update`] (libghostty's `begin_update`), so a caller that shares the
 //! terminal behind a lock can release it before [`RenderState::frame`] reads the rows.
 
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
 #![allow(non_upper_case_globals)]
 
+mod pictures;
+
+use crate::placeholder::{self, PLACEHOLDER, Run, Runs};
 use crate::terminal::{CellWidth, Error, Mode, Rgb, Terminal, check};
 use ghostty_vt_sys::*;
 use std::collections::HashMap;
@@ -27,6 +33,9 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+pub use pictures::Picture;
+use pictures::{Stamps, color_number};
 
 /// Longest a synchronized-output hold keeps the screen frozen (PLAN §Rendering pipeline).
 pub const RENDER_HOLD_CAP: Duration = Duration::from_secs(1);
@@ -97,7 +106,8 @@ impl Attrs {
 /// One cell of a frame, colours resolved through the palette.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
-    /// The grapheme cluster. Empty for a blank cell, for the second half of a wide character, and for hidden text.
+    /// The grapheme cluster. Empty for a blank cell, for the second half of a wide character, for hidden text and for a
+    /// placeholder of a picture.
     pub text: String,
     pub width: CellWidth,
     /// Resolved foreground (the default foreground when the program set none). With reverse video, the background.
@@ -120,6 +130,20 @@ pub struct Row {
     pub dirty: bool,
     /// One cell per column. The same allocation as last frame while the row is unchanged.
     pub cells: Arc<[Cell]>,
+    /// The placeholders among them; None without any.
+    placeholders: Option<Arc<[Run]>>,
+}
+
+impl Row {
+    /// A row without placeholders.
+    pub fn new(id: Option<RowId>, dirty: bool, cells: Arc<[Cell]>) -> Row {
+        Row {
+            id,
+            dirty,
+            cells,
+            placeholders: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +189,7 @@ pub struct FrameColors {
 pub struct Frame {
     pub cols: u16,
     pub rows: Vec<Row>,
+    pub pictures: Arc<[Picture]>,
     pub cursor: Cursor,
     pub colors: FrameColors,
     pub dirty: Dirty,
@@ -217,11 +242,19 @@ impl Hold {
     }
 }
 
+/// What a row read before was: its cells and their placeholders.
+type CachedRow = (Arc<[Cell]>, Option<Arc<[Run]>>);
+
 /// A render state with its iterators and the row cache. Owns no terminal: pass it to [`RenderState::update`].
 pub struct RenderState {
     state: GhosttyRenderState,
     rows_it: GhosttyRenderStateRowIterator,
     cells: GhosttyRenderStateRowCells,
+    /// NULL until the first picture.
+    images_it: GhosttyRenderStateImageIterator,
+    stamps: Stamps,
+    /// libghostty's count of changes to where pictures are, at the last frame.
+    placements: u64,
     hold: Hold,
     /// Captured by `update`, not yet read by `frame`.
     captured: bool,
@@ -232,7 +265,7 @@ pub struct RenderState {
     /// Showing `last` again instead of capturing.
     holding: bool,
     last: Option<Frame>,
-    cache: HashMap<RowId, Arc<[Cell]>>,
+    cache: HashMap<RowId, CachedRow>,
 }
 
 // SAFETY: libghostty render states keep no thread-affine state; they only require serialized calls, which `&mut self`
@@ -245,6 +278,9 @@ impl RenderState {
             state: ptr::null_mut(),
             rows_it: ptr::null_mut(),
             cells: ptr::null_mut(),
+            images_it: ptr::null_mut(),
+            stamps: Stamps::default(),
+            placements: 0,
             hold: Hold::default(),
             captured: false,
             invalidated: true,
@@ -313,6 +349,7 @@ impl RenderState {
             ghostty_render_state_begin_update(self.state, term.raw_terminal())
         })?;
         self.captured = true;
+        self.stamps.read(term)?;
         Ok(Update(()))
     }
 
@@ -390,24 +427,32 @@ impl RenderState {
             let id = self.row_id();
             let lib_row_dirty = reread || self.row_dirty()?;
             let cached = id.and_then(|id| self.cache.get(&id));
-            let (cells, dirty) = match cached {
-                Some(cells) if !lib_row_dirty => (Arc::clone(cells), false),
+            let ((cells, placeholders), dirty) = match cached {
+                Some(row) if !lib_row_dirty => (row.clone(), false),
                 _ => {
-                    let read: Arc<[Cell]> = self.read_cells(&colors)?.into();
+                    let read = self.read_cells(&colors)?;
                     match cached {
                         // A scroll marks every row dirty; one that only moved is the same row.
-                        Some(old) if **old == *read => (Arc::clone(old), force),
+                        Some(old) if *old == read => (old.clone(), force),
                         _ => (read, true),
                     }
                 }
             };
             changed |= dirty;
             if let Some(id) = id {
-                cache.insert(id, Arc::clone(&cells));
+                cache.insert(id, (Arc::clone(&cells), placeholders.clone()));
             }
-            rows.push(Row { id, dirty, cells });
+            rows.push(Row {
+                id,
+                dirty,
+                cells,
+                placeholders,
+            });
         }
         self.cache = cache;
+        let pictures = self.pictures(&rows)?;
+        changed |= self.last.as_ref().is_some_and(|p| !Arc::ptr_eq(&p.pictures, &pictures));
+        let prev = self.last.as_ref();
 
         let dirty = if force {
             Dirty::Full
@@ -419,6 +464,7 @@ impl RenderState {
         Ok(Frame {
             cols,
             rows,
+            pictures,
             cursor,
             colors,
             dirty,
@@ -510,7 +556,7 @@ impl RenderState {
         Ok(dirty)
     }
 
-    fn read_cells(&self, colors: &FrameColors) -> Result<Vec<Cell>, Error> {
+    fn read_cells(&self, colors: &FrameColors) -> Result<CachedRow, Error> {
         let mut cells = self.cells;
         check(
             "ghostty_render_state_row_get(CELLS)",
@@ -520,11 +566,16 @@ impl RenderState {
             ),
         )?;
         let mut out = Vec::new();
+        let mut placeholders = Runs::default();
         // SAFETY: `cells` was populated from the current row and the state is not updated while it is read.
         while unsafe { ghostty_render_state_row_cells_next(self.cells) } {
-            out.push(self.read_cell(colors)?);
+            let (cell, placeholder) = self.read_cell(colors)?;
+            if let Some(placeholder) = placeholder {
+                placeholders.push(out.len() as u16, placeholder);
+            }
+            out.push(cell);
         }
-        Ok(out)
+        Ok((out.into(), placeholders.done()))
     }
 
     fn cell_get<T>(&self, data: GhosttyRenderStateRowCellsData, out: &mut T) -> GhosttyResult {
@@ -532,7 +583,7 @@ impl RenderState {
         unsafe { ghostty_render_state_row_cells_get(self.cells, data, (out as *mut T).cast::<c_void>()) }
     }
 
-    fn read_cell(&self, colors: &FrameColors) -> Result<Cell, Error> {
+    fn read_cell(&self, colors: &FrameColors) -> Result<(Cell, Option<placeholder::Cell>), Error> {
         let mut raw: GhosttyCell = 0;
         check(
             "row_cells_get(RAW)",
@@ -592,12 +643,16 @@ impl RenderState {
             (fg, bg)
         };
 
-        let text = if matches!(width, CellWidth::SpacerTail | CellWidth::SpacerHead) || attrs.contains(Attrs::INVISIBLE)
-        {
-            String::new()
-        } else {
-            self.read_text()?
-        };
+        let mut text =
+            if matches!(width, CellWidth::SpacerTail | CellWidth::SpacerHead) || attrs.contains(Attrs::INVISIBLE) {
+                String::new()
+            } else {
+                self.read_text()?
+            };
+        let placeholder = text.starts_with(PLACEHOLDER).then(|| {
+            let colors = (color_number(style.fg_color), color_number(style.underline_color));
+            placeholder::Cell::read(&std::mem::take(&mut text), colors)
+        });
 
         let underline = match ((u32::from(style.flags) & GHOSTTY_STYLE_UNDERLINE_MASK) >> GHOSTTY_STYLE_UNDERLINE_SHIFT)
             as GhosttySgrUnderline
@@ -612,7 +667,7 @@ impl RenderState {
         let underline_color = (underline != Underline::None)
             .then(|| style_color(style.underline_color, &colors.palette))
             .flatten();
-        Ok(Cell {
+        let cell = Cell {
             text,
             width,
             fg,
@@ -620,7 +675,8 @@ impl RenderState {
             attrs,
             underline,
             underline_color,
-        })
+        };
+        Ok((cell, placeholder.flatten()))
     }
 
     fn read_text(&self) -> Result<String, Error> {
@@ -666,6 +722,9 @@ impl Drop for RenderState {
         unsafe {
             if !self.cells.is_null() {
                 ghostty_render_state_row_cells_free(self.cells);
+            }
+            if !self.images_it.is_null() {
+                ghostty_render_state_image_iterator_free(self.images_it);
             }
             if !self.rows_it.is_null() {
                 ghostty_render_state_row_iterator_free(self.rows_it);

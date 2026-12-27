@@ -2,12 +2,8 @@
 //! DACLs on the run dir and the socket (AC-SEC-04/05); the boot facts and the detached spawn of the lifecycle.
 #![allow(unsafe_code)]
 
-use std::io::{self, Read, Write};
-use std::os::windows::io::AsRawSocket;
+use std::io;
 use std::path::Path;
-use std::sync::Arc;
-
-use windows_sys::Win32::System::IO::CancelIoEx;
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -34,32 +30,12 @@ use windows_sys::core::BOOL;
 use zookeepr_proto::layout::Env;
 
 use super::PathKind;
+pub use super::windows_socket::Stream;
 use crate::core::boot::{BootFacts, filetime_to_unix_ms, windows_boot_id};
 use crate::ipc::launch::detach::win;
 use crate::ipc::launch::{DaemonCommand, SpawnError};
 
 pub use uds_windows::UnixListener as Listener;
-
-/// One connected socket. Its clones share the one Winsock handle (no `WSADuplicateSocket`), so
-/// [`sys_shutdown`] can cancel the `recv`/`send` a reader or writer thread is blocked in on it.
-#[derive(Debug, Clone)]
-pub struct Stream(Arc<uds_windows::UnixStream>);
-
-impl Read for Stream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        (&*self.0).read(buf)
-    }
-}
-
-impl Write for Stream {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        (&*self.0).write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        (&*self.0).flush()
-    }
-}
 
 /// Windows has no uid: every caller is "the same user" here, and the user check is the ACL (see
 /// [`sys_bind_owner_only`] and [`sys_peer_uid`]).
@@ -82,17 +58,12 @@ pub fn sys_bind_owner_only(path: &Path) -> io::Result<Listener> {
 }
 
 pub fn sys_accept(listener: &Listener) -> io::Result<Stream> {
-    listener
-        .accept()
-        .map(|(stream, _)| Stream(Arc::new(stream)))
-        .map_err(wsa)
+    listener.accept().map(|(stream, _)| Stream::new(stream)).map_err(wsa)
 }
 
 /// Connects to `path`. A missing or stale socket file is `ConnectionRefused` (10061), never `NotFound` (S6).
 pub fn sys_connect(path: &Path) -> io::Result<Stream> {
-    uds_windows::UnixStream::connect(path)
-        .map(|stream| Stream(Arc::new(stream)))
-        .map_err(wsa)
+    uds_windows::UnixStream::connect(path).map(Stream::new).map_err(wsa)
 }
 
 /// Another handle on the same socket (shared, so a shutdown reaches every thread using it).
@@ -105,15 +76,9 @@ pub fn sys_send_buffer(_stream: &Stream, _bytes: usize) -> io::Result<()> {
     Ok(())
 }
 
-/// Shuts both directions down, then cancels whatever `recv`/`send` is pending on the socket: unlike Linux,
-/// Winsock's `shutdown` does not wake a thread blocked in `recv` on it, which then waited for the peer to hang up
-/// (a 2 s drain with idle clients). The cancelled call fails, which the reader and writer treat as the end.
+/// Shuts both directions down: a writer blocked on a full socket buffer and a reader blocked in `read` wake up.
 pub fn sys_shutdown(stream: &Stream) -> io::Result<()> {
-    let shut = stream.0.shutdown(std::net::Shutdown::Both);
-    // SAFETY: the socket handle is open while `stream` lives; a NULL OVERLAPPED cancels all its pending I/O, from
-    // any thread. Nothing pending (ERROR_NOT_FOUND) is fine.
-    unsafe { CancelIoEx(stream.0.as_raw_socket() as HANDLE, std::ptr::null()) };
-    shut
+    stream.shut_down()
 }
 
 /// The Winsock codes S6 measured, as the `ErrorKind`s the launcher and server match on: 10061 → `ConnectionRefused`

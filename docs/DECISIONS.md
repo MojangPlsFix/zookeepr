@@ -1,7 +1,7 @@
 # zookeepr — Decision record
 
 Status: **planning**, 2026-12-13. This file is authoritative. If a research doc in `docs/research/` disagrees with it, this file wins.
-`PLAN.md` explains the design and `ROADMAP.md` lists the work. Both follow these decisions.
+`ROADMAP.md` lists the work and follows these decisions. `PLAN.md` is the first design and is no longer kept up.
 Tags: **[user]** means the user decided it explicitly. **[default]** means a recommended default the user can still override.
 
 ## Product
@@ -9,7 +9,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | # | Decision |
 |---|---|
 | D1 | zookeepr is a local, terminal-first multiplexer for coding agents, inspired by Herdr (Rust/GPUI/libghostty) with selected Orca features (worktrees, usage). **[user]** |
-| D2 | Non-goals for v1: chat view, ACP, remoting (SSH machines, mobile, cloud, bots), MCP server, split panes, mods or plugins, an in-app diff/review UI, $-cost estimates, automatic worktree cleanup. **[user]** |
+| D2 | Non-goals for v1: chat view, ACP, remoting (mobile, cloud, bots; Linux servers over SSH come in alpha 6, user 2026-12-24, "Linux servers over SSH"), MCP server, split panes, mods or plugins, an in-app diff/review UI, $-cost estimates, automatic worktree cleanup. **[user]** |
 | D3 | Platforms: Windows 10 22H2 / 11 x64 with WSL2, and Linux x86_64 with glibc ≥ 2.35 on X11 and Wayland. macOS is untested; don't design it out. arm64 comes later. **[user]**/**[default]** |
 | D4 | Harnesses: Claude Code, Codex, OhMyPi (`omp`), Pi (`pi`), plus a plain shell. **[user]** |
 | D5 | Priorities, in order: correctness, then minimal/maintainable, then performance on weak hardware. "Runs on any potato." **[user]** |
@@ -19,24 +19,24 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | # | Decision |
 |---|---|
 | D6 | **Terminals survive closing the app.** Each environment runs a persistent **core daemon** (`zookeepr core serve`). The GUI (`zookeepr-app`) is only a client. **[user]** |
-| D7 | Environments are `native` (the Windows host or the Linux host) and `wsl:<distro>`, one daemon each. A WSL daemon runs **inside its distro** as a static-musl Linux binary. The app reaches it through `wsl.exe -d <distro> --exec <deployed>/zookeepr core connect`, a stdio⇄socket pump. A hidden, detached `zookeepr core keepalive` process per distro keeps the distro running exactly as long as its daemon. **The keepalive is the daemon's job, not the app's.** A WSL daemon started headless (by the CLI, with no app) launches its own Windows-side keeper through WSL interop (`wsl.exe -d <distro> --exec … core keepalive`, detached on the Windows side) before it reports a terminal as durable. If interop is unavailable, results carry `persistence: "degraded"` and the UI shows it. **[user, 2026-12-14, S5]** The keeper is launched through the distro init's interop server (`WSL_INTEROP=/run/WSL/1_interop`), never the daemon's inherited session `WSL_INTEROP`: a session socket is served by that session's `wsl.exe`, so the keeper would join the app's kill job and could not be relaunched once the session ends. `WSL_INTEROP` unset in the daemon's environment means interop is off (`degraded` at once); otherwise persistence is `degraded` until the keeper connects. See `docs/spikes/d-wsl.md` (P1, P2). |
+| D7 | Environments are `native` (the Windows host or the Linux host), `wsl:<distro>`, and since 2026-12-24 `ssh:<key>` (a Linux server, "Linux servers over SSH"), one daemon each. A WSL daemon runs **inside its distro** as a static-musl Linux binary. The app reaches it through `wsl.exe -d <distro> --exec <deployed>/zookeepr core connect`, a stdio⇄socket pump. A hidden, detached `zookeepr core keepalive` process per distro keeps the distro running exactly as long as its daemon. **The keepalive is the daemon's job, not the app's.** A WSL daemon started headless (by the CLI, with no app) launches its own Windows-side keeper through WSL interop (`wsl.exe -d <distro> --exec … core keepalive`, detached on the Windows side) before it reports a terminal as durable. If interop is unavailable, results carry `persistence: "degraded"` and the UI shows it. **[user, 2026-12-14, S5]** The keeper is launched through the distro init's interop server (`WSL_INTEROP=/run/WSL/1_interop`), never the daemon's inherited session `WSL_INTEROP`: a session socket is served by that session's `wsl.exe`, so the keeper would join the app's kill job and could not be relaunched once the session ends. `WSL_INTEROP` unset in the daemon's environment means interop is off (`degraded` at once); otherwise persistence is `degraded` until the keeper connects. See `docs/spikes/d-wsl.md` (P1, P2). |
 | D8 | The daemon owns: PTYs, the **authoritative libghostty-vt screen** for every terminal (it answers DA/DSR/OSC queries even with no GUI attached), the workspace model for its environment (projects, worktrees, terminal tabs), agent status, and usage readings for its environment. The app attaches only to terminals it shows (the visible tab plus an LRU of 2). On attach the daemon sends a VT repaint, then live bytes, and the app re-parses them for rendering. |
-| D9 | The app owns: the environment list and order, the selection, window geometry and UI prefs (`ui.json`), fonts, rendering, and `config.toml`. It also keeps a cached last snapshot per environment (`envs/native.json`, `envs/wsl-<hash8 of registration GUID, else of name>.json`; the logical id `wsl:<distro>` and its last-known name are stored inside the file, because `:` is not a valid Windows filename character), which it uses to draw stopped environments, the cross-environment AGENTS list, and the D42 boot rule. It pushes daemon-relevant settings, plus the known environment list, to each daemon on connect. Only one `zookeepr-app` instance runs at a time (`app.lock`). A second launch asks the running app, through the native core, to focus its window, then exits. |
-| D10 | Daemon lifecycle: any client autostarts the daemon detached (guarded by `spawn.lock`, then `core.lock`). It exits after **60 s with no live terminals and no clients**. Connections that identify as `keepalive` or `reporter` in the handshake don't count as clients; the roles exist for lifecycle accounting, not security. On Windows, terminal children run in a kill-on-close Job Object, so they never outlive their PTY holder (the daemon before 2026-12-19) as orphans. The app's own bridge job is `KILL_ON_JOB_CLOSE | BREAKAWAY_OK`. The daemon is always spawned detached with explicit breakaway, and its job membership is checked after launch. Falling back into the app's kill job is never accepted. On Linux, a `systemd-run --user` transient service gets an explicit, allowlisted bootstrap env (instance paths, env id) via `--setenv` and an instance-namespaced unit name. It keeps systemd's default cgroup cleanup; no `KillMode=process`. Crash-loop markers and lifecycle changes that affect resume eligibility are committed **synchronously, before any recovery spawn**; only cosmetic metadata is debounced. Terminals run in a PTY holder that outlives a core crash or upgrade (amended 2026-12-19, "PTY holder now"; was: no holder processes, no live handover); a terminal lost with its holder or a reboot is **auto-resumed**. **[user: auto-resume]** **[user, 2026-12-14, S5]** An outer launcher job that denies breakaway does not make the spawn fail: the daemon leaves the app's job and lands in the outer job. That is accepted; a daemon whose own job has `KILL_ON_JOB_CLOSE` reports `persistence: "degraded"` with the warning "terminals won't survive closing <launcher>". The app's own kill job is still never accepted (`breakaway_denied`), and neither is a launcher whose own job refuses breakaway. See `docs/spikes/d-wsl.md` (P4). |
-| D11 | Upgrades (terminals keep running across a restart since 2026-12-19, see "PTY holder now"): the daemon runs from a versioned copy (`…/zookeepr/core/<ver>-<hash8>/`). The app requires an **exact protocol match** (no N−1 support in v1; scope review). On a mismatch it offers "Restart core". An outdated core with 0 live terminals restarts silently, through an atomic daemon-side `restart_if_idle`. That call stops admitting new work first, then returns `busy` if any terminal, pending recovery, pending launch or mutation exists. With live terminals the app shows "Restart core (N terminals keep running)" (amended 2026-12-19, "PTY holder now"; was "…; agents resume") and never restarts silently. `hello`, `core status` and `core stop/restart` use a small **stable management envelope** that every protocol version accepts, so a client of any version can still stop or restart a mismatched core. |
-| D12 | **Runs in the background, like Spotify.** **[user]** Closing the window hides `zookeepr-app` to the **system tray** (Windows notification area; Linux StatusNotifierItem). The window and its GPU resources are destroyed, and the process stays as a small tray client that keeps receiving daemon events. The tray menu has Open, Quit (the app exits, the cores keep running) and "Quit and stop all terminals" (also a palette action); what else it tells is "The tray menu tells what is going on" (2026-12-22); what the last one asks and brings back is "Quit and stop all terminals says what ends, and it comes back" (2026-12-24). The app **starts at login in the background** by default (tray only, toggle `app.start_at_login`; a Windows `HKCU\…\Run` entry or Linux `~/.config/autostart/zookeepr.desktop`). After a reboot this resumes agents without opening the window (D41/D42). If no tray host exists (a bare Linux WM), closing the window quits the app as before, and the cores keep running. Closing a tab kills that terminal, after a confirmation if its agent is working or blocked. |
+| D9 | The app owns: the environment list and order, the selection, window geometry and UI prefs (`ui.json`), fonts, rendering, and `config.toml`. It also keeps a cached last snapshot per environment (`envs/native.json`, `envs/wsl-<hash8 of registration GUID, else of name>.json`, `envs/ssh-<key>.json`; the logical id and its last-known name are stored inside the file, because `:` is not a valid Windows filename character), which it uses to draw stopped environments, the cross-environment AGENTS list, and the D42 boot rule. It pushes daemon-relevant settings, plus the known environment list, to each daemon on connect. Only one `zookeepr-app` instance runs at a time (`app.lock`). A second launch asks the running app, through the native core, to focus its window, then exits. |
+| D10 | Daemon lifecycle: any client autostarts the daemon detached (guarded by `spawn.lock`, then `core.lock`). It exits after **60 s with no live terminals and no clients**. Connections that identify as `keepalive` or `reporter` in the handshake don't count as clients; the roles exist for lifecycle accounting, not security. On Windows, terminal children run in a kill-on-close Job Object, so they never outlive their PTY holder (the daemon before 2026-12-19) as orphans. The app's own bridge job is `KILL_ON_JOB_CLOSE | BREAKAWAY_OK`. The daemon is always spawned detached with explicit breakaway, and its job membership is checked after launch. Falling back into the app's kill job is never accepted. On Linux, a `systemd-run --user` transient service gets an explicit, allowlisted bootstrap env (instance paths, env id) via `--setenv` and an instance-namespaced unit name (not from an SSH login without linger, whose end would end it: 2026-12-24 "Linux servers over SSH"). It keeps systemd's default cgroup cleanup; no `KillMode=process`. Crash-loop markers and lifecycle changes that affect resume eligibility are committed **synchronously, before any recovery spawn**; only cosmetic metadata is debounced. Terminals run in a PTY holder that outlives a core crash or upgrade (amended 2026-12-19, "PTY holder now"; was: no holder processes, no live handover); a terminal lost with its holder or a reboot is **auto-resumed**. **[user: auto-resume]** **[user, 2026-12-14, S5]** An outer launcher job that denies breakaway does not make the spawn fail: the daemon leaves the app's job and lands in the outer job. That is accepted; a daemon whose own job has `KILL_ON_JOB_CLOSE` reports `persistence: "degraded"` with the warning "terminals won't survive closing <launcher>". The app's own kill job is still never accepted (`breakaway_denied`), and neither is a launcher whose own job refuses breakaway. See `docs/spikes/d-wsl.md` (P4). |
+| D11 | Upgrades (terminals keep running across a restart since 2026-12-19, see "PTY holder now"): the daemon runs from a versioned copy (`…/zookeepr/core/<ver>-<hash8>/`). The app requires an **exact protocol match** (no N−1 support in v1; scope review). On a mismatch it offers "Restart core" (not for a newer core on a server, 2026-12-24). An outdated core with 0 live terminals restarts silently, through an atomic daemon-side `restart_if_idle`. That call stops admitting new work first, then returns `busy` if any terminal, pending recovery, pending launch or mutation exists. With live terminals the app shows "Restart core (N terminals keep running)" (amended 2026-12-19, "PTY holder now"; was "…; agents resume") and never restarts silently. `hello`, `core status` and `core stop/restart` use a small **stable management envelope** that every protocol version accepts, so a client of any version can still stop or restart a mismatched core. |
+| D12 | **Runs in the background, like Spotify.** **[user]** Closing the window hides `zookeepr-app` to the **system tray** (Windows notification area; Linux StatusNotifierItem). The window and its GPU resources are destroyed, and the process stays as a small tray client that keeps receiving daemon events. Whatever ends or closes the UI leaves the cores and their terminals running, except the one `Quit zookeepr` (also a palette action): see "One Quit, which stops and comes back" (2026-12-26). What else the tray menu tells is "The tray menu tells what is going on" (2026-12-22). The app **starts at login in the background** by default (tray only, toggle `app.start_at_login`; a Windows `HKCU\…\Run` entry or Linux `~/.config/autostart/zookeepr.desktop`). After a reboot this resumes agents without opening the window (D41/D42). If no tray host exists (a bare Linux WM), closing the window quits the app as before, and the cores keep running. Closing a tab kills that terminal, after a confirmation if its agent is working or blocked. |
 
 ## Binaries, crates, toolchain
 
 | # | Decision |
 |---|---|
 | D13 | Two binaries. **`zookeepr`** is the CLI plus the `core serve\|connect\|keepalive\|stop\|restart\|status` modes. On Linux it is static musl with libghostty-vt linked statically; on Windows it links libghostty-vt as decided in D16. **`zookeepr-app`** is the GUI and uses the Windows GUI subsystem. The CLI name is `zookeepr` (not `zk`). **[user]** |
-| D14 | Cargo workspace with five crates: `ghostty-vt-sys` (FFI, committed bindings), `zookeepr-vt` (safe wrapper, the only FFI user), `zookeepr-proto` (frame codec plus message types; no I/O deps), `zookeepr` (bin: CLI + daemon; modules `pty`, `env`, `git`, `worktree`, `agent`, `usage`, `store`, `ipc`), `zookeepr-app` (bin: GUI; gpui-free view-model code in `src/vm/`, rendering in `src/ui/`). There is also a sixth, **test-only** crate, `zookeepr-testkit` (D18b), used as a dev-dependency only and never linked into a release binary. The app never depends on the `zookeepr` crate. **The app reaches every environment, the native one included, by spawning `zookeepr core connect` (a stdio frame pump; `wsl.exe -d <distro> --exec …` for WSL).** So endpoint resolution, autostart and the versioned-copy launcher exist only in the `zookeepr` crate, and the app has no socket code. |
+| D14 | Cargo workspace with five crates: `ghostty-vt-sys` (FFI, committed bindings), `zookeepr-vt` (safe wrapper, the only FFI user), `zookeepr-proto` (frame codec plus message types; no I/O deps), `zookeepr` (bin: CLI + daemon; modules `pty`, `env`, `git`, `worktree`, `agent`, `usage`, `store`, `ipc`), `zookeepr-app` (bin: GUI; gpui-free view-model code in `src/vm/`, rendering in `src/ui/`). There is also a sixth, **test-only** crate, `zookeepr-testkit` (D18b), used as a dev-dependency only and never linked into a release binary. The app never depends on the `zookeepr` crate. **The app reaches every environment, the native one included, by spawning `zookeepr core connect` (a stdio frame pump; `wsl.exe -d <distro> --exec …` for WSL, the system's `ssh` for a server).** So endpoint resolution, autostart and the versioned-copy launcher exist only in the `zookeepr` crate, and the app has no socket code. |
 | D15 | Threads and channels, **no tokio**. Each PTY gets a blocking reader thread that feeds that terminal's VT under a short per-terminal lock. The daemon has a small worker pool for git and HTTP. The app's UI thread owns the model and pulls dirty-row snapshots on coalesced wakeups. No work happens when idle. |
 | D16 | Toolchain: Rust **1.100.1** pinned in `rust-toolchain.toml`, edition 2024; libghostty-vt **1.1.0**; Zig **0.17.1** (pinned exactly; confirmed by S1). Linux builds libghostty-vt from source with `-Dcpu=baseline` (glibc for the app, musl for `zookeepr`). On Windows, libghostty-vt is the **official prebuilt `ghostty-vt.dll` plus its import lib** (`ghostty-vt-1.1.0-x86_64-windows-gnu.zip`), linked by MSVC with `+crt-static`, and the DLL ships beside both exes (S2 passed with this mode, so no Zig-built MSVC static lib and no Zig on Windows; MSVC can't link the GNU static lib). No VC++ redistributable is needed: the exes link the CRT statically and the DLL imports only OS DLLs (UCRT API sets). See `docs/spikes/a-ghostty.md#s2-windows`. |
 | D17 | Windows builds use the **native MSVC toolchain** on the Windows side, driven from WSL through interop, plus GitHub Actions. `cargo-xwin` is for `cargo check` only. **[user: most standard/compatible]** **[user, 2026-12-14]: Visual Studio 2026 everywhere**: the local toolchain is VS 2026 Build Tools 18.x (MSVC 14.5x, Windows 11 SDK 26100), and CI uses `windows-2025`, which carries VS 18 / MSVC 14.52 (runner-images#15373). Preflight finds the install with `vswhere`. |
 | D18 | CI: GitHub Actions on `ubuntu-24.04` runners (ubuntu-22.04 hosted runners retire 2027-04-17), building the glibc app inside a pinned Ubuntu 22.04 container so the glibc 2.35 baseline holds, plus a clean 22.04 smoke test; and `windows-2025` (Visual Studio 2026, MSVC 14.52; **[user, 2026-12-14]** VS 2026 everywhere, see D17; it replaced `windows-2022`). Steps: fmt, clippy `-D warnings`, tests, `cargo-deny`, notices check. Release profile: `lto = "fat"`, `codegen-units = 1`, `strip = true`. |
-| D18a | **Mutation testing** checks that the tests are good, not just green. **[user]** It uses `cargo-mutants` **27.1.0** with `cargo-nextest` **0.9.152** (M0.B10 pins, re-checked when B10 runs). **Scope:** `zookeepr-proto`, the pure logic modules of `zookeepr` (state machines, classification, retry/backoff, status and completion generations, git porcelain parsing, path and socket resolution, usage scheduling, CLI envelope and error mapping) and the app's gpui-free logic modules (the view models `src/vm/*.rs`, including `vm/attention.rs`, the reconnect backoff `vm/reconnect.rs` and the mirror LRU policy `vm/mirror_lru.rs`). `mutants.toml` excludes FFI (`ghostty-vt-sys`, the `zookeepr-vt` glue), platform syscalls, GPUI rendering code (covered by the UI pixel tests) and generated bindings. **Gates:** every PR runs `cargo mutants --in-diff` on Linux, and any *missed* mutant in changed code fails it (a *timeout* counts as caught). A nightly full run (sharded) keeps the caught ratio for in-scope code at or above 90 %, published as a report. Survivors may be silenced only with `#[mutants::skip]` plus a one-line reason comment, and every skip is listed in the report. **Self-validation:** the implementation agent runs `just mutants-diff` before calling a task done and treats a missed mutant like a failing test. The fix is a new or stronger test, never weaker code or a skip without a reason. |
+| D18a | **Mutation testing** checks that the tests are good, not just green. **[user]** It uses `cargo-mutants` **27.1.0** with `cargo-nextest` **0.9.154** (M0.B10 pins; `just deps-check` before every release, [below](#dependencies-before-every-release-user-2026-12-25)). **Scope:** `zookeepr-proto`, the pure logic modules of `zookeepr` (state machines, classification, retry/backoff, status and completion generations, git porcelain parsing, path and socket resolution, usage scheduling, CLI envelope and error mapping) and the app's gpui-free logic modules (the view models `src/vm/*.rs`, including `vm/attention.rs`, the reconnect backoff `vm/reconnect.rs` and the mirror LRU policy `vm/mirror_lru.rs`). `mutants.toml` excludes FFI (`ghostty-vt-sys`, the `zookeepr-vt` glue), platform syscalls, GPUI rendering code (covered by the UI pixel tests) and generated bindings. **Gates** (since 2026-12-25, "Development speed"): a PR that is ready for review runs `cargo mutants --in-diff` on Linux over the modules of `ci/mutants-critical.txt`, and any *missed* mutant in their changed code fails it (a *timeout* counts as caught). A weekly full run on `main` (sharded) keeps the caught ratio for in-scope code at or above 90 %, published as a report; a release uses the last good one. Survivors may be silenced only with `#[mutants::skip]` plus a one-line reason comment, and every skip is listed in the report. **Self-validation:** whoever changes a module of that list runs `just mutants-diff` and treats a missed mutant like a failing test. The fix is a new or stronger test, never weaker code or a skip without a reason. |
 | D18b | **End-to-end and complex integration tests** are a first-class suite. **[user]** **Integration tests** check one subsystem against real dependencies: real git repos, real PTYs, a real daemon process, real sockets and the filesystem under an isolated `ZOOKEEPR_HOME`, with fake harnesses (scripted programs that emit OSC 7501 and session ids) instead of real agents. **E2E tests** drive whole user journeys across process boundaries: `zookeepr-app` (headless test window), the per-environment daemons, `core connect` bridges, and the `zookeepr` CLI as called from inside a managed terminal. They cover daemon crash or restart with auto-resume, app close and reopen with live terminals, upgrades, and on Windows the native + WSL topology. A journey catalogue (`docs/testing/E2E.md`) maps every journey to its acceptance criteria. They run per PR on Linux (fast tier) and Windows, and nightly in full, including the WSL journeys on GitHub's Windows runner under WSL1, with the WSL2-only steps run locally before each release (2026-12-17). Flaky tests are quarantined with an issue link, never retried silently. |
 | D19 | License **Apache-2.0**, so Herdr code can be copied with attribution. `THIRD-PARTY-NOTICES` is generated by `cargo-about`, plus a `licenses/` folder for the fonts, libghostty-vt and ConPTY. **[user]** |
 
@@ -46,8 +46,8 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 |---|---|
 | D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.25.261221001** (since 2026-12-23, [below](#agent-decision-2026-12-23-conpty-125); before it 1.24.260710001, Herdr's tested pin, confirmed by S4): OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". See `docs/spikes/c-conpty.md`. |
 | D21 | Shell integration is on by default (one global switch, `[shell_integration] enabled`): OSC 7 (cwd) and OSC 133 (prompt/command) for bash, zsh, fish and pwsh, plus a cwd prompt for cmd. Existing prompt hooks are preserved. |
-| D22 | Terminal env: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, plus `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH). No worktree path variables; `zookeepr worktree current` answers that. Stale `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` and `GHOSTTY_*` are stripped. |
-| D23 | Defaults for weak machines: scrollback 10,000 lines / 8 MiB per terminal (in the daemon), kitty graphics off, no cursor blink, no ligatures, 64 KiB read buffer. A viewer that falls more than 4 MiB of live output behind gets a fresh repaint, not the backlog. Scrollback stays **in memory only**; screens are never written to disk. **[default]** |
+| D22 | Terminal env: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, plus `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH), and the three `PI_*` variables of "Pictures in the terminals" (2026-12-25). No worktree path variables; `zookeepr worktree current` answers that. Stale `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` and `GHOSTTY_*` are stripped. |
+| D23 | Defaults for weak machines: scrollback 10,000 lines / 8 MiB per terminal (in the daemon), kitty graphics off (amended 2026-12-25: on, see "Pictures in the terminals"), no cursor blink, no ligatures, 64 KiB read buffer. A viewer that falls more than 4 MiB of live output behind gets a fresh repaint, not the backlog. Scrollback stays **in memory only**; screens are never written to disk. **[default]** |
 | D24 | Default Windows shell: pwsh 7 if installed, else Windows PowerShell. Default WSL/Linux shell: the user's login shell. **[default]** |
 
 ## UI
@@ -85,7 +85,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D38 | Status comes from **OSC 7501 (Program Status Protocol) only**, parsed by libghostty-vt in the daemon, with the `OSC 7501;?` probe answered. No hooks are installed in v1 for status (**[user, 2026-12-19]** session hooks that only report a hand-typed agent's session for resume are installed; see User decisions 2026-12-19). Lifecycle follows the spec: working and blocked are cleared on process exit or OSC 133 A; done and error stay until seen (**[agent, 2026-12-20]** a shell tab's agent that ended, and a program lost with its terminal, take the rest of their status along; see Agent decisions 2026-12-20). An omp-specific OSC 133 deviation is allowed only if M3 testing proves it necessary. Only root records are shown; child `id` records are ignored. The sanitized `msg` is kept for tooltips and attention rows. The daemon tracks a **completion generation**, which advances only on an actual result (`done`, `error`, or `idle` after `working` from harnesses that never report done). It does not advance on `working → blocked`. `agent wait --until turn-end` waits on that generation and returns the reason (`done`, `error`, `interrupted`, `blocked`, `exited`). |
 | D39 | Display states are working, blocked (blocked, or error not yet seen), done (unseen), and idle. An interrupted run (`working → idle`) shows idle, never done. Seen `done` and `error` become idle. "Seen" is stored in the daemon. An unseen result stays when its session is resumed (agent, 2026-12-23, "An unseen result outlives a resume"). There is no "Clear status" action. |
 | D40 | Agents run as the PTY's direct program, through a login-shell wrapper on Unix/WSL so PATH and env match. On Windows, zookeepr resolves the real `.exe` (or the node entry point) instead of a `.cmd` shim. If only a shim exists and the prompt exceeds cmd.exe limits or can't be encoded, the spawn fails with `prompt_too_long` / `prompt_unencodable`. zookeepr generates session IDs: `claude --session-id <uuid>` / `--resume <uuid>`, and `pi`/`omp --session-id <id>` (open-or-create). For Codex, the thread id is taken from Codex's own per-pane OSC 7577 saved-chat registration where the installed version emits it (openai/codex#66383; verify in M3). Only the validated UUID is extracted; reported argv and cwd are never executed (**[user, 2026-12-20]** amended: an authenticated OSC 7577 record of any program, Codex included, resumes its terminal with the reported argv and cwd, and the Codex id comes from that record's `codex resume <uuid>`; see User decisions 2026-12-20 "Programs resume through OSC 7577"). Otherwise it resumes with `codex resume --last` in that worktree, labelled ambiguous, and two panes are never bound to the same guessed id. Codex gets `--no-daemon` if supported. The initial prompt is passed as argv, never typed into a terminal that may not be ready. |
-| D41 | **Auto-resume** (amended 2026-12-23: agents whose harness has a newer version may be updated first, see "Agents are updated before their sessions come back") happens on daemon start for terminals that were lost (reboot, a PTY holder that died, "Quit and stop all terminals" since 2026-12-24; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** **[user, 2026-12-20]** A terminal whose program reported an authenticated OSC 7577 record resumes that command first, before the table and the hand-typed agent (User decisions 2026-12-20 "Programs resume through OSC 7577"). |
+| D41 | **Auto-resume** (amended 2026-12-23: agents whose harness has a newer version may be updated first, see "Agents are updated before their sessions come back") happens on daemon start for terminals that were lost (reboot, a PTY holder that died, `Quit zookeepr` and `zookeepr core stop` since 2026-12-26; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** **[user, 2026-12-20]** A terminal whose program reported an authenticated OSC 7577 record resumes that command first, before the table and the hand-typed agent (User decisions 2026-12-20 "Programs resume through OSC 7577"). |
 | D42 | WSL after a reboot: when the app starts (normally at login, in the tray, per D12), it boots only the distros that had live agent terminals, plus the selected environment. The daemons themselves are never registered to autostart; the tray app starts them. **[default]** |
 
 ## Agent control (agents drive the app)
@@ -94,7 +94,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 |---|---|
 | D43 | The `zookeepr <noun> <verb>` CLI talks JSON over the **local socket of its own environment's daemon**, so it works with the window closed. Inside WSL it talks to the in-distro daemon directly, with no relay. v1 commands address only the caller's own environment. Responses: `{ok:true,result}` / `{ok:false,error:{code,message,hint?}}`. Exit codes: 0 ok, 1 command error, 2 usage error, 3 transport error. IDs are opaque `p_…`, `w_…` and `t_…`. Inside a managed terminal (`ZOOKEEPR_SOCKET` is set), the CLI **never autostarts a daemon**. If the socket is unreachable (`ENOENT`, `ECONNREFUSED`, `EACCES` or `EPERM`, as a sandbox would cause), it exits 3 with `sandbox_denied` and a hint to retry with escalated permissions. This stops a sandboxed agent from starting a second daemon. |
 | D44 | v1 commands: `status`, `project add\|list\|remove\|rename`, `worktree list\|current\|create\|remove\|rename\|move`, `group create\|rename\|remove`, `terminal new\|list\|send\|read\|close`, `agent spawn\|list\|send\|output\|wait\|resume [<id>\|--all]\|update [--check] [<harness>…\|--all]` (`wait` has one mode: `--until turn-end`, which returns the reason), `notify`, the hidden internal `usage report-claude` (the statusline reporter: reads stdin, forwards to the daemon, prints the chained statusline), `skill`, and `core serve\|connect\|keepalive\|stop\|restart\|status`. CLI-created tabs never steal focus unless `--focus` is given. `worktree create` takes `--branch` (new), `--from <ref>`, `--existing <local|remote branch>`, `--agent` and `--prompt`. It returns at once. If the branch is already checked out somewhere, it returns that worktree (D33a). Cross-process UI requests (`app.activate`, `focus_requested`) go through the native core to the attached app and are dropped if none is attached. **OSC 52 clipboard writes are disabled in v1.** |
-| D45 | Socket: Linux/WSL uses `$ZOOKEEPR_SOCKET`; else `$XDG_RUNTIME_DIR/zookeepr/core.sock`, but only if that dir is owned by us, mode 0700, and **not under `/mnt/wslg`** (WSLg shares it across distros); else an owner-checked 0700 dir under `$XDG_STATE_HOME/zookeepr/run/`. Windows uses AF_UNIX via `uds_windows =1.2.1` (confirmed by S6) at `%LOCALAPPDATA%\zookeepr\run\core.sock`. The longest supported `%LOCALAPPDATA%` is **84 bytes** (83 under the 106-byte path margin). On Windows a missing or stale socket file returns `ConnectionRefused` (10061, never `NotFound`), and binding over an existing file returns `AddrInUse` (10048); M1.D5 must handle both. Trust is same-user only (0700 dir + `SO_PEERCRED` on Unix, user-only ACL on Windows created with the directory and compared by SID), never TCP, no token. See `docs/spikes/e-uds.md`. |
+| D45 | Socket (a core started from an SSH login without linger takes the state dir, 2026-12-24 "Linux servers over SSH"): Linux/WSL uses `$ZOOKEEPR_SOCKET`; else `$XDG_RUNTIME_DIR/zookeepr/core.sock`, but only if that dir is owned by us, mode 0700, and **not under `/mnt/wslg`** (WSLg shares it across distros); else an owner-checked 0700 dir under `$XDG_STATE_HOME/zookeepr/run/`. Windows uses AF_UNIX via `uds_windows =1.2.1` (confirmed by S6) at `%LOCALAPPDATA%\zookeepr\run\core.sock`. The longest supported `%LOCALAPPDATA%` is **84 bytes** (83 under the 106-byte path margin). On Windows a missing or stale socket file returns `ConnectionRefused` (10061, never `NotFound`), and binding over an existing file returns `AddrInUse` (10048); M1.D5 must handle both. Trust is same-user only (0700 dir + `SO_PEERCRED` on Unix, user-only ACL on Windows created with the directory and compared by SID), never TCP, no token. See `docs/spikes/e-uds.md`. |
 | D46 | Wire frame `[u32 stream LE][u8 kind][u32 len LE][payload]` (Herdr's), payload ≤ 16 MiB. Stream 0 carries JSON messages and events; attach streams carry DATA with byte credits. Protocol version goes in the handshake. A repaint is a **first-class ordered operation** (`PAINT_BEGIN` … `PAINT_END`). The mirror is replaced fresh, and input is held until `PAINT_END`. A recovery repaint has no history. Only one repaint is outstanding at a time, and it doesn't count toward the live-backlog limit. The daemon enables libghostty-vt **continuation tracking**, captures the repaint and parser continuation at the same byte boundary, and appends the continuation last, so a split escape or UTF-8 sequence is never orphaned. **Only the active GUI attachment sets a terminal's size.** A resize is serialized with VT writes and followed by an ordered size-applied marker before any post-resize DATA. CLI reads never resize. Logical input (paste, `terminal send`) is admitted all-or-nothing up to a size cap, with an explicit rejection event. When either end of a bridge closes, the bridge shuts down both directions. |
 | D47 | Agents learn the commands from a stub `SKILL.md` in `~/.claude/skills/zookeepr/` and `~/.agents/skills/zookeepr/`. **Nothing is written before the user agrees.** **[user, 2026-12-22]** The stub and the session hook (User decisions 2026-12-19) are one setup per agent: the **Agents page** (opened from the rail's settings button or the palette action "Manage agents"; the settings button opens the palette filtered to settings actions: Open config, Manage agents, Open logs folder) lists, per environment, each harness found there with one status (Not set up / Set up / Setup outdated / Edited by you / Setup failed) and one action, Set up, Update setup or Remove; see "Skill and session hook are one thing" in User decisions 2026-12-22. Each environment's daemon writes its files (marker-managed), and files it didn't write are never overwritten. CLI: `zookeepr skill install\|remove [--target claude\|agents]` acts on the caller's environment. The stub tells the agent to run `zookeepr skill`, which prints the version-matched guide. Repos are never touched. No MCP. |
 
@@ -104,7 +104,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 |---|---|
 | D48 | **Match Orca, plus a manual reload.** **[user]** Sources: Claude uses the live `rate_limits` from a launch-scoped statusline injected via `--settings`. It chains only a **user-scoped** statusline. If the repo's project or local settings define one, zookeepr doesn't inject (it never runs repo commands, D34), and polling covers that project. plus `GET api.anthropic.com/api/oauth/usage`. Codex uses `GET chatgpt.com/backend-api/wham/usage` with the existing token. We deliberately differ from Orca here: no automatic `codex app-server` fallback, because app-server may refresh tokens, which would break D51. Copilot uses `gh api /copilot_internal/user`, falling back to Copilot CLI's `copilot-user-cache.json`. |
 | D49 | Usage runs in **each environment's daemon**, which reads that environment's credentials locally, so no UNC paths are used. Only token-free readings reach the app. The app shows the selected environment's accounts. |
-| D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). The app's own release check is a separate request with its own switch (D55, "Update notice", 2026-12-22). |
+| D50 | Network polling is **on by default** (Orca parity), with per-provider switches only: no master switch and no disclosure notice (scope review). A manual refresh is always allowed. Polls run every 15 min and only while the window is visible and focused. On focus, refetch if the data is ≥ 5 min old. Backoff runs 30 s → 15 min and honours `Retry-After`. Manual reload (↻ or the palette action) needs ≥ 30 s between requests, joins any fetch in flight, and honours `Retry-After`. The version check of the installed agents is a separate daily request with its own switch (User decisions 2026-12-22). The app's own release check is a separate request with its own switch (D55, "Update notice", 2026-12-22; every hour, 2026-12-24). |
 | D51 | Tokens are never refreshed, stored or logged. Credentials only go to hard-coded provider hosts, with redirects off and an honest `User-Agent: zookeepr/<ver>`. Errors hide the value; details go in the tooltip. **Display like Orca** **[user]**: each provider shows its icon and a percentage (the most constrained window). Clicking opens a detail popover with all windows, reset times, account, last update and ↻ reload. Where there is space, a short text line (`5h 42% · wk 18%`) is shown instead of just the percentage. Thresholds: warn at ≥ 80 %, critical at ≥ 90 %. HTTP uses `ureq` 3 with rustls and the aws-lc-rs provider (since 2026-12-23, [below](#agent-decision-2026-12-23-tls-on-aws-lc)); before it ring. |
 
 ## Persistence and paths
@@ -769,8 +769,10 @@ From the wave20 review council; they refine the user decisions "Harness session 
   after the kill grace) and exits, instead of keeping a process and a PTY per program forever. A connected core
   keeps running it, and the check repeats when that core leaves. The holder notices through one watch of its own
   private run dir (inotify on Linux, a change notification on Windows), which costs nothing while idle (D15) and
-  watches no project or worktree, so D36's "no fs watchers" (status refresh) is untouched; where the watch cannot
-  start, the holder runs as before. **Not done**: a reachable holder never times out (it waits for the next core,
+  watches no project or worktree, so D36's "no fs watchers" (status refresh) is untouched. It watches only while no core is
+  connected (agent, 2026-12-26): Linux gives a user 128 inotify instances for all his programs together, and one per
+  holder left none for the settings file of an app when three test suites ran. Where the watch cannot start, the holder
+  runs as before and tries again when the next core leaves. **Not done**: a reachable holder never times out (it waits for the next core,
   however long), and a home moved elsewhere is not noticed.
 - **Test runs audit their PTY holders** (agent): `just test-unit`, `just test-int` and `just e2e` end with
   `ci/holder-audit.sh` (`zk-holder-audit`, testkit). A holder started during the run whose test home is gone, or
@@ -999,6 +1001,20 @@ From the user's request for commit rules "so things like lint do not fail on Git
 - The browser companion is follow-on direction, not an alpha or v1 release gate. D2 still excludes remoting from v1, and D45's
   same-user local core socket stays unchanged. Start with a single-user loopback companion; private remote
   hosting requires a separate security decision. See [the browser roadmap](ROADMAP.md#browser-companion).
+- **One web app for the browser and the phone, no APK or other native app first** (user, 2026-12-25). It follows alpha 7;
+  Windows machines as servers come after it. A device signs in by a QR code that zookeepr shows, as Orca pairs a phone,
+  and each device's access can be taken back.
+- **No cloud** (user, 2026-12-25): no relay, account or server of ours. zookeepr serves the app itself, off until the
+  user turns it on. Away from home the user brings an own VPN (Tailscale, WireGuard); the guide says how.
+- **What was planned as alpha 7 ships in alpha 6** (user, 2026-12-25): one release instead of two in a day. Where a section of that day
+  says "alpha 7", it means alpha 6; the web app is the next one.
+- **The page is built with SolidJS and TypeScript** (user, 2026-12-25: "maybe we should use some framework", "ok plan that in"),
+  not by hand as in the trial of `spikes/w-web.md`, whose other findings stand: libghostty on the PC sends rows of text, no
+  xterm.js. (Agent) Vite builds it into the program, so a user needs nothing; no Tailwind, colours and sizes come from
+  `ui-spec.toml`; few packages, pinned, none younger than 7 days.
+- **Planned until the user says otherwise before it is built** (agent's proposals, told to him on 2026-12-25): a signed-in phone may
+  answer agents; at home without a VPN the page says that it is safe from listeners, not from an attacker in the Wi-Fi;
+  notifications through Google's or Apple's service only when he turns them on; it works while the PC runs.
 
 ## Scope review (user, 2026-12-14)
 
@@ -1065,7 +1081,8 @@ None.
 ## User decision (2026-12-22): SSH servers are planned after the alpha
 
 - **Remote servers over SSH are planned for after the first alpha, before the browser companion; Windows machines follow
-  Linux servers and start with a spike** (user). D2 still holds for the alpha: no remoting ships in it.
+  Linux servers and start with a spike** (user). D2 still holds for the alpha: no remoting ships in it. (Since 2026-12-24
+  they are planned for alpha 6, "Linux servers over SSH".)
 
 ## Agent decision (2026-12-22): every nightly test job gates a tag
 
@@ -1203,7 +1220,7 @@ job blocks the release.
     goes when a tab, a worktree or an environment is shown; results under it do not count as seen. `Open settings`
     (`settings.open`) is a palette action without a default chord. `Reset` shows while the value is not the default or is
     wrong. Memory is in MiB. Leaving a field saves a right value. A clash is refused, not swapped: the other action is set
-    to `None` first.
+    to `None` first (since 2026-12-27: its shortcut is removed first).
   - What a control asks for is worked out on the file as it is at the write, and again when another program saves in
     between, also while Windows waits for one that holds the file (agent): hiding a distro changes the list as it is then,
     a clash of shortcuts is looked for there, and an edit from outside applies even when the page's own is refused. Distros
@@ -1385,11 +1402,11 @@ job blocks the release.
       `core.log` still names it.
     - The page now fits the smallest window: narrower than its 736 px it puts a row's status and action below the name.
 - **Update notice** **[user]** (amends D55, D50's network rule and `docs/security.md`; AC-PKG-30 to 32, AC-PKG-08,
-  AC-RAIL-24, AC-STATE-27). The app asks GitHub for the newest release at its start and once a day, tells about a newer one
-  once as a notification, and shows it on the rail until it runs, with the release's "In short" and **Update now**.
+  AC-RAIL-24, AC-STATE-27). The app asks GitHub for the newest release at its start and every hour (2026-12-24; a day before), shows a newer one
+  on the rail until it runs (never as a notification, user, 2026-12-25), with the release's "In short" and **Update now**.
   Nothing is installed without that click; after an update the app shows "In short" once. `[app] check_updates = false`
   (`Check for updates` on the settings page) turns the check, and with it the notice, off.
-  - The request is a plain `GET` of the public release list with `User-Agent: zookeepr/<version>`: no account, no id,
+  - (When it asks, and what: amended by "The update check every hour and by hand", 2026-12-24.) The request is a plain `GET` of the public release list with `User-Agent: zookeepr/<version>`: no account, no id,
     nothing about the machine. It is silent when it fails. The next one is 24 hours after the last answer: one timer, no
     polling in between (D15). (agent) A window that gains focus asks as well when the last check failed at least 5 minutes
     ago (an app started at login is often there before the network) or the timer slept through the day. A pre-release
@@ -1401,7 +1418,7 @@ job blocks the release.
     signature waits for signing (D55).
   - (agent) **The release's own installer does the work** (`install.sh --update DIR`, `install.ps1 -Update DIR`), as in an
     update by hand, so there is one place that knows the layout. The app only downloads and checks, through
-    `zookeepr update check|fetch` (hidden): the HTTP client stays in the `zookeepr` crate (D14).
+    `zookeepr app-update check|fetch` (hidden): the HTTP client stays in the `zookeepr` crate (D14).
   - (agent) **Linux installs before the app quits**: running files can be replaced, so a failure shows in the window that
     asked, and the app then restarts itself. `install.sh` now copies every file beside its target first and renames them
     only once all are there, so a full disk leaves the old version whole; an update also refuses programs that do not
@@ -1689,8 +1706,9 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
 - **Top to bottom** (user, 2026-12-22): the agents that need the user, at most three, longest waiting first, then `+N more`,
   each with its name, project and worktree; a click opens that tab, as a toast does. One line of counts, such as
   `3 working · 1 done`. One line with each provider's tightest limit (`Claude 42 % · Codex 82 %`) from the readings already
-  there: opening the menu asks nobody. Then Open zookeepr, Settings and `Update to <version>` when there is one, then
-  `Quit (terminals keep running)` and `Quit and stop all terminals (N)`, so the difference is in the words.
+  there: opening the menu asks nobody. Then Open zookeepr, Settings and `Update to <version>…` when there is one, then
+  `Quit (terminals keep running)` and `Quit and stop all terminals (N)`, so the difference is in the words (one `Quit zookeepr
+  (stops terminals)` since 2026-12-26).
 - **The icon** gets a small mark while an agent needs the user, and its tooltip the counts (user, 2026-12-22). Agents of every
   connected environment count, as the rail's badges do. Never by a timer; names follow the rule for hidden characters.
 - **An agent's name is its program's**, as in a toast's last line: `Claude Code · zookeepr › ui-mockups` (agent, 2026-12-23).
@@ -1706,7 +1724,7 @@ Amends D12, AC-TRAY-02 and AC-TRAY-20: the menu held only Open, Quit and Quit an
   included, are the rows above the line, so only the tooltip counts them: `zookeepr · 2 blocked · 3 working · 1 done`.
 - **The limits are those of the environment shown last**, as on the rail (D49), and follow `show_remaining`. A provider in error
   has no number and is left out (agent, 2026-12-23).
-- **`+N more` opens the window**, whose Attention section lists them all. `Update to <version>` opens the update card and does
+- **`+N more` opens the window**, whose Attention section lists them all. `Update to <version>…` opens the update card and does
   not start the update: that ends the app, and the card says what is new. Settings from the tray closes a palette or dialog
   that is open in the window as Cancel, as going to another environment does (agent, 2026-12-23). A question about the
   agents (their setup, their update before they resume) closes unanswered and is asked again once the page closes: over the
@@ -1843,6 +1861,9 @@ Amends D39 and "Agent decisions (2026-12-20): status of an agent that is gone" (
 
 ## Quit and stop all terminals says what ends, and it comes back (user, 2026-12-24)
 
+(There is one Quit since 2026-12-26, which asks less: "One Quit, which stops and comes back". What is said here of how a stop
+comes back still holds.)
+
 Amends D12, D41 and the copy of 2026-12-14. AC-MODAL-40, AC-RESUME-39, AC-TRAY-03, AC-CORE-43. The user had picked the item where
 he wanted `Quit`, confirmed, and his agents did not come back: the dialog only said that every terminal stops.
 
@@ -1853,7 +1874,7 @@ he wanted `Quit`, confirmed, and his agents did not come back: the dialog only s
   plain Quit, and `Stop all terminals`.
 - **What it stopped comes back at the next start** (user, 2026-12-24), by the rules that hold after a restart of the PC (D41):
   the same tabs, agents with their session, hand-typed ones inside their shell, shells as shells, `[resume]` and the question
-  about updates respected. `zookeepr core stop`, the uninstallers, a tab the user closes and an agent he ends stay as they
+  about updates respected. `zookeepr core stop` (until 2026-12-26), the uninstallers, a tab the user closes and an agent he ends stay as they
   are: nothing of theirs comes back by itself.
 - **How** (agent, 2026-12-24): the app sends `core.stop {resume: true}`, a field added to the frozen envelope. Its core records
   the terminals as `lost` instead of `stopped{user}` before it answers, then ends them and their PTY holders. `lost` is what a
@@ -1934,7 +1955,7 @@ installed automatically" (2026-12-19), which decided the same for agents typed i
     know (D53) and would not start at all.
   - Left as it is: an id that is no UUID cannot go on the `kind` (alpha.4 would refuse it), so such a report stays valid after that core went
     on. Claude Code, Codex and omp use UUIDs. Two tabs that show one conversation both open it under alpha.4, which has no guard for it.
-- **`zookeepr core stop` without a core** (agent) marks what the next start would bring back as `stopped{user}`: after "Quit and
+- **`zookeepr core stop --no-resume` without a core** (agent; the flag is of 2026-12-26) marks what the next start would bring back as `stopped{user}`: after "Quit and
   stop all terminals", and so after an uninstall and a reinstall, nothing comes back by itself (AC-RESUME-07). That covers records a
   crash or a reboot left as `running` too. It holds `spawn.lock` and `core.lock` meanwhile, as a launcher and a core do: it waits up to 15 s for a
   core that starts or still ends, and stops one that serves by then. It starts none, and the answer and exit code stay
@@ -1968,3 +1989,915 @@ details are the agent's. Amends D7 and D10; AC-WSL-60.)
 - **Terminals already running keep their old variable** until they are closed, also across the update: what they start still ends
   with the app whose bridge started their core. Once that app is gone, so is its socket, and WSL itself goes to the init's.
   A terminal opened after the core restarted has the new variable.
+
+## Linux servers over SSH (user and agent, 2026-12-24)
+
+(The user: Linux servers over SSH come in alpha 6, and work starts now. Everything below is the agent's, 2026-12-24, and the
+user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and measurements: `docs/spikes/f-ssh.md`.)
+
+- **An environment can be a Linux x86_64 server**, id `ssh:<key>`. The key is the entry's name in `config.toml`
+  (`[servers.<key>]`): 1 to 32 of `a-z`, `0-9` and `-`, made once and never changed, so a new address or name keeps its order,
+  selection and snapshot. `[shell]` is not sent to a server, whose core finds its shell itself.
+- **The connection says which environment something belongs to, never the core** (AC-ENV-24). A core on a server calls itself
+  `native`. An id this build does not know is no environment, and is never taken for this computer.
+- **The system's `ssh` makes the connection**, one per server, for deploy and bridge together: `ssh.exe` of Windows by its
+  absolute path, the first `ssh` on `PATH` on Linux, 8.5 or newer. Keys, agent, config, jump hosts and known hosts are its own.
+  zookeepr stores no password, passphrase or key and writes no `known_hosts`.
+- **No SSH agent and no port is forwarded**, also where the user's config asks for it. A forwarded agent lets a server use the
+  user's keys as long as he is connected; `git push` there needs a login of its own.
+- **Only a click may ask.** Automatic connects use `BatchMode=yes`. Questions come through `SSH_ASKPASS`. An unknown host is
+  accepted only by the user, by its fingerprint; a changed one is never accepted from the window. A refused sign-in is not
+  repeated.
+- **A core started from an SSH login outlives it**: with linger as a user unit, else by `setsid` with its run dir in the state
+  dir, its PTY holders the same way. Where the server ends a user's processes at logout, the core says `degraded`, and the app
+  offers to turn linger on. That changes a setting of the server, so it happens only on that click; where it is not allowed,
+  the command is shown.
+  (Agent, slice A:) "From an SSH login" is `SSH_CONNECTION`, on Linux and not in WSL. The core and its terminals carry it on as
+  `ZOOKEEPR_SSH_LOGIN=1`, without the client's address, so holders and a `core restart` typed in a terminal start the same
+  way; a caller inside a unit of the user's manager starts a unit, since a `setsid` child would end with the caller's.
+  - *A run dir moves only when nothing runs in it*: whoever comes finds the core, or the holders of a dead one, where they are,
+    and a starting core accepts either of its instance's two run dirs.
+  - *A state dir on a file system other hosts may share* (NFS, SMB, AFS, Ceph, Lustre, GPFS, BeeGFS, FUSE), or too deep for a
+    socket, holds no run dir: `$XDG_RUNTIME_DIR` does, which the core's session keeps. Two servers that share one home still
+    share one state, so only one of them runs a core at a time.
+  - *A core somebody at the server started* keeps its unit. When the app comes to it over SSH and there is no linger, the bridge
+    leaves a `core keepalive` in its login's session, which keeps the manager until the core ends. Where logind ends that too,
+    the core says `degraded` while such an app is there; a native app at that computer then sees it as well.
+  - *The click is one request, `core.linger`* (feature flag of the same name): the core runs `loginctl enable-linger` for its own
+    user, opens a scope in the user's manager and has systemd move itself, its holders and their programs there. Nothing is
+    stopped or resumed, so no session is lost or doubled; the earlier plan (linger, stop, start again) would have ended every
+    command. Every step may be repeated: refused, it answers with the command to type, and the same click finishes the job. A
+    program run with `sudo` belongs to root and stays in the session. When logind does not answer, the core says `degraded`.
+  - *Linger turned on by hand alone* helps what starts after it; the same click moves what already runs.
+- **After a restart of the server its agents wait until zookeepr connects.** Starting by themselves would need linger and a
+  service on every server, and they would work with nobody watching.
+- **A new `hello` of the same app closes its older connection**, so nothing typed before a cut arrives after it. (Agent:) the
+  app is one run of it and one of its environments, a random id in `Hello.app`, so neither two computers nor two entries
+  that reach the same core close each other's (slice E); a `hello` that
+  itself arrives late does not replace a newer connection. A refused connection is replaced too: it can still stop the core.
+  An app that is quit and started again during a cut has a new id, so what its earlier run typed may still arrive. Accepted: it
+  takes a cut, a quit and a start within the minutes the dead run's system keeps sending; a tab the new run attaches drops
+  the old input anyway, and a request that still runs is one the user made. An id kept in a file would close that gap, but two
+  computers with a copied state folder or disk image would close each other's connection for ever.
+- **What a server sends is shown and decides nothing on this computer**: none of its paths is opened or loaded here (AC-ENV-25),
+  it gets none of the app's errors (AC-ERR-07), and what waits for the app is limited. A program there raises the window or
+  changes the tab only while that server is selected, else its tab gets a mark: the focus catches what the user types.
+  (agent, 2026-12-24, slice D:)
+  - What waits from one link is limited to about 32 MiB, and its reader waits beyond that, whichever core it is: a core that
+    keeps to its windows never has more than a few MiB here. Waiting ends no link and loses nothing.
+  - A server's items have their turn only as long as a frame allows and while its output is parsed; the native core and the
+    distros go on as before.
+  - A terminal id belongs to one environment: the native core and the distros come first, then whoever has it.
+  - A server raises ten notifications at once, then one in 5 s.
+  - It shows a tab of its own, and raises the window, once in 30 s at most, and only while it is selected and nothing is open
+    over the terminal: a question of `ssh` is this computer's, and keeps the keys. Any other request is a mark.
+  - In the order of Attention an agent there has waited since this run of the app first heard from its server at most, so
+    none is first by claiming an old time. The age the user reads is the one the server gives; a time after now is now.
+  - The mark of a tab that asked for the focus is the glyph of a finished agent, until the tab is seen.
+  - A question that takes the keys (`Set up your agents?`, `Update agents before they resume?`) comes for a server only while
+    it is selected. A server neither clears the app's own errors nor activates the app.
+  - Records, texts, requests on their way and unread input have limits ten times over what a busy core reaches (AC-SSH-65).
+- **An older app never replaces a server's core**: with the same protocol it connects, with another it says that zookeepr on this
+  computer needs the update. Two computers can use one server.
+  Where a newer version was ever installed, an older app starts that one also when no core runs (`core/newest` on the server):
+  an older core cannot read a newer one's state, and two apps would otherwise replace each other's core after every restart.
+  Another binary of the same version is replaced as in a distro, since only a developer has two. (agent)
+- **How the connection is made** (agent, slice B): `/bin/sh` on the server runs `assets/ssh-connect.sh`, a readable script that
+  the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`. A
+  dead network ends a connection 12 to 18 s after its last sign of life (`ServerAliveInterval=6`, `ServerAliveCountMax=2`), and
+  `LogLevel=INFO` is set, since the reason of a failure is read from what `ssh` says. Where `sha256sum` is missing, POSIX
+  `cksum` finds a damaged copy; the connection itself protects it on its way. The three options `ssh` knows since 8.7 are left
+  out for an older one. `ZOOKEEPR_SSH_CONFIG=<file>` makes `ssh` use that config instead of the user's, for tests and trials.
+- **While a server is away** (agent, slice F):
+  - *One text and one button over the terminal*, with the next sensible step; the panel says "Not connected" and has a button
+    only where no banner tells why. An attempt of the app's own that needs an answer says "*name* needs you to sign in.", not
+    that a sign-in failed: nobody tried one.
+  - *The last reason stays until the server is connected.* The app's own attempts change neither the text nor the rail, or both
+    would flicker every few seconds; only an attempt the user started shows that it runs.
+  - *After 10 min it is tried every 5 min* instead of every 30 s, since each attempt is a new `ssh`. When the window gets the
+    focus or another environment is selected, a server that would wait longer than 5 s is tried at once and the waits start
+    again: that covers a PC that slept and a laptop without its network, without listening to the system for either. Measured
+    on Linux (release build, one server away, no window focus): at most 70 ms of CPU in 2 min for the app and its `ssh` while it
+    is tried every 30 s, then 10 to 30 ms for each attempt, and not one wake-up between two of them.
+  - *Nothing waits for a server*: not the start, not the questions about setting up agents or updating them, and not
+    `Quit zookeepr`, which stops none (2026-12-26).
+  - *What did not stop is a question* (user, 2026-12-24; since 2026-12-26 only about this computer, as servers are not stopped):
+    "*name* did not confirm the stop. What runs there may go on.", with `Quit` (focused) and `Keep zookeepr open`. Until the answer
+    nothing that stopped is started again, since a core that starts resumes the agents the user has just stopped. `Quit` ends the
+    app; keeping it open, also by closing the question or the window, connects everything again as after any loss. An environment
+    that fails to stop is named with its reason in the same question. (Agent:) without a window one opens for the question; a late
+    answer that leaves nothing running quits the app.
+  - *The offer after a logout warning* is one banner with "Keep them running". Where only an administrator may change it, it shows
+    the command, "Copy command" and "Try again", as the same request finishes the job.
+  - *The keys never go with a button that disappears.* A button that is gone after its click left the window without a focus, so no
+    shortcut worked until the next click; the terminal gets it now, in every environment.
+- **Files and links of a server** (agent, 2026-12-24, slice G):
+  - Pasted or dropped files and a pasted picture are sent to the server over its connection, and their paths there are pasted
+    as for a file dropped there. All of them or none: one that cannot go stops the paste, and the notice names it.
+  - Limits: 32 files, 1 GiB together (one file may be all of it), and 4 GiB of files for one terminal. (Raised 2026-12-27 from
+    8 MiB each and 64 MiB together, once there was progress and Cancel.) Only a part is in memory at a time, here and there, so
+    what is left as a bound is time and the server's disk. A clipboard picture is in memory as a whole: 64 MiB. Folders are refused.
+  - They go in parts (`terminal.put_part {id, total?, name?, data, last?}`), one at a time and one paste after the other per
+    server. A part starts at 1 KiB and grows to 512 KiB, or as far as it keeps the connection for 60 ms (200 ms until
+    2026-12-27), because a key typed meanwhile waits behind it. Its time is told apart from the way there and back by comparing
+    parts of two sizes. Several parts under way would use a long connection better, but the core carries out requests in no fixed
+    order. This computer's core and WSL keep `terminal.put_file` in one piece.
+  - The files of an upload become the terminal's with the last part, `0600` in a `0700` dir. The core drops an unfinished one
+    with its connection, its terminal or a refusal, so a cut leaves nothing. It is not resumed; the user pastes again.
+  - *The line over the terminal* (user: progress and cancel; how, agent, 2026-12-27). Half a second after a paste it says which
+    file goes, how many there are and the percentage of all, with `Cancel`. It lies over the top right corner like the find line,
+    so the program keeps its size. It belongs to the tab: another tab does not show it, and a paste that waits for its turn says
+    so. The keys stay with the terminal; Tab from the panel reaches the button, and only there Escape cancels.
+  - *Cancel* takes the line away at once and types nothing. The core drops an upload with any refusal, so the app sends a part
+    that is no base64: that works with every core that takes parts, and needs no new request. The next paste waits for the answers
+    that are still out. If the last part was already on its way, the files are complete there and go with the terminal.
+  - *A cut or a refusal in the middle* is told by the same line, until `Dismiss` or the next paste. What never began, and a tab
+    that is not in front, has the notice bar as before. A closed tab says nothing. Without a window an upload goes on, and its
+    paths are told when there is one again.
+  - `Cancel` is also on the banner while zookeepr itself is installed on a server; the dialog that adds one had it.
+  - Names keep the core's `[A-Za-z0-9._-]`, so `a b.png` arrives as `a_b.png`: safe in every shell and locale there.
+  - When the tab is not shown any more once the files are there, the notice says their paths instead of typing into it.
+  - A link to the server itself (`localhost`, `127.*`, `0.0.0.0`, `[::1]`, `[::]`) and a `file://` address, in a server's terminal
+    only, say in the tooltip and on a click that they are there, not on this PC. Nothing is opened or forwarded.
+  - "Open in Explorer" and `Choose image…` are not listed for a server, rather than listed and refused.
+- **Signing in as root is allowed**, and said once: agents there can change everything on that server.
+- **How it is tested** (agent, slice H). The system's own `sshd` runs as the tests' user on localhost, one `sshd -i` for each
+  connection, with a client that never reads or writes the user's `~/.ssh`; a relay in front of it cuts, delays and narrows. Without
+  `sshd` such a test is reported as skipped on a developer's machine and fails in CI, whose int jobs declare the capability. What
+  only logind decides, a core after the last logout, runs every night over real logins to the runner itself (`ci/ssh-server.sh`).
+  Criteria are the area SSH (`docs/acceptance/servers.md`), the threat model is `docs/security.md` "Servers over SSH".
+
+- **Servers in the window** (agent, slice E):
+  - *`+` on the rail opens a dialog with one field.* Add writes the entry first and connects then, so the server is there as soon as
+    it answers. Cancel, or another address after a failure, takes the entry back in one write; a closed window keeps it.
+  - *A server's icon is two letters in a frame*: a picture of a server would be the same for all of them, and colour only marks
+    states. Letters stay when another server is hidden.
+  - *The app connects every server that is not hidden at its start*, without a question. Disconnect lasts until Connect or the next
+    start; hiding is what keeps a server off for good.
+  - *Whoever edits the file by hand* gets the same without a question. An entry taken out there ends the connection and keeps the
+    snapshot, since the line may come back; Remove in the window deletes order, selection and snapshot.
+  - *An address is saved as it was typed*, and `ssh` gets `user@host` and `-p`: it takes no IPv6 address in an `ssh://` one, and no
+    user name with an `@`. Entries that have one go on working. One with a password is refused, and what a wrong entry says is
+    not repeated on the settings page.
+  - *One core, one connection.* A core is told from every other by its pid, start and home in `welcome`; that needs no new field, and
+    another server cannot know them. A second entry for it ends its own link and names the first. This computer's own
+    environments come first, and of two servers the connected one: moving a tab the user types in to the other entry would be
+    worse than an order that depends on who came first. An entry waits for the other's end, so two addresses of one server
+    (at home and through a VPN) work. After a restart of the server a disconnected entry's old list still keeps its terminals'
+    ids, until that entry is connected or removed.
+  - *The program for servers* is `linux/zookeepr` beside the app, and in the Linux package the app's own static `zookeepr`: one
+    file more would have been the same 11 MB again. `ci/dist-manifest.py` checks that it is static.
+  - *What is not zookeepr's stays*: a `bin/zookeepr` that is no link into `core/`, or an `.install-manifest`, makes removal refuse.
+  - *Taking zookeepr off the server* is a tick that is off at first, not offered while the server is away, and a second `ssh`
+    with a short script. It touches only zookeepr's folder, state, command link and what the agent setup added. An installation of
+    the server's own (`install.sh` was there) stays, and so does everything when the core does not end or the agents' files
+    cannot be cleaned; the entry stays then too, and the window says why.
+
+- **A script may arrive in part, and then it does nothing** (agent, 2026-12-26). A login script on the server that reads standard
+  input eats the start of what the app sends, and a connection can end in the middle.
+  - The command line, which `ssh` passes on whole, holds the length and the POSIX `cksum` of the script. The server's `sh` runs the
+    text only when both are right, else it says that a login script may read standard input.
+  - All of `ssh-remove.sh`, `ssh-connect.sh` and `install.sh` is functions, and the last line calls them. So a part does nothing
+    even without that check, which the installer (`curl … | bash`) does not have.
+  - One function deletes folders, `drop`, the last one before that call. It looks at the path right before `rm`: `HOME` is a home
+    folder, there is no `..`, and the path is a folder in a place where only zookeepr makes one, or a name that zookeepr gives.
+    The text of these rules is the same in `ssh-remove.sh`, `install.sh` and the script `install.ps1` runs in a distro, and a test
+    compares them. The tests run every script without each part of its start and of its end, without each line and without 200
+    other parts, in a home full of files, with every variable of the script set to that home.
+- **Where a link or a variable leads, only zookeepr's names go** (agent, 2026-12-26): `~/.local/state/zookeepr` as a link to a big
+  disk, `XDG_STATE_HOME`, `ZOOKEEPR_HOME` on Windows. The folder there may hold the user's own files, or be a project of his that is
+  called zookeepr. The link goes, and the folder too when nothing else is in it. "Removed" and "purged" are said only of what is
+  gone. A new state file needs its name in these rules, or a removal leaves it in such a folder.
+  - Beside `state` and `config` in a `ZOOKEEPR_HOME` only `core`, `run`, `bin` and `autostart` are looked at: zookeepr writes nothing
+    else there.
+  - On a server the core's own copy in `$XDG_DATA_HOME/zookeepr/core` goes too. An installation there (`.install-manifest`) is the
+    user's own, as one below the home is.
+  - A link is a junction or a symbolic link. A folder in OneDrive is a reparse point as well, and is none.
+- **The app leaves a zookeepr alone that was installed in a distro** (agent, 2026-12-26): beside an `.install-manifest`, or where
+  `bin/zookeepr` is a file, the deployment makes no link. A link to somewhere else is still replaced (AC-WSL-05).
+- **`~/.config/autostart` goes when the app made it and nothing else is in it** (agent, 2026-12-26): the app notes in its entry that it
+  made the folder (`X-Zookeepr-Made-Folder=true`). One from before has no note, and its folder stays.
+- **`install.ps1` takes no folder of the user's as its own** (agent, 2026-12-26). `-InstallDir`, and the `.old` and `.new` beside it,
+  must be missing, empty, or a zookeepr; anything else is refused before something changes. Before, such a folder was moved aside
+  and deleted.
+- **A removal holds for all computers** (agent, 2026-12-26). The script stops the core with `core stop --removed`, and the other apps
+  hear it (`core.stopped {removed:true}`). They say that zookeepr was removed, and do not connect. An app that was closed then tells
+  the script that it was connected at this address before (`known`), whenever it connects by itself. The script finds no zookeepr,
+  answers `gone` and installs nothing. The button "Install again" and every other click on Connect do install it. An agent's
+  `env connect` counts as the app's own attempt.
+- **The question before a server leaves the list knows about a logout** (agent, 2026-12-26). Where the server ends everything of a user
+  who disconnects, it says "Programs on *name* end when you disconnect." as the banner does, and promises nothing.
+
+- **Two computers on one server are a supported use** (user, 2026-12-25; how, agent). The same holds for two installations on one
+  computer.
+  - *A terminal is shown in one app*, the last that opened it, as its size can only fit one window. The other says "This terminal was
+    opened on another computer." over the dimmed screen, with "Show it here"; Enter does the same. The window's focus and a new
+    connection do not take it back, or two open apps would take it from each other. Choosing the tab or its environment does.
+  - *What tells something goes to every app*: notifications, an agent's question or result, the errors. An answer on one leaves the
+    notification on the other. A tab counts as seen while any app shows it in a focused window, and one that another app took is
+    not shown. *What asks for a window* (`--focus`, a second start of the app) goes to the app whose window had the focus last.
+  - *A computer that sleeps looks at nothing.* Its connection stays for many minutes, and with it its last `app.view`. So the core
+    takes a tab out of that view when another app opens it, and passes over an app that has left live output unanswered for
+    10 s: a healthy one credits it within a frame. The first thing heard from it shows its window again. No timer and no question to
+    the app: a terminal that prints nothing asks for no answer, so an app that froze less than 10 s before the result still
+    counts, and so does one whose agent printed nothing between the freeze and the result.
+  - *A stop on purpose holds for all of them* (amended 2026-12-26). `core.stop {for_good:true}`, which `zookeepr core stop` and
+    `Quit zookeepr` send, makes the core tell the other apps (`core.stopped`) before it goes. They say that everything was stopped
+    from outside, with "Start again", and wait for that. Any other end connects again as before: a restart, an update, a signal.
+    An older app does not know the event and starts the core again, as today; an older core does not send it. The next start of any
+    app starts the core, too.
+- **A core that cannot start says why** (agent, 2026-12-25): who starts it reads the line it leaves in `core.log` and ends at once,
+  instead of after 15 s with "did not answer". The terminals' own program (`state/terminal-bin`) is a hard link to the core's where
+  both lie on one Linux file system: a versioned program is never written again, only removed, and a link outlives that. Windows
+  keeps the copy, as it removes no name of a program that runs.
+
+## Questions of a server's ssh (agent, 2026-12-24)
+
+(Part of "Linux servers over SSH"; the choices of its slice C.)
+
+- **One listener for one sign-in.** For a connection the user starts, the app runs the `zookeepr` of this computer's own
+  bridge as `zookeepr ssh-ask`. It binds a socket of its own in the run dir (`ask-<5 letters>`, as long as `core.sock`, the
+  user's alone like that one), makes a random token, and speaks JSON lines on stdio. It ends, and its socket goes, when the core
+  answers or the link ends, so there is no way in while a server is merely connected. A socket that a killed listener left is
+  removed by the next one after a minute.
+- **`zookeepr` is also the askpass program.** With `ZOOKEEPR_ASK_SOCKET` and `ZOOKEEPR_ASK_TOKEN` set and one argument, that
+  argument is a question and never a command. Only the environment of that `ssh` has these variables. They hold no secret of the
+  user: whoever can read them runs as the user already.
+- **An answer is a type without a text for logs** (`Secret`), wiped when dropped. It exists in the field, on two pipes and the
+  socket. The field shows bullets, also to assistive technology and the input method, and copies nothing. What the window
+  system, the clipboard it was pasted from and `ssh` keep is theirs.
+- **An answer belongs to one question id**, which is never used again. A question that ends while the user has it in front of
+  him turns into "*name* is no longer waiting" with a Close button, so what he types on reaches no other question.
+- **A question shows only while its server is the selected environment**, or over the settings page (2026-12-27), and nothing else is open; it waits otherwise, also
+  while the window is closed to the tray. A dialog that came over another server or terminal would take keys meant for that one.
+  Several servers can ask at once, each on its own page.
+- **Cancel ends the connection**: `ssh` is killed before it could send an empty password, and nothing is tried again. A wrong
+  answer is asked again as often as `ssh` does (`NumberOfPasswordPrompts`), with "That was not accepted."
+- **The window's own words are only for `ssh`'s own two questions**, a key's passphrase and an unknown host. OpenSSH puts
+  `(user@host)` in front of whatever a server writes, so a prompt that starts with a bracket is never one of them. Everything else
+  stands in a box under "*name* asks:", and under "The server wrote this text." when a server did.
+- **Trusting a host sends its fingerprint**, not `yes`, and Cancel has the focus first.
+- **Refused without asking**: a host that is known by a key of another type, where `ssh` asks (10.6 refuses it by
+  itself): a known server that suddenly has only another key looks the same as an interception, a key that differs from the one known for the address, a
+  host question whose fingerprint cannot be read, and learning further host keys (`UpdateHostKeys ask`). The first three show the
+  text of a changed host.
+- **Everything on the connection's stderr may be the server's** (security review, 2026-12-24): its banner and the login shell write
+  there too, so a server account could forge "The identity of … has changed" with a command of its choice, or a fault of the
+  user's config. So:
+  - `ssh -G`, which does not connect, is the only source for host, port, alias, known-hosts file and config faults. It runs once
+    after a failure that waits for the user, or after a failed connect that he started; never for an attempt the app repeats, and
+    never when a connection succeeds. It takes about 50 ms on Linux and 130 to 200 ms on Windows (measured on a busy PC).
+  - The command for a changed host is made of that, only of a plain host name and file name. Through a jump host nobody can tell
+    whose key changed, so there is none, and the text says what to do.
+  - What the stream said is quoted as "The connection to *name* says: …".
+- **`ssh` must be 8.5 or newer**, not 8.4: only since then a server's question starts with `(user@host)`.
+- **No command that the user may copy is a server's word.** The app makes `sudo loginctl enable-linger <user>` itself, with the
+  user of the address or `"$USER"`; the answer to `core.linger` has no command. How to update an agent that zookeepr does not manage
+  is shown for a server as "*name* suggests: …", without Copy.
+- **The state dir is the user's alone** on Linux, on his PC as on a server: `workspace.json` holds command lines. It is made with
+  mode `0700` whatever the umask is, and an older one is closed at the next start of the core or the app. A folder the user names
+  with `ZOOKEEPR_STATE_DIR` or links keeps its mode, and so do `XDG_STATE_HOME` and `ZOOKEEPR_HOME` themselves.
+- **A login over SSH that names another user's runtime dir gets its own** (agent, 2026-12-27). `/etc/environment` of a server may set
+  `XDG_RUNTIME_DIR` for everybody, and PAM reads it after logind has set the right one. GitHub's Ubuntu 24.04 image does. Then a core
+  of a user with linger started in the login's session, not as a unit: with logind as it comes it stayed, but with
+  `KillUserProcesses=yes` it ended at logout, and the advice to turn linger on could not help. `/run/user/<uid>` is taken when it is
+  there and the user's; a start on the computer itself keeps what its environment says.
+- **`bin/zookeepr` on a server** is left alone beside an own installation (`.install-manifest`) and where it is no link of ours.
+
+## The focus never ends nowhere (user and agent, 2026-12-24)
+
+(The user: shortcuts must work after the first project is added with the mouse, and in every other window without a focused
+view. How is the agent's.)
+
+- GPUI sends keys to the window's root only through a focused view that is drawn. `RootView::focus_shown`
+  (`ui/root/keyboard.rs`) is the one place that says where the focus belongs: the topmost thing open, else the settings page,
+  else the visible terminal, else the window itself. GPUI calls it once the focused view is not drawn any more, and whatever
+  closes or shows something without a place of its own for the focus calls it too.
+- So news from a core (a new worktree, another tab) no longer take the keys from an open dialog or palette, and a palette
+  opened over the error list returns to it.
+- **No press in the rail, the panel, the strip or a banner takes the keys** (`ui::tabs::keep_focus`, put on the rail and
+  the panel as a whole, so that a new button there has it), but for a text field and a row of the tree that folds. What it
+  opened gives them back to where they were. Before, `+`, Escape and `git status` added a server called `status`, and `⋯`,
+  Escape and `cd dist` could disconnect one. A button reached with the keyboard gets them back.
+- **A press that ends where it began is a click**, however far it travelled: GPUI makes a drag of one that moves 2 px, so the
+  rail and the strip select what is dropped on its own place. Released beside it, nothing happens.
+
+## Own programs in the new-tab menu (user and agent, 2026-12-24)
+
+(The user, 2026-12-22: `[[programs]]` in `config.toml`, a name and a command, adds entries behind the built-in ones to the
+new-tab menu and the palette; small and simple; no harness and no resume command, D4. The rest is the agent's.)
+
+- **An entry is `name` and `command`, nothing else.** The command is a list, or a line split at white space with single or double
+  quotes around a part. No shell reads either: `$`, `~`, `|` and `\` are themselves, so a Windows path needs no escape beyond
+  TOML's. Who wants a shell writes `["sh", "-c", "…"]`.
+- **It starts like the shell tab does**, `terminal.new` with that `argv` in the current worktree of the selected environment, on
+  Windows, in WSL and on a server alike. The core finds the program on the `PATH` its terminals have.
+- **An entry shows in every environment**, installed there or not. The core tells only which harnesses it has, and a second
+  lookup for this is not small. One that is missing gives its tab up and the notice says `Could not open the terminal: lazygit:
+  command not found`, as for every tab that cannot start. No key limits an entry to some environments.
+- **With an entry `+` always opens the menu**, also where the shell was the only choice and opened at once. The program started
+  last from the menu is chosen the next time, like a built-in one.
+- **Its action is `program.<name>`**, so `[keys]` gives it a shortcut as it does any action, and it has its row under Keyboard
+  shortcuts on the settings page. There is no default one. The entries themselves are changed in the file only.
+- **A tab is called what every command's tab is**: the title the program sets, else the program's name, not the entry's, which
+  would hide a title for good.
+- **After a restart it is a command like any other** (D41): a fresh shell that says the command was not run again, unless the
+  program reports how to resume itself (OSC 7577). `Restart` below a program that failed opens a shell too, as for any command.
+- **A wrong entry is left out alone** and named in the banner with its line; of two with one name the first counts. What a
+  command says is not repeated there or in the log, since it may hold a token.
+
+## A Windows terminal that grows (agent, 2026-12-24)
+
+(The user put the roadmap item "`cmd.exe` after the window grows" into alpha 6. Amends D20 and "ConPTY 1.25".)
+
+- **A resize brings no scrollback back in a terminal behind ConPTY.** The console host has a screen and no scrollback: it adds
+  rows below and leaves the cursor and every line where they are, and tells nobody. Our VT pulled scrollback down, so the
+  next thing `cmd.exe` printed at an absolute position landed on old output. libghostty has a switch for this
+  (`RESIZE_PULL_SCROLLBACK`), which is off in such terminals. It also covers a wider window that unwraps long lines.
+- **What the user sees**: a window that grows shows empty rows below the prompt of a Windows shell, not older output. The
+  scrollback keeps everything. Terminals of WSL, servers and Linux still bring older output down.
+- **The core and the app each set it.** The app resizes its mirror itself, before the core answers, so it goes by the core's
+  OS: on for the native environment of a Windows computer. No protocol change. An app beside an older core shows the right
+  screen until the next attach paints the core's.
+- **Measured** on Windows with the bundled host (1.25), reading the host's own screen buffer after two commands, in `cmd.exe`,
+  Windows PowerShell and pwsh 7. 21 cases each: growing once, four times, slowly and at once, during output, columns and rows
+  together, wrapped lines, shrinking, and Git's `less`.
+  - *Before*, 12 of 21 differed from the host in every shell. PowerShell asks for the cursor first and went on at the right place, but
+    the rows above were others than the host's.
+  - *After*, none does, but for one thing we show better: when a line starts above the screen, a wider window shows it whole, where the
+    host has only its rest.
+  - Growing within the last lines of an output, at 24 moments: 21 wrong before, none after.
+- **A terminal taken over** by a new core is right after `core restart`, also from a holder of alpha 4. Where an older core had already
+  moved the screen before the update, the first command after it can still land on old output.
+- **Not changed**: after a core *crashed*, the screen is rebuilt from the output's tail at the last size and may differ from the
+  host's, in `cmd.exe` until it has scrolled through (as in alpha 4).
+
+## The update check every hour and by hand (user and agent, 2026-12-24)
+
+(The user: waiting a day for a new version is annoying; every hour, as VS Code and Zed do, and a manual check in the settings.
+On 2026-12-25, after a Windows notification of a new version: annoying. Amends "Update notice" and D50's network rule. AC-PKG-30, AC-CONFIG-18, AC-RAIL-24. The rest is the agent's.)
+
+- **No notification of an update** **[user, 2026-12-25]** (replaces that part of "Update notice"): a newer zookeepr raises none of the
+  operating system's, on no system, focused or not, nothing that covers something in the window, no sound, taskbar flash or
+  Attention entry. It is told quietly: the rail's button, the version's row on the settings page and `Update to <version>…` in the
+  tray menu, each until it is installed. Agents' updates never raised one, and do not. `ui.json` no longer keeps which version
+  was told; an older file's `notified` is dropped at the next write.
+- **The clock**: at the start, then an hour after each answer or failure plus up to 5 minutes by chance, so that apps started
+  together drift apart. It is one timer that sleeps (D15), in the tray too. It stands still while a PC sleeps; a window that gains
+  focus asks when the last answer is an hour old, or the last failure 5 minutes as before, and that restarts the timer: one check.
+- **One check at a time.** Whoever asks while one runs, the user or the switch turned off and on, gets the answer of that one.
+- **It asks `github.com/…/releases/latest` first**, not the API. GitHub allows an address without a login 60 API requests an hour,
+  shared by everybody behind it, and counts a `304` too. That page is a redirect without a body whose address names the version;
+  measured, three of them left the API's count as it was, and one takes 0.24 s against 0.34 s and 40 KB for the list. It has no
+  "In short", so the API's list is read only when the latest release is not the one the app knows, or its own "In short" is missing
+  after an update. This relies on every release being marked latest, as the one-line installs do (2026-12-20).
+- **A refusal waits as long as it says** (`Retry-After`, else `X-RateLimit-Reset`; a day at most, 60 s when it says nothing) and is
+  no error: the clock's shows only on the version's row. A 403 without a word about a limit is a proxy's, a failure like any other.
+- **By hand** is `Check now` on the version's row below `Check for updates`, and `Check for updates` in the palette. It asks during
+  a refusal too, once per click. With the page closed a newer release opens its card, which is how one the user closed comes back,
+  but without the focus: he may be typing. The clock never opens it.
+- **With the switch off** a release found by hand shows like any other, until the app ends or the switch is turned off
+  again. The row offers a release the app knows of in any case.
+- **An instance that never asks** (its own `ZOOKEEPR_HOME`) is what the row calls a development build.
+- The agents' version check stays daily.
+
+## The settings page says which zookeepr this is (user and agent, 2026-12-24)
+
+(The user: a footer with the version info, in gray, as other apps have. AC-CONFIG-19. The rest is the agent's.)
+
+- **Its place** is below the list of pages since 2026-12-27 ("The settings page has a grid"), no longer the foot of the page.
+- **Its shape** **[user, 2026-12-25]** ("new footer looks shit", of a line below the rows with an underlined link, which grew with
+  every core of another version): as in Discord, two small quiet lines at the foot of the categories' column, `zookeepr <version>` and
+  `<build> · <system>`, and nothing else. A click copies the whole text as before. `What's new` is a quiet button in the version's
+  row, and a core of another version is told in its environment's row.
+- **In a narrow page** **[user, 2026-12-25]** one centred line ends the scrolled rows, so it takes no room from them. ↑/↓ and `End` stay
+  among the rows; `Tab` reaches it after them in both shapes.
+- (agent) The lines are `colors.muted`: `colors.faint` is for icons and has too little contrast for text. `What's new` gives way to
+  `Update now`, beside which it would seem to be about the newer release. This computer's own core has no row there; the banner above
+  its terminals tells it, and the copied text.
+- **The build is the hash of `zookeepr --version`**, known once the native environment's link has started. Windows 11 calls itself
+  Windows 10 in the registry, so its build number decides.
+- **What is copied names nobody**: a distro and a server can be called after a person or a company, so the text has only their kind.
+  A core's version is its own word, a server's too, so anything that is no version is left out.
+- **A report of an error does not use this line**: it carries the build and system the program had when the error happened, which may
+  be older than the one that shows the list.
+
+## Agents and the environments (user and agent, 2026-12-25)
+
+(The user, 2026-12-24: "make sure any new UI features can also be controlled by an agent; if possible it should be able to add an
+SSH server". What follows is the agent's. Amends D43, whose commands all acted on the caller's own environment, and D44.)
+
+- **`zookeepr env`** lists the environments of the window and adds, edits, connects, disconnects, shows, hides, moves and removes
+  them. `config.toml` and the connections are the app's, and a terminal reaches only its own core (D43), so the core passes the
+  question on: `app.ask` from the CLI, the event `app.asked`, `app.answer` from the app. One method with a typed `op` for all of it,
+  since the core only carries it. Without an app it is `not_available`; the core does not edit the file itself, or there would be two
+  ways to do each of these things.
+- **The app does it with the functions of its dialogs**, with a window or in the tray. It keeps showing what it showed.
+- **Only this computer's cores may ask**, native and WSL. The app refuses a core behind SSH everything, `list` included, by the link
+  the question came over and not by what the core says it is. The refusal is the same text for every question.
+- **Several apps on one core** (another computer's, over SSH): the newest is asked first, and the next one when it answers
+  `not_available`, which the app of another computer does.
+- **An agent answers no question.** Its connections are `BatchMode`, as the app's own. What only the user can do is `needs_user`,
+  with a sentence that says what: sign in, confirm a fingerprint, decide about a changed identity. The command that would forget a
+  changed key is not in it, nor is linger offered.
+- **What an agent reads of a server holds no word the server may have written.** The window shows the user "The connection to *name*
+  says: …"; to an agent that would be a line a server can put in front of it. It reads that the user can see the reason.
+- **After a refused sign-in the next attempt waits 30 s**; an earlier one gets the same answer without an attempt. Servers lock out
+  an address that fails too often, and that would hit the user.
+- **A server that could not be connected stays in the list**, unlike in the dialog, whose Cancel takes it back: the user's next click
+  on it is what the agent waits for. The error names the command that removes it.
+- **The user reads who did it**: a notice in the window names the terminal by its title when a server was added or removed or got
+  another address. The last one because the user might type his password there. Each line stays until he dismisses it, with the
+  number of those behind it, so that no later change hides one. The terminal is what `ZOOKEEPR_TERMINAL_ID` says, which a command
+  can set: `docs/security.md` says that the address in the sign-in question counts, not the name. Titles and names lose their
+  quotes there, or one could end the sentence and begin another.
+- **An app says that it answers** (agent, 2026-12-25): `app.asked` in `hello.features`. The core asks no other app and refuses at
+  once when there is only an older one, which would never answer.
+- **`--force`** is needed to remove a server while terminals run there, and to disconnect or hide an environment whose terminals end
+  with the connection. `remove` counts what runs also when it would go on, since it leaves the user's view.
+- **Only a server is connected and disconnected.** A stopped distro is booted by the user alone (D37); this computer cannot be hidden.
+- **Waiting is limited** to `--timeout` seconds, 110 by default as for `agent wait`, for the same reason. There is no operation id: what
+  goes on after that is what `env list` shows.
+- **`terminal new --program NAME`** starts one of the user's `[[programs]]`. The CLI asks the app for the command and then makes the
+  terminal, so the command, which may hold a token, is in no core's settings. On a server it is refused with the rest.
+- **The rule**: every action of the app has its line in `ci/agent-commands.txt`, a command or the reason why there is none, and
+  `just test-policy` fails without it. It knows the actions alone; a new setting or button is for the reviewer.
+- **`zookeepr update check`** (agent, 2026-12-25) is another `op`: the app holds the update state and the memory of it. It asks also
+  with `check_updates = false`, which is about asking unbidden, as **Check now** does. It opens nothing in the window, and it does
+  not ask again within a minute or while GitHub refuses: everybody behind one address shares its limit. No answer is no error of
+  the command: `state` is `unknown`, or what was known before, and `reason` says why. Installing stays the user's click. The hidden
+  command with which the app makes the requests had this name and is `zookeepr app-update` now.
+- **Names and places** (agent, 2026-12-25): `terminal rename`, `terminal move`, `project move` and `worktree move --order` send the
+  requests the app sends. `worktree.update` takes a selector like the other worktree requests. The open window takes the tabs'
+  order from the project's record, also for a move on another computer; while a move of its own strip is unanswered it keeps that.
+- **What an agent still cannot do**: update an agent program with open sessions. `agent.session_update` answers before anything happened and its outcome comes as an event for the window, so the
+  command could not say whether it worked. It also ends sessions only once none of them works, and an agent that waits for the
+  command is working. It needs no search in a terminal: it reads the text.
+
+## Agents and the settings (user and agent, 2026-12-28)
+
+(The user wants every UI feature controllable by an agent: "make the font bigger", also from a WSL terminal. What follows is the
+agent's.)
+
+- **`zookeepr config list|get|set|reset`** asks the app (`app.ask`), as `zookeepr env` does: only this computer's cores, refused by
+  the link. Keys are those of `config.toml`. The app changes the file as its settings page does, with the same limits; comments
+  stay, an open page and the cores follow. A value is written as in the file, a word also without quotes.
+- **Whose a setting is stands in one table** (`vm/settings/agent.rs`). An agent changes looks and amounts: font, line height,
+  scrollback, shell integration, how many agents resume at once, system notifications, used or left, reduced motion and the log's
+  detail. The user's alone is what starts programs or says how (`shell.*`, start at login, resuming, Codex's daemon), what is
+  written into agent programs' settings (hooks, status line), what uses a login (`usage.*.enabled`, `usage.claude.poll`), what
+  goes to the internet (both `check_updates`) and what answers a question for him (`update_before_resume`). That is `needs_user`,
+  with where he changes it. `reset` is a change too.
+- **A key without a class is the user's**, and a test fails until it has one.
+- **`environments.hidden` is refused** and names `zookeepr env hide`, which looks after the terminals that would end. `[[programs]]`,
+  servers and looks are no settings here; the command of a program, which may hold a token, is not shown.
+- **Shortcuts are an agent's to change** (`keys.<action>`), as on the page: no chord another action has, only those D29 allows. Not
+  the shortcut of one of the user's own programs, which would start it. They are listed only with `config list keys`.
+- **The user reads each change** with the old value, in the notice of `zookeepr env`, which stays until he dismisses it. Undoing it
+  is `reset` or setting the old value.
+- **It is no wall.** A program that runs as the user can edit the file. The table keeps an agent that follows its guide from doing
+  what the user did not ask for, and lets him see the rest.
+
+## An environment can be edited like a project (user and agent, 2026-12-25)
+
+- **[user]** "add a way to edit/remove the servers afterwards like with my projects", "also an icon", "same for my other ones".
+  The rest is the agent's.
+- **The menu is the one a project has**: the palette with the actions that apply. It opens with a right click in the rail, the
+  menu key or `Shift+F10`, and `⋯` in the panel's head. It is about the environment it was opened on and selects nothing.
+  The tree took the menu key too, which it lacked.
+- **This computer cannot be hidden.** It is what the window shows when another environment goes. A hidden one comes back in
+  Settings, which the line after hiding says.
+- **One modal for every environment**, the projects' own. A server's address stands above its name; the server dialog only adds
+  now, so the names of `~/.ssh/config` are offered there and not when an address is changed.
+- **Where it is kept**: `name`, `icon` and `color` in `[servers.<key>]`, and for the others in `[environments."wsl:Ubuntu"]` and
+  `[environments.native]`, beside `hidden`. A section with nothing left goes. An older app names them in its config banner and
+  goes on. An icon is a glyph by name or codepoint, or the full path of a picture on this computer, which is only drawn here
+  and never sent.
+- **A picture is scaled down once**, when it is loaded, to the device pixels it takes (Lanczos, by its alpha), for projects and
+  the modal too. GPUI samples a big one with a few of its pixels, and only its outline was left at 16 px.
+- **The colour shows while the environment is connected**; dimmed it says "not connected" as before, and a picture turns pale.
+- **The name replaces the old one wherever the app names the environment.** Only the rail has icons for environments, so the
+  icon shows there and in the modal. `WSL · ` and `SSH · ` stay in front, and Settings adds which distro it is. What `wsl.exe`,
+  the snapshots and the ids use stays the distro's own.
+- **`RootView::edit_env` and `RootView::show_env_in_rail` do it without a window**, for `zookeepr env`.
+
+## OpenCode 1 and 2 (agent, 2026-12-25)
+
+(User, 2026-12-25: "let's just do OpenCode 1+2 for now", like Claude Code; no special handling that Herdr and Orca do not have.
+Amends D38, D40 and D41. What the programs do and its sources: `research/agents.md` §2b.)
+
+- **One agent, `opencode`, for both.** A user has one of the two on the `PATH`, and both take the same arguments. The oldest
+  versions are told per major, 1.15.0 and 2.1.0; the published version is asked by the installed one, and an update never
+  goes from 1 to 2.
+- **The session comes from the plugin alone.** Version 2 would create a session with an id of ours and 1 refuses one, so
+  none is chosen at the start. A tab whose agent reported none starts fresh: without the setup we do not know its session,
+  and `--continue` could show another tab's.
+- **One small plugin in the process of the interface**, as Herdr has it, since that is the terminal's own process. For
+  version 1 it needs an entry in `tui.jsonc`; `tui.json` is left alone. It is our code, credited to Herdr's idea.
+- **Version 1 gets its status from that plugin, as OSC 7501** (amends D38). D38 stands otherwise: the core reads
+  status from the terminal's output only, and nothing on a socket or from the screen. Without the setup version 1 shows none.
+- **`idle` after `working` is a result** (`Spec::reports_done`, the no-done rule of D39): neither version tells a finished turn
+  from an interrupted one.
+- **The shared service of version 2 is left as the user has it**: no `--standalone`, no setting changed. It keeps the
+  terminals' variables apart. Its MCP servers have those of the terminal that started it first; Herdr lives with that too.
+- **The prompt is the one word `--prompt=<text>`** (amends D40), since an operand is the folder to open.
+- **No default shortcut.** `Ctrl+Shift+6` is `Ctrl+^` to every program and may already be one of the user's own programs.
+  The action `tab.new_opencode` takes one.
+- **Its mark is drawn by us**, after its logo, since the symbol font has none.
+- **Left out**: choice of model or agent, older sessions, accounts, and the resume of a session shown on the web.
+
+## PLAN.md is no longer kept up (agent, 2026-12-25)
+
+([refactor-2026-12.md](research/refactor-2026-12.md) N6.) `PLAN.md` was written before the code, and 65 of
+283 product commits had edited it while this file wins over it anyway. It stays as the first design, with a line on top that
+says so, since the code cites its sections. New decisions stand here, how something works stands in the code. **Its performance
+budgets stay in force** and are changed there: `perf.md` and `just perf-budget` measure against that table.
+
+## Development speed (user, 2026-12-25)
+
+- **[user]** "everything takes too long to develop; optimize so we don't run any non-affected tests, and only the full suite at
+  PR and release". The rest is the agent's; measurements, sources and what alpha 6's findings would have needed are in
+  `docs/research/dev-speed.md`.
+- **What runs when**: after its last edit an agent runs `just test-affected`, the tests of what it changed. The push hook runs
+  `just precheck`. A **draft** pull request runs the affected tests on Linux, and Windows only for platform code. Marked ready
+  for review, it runs everything, and only that run and `main`'s report the required check `ci-passed`
+  (a draft's is `ci-draft`; one started by hand has no mutation gate and is `ci-dispatch`). `main`
+  runs everything, and a release the nightly's jobs for the tagged commit (2026-12-22), unchanged.
+- **By crate, not by module** (amended the same day; `ci/affected.py`, for the command and for CI). The first map had a rule per
+  module, and a review found that it missed the test of 6 of 15 fixes, one of them with the bug put back in: names of files do not
+  say what they reach. Now a change to the app runs every Linux test but those of the core's own package, which never see the
+  app, and a change to any other crate or to the build runs all of them, the UI suite included, since that runs real cores. One
+  test that cuts the server scripts at every byte runs only for those scripts. A hand-off costs one to three minutes
+  instead of 30 to 50 seconds. A change to the build, the toolchain, CI or the packages is a full run on a draft too.
+- **Windows**: the draft's Windows jobs, or `ci/win.sh`, once per merge for platform code, not once per agent.
+- **Mutation tests** (amends D18a, the nightly run and the release gate of M5.X6): the pull request's gate covers the modules
+  where a wrong decision deletes, breaks a state file or the protocol, resumes the wrong thing or lets somebody in
+  (`ci/mutants-critical.txt`). In alpha 6 the gate over every module took 25 to 35 minutes of 41 and found missing assertions, no
+  bug a user could see. The whole tree runs on Saturdays on `main`. A release takes
+  the last one, if its report is green, it is of an ancestor of the tagged commit and at most 10 days old; otherwise it runs the
+  whole tree for the tagged commit, as before.
+- **The newest verdict counts**, in both release gates: a green run does not outvote a newer red one, of the same commit or, for
+  the mutation run, of an ancestor. A cancelled run and one that ended at once say nothing. A run that was red by chance is made
+  green by running its failed jobs again.
+- **Scheduled runs give way** (Main, 2026-12-25, after both had held every hosted runner for over an hour on a commit already
+  tested while a release PR waited): the nightly and the weekly run end at once when a green run covered the same commit, wait
+  for one in progress instead of cancelling it, and take 10 and 6 runners of the account's 20. Started by hand they run in full.
+- **One build**: every test recipe, `just e2e-build` and CI's bundle compile the workspace with all features, so nothing is compiled
+  once per recipe. Plain unit tests no longer run without `test-hooks` outside the mutation suite; the release checks
+  (`just no-test-hooks`, `just release-allowlist`) are unchanged. Dev builds carry line tables only.
+  The UI suite uses that build too, unoptimized, with three times the time limit per test; `ui-linux` keeps `opt-level = 1`
+  and the 2 s of AC-PERF-11.
+- **The toolchain's own linker** (`rust-lld`) stays: mold and Wild link one binary 0.1 to 0.4 s faster, not worth a tool to install.
+
+## Dependencies before every release (user, 2026-12-25)
+
+- **[user]** "always an update check before a release so we update any dependencies". `just deps-check` lists what is
+  pinned and has a newer release; updating it is a step of every release (zk-release skill). No bot, no cloud service.
+- **Nothing younger than 7 days** (supply chain), and nothing yanked. For crates cargo enforces it
+  (`global-min-publish-age` in `.cargo/config.toml`, cargo 1.100), so a `cargo update` also takes back a locked version
+  that is younger. For everything else the check says so.
+
+## Several apps on one core: what follows whom (agent, 2026-12-25)
+
+(Continues "Two computers on one server are a supported use"; amends D9, D36 and D39 where they say "the app". Also what the web
+app needs of the core, research/refactor-2026-12.md W3.)
+
+- **Git state is kept fresh for every app** whose window has the focus, each for the project it shows. Two windows at one project
+  ask once.
+- **An app of the core's own computer always sets** the settings and display facts of its native core and its WSL distros, as before:
+  as soon as it is there, in the tray too, and also while another computer's window is at that core. It says so with `app.local` in
+  `hello.features`, and one at a server says `app.over_ssh`: `Hello.app` is a random id that tells neither the environment nor
+  the installation.
+- **An app that says neither is older**, on whichever computer. While it is the only app it sets too, so that one of this computer is
+  not stuck after a downgrade with the settings of an app that is gone. Beside another app it counts as one over SSH.
+- **Between apps over SSH they are those of the app the user is at**: the one whose window had the focus last, as for `--focus`.
+  Before, the last push won, so a laptop that merely connected again changed the shell, the scrollback, the usage switches and the
+  session hooks of whoever sat at the desk. Each app's values are kept with its connection and come into force when he goes there.
+  While no window has the focus (every app in the tray, or at another environment) what is in force stays, whichever app connects,
+  leaves or comes back first after a restart of the core. The first app ever sets them, and the app whose values they are can
+  change them from there. The price: what is changed on a computer he is not at, or while its app is closed, takes effect on
+  a server only once he looks at that server there. That is so for the only app too: of two that come back after a restart of
+  the core one is first, and it would change everything until the other is there.
+- **A terminal's size in pixels is told with the cells of the app that shows it**, whoever's settings are in force.
+- **Seen by the user is seen**, on whichever screen. So there is one state in the core and none per app: a result to read twice
+  would be the same work twice. A mark he sets himself ends when he goes to the tab, on either computer, and not because the other
+  window moved.
+- **`focused:true` promises a window.** An app that never sent an `app.view` has said of none, so the answer is `false` and any app
+  that did is asked before it. It is still sent the event: an app before its first view opens its window for it. An app in the tray
+  sends its (empty) view, and is `true` as before.
+- **Only an app may push settings and colours**; any other connection is refused, as for `app.view`. Nothing but the app ever sent
+  them. A client without a window that is to change neither leaves them out, and marks what was read with `terminal.update {seen}`.
+- **Old and new mix**: the words `app.local` and `app.over_ssh` are all that is new on the wire, and an older core ignores them. An older core takes the last push as before.
+
+## Pictures in the terminals (user, 2026-12-25)
+
+(Amends D22 and D23, "kitty graphics off".)
+
+- **[user]** "I don't see the image you just now posted in zookeepr", of omp in a WSL terminal, and "make sure in alpha 6 we will display
+  these images in zookeepr, this is a grave bug". So a program's pictures show: the kitty graphics protocol, which omp, Pi, yazi,
+  `kitten icat` and others speak, at the cursor and as Unicode placeholders in the text; PNG, RGB and RGBA, packed or not, whole or
+  in parts. Everything below is an agent's decision.
+- **The core reads the commands, not libghostty.** libghostty would unpack every picture in the core, keep it as pixels and
+  send it again in every repaint. The core keeps a picture as the program sent it and puts a **stamp** in its place: an image of
+  libghostty one pixel wide, about 60 bytes long, that says which picture it is and how it stands. libghostty then moves it with
+  the text, through scrollback, reflow, clears and the alternate screen, and the live stream and a repaint carry stamps only. So a picture
+  of 5 MB is 200 bytes to a viewer, and never the reason for a fresh repaint (D23).
+- **An app of alpha 5 on this core** (after a downgrade, while programs keep the core running) takes no picture and shows the empty place:
+  a stamp leaves the cursor alone and plain sequences beside it move it, so the text is in its rows there too (tried with that app).
+- **The app asks for the picture** (`terminal.picture`), 64 KiB at a time, one part per connection, so what the user types passes between
+  them. It makes the pixels on a background thread, one picture at a time and row by row, in the size it shows them.
+- **No setting.** A user has no reason to turn it off: without pictures nothing is kept and nothing costs more.
+- **Limits.** What is over one is refused with the protocol's error, or the oldest goes.
+  - A picture: 32 MiB as sent, 10,000 pixels a side, 40 million pixels, 2,000 cells a side.
+  - A screen: 1,024 pictures, 4,096 places and 1 MiB of stamps, the oldest first. A place of 2,000 rows is a command of 33 bytes and a stamp of
+    8 KB, and a repaint, an attach and a handover have all of them.
+  - A core: 32 MiB a terminal and 128 MiB in all, the least recently shown first; its place then stays empty. What came so far of a picture
+    counts with them and goes for older ones. One terminal has up to 48 MiB on its way (a picture of 32 MiB in one command is 45 MiB of text), and
+    for the moment in which it is decoded both forms are there: measured, 88 MB for the largest. What is on its way in all terminals together
+    stays under the 128 MiB too; a picture over it is refused as too large.
+  - libghostty keeps an image whose row left the scrollback, and walks all places for each new one. So `zookeepr-vt` deletes what shows nowhere
+    every 1,024 stamps and takes no more than about 17,000 places a screen, whatever a core sends. That is far above the core's 4,096: the app's
+    mirror has 10,000 lines of scrollback, and what a shorter one of the core dropped still has its place there.
+  - Pictures of one z show in the order they came. chafa draws each frame of an animation over the last and deletes none, so of those that show at
+    exactly the same place the newest four stay, so what shines through stays right. A frame often takes longer to fetch than to show, and may be gone
+    before the app's question arrives; so beside them stay the frame being read, the last two that were read, and one on offer (`layers_gone`). The app
+    finishes what it began and gives each place its turn. So an animation shows something on a link of any speed, and every still picture comes.
+  - The app: 32 MiB of files, whole or not (48 MiB while the screen waits for more than fit), and 96 MiB of pixels, for all terminals. A picture
+    that does not fit beside those waiting to be drawn comes after them. What the screen needs is never dropped for something else on it,
+    so nothing is made and dropped in turns. Pixels nobody sees go after 30 seconds.
+  - Measured (Linux, debug build, software rendering, so textures count too): core 4.9 MB before, 11 MB with a picture of 4 MB, 42 MB after 60
+    of them; app 80 MB before, 87 MB with one, at most 307 MB in a flood.
+- **Refused**: pictures from a file, a temporary file or shared memory (`t=f`, `t=t`, `t=s`). A path in a terminal's output is
+  anybody's text (a log, a README, a server), and over SSH or from WSL it names a file of another computer. Programs then send the
+  picture itself. Also refused: animations, whose first picture stays, and places relative to another picture.
+- **omp and Pi go by the names of the terminals they know** and do not ask, so ours is told in their own variables:
+  `PI_FORCE_IMAGE_PROTOCOL=kitty`, `PI_KITTY_PLACEHOLDERS=1` and `PI_IMAGE_PROTOCOL=kitty`, unless the user set them. The price: a tmux
+  inside zookeepr inherits them and shows an empty place where omp would have written text, unless tmux passes pictures on
+  (README). So does an editor or terminal started from our shell (`code .`), where omp's own list would have said no. omp has nothing that holds
+  for our terminals alone: it reads `TERM_PROGRAM` against a fixed list, and its override beats everything (README has the way out). To call ourselves another terminal (`TERM_PROGRAM=ghostty`) would have reached more programs, but it is untrue and
+  they would expect the rest of that terminal too.
+- **Programs hear how large a cell is**, in device pixels: from the kernel, `CSI 14 t`, `16 t` and `18 t`, and again when the zoom or the display changes.
+- **Native Windows too**: the bundled ConPTY passes the commands on as they are (tested). It drops an answer that comes as text, so
+  answers go to it as key input. Its own idea of the cursor does not know a picture: a program that shows one at the cursor and
+  goes on without moving it can write over it. omp's pictures in the text have no such trouble.
+- **A handover fits the holder's frame** (64 MiB), for every terminal. A cell in colour takes up to 80 bytes in a repaint, so a scrollback of the
+  default 8 MiB can be 68 MB of it without any picture, and `scrollback_max_bytes` allows far more. The core measures and leaves out the oldest lines;
+  pictures take what is left, the last shown first; a picture cut in the middle that does not fit is read past, not printed.
+- **A planned restart of the core hands the pictures over** with the screen. After a crash the next core has the last 1 MiB of a
+  terminal's output (AC-CORE-56), with the pictures in it; a larger one is gone, with no trace of its bytes on the screen.
+## The end of the computer or the login is no error (agent, 2026-12-26)
+
+(Main's task after the user's PC was shut down on 2026-12-25 and both cores showed `PTY holder lost` the next morning. Extends
+"how errors are kept, shown and reported" of 2026-12-22 from the app to the cores; amends D7, D41 and "PTY holder now".)
+
+- **Facts decide, not a delay.** What ends the computer, the WSL VM, the distro or the login ends the PTY holder, its programs
+  and the core in any order, and may leave none of them the time for a word. A core that sees its holder go marks the
+  terminals lost, logs a warning and notes the loss in `core.json` with the boot, the start of process 1, on Windows the logon
+  session, and on Linux the holder's login (the cgroup of its user manager or session). Then:
+  - *The system says that it stops* (`systemctl is-system-running`, the user's manager only where the core runs in it): no error.
+  - *The next start finds another boot or login*, or the holder's login gone: no error.
+  - *The core outlives its holder by 10 s*, or the next start is in the same login: it was a crash, and an error with the time
+    and the log lines of the loss. Its terminals came back at once, as before.
+- **An older holder that ends after its last terminal is no loss.** After an update the old holder drains and exits, which every
+  core until alpha 5 called an error. That was the one on Windows: the shutdown ended the terminal first.
+- **Nothing starts while the system stops**: the terminals stay `lost` for the next start, and no keeper is launched, whose `wsl.exe`
+  could boot again the distro that `wsl --terminate` stops.
+- **What else fails while the system stops is only in the log**, in the core and in the app (Windows: `SM_SHUTTINGDOWN`).
+- **A program that ends with the core is lost, not exited**, so its terminal comes back with the session it had. A shutdown and a
+  logout tell every process at about the same time, and an agent that quits at once, with 0 or an error, may be gone before the
+  core hears of it. Its end is recorded as it looks; when the core gets its own `SIGTERM` within 1 s, that is taken back, also
+  for an agent typed into a shell whose prompt returned, and from then on nothing counts as an end or as a failed attempt. An
+  agent the user quit earlier than that stays away. This asks nobody, so it holds without systemd, for an SSH login's core and for
+  terminals an older version started. In 25 stops of a real user manager
+  (`shutdown_systemd.rs`) an agent's end was counted once before this; in another run it did not come back after 21.
+  Not taken: Herdr's third systemd unit that orders the other two. It only works where both are units.
+- **Windows sends the core no signal.** Three things stand in for it: the core asks to be ended before its terminals
+  (`SetProcessShutdownParameters`, as Chrome does for its processes), so it sees none of them end; while `SM_SHUTTINGDOWN` is set an
+  end counts as the system's, also that of an agent that takes the console's end as a goodbye and leaves with 0; and so does the
+  exit code `0x40010004`, which Windows gives the programs it ends. An agent of the user's ended so on 2026-12-25 and its tab did
+  not come back. While the core lives on such a tab offers `Resume`: nothing starts by itself.
+- **Errors older versions kept this way go at the first start** where the log of that core proves it: the holder had drained and
+  held no terminal, or a signal ended the core within 2 s of it. What the log does not explain stays.
+- Not taken: every error held back until its login is known to go on (one shown late helps nobody), and a list of its own beside
+  `errors.json` (`core.json` already says which boot it is of, and an older build carries the key along).
+
+## The website (user, 2026-12-25)
+
+- **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
+  The page says in words what the app is and links to `docs/perf.md`.
+- **[user]** "maybe let's think how we can simplify the page a bit, currently very much text?": six features of at most two short
+  sentences with a picture each, one line per tool in the comparison, and only the limits one must know before installing. The
+  rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+- **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
+
+## One Quit, which stops and comes back (user, 2026-12-26)
+
+Amends D12, D41, "The tray menu tells what is going on" (2026-12-22), "Quit and stop all terminals says what ends, and it comes
+back" (2026-12-24) and "Two computers on one server are a supported use" (2026-12-25). AC-TRAY-02, AC-TRAY-03, AC-MODAL-40,
+AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH-78 is gone.
+
+- **[user]** "Please let's merge the close of zookeepr in tray. I feel like it should be stopped/restored like rex or like herdr.
+  'herdr server stop' stops it and if I start again it's here again? Or is it not?"
+- **[user]** "If I close the ui then everything should still run, I mean the server/backend part". The firm rule beside the one
+  Quit: closing the window, a system without a tray, an update of the app, a crash and an end from the Task Manager leave the cores,
+  the PTY holders and the terminals running. Only `Quit zookeepr`, after its question if there is one, and `zookeepr core stop`
+  stop them.
+  - *"End process tree"* (agent) ended the core of the app's own system on Windows, being a grandchild of the app. Now the process
+    that starts a core ends at once (`core detach`, as Unix does it by forking twice), so the tree ends at the app's bridges.
+- **What the others do** (agent; their public docs, read 2026-12-26). `herdr server stop` ends the processes and the next start
+  restores workspaces, tabs and folders, and agents whose session is known (herdr.dev/docs/session-state). Rex keeps its state in a
+  server: a client that restarts finds the sessions as they were, `rex server stop` saves them for the next start, and `rex server
+  stop --discard` deletes them (superlogical.com/rex/docs/features/session-restore). So closing keeps running and a stop comes
+  back in both, as here.
+- **`Quit zookeepr (stops terminals)`** in the tray and the palette (words: agent). It stops the connected cores of this computer
+  (Windows and its WSL distros, or the local Linux) with `core.stop {resume:true, for_good:true}` and exits; the next start brings
+  everything back by the rules of a restart of the PC (D41). The way to keep things running is to close the window; the question
+  offers it too, as `Quit, keep them running`.
+- **Servers run on.** Their point is that they go on without the PC, so Quit neither asks nor waits for them. With that went the
+  sign of life and the time limit of a stop (`fresh_ms`), which only a server needed; no release had them. What stops everything
+  on a server is `zookeepr core stop --force` in one of its terminals, or `Remove server…` with the tick that takes zookeepr off it.
+- **It asks only when something would be lost** (what counts, agent): an agent in the middle of a turn, also one that waits for an
+  answer in it; one that never reported a status, so may be in one; an agent that does not come back by itself; a program in a
+  shell or a command tab that does not. A program that told how it is resumed (OSC 7577) comes back, and so does an agent without a
+  known session where the harness table says that its latest one is resumed (Codex, not OpenCode): `terminal.list` says so
+  (`resumable`). Before it judges, the app reads the lists again, since no event tells which program runs, and waits at most 2 s. A
+  core that has not told by then, or refuses to, makes it ask, whatever it said before.
+  - *Background jobs of a shell* (`npm run dev &`) are programs too, for Quit, for closing the tab and for removing its worktree,
+    also behind an agent or another program in the same shell; `terminal.list` names them (`jobs`). On Linux a job is a process group
+    of the shell's session beside the shell's own and the one in front that no program talks to: fd 0 to 2 of its processes are a
+    terminal, a file or `/dev/null` (one on the terminal is enough). Every prompt keeps helpers, and a question on every tab is
+    worse than a job missed. Measured (2026-12-26, Linux): gitstatus of Powerlevel10k lives as long as the shell in a group of its
+    own, on a fifo and a pipe (what a job starts in its turn may have pipes as it likes); `oh-my-posh serve` stays in the shell's group; `ssh-agent` and `gpg-agent` leave the session;
+    oh-my-posh in bash and fish starts programs for a moment, on pipes; pure, zsh-autosuggestions, starship, ble.sh, hydro, direnv
+    and fish by itself keep nothing in the session outside the shell's group. *The limit:* a pipeline of which no part has the
+    terminal is taken for a helper. A job whose streams cannot be read (`sudo`) counts: the user started it, and no prompt's
+    helper is somebody else's. On Windows it is what the shell itself started, beside the newest, which is the one in front, and
+    what is left in the terminal's job of a program that ended (`cmd /c start /b`; the job has a name the core finds it by, not
+    from a holder of alpha 5, nor below a packaged PowerShell, whose children Windows starts outside of it); not what was given three streams of its own, as PowerShell gives `oh-my-posh serve`. A suspended
+    program that comes back (OSC 7577, the typed agent) is no job. An older core does not tell (`terminal.jobs`), and then the
+    question says so.
+  - *What the user detached* (`nohup`, `setsid -f`, `ssh -f`, a tmux server with all its sessions) outlives its tab, and so closing
+    one does not ask. Quit ends it: the PTY holder is a systemd unit, whose end takes along everything ever started in it. That is
+    what "stops what runs on this computer" means, but it is asked: `terminal.detached` names it, for Quit only. It is a job of
+    which every process ignores the hangup (one that hears it ends with the tab, which is asked about) or that is not the shell's, and outside the terminals each process of the holders' units whose starter is gone:
+    a server once, whatever it runs, and nothing that a program in a terminal started. Passed over are agents that start again when
+    they are needed (`ssh-agent`, `gpg-agent`, `dirmngr`, dbus, clipboard holders, `adb`, git's credential cache, the
+    daemons of Gradle, Kotlin, .NET and Bazel, a shared `ssh` connection; the list with its reasons is in `linux_jobs.rs`), the shared
+    daemons of
+    harnesses (`omp daemon`, Codex) and relays of Windows programs, which stay open. *Without a unit* (no user systemd) the
+    holder's end reaches only its terminals: nothing detached ends with it, and nothing is named. In WSL it then goes on only as
+    long as something else keeps the distro running. A client of tmux or screen in a tab is no program that is lost: what runs in
+    it is its server's, and that is named by itself where it ends. *On Windows* the end of a tab and Quit
+    are the same: the job of the terminal ends all that is in it.
+  - *`zookeepr core stop`* cannot ask, so its answer names the agents and programs that ended and do not come back (`ended`). It and
+    the question go by one rule (`TerminalInfo::lost`): an agent without a session the core knows does not come back.
+  - *Nothing but a stop ends what is detached* (agent; found with it): a holder without terminals ended as soon as its core left or
+    an update replaced it, 60 s after the app was closed at the latest, and took a tmux server along. It now stays while something
+    detached runs, and looks once a minute. In WSL the core stays too, since only its keeper holds the distro.
+  - *A command tab counts as a program even when its command is a shell*: it comes back as another one.
+  - *A core of this computer that hangs* holds up the quit for 5 s, as a server did before; then the app asks whether to go on. The
+    stop is sent only to a core that has just answered a `core.status`. One that waits at a core that hangs could not be taken back
+    and would end everything after the user chose to stay. This needs nothing from the core, so it holds for older ones.
+    A core whose link ends before it got the stop (it restarts for an update) counts as one that did not confirm it.
+- **`zookeepr core stop` means the same**, and an open app shows the environment as stopped with "Start again" instead of starting
+  the core at once. **`--no-resume`** ends everything for good. Rex calls that `--discard`; ours keeps the tabs, so it says what it
+  does. Both are refused inside a terminal of that core without `--force`, as before, so an agent ends no more than it could.
+  An older core that cannot bring anything back is said on a line of its own.
+- **The uninstallers use `--no-resume`**, so that a reinstall brings nothing back. A program from before the flag refuses it with
+  exit 2 and is asked again without it, which meant the same there. `core stop --removed` (servers) implies it. Accepted: an
+  uninstaller saved from an earlier version that meets a newer program lets sessions come back after a reinstall.
+- **On the wire** a `core.stop` without fields still ends everything for good, as an older `zookeepr` means it.
+
+## The tray menu follows the dark mode of Windows (user, 2026-12-26)
+
+**[user]** "also the tray menu, why is it not dark mode like I have activated in Windows?" AC-TRAY-33.
+
+- **Win32 draws every menu light until the process allows dark ones** (agent). There is no documented call, so the app does what
+  Chromium does (`base/win/dark_mode_support.cc`): `SetPreferredAppMode(AllowDark)` and `FlushMenuThemes`, ordinals 135 and 136 of
+  `uxtheme.dll`, looked up at run time and only from build 18362 on, before which 135 is another function. Where one is missing the
+  menu stays light. It is allowed before the first menu, and the menus' colours are dropped at every `WM_SETTINGCHANGE`, so the next
+  one has the theme of now. `AllowDark` follows the theme for apps; nothing is forced.
+- It counts for the whole process: the window's own menu (`Alt+Space`) follows as well. Nothing else of the app is drawn by Windows.
+- On Linux the desktop draws the menu (StatusNotifierItem), in its own theme.
+## The menus of the project list create a worktree (user, 2026-12-26)
+
+"If I right click on project I can't create a worktree but have to press the plus." And of the worktrees: "shouldn't I also be able to do the
+action that the plus does?" `New worktree…` is the first row of the menu of a project, a group and a worktree (right click, `⋯`, menu key) and
+does what the row's `+` does: it is about the clicked row's project, not the current worktree's; `Ctrl+Shift+N` stays the current one's.
+Amends AC-TREE-12, which left it to the `+`.
+
+## The terminal's margins are 8 px (user, 2026-12-26)
+
+"Is the big margin between terminal and ui needed?" It is half of what the mockups drew (16 px at the sides, 12 above and below):
+8 px on every side, one cell at the default size, as Windows Terminal has. Not 0: text at the very line reads badly, and a selection from
+the first column gets fiddly. On the right up to a cell less a pixel is left over, since the grid holds whole cells. Notices and bars above
+the terminal keep its left edge. Amends the values of AC-TERM-01.
+## A program of another boot (agent, 2026-12-26)
+
+- **After a start of the computer or the distro no old program still runs.** The duplicate guard knows a program by its pid and
+  start time. Both begin again with a boot, so another program could have both, and the tab stayed `stopped{still_running}`. The
+  core compares its boot id with that of the core before it; when they differ, it remembers which runs it found in the records that no
+  holder keeps (terminal, pid and start time), and the guard passes over those alone. What runs since is guarded as in every core. A
+  core without a known boot id goes by pid and start time as before. The updaters' record has held its boot from the start.
+- **The records keep their `pid_start`.** Clearing it would be simpler, but an OSC 7577 command comes back only in the run its record
+  names, so every boot would lose it, after a rollback too. The price: what the first core of a boot leaves unstarted (safe mode) goes
+  by pid and start time again in the next one.
+
+## What we take from Rex, Pi roam and Herdr (user, 2026-12-26)
+
+He went through the 13 ideas of `research/ideas-overview.html`. Amends the order of 2026-12-25 (web app next) and, when they are built, what
+stands against ideas 7 and 11.
+
+- **Yes:** keys into other terminals (1), waiting for a program or a text (2), messages wait while he types (3), agents come back with their
+  options (4), a closed tab opens again (7), servers back at once after sleep (9), Windows PCs as servers (10), programs may
+  write to the clipboard, never read it (11), quiet tabs take less memory (12), the four rules for the web app (13).
+- **Later:** a session taken to another computer (5), omp goes on after a crash (6), a server's `localhost` links (8: "really later, currently no
+  forwarding").
+- **Windows PCs as servers come before the web app** ("I think this takes prio to the webapp").
+  The other PC runs Windows 11 or a Windows Server that Microsoft still supports.
+- **Two screens on one terminal** (on 13): nobody is blocked. The PC keeps the size, the phone wraps the text for itself, and only "Fit" takes the
+  size, which the PC can take back. He had seen the other screen being locked in Orca ("if it works then even better").
+- **A closed tab is kept** as a note of its session or folder, not as a program: the last 20, at most 7 days, over a restart too. Both numbers are
+  settings ("yes, also maybe add options for the user to decide").
+
+## A failed handover ends no program (agent, 2026-12-26)
+
+- **What went wrong:** one screen over the 64 MiB of a holder frame made the holder drop the core in the middle of a planned restart. The core
+  then took every terminal of that holder for lost, and the next one ended their programs because no record said that they run.
+- **Now a failed handover costs screens, never programs.** The core sends no screen over the limit, and a holder skips one. When the
+  connection breaks off, the core asks for up to a second whether the holder still listens: if so, its terminals stay running for the next
+  core, which rebuilds them from the output tail as after a crash; if not, they are lost and resume.
+- **Not done:** a lost record does not take back a program that still runs in a holder. `core stop` and Quit leave the same record when the core
+  dies before it ended the programs, and those are to end.
+
+## The settings page has a grid (user and agent, 2026-12-27)
+
+(The user, with a picture of the shortcuts in a wide window: margins and footer are ugly, "think how we can improve it"; the version needs
+a better place; "the hover effect is weird"; "if I connect in settings to a server I get moved away from the settings page". The values
+are the agent's. AC-CONFIG-12, 13, 19 to 21, AC-SSH-91. Amends "The settings page says which zookeepr this is".)
+
+- **One grid for every page:** a list of 176 px, 32 px of room, and a content of at most 600 px, centred together. Fills and the search
+  field's line are as wide as the list and start 8 px before its text, so title, search, pages and version have one left edge. All values
+  end on one line, below the close button. What takes a value away (`Reset`, `Remove`, a shortcut's cross) hangs in the margin behind
+  that line, whose room is always there, so nothing moves when it comes.
+- **In a smaller window** first the outer margins go, then the content narrows to 440 px, then the list goes above it, as before. There
+  a control stays beside its name while it fits.
+- **The version** **[user]** no longer stands at the window's foot but directly below the list, after 16 px and a hairline, and moves with
+  it. A window too low for both scrolls the column; the smallest one is not. In a narrow page it still ends the rows.
+- **Shortcuts in groups** **[user]**: Tabs, Worktrees, Projects and groups, Agents and attention, Panel, Terminal, Environments and servers, App,
+  Your programs. The order is a table in `vm/settings/shortcuts.rs`; a test fails for an action without a place. A search finds a group's
+  name too.
+- **One frame around the keys, no keycaps:** three small boxes in each of sixty rows are more to look at than one. `None` has no frame. The
+  second word `None`, which removed the shortcut, is a cross with the name "Remove shortcut of …"; it shows with the pointer or the focus on
+  its row.
+- **Hover is a fill and nothing else** **[user]**, as on the panel's rows. The page also turned texts white, and GPUI decides that by the last
+  move of the pointer: after a click or a scroll a text stayed white that nobody pointed at. What is chosen has the stronger fill, under
+  the pointer too.
+- **What is done to a server on the page leaves the user on the page** **[user]**, with the focus where it was. Its row tells the progress and
+  the end in the words of the banner. The questions of `ssh` open over the page for every server, since the user started them there. Only
+  the rail, the palette and `Show it` go to the server. That a hidden or removed environment was the shown one no longer closes the page
+  either. Nothing else on it did: distros are only shown and hidden there, and an update tells in its row.
+## A read on Windows sees the end (agent, 2026-12-27)
+
+- **What went wrong:** a `recv` on an `AF_UNIX` socket of Windows can miss the end of its connection. When the peer shuts down or closes just as
+  the `recv` begins to wait, it sometimes never returns, though the socket knows. On a busy Windows 11 that was 1 of 100 shutdowns and 1 of 1,000
+  closes. A core could so miss that a PTY holder died, and a bridge that its core went. Linux has no such gap.
+- **Now a read first waits with the socket driver's poll** (`IOCTL_AFD_POLL`, what `WSAPoll`, libuv and mio use) and calls `recv` only when it
+  returns at once. `WSAPoll` itself misses no end, but a shutdown of the own side does not wake it; looking once more after the `recv` began
+  still missed 1 of some 10,000. It costs nothing while idle (D15).
+- **A handover's write to a holder that no longer reads ends after 5 s** (3 s for a stop): the core cuts the connection, and the holder keeps its programs.
+- **Not done:** a starting core waits without an end for the welcome of a holder that listens and does not answer. No such holder was ever seen.
+## Git is no prerequisite (user, 2026-12-27)
+
+"git doesn't need to be a prerequisite. If the folder is not a git folder then we just can't do the worktrees." Found on his server, which has
+no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 and AC-TREE-12. All below is by the agent.
+
+- **As in Herdr**, which reads `.git` itself and leaves the worktree actions out of the menus of a folder. Ours goes on asking git where there is
+  one. Without one the core looks for `.git` in the directory and above it, and lists no directory, so a huge home costs nothing.
+- **A folder project says what it lacks** (`waits_for`: a repository, git, or a newer git), and it becomes a git project under its id, with its
+  terminals, when that is there. Until then the core only looks whether the folder has a `.git`; git still never runs for a plain
+  folder. No watcher: it looks after a command in the folder's terminals, when a window gets the focus, and at `worktree create`.
+- **What was added as a folder before, or a repository with `--folder`, stays one**: the core cannot tell which of them somebody wanted so.
+  Adding it again without `--folder` makes a repository a git project.
+- **`project add` in scripts:** with git, a directory in no repository is refused as before (`not_a_repo`), since a script may rely on
+  getting a repository or an error. Without git it is added: until now that always failed, so no script relies on it, and `kind` and `waits_for`
+  tell what came of it. The window needs no flag in either case.
+- **A home folder that is a repository** (dotfiles) is not the project of what lies in it: `~/notes` is added as itself, where before all
+  of home was. `~` itself is a git project then. A bare repository for dotfiles elsewhere leaves `~` a plain folder.
+- **What the system said** ("os error 2") goes to the log only. zookeepr has no clone, so nothing else needs git.
+- **The core's git is that of the user's terminals** (round 6). A Linux core is started without a `PATH`, so it called git from Homebrew, Nix or
+  `/usr/local` not installed. It uses the login shell's `PATH` now, which the terminals have too, then its own. In WSL the folders of the
+  Windows drives are left out; on Windows the `PATH` of a new terminal counts when the core's own has no git. The login shell may be slow
+  or hang (up to 20 s): a git the core finds itself does until then, and only without one, or with one that is too old, `project add`
+  waits. The list of the worktrees never does. `Probe::git`, which nothing used, is gone.
+- **Git's first worktree is not always a checkout.** For a submodule and `--separate-git-dir` it is the git directory; the project's top
+  takes its place in every listing. A project that an older version made at `.git/modules/…` stays until it is removed.
+
+## A repaint of a line with a gap (agent, 2026-12-27)
+
+- **A row goes on with the one above only where the text does**: that one is full to its edge and this one starts with text. The
+  formatter of libghostty-vt 1.1.0 joins every row the terminal once marked, also after a program erased a part (`CSI 2 K` in the
+  second row of a long line). Then a letter was lost or the text moved, in a new window and after a restart of the core. Such rows
+  are formatted apart (`zookeepr-vt/src/wraps.rs`), since we link that library as it is released. The price: such a line does not
+  become one again when the window gets wider.
+- **Insert mode is painted last**, as no wrapping is: it changes what the text before it does.

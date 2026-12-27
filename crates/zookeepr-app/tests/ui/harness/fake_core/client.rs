@@ -92,11 +92,17 @@ fn wait_for<T>(inbox: &Inbox, log: &Path, what: &str, mut pick: impl FnMut(&Daem
                     }
                 }
                 Item::Ended(why) => panic!(
-                    "FakeCore link ended waiting for {what} after {:?}: {why}; core log tail:\n{}",
+                    "FakeCore link ended waiting for {what} after {:?}: {why}; core log tail:
+{}",
                     start.elapsed(),
                     tail(log)
                 ),
-                Item::Stream { .. } | Item::BadEvent { .. } | Item::NoWelcome | Item::Build(_) => {}
+                Item::Stream { .. }
+                | Item::BadEvent { .. }
+                | Item::NoWelcome
+                | Item::Installing(_)
+                | Item::Build(_)
+                | Item::Why(_) => {}
             }
         }
         if start.elapsed() >= PATIENCE {
@@ -127,9 +133,10 @@ pub(super) fn reap_at_exit(launch: &Launch, pid: u32, home: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
-        // `cmd /c "…"` strips the outer quotes; `set /p` returns at EOF.
+        // `cmd /c "…"` strips the outer quotes; `set /p` returns at EOF. No `/T`: it goes by parent ids, which Windows
+        // gives to other processes again.
         reaper.raw_arg(format!(
-            r#"/d /c "set /p _= & ("{}" core stop || taskkill /F /T /PID {pid}) >nul 2>&1 & rmdir /s /q "{}" >nul 2>&1""#,
+            r#"/d /c "set /p _= & ("{}" core stop || taskkill /F /PID {pid}) >nul 2>&1 & rmdir /s /q "{}" >nul 2>&1""#,
             zookeepr_bin().display(),
             home.display()
         ));

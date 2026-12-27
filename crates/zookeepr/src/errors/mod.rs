@@ -1,9 +1,11 @@
 //! The errors this environment keeps (`zookeepr_proto::errors`): every error-level event of the daemon's log is
 //! counted into `<state>/errors.json` ([`KeepLayer`], [`Files`]), which `zookeepr errors` and the app read. What is
-//! kept, and what never is, is decided in the proto crate; [`log_lines`] finds the log around an entry.
+//! kept, and what never is, is decided in the proto crate; [`log_lines`] finds the log around an entry. What fails
+//! while the computer or the login ends is only in the log.
 
 mod files;
 pub mod log_lines;
+mod old_losses;
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -15,7 +17,9 @@ use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::errors::{CORE_FILE, ErrorsChanged, ErrorsCleared, ErrorsList, Keeper, Raw, Recorder, Scrub, add};
+use zookeepr_proto::errors::{
+    CORE_FILE, ErrorsChanged, ErrorsCleared, ErrorsList, Keeper, KeptError, Raw, Recorder, Scrub, add,
+};
 use zookeepr_proto::layout::{Layout, Platform};
 use zookeepr_proto::msg::EventBody;
 
@@ -32,6 +36,7 @@ const PATIENCE: Duration = Duration::from_millis(500);
 /// This process's errors.
 struct Service {
     files: Files,
+    keeper: Keeper,
     recorder: Recorder,
 }
 
@@ -80,6 +85,13 @@ pub fn start(layout: &Layout) -> KeepLayer {
     let files = Files::new(&layout.state);
     let writes = files.clone();
     let recorder = Recorder::new(PAUSE, move |errors| {
+        if crate::ipc::ending::ending() {
+            tracing::info!(
+                errors = errors.len(),
+                "the computer or the login ends: what fails now is no error to keep"
+            );
+            return;
+        }
         let written = writes.change(CORE_FILE, |file| {
             for error in errors {
                 add(&mut file.errors, error);
@@ -95,24 +107,66 @@ pub fn start(layout: &Layout) -> KeepLayer {
             Err(why) => tracing::warn!("cannot keep an error: {why}"),
         }
     });
+    let keeper = Keeper {
+        scrub: scrub(layout),
+        build: crate::ipc::launch::own_build().to_owned(),
+        system: system(layout.platform),
+    };
     let layer = KeepLayer {
-        keeper: Keeper {
-            scrub: scrub(layout),
-            build: crate::ipc::launch::own_build().to_owned(),
-            system: system(layout.platform),
-        },
+        keeper: keeper.clone(),
         recorder: recorder.clone(),
     };
     // One daemon per process.
-    let _ = SERVICE.set(Service { files, recorder });
+    let _ = SERVICE.set(Service {
+        files,
+        keeper,
+        recorder,
+    });
     layer
 }
 
-/// Tells `hub`'s app about changes from now on.
+/// Tells `hub`'s apps about changes from now on.
 pub(crate) fn tell(hub: std::sync::Arc<Hub>) {
     let _ = CHANGED.set(Box::new(move || {
-        hub.to_app(&EventBody::Errors(ErrorsChanged::default()));
+        hub.to_apps_but(None, &EventBody::Errors(ErrorsChanged::default()));
     }));
+}
+
+/// `raw`, logged at `at_ms`, as it is kept if it turns out to be an error ([`keep`]); `None` in a process that keeps none.
+/// Its lines in the log are found by that time, however long it took to get here.
+pub(crate) fn prepare(raw: &Raw, at_ms: u64) -> Option<KeptError> {
+    Some(SERVICE.get()?.keeper.keep(raw, at_ms))
+}
+
+/// Keeps `error`, which turned out to be one after it was logged.
+pub(crate) fn keep(error: KeptError) {
+    if let Some(service) = SERVICE.get() {
+        service.recorder.record(error);
+    }
+}
+
+/// Forgets the lost PTY holders an older build kept as errors, where its log says that they were none.
+pub(crate) fn forget_shutdowns(layout: &Layout) {
+    let Some(service) = SERVICE.get() else { return };
+    if !service
+        .files
+        .read(CORE_FILE)
+        .is_ok_and(|file| file.errors.iter().any(old_losses::is_loss))
+    {
+        return;
+    }
+    let read = |name| {
+        let bytes = std::fs::read(layout.state.join(name)).unwrap_or_default();
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    let log = read(crate::log::ROTATED_FILE) + &read(crate::log::LOG_FILE);
+    let forgotten = service.files.change(CORE_FILE, |file| {
+        let explained = |error: &KeptError| old_losses::is_loss(error) && old_losses::explained(&log, error);
+        file.errors.retain(|error| !explained(error));
+    });
+    if let Err(why) = forgotten {
+        tracing::warn!("cannot forget the errors that were a shutdown: {why}");
+    }
 }
 
 /// Writes the errors not yet written: the process ends, or a thread of it panicked.
@@ -138,7 +192,7 @@ pub(crate) fn perform(op: ErrorsOp, hub: &Hub) -> Result<Value, ErrorBody> {
             // What happened before the request goes too.
             service.recorder.flush(PATIENCE);
             let cleared = service.files.clear().map_err(internal)?;
-            hub.to_app(&EventBody::Errors(ErrorsChanged { cleared: true }));
+            hub.to_apps_but(None, &EventBody::Errors(ErrorsChanged { cleared: true }));
             answer(serde_json::to_value(ErrorsCleared { cleared }))
         }
         ErrorsOp::App(list) => {

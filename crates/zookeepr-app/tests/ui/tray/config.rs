@@ -25,7 +25,6 @@ fn ac_config_03_a_broken_file_at_start_leaves_the_core_its_settings() {
     let mut t = Tray::start(&home, true, TrayHost::Present);
     t.connected(&mut home);
     t.wait("the first app's settings", |_| lines(&home) == Some(1000));
-    t.tray(TrayCommand::Quit);
     drop(t);
 
     std::fs::write(paths.file(), "[terminal\nscrollback_lines = 2000\n").expect("break it");
@@ -97,7 +96,7 @@ fn ac_config_08_a_change_on_the_page_reaches_the_core() {
 #[test]
 fn ac_rail_24_only_a_focus_repeats_a_failed_update_check() {
     use zookeepr_app::ui::root::UpdateJobs;
-    use zookeepr_app::vm::update::RETRY_MS;
+    use zookeepr_app::vm::update::{RETRY_MS, Unanswered};
     let mut home = Home::new();
     let file = home.config_paths().file().to_path_buf();
     let mut t = Tray::start(&home, true, TrayHost::Present);
@@ -107,9 +106,12 @@ fn ac_rail_24_only_a_focus_repeats_a_failed_update_check() {
     let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = checks.clone();
     let jobs = UpdateJobs {
-        check: Arc::new(move |()| {
+        check: Arc::new(move |_| {
             counted.fetch_add(1, Ordering::SeqCst);
-            Err("offline".into())
+            Err(Unanswered {
+                why: zookeepr_proto::release::CheckFailure::Unreachable,
+                detail: "offline".into(),
+            })
         }),
         fetch: Arc::new(|_| Err("not in this test".into())),
         install: Arc::new(|()| Err("not in this test".into())),

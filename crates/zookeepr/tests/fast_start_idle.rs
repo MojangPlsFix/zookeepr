@@ -68,6 +68,7 @@ impl Home {
             env: env_info(self.layout.platform, None, "/home/u", None, 1000),
             start_class: StartClass::Clean,
             safe_mode: false,
+            logout_ends: false,
             persistence: Persistence::Durable,
             features: Vec::new(),
             warnings: Vec::new(),

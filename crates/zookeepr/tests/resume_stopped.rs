@@ -1,7 +1,7 @@
-//! `core.stop {resume: true}`, the app's "Quit and stop all terminals", against real daemons (DECISIONS 2026-12-24
-//! "Quit and stop all terminals says what ends"; AC-RESUME-39): what it stopped comes back at the next start as after a
-//! reboot, each session once, also when the core is killed meanwhile; `core stop` from the command line still brings
-//! nothing back (AC-RESUME-07), also when no core runs any more. An agent tab comes back with the conversation it showed
+//! `core.stop {resume: true}`, which `Quit zookeepr` and `zookeepr core stop` send, against real daemons (DECISIONS
+//! 2026-12-26 "One Quit"; AC-RESUME-39): what it stopped comes back at the next start as after a reboot, each session once,
+//! also when the core is killed meanwhile; `core stop --no-resume` brings nothing back (AC-RESUME-07), also when no core runs
+//! any more. An agent tab comes back with the conversation it showed
 //! last (AC-RESUME-40). Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
 
@@ -59,13 +59,13 @@ fn spawn_claude(inst: &Instance, app: &mut TestApp, cwd: &str) -> (String, Strin
     (t, new["session_id"].as_str().unwrap().to_owned())
 }
 
-/// What `Quit and stop all terminals` sends.
+/// What `Quit zookeepr` sends.
 fn stop_all(app: &mut TestApp) {
     assert_eq!(app.ok("core.stop", json!({"resume": true}))["stopped"], true);
 }
 
 #[test]
-fn what_quit_and_stop_all_ended_comes_back_and_what_core_stop_ended_does_not() {
+fn what_core_stop_ended_comes_back_unless_it_was_for_good() {
     // AC-RESUME-39, AC-RESUME-07
     let inst = builder().build();
     inst.fake().plan(
@@ -121,7 +121,7 @@ fn what_quit_and_stop_all_ended_comes_back_and_what_core_stop_ended_does_not() {
         process(&launches(&inst, &typed)[0]),
     ];
 
-    stop_all(&mut app);
+    inst.cli().args(["core", "stop"]).run().assert_ok();
     daemon.wait_exit(PATIENCE);
     for (pid, start) in old {
         assert!(!procs::alive(pid, start), "a program outlived the stop");
@@ -144,8 +144,8 @@ fn what_quit_and_stop_all_ended_comes_back_and_what_core_stop_ended_does_not() {
     }
     assert_eq!(state(&inst, &ended)["type"], "exited", "it had ended by itself");
 
-    // From the command line nothing comes back.
-    inst.cli().args(["core", "stop"]).run().assert_ok();
+    // For good, nothing comes back.
+    inst.cli().args(["core", "stop", "--no-resume"]).run().assert_ok();
     daemon.wait_exit(PATIENCE);
     let _daemon = inst.start_daemon_direct();
     let mut app = TestApp::connect(&inst);
@@ -244,7 +244,12 @@ fn an_agent_tab_comes_back_with_the_conversation_it_showed_last() {
 #[test]
 fn every_harness_with_a_hook_comes_back_with_what_it_showed_last() {
     // AC-RESUME-40
-    let harnesses = ["codex", "omp", "pi"];
+    let harnesses = ["codex", "omp", "pi", "opencode"];
+    let id = |harness: &str| match harness {
+        "omp" => W,
+        "opencode" => "ses_0a1B2c",
+        _ => U,
+    };
     let inst = Instance::builder().fake_harnesses(&harnesses).build();
     inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
     inst.fake().script("hold.zkfake", "wait ctl\n");
@@ -256,9 +261,16 @@ fn every_harness_with_a_hook_comes_back_with_what_it_showed_last() {
         let new = app.ok("agent.spawn", json!({"harness": harness, "cwd": cwd}));
         let t = new["terminal"]["id"].as_str().unwrap().to_owned();
         wait_for("the first launch", PATIENCE, || launches(&inst, &t).first().cloned());
-        shows(&inst, &t, if harness == "omp" { W } else { U }, "resume");
+        shows(&inst, &t, id(harness), "resume");
         t
     });
+    // AC-RESUME-41: one that no message was sent to has no session, and guesses none.
+    let new = app.ok(
+        "agent.spawn",
+        json!({"harness": "opencode", "cwd": cwd, "prompt": "once"}),
+    );
+    let unsent = new["terminal"]["id"].as_str().unwrap().to_owned();
+    wait_for("its launch", PATIENCE, || launches(&inst, &unsent).first().cloned());
     stop_all(&mut app);
     daemon.wait_exit(PATIENCE);
     let _daemon = inst.start_daemon_direct();
@@ -268,10 +280,15 @@ fn every_harness_with_a_hook_comes_back_with_what_it_showed_last() {
         vec!["resume".to_owned(), U.to_owned()],
         vec![format!("--resume={}", file(W))],
         vec!["--session".to_owned(), file(U)],
+        vec!["--session".to_owned(), id("opencode").to_owned()],
     ];
     for (t, want) in tabs.iter().zip(want) {
         assert_eq!(launch(&inst, t, 2), want);
     }
+    assert!(
+        launch(&inst, &unsent, 2).is_empty(),
+        "a new session, without the prompt"
+    );
 }
 
 #[test]
@@ -394,13 +411,18 @@ fn core_stop_without_a_core_lets_nothing_come_back() {
     assert_eq!(state(&inst, &agent)["type"], "lost");
     let user = json!({"type": "stopped", "reason": "user"});
 
+    // Without the flag there is nothing left to do: it comes back all the same.
+    let idle = inst.cli().args(["core", "stop"]).run();
+    idle.assert_err("unavailable");
+    assert_eq!((idle.exit, state(&inst, &agent)["type"].as_str()), (3, Some("lost")));
+
     // Not while a core that starts holds the records.
     let layout = inst.layout();
     let _ = std::fs::remove_file(layout.spawn_lock());
     let core = std::fs::File::options().write(true).open(layout.core_lock()).unwrap();
     core.try_lock().unwrap();
     let stopped = std::thread::scope(|scope| {
-        let stop = scope.spawn(|| inst.cli().args(["core", "stop"]).run());
+        let stop = scope.spawn(|| inst.cli().args(["core", "stop", "--no-resume"]).run());
         wait_for("the stop at the locks", PATIENCE, || {
             layout.spawn_lock().exists().then_some(())
         });
@@ -440,7 +462,8 @@ fn core_stop_without_a_core_lets_nothing_come_back() {
     launcher.try_lock().unwrap();
     let mut core = inst.command(inst.zookeepr()).args(["core", "serve"]).spawn().unwrap();
     procs::own(core.id());
-    assert_eq!(inst.cli().args(["core", "stop"]).run().assert_ok()["stopped"], true);
+    let stopped = inst.cli().args(["core", "stop", "--no-resume"]).run();
+    assert_eq!(stopped.assert_ok()["stopped"], true);
     assert!(core.wait().unwrap().success());
     procs::disown(core.id());
     for t in [&agent, &shell] {

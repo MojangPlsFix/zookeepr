@@ -1,0 +1,17 @@
+# docs/ui/FIXTURES.md `s-site-picture`: s-site, whose selected tab is omp with a chart between its text
+# (`ci/site-demo/chart.py` draws it).
+id = "s-site-picture"
+available = "M5"
+base = "s-site"
+scene = "app-root"
+size = [1080.0, 680.0]
+scales = [1.0]
+config = """
+[servers.build]
+destination = "dev@build.example"
+"""
+
+[[delta]]
+op = "set"
+id = "t_invoice_claude"
+fields = { harness = "omp", title = "Invoice chart", status = "idle", msg = "December has 21 open invoices", screen = "site-picture" }

@@ -4,11 +4,11 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use zookeepr_proto::layout::{
     DirFacts, Env, Facts, Inputs, Layout, LayoutError, Platform, SOCKET_MAX_BYTES, SocketSource, Untrusted, check_dir,
-    hash8, normalize_windows_path, resolve, wsl_instance_root,
+    hash8, normalize_windows_path, owns_state, resolve, wsl_instance_root,
 };
 
 #[path = "fast_layout/helpers.rs"]
@@ -144,7 +144,6 @@ fn isolated_layout_table() {
     assert_eq!(l.data, p("/tmp/zk/h"));
     assert_eq!(l.core, p("/tmp/zk/h/core"));
     assert_eq!(l.core_version_dir("0.4.0+1a2b3c4d"), p("/tmp/zk/h/core/0.4.0-1a2b3c4d"));
-    assert_eq!(l.bin_link(), p("/tmp/zk/h/bin/zookeepr"));
     assert_eq!(l.skills.claude, p("/tmp/zk/h/skills/claude/zookeepr"));
     assert_eq!(l.skills.agents, p("/tmp/zk/h/skills/agents/zookeepr"));
     assert_eq!(l.providers.claude, p("/tmp/zk/h/providers/claude"));
@@ -211,6 +210,15 @@ fn default_layout_per_os() {
         .with("XDG_DATA_HOME", "d");
     assert_eq!(linux(&env, &Fake::default()), linux(&home_env(), &Fake::default()));
 
+    let own = |env: &Env, state: &str| owns_state(Platform::Linux, env, "/work", Path::new(state));
+    let named = home_env().with("ZOOKEEPR_STATE_DIR", "/st/zk");
+    let default = linux(&home_env(), &Fake::default()).state;
+    let default = default.to_str().expect("a path");
+    assert!(
+        own(&home_env(), default) && own(&named, default),
+        "ours, also when the launcher names it"
+    );
+    assert!(!own(&named, "/st/zk") && !own(&Env::new(), default), "the user's");
     // The launcher's ZOOKEEPR_STATE_DIR names the state dir (and so the fallback socket) of a detached daemon.
     let l = linux(&home_env().with("ZOOKEEPR_STATE_DIR", "/st/zk"), &Fake::default());
     assert_eq!(l.state, p("/st/zk"));
@@ -225,7 +233,6 @@ fn default_layout_per_os() {
     let l = run(Platform::Wsl, &home_env().with("XDG_DATA_HOME", "/d"), &Fake::default()).expect("wsl");
     assert_eq!(l.data, p("/home/u/.local/share/zookeepr"));
     assert_eq!(l.core, p("/home/u/.local/share/zookeepr/core"));
-    assert_eq!(l.bin_link(), p("/home/u/.local/share/zookeepr/bin/zookeepr"));
     assert_eq!(l.platform, Platform::Wsl);
 
     // Windows defaults.

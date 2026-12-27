@@ -40,13 +40,13 @@ pub fn config_over(file: MemConfig, distros: Vec<Distro>) -> AppConfig {
 /// Sets up the app of the FakeCore scene `key` before its root is built: discovery found the fixture's distros and
 /// the native environment runs the OS it is named after (`Windows`). Returns the root's `ui.json`: the rail's
 /// order, the selected environment, and each seeded environment's project, worktree and tab. `text` is the scene's
-/// `config.toml`, which a test finds as the [`MemConfig`] global.
+/// `config.toml`, which a test finds as the [`MemConfig`] global; its `[servers]` are the fixture's `ssh:` environments.
 pub fn prepare(cx: &mut HeadlessAppContext, key: &str, text: &str) -> UiState {
-    let core = super::super::report::untimed(|| FakeCore::get(key));
+    let core = FakeCore::get(key);
     let distros = core
         .envs
         .iter()
-        .filter(|env| env.id != NATIVE_ID)
+        .filter(|env| env.id != NATIVE_ID && !env.id.starts_with("ssh:"))
         .map(|env| {
             assert_eq!(env.id, wsl_env_id(&env.name), "{key}: {} is not a WSL distro", env.id);
             Distro {

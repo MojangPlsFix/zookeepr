@@ -1,0 +1,73 @@
+//! OpenCode 1 (npm `opencode-ai`) and OpenCode 2 (npm `@opencode/cli`), two programs of one name of which a user has one
+//! (research/agents.md §2b). Both take the arguments below. What differs by version: 2 reports OSC 7501 itself and 1
+//! through the plugin of its hook, which reports the session for both; and where updates are published.
+//!
+//! 2 runs one background service for all its terminals and keeps the environment of each: it is left as the user has
+//! it, since the plugin runs in the terminal's own process.
+//!
+//! Images: both attach a pasted image path (`component/prompt`: `resolvePastedAttachments` in 2, `onPaste` in 1).
+
+use std::path::Path;
+
+use zookeepr_proto::skill::SkillTarget;
+
+use super::{Hook, Options, Published, SessionId, Setup, Spec, Start, Unrecorded, Updates, Version, words};
+use crate::agent::hooks::Roots;
+
+pub(super) const SPEC: Spec = Spec {
+    key: "opencode",
+    name: "OpenCode",
+    app_ids: &["opencode"],
+    min_versions: &[Version(1, 15, 0), Version(2, 1, 0)],
+    // 2 says `done` only as an experiment its user turns on.
+    reports_done: false,
+    launch,
+    // One word: a prompt of its own word that starts with `-` is an option to both, and an operand is a folder.
+    prompt: |prompt| vec![format!("--prompt={prompt}")],
+    resume: |id| words(&["--session", id]),
+    resumes_by_path: false,
+    // 2 would create a session with an id of ours, 1 refuses one it does not know.
+    session_id: SessionId::Hook,
+    uuid_sessions: false,
+    // It has no session before its first message.
+    unrecorded: Unrecorded::Fresh,
+    transcript: None,
+    hook: Some((Hook::TuiPlugin, hook_dir)),
+    skill: SkillTarget::Agents,
+    parent_session_env: None,
+    statusline: false,
+    shared_daemon: false,
+    operand_commands: &[],
+    at_prompt_is_file: false,
+    updates: Some(Updates {
+        source: published,
+        settings: None,
+        // Never `--major`, which replaces 1 with 2.
+        argv: &["upgrade"],
+    }),
+};
+
+/// `opencode upgrade` of 1 takes every install's version from its npm package, which has no 2; that of 2 asks its own
+/// update service.
+fn published(setup: &Setup<'_>) -> Published {
+    Published {
+        url: if setup.version.is_some_and(|version| version.numbers()[0] >= 2) {
+            "https://opencode.ai/update/api/latest/cli/npm"
+        } else {
+            "https://registry.npmjs.org/opencode-ai/latest"
+        },
+        field: Some("version"),
+    }
+}
+
+fn launch(start: Start<'_>, _: &Options<'_>) -> Vec<String> {
+    match start {
+        Start::New { .. } => Vec::new(),
+        Start::Resume(id) => words(&["--session", id]),
+        Start::Continue => words(&["--continue"]),
+    }
+}
+
+fn hook_dir(roots: &Roots) -> Option<&Path> {
+    Some(&roots.opencode)
+}

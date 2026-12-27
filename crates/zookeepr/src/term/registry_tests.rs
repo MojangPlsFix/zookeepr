@@ -131,7 +131,7 @@ impl Host for Events {
         lock(&self.bodies).push(body.clone());
     }
 
-    fn to_app(&self, body: &EventBody) -> bool {
+    fn to_apps(&self, body: &EventBody) -> bool {
         self.publish(body);
         true
     }
@@ -307,6 +307,24 @@ fn records_lead_the_lifecycle_events() {
     let tail: Vec<&str> = log.iter().rev().take(2).rev().map(String::as_str).collect();
     assert_eq!(tail, ["remove", format!("remove event {}", info.id).as_str()]);
     assert!(f.terms.list().is_empty());
+}
+
+/// AC-AGENT-07: which program reports decides whether `idle` after `working` is a result.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_idle_ends_the_turn_of_a_harness_that_never_says_done() {
+    for (app, results) in [("opencode", 1), ("pi", 0)] {
+        let f = fixture(Vec::new(), None);
+        let script = format!(
+            r"printf '\033]7501;state=working:app={app}\033\\\033]7501;state=idle:app={app}\033\\'; read -r go"
+        );
+        let info = create(&f, &["sh", "-c", &script]).expect("created");
+        wait_until("the end of the turn", || {
+            f.recs()[0].status.word == Some(zookeepr_proto::model::Word::Idle)
+        });
+        assert_eq!(f.recs()[0].status.completion_gen, results, "{app}");
+        f.terms.close(&target(&info.id)).expect("closed");
+    }
 }
 
 /// M3.A1: a root OSC 7501 report is persisted in the record and published as a `status` event with its display

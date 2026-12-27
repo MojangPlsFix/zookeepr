@@ -1,5 +1,4 @@
-//! Pure parsing for the environment probe (M1.W6): login-shell runs and their marker output, wsl.conf, passwd,
-//! git version.
+//! Pure parsing for the environment probe (M1.W6): login-shell runs and their marker output, wsl.conf, passwd.
 
 /// Delimiter around the PATH in the login-shell output; rc files may print anything else.
 pub const MARKER: &str = "__ZOOKEEPR_PATH_7f3a__";
@@ -44,7 +43,7 @@ pub const VARS_MARKER: &str = "__ZOOKEEPR_VARS_7f3a__";
 
 /// The login environment's variables the daemon reads besides PATH: where the harnesses keep their config (their
 /// session hooks go there, D41).
-pub const VARS: [&str; 4] = crate::agent::hooks::CONFIG_VARS;
+pub const VARS: [&str; 6] = crate::agent::hooks::CONFIG_VARS;
 
 /// Shell command line (for `-c`) that prints `MARKER PATH MARKER`, then `VARS_MARKER` and each of [`VARS`] as
 /// `NAME=value` ended by a unit separator (0x1f), then `VARS_MARKER`. POSIX sh and fish read it alike.
@@ -116,6 +115,14 @@ pub fn parse_wsl_conf_root(text: &str) -> String {
     }
 }
 
+/// Whether `dir` is on a drive of Windows, which WSL mounts as one letter below its automount `root` (it ends in `/`). Only
+/// that: with `root = /` every folder is below it, and a disk of Linux can be at `/mnt/data`.
+#[must_use]
+pub fn on_windows_drive(root: &str, dir: &str) -> bool {
+    let drive = dir.strip_prefix(root).and_then(|rest| rest.split('/').next());
+    drive.is_some_and(|drive| drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic())
+}
+
 /// The user's home: on Windows `%USERPROFILE%`, else the profile folder `profile` reports (a Windows `HOME`, as Git
 /// Bash and MSYS set it, is not the home); elsewhere `$HOME`. `var` reads an environment variable; an empty one
 /// counts as unset. `None`: no home could be established.
@@ -143,11 +150,4 @@ pub fn parse_passwd_shell(text: &str, uid: u32) -> Option<String> {
             None
         }
     })
-}
-
-/// Version from `git --version` output (`git version 2.43.0.windows.1` → `2.43.0.windows.1`).
-#[must_use]
-pub fn parse_git_version(out: &str) -> Option<String> {
-    let v = out.trim().strip_prefix("git version ")?.trim();
-    (!v.is_empty()).then(|| v.to_owned())
 }

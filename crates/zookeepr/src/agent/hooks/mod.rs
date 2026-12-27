@@ -1,9 +1,8 @@
 //! The session hooks (D41, User decisions 2026-12-19; like Herdr TUI's `src/integration`): of the harnesses the user
 //! set up ([`super::setup`]), each environment's daemon keeps, in that environment's harness config dirs, a
 //! `SessionStart` hook (Claude Code `settings.json`, Codex `hooks.json` with its trust in `config.toml`) or an
-//! extension (omp, Pi) that runs `zookeepr agent report-session` from the terminal's own `ZOOKEEPR_BIN_DIR`, so a
-//! hand-typed agent's session reaches the daemon
-//! of the terminal it runs in. Installed idempotently: our entry is recognised by its command and replaced only
+//! extension (omp, Pi) or a plugin (OpenCode) that runs `zookeepr agent report-session` from the terminal's own
+//! `ZOOKEEPR_BIN_DIR`, so a hand-typed agent's session reaches the daemon of the terminal it runs in. Installed idempotently: our entry is recognised by its command and replaced only
 //! when it differs; everything else in the file stays as it was. `[resume] harness_hooks = false` removes only our
 //! entries and lets none in. Pure: [`sys`] reads and writes the files.
 
@@ -11,6 +10,7 @@ pub mod codex;
 pub mod ext;
 pub mod jsonc;
 pub mod owners;
+pub mod plugin;
 pub mod sys;
 
 use std::path::{Path, PathBuf};
@@ -30,11 +30,13 @@ pub const TIMEOUT_S: u64 = 10;
 const MARK: &str = "agent report-session";
 
 /// The harness variables [`roots`] reads; the daemon takes them from the user's login environment.
-pub const CONFIG_VARS: [&str; 4] = [
+pub const CONFIG_VARS: [&str; 6] = [
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "PI_CODING_AGENT_DIR",
     "PI_CONFIG_DIR",
+    "OPENCODE_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
 ];
 
 /// The config dirs the hooks go to.
@@ -49,12 +51,14 @@ pub struct Roots {
     /// tell the two apart.
     pub omp: Option<PathBuf>,
     pub pi: PathBuf,
+    pub opencode: PathBuf,
 }
 
 /// Where the hooks of an instance go: an isolated instance (`ZOOKEEPR_HOME` without
 /// `ZOOKEEPR_ALLOW_REAL_HOME=1`, D52) only into its own `<h>/providers/<harness>`; otherwise the harnesses' own
 /// dirs, from the user's login environment (`var`): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`
-/// (omp and Pi) and `PI_CONFIG_DIR` (omp's dir name), else their defaults under `home`.
+/// (omp and Pi), `PI_CONFIG_DIR` (omp's dir name) and `OPENCODE_CONFIG_DIR`, else their defaults under `home`
+/// (OpenCode's under `XDG_CONFIG_HOME`, on Windows too).
 pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<String>) -> Roots {
     if let Some(h) = isolated {
         let providers = h.join("providers");
@@ -64,6 +68,7 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
             codex_canonical: true,
             omp: Some(providers.join("omp").join("agent").join("extensions")),
             pi: providers.join("pi").join("agent").join("extensions"),
+            opencode: providers.join("opencode"),
         };
     }
     let dir = |name: &str| {
@@ -93,6 +98,10 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
         codex_canonical: codex_home.is_some(),
         omp: (omp != pi).then_some(omp),
         pi,
+        opencode: dir("OPENCODE_CONFIG_DIR").unwrap_or_else(|| {
+            let config = dir("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+            config.join("opencode")
+        }),
     }
 }
 

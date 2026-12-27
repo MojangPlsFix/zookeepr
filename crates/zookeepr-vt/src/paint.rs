@@ -4,7 +4,8 @@
 //!
 //! A paint is meant for a terminal of the source's size, freshly created: the app discards its mirror on
 //! `PAINT_BEGIN` and creates a new one at the painted size. Soft wraps are kept so that the viewer reflows like the
-//! source on its next resize.
+//! source on its next resize. Pictures go along as their stamps (`graphics.rs`): each is placed again at its row while
+//! that row is painted, less the rows that are not painted.
 //!
 //! Derived from herdr-core crates/ghostty-vt/src/lib.rs (`paint`, `paint_with_reflow`, `continues_wrap`,
 //! `format_with`, `strip`, `alloc_call`) and crates/herdr-core/src/viewers.rs (`first_paint`, `paint_state`),
@@ -18,8 +19,11 @@
 
 use std::ptr;
 
+use crate::graphics::{self, Placed, STAMPS_MAX};
 use crate::terminal::{Error, Mode, Terminal, check};
+use crate::wraps::Rows;
 use ghostty_vt_sys::*;
+use zookeepr_proto::picture::{self, Place};
 
 /// A repaint, ready to feed a fresh `cols`×`rows` terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +48,25 @@ const TO_PRIMARY: &[u8] = b"\x18\x1b[?1049l";
 /// Every extra but the palette: the full palette would paint over the viewer's own theme.
 const SCREEN_EXTRAS: GhosttyFormatterExtras = GHOSTTY_FORMATTER_EXTRAS_ALL & !GHOSTTY_FORMATTER_EXTRA_PALETTE;
 
+/// How much of the main screen's scrollback a paint has.
+#[derive(Clone, Copy)]
+struct History {
+    lines: usize,
+    /// The most bytes of its text; `None`: however many it takes.
+    bytes: Option<usize>,
+}
+
+const NO_HISTORY: History = History { lines: 0, bytes: None };
+
+impl From<usize> for History {
+    fn from(lines: usize) -> History {
+        History { lines, bytes: None }
+    }
+}
+
+/// How many history rows are measured at a time, at first ([`View::rows_within`]).
+const MEASURED: u32 = 64;
+
 impl Terminal {
     /// Bytes that repaint this terminal on a fresh terminal of its size, at this byte boundary: up to `history`
     /// scrollback lines of the main screen (none for 0), then the active screen with its modes, cursor and title,
@@ -64,8 +87,33 @@ impl Terminal {
         self.assemble(history, &self.continuation().unwrap_or_default())
     }
 
-    fn assemble(&self, history: usize, continuation: &[u8]) -> Result<Paint, Error> {
-        let (mut bytes, history_lines) = paint(View(self.raw_terminal()), history)?;
+    /// [`Terminal::repaint_final`] in at most `max` bytes, with as much of the history as fits; `None` where not even the
+    /// screen does. A cell takes dozens of bytes in colour, so a scrollback that is small in memory can be a large paint.
+    pub fn repaint_within(&self, max: usize) -> Result<Option<Paint>, Error> {
+        let continuation = self.continuation().unwrap_or_default();
+        let screen = self.assemble(NO_HISTORY, &continuation)?;
+        let Some(bytes) = max.checked_sub(screen.bytes.len()) else {
+            return Ok(None);
+        };
+        // What scrolls the history out of the screen, and the resets around it.
+        let mut bytes = bytes.saturating_sub(usize::from(screen.rows) + 64);
+        // Pictures and a line that goes on into the screen come on top: the second time there is room for them.
+        for _ in 0..2 {
+            let history = History {
+                lines: usize::MAX,
+                bytes: Some(bytes),
+            };
+            let paint = self.assemble(history, &continuation)?;
+            if paint.bytes.len() <= max {
+                return Ok(Some(paint));
+            }
+            bytes = bytes.saturating_sub(paint.bytes.len() - max);
+        }
+        Ok(Some(screen))
+    }
+
+    fn assemble(&self, history: impl Into<History>, continuation: &[u8]) -> Result<Paint, Error> {
+        let (mut bytes, history_lines) = paint(View(self.raw_terminal()), history.into())?;
         let win32 = self.mode(Mode::WIN32_INPUT)?;
         bytes.extend_from_slice(if win32 { b"\x1b[?9001h" } else { b"\x1b[?9001l" });
         bytes.extend_from_slice(continuation);
@@ -85,7 +133,7 @@ impl Terminal {
 }
 
 /// The paint of `t` and the number of history rows it includes.
-fn paint(t: View, history: usize) -> Result<(Vec<u8>, u32), Error> {
+fn paint(t: View, history: History) -> Result<(Vec<u8>, u32), Error> {
     let (cols, rows) = t.size()?;
     let last = (cols.saturating_sub(1), u32::from(rows.saturating_sub(1)));
     let alt = t.alt_screen()?;
@@ -98,37 +146,57 @@ fn paint(t: View, history: usize) -> Result<(Vec<u8>, u32), Error> {
         (out, history_lines) = paint(primary.view(), history)?;
     }
     let available = t.history_rows()?;
-    if available > 0 && !alt && history > 0 {
-        let history = u32::try_from(history).unwrap_or(u32::MAX);
+    let grid = Rows { terminal: t.0, cols };
+    let mut stamps = None;
+    let mut lines = 0;
+    if available > 0 && !alt && history.lines > 0 {
+        lines = u32::try_from(history.lines).unwrap_or(u32::MAX).min(available);
+        if let Some(bytes) = history.bytes {
+            lines = t.rows_within(available, lines, bytes)?;
+        }
+    }
+    if lines > 0 {
+        let history = lines;
         let mut from = available.saturating_sub(history);
-        let mut wraps_into_screen = t.continues_wrap(GhosttyPointTag_GHOSTTY_POINT_TAG_ACTIVE, 0);
+        let mut wraps_into_screen = grid.joins(available);
         if wraps_into_screen {
             // Keep the line entering the visible screen whole, within the history budget or three extra screens.
             // A longer wrap gets a hard break.
             let floor = available.saturating_sub(history.max(3 * u32::from(rows)));
             let mut wrap_start = available - 1;
-            while wrap_start > floor && t.continues_wrap(GhosttyPointTag_GHOSTTY_POINT_TAG_HISTORY, wrap_start) {
+            while wrap_start > floor && grid.joins(wrap_start) {
                 wrap_start -= 1;
             }
-            wraps_into_screen = !t.continues_wrap(GhosttyPointTag_GHOSTTY_POINT_TAG_HISTORY, wrap_start);
+            wraps_into_screen = !grid.joins(wrap_start);
             if wraps_into_screen {
                 from = from.min(wrap_start);
             }
         }
+        // Through the first cell of the screen when a line goes on into it.
         let end = if wraps_into_screen {
-            t.grid_ref(GhosttyPointTag_GHOSTTY_POINT_TAG_ACTIVE, 0, 0)
+            (0, available)
         } else {
-            t.grid_ref(GhosttyPointTag_GHOSTTY_POINT_TAG_HISTORY, last.0, available - 1)
+            (last.0, available - 1)
         };
-        if from < available
-            && let Some((start, end)) = t.grid_ref(GhosttyPointTag_GHOSTTY_POINT_TAG_HISTORY, 0, from).zip(end)
-        {
-            let selection = GhosttySelection {
-                start,
-                end,
-                rectangle: false,
-            };
-            out.extend(t.format(&selection, GHOSTTY_FORMATTER_EXTRAS_NONE)?);
+        if from < available {
+            // The text through the row a picture starts in, the picture, and on from the next row.
+            let mut start = Some(from);
+            let stamps = stamps.insert(Stamps::of(t, from)?);
+            for row in stamps.rows_before(available) {
+                let Some(from) = start else { break };
+                out.extend(t.text(from, (last.0, row))?);
+                out.extend_from_slice(b"\x1b[0m\x1b7\r");
+                stamps.put(&mut out, row);
+                out.extend_from_slice(b"\x1b8");
+                let next = row + 1;
+                start = (next <= end.1).then_some(next);
+                if start.is_some() && !grid.joins(next) {
+                    out.extend_from_slice(b"\r\n");
+                }
+            }
+            if let Some(start) = start {
+                out.extend(t.text(start, end)?);
+            }
             out.extend_from_slice(b"\x1b[0m\r");
             if wraps_into_screen {
                 // The first active cell continued the soft wrap across the boundary: its row stays at the top
@@ -138,8 +206,9 @@ fn paint(t: View, history: usize) -> Result<(Vec<u8>, u32), Error> {
             } else {
                 // The output ends on its last row (no trailing newline): `rows` line feeds scroll every history row
                 // out of the screen, and not one blank row more.
+                // Not `CSI 2 J`, which takes a picture that reaches from the history into the screen away.
                 out.extend(std::iter::repeat_n(b'\n', usize::from(rows)));
-                out.extend_from_slice(b"\x1b[H\x1b[2J");
+                out.extend_from_slice(b"\x1b[H\x1b[J");
             }
             history_lines = available - from;
         }
@@ -149,16 +218,22 @@ fn paint(t: View, history: usize) -> Result<(Vec<u8>, u32), Error> {
         out.extend_from_slice(b"\x1b[?1049h\x1b[!p");
         out.extend_from_slice(b"\x1b[?7h");
     }
-    if let Some((start, end)) = t
-        .grid_ref(GhosttyPointTag_GHOSTTY_POINT_TAG_ACTIVE, 0, 0)
-        .zip(t.grid_ref(GhosttyPointTag_GHOSTTY_POINT_TAG_ACTIVE, last.0, last.1))
-    {
-        let selection = GhosttySelection {
-            start,
-            end,
-            rectangle: false,
+    let stamps = match stamps {
+        Some(stamps) => stamps,
+        None => Stamps::of(t, available)?,
+    };
+    stamps.put_on_screen(&mut out, available);
+    let top = t.grid_ref(0, available);
+    if let Some((start, end)) = top.zip(t.grid_ref(last.0, available + last.1)) {
+        let screen = if grid.parts(available, available + last.1).len() == 1 {
+            t.format(&span(start, end), SCREEN_EXTRAS)?
+        } else {
+            // The text in its parts, then the rest with the first cell once more.
+            out.extend_from_slice(b"\x1b[H");
+            out.extend(t.text(available, (last.0, available + last.1))?);
+            out.extend_from_slice(b"\x1b[0m\x1b[H");
+            t.format(&span(start, start), SCREEN_EXTRAS)?
         };
-        let screen = t.format(&selection, SCREEN_EXTRAS)?;
         // The screen was chosen above; the formatter's own alternate-screen bits can disagree with it.
         // Synchronized output belongs to the source's viewer and would freeze a new one.
         let ignored: &[&[u8]] = &[
@@ -167,17 +242,153 @@ fn paint(t: View, history: usize) -> Result<(Vec<u8>, u32), Error> {
             b"\x1b[?1047h",
             b"\x1b[?1049h",
             b"\x1b[?7l",
+            b"\x1b[4h",
         ];
         out.extend(strip(&screen, ignored));
     }
-    if !t.dec_mode(7)? {
+    // Only now: they change what the text above does.
+    if !t.mode(Mode::dec(7))? {
         out.extend_from_slice(b"\x1b[?7l");
+    }
+    if t.mode(Mode::ansi(4))? {
+        out.extend_from_slice(b"\x1b[4h");
     }
     let title = t.title()?;
     if !title.is_empty() {
         out.extend_from_slice(format!("\x1b]2;{title}\x1b\\").as_bytes());
     }
     Ok((out, history_lines))
+}
+
+/// The text from `start` to `end`.
+fn span(start: GhosttyGridRef, end: GhosttyGridRef) -> GhosttySelection {
+    GhosttySelection {
+        start,
+        end,
+        rectangle: false,
+    }
+}
+
+/// One stamp of the painted screen.
+struct Stamp {
+    placed: Placed,
+    pixels: Vec<u8>,
+    /// Where it is painted: its column, and the first of its rows that is painted, from the top of the scrollback. None in
+    /// text.
+    at: Option<(u16, u32)>,
+    /// How many of its rows are above that one.
+    above: u32,
+}
+
+/// The stamps of one screen, by the row they are painted in.
+struct Stamps(Vec<Stamp>);
+
+impl Stamps {
+    /// Those of `t`'s active screen that show when it is painted from row `top` on.
+    fn of(t: View, top: u32) -> Result<Stamps, Error> {
+        let stamp = |placed: Placed| {
+            let (at, above) = match placed.at {
+                Some((x, y)) => {
+                    let above = top.saturating_sub(y);
+                    (Some((x, y + above)), above)
+                }
+                None if placed.in_text => (None, 0),
+                // Its row went out of the scrollback.
+                None => return None,
+            };
+            (above < placed.rows).then_some(Stamp {
+                pixels: graphics::pixels(t.0, placed.image)?,
+                placed,
+                at,
+                above,
+            })
+        };
+        let mut all: Vec<Stamp> = graphics::placements(t.0, |_| true)?
+            .into_iter()
+            .filter_map(stamp)
+            .collect();
+        all.sort_by_key(|stamp| stamp.at.map(|(_, y)| y));
+        Ok(Stamps(all))
+    }
+
+    /// The rows before `end` that a picture is painted in.
+    fn rows_before(&self, end: u32) -> Vec<u32> {
+        let rows = self.0.iter().filter_map(|stamp| stamp.at).map(|(_, y)| y);
+        let mut rows: Vec<u32> = rows.filter(|&y| y < end).collect();
+        rows.dedup();
+        rows
+    }
+
+    /// Places those of row `row`; the cursor is in its first column.
+    fn put(&self, out: &mut Vec<u8>, row: u32) {
+        for stamp in &self.0 {
+            if let Some((x, y)) = stamp.at
+                && y == row
+            {
+                out.extend_from_slice(format!("\x1b[{}G", x + 1).as_bytes());
+                stamp.put(out);
+            }
+        }
+    }
+
+    /// Places those that start in the screen, which row `first` is the top of, and those in text. The cursor stays.
+    fn put_on_screen(&self, out: &mut Vec<u8>, first: u32) {
+        if self.0.is_empty() {
+            return;
+        }
+        out.extend_from_slice(b"\x1b7");
+        let mut stored = None;
+        for stamp in &self.0 {
+            match stamp.at {
+                Some((_, y)) if y < first => {}
+                Some((x, y)) => {
+                    out.extend_from_slice(format!("\x1b[{};{}H", y - first + 1, x + 1).as_bytes());
+                    stamp.put(out);
+                }
+                None => {
+                    let Placed {
+                        image,
+                        placement,
+                        cols,
+                        rows,
+                        ..
+                    } = stamp.placed;
+                    // One image, however many places it has.
+                    if stored != Some(image) {
+                        out.extend(picture::store(image, &stamp.pixels));
+                        stored = Some(image);
+                    }
+                    out.extend(picture::place(image, placement, cols, rows, Place::Text));
+                }
+            }
+        }
+        out.extend_from_slice(b"\x1b8");
+    }
+}
+
+impl Stamp {
+    /// Stores and places it at the cursor, which stays.
+    fn put(&self, out: &mut Vec<u8>) {
+        let Placed {
+            image,
+            placement,
+            cols,
+            rows,
+            z,
+            crop: (from, shown),
+            ..
+        } = self.placed;
+        let height = self.pixels.len() as u32 / 3;
+        let shown = if shown == 0 { height.saturating_sub(from) } else { shown };
+        let above = shown / rows * self.above;
+        let crop = (from + above, shown - above);
+        let place = Place::Cursor {
+            z,
+            crop: (crop != (0, height)).then_some(crop),
+        };
+        out.extend(picture::store(image, &self.pixels));
+        out.extend(picture::place(image, placement, cols, rows - self.above, place));
+    }
 }
 
 /// `haystack` without any occurrence of `needles`.
@@ -234,9 +445,9 @@ impl View {
         Ok(screen == GhosttyTerminalScreen_GHOSTTY_TERMINAL_SCREEN_ALTERNATE)
     }
 
-    fn dec_mode(self, mode: u16) -> Result<bool, Error> {
+    fn mode(self, mode: Mode) -> Result<bool, Error> {
         let mut config = GhosttyTerminalModeConfig {
-            mode: mode & 0x7FFF,
+            mode: mode.0,
             value: false,
         };
         self.get(GhosttyTerminalData_GHOSTTY_TERMINAL_DATA_MODE, &mut config)?;
@@ -262,9 +473,10 @@ impl View {
         Ok(String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(s.ptr, s.len) }).into_owned())
     }
 
-    fn grid_ref(self, tag: GhosttyPointTag, x: u16, y: u32) -> Option<GhosttyGridRef> {
+    /// The cell at `x` in row `y` from the top of the scrollback.
+    fn grid_ref(self, x: u16, y: u32) -> Option<GhosttyGridRef> {
         let point = GhosttyPoint {
-            tag,
+            tag: GhosttyPointTag_GHOSTTY_POINT_TAG_SCREEN,
             value: GhosttyPointValue {
                 coordinate: GhosttyPointCoordinate { x, y },
             },
@@ -279,23 +491,39 @@ impl View {
         (rc == GhosttyResult_GHOSTTY_SUCCESS).then_some(grid)
     }
 
-    /// Whether row `y` (in `tag` space) continues a soft wrap from the row above.
-    fn continues_wrap(self, tag: GhosttyPointTag, y: u32) -> bool {
-        let Some(grid) = self.grid_ref(tag, 0, y) else {
-            return false;
-        };
-        let mut row: GhosttyRow = 0;
-        let mut wrapped = false;
-        // SAFETY: `grid` is a valid ref until the next mutation (none here); ROW_DATA_WRAP_CONTINUATION writes a bool.
-        unsafe {
-            ghostty_grid_ref_row(&grid, &mut row) == GhosttyResult_GHOSTTY_SUCCESS
-                && ghostty_row_get(
-                    row,
-                    GhosttyRowData_GHOSTTY_ROW_DATA_WRAP_CONTINUATION,
-                    (&raw mut wrapped).cast(),
-                ) == GhosttyResult_GHOSTTY_SUCCESS
-                && wrapped
+    /// What writes the rows from `from` on, up to column and row `to`; the cursor ends in the last one.
+    fn text(self, from: u32, to: (u16, u32)) -> Result<Vec<u8>, Error> {
+        let cols = self.size()?.0;
+        let mut out = Vec::new();
+        let rows = Rows { terminal: self.0, cols };
+        for (first, last) in rows.parts(from, to.1) {
+            if first > from {
+                out.extend_from_slice(b"\x1b[0m\r\n");
+            }
+            // At a cell left empty for the wide character that starts the next row, the formatter writes that one too.
+            let end = if last == to.1 { to.0 } else { cols - 1 };
+            let end = end - u16::from(rows.spacer(end, last));
+            if let Some((start, end)) = self.grid_ref(0, first).zip(self.grid_ref(end, last)) {
+                out.extend(self.format(&span(start, end), GHOSTTY_FORMATTER_EXTRAS_NONE)?);
+            }
         }
+        Ok(out)
+    }
+
+    /// How many of the last `most` of `available` history rows take at most `bytes` in a paint.
+    fn rows_within(self, available: u32, most: u32, mut bytes: usize) -> Result<u32, Error> {
+        let last = self.size()?.0.saturating_sub(1);
+        let (mut rows, mut step) = (0, MEASURED);
+        while rows < most && step > 0 {
+            let next = most.min(rows + step);
+            // A line break follows it.
+            let len = self.text(available - next, (last, available - rows - 1))?.len() + 2;
+            match bytes.checked_sub(len) {
+                Some(left) => (rows, bytes) = (next, left),
+                None => step /= 2,
+            }
+        }
+        Ok(rows)
     }
 
     /// The VT sequences recreating `selection` (untrimmed, soft-wrapped rows joined), with `extras`.
@@ -328,6 +556,7 @@ impl View {
             unsafe { ghostty_snapshot_encode_alloc(self.0, ptr::null(), out, len) }
         })
         .ok()?;
+        let stamps = STAMPS_MAX;
         let mut decoder = ptr::null_mut();
         // SAFETY: NULL selects the default allocator; `snapshot` outlives the decoder, which is freed below.
         let rc =
@@ -335,14 +564,13 @@ impl View {
         if rc != GhosttyResult_GHOSTTY_SUCCESS || decoder.is_null() {
             return None;
         }
-        let no_images: u64 = 0;
         // SAFETY: the decoder is live and not yet decoding; the option takes a uint64_t pointer to a local. Failing
-        // to set it only keeps images the copy never paints.
+        // to set it leaves libghostty's own limit.
         let _ = unsafe {
             ghostty_snapshot_decoder_set(
                 decoder,
                 GhosttySnapshotDecoderOption_GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT,
-                (&raw const no_images).cast(),
+                (&raw const stamps).cast(),
             )
         };
         let mut raw = ptr::null_mut();

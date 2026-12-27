@@ -136,6 +136,7 @@ mod tests {
                 p(&["/u", ".codex"]),
                 p(&["/u", ".omp", "agent", "extensions"]),
                 p(&["/u", ".pi", "agent", "extensions"]),
+                p(&["/u", ".config", "opencode"]),
             ]
         );
         // omp shares Pi's dir: one entry for it.
@@ -143,7 +144,10 @@ mod tests {
             (name == "PI_CODING_AGENT_DIR").then(|| "/u/agent".to_owned())
         });
         let harnesses: Vec<Harness> = dirs(&shared_dir).into_iter().map(|(h, _)| h).collect();
-        assert_eq!(harnesses, [Harness::Claude, Harness::Codex, Harness::Pi]);
+        assert_eq!(
+            harnesses,
+            [Harness::Claude, Harness::Codex, Harness::Pi, Harness::OpenCode]
+        );
     }
 
     #[test]

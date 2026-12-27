@@ -8,6 +8,7 @@ use zookeepr_proto::model::TerminalRec;
 
 use super::returns;
 use crate::agent::harness::Harness;
+use crate::core::startup::Run;
 use crate::ipc::server::Shared;
 use crate::resume::plan::{Reported, World};
 use crate::resume::program::Proc;
@@ -25,6 +26,8 @@ pub(super) struct Real<'a> {
     terminals: &'a Terminals,
     worktrees: Vec<String>,
     home: String,
+    /// The runs a boot ended ([`super::Resumer`]).
+    ended: &'a [Run],
     /// The end of the duplicate guard's wait.
     grace: Instant,
 }
@@ -35,8 +38,15 @@ impl Real<'_> {
             terminals: &shared.terminals,
             worktrees: shared.projects.worktree_paths(),
             home: shared.info.env.home.clone(),
+            ended: shared.resumer.ended.get().map_or(&[], Vec::as_slice),
             grace: Instant::now() + EXIT_GRACE,
         }
+    }
+
+    /// Whether the last run of `rec` ended with a boot.
+    fn ended(&self, rec: &TerminalRec) -> bool {
+        let mut ended = self.ended.iter();
+        ended.any(|(id, first)| *id == rec.id && Some(*first) == rec.pid_start)
     }
 
     /// The OSC 7577 record of `rec`'s last run that a loss resumes, whether or not its owner still runs.
@@ -60,7 +70,8 @@ impl World for Real<'_> {
     fn reported(&self, rec: &TerminalRec) -> Option<Reported> {
         // Its owner still runs (a terminal no core adopted): it is not started twice.
         self.record(rec).filter(|reported| {
-            !matches!(crate::pty::sys_process(reported.owner.pid), Proc::Alive { identity, .. } if identity == reported.owner)
+            self.ended(rec)
+                || !matches!(crate::pty::sys_process(reported.owner.pid), Proc::Alive { identity, .. } if identity == reported.owner)
         })
     }
 
@@ -76,9 +87,12 @@ impl World for Real<'_> {
         self.worktrees.iter().any(|worktree| worktree == path)
     }
 
-    fn alive(&self, pid_start: (u32, u64)) -> bool {
+    fn alive(&self, rec: &TerminalRec) -> bool {
+        let Some(first) = rec.pid_start.filter(|_| !self.ended(rec)) else {
+            return false;
+        };
         loop {
-            if crate::pty::sys_pid_start(pid_start.0) != Some(pid_start) {
+            if crate::pty::sys_pid_start(first.0) != Some(first) {
                 return false;
             }
             if Instant::now() >= self.grace {

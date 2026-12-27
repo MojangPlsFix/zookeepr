@@ -61,6 +61,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(sock) => sock,
         Err(err) => return fail(&err.body(), EXIT_TRANSPORT),
     };
+    launch::keep_login(&layout, &env, &exe, &sock);
     let relaunch = || {
         launch::policy::relaunches(first.elapsed()).then(|| {
             // The old core is still going away: give it a poll interval, as the launcher's own waits do.

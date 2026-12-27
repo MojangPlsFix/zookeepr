@@ -6,7 +6,9 @@
 #   build         run `just build-win` inside the Windows clone
 #   launch [-Network]   start the staged app with a dev ZOOKEEPR_HOME that may use the real home (harnesses, hooks), without
 #                 the variables of a zookeepr terminal it is run in (ci/dev-launch.ps1)
-#   run RECIPE…   `just fetch`, then `just RECIPE…` inside the Windows clone (`just win-test-int`, `just win-e2e`)
+#   run [--on-my-desktop] RECIPE…   `just fetch`, then `just RECIPE…` inside the Windows clone (`just win-test-int`,
+#                 `just win-e2e`), on a desktop nobody sees (ci/win-desktop.ps1) unless told otherwise. Before that it
+#                 deletes the clone's old builds, and all of them above 40 GB (ci/target-prune.py)
 #   wsl-setup [--wsl2|--remove]   import (or unregister) the WSL test distros with ci/wsl/setup.ps1 (testing/E2E.md §5.3)
 #   stage-wsl     copy target/e2e/bin/linux/ (`just e2e-build-wsl`) into the Windows clone's target/e2e/bin/linux/
 #   wsl2-run      start ci/wsl/run-wsl2.ps1 detached from WSL (it survives `wsl --shutdown`) and follow its log
@@ -34,7 +36,8 @@ win_path='%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\Microsoft\WinGet\Links;%Progra
 # cmd ARGS…: run a Windows command line through cmd.exe, output with CRs stripped.
 # Without the PSModulePath of a PowerShell 7 that started this terminal's app: Windows PowerShell finds none of its own
 # modules behind it (Get-FileHash, Pester).
-cmd() { (cd /mnt/c && "$WIN_CMD" /d /c "set PATH=$win_path;%PATH%&& set PSModulePath=&& $*" 2>&1) | tr -d '\r'; }
+cmd_env="set PATH=$win_path;%PATH%&& set PSModulePath=&&"
+cmd() { (cd /mnt/c && "$WIN_CMD" /d /c "$cmd_env $*" 2>&1) | tr -d '\r'; }
 
 # ps SCRIPT: run PowerShell source through -EncodedCommand (no quoting trouble across the WSL boundary).
 ps() {
@@ -209,7 +212,12 @@ wsl_env() {
 }
 
 run() {
-    cmd "cd /d $WIN_CLONE && $(wsl_env)just fetch && $(wsl_env)just $*"
+    local own=1 line
+    [[ ${1:-} != --on-my-desktop ]] || { own=""; shift; }
+    line="cd /d $WIN_CLONE && python ci\\target-prune.py --limit 40 && $(wsl_env)just fetch && $(wsl_env)just $*"
+    if [[ -z $own ]]; then cmd "$line"; return; fi
+    line="$cmd_env $line"
+    ps "& { $(<ci/win-desktop.ps1) } -Command '${line//\'/\'\'}'"
 }
 
 wsl_setup() {
@@ -246,7 +254,8 @@ wsl2_run() {
     ps "\$ErrorActionPreference = 'Stop'
 \$pwsh = Join-Path \$env:ProgramFiles 'PowerShell\\7\\pwsh.exe'
 \$cmd = \"\`\"\$pwsh\`\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \`\"$WIN_CLONE\\ci\\wsl\\run-wsl2.ps1\`\" -Clone \`\"$WIN_CLONE\`\" -Commit $sha\"
-\$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = \$cmd; CurrentDirectory = '$WIN_CLONE' }
+\$hidden = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
+\$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = \$cmd; CurrentDirectory = '$WIN_CLONE'; ProcessStartupInformation = \$hidden }
 if (\$r.ReturnValue -ne 0) { throw \"Win32_Process.Create returned \$(\$r.ReturnValue)\" }
 \"win: WSL2 run started (pid \$(\$r.ProcessId)); log $WIN_CLONE\\target\\e2e-wsl2\\$sha.log\""
     echo "win: following the log; if this session ends at the wsl --shutdown step, the run goes on: afterwards run \`just win-e2e-wsl2 --record\`"
@@ -305,5 +314,5 @@ wsl-setup) shift; wsl_setup "$@" ;;
 stage-wsl) stage_wsl ;;
 wsl2-run) wsl2_run ;;
 wsl2-record) wsl2_record ;;
-*) echo "usage: $0 preflight|gc|sync|stage-linux|build|launch|run RECIPE…|wsl-setup [--wsl2|--remove]|stage-wsl|wsl2-run|wsl2-record" >&2; exit 64 ;;
+*) echo "usage: $0 preflight|gc|sync|stage-linux|build|launch|run [--on-my-desktop] RECIPE…|wsl-setup [--wsl2|--remove]|stage-wsl|wsl2-run|wsl2-record" >&2; exit 64 ;;
 esac

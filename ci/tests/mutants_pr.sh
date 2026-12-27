@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 fail=0
 check() { echo "mutants_pr: FAIL: $*" >&2; fail=1; }
 
-# ---- plan: shards = clamp(ceil(count / 150), 1, 16) ----
+# ---- plan: shards = clamp(ceil(count / 40), 1, 8) ----
 plan() { # COUNT WANT_SHARDS WANT_MATRIX
     local out
     out=$("$root/ci/mutants-pr-plan.sh" --count "$1")
@@ -19,21 +19,18 @@ plan() { # COUNT WANT_SHARDS WANT_MATRIX
 }
 plan 0 1 '[0]'
 plan 1 1 '[0]'
-plan 150 1 '[0]'
-plan 151 2 '[0,1]'
-plan 300 2 '[0,1]'
-plan 301 3 '[0,1,2]'
-plan 1050 7 '[0,1,2,3,4,5,6]'
-plan 1200 8 '[0,1,2,3,4,5,6,7]'
-plan 1201 9 '[0,1,2,3,4,5,6,7,8]'
-plan 2400 16 '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]'
-plan 100000 16 '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]'
+plan 40 1 '[0]'
+plan 41 2 '[0,1]'
+plan 120 3 '[0,1,2]'
+plan 280 7 '[0,1,2,3,4,5,6]'
+plan 281 8 '[0,1,2,3,4,5,6,7]'
+plan 100000 8 '[0,1,2,3,4,5,6,7]'
 got=$(MUTANTS_PR_PER_SHARD=10 MUTANTS_PR_MAX_SHARDS=3 "$root/ci/mutants-pr-plan.sh" --count 25 | grep '^shards=')
 [[ $got == shards=3 ]] || check "tunables ignored: $got"
 got=$(MUTANTS_PR_PER_SHARD=10 MUTANTS_PR_MAX_SHARDS=30 "$root/ci/mutants-pr-plan.sh" --count 25 | grep '^shards=')
 [[ $got == shards=3 ]] || check "per-shard size ignored: $got"
-GITHUB_OUTPUT=$work/out "$root/ci/mutants-pr-plan.sh" --count 600 >/dev/null
-[[ $(cat "$work/out") == $'count=600\nshards=4\nmatrix=[0,1,2,3]' ]] || check "GITHUB_OUTPUT: $(cat "$work/out")"
+GITHUB_OUTPUT=$work/out "$root/ci/mutants-pr-plan.sh" --count 160 >/dev/null
+[[ $(cat "$work/out") == $'count=160\nshards=4\nmatrix=[0,1,2,3]' ]] || check "GITHUB_OUTPUT: $(cat "$work/out")"
 : >"$work/empty.diff"
 [[ $("$root/ci/mutants-pr-plan.sh" "$work/empty.diff" | tr '\n' ' ') == 'count=0 shards=1 matrix=[0] ' ]] || check "an empty diff is not one empty shard"
 if "$root/ci/mutants-pr-plan.sh" --count x >/dev/null 2>&1; then check "a non-numeric count passed"; fi

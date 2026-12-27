@@ -335,13 +335,48 @@ case_purge_and_autostart() {
     run "$rel/install.sh" >/dev/null 2>&1; run "$rel/install.sh" --uninstall --purge >/dev/null 2>&1 || bad "purge failed"
     [[ ! -e $home/.local/state/zookeepr && ! -e $home/.config/zookeepr && ! -e $home/$share/zookeepr ]] || bad "purge left data"
     [[ -f $home/.config/autostart/zookeepr.desktop ]] || bad "purge removed the user's own autostart file"
+    # An empty autostart folder goes only when the app made it.
+    local made
+    for made in true false; do
+        printf 'X-Zookeepr-Managed=true\nX-Zookeepr-Made-Folder=%s\n' "$made" >"$home/.config/autostart/zookeepr.desktop"
+        run "$rel/install.sh" >/dev/null 2>&1; run "$rel/install.sh" --uninstall >/dev/null 2>&1 || bad "uninstall failed"
+        [[ -d $home/.config/autostart ]] && now=false || now=true
+        [[ $now == "$made" ]] || bad "the autostart folder, made by the app: $made, gone: $now"
+        mkdir -p "$home/.config/autostart"
+    done
+}
+
+# AC-SSH-85: a folder that a link or an XDG variable puts elsewhere loses what is zookeepr's and nothing else.
+case_purge_spares_your_files() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name out project=$home/projects/zookeepr disk=$home/disk
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    mkdir -p "$disk/state/files/t_1" "$home/.local/state" "$project/core" "$home/.config" "$disk/config"
+    ln -s "$disk/state" "$home/.local/state/zookeepr"; ln -s "$disk/config" "$home/.config/zookeepr"
+    echo '{}' >"$disk/state/core.json"; echo x >"$disk/state/files/t_1/a"; echo a=1 >"$disk/config/config.toml"
+    echo mine >"$disk/state/notes"; echo mine >"$project/core/main.c"; echo '{}' >"$project/core.json"
+    out=$(run "$rel/install.sh" --uninstall --purge 2>&1) || bad "purge failed: $out"
+    [[ ! -L $home/.local/state/zookeepr && ! -e $disk/state/core.json && ! -e $disk/state/files ]] || bad "purge left the linked state: $out"
+    [[ ! -L $home/.config/zookeepr && ! -e $disk/config && ! -e $home/$share/zookeepr ]] || bad "purge left: $out"
+    [[ $(cat "$disk/state/notes") == mine ]] || bad "purge took a file from a linked folder"
+    run "$rel/install.sh" >/dev/null 2>&1 || bad "reinstall failed"
+    out=$(env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" XDG_STATE_HOME="$home/projects" bash "$rel/install.sh" --uninstall --purge 2>&1) ||
+        bad "purge failed: $out"
+    [[ -f $project/core/main.c && ! -e $project/core.json ]] || bad "purge took a project called zookeepr"
+    grep -q 'holds others' <<<"$out" || bad "it does not say what stays: $out"
+    # A manifest that somebody changed names no file of yours.
+    run "$rel/install.sh" >/dev/null 2>&1 || bad "reinstall failed"
+    mkdir -p "$home/$share/other"; echo mine >"$home/$share/other/data"
+    echo other/data >>"$home/$share/zookeepr/.install-manifest"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1 || bad "uninstall failed"
+    [[ -f $home/$share/other/data ]] || bad "uninstall followed a manifest line that is not zookeepr's"
 }
 
 # A core that logs its calls, and the instance variables it was called with, to $home/stop.log.
 stub_core() {
     printf '#!/bin/sh\n{ echo "$*"; env | grep ^ZOOKEEPR_ | grep -v ^ZOOKEEPR_RELEASE_URL= | sort; } >>"%s/stop.log"\n' "$home" >"$home/$share/zookeepr/bin/zookeepr"
 }
-stopped_and_unhooked=$'core stop\nagent hooks remove'
+stopped_and_unhooked=$'core stop --no-resume\nagent hooks remove'
 
 # With and without --purge, the uninstall stops this install's core and removes its session hooks, as on Windows.
 case_uninstall_stops_the_core_and_removes_the_hooks() {
@@ -357,6 +392,13 @@ case_uninstall_stops_the_core_and_removes_the_hooks() {
             bad "uninstall $purge: $(cat "$home/stop.log" 2>/dev/null)"
         [[ ! -e $home/$share/zookeepr/bin ]] || bad "uninstall $purge left the binaries"
     done
+    # A program from before `core stop --no-resume` refuses the flag (exit 2) and is asked without it.
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    rm -f "$home/stop.log"
+    printf '#!/bin/sh\necho "$*" >>"%s/stop.log"\n[ "$3" != --no-resume ] || exit 2\n' "$home" >"$home/$share/zookeepr/bin/zookeepr"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1 || bad "uninstall of an older program failed"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == $'core stop --no-resume\ncore stop\nagent hooks remove' ]] ||
+        bad "an older program: $(cat "$home/stop.log" 2>/dev/null)"
     # A core that `core stop` did not reach still holds core.lock: nothing is removed under it.
     run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "install failed"; return; }
     stub_core
@@ -437,6 +479,15 @@ case_uninstall_with_the_app_running() {
             bad "uninstall $purge --force: $(cat "$home/stop.log" 2>/dev/null)"
         [[ ! -e $dest/bin ]] || bad "uninstall $purge --force left the binaries"
     done
+    # Installing again replaces the program under the app that runs, and says what that app has to do.
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    start_app
+    out=$(run "$rel/install.sh" 2>&1) || bad "installing again with the app running failed: $out"
+    grep -q 'zookeepr is running: quit and start it again to use the new version' <<<"$out" ||
+        bad "installing again says nothing of the running app: $out"
+    kill "$app"; wait "$app" 2>/dev/null || true
+    out=$(run "$rel/install.sh" 2>&1) || bad "installing again failed: $out"
+    grep -q 'is running' <<<"$out" && bad "installing again takes the app for running: $out"
     # Another build's app using this install's state dir holds its app.lock: it cannot be quit from here.
     rm -f "$home/stop.log"
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }

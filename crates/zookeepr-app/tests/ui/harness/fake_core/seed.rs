@@ -52,7 +52,7 @@ pub(super) struct Clock {
     pub(super) now: String,
 }
 
-/// An `[[env]]`: the native environment (`kind = "native"`, named after its OS) or a WSL distro.
+/// An `[[env]]`: the native environment (`kind = "native"`, named after its OS), a WSL distro or a server (`ssh:<key>`).
 #[derive(Debug, Deserialize)]
 pub(super) struct FixtureEnv {
     pub(super) id: String,

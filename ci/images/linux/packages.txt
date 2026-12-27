@@ -20,3 +20,6 @@ iproute2
 # Headless display servers for `zookeepr-app --smoke` and the UI suites.
 xvfb
 weston
+# The SSH tests' server and client (crates/zookeepr-testkit/src/sshd.rs): `sshd` runs as the tests' user, never as a service.
+openssh-server
+openssh-client

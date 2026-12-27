@@ -38,6 +38,15 @@ impl EnvConn {
         self.request(DISPLAY_SET, display, Pending::Fire(DISPLAY_SET));
     }
 
+    /// A terminal cell is `cell` device pixels now, which programs size their pictures by, and a terminal has `grid` cells.
+    pub fn set_cell(&mut self, cell: [u16; 2], grid: [u16; 2]) {
+        if std::mem::replace(&mut self.display.cell, cell) != cell {
+            self.display.grid = grid;
+            let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
+            self.live_request(DISPLAY_SET, display, Pending::Fire(DISPLAY_SET));
+        }
+    }
+
     fn send_settings(&mut self) {
         if let Some(settings) = &self.settings {
             let params = serde_json::to_value(settings).unwrap_or(Value::Null);
