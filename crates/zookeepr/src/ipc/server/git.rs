@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc};
 use std::time::Duration;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::model::{EnvPath, ProjectKind, ProjectView, TermId, worktree_id};
 
 use super::Shared;
@@ -48,6 +49,8 @@ pub(crate) struct Git {
     triggers: Mutex<Triggers>,
     /// Roots of the git projects this daemon run has listed successfully.
     listed: Mutex<HashSet<String>>,
+    /// Roots that were listed for a selector, whether or not it worked ([`Git::read_branches`]).
+    asked: Mutex<HashSet<String>>,
     /// One mutation per project at a time (create, remove).
     mutations: worktree::Mutations,
     /// Per project root, how many listings a create or remove applied: a refresh requested before the latest one
@@ -73,6 +76,7 @@ impl Git {
             run,
             triggers: Mutex::new(Triggers::default()),
             listed: Mutex::new(HashSet::new()),
+            asked: Mutex::default(),
             mutations: Mutex::default(),
             adopted: Mutex::default(),
             relisting: Mutex::default(),
@@ -355,9 +359,31 @@ impl Git {
         self.refresh_all(&roots);
     }
 
+    /// Before a request finds the worktree `selector`: no branch is known until git listed its project in this run. Where
+    /// `<project>/<branch>` names nothing yet, the project is listed, once, also when that fails.
+    pub(crate) fn read_branches(&self, shared: &Shared, selector: Option<&str>, caller: &Caller) {
+        let Some(selector) = selector else { return };
+        let Some((project, _)) = selector.split_once('/') else {
+            return;
+        };
+        let found = {
+            let guard = shared.projects.lock();
+            let model = guard.as_ref();
+            model.is_none_or(|model| model.workspace().select_worktree(selector, caller).is_ok())
+        };
+        if found {
+            return;
+        }
+        let mut roots = Self::roots(shared, Some(project));
+        roots.retain(|root| !lock(&self.listed).contains(root) && !lock(&self.asked).contains(root));
+        self.refresh_all(&roots);
+        lock(&self.asked).extend(roots);
+    }
+
     /// `project.remove` of the project at `root`: nothing more is refreshed for it.
     pub(crate) fn forget(&self, shared: &Shared, root: &str) {
         lock(&self.listed).remove(root);
+        lock(&self.asked).remove(root);
         let mut triggers = lock(&self.triggers);
         triggers.forget(root);
         shared.hub.arm_git(triggers.deadline());

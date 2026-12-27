@@ -303,7 +303,7 @@ Quit asks first when something would be lost: an agent in the middle of its work
 
 Programs that end by themselves are never restarted. Closing a *tab* ends its terminal and asks first when a program runs in it, also in the background.
 
-**What you start with `nohup`, `setsid` or `tmux`** outlives its tab on Linux, in WSL and on servers. It also goes on when you close the window or your last tab. Where systemd runs for your user, as on most Linux systems and in new WSL distros, Quit and `zookeepr core stop` end it: Quit asks first, and `core stop` names it in its answer. Without systemd it goes on after them too; in WSL only until Windows stops the distro, which zookeepr does not prevent once your last tab there and the window are closed. On Windows it ends with its tab, like everything else that was started there.
+**What you start with `nohup`, `setsid` or `tmux`** outlives its tab on Linux, in WSL and on servers. Node programs do not keep `nohup` and end with the tab: start them with `setsid` or `tmux`. What outlives its tab also goes on when you close the window or your last tab. Where systemd runs for your user, as on most Linux systems and in new WSL distros, Quit and `zookeepr core stop` end it: Quit asks first, and `core stop` names it in its answer. Without systemd it goes on after them too; in WSL only until Windows stops the distro, which zookeepr does not prevent once your last tab there and the window are closed. On Windows it ends with its tab, like everything else that was started there.
 
 The tray menu also names the agents that need you, longest waiting first; a click opens that tab. Below them are the counts of the others and each provider's tightest usage limit. The tray icon has a dot while an agent waits for you.
 

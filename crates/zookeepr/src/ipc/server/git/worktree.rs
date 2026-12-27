@@ -246,6 +246,7 @@ impl Git {
 
     /// `worktree.remove`.
     fn remove(&self, shared: &Shared, params: &WorktreeRemove, caller: &Caller) -> Result<Value, ErrorBody> {
+        self.read_branches(shared, Some(&params.id), caller);
         let (root, path, default_branch, style, inside, main) = {
             let guard = shared.projects.lock();
             let ws = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();

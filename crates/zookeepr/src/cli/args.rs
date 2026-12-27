@@ -301,8 +301,8 @@ pub enum TerminalCmd {
         /// The place from the left, 0 first.
         order: u32,
     },
-    /// Close a terminal and end what runs in it. What was started there with nohup, setsid or tmux goes on, except on
-    /// Windows.
+    /// Close a terminal and end what runs in it. What was started there with setsid or tmux goes on, and with nohup
+    /// where the program keeps to it (Node programs do not); on Windows nothing does.
     Close {
         terminal: String,
         #[arg(long)]
@@ -425,8 +425,8 @@ pub enum CoreVerb {
     /// The daemon's status; `{"running":false}` when none runs (never starts one).
     Status,
     /// Stop the daemon and every terminal; the next start brings them back as after a reboot. Where systemd runs for the user,
-    /// what was started there with nohup, setsid or tmux ends too. The answer names the programs that ended and do not come
-    /// back.
+    /// what was started there with nohup, setsid or tmux ends too. The answer names the agents and programs that ended and do
+    /// not come back.
     Stop {
         /// Stop it also from inside one of its own terminals, which ends with it.
         #[arg(long)]

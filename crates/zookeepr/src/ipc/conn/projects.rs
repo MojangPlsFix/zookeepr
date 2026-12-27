@@ -59,6 +59,16 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
             );
         }
     }
+    let selector = match &op {
+        ProjectOp::WorktreeUpdate(params, caller) => Some((&params.id, caller)),
+        ProjectOp::WorktreeRename(params, caller) => Some((&params.id, caller)),
+        ProjectOp::WorktreeMove(params, caller) => Some((&params.id, caller)),
+        ProjectOp::WorktreeHide(params, caller) => Some((&params.id, caller)),
+        _ => None,
+    };
+    if let Some((id, caller)) = selector {
+        shared.git.read_branches(shared, Some(id), caller);
+    }
     // A removed project's terminals end once its removal is durable (M2.P7).
     let mut ended: Option<(String, Vec<TerminalId>)> = None;
     // A hidden worktree's terminals end once the change is durable.

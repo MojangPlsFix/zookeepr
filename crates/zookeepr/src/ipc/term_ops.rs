@@ -34,6 +34,7 @@ pub fn placed(
     caller: &Caller,
 ) -> Result<TerminalNew, ErrorBody> {
     if let Some(sel) = worktree {
+        shared.git.read_branches(shared, worktree, caller);
         params.cwd = Some(worktree_path(shared, sel, caller)?);
         return Ok(params);
     }
@@ -72,6 +73,7 @@ fn scope_paths(shared: &Shared, scope: &TerminalScope, caller: &Caller) -> Resul
 
 /// Answers request `request` of client `id`, a `terminal.list`; false when the client is gone or takes no such answer.
 pub fn list(shared: &Shared, (id, request): (ClientId, u64), scope: &TerminalScope, caller: &Caller) -> bool {
+    shared.git.read_branches(shared, scope.worktree.as_deref(), caller);
     shared.hub.reply_list(id, List::Terminals, || {
         let response = result(request, scoped(shared, scope, caller, Terminals::list));
         shared.holds.listed(TERMINAL_LIST);

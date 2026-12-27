@@ -72,6 +72,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The tray menu is dark when Windows is.
 - On Windows, ending zookeepr with its whole process tree in the Task Manager no longer ends your terminals.
 - On Linux, in WSL and on servers, what you started with `nohup`, `setsid` or `tmux` keeps running when you close your last tab or restart the core. Quit asks before it ends it, and `zookeepr core stop` names what it ended.
+- `zookeepr core stop` names every agent and program that it ended and that does not come back, also an agent you started by hand.
+- After an update or a restart of the core, `zookeepr agent list`, `send` and `wait` still know an agent you started by hand in a shell.
+- `<project>/<branch>` names a worktree right after the core started, not only once git was asked.
 
 ## [0.1.0-alpha.5] - 2026-12-24
 

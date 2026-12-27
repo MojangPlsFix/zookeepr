@@ -202,8 +202,8 @@ pub(super) fn perform(
             kind,
         } => {
             // Nothing asks here, so the answer names what does not come back.
-            if let (StopKind::Stop { .. }, Reply::Ok(value)) = (kind, &mut response.reply) {
-                let ended = shared.terminals.ending();
+            if let (StopKind::Stop { resume, .. }, Reply::Ok(value)) = (kind, &mut response.reply) {
+                let ended = shared.terminals.ending(resume && shared.prefs_now().0.resume.enabled);
                 if !ended.is_empty() {
                     value["ended"] = ended.into();
                 }
@@ -325,9 +325,12 @@ fn terminal(
         TermOp::Detached => reply(queue, result(request, Ok(terminals.detached()))),
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
         TermOp::Picture(params) => reply(queue, result(request, terminals.picture(&params))),
-        TermOp::AgentList(params, caller) => shared.hub.reply_list(id, List::Agents, || {
-            result(request, agent_verbs::list(shared, &params, &caller))
-        }),
+        TermOp::AgentList(params, caller) => {
+            shared.git.read_branches(shared, params.worktree.as_deref(), &caller);
+            shared.hub.reply_list(id, List::Agents, || {
+                result(request, agent_verbs::list(shared, &params, &caller))
+            })
+        }
         TermOp::AgentSend(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, agent_verbs::send(shared, &params))
         }),
