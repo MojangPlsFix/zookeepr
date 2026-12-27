@@ -47,15 +47,15 @@ list of requirements on purpose (DECISIONS "The website"); those stand in the RE
 | No account, no telemetry | `docs/security.md` |
 | The pictures | `just site-assets shots` (scenes `s-site`, `s-site-changes`, `s-resuming`, `s-site-usage`); the window at the top, the notification and the commands are drawn in the page |
 
-The comparison, read on 2026-12-27:
+"In good company", read on 2026-12-27:
 
 | Claim | Source |
 |---|---|
-| Orca: an IDE with editor, chat and browser | <https://orca.dev/docs> |
-| Herdr: panes, in a terminal | <https://herdr.dev/tui/docs/concepts/> |
-| Herdr: panes, in a desktop app whose layouts and mods can be changed. It has files and changes too, so the page claims no lead there | <https://github.com/herdrdev/herdr-app> |
-| tmux: runs in a terminal, panes, keeps programs running when detached | <https://github.com/tmux/tmux/wiki/Getting-Started> |
-| Herdr: every part can be changed | <https://herdr.dev/>, "Your agent can change any part of it" |
+| Herdr: agents in split panes; every part can be changed | <https://github.com/herdrdev/herdr-app>; <https://herdr.dev/>, "Your agent can change any part of it" |
+| Some of our terminal code comes from Herdr | `THIRD-PARTY-NOTICES`, the files with "Derived from herdr-…" |
+| Orca: an IDE with editor, chat and browser | <https://orca.dev/>, <https://orca.dev/docs> |
+| Rex: apps for Mac, Windows (beta), iPhone and iPad; sessions go on from any of them | <https://www.superlogical.com/rex>, <https://www.superlogical.com/rex/download> |
+| Our terminal engine is Ghostty's | libghostty-vt, `THIRD-PARTY-NOTICES` |
 | zookeepr: one layout; files and changes to read and comment on, no editor | DECISIONS D2, README "Features" |
 
 ## Alpha 7: a Windows PC as a server

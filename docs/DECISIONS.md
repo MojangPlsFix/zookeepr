@@ -2691,7 +2691,7 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
   The page says in words what the app is and links to `docs/perf.md`.
 - **[user]** "maybe let's think how we can simplify the page a bit, currently very much text?": six features of at most two short
-  sentences with a picture each, and one line per tool in the comparison. The rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+  sentences with a picture each, and a few lines for each tool like ours. The rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
 - **[user]** (2026-12-27) "for a potential user this info is completely useless … in the README we can be technical": **no technical
   requirements and no list of what does not work on the page.** They stand in the README, and an installer says in one sentence what
   the system lacks (AC-PKG-33): before it changes anything where zookeepr can never run, in the end where only the window lacks something. "alpha" stays as one word beside the name.
@@ -2699,6 +2699,10 @@ app needs of the core, research/refactor-2026-12.md W3.)
   features that not an out-of-the-box terminal has": a feature is on the page only if somebody would leave their terminal for it.
   Which agent needs you, its changes and the answer on the line, work that survives, one window for all systems, agents that use
   zookeepr, and the limits of the plans. The README's first screen follows the same rule.
+- **[user]** (2026-12-27) "maybe add rex instead of tmux, since herdr is already tmux with agent support? … feels like a dick measuring
+  contest. maybe like an homage to them and what differs them to us": **"In good company" instead of a comparison.** Herdr, Orca and Rex
+  each get what is good about them, for whom they are right, and how zookeepr is different, with thanks to Herdr, Ghostty and tmux. No table,
+  ticks or numbers, and nothing at their cost. The README speaks of them in the same way.
 - **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
   this one address, and it and AC-COPY-06 no longer refuse `example.com`; `alex`, `user@` and the like stay refused.
 - **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
