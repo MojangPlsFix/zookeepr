@@ -22,6 +22,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/changes/parse.rs",  # git's raw and numstat records
   "crates/zookeepr/src/changes/patch.rs",  # hunks, moved lines, bounds and line endings of a patch
   "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
+  "crates/zookeepr/src/changes/ends.rs",   # the short gaps a diff closes
   "crates/zookeepr/src/notes/book.rs",     # who may change which note
   "crates/zookeepr/src/notes/place.rs",    # where a note's lines are now
   "crates/zookeepr/src/notes/message.rs",  # what is typed into an agent, file text fenced and cleaned

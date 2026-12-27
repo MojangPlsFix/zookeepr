@@ -639,9 +639,9 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-25 · Hunks, moved lines and bounds
-- **Statement:** `changes.diff` gives hunks with line numbers, marks lines moved between the files asked for, says where a file ends without a line ending, shows a new file as all added, and reads escape sequences and lines that look like headers as text. A file or an answer too large is cut and says `more`; the other files keep their diff.
+- **Statement:** `changes.diff` gives hunks with line numbers, marks lines moved between the files asked for, says where a file ends without a line ending, shows a new file as all added, and reads escape sequences and lines that look like headers as text. It never leaves out fewer than four unchanged lines in a row, at any context: between hunks git joins them, at the ends of a file the lines come from its new side. A file or an answer too large is cut and says `more`; the other files keep their diff.
 - **Verify:** integration; unit
-- **Test:** `crates/zookeepr/tests/git_changes.rs::{a_repository_cannot_start_programs_or_change_the_output, the_two_groups_with_new_deleted_renamed_and_binary_files, a_huge_file_leaves_the_others_their_diff}`; `crates/zookeepr/src/changes/patch.rs::tests`
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{a_repository_cannot_start_programs_or_change_the_output, the_two_groups_with_new_deleted_renamed_and_binary_files, a_huge_file_leaves_the_others_their_diff}`; `crates/zookeepr/src/changes/patch.rs::tests`; `crates/zookeepr/tests/git_parts.rs::no_gap_is_shorter_than_four_lines`; `crates/zookeepr/src/changes/ends.rs::tests`
 - **Source:** DECISIONS "Files and changes"
 - **Milestone:** M5
 

@@ -3,6 +3,7 @@
 
 mod bases;
 mod diff;
+mod ends;
 mod list;
 pub mod parse;
 pub mod part;

@@ -202,6 +202,34 @@ fn hidden_spacing_and_endings_are_not_taken_along() {
     assert_eq!(hidden.code, ErrorCode::BadRequest, "{}", hidden.message);
 }
 
+/// A gap of one to three unchanged lines is the lines themselves: between hunks, before the first and after the last,
+/// from the files and from the index.
+#[test]
+fn no_gap_is_shorter_than_four_lines() {
+    let twenty: String = (1..=20).map(|n| format!("{n}\n")).collect();
+    let repo = Repo::with(&[("f", &twenty)]);
+    repo.write("f", twenty.replace("\n6\n", "\nsix\n").replace("\n16\n", "\nsixteen\n"));
+    let whole = |group| {
+        let diff = diff(&repo, group, "f", false);
+        assert_eq!(diff.hunks.len(), 1, "{:?}", diff.hunks);
+        let hunk = &diff.hunks[0];
+        assert_eq!((hunk.old_start, hunk.new_start, hunk.lines.len()), (1, 1, 22));
+        assert_eq!(hunk.lines[0].text, "1");
+        assert_eq!(hunk.lines[21].text, "20");
+    };
+    whole(Unstaged);
+    repo.git(&["add", "f"]);
+    // The file on disk moves on; the staged diff keeps to the index.
+    repo.write("f", "other\n");
+    whole(Staged);
+    // Four lines stay out.
+    repo.git(&["reset", "-q", "--hard"]);
+    repo.write("f", twenty.replace("\n8\n", "\neight\n"));
+    let apart = diff(&repo, Unstaged, "f", false);
+    let hunk = &apart.hunks[0];
+    assert_eq!((hunk.new_start, hunk.lines.len()), (5, 8), "{:?}", hunk.lines);
+}
+
 #[test]
 fn only_text_of_the_index_has_a_stamp() {
     let repo = Repo::with(&[("bin", "\0a"), ("f", "a\n")]);
