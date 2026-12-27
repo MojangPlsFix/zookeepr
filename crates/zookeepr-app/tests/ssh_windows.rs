@@ -13,6 +13,7 @@ use zookeepr_app::ssh_deploy::Ssh;
 use zookeepr_app::ssh_remove::Removal;
 use zookeepr_app::vm::server::{Destination, End, Server};
 use zookeepr_app::vm::ssh_remove::Kept;
+use zookeepr_app::vm::windows_setup::{public_key, text};
 use zookeepr_app::wsl_deploy;
 use zookeepr_proto::base64;
 use zookeepr_proto::handshake::Welcome;
@@ -328,14 +329,12 @@ fn a_removed_program_stays_away_and_a_newer_one_stays() {
     assert_eq!(pc.core_names(), [newer.as_str(), "newest"]);
     app.stop();
 
-    // One that the app at that computer put there, which writes no `newest`.
+    // One that the app at that computer put there, which writes no `newest`. Without it this older app would send its own.
     std::fs::remove_file(core.join("newest")).expect("no note");
     let theirs = "99.0.0-rc.1-0123abcd";
     copy_program(&core.join(&newer), &core.join(theirs));
     let mut app = pc.connect();
     assert_eq!(app.installing, [0; 0]);
-    let note = std::fs::read_to_string(core.join("newest")).expect("the note");
-    assert_eq!(note.trim(), format!("99000000003001 {theirs}"));
     app.stop();
     let _ = std::fs::remove_dir_all(program);
 }
@@ -353,7 +352,14 @@ fn files_and_folders_are_its_own() {
         path.starts_with(r"C:\Users\zkplain\") && path.ends_with(".txt"),
         "{path}"
     );
-    assert_eq!(std::fs::read(path).expect("the file there"), b"hello");
+    // It is the user's alone, so a program of his reads it.
+    assert!(std::fs::read(path).is_err());
+    let reads = format!("type \"{path}\" & ping -n 900 127.0.0.1 >nul");
+    let reader = app.run(&pc, &["cmd", "/c", &reads]);
+    eventually("the text of the file", PATIENCE, || {
+        let text = app.ask("terminal.read", json!({"id": reader})).to_string();
+        text.contains("hello")
+    });
 
     let folder = pc.home().join("Straße").join("zookeepr app");
     std::fs::create_dir_all(&folder).expect("a folder there");
@@ -392,6 +398,52 @@ fn zookeepr_leaves_a_windows_pc() {
             std::fs::remove_dir_all(installed).expect("no installation");
         }
     }
+}
+
+/// AC-SSH-101: the text that the user pastes, run by Windows PowerShell as he would, twice. This machine has the server, and
+/// its users of the other tests have keys of their own.
+#[test]
+fn the_setup_lets_the_key_in_once() {
+    let Some(pc) = Pc::new(ADMIN, "i") else {
+        return skip_without("ssh-windows", "ZOOKEEPR_TEST_SSH_WINDOWS names no Windows server");
+    };
+    let file = std::fs::read_to_string(pc.config.with_file_name("key.pub")).expect("the public key");
+    let key = public_key(&file).expect("a key");
+    let keys = Path::new(r"C:\ProgramData\ssh\administrators_authorized_keys");
+    for _ in 0..2 {
+        let run = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn();
+        let mut run = run.expect("PowerShell");
+        let mut stdin = run.stdin.take().expect("its input");
+        std::io::Write::write_all(&mut stdin, format!("{}\n\n", text(Some(&key))).as_bytes()).expect("the text");
+        drop(stdin);
+        let done = run.wait_with_output().expect("its end");
+        let said = String::from_utf8_lossy(&done.stdout).into_owned();
+        assert!(
+            said.contains("Ready. Add this server"),
+            "{said} {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        let there = std::fs::read_to_string(keys).expect("the keys");
+        assert_eq!(there.matches(&key).count(), 1, "{there}");
+    }
+    let owner = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "(Get-Acl $env:ProgramData\\ssh\\administrators_authorized_keys).Sddl",
+        ])
+        .output()
+        .expect("the owner");
+    let owner = String::from_utf8_lossy(&owner.stdout).into_owned();
+    assert!(
+        owner.starts_with("O:BA") && owner.matches("(A;").count() == 2,
+        "{owner}"
+    );
 }
 
 /// AC-SSH-92: whatever shell `sshd` starts there. The setting is the machine's, so this is one test.

@@ -62,4 +62,5 @@ crates/zookeepr/src/notes/message.rs
 crates/zookeepr-app/src/vm/ssh_args.rs
 crates/zookeepr-app/src/vm/ssh_deploy.rs
 crates/zookeepr-app/src/vm/ssh_windows.rs
+crates/zookeepr-app/src/vm/windows_setup.rs
 crates/zookeepr-app/src/vm/trust.rs

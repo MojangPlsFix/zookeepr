@@ -43,5 +43,6 @@ pub mod wake_sys;
 pub mod watch_sys;
 #[cfg(windows)]
 pub mod win_job;
+pub mod windows_setup;
 pub mod wsl;
 pub mod wsl_deploy;

@@ -113,6 +113,7 @@ mod render;
 mod search;
 mod send;
 /// Linux servers over SSH: their dialog and what it does.
+mod server_remove;
 mod servers;
 mod session;
 /// The settings page (AC-CONFIG-07).
