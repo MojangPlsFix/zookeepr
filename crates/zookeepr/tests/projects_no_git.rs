@@ -9,7 +9,7 @@ use std::path::Path;
 
 use git_fixture::{Repo, s};
 use serde_json::{Value, json};
-use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
+use zookeepr_testkit::{Instance, TestApp};
 
 #[track_caller]
 fn ok(inst: &Instance, args: &[&str]) -> Value {
@@ -136,6 +136,7 @@ fn a_git_project_stays_when_git_is_removed() {
 #[test]
 fn with_an_old_git_a_repository_is_a_folder() {
     use std::os::unix::fs::PermissionsExt;
+    use zookeepr_testkit::{PATIENCE, wait_for};
     let inst = git_fixture::serve(Instance::builder().without_git());
     let repo = Repo::new(&inst.path("t"));
     let git = inst.path("gitbin/git");
