@@ -175,9 +175,13 @@ pub trait LaunchIo {
 pub fn decide(caller: Caller, err: &io::Error, socket: &str) -> Result<(), LaunchError> {
     match action(caller, classify(err)) {
         Action::Autostart => Ok(()),
-        Action::SandboxDenied => Err(LaunchError::SandboxDenied(format!(
-            "cannot connect to the core socket {socket}: {err}"
-        ))),
+        // A sandbox can hide a socket as well as refuse it, so a missing one is named as what it may be.
+        Action::SandboxDenied => Err(LaunchError::SandboxDenied(match classify(err) {
+            Failure::Missing => {
+                format!("there is no core socket at {socket}: no core runs there, or a sandbox hides it")
+            }
+            _ => format!("cannot connect to the core socket {socket}: {err}"),
+        })),
         Action::Unavailable => Err(LaunchError::Unavailable(format!(
             "cannot connect to the core socket {socket}: {err}"
         ))),

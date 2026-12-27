@@ -183,7 +183,7 @@ Skill items that do **not** apply here (DECISIONS overrides them): replacing `#0
 - Sentence case everywhere. Actions are verb + object ("Close tab", "Open worktree"); headers are nouns.
 - An ellipsis appears only on an action that opens another prompt.
 - No exclamation marks or "please". The UI never explains its own design ("most constrained window") or restates a key.
-- Sample data must look real: no `example.com`, no "alex".
+- Sample data must look real: no "alex". Since 2026-12-27 the one invented account is `you@example.com` (DECISIONS "The website").
 
 *Follows S2, S7, K, JetBrains.*
 

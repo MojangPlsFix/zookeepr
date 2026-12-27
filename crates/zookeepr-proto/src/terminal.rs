@@ -195,6 +195,14 @@ pub fn command_note(command: &str) -> String {
     note
 }
 
+/// The line a shell shows that comes back without the agent the user had typed into it, because a tool restriction it
+/// was started with cannot be repeated: in the colours of [`command_note`].
+pub fn restriction_note(harness: &str) -> String {
+    format!(
+        "\x1b[38;2;138;138;138m{harness} was not resumed: it would come back without a tool restriction you gave it\x1b[39m\r\n"
+    )
+}
+
 /// `terminal.update` [`TerminalUpdate`] → `{}`: moves and/or renames a tab; both persist (debounced).
 pub const TERMINAL_UPDATE: &str = "terminal.update";
 

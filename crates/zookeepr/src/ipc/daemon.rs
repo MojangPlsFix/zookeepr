@@ -617,6 +617,8 @@ fn serve() -> i32 {
     // All of `files.*` and `changes.*`.
     info.features.push(zookeepr_proto::files::FILES_LIST.to_owned());
     info.features.push(zookeepr_proto::notes::CHANGES_NOTES.to_owned());
+    info.features.push(zookeepr_proto::closed::TERMINAL_CLOSED.to_owned());
+    info.features.push(zookeepr_proto::since::WHEEL.to_owned());
     info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());
     info.features
         .push(zookeepr_proto::update::AGENT_SESSION_UPDATE.to_owned());

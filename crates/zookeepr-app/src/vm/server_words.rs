@@ -95,7 +95,7 @@ pub fn failure(server: &Server, end: &End) -> String {
         ),
         End::Failed(words) => format!("{} Fix that there, then try again.", says(name, words)),
         End::Unsupported(system) if system.starts_with("Windows") => format!(
-            "{name} runs {}, which zookeepr does not run on. It needs 64-bit Windows 11, or Windows Server 2019 or newer.",
+            "{name} runs {}, which zookeepr does not run on. It needs 64-bit Windows 10 (version 1809) or 11, or Windows Server 2019 or newer.",
             part(system)
         ),
         End::Unsupported(system) => format!(

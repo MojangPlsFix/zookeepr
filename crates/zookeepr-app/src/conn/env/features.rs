@@ -2,10 +2,12 @@
 
 use serde_json::{Value, json};
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
+use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
 use zookeepr_proto::msg::TERMINAL_JOBS;
 use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
+use zookeepr_proto::since::WHEEL;
 use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
 
 use super::{EnvConn, Pending, Update, params};
@@ -63,6 +65,24 @@ impl EnvConn {
     /// program in front.
     pub fn tells_jobs(&self) -> bool {
         self.has_feature(TERMINAL_JOBS) || (cfg!(windows) && self.spec.id == "native")
+    }
+
+    /// Whether the core knows `method`: one newer than the release before it does so only where it says so.
+    pub(super) fn core_takes(&self, method: &str) -> bool {
+        zookeepr_proto::since::feature(method).is_none_or(|feature| self.has_feature(feature))
+    }
+
+    /// Whether the core keeps closed tabs and opens them again.
+    pub fn keeps_closed(&self) -> bool {
+        self.has_feature(TERMINAL_CLOSED)
+    }
+
+    /// What a `welcome` says the core has.
+    pub(super) fn welcome_features(&mut self, features: &[String]) {
+        self.state.set_features(features);
+        if let Some(link) = &self.link {
+            link.wire.takes_wheel(features.iter().any(|feature| feature == WHEEL));
+        }
     }
 
     pub(super) fn has_feature(&self, name: &str) -> bool {

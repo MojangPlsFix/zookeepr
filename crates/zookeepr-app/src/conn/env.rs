@@ -625,7 +625,7 @@ impl EnvConn {
         let Some(link) = self
             .link
             .as_ref()
-            .filter(|_| self.answered && self.upgrade.sends(method))
+            .filter(|_| self.answered && self.upgrade.sends(method) && self.core_takes(method))
         else {
             return false;
         };

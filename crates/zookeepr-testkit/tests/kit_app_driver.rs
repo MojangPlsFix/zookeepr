@@ -93,7 +93,7 @@ fn a_test_server_is_connected_beside_the_native_environment() {
 /// `git` in `dir` with the instance's environment and a fixed identity.
 fn git(inst: &Instance, dir: &std::path::Path, args: &[&str]) {
     let out = std::process::Command::new("git")
-        .args(["-c", "user.name=N. Okafor", "-c", "user.email=n.okafor@fastmail.com"])
+        .args(["-c", "user.name=N. Okafor", "-c", "user.email=you@example.com"])
         .args(args)
         .current_dir(dir)
         .envs(

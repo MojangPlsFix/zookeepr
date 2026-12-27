@@ -28,7 +28,7 @@ fn reading(provider: &str, windows: &[(Value, u32)]) -> Value {
         .map(|(kind, pct)| json!({"kind": kind, "used_pct": pct, "window_min": 0}))
         .collect();
     json!({
-        "provider": provider, "env": "native", "account_label": "n.okafor@fastmail.com", "windows": windows,
+        "provider": provider, "env": "native", "account_label": "you@example.com", "windows": windows,
         "status": "ok", "source": "claude_oauth", "observed_at_ms": now_ms(), "checked_at_ms": now_ms(),
     })
 }

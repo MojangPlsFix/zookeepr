@@ -2691,8 +2691,16 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
   The page says in words what the app is and links to `docs/perf.md`.
 - **[user]** "maybe let's think how we can simplify the page a bit, currently very much text?": six features of at most two short
-  sentences with a picture each, one line per tool in the comparison, and only the limits one must know before installing. The
-  rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+  sentences with a picture each, and one line per tool in the comparison. The rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+- **[user]** (2026-12-27) "for a potential user this info is completely useless … in the README we can be technical": **no technical
+  requirements and no list of what does not work on the page.** They stand in the README, and an installer says in one sentence what
+  the system lacks (AC-PKG-33): before it changes anything where zookeepr can never run, in the end where only the window lacks something. "alpha" stays as one word beside the name.
+- **[user]** (2026-12-27) "same about features. I saw we say that we support images, like duh obviously. We want to show real
+  features that not an out-of-the-box terminal has": a feature is on the page only if somebody would leave their terminal for it.
+  Which agent needs you, its changes and the answer on the line, work that survives, one window for all systems, agents that use
+  zookeepr, and the limits of the plans. The README's first screen follows the same rule.
+- **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
+  this one address, and it and AC-COPY-06 no longer refuse `example.com`; `alex`, `user@` and the like stay refused.
 - **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
 
 ## One Quit, which stops and comes back (user, 2026-12-26)
@@ -3145,3 +3153,19 @@ From the review of this wave.
 - Pictures, PDFs and Office files keep their own program (agent): an editor for text shows nothing of them.
 - It starts a program, so it is the user's alone to change.
 - What is opened goes on when the app ends (agent): the job that ends the app's helpers would have closed the plain editor too.
+## A new app on the core of the release before (agent, 2026-12-27)
+
+After an update the core runs on until it is restarted. A wheel frame it did not know ended the connection.
+
+- **What the app sends that alpha 6 does not have** is listed in `zookeepr_proto::since` with the feature of
+  `welcome.features` it needs: files and changes, comments, closed tabs, the wheel frame. Without the feature it is not
+  sent and not offered; the wheel goes as plain input, as alpha 6's app sent it.
+- **Checked nightly** against the released binary: every method it does not know must be in that list or be the
+  command line's alone, a new frame kind fails a test, and the app's connection is run on the released core.
+
+## A restriction is repeated whole or not at all (agent, 2026-12-27)
+
+From the review. Where a value of an option that takes access away (claude `--disallowedTools` and `--tools`, pi and omp
+`--tools`, `-t`, `-xt`, a codex sandbox or approval option) cannot be kept, because it reads like a key or there are too
+many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
+within ten seconds of a resume does not count as that resume being lost.
