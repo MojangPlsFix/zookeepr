@@ -79,6 +79,9 @@ pub trait Records: Send + Sync {
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody>;
     /// Forgets a closed terminal; durable.
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody>;
+    /// [`Records::remove`] of a tab that is closed at `now_ms`, a note of which is kept ([`crate::model::closed`]);
+    /// durable.
+    fn close(&self, id: &TermId, now_ms: u64) -> Result<(), ErrorBody>;
     /// A running terminal ended (exit, kill) and its record takes `state`; durable. A record that is no longer
     /// running keeps its state.
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody>;

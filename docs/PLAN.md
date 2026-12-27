@@ -662,6 +662,7 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `tab.new_opencode` | — | the same for OpenCode; `Ctrl+Shift+6` stays the program's (`Ctrl+^` in Vim) |
 | `program.<name>` | none | a tab of the `[[programs]]` entry of that name (AC-TABS-29) |
 | `tab.close` | `Ctrl+Shift+W` | D12 confirmation rule |
+| `tab.reopen` | `Ctrl+Shift+R` | opens the last closed tab again; `tab.closed` (palette) lists them |
 | `tab.next` / `tab.prev` | `Ctrl+Tab` / `Ctrl+Shift+Tab` | positional, left to right within the worktree, like a browser (D29); no MRU, no second scheme |
 | `tab.move_left` / `tab.move_right` | palette; drag in the strip | persisted tab order (daemon) |
 | `worktree.next` / `worktree.prev` | `Ctrl+Shift+]` / `Ctrl+Shift+[` | visible tree order; German `Ctrl+Shift++` / `Ctrl+Shift+Ü` |

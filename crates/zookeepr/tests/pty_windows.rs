@@ -509,6 +509,10 @@ impl Records for Book {
         Ok(())
     }
 
+    fn close(&self, id: &TermId, _: u64) -> Result<(), ErrorBody> {
+        self.remove(id)
+    }
+
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
         self.edit(id, |rec| {
             if rec.state == TermState::Running {

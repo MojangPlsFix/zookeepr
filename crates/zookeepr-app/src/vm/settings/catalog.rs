@@ -151,6 +151,16 @@ pub const SECTIONS: [Section; 6] = [
                 "Programs may copy",
                 "Lets a program in a terminal put text on the clipboard. None can read it.",
             ),
+            entry(
+                "terminal.closed_tabs",
+                "Closed tabs kept",
+                "How many closed tabs can be opened again. 0 keeps none.",
+            ),
+            entry(
+                "terminal.closed_tab_days",
+                "Closed tabs kept for",
+                "For how many days a closed tab can be opened again.",
+            ),
             later(
                 From::NewTerminals,
                 "shell.windows",

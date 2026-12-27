@@ -54,6 +54,8 @@ More commands:
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
     zookeepr terminal rename t_… NAME  |  terminal move t_… PLACE      "" brings the program's title back; 0 is the first tab
     zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
+    zookeepr terminal closed             closed tabs that can be opened again, the last first (the last 20, 7 days)
+    zookeepr terminal reopen [t_…] [--focus]     open one: an agent with its conversation, a shell in its folder
     zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
     zookeepr worktree rename W NAME  |  worktree move W --group G | --order PLACE
     zookeepr worktree remove W [--force] [--delete-branch]

@@ -311,6 +311,7 @@ fn unit(path: &str) -> &'static str {
     match path {
         "terminal.font_size" => " px",
         "terminal.scrollback_max_bytes" => " MiB",
+        "terminal.closed_tab_days" => " days",
         _ => "",
     }
 }

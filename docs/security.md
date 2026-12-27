@@ -88,6 +88,7 @@ zookeepr keeps its own errors and crashes in `errors.json` and `app-errors.json`
 `workspace.json` is a **list of records**, written so that terminals can resume after a restart:
 
 - projects (folder, name, alias, groups) and worktrees (path, alias, tab order);
+- a note of each closed tab, so it can be opened again: the same record without status or process, and without a command line that held a prompt; by default the last 20, for at most 7 days (`[terminal] closed_tabs`, `closed_tab_days`; 0 tabs keeps none);
 - for each terminal: its kind (shell, agent or command) and, for an agent, the harness and the session id zookeepr generated for it; **the command line it was started with** (the program and its arguments, which include a prompt you gave an agent at start, so keep secrets out of prompts); start and last working directory; a title you set; size; state; the process id and start time used to check that an old process is gone; and the agent's status, including the one-line `msg` the agent reports (for example `approve Bash: cargo test`);
 - `core.json` holds start times, the boot id, crash counts and a few settings; `ui.json` holds window size, panel layout, selections and zoom.
 

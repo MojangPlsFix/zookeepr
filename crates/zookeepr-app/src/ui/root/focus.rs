@@ -1,6 +1,7 @@
 //! What a core asks the window to show: `app.activate` and `focus_requested`.
 
 use gpui::{Context, Window};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{Activate, FocusRequested};
 
 use super::RootView;
@@ -23,6 +24,16 @@ impl Focus {
             project: target.project.map(|p| p.as_str().to_owned()),
             worktree: target.worktree.map(|w| w.as_str().to_owned()),
             terminal: target.terminal.map(|t| t.as_str().to_owned()),
+        }
+    }
+
+    /// The tab `terminal` of environment `env`.
+    pub(super) fn tab(env: usize, terminal: TerminalId) -> Focus {
+        Focus {
+            env,
+            project: None,
+            worktree: None,
+            terminal: Some(terminal.as_str().to_owned()),
         }
     }
 

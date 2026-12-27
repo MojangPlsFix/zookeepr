@@ -8,6 +8,7 @@
 //! `groups` (manual groups, aliases and icon/colour choices, M2.P8) and `migrate` (the `workspace.json` version
 //! ladder). `service` sequences them over the filesystem and the [`crate::store`] writer.
 
+pub mod closed;
 mod groups;
 mod migrate;
 mod names;

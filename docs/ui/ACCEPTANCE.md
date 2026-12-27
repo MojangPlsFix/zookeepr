@@ -382,6 +382,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-TABS-30 | Golden: s-own-programs matches its approved baseline. | `s-own-programs` | golden | AC-TABS-29 | M5 |
 | AC-TABS-31 | OpenCode (user 2026-12-25) is the last program of AC-TABS-21 and of the palette's actions (`New OpenCode tab`, `tab.new_opencode`), with its own mark. It has no default shortcut, since `Ctrl+Shift+6` is `Ctrl+^` to the program in the terminal; one given under `[keys]` shows in both and starts it. | `s-new-tab-chooser` | layout, interact, unit | user 2026-12-25 | M5 |
 | AC-TABS-32 | Golden: s-opencode matches its approved baseline. | `s-opencode` | golden | AC-TABS-31 | M5 |
+| AC-TABS-33 | `Ctrl+Shift+R` opens the selected environment's last closed tab again and shows it; `Reopen closed tab…` lists the closed tabs, the last closed first, each with its folder and how long ago it was closed. | `conn` | `crates/zookeepr-app/tests/ui/conn/real_daemon.rs::real_daemon_a_closed_tab_is_opened_again_and_shown`; `crates/zookeepr-app/src/vm/closed_tabs.rs::a_row_names_its_tab_and_says_when_it_was_closed` | DECISIONS "A closed tab can be opened again" | M5 |
 
 ### TERM · Terminal view chrome
 

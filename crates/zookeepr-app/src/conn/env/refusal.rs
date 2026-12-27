@@ -1,6 +1,7 @@
 //! A request the core refused or could not do: what the log says, and what the user reads where the action started.
 
 use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN};
+use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_LIST};
 use zookeepr_proto::linger::CORE_LINGER;
@@ -31,6 +32,8 @@ fn action(method: &str) -> Option<&'static str> {
         TERMINAL_ATTACH => "show the terminal",
         TERMINAL_CLOSE => "close the tab",
         TERMINAL_RESUME => "resume the agent",
+        TERMINAL_CLOSED => "list the closed tabs",
+        TERMINAL_REOPEN => "reopen the tab",
         TERMINAL_UPDATE => "change the tab",
         CORE_RESUME_ALL => "resume the terminals",
         CORE_RESTART => "restart the core",
@@ -76,6 +79,8 @@ fn method(pending: &Pending) -> &'static str {
         Pending::Branches { .. } => WORKTREE_BRANCHES,
         Pending::FsComplete { .. } => FS_COMPLETE,
         Pending::Close { .. } => TERMINAL_CLOSE,
+        Pending::ClosedTabs => TERMINAL_CLOSED,
+        Pending::Reopen => TERMINAL_REOPEN,
         Pending::Stop => CORE_STOP,
         Pending::WorktreeCreate { .. } => WORKTREE_CREATE,
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,

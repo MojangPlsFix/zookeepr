@@ -34,7 +34,7 @@ pub fn deadline_for(call: &Call) -> Duration {
         "worktree.create" => Duration::from_secs(900),
         "worktree.remove" => Duration::from_secs(760),
         "project.add" | "worktree.list" | "worktree.rename" | "worktree.move" | "worktree.hide" | "worktree.update"
-        | "terminal.new" | "terminal.list" | "agent.spawn" | "agent.list" => LOOKUP,
+        | "terminal.new" | "terminal.reopen" | "terminal.list" | "agent.spawn" | "agent.list" => LOOKUP,
         "core.restart" => Duration::from_secs(30),
         // A message waits for the line the user is typing.
         "terminal.send" | "terminal.send_key" | "agent.send" => Duration::from_secs(SEND_HOLD_S) + DEFAULT_DEADLINE,
@@ -94,6 +94,7 @@ mod tests {
             "worktree.hide",
             "worktree.update",
             "terminal.new",
+            "terminal.reopen",
             "terminal.list",
             "agent.spawn",
             "agent.list",

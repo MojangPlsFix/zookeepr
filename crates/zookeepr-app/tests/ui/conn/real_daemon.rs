@@ -57,6 +57,38 @@ fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
     });
 }
 
+/// AC-TABS-33: a closed tab is opened again by `Ctrl+Shift+R` and from the list of `Reopen closed tab…`, and shown.
+#[test]
+fn real_daemon_a_closed_tab_is_opened_again_and_shown() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    let project = home.add_project();
+    let cwd = project.to_str().expect("UTF-8");
+    let spawned = home.cli(&["terminal", "new", "--focus", "--cwd", cwd], &[]);
+    let id = spawned["id"].as_str().expect("terminal id").to_owned();
+    let active = |a: &mut App| a.read(|r, _| r.active_tab().map(str::to_owned));
+    app.wait("the new tab", |a| active(a).as_deref() == Some(id.as_str()));
+    home.cli(&["terminal", "close", &id, "--force"], &[]);
+    app.wait("the tab closed", |a| active(a).is_none());
+    app.driver.keys("ctrl-shift-r");
+    app.wait("the tab open again", |a| active(a).is_some_and(|t| t != id));
+    let again = active(&mut app).expect("a tab");
+    home.cli(&["terminal", "close", &again, "--force"], &[]);
+    app.wait("the tab closed again", |a| active(a).is_none());
+    app.driver.keys("ctrl-shift-p").type_text("reopen closed").keys("enter");
+    app.wait("the list", |a| {
+        a.read(|r, cx| {
+            let row = r
+                .palette()
+                .and_then(|p| p.read(cx).palette().selected().map(|row| row.id.to_string()));
+            row.is_some_and(|row| row.starts_with("closed:"))
+        })
+    });
+    app.driver.keys("enter");
+    app.wait("the listed tab open again", |a| active(a).is_some_and(|t| t != again));
+}
+
 /// AC-STATE-08, AC-STATE-10 against a real core: `kill -9` of the core freezes the window behind the reconnect
 /// banner; the app respawns `core connect` (which autostarts a new core), the banner goes away, and a new tab
 /// works.

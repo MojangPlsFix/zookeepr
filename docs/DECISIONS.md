@@ -2979,3 +2979,18 @@ The user's choice 11 of "What we take from Rex, Pi roam and Herdr": write, never
 - **A setting** `[terminal] clipboard_write`, default on; an agent cannot change it. The risk, that any output can
   replace what is in the clipboard, is in `docs/security.md`.
 - **A server's text is not cut** to 4096 bytes as its other texts are: a shortened copy is worse than none.
+
+## A closed tab can be opened again (agent, 2026-12-27)
+
+Asked for with "What was chosen from Rex and Herdr". Decided while building:
+
+- **A note, not the program**: the core keeps the closed tab's record in `workspace.json`, written with the close
+  itself, so closing is not slower. A command line is kept only for an agent started without a prompt; status, message
+  and process are not kept.
+- **How many**: the last 20, for at most 7 days; `[terminal] closed_tabs` (0 to 100) and `closed_tab_days` (1 to 365).
+- **What comes back**: an agent resumes its conversation as after a restart; a shell, and a tab that ran a command,
+  opens a shell in its folder, else in its worktree's. The tab has a new id. A tab whose worktree is gone is not
+  offered, and removing a worktree notes nothing.
+- **A tab whose program ended by itself** and was closed for it is noted too.
+- **Keys**: `Ctrl+Shift+R` opens the last closed tab (a letter, so every layout has it); `Reopen closed tab…` in the
+  palette lists them. For agents: `zookeepr terminal closed` and `terminal reopen`.

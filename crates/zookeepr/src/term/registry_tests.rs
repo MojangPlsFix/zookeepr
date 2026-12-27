@@ -56,6 +56,10 @@ impl Records for Book {
         Ok(())
     }
 
+    fn close(&self, id: &TermId, _: u64) -> Result<(), ErrorBody> {
+        self.remove(id)
+    }
+
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
         lock(&self.log).push(format!("end {state:?}"));
         for rec in lock(&self.recs).iter_mut() {

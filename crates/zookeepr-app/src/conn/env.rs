@@ -48,6 +48,7 @@ use crate::vm::usage::UsageStore;
 pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 mod asks;
+mod closed;
 mod exited;
 mod features;
 mod harnesses;
@@ -133,6 +134,8 @@ enum Pending {
         typed: String,
         routed: String,
     },
+    ClosedTabs,
+    Reopen,
     /// `terminal.list` read before closing `terminal`, for its foreground program.
     CloseCheck {
         terminal: String,
@@ -204,6 +207,9 @@ pub enum Update {
     Phase,
     /// A program of this environment put text on the clipboard (OSC 52).
     Clipboard(String),
+    ClosedTabs(Vec<zookeepr_proto::closed::ClosedTab>),
+    /// A closed tab is open again and is to be shown.
+    Reopened(zookeepr_proto::ids::TerminalId),
     /// The harnesses on PATH were read again (`core.status`).
     Harnesses,
     /// The usage readings changed, or a `usage.refresh` was answered ([`EnvConn::usage`]).

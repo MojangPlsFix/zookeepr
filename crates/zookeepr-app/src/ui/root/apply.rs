@@ -97,6 +97,8 @@ impl RootView {
             | Update::CloseChecked(_)
             | Update::CloseRefused(_)
             | Update::Refused(_)
+            | Update::ClosedTabs(_)
+            | Update::Reopened(_)
             | Update::FilePut { .. }) => {
                 if let Some(window) = window {
                     self.apply_shown(env, update, window, cx);
@@ -243,6 +245,12 @@ impl RootView {
                     self.drop_pending(vec![pending], window, cx);
                 }
             }
+            Update::ClosedTabs(tabs) => {
+                if selected {
+                    self.show_closed(&tabs, window, cx);
+                }
+            }
+            Update::Reopened(terminal) => self.show_focus(Focus::tab(env, terminal), window, cx),
             Update::ProjectAdded(id) => {
                 if selected {
                     self.feed_tree(env, cx);

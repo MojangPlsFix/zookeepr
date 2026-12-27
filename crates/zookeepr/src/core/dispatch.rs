@@ -22,6 +22,7 @@ use zookeepr_proto::agent::{
     AgentSpawn, AgentWait, SessionReport,
 };
 use zookeepr_proto::app_ask::{APP_ANSWER, APP_ASK};
+use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
@@ -163,6 +164,8 @@ pub enum Method {
     TerminalDetached,
     TerminalKill,
     TerminalClose,
+    TerminalClosed,
+    TerminalReopen,
     TerminalAttach,
     TerminalUpdate,
     TerminalSend,
@@ -220,7 +223,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 71] = [
+pub const METHODS: [(&str, Method); 73] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -238,6 +241,8 @@ pub const METHODS: [(&str, Method); 71] = [
     (TERMINAL_DETACHED, Method::TerminalDetached),
     (TERMINAL_KILL, Method::TerminalKill),
     (TERMINAL_CLOSE, Method::TerminalClose),
+    (TERMINAL_CLOSED, Method::TerminalClosed),
+    (TERMINAL_REOPEN, Method::TerminalReopen),
     (TERMINAL_ATTACH, Method::TerminalAttach),
     (TERMINAL_UPDATE, Method::TerminalUpdate),
     (TERMINAL_SEND, Method::TerminalSend),
@@ -701,6 +706,12 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::TerminalKill => terminal(req, TermOp::Kill),
         Method::TerminalClose => terminal(req, TermOp::Close),
+        // No params; unknown ones are ignored (additive protocol).
+        Method::TerminalClosed => Action::Terminal {
+            id: req.id,
+            op: TermOp::Closed,
+        },
+        Method::TerminalReopen => terminal(req, TermOp::Reopen),
         Method::TerminalAttach => terminal(req, TermOp::Attach),
         Method::TerminalUpdate => terminal(req, TermOp::Update),
         Method::TerminalResume => terminal(req, TermOp::Resume),

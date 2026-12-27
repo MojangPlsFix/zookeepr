@@ -156,7 +156,7 @@ impl Terminals {
         let _life = lock(&self.lifecycle);
         let Ok(entry) = self.find(id) else {
             self.persisted(id).ok_or_else(|| not_found(id))?;
-            self.records.remove(id)?;
+            self.records.close(id, self.host.wall_ms())?;
             program::forget(&self.facts, id);
             self.cancel_retry(id);
             self.publish_removed(id);
@@ -167,7 +167,7 @@ impl Terminals {
             if let Some(refused) = refuse(status::shown(&info.status)) {
                 return Err(refused);
             }
-            self.records.remove(id)?;
+            self.records.close(id, self.host.wall_ms())?;
             info.removed = true;
         }
         // Closed on purpose: its OSC 7577 records go with it.

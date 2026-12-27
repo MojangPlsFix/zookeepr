@@ -564,7 +564,7 @@ impl Terminals {
     }
 
     /// An id no live terminal and no record has.
-    fn fresh_id(&self) -> TerminalId {
+    pub(crate) fn fresh_id(&self) -> TerminalId {
         let records = self.records.terminals();
         let mut ids = random_ids();
         loop {
