@@ -617,6 +617,48 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** D32, D53; M5.X3
 - **Milestone:** M5
 
+#### AC-GIT-22 · What changed, in its groups or against a branch
+- **Statement:** `changes.list` gives staged and unstaged changes with their added and removed lines, new files with their lines, a deleted, renamed (with `old_path`) or binary file as such, a stopped merge as one `conflicted` file, and everything as new on a branch without a commit. Against a branch it compares from the merge base with the files, so that commits others added to that branch do not count; a tag and a branch without common history are compared with as they are, and a name that is no commit is `bad_request`. A changed submodule is one file.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{the_two_groups_with_new_deleted_renamed_and_binary_files, a_stopped_merge_is_one_conflicted_file, an_unborn_branch_has_everything_new, against_a_branch_that_moved_on, a_dirty_submodule_is_one_file, what_it_can_be_compared_with}`
+- **Source:** DECISIONS "Files and changes"
+- **Milestone:** M5
+
+#### AC-GIT-23 · Line endings and spacing
+- **Statement:** Counts and hunks leave out lines that differ in their ending alone. A file whose endings changed names them (`endings`), with 0 added and removed where nothing else changed. With `ignore_spacing` a file that differs in spacing alone is not listed.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{line_endings_are_named_and_never_counted, spacing_can_be_left_out}`
+- **Source:** DECISIONS "Files and changes" (user)
+- **Milestone:** M5
+
+#### AC-GIT-24 · A repository's configuration starts nothing and changes nothing in what is read
+- **Statement:** With a file monitor, an external diff, a text conversion, hooks and settings for prefixes, renames, colours, context and order set in the repository, `changes.list|diff|stage` run none of those programs and answer as without them. A `clean` filter applies, as in the status refresh. A name with a newline, one that is not UTF-8 and one that looks like a pathspec pattern stay one file each.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{a_repository_cannot_start_programs_or_change_the_output, a_clean_filter_still_applies, strange_names}`
+- **Source:** DECISIONS "Files and changes" (agent)
+- **Milestone:** M5
+
+#### AC-GIT-25 · Hunks, moved lines and bounds
+- **Statement:** `changes.diff` gives hunks with line numbers, marks lines moved between the files asked for, says where a file ends without a line ending, shows a new file as all added, and reads escape sequences and lines that look like headers as text. A file or an answer too large is cut and says `more`; the other files keep their diff.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{a_repository_cannot_start_programs_or_change_the_output, the_two_groups_with_new_deleted_renamed_and_binary_files, a_huge_file_leaves_the_others_their_diff}`; `crates/zookeepr/src/changes/patch.rs::tests`
+- **Source:** DECISIONS "Files and changes"
+- **Milestone:** M5
+
+#### AC-GIT-26 · Staging changes no file
+- **Statement:** `changes.stage` puts whole files and folders into the index and takes them out again, a renamed file with its old name, also on a branch without a commit; no file of the worktree changes. A path without a change or out of the worktree is `bad_request`.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{staging_moves_between_the_index_and_nothing_else, staging_and_unstaging_on_an_unborn_branch}`
+- **Source:** DECISIONS "Files and changes" (user)
+- **Milestone:** M5
+
+#### AC-GIT-27 · The files of a worktree
+- **Statement:** `files.list` gives one folder, folders first, without `.git`, with what git ignores marked. `files.read` gives text, a picture or says binary, cuts a large file with `more`, and refuses a FIFO, a device and a path out of the worktree without waiting. `files.find` gives at most 100 of the tracked and new files git does not ignore, a match in the name first, and walks a folder without git.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/git_files.rs`; `crates/zookeepr/src/files/{path,rank}.rs::tests`
+- **Source:** DECISIONS "Files and changes"
+- **Milestone:** M5
+
 ---
 
 ## WTREE — worktree create, reuse, remove, inertness
@@ -981,7 +1023,8 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 | Decision | AC IDs | Not testable here / notes |
 |---|---|---|
 | D31 | PROJ-05, 07, 09, 11–30, 33; GIT-07, 10; WTREE-13 | "Renaming happens in a small modal", the icon/colour picker, colour tinting and row contents are UI → `docs/ui/`. |
-| D32 | GIT-01–09, 11, 13, 17, 19–21; PROJ-32 | — |
+| D32 | GIT-01–09, 11, 13, 17, 19–21, 24; PROJ-32 | — |
+| "Files and changes in a sidebar" (core) | GIT-22–27 | The sidebar itself is UI → `docs/ui/`; the CLI is in `agents-cli.md`. |
 | D33 | WTREE-01–09, 30; GIT-10 | "same as VS Code's default" is informational and has no criterion. |
 | D33a | WTREE-01, 04, 10–14, 16 | Palette source chooser is UI → `docs/ui/`. |
 | D34 | WTREE-16, 17; GIT-18 | Git hooks enabled by the user's own git config run inside git. They are out of scope, as stated in WTREE-17. |
@@ -1013,6 +1056,7 @@ Every decision in scope has at least one automated criterion. None was left unte
 | `crates/zookeepr/src/git/{version,run,refresh}.rs` (unit `tests` modules) | GIT-06, 12, 13, 14, 15 | M2.G4, M2.G5 |
 | `crates/zookeepr/tests/git_porcelain.rs` + `tests/fixtures/git/` | GIT-07, 08, 09 | M2.G1 |
 | `crates/zookeepr/tests/git_status.rs` | GIT-02, 10, 11, 16 | M2.G4, M2.G6 |
+| `crates/zookeepr/tests/git_changes.rs`, `crates/zookeepr/tests/git_files.rs`, `crates/zookeepr/src/{changes,files}/` (unit `tests` modules) | GIT-22–27 | Alpha 7 |
 | `crates/zookeepr/tests/git_refresh_e2e.rs` | GIT-14, 15, 18 | M2.G5 |
 | `crates/zookeepr/tests/no_fs_watchers.rs` + `deny.toml` `[bans]` | GIT-17 | M2.G5; bans in M0.B7 |
 | `crates/zookeepr/tests/git_windows.rs` (windows-2025 only) | PROJ-06; GIT-11, 19, 20 | M2.G4, M2.P7 |

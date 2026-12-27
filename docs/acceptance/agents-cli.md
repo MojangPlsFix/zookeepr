@@ -234,6 +234,13 @@ Not covered here (owned by sibling files; referenced by area prefix only):
 | AC-CLI-53 | `zookeepr config list`, `get`, `set` and `reset` read and change the settings through the attached app, with the keys of `config.toml`. A row has value, default, whether the file sets it, what it takes and the settings page's words. `set` refuses what the page refuses, changes that key alone and leaves the comments; an open settings page follows. The user reads each change with the old value until he dismisses it; a value that stays the same is not told. A broken file is not written. | ui; unit | `crates/zookeepr-app/tests/ui/app_asks.rs::an_agent_changes_the_users_settings`, `crates/zookeepr-app/src/vm/settings/agent_tests.rs::a_value_is_written_as_in_the_file_or_without_quotes`, `crates/zookeepr/src/cli/env.rs::tests::env_verbs_ask_the_app` | DECISIONS "Agents and the settings" | Alpha 7 |
 | AC-CLI-54 | What starts programs, uses a login, goes to the internet or answers a question for the user is not an agent's to change: `needs_user`, with where the user does it, for `reset` too. Every key has its class, one without is the user's. A core on a server is refused everything. | ui; unit | `crates/zookeepr-app/src/vm/settings/agent_tests.rs::every_setting_has_its_class`, `crates/zookeepr-app/src/vm/settings/agent_tests.rs::an_agent_changes_looks_and_amounts_alone`, `crates/zookeepr-app/tests/ui/app_asks.rs::a_server_learns_nothing_and_changes_nothing` | DECISIONS "Agents and the settings" | Alpha 7 |
 
+### `files` and `changes`
+
+| ID | Statement | Verify | Test | Source | M |
+|---|---|---|---|---|---|
+| AC-CLI-58 | `zookeepr files list\|find` and `changes list\|show\|bases\|stage\|unstage` answer for the caller's worktree unless `--worktree` names another, also from a folder below its root; paths are from the root. `show` gives the hunks of the changed files under its paths and refuses a path with no change (`bad_request`). A stage is in the worktree's status when the command returns. In a folder without git `files` works and `changes` is `not_a_repo`. | e2e; unit | `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`, `crates/zookeepr/src/cli/files.rs::tests::show_asks_for_the_changed_files_under_its_paths` | DECISIONS "Files and changes" | Alpha 7 |
+| AC-CLI-59 | `files open` and `changes open` ask the app with the worktree's id and take no focus without `--focus`. A file that is not there (`path_not_found`) or a path out of the worktree (`bad_request`) is refused before anything is asked. | e2e; unit | `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`, `crates/zookeepr/src/cli/files.rs::tests::verbs_ask_about_the_callers_worktree_unless_told` | DECISIONS "Files and changes" | Alpha 7 |
+
 ---
 
 ## SKILL — stub `SKILL.md` explicit install, update, remove
@@ -349,6 +356,7 @@ All NOTIF unit tests drive `crates/zookeepr-app/src/vm/attention.rs` (a view-mod
 | `crates/zookeepr/tests/cli_contract.rs` | AC-CLI-01…06, 09, 11, 14…19, 37…43 | M1.C1, M1.C2, M3.C1, M4.C1 |
 | `crates/zookeepr/tests/cli_worktree.rs` | AC-CLI-07, 10, 12, 13, 19 (git), 20, 51 | M2.C1 |
 | `crates/zookeepr/tests/cli_terminal.rs` | AC-CLI-21…25, 51, 55…57 | M3.C2 |
+| `crates/zookeepr/tests/cli_changes.rs`, `crates/zookeepr/src/cli/files.rs` (unit) | AC-CLI-58, 59 | Alpha 7 |
 | `crates/zookeepr/src/term/{keys,line,waiting}_tests.rs` (unit) | AC-CLI-55…57 | M3.C2 |
 | `crates/zookeepr/tests/cli_agent.rs` | AC-AGENT-45, AC-RESUME-23, AC-CLI-26…29, 31, 32 | M3.C3, M3.C1, M3.A12 |
 | `crates/zookeepr/tests/cli_skill.rs` | AC-CLI-34, 35, AC-SKILL-17 | M3.C4, M3.A14 |
