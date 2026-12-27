@@ -209,10 +209,8 @@ impl FilesList {
         };
         if there != stage {
             self.hub.update(cx, |hub, cx| {
-                hub.act(cx, |files, _| {
-                    let paths = files.list.paths(key);
-                    files.stage(paths, stage);
-                });
+                let paths = hub.files().list.paths(key);
+                hub.stage(paths, stage, cx);
             });
         }
     }
@@ -311,7 +309,7 @@ impl FilesList {
                     return div().into_any_element();
                 };
                 let shown = plain(tree::name(&change.path));
-                let mut notes = vec![changes::word(change.kind).to_owned()];
+                let mut notes = vec![changes::told(change).to_owned()];
                 notes.extend(change.old_path.as_deref().map(|old| format!("From {}", plain(old))));
                 let endings = change
                     .endings
@@ -388,6 +386,7 @@ impl FilesList {
             ChangeGroup::Unstaged => Some((true, STAGE, Icon::Add, "stage")),
             ChangeGroup::Branch => None,
         };
+        let stage = stage.filter(|_| self.hub.read(cx).files().list.stageable(key));
         let stage = stage.map(|(stage, label, glyph, part)| {
             let id = format!("{row}.{part}");
             let key = key.clone();

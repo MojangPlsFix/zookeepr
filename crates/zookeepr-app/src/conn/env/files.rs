@@ -6,11 +6,11 @@ use zookeepr_proto::files::FILES_LIST;
 use zookeepr_proto::notes::CHANGES_NOTES;
 
 use super::{EnvConn, Pending, Update};
-use crate::vm::files::ask::Ask;
+use crate::vm::files::ask::{Ask, refusal};
 
 /// The core's answer to `ask`. It is read later, on a background thread: a diff can be megabytes.
 pub(super) fn answered(ask: Ask, result: Result<Value, ErrorBody>) -> Update {
-    let result = result.map_err(|err| err.message);
+    let result = result.map_err(|err| refusal(&ask, err));
     Update::Files { ask, result }
 }
 

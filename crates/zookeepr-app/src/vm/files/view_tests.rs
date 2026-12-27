@@ -306,6 +306,36 @@ fn a_file_alone_has_no_header_and_opens_at_a_line() {
 }
 
 /// Folded into one row, files with other line endings are one line here too.
+/// Where the lines do not tell what changed, a line above them does.
+#[test]
+fn a_change_without_changed_lines_says_what_it_is() {
+    use zookeepr_proto::files::Only;
+    let of = |only, kind| Change {
+        only,
+        ..change(ChangeGroup::Unstaged, "a", kind, 0, 0)
+    };
+    for (change, said) in [
+        (
+            of(Some(Only::Mode), ChangeKind::Modified),
+            "Only the permission to run the file changed",
+        ),
+        (
+            of(Some(Only::Newline), ChangeKind::Modified),
+            "Only the newline at the end of the file changed",
+        ),
+        (
+            of(Some(Only::Unknown), ChangeKind::Modified),
+            super::super::block::NO_LINES,
+        ),
+        (of(None, ChangeKind::Conflicted), super::super::block::CONFLICT),
+    ] {
+        let mut view = CodeView::default();
+        view.show_changes(&list(vec![change]));
+        arrive(&mut view, "a", "");
+        assert_eq!(view.blocks[0].notes, [said]);
+    }
+}
+
 #[test]
 fn many_files_with_other_line_endings_are_one_block() {
     use zookeepr_proto::files::{EndingChange, LineEnding};

@@ -158,6 +158,20 @@ fn a_renamed_file_is_staged_with_the_path_it_had() {
     assert_eq!(list.paths(&Key::File(id(&renamed))), ["new", "old"]);
 }
 
+/// What is in conflict offers no `+`; a folder with others in it does.
+#[test]
+fn what_is_in_conflict_cannot_be_staged() {
+    let conflict = change(Unstaged, "a/1", ChangeKind::Conflicted, 0, 0);
+    let list = list(vec![
+        conflict.clone(),
+        change(Unstaged, "a/2", Modified, 1, 0),
+        change(Unstaged, "b/3", ChangeKind::Conflicted, 0, 0),
+    ]);
+    assert!(!list.stageable(&Key::File(id(&conflict))));
+    assert!(list.stageable(&Key::Folder(Unstaged, "a".into())));
+    assert!(!list.stageable(&Key::Folder(Unstaged, "b".into())));
+}
+
 #[test]
 fn keys_walk_the_list() {
     let mut list = list(vec![

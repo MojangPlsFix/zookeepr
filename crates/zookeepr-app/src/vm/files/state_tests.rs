@@ -153,6 +153,24 @@ fn staging_asks_for_the_list_again() {
     assert_eq!(refused.as_deref(), Some("index.lock exists"));
 }
 
+/// Git refuses all of them for one in conflict: that one is left out, and alone it is said why.
+#[test]
+fn a_file_in_conflict_is_never_asked_to_be_staged() {
+    let mut files = files(LIST);
+    let (_, asks) = sent(&mut files);
+    let both = listed(&[("a", ChangeKind::Modified), ("b", ChangeKind::Conflicted)]);
+    answer(&mut files, &asks[0], both, 1);
+    sent(&mut files);
+    assert_eq!(files.stage(vec!["b".into()], true), Some(super::super::block::CONFLICT));
+    assert_eq!(sent(&mut files).0.len(), 0);
+    assert_eq!(files.stage(vec!["a".into(), "b".into()], true), None);
+    let (_, asks) = sent(&mut files);
+    let Call::Stage { paths, .. } = &asks[0].call else {
+        panic!("{asks:?}")
+    };
+    assert_eq!(paths, &["a"]);
+}
+
 /// A new file shows in the folder it is in, or in the first read folder around it; one that only changed reads nothing.
 #[test]
 fn a_new_file_reads_its_folder_again() {

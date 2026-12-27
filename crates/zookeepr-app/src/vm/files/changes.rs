@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
-use zookeepr_proto::files::{Change, ChangeGroup, ChangeId, ChangeKind, Changes, EndingChange, LineEnding};
+use zookeepr_proto::files::{Change, ChangeGroup, ChangeId, ChangeKind, Changes, EndingChange, LineEnding, Only};
 use zookeepr_proto::model::LineCount;
 
 use super::tree::{Outcome, name, parent};
@@ -52,6 +52,23 @@ pub fn word(kind: ChangeKind) -> &'static str {
         ChangeKind::Renamed => "Renamed",
         ChangeKind::Conflicted => "In conflict",
         ChangeKind::Changed => "Of another kind now",
+    }
+}
+
+/// What a file's row says of `change`: its kind, and what it is where no line changed.
+pub fn told(change: &Change) -> &'static str {
+    match change.only.and_then(only_note) {
+        Some(only) => only,
+        None => word(change.kind),
+    }
+}
+
+/// The line about a change without a changed line; `None` for one this app does not know.
+pub fn only_note(only: Only) -> Option<&'static str> {
+    match only {
+        Only::Mode => Some("Only the permission to run the file changed"),
+        Only::Newline => Some("Only the newline at the end of the file changed"),
+        Only::Unknown => None,
     }
 }
 
@@ -355,6 +372,16 @@ impl ChangeList {
         files
             .flat_map(|file| std::iter::once(file.path.clone()).chain(file.old_path.clone()))
             .collect()
+    }
+
+    /// Whether git could stage or unstage a file of those `key` stands for: not while each is in conflict.
+    pub fn stageable(&self, key: &Key) -> bool {
+        self.paths(key).iter().any(|path| !self.conflicted(path))
+    }
+
+    pub fn conflicted(&self, path: &str) -> bool {
+        let of = |file: &Change| file.kind == ChangeKind::Conflicted && file.path == path;
+        self.files.iter().any(of)
     }
 
     pub fn key(&mut self, key: ListKey) -> Outcome {

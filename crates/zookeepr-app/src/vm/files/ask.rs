@@ -1,6 +1,7 @@
 //! What the sidebar asks of a core, and what comes back (`files.*`, `changes.*`).
 
 use serde_json::Value;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{
     Against, Bases, CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, ChangeId, Changes, ChangesBases,
     ChangesDiff, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_READ, FileContent, FileDiff, FileEntries,
@@ -210,5 +211,19 @@ impl Ask {
             | Call::MarkComment(..)
             | Call::Send { .. } => Answer::Done,
         })
+    }
+}
+
+/// An agent that asks something takes no message.
+pub const WAITS: &str = "This agent waits for your answer first";
+
+/// What the user is told of the core's `err`: in the app's words where the core speaks of how a terminal takes text.
+pub fn refusal(ask: &Ask, err: ErrorBody) -> String {
+    match (&ask.call, err.code) {
+        (Call::Send { .. }, ErrorCode::PromptUnencodable) => {
+            "Not sent: this agent is not at its prompt. Try again once it is".to_owned()
+        }
+        (Call::Send { .. }, ErrorCode::TargetBlocked) => WAITS.to_owned(),
+        _ => err.message,
     }
 }
