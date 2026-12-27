@@ -1,7 +1,7 @@
 //! The files of a worktree as a tree: a folder is read when it is opened, and what is open stays open while its folder is
 //! folded or away. Keys do what they do in the project tree.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use zookeepr_proto::files::{ChangeKind, EntryKind, FileEntries};
 
@@ -20,6 +20,8 @@ pub const MORE: &str = "More files are not shown";
 pub enum Kind {
     Dir {
         open: bool,
+        /// Something in it changed.
+        changed: bool,
     },
     File {
         mark: Option<ChangeKind>,
@@ -84,6 +86,8 @@ pub struct FileTree {
     dirs: BTreeMap<String, Dir>,
     open: BTreeSet<String>,
     marks: HashMap<String, ChangeKind>,
+    /// The folders above them.
+    changed: HashSet<String>,
     rows: Vec<Row>,
     cursor: Option<String>,
     hovered: Option<String>,
@@ -102,6 +106,7 @@ impl FileTree {
             dirs: BTreeMap::new(),
             open: open.into_iter().take(OPEN_MAX).collect(),
             marks: HashMap::new(),
+            changed: HashSet::new(),
             rows: Vec::new(),
             cursor: None,
             hovered: None,
@@ -167,6 +172,13 @@ impl FileTree {
     /// Which files changed.
     pub fn set_marks(&mut self, marks: HashMap<String, ChangeKind>) {
         if self.marks != marks {
+            self.changed.clear();
+            for path in marks.keys() {
+                let mut dir = parent(path);
+                while !dir.is_empty() && self.changed.insert(dir.to_owned()) {
+                    dir = parent(dir);
+                }
+            }
             self.marks = marks;
             self.rebuild();
         }
@@ -200,7 +212,10 @@ impl FileTree {
 
     /// The root and every open folder whose folder shows it.
     fn in_sight(&self) -> impl Iterator<Item = &str> {
-        let open = self.rows.iter().filter(|row| row.kind == Kind::Dir { open: true });
+        let open = self
+            .rows
+            .iter()
+            .filter(|row| matches!(row.kind, Kind::Dir { open: true, .. }));
         std::iter::once("").chain(open.map(|row| row.path.as_str()))
     }
 
@@ -295,12 +310,12 @@ impl FileTree {
                 match (&row.kind, key) {
                     (Kind::File { .. }, ListKey::Activate) => Outcome::Open(row.path),
                     (Kind::Dir { .. }, ListKey::Activate)
-                    | (Kind::Dir { open: false }, ListKey::Right)
-                    | (Kind::Dir { open: true }, ListKey::Left) => {
+                    | (Kind::Dir { open: false, .. }, ListKey::Right)
+                    | (Kind::Dir { open: true, .. }, ListKey::Left) => {
                         self.toggle(&row.path);
                         Outcome::Folded
                     }
-                    (Kind::Dir { open: true }, _) => {
+                    (Kind::Dir { open: true, .. }, _) => {
                         let inside = at
                             .and_then(|at| self.rows.get(at + 1))
                             .is_some_and(|next| next.level > row.level);
@@ -371,7 +386,10 @@ impl FileTree {
             let ignored = ignored || entry.ignored;
             let open = entry.kind == EntryKind::Dir && self.open.contains(&path);
             let kind = match entry.kind {
-                EntryKind::Dir => Kind::Dir { open },
+                EntryKind::Dir => Kind::Dir {
+                    open,
+                    changed: self.changed.contains(&path),
+                },
                 EntryKind::File | EntryKind::Other => Kind::File {
                     mark: self.marks.get(&path).copied(),
                 },

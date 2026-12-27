@@ -77,12 +77,22 @@ impl RootView {
         let terminal = terminal.map(|(id, _)| id);
         let boxed = self.files.page.read(cx).writes(window, cx);
         let chorded = m.control || m.alt || m.platform;
-        // Over the page he answers something and writes no line.
-        if (chorded && terminal.is_none()) || self.overlay_focus(cx).is_some() {
+        if chorded && terminal.is_none() {
             return;
         }
+        let over = self.overlay_focus(cx).is_some();
+        let texts = self.palette.is_some();
         let now = cx.background_executor().now();
         let hands = &mut self.front.hands;
+        if over {
+            // Whatever closes it while he writes in it takes nothing of that into a terminal; his answer opens what he likes.
+            match stroke.key.as_str() {
+                "enter" | "escape" => hands.came(),
+                "space" if !texts => hands.acted(),
+                _ => hands.wrote(now, None),
+            }
+            return;
+        }
         match stroke.key.as_str() {
             _ if chorded => hands.entered(now),
             "escape" => hands.acted(),
