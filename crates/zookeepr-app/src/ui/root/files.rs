@@ -33,6 +33,7 @@ use crate::vm::panel;
 use crate::vm::projects::tab_worktree;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::tabs::{StripButton, StripPage, TabStatus};
+use crate::vm::trust;
 
 pub(super) struct FilesUi {
     pub(super) hub: Entity<Hub>,
@@ -260,9 +261,14 @@ impl RootView {
             env: conn.spec.id.clone(),
             worktree: worktree.to_owned(),
         };
+        let server = trust::is_server(&place.env);
         let hub = self.files.hub.read(cx);
         if !focus && hub.place() == Some(&place) && window.is_some() {
             let other = against.is_some_and(|against| against != hub.files().against());
+            // A server is not told what he reads: it gets the same answer, and nothing changes.
+            if server && (self.files.shown || other) {
+                return Ok(());
+            }
             if self.files.shown {
                 let what = match hub.files().page() {
                     Some(Page::File(path)) => path.clone(),
@@ -308,7 +314,11 @@ impl RootView {
             // A server's may only wait there until the user comes.
             this.files.wanted = None;
         };
-        self.bring(Box::new(come), window, cx);
+        if self.may_bring(env, window, cx) {
+            self.bring(Box::new(come), window, cx);
+        } else {
+            come(self, false, window, cx);
+        }
         Ok(())
     }
 

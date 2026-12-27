@@ -793,6 +793,13 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - `Add server` shows the server in the rail before its checks have passed; Cancel takes it out again.
   - A `SIGTERM` to the app reads as "did not close normally" at its next start.
   - The tab of the changes or of a file is not there again after a restart of the app.
+  - A narrow tab shows `…` for its name once the close button appears, and on a full strip the page's tab covers the last
+    tab's state.
+  - An agent installed into a folder that is new on the login `PATH` is not found until the core restarts.
+  - Settings opened from the tray have the keyboard on the first switch.
+  - In a program that takes Windows' key records, closing a chooser with Enter sends it that key's release.
+  - In a repository without a remote, removing a worktree whose branch has no commit of its own still says its commits are
+    on no remote.
   - A link in a repository that leads out of it shows what it leads to, as every editor does; the core reads it with the user's own rights.
   - Text of a comment that was not saved is gone after a restart of the app, and after nine other worktrees.
   - An agent at work costs the app frames for its spinner, with or without the sidebar: half a core under software drawing.

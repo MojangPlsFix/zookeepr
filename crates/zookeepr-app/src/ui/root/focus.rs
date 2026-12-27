@@ -106,6 +106,25 @@ impl RootView {
         asked
     }
 
+    /// Whether what a program of environment `env` brings may take the one place in which something waits for the user
+    /// to stop typing. A server's never takes it from another, and one that only gets a mark does not go there.
+    pub(super) fn may_bring(&mut self, env: usize, window: &Window, cx: &mut Context<Self>) -> bool {
+        let now = self.now_ms(cx);
+        let covered = self.is_his(window, cx);
+        let waits = self.front.is_waiting();
+        let Some(s) = self.session.as_ref() else {
+            return true;
+        };
+        let place = Place {
+            selected: env == s.selected,
+            covered,
+        };
+        s.envs.get(env).is_none_or(|conn| {
+            let server = trust::is_server(&conn.spec.id);
+            !(server && waits) && conn.shows.may_wait(server, place, now)
+        })
+    }
+
     /// The tab `focus` names gets a mark: it is not shown.
     pub(super) fn sign(&mut self, focus: &Focus, cx: &mut Context<Self>) {
         let conn = self.session.as_mut().and_then(|s| s.envs.get_mut(focus.env));

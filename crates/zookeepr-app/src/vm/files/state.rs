@@ -520,7 +520,8 @@ impl Files {
                 if reply.is_err() {
                     self.parts.retain(|(_, taken)| !taken);
                 } else {
-                    self.unread = (true, true);
+                    // A page that is not open is read when it is opened, under no press.
+                    self.unread = (true, self.showing.page);
                 }
                 self.want_list(now);
                 return reply.err().map(|why| reason(&paths.concat(), why));
