@@ -3052,3 +3052,15 @@ it does not know, at an unchanged version, and it refuses such a file.
   alpha 6, or whatever was released last, cannot read fails there.
 - A home written by an unreleased build of 2026-12-27 that has closed tabs inside `workspace.json` is refused; it was
   never released.
+
+## What a terminal shows back is no answer, and the wheel is no typing (agent, 2026-12-27)
+
+From the review of this wave.
+
+- **The wheel** as arrow keys (a full-screen program without mouse tracking) travels as its own frame kind, so it never
+  makes the user's line unfinished. Down, however typed, leaves an empty line empty: there is nothing newer to recall.
+- **`terminal wait --for TEXT`** ignores TEXT where it is part of what `terminal send` entered last; it then looks at
+  the screen only, without that line.
+- **`terminal wait`** for a command still ends with the first command that ends. Telling a second command sent ahead
+  from an answer to a running program is not possible from shell marks, and a guess could hang.
+- **`send-key ctrl+j`** counts as Enter.

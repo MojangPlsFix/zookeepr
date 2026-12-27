@@ -60,7 +60,7 @@ impl Terminals {
             return;
         };
         let session = &entry.session;
-        if frame.kind() == Kind::Data {
+        if matches!(frame.kind(), Kind::Data | Kind::Wheel) {
             if session.attached(key).is_some() {
                 let (agent, blocked) = {
                     let info = lock(&entry.info);
@@ -69,8 +69,10 @@ impl Terminals {
                         status::shown(&info.status) == Some(Shown::Blocked),
                     )
                 };
-                // A refusal is reported by the session as `input_rejected`.
-                let _ = session.input(key.stream, frame.into_payload(), agent, blocked);
+                // Neither keys that answer a question nor the wheel are part of the user's line. A refusal is
+                // reported by the session as `input_rejected`.
+                let not_typed = blocked || frame.kind() == Kind::Wheel;
+                let _ = session.input(key.stream, frame.into_payload(), agent, not_typed);
             }
             return;
         }

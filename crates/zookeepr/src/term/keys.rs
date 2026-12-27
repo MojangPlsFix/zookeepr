@@ -186,7 +186,11 @@ pub fn parse_all(names: &[String]) -> Result<Vec<Press>, ErrorBody> {
 
 pub fn effect(presses: &[Press]) -> Effect {
     Effect {
-        submits: presses.iter().any(|p| p.key == Key::Enter && p.mods == Mods::NONE),
+        // Ctrl+J is the line feed a shell takes for Enter.
+        submits: presses.iter().any(|p| match p.key {
+            Key::Enter => p.mods == Mods::NONE,
+            key => key == Key::J && p.mods == Mods::CTRL,
+        }),
         clears: presses
             .iter()
             .any(|p| p.mods == Mods::CTRL && matches!(p.key, Key::C | Key::U)),

@@ -109,6 +109,7 @@ impl Terminals {
             if params.enter {
                 state.line.clear();
                 state.commands.submitted();
+                state.sent.clone_from(&params.text);
             } else if app && has_line {
                 state.line.text(params.text.chars().count());
             }

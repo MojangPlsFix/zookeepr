@@ -28,6 +28,8 @@ pub trait ByteSource: 'static {
 pub trait InputSink: 'static {
     /// One logical input (PLAN §Protocol): a key, mouse or focus encoding, an IME commit, or a whole paste.
     fn send(&mut self, bytes: &[u8]);
+    /// The wheel as the program takes it where it does not track the mouse (arrow keys): input, but no typing.
+    fn wheel(&mut self, bytes: &[u8]);
     /// The grid the view now fits, in cells; the mirror has already been resized to it.
     fn resize(&mut self, cols: u16, rows: u16);
 }
@@ -157,6 +159,15 @@ impl InputSink for StreamSink {
             && let Some((wire, stream)) = &port.wire
         {
             wire.data(*stream, bytes);
+        }
+    }
+
+    fn wheel(&mut self, bytes: &[u8]) {
+        let port = self.0.borrow();
+        if port.open
+            && let Some((wire, stream)) = &port.wire
+        {
+            wire.wheel(*stream, bytes);
         }
     }
 

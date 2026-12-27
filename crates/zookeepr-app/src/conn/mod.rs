@@ -204,7 +204,16 @@ impl Wire {
 
     /// One logical input (≤ 1 MiB) as a single DATA frame.
     pub fn data(&self, stream: u32, bytes: &[u8]) {
-        if let Ok(frame) = Frame::new(stream, Kind::Data, bytes.to_vec()) {
+        self.input(stream, Kind::Data, bytes);
+    }
+
+    /// As [`Self::data`], for input the user did not type.
+    pub fn wheel(&self, stream: u32, bytes: &[u8]) {
+        self.input(stream, Kind::Wheel, bytes);
+    }
+
+    fn input(&self, stream: u32, kind: Kind, bytes: &[u8]) {
+        if let Ok(frame) = Frame::new(stream, kind, bytes.to_vec()) {
             self.frame(frame);
         }
     }
@@ -414,7 +423,7 @@ pub fn decode(frame: &Frame) -> Result<Item, String> {
         Payload::PaintEnd(_) => StreamFrame::PaintEnd,
         Payload::SizeApplied(size) => StreamFrame::SizeApplied(size),
         Payload::Close(reason) => StreamFrame::Close(reason),
-        Payload::Credit(_) | Payload::Resize(_) | Payload::Focus(_) => {
+        Payload::Credit(_) | Payload::Resize(_) | Payload::Focus(_) | Payload::Wheel(_) => {
             return Err(format!("unexpected {:?} frame from the core", frame.kind()));
         }
     };

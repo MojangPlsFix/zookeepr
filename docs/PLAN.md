@@ -422,6 +422,7 @@ Crate `zookeepr-proto`; one protocol for the app, the CLI, the keepalive and the
 | 6 | PAINT_BEGIN | daemon→app | ≠ 0 | `{paint_seq, cols, rows, history_lines, recovery:bool}` |
 | 7 | PAINT_END | daemon→app | ≠ 0 | `{paint_seq}`; input to this stream is accepted again after it |
 | 8 | SIZE_APPLIED | daemon→app | ≠ 0 | `u32 seq, u16 cols, u16 rows`; ordered before any post-resize DATA |
+| 9 | WHEEL | app→daemon | ≠ 0 | bytes for the program that are not the user's typing: the wheel as arrow keys |
 
 ### Handshake and versioning
 
