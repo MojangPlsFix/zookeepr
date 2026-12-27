@@ -2618,7 +2618,9 @@ app needs of the core, research/refactor-2026-12.md W3.)
     every 1,024 stamps and takes no more than about 17,000 places a screen, whatever a core sends. That is far above the core's 4,096: the app's
     mirror has 10,000 lines of scrollback, and what a shorter one of the core dropped still has its place there.
   - Pictures of one z show in the order they came. chafa draws each frame of an animation over the last and deletes none, so of those that show at
-    exactly the same place the newest four stay: what shines through stays right, and an app that waits for the newest frame has one to show.
+    exactly the same place the newest four stay, so what shines through stays right. A frame often takes longer to fetch than to show, and may be gone
+    before the app's question arrives; so beside them stay the frame being read, the last two that were read, and one on offer (`layers_gone`). The app
+    finishes what it began and gives each place its turn. So an animation shows something on a link of any speed, and every still picture comes.
   - The app: 32 MiB of files, whole or not (48 MiB while the screen waits for more than fit), and 96 MiB of pixels, for all terminals. A picture
     that does not fit beside those waiting to be drawn comes after them. What the screen needs is never dropped for something else on it,
     so nothing is made and dropped in turns. Pixels nobody sees go after 30 seconds.

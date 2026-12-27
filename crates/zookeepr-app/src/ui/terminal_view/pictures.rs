@@ -8,7 +8,7 @@ use zookeepr_vt::render::Frame;
 
 use super::{Cells, TerminalView};
 use crate::ui::pictures::{Drawn, PictureStore};
-use crate::vm::pictures::{Place, place};
+use crate::vm::pictures::{Place, Want, place};
 
 /// Where a view's pictures come from.
 pub struct Source {
@@ -65,7 +65,14 @@ impl TerminalView {
         let places: Vec<(usize, Place)> = (frame.pictures.iter().enumerate())
             .filter_map(|(n, picture)| Some((n, place(picture, cell, self.grid)?)))
             .collect();
-        let wants = places.iter().map(|(n, place)| (frame.pictures[*n].key, place.size));
+        let wants = places.iter().map(|(n, place)| {
+            let picture = &frame.pictures[*n];
+            Want {
+                key: picture.key,
+                size: place.size,
+                spot: (picture.area.map(f32::to_bits), picture.z),
+            }
+        });
         let terminal = source.terminal.borrow().clone();
         let images = source
             .store
