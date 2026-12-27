@@ -3262,3 +3262,29 @@ empty composer empty.
 
 Known and left: after a resize, a bash whose prompt is built by a command (starship) holds a line that Ctrl+W or
 completion left empty until Enter; a continuation typed ahead while a command ran is not held.
+## The provider's answer is the usage (user, 2026-12-27)
+
+A limit reset in Claude gives usage back inside a running window, and zookeepr kept the older, higher number until the
+window ended, the reload button included: it assumed that usage only grows inside a window. It does not (Claude and
+Codex both give resets). Amends D48, D50, PLAN §Usage, AC-USE-11 and AC-USE-15.
+
+- **A poll is the truth** (user): a newer answer replaces the held windows, lower or not, whatever they came from, and a
+  limit it no longer names goes. A cached answer (Copilot CLI) older than a held poll is ignored. So the reload button
+  always shows what the provider says now.
+- **A Claude status line may only raise a value** (agent). Several sessions post it, and one that has not asked anything
+  repeats its old numbers. What a terminal only repeats says nothing. A lower value in the same window asks for one poll,
+  as an automatic one (watched, polls on, no backoff or `Retry-After`), 30 s after the last request at the earliest, and
+  is shown only if the poll agrees. A later reset time is a new window and is taken. After a poll has lowered a window,
+  status lines do not raise it to the old number again until a poll shows as much.
+- **Without polls** (`usage.claude.poll = false`, or the last poll failed), the status line is all there is: what a
+  session newly says is shown, lower or higher. A reset then shows with the next answer of any running session.
+- **The model week** (Fable) is in no status line: it follows with the poll that the lower five hours ask for.
+- **Every environment's core reads for itself** (D49, unchanged): the app shows the selected environment's reading and
+  never mixes them. Another core may still hold the number from before a reset until it polls, when its environment is
+  selected and its reading is 5 min old, or with the reload button.
+
+## Going back after a restart with a half-typed line (agent, 2026-12-27)
+
+The word that a terminal's line is half typed at a hand-over is kept in `tabs.json`, not in `workspace.json`: the
+release before refuses a record with a field it does not know and does not start. `tests/going_back.rs` hands its
+terminals over to the released core, not only stops and starts it. The app's own files are not part of it.

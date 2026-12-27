@@ -7,8 +7,6 @@ use zookeepr_proto::usage::{Provider, RateWindow, Reading, Source, Status, Statu
 
 use super::time::epoch_to_ms;
 
-/// An identical post within this long of the last one is dropped (several terminals tick the same account).
-pub const DEDUPE_MS: i64 = 30_000;
 /// Minutes in Claude's 5 h and 7 day windows.
 const FIVE_HOUR_MIN: u32 = 300;
 const WEEK_MIN: u32 = 10_080;
@@ -74,15 +72,6 @@ pub fn from_root(root: Option<&Path>, post: &Statusline) -> bool {
     } else {
         root == dir
     }
-}
-
-/// The last accepted post's windows and time.
-pub type Last = Option<(Vec<Window>, i64)>;
-
-/// Whether `windows` repeat the last accepted post within [`DEDUPE_MS`].
-pub fn is_duplicate(last: &Last, windows: &[Window], now_ms: i64) -> bool {
-    last.as_ref()
-        .is_some_and(|(held, at)| held == windows && now_ms.saturating_sub(*at) < DEDUPE_MS)
 }
 
 #[cfg(test)]
@@ -164,16 +153,5 @@ mod tests {
         p.config_dir = Some("/home/u/.claude-work".to_owned());
         assert!(!from_root(Some(root), &p));
         assert!(from_root(None, &p), "no root known: accepted");
-    }
-
-    #[test]
-    fn duplicates_are_identical_windows_inside_thirty_seconds() {
-        let w = windows(&post(json!({"five_hour": {"used_percentage": 1, "resets_at": 100}})));
-        let last: Last = Some((w.clone(), 1_000));
-        assert!(is_duplicate(&last, &w, 1_000 + DEDUPE_MS - 1));
-        assert!(!is_duplicate(&last, &w, 1_000 + DEDUPE_MS));
-        let other = windows(&post(json!({"five_hour": {"used_percentage": 2, "resets_at": 100}})));
-        assert!(!is_duplicate(&last, &other, 1_001));
-        assert!(!is_duplicate(&None, &w, 1_001));
     }
 }

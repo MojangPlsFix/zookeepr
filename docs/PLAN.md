@@ -932,7 +932,7 @@ Agents resume through the harness resume argv with the id of the conversation th
 - Output: JSON on stdout for everything except `skill` and `--help`: `{"ok":true,"result":…}` / `{"ok":false,"error":{"code","message","hint"?}}`. Pretty when stdout is a TTY.
 - Exit codes: 0 ok · 1 command error (including a method deadline, `timeout`) · 2 usage error (clap) · 3 transport error (no socket, refused, **connect timeout**, `sandbox_denied`).
 - IDs opaque `p_…`, `w_…`, `t_…`. Selectors: `<project>` = id \| name; `<worktree>` = id \| `<project>/<branch-or-slug>` \| path \| `current`; `<terminal>` = id \| `current`. Omitted project/worktree default from `ZOOKEEPR_TERMINAL_ID`. Paths are in the caller's environment syntax, relative to its cwd.
-- CLI-created tabs never take focus unless `--focus` (D44); `--focus` asks the attached app (`app.ask` with the core's own `show`) and the result says what it did: `focused` and `focus` = `shown`, `waits` (the user types) or `marked`. An app that cannot answer is sent `focus_requested`; without `focus` in the result (also one that took over 2 s), `focused` only says that the app was asked. With no app attached it is a no-op (`focused:false`).
+- CLI-created tabs never take focus unless `--focus` (D44); `--focus` asks the attached app (`app.ask` with the core's own `show`) and the result says what it did: `focused` and `focus` = `shown`, `waits` (the user types) or `marked`. An app that cannot answer is sent `focus_requested`; without `focus` in the result (also one that took over 2 s), `focused` only says that the app was asked. With no app attached it is a no-op (`focused:false`). A server is told nothing of what becomes of it (AC-SSH-74); `files open` and `changes open` answer `{}`.
 - Deadlines are **per method** and cover the daemon's full bounded execution: 10 s default; 120 s for what may wait for the login shell (20 s) and then for git: `project add`, `worktree list|rename|move`, `terminal new|list`, `agent spawn|list`, `files` and `changes`; `worktree create` 900 s (fetch 10 s + add 600 s and margin); `worktree remove` 760 s (dirty check 30 s + terminal exit 10 s + remove 600 s + branch 10 s, plus margin); `core restart` 30 s; `agent wait` and `terminal wait` = `--timeout` + 5 s; `terminal send|send-key` and `agent send` 70 s (60 s of waiting for the user's line). Long operations return an op id first (see [Protocol › Requests](#requests-stream-0)); if the CLI deadline passes, it exits 1 with `timeout` and `hint:"op op_…: zookeepr status shows the result"` while the daemon finishes the operation.
 
 ### Command table
@@ -1068,6 +1068,9 @@ Buckets: Claude 5h/weekly/model-weekly; Codex 5h/weekly/monthly; Copilot `AIC` (
 
 ### Scheduler and triggers (D50)
 
+A poll's answer replaces the held windows, lower or not (usage can go down inside a window: a limit reset). A status
+line may only raise a value while Claude can be polled.
+
 **Automatic predicate.** An automatic network fetch for provider *p* happens only when **all** hold: `usage.<p>.enabled` (and `usage.claude.poll` for the Claude OAuth source), an app connection whose `app.view` is `visible && focused` with **this env selected**, and *p* is not inside a backoff/`Retry-After`/auth hold. Polling is on by default (D50): there is no master switch, no `usage.network` and no disclosure notice. The watch is connection-scoped: app EOF or `visible/focused:false` clears it and drops the timer.
 
 | Trigger | Behaviour |
@@ -1077,7 +1080,7 @@ Buckets: Claude 5h/weekly/model-weekly; Codex 5h/weekly/monthly; Copilot `AIC` (
 | credential file signature (len, mtime) changed | invalidate the cached reading for that provider, reset backoff and auth hold; fetch **only if the predicate holds** (else at the next time it does) |
 | regular | every 15 min while the predicate holds; no timer otherwise |
 | failure | per provider 30 s × 2^(n−1) up to 15 min; never before `Retry-After` (≤ 24 h); none for `missing_scope`, `no_subscription`, `unavailable` |
-| statusline post | ingested anytime (local, free); dedupe identical within 30 s |
+| statusline post | ingested anytime (local, free); what a terminal only repeats is nothing new; it raises values, and a lower one asks for one poll, 30 s after the last request at the earliest (DECISIONS "The provider's answer is the usage") |
 | manual (↻, palette `usage.refresh`; no CLI verb) | always allowed: bypasses the visible/focused watch, **not** the provider switches (→ `usage_disabled`), the ≥ 30 s per-provider minimum (inside → re-read local sources, return `throttled:[{provider,until_ms,reason}]`) or `Retry-After`; joins an in-flight fetch; one send per held token after a 401 |
 
 ### Display spec

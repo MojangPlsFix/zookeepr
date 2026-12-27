@@ -643,8 +643,8 @@ pub struct TerminalRec {
     #[serde(default)]
     pub pid_start: Option<(u32, u64)>,
     /// The user had a line typed there and not entered when the core handed the terminal over: the next core keeps
-    /// messages out of it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// messages out of it. Kept in `tabs.json`, not with the record.
+    #[serde(skip)]
     pub line_unfinished: bool,
     #[serde(default)]
     pub retry: Option<Retry>,

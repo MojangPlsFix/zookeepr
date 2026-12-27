@@ -100,7 +100,14 @@ impl EnvConn {
                 Some(Banner::Server(server_state::gone_banner(&server)))
             }
             Some(Banner::Stopped) => Some(Banner::Server(server_state::stopped_banner(&server))),
-            Some(Banner::Update { .. } | Banner::SafeMode | Banner::Taken { .. } | Banner::Server(_)) | None => banner,
+            Some(
+                Banner::Update { .. }
+                | Banner::Restarting
+                | Banner::SafeMode
+                | Banner::Taken { .. }
+                | Banner::Server(_),
+            )
+            | None => banner,
         }
     }
 

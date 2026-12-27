@@ -1,5 +1,5 @@
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::usage::{AccountKey, Provider, Statusline};
+use zookeepr_proto::usage::{AccountKey, Provider, Statusline, WinKind};
 
 use crate::usage::provider::FetchError;
 use crate::usage::state::UsageState;
@@ -70,58 +70,89 @@ fn first_reading_drops_windows_already_reset() {
 }
 
 #[test]
-fn same_window_takes_the_larger_percentage_either_way_round() {
-    let old = reading(Source::ClaudeStatusline, NOW - MIN, vec![five(40.0, 3_600_000)]);
-    let new = reading(Source::ClaudeOauth, NOW, vec![five(35.0, 3_600_000 + 30_000)]);
-    let merged = merge(Some(&old), new, NOW);
-    assert_eq!(pcts(&merged), [40.0], "a lagging poll cannot lower the window");
-    assert_eq!(
-        merged.windows[0].resets_at_ms,
-        Some(NOW + 3_600_000),
-        "the held window won, reset time included"
-    );
-    assert_eq!(merged.source, Source::ClaudeOauth);
-    assert_eq!(merged.observed_at_ms, NOW);
-
-    let higher = reading(Source::ClaudeOauth, NOW, vec![five(41.0, 3_600_000 + 30_000)]);
-    let merged = merge(Some(&old), higher, NOW);
-    assert_eq!(
-        (pcts(&merged), merged.windows[0].resets_at_ms),
-        (vec![41.0], Some(NOW + 3_630_000))
-    );
-    let tie = reading(Source::ClaudeOauth, NOW, vec![five(40.0, 3_600_000 + 30_000)]);
-    assert_eq!(
-        merge(Some(&old), tie, NOW).windows[0].resets_at_ms,
-        Some(NOW + 3_600_000),
-        "a tie keeps the held reset time"
-    );
-
-    let old = reading(Source::ClaudeOauth, NOW - MIN, vec![five(10.0, 3_600_000)]);
-    let new = reading(Source::ClaudeStatusline, NOW, vec![five(15.0, 3_600_000)]);
-    assert_eq!(pcts(&merge(Some(&old), new, NOW)), [15.0]);
-}
-
-#[test]
-fn reset_times_within_a_minute_are_one_window_beyond_are_two() {
-    let old = reading(Source::ClaudeStatusline, NOW - MIN, vec![five(60.0, 1_000_000)]);
-    let near = reading(Source::ClaudeOauth, NOW, vec![five(10.0, 1_000_000 + MIN)]);
-    assert_eq!(pcts(&merge(Some(&old), near, NOW)), [60.0]);
+fn a_poll_replaces_what_is_held_lower_or_not() {
+    let scoped = win(WinKind::ModelWeekly("fable".into()), 99.0, Some(9_000_000));
+    for held in [Source::ClaudeOauth, Source::ClaudeStatusline] {
+        let old = reading(held, NOW - MIN, vec![five(40.0, 3_600_000), scoped.clone()]);
+        let new = reading(Source::ClaudeOauth, NOW, vec![five(35.0, 3_600_000 + 30_000)]);
+        let merged = merge(Some(&old), new, NOW);
+        assert_eq!(
+            pcts(&merged),
+            [35.0],
+            "{held:?}: the answer is the usage, and the limit it no longer names is gone"
+        );
+        assert_eq!(
+            merged.windows[0].resets_at_ms,
+            Some(NOW + 3_600_000),
+            "a jittering reset time is no new one"
+        );
+        assert_eq!((merged.source, merged.observed_at_ms), (Source::ClaudeOauth, NOW));
+    }
+    let old = reading(Source::ClaudeOauth, NOW - MIN, vec![five(60.0, 1_000_000)]);
     let far = reading(Source::ClaudeOauth, NOW, vec![five(10.0, 1_000_000 + MIN + 1)]);
-    let merged = merge(Some(&old), far, NOW);
     assert_eq!(
-        pcts(&merged),
-        [10.0],
-        "a later reset is a new cycle: its value wins, not the max"
+        merge(Some(&old), far, NOW).windows[0].resets_at_ms,
+        Some(NOW + 1_000_000 + MIN + 1),
+        "beyond a minute it is another window"
     );
 }
 
 #[test]
-fn later_reset_wins_even_when_observed_earlier() {
-    // The held window already reset in the new reading's cycle; an out-of-order older reading of the old cycle
-    // does not bring it back.
-    let old = reading(Source::ClaudeStatusline, NOW, vec![five(5.0, 5 * 3_600_000)]);
-    let late = reading(Source::ClaudeOauth, NOW - 10 * MIN, vec![five(90.0, 3_600_000)]);
-    assert_eq!(pcts(&merge(Some(&old), late, NOW)), [5.0]);
+fn a_status_line_only_raises_and_asks_about_a_lower_value() {
+    let held = reading(Source::ClaudeOauth, NOW - MIN, vec![five(50.0, 1_000_000)]);
+    let posted = |w: Window, last: &[Window], polls: bool| {
+        status_line(
+            Some(&held),
+            reading(Source::ClaudeStatusline, NOW, vec![w]),
+            last,
+            &[],
+            polls,
+            NOW,
+        )
+    };
+    let up = posted(five(51.0, 1_000_000 + MIN), &[], true).unwrap();
+    assert_eq!((pcts(&up.reading), up.ask), (vec![51.0], false));
+    assert_eq!(up.reading.source, Source::ClaudeStatusline);
+    let down = posted(five(49.0, 1_000_000), &[], true).unwrap();
+    assert_eq!((&down.reading, down.ask), (&held, true), "held as it was, and asked");
+    let rounding = posted(five(49.6, 1_000_000), &[], true).unwrap();
+    assert!(!rounding.ask, "49.6 and 50 both show 50 %");
+    // What the same terminal only repeats is nothing new.
+    assert_eq!(posted(five(40.0, 1_000_000), &[five(40.0, 1_000_000)], true), None);
+    // An earlier window than the held one is an old one.
+    assert_eq!(posted(five(90.0, 500_000), &[], true), None);
+    // A later one is a new one, taken and, being lower, asked about.
+    let next = posted(five(5.0, 2_000_000), &[], true).unwrap();
+    assert_eq!((pcts(&next.reading), next.ask), (vec![5.0], true));
+    // With nobody to ask, the status line is all there is.
+    let alone = posted(five(5.0, 1_000_000), &[], false).unwrap();
+    assert_eq!((pcts(&alone.reading), alone.ask), (vec![5.0], false));
+}
+
+#[test]
+fn a_window_a_poll_lowered_is_not_raised_to_what_it_was() {
+    let before = [five(99.0, 1_000_000)];
+    let held = reading(Source::ClaudeOauth, NOW, vec![five(3.0, 1_000_000)]);
+    let posted = |pct: f32| {
+        let post = reading(Source::ClaudeStatusline, NOW, vec![five(pct, 1_000_000)]);
+        status_line(Some(&held), post, &[], &before, true, NOW).unwrap()
+    };
+    assert_eq!((pcts(&posted(99.0).reading), posted(99.0).ask), (vec![3.0], true));
+    assert_eq!((pcts(&posted(8.0).reading), posted(8.0).ask), (vec![8.0], false));
+}
+
+#[test]
+fn lowered_windows_are_kept_until_a_poll_shows_as_much_again() {
+    let at = |pct| reading(Source::ClaudeOauth, NOW, vec![five(pct, 1_000_000)]);
+    let one = lowered(&[], &at(99.0), &at(0.0), NOW);
+    assert_eq!(one, [five(99.0, 1_000_000)]);
+    assert_eq!(lowered(&one, &at(20.0), &at(5.0), NOW), one, "the higher one stands");
+    assert_eq!(lowered(&one, &at(5.0), &at(40.0), NOW), one);
+    assert!(lowered(&one, &at(5.0), &at(99.0), NOW).is_empty());
+    assert!(
+        lowered(&one, &at(5.0), &at(5.0), NOW + 1_000_000).is_empty(),
+        "its reset passed"
+    );
 }
 
 #[test]
@@ -173,45 +204,16 @@ fn older_reading_of_the_same_source_is_ignored() {
     // An equal observation time is not older.
     let same = reading(Source::ClaudeOauth, NOW, vec![five(51.0, 1_000_000)]);
     assert_eq!(pcts(&merge(Some(&held), same, NOW)), [51.0]);
-    // Another source is merged (max), not ignored.
+    // A status line has no observation order: what says more is taken.
     let other = reading(Source::ClaudeStatusline, NOW - 1, vec![five(99.0, 1_000_000)]);
     assert_eq!(pcts(&merge(Some(&held), other, NOW)), [99.0]);
-}
-
-#[test]
-fn lapsed_statusline_is_replaced_by_a_poll_fresh_one_is_maxed() {
-    let line = reading(Source::ClaudeStatusline, NOW - 10 * MIN, vec![five(80.0, 1_000_000)]);
-    assert!(statusline_fresh(&line, NOW));
-    let poll = reading(Source::ClaudeOauth, NOW, vec![five(30.0, 1_000_000)]);
-    assert_eq!(pcts(&merge(Some(&line), poll.clone(), NOW)), [80.0]);
-
-    let lapsed = reading(
-        Source::ClaudeStatusline,
-        NOW - 10 * MIN - 1,
-        vec![five(80.0, 1_000_000)],
-    );
-    assert!(!statusline_fresh(&lapsed, NOW));
-    let merged = merge(Some(&lapsed), poll, NOW);
-    assert_eq!(pcts(&merged), [30.0], "stale statusline values do not outvote the poll");
-    assert_eq!(merged.source, Source::ClaudeOauth);
-    assert_eq!(merged.observed_at_ms, NOW);
-}
-
-#[test]
-fn statusline_fresh_needs_the_statusline_source_and_ok() {
-    let mut r = reading(Source::ClaudeOauth, NOW, vec![]);
-    assert!(!statusline_fresh(&r, NOW));
-    r.source = Source::ClaudeStatusline;
-    assert!(statusline_fresh(&r, NOW));
-    r.status = Status::Error;
-    assert!(!statusline_fresh(&r, NOW));
 }
 
 #[test]
 fn another_account_replaces_instead_of_merging() {
     let mut old = reading(Source::ClaudeOauth, NOW - MIN, vec![five(80.0, 1_000_000)]);
     old.account = Some(AccountKey("a".into()));
-    let mut new = reading(Source::ClaudeStatusline, NOW, vec![five(5.0, 1_000_000)]);
+    let mut new = reading(Source::ClaudeOauth, NOW, vec![five(5.0, 1_000_000)]);
     new.account = Some(AccountKey("b".into()));
     let merged = merge(Some(&old), new, NOW);
     assert_eq!(pcts(&merged), [5.0]);
@@ -459,32 +461,37 @@ fn statusline_dedupe_and_stale_window() {
     let mut state = UsageState::new(EnvId::Native);
     state.set_claude_root(Some("/home/u/.claude".into()));
     let held = |state: &UsageState| state.reading(Provider::Claude).unwrap().windows[0].clone();
-    assert!(state.ingest_statusline(&post(40, 3600), NOW).unwrap().visible);
+    assert!(state.ingest_statusline(&post(40, 3600), NOW, true).unwrap().0.visible);
     let stored = held(&state);
 
-    // Identical within 30 s.
-    assert_eq!(state.ingest_statusline(&post(40, 3600), NOW + 1_000), None);
+    // The same as this terminal posted before, however long ago.
+    assert_eq!(state.ingest_statusline(&post(40, 3600), NOW + 31_000, true), None);
     // An older reset than the stored window.
-    let stale = state.ingest_statusline(&post(90, 1800), NOW + 31_000).unwrap();
-    assert!(!stale.visible);
-    assert_eq!(held(&state), stored);
+    assert_eq!(state.ingest_statusline(&post(90, 1800), NOW + 31_000, true), None);
     // A lower value for the same window (reset within 60 s).
-    let lower = state.ingest_statusline(&post(10, 3630), NOW + 32_000).unwrap();
-    assert!(!lower.visible);
+    let (lower, ask) = state.ingest_statusline(&post(10, 3630), NOW + 32_000, true).unwrap();
+    assert!(!lower.visible && ask);
     assert_eq!(held(&state), stored);
     // Another config dir than the daemon's Claude root.
     let mut elsewhere = post(99, 3600);
     elsewhere.config_dir = Some("/home/u/.claude-work".to_owned());
-    assert_eq!(state.ingest_statusline(&elsewhere, NOW + 33_000), None);
+    assert_eq!(state.ingest_statusline(&elsewhere, NOW + 33_000, true), None);
     assert_eq!(held(&state), stored);
 
     // A higher value replaces the stored window; so does a newer reset.
-    assert!(state.ingest_statusline(&post(55, 3600), NOW + 34_000).unwrap().visible);
+    assert!(
+        state
+            .ingest_statusline(&post(55, 3600), NOW + 34_000, true)
+            .unwrap()
+            .0
+            .visible
+    );
     assert_eq!(held(&state).used_pct, 55.0);
     assert!(
         state
-            .ingest_statusline(&post(5, 3600 + 7200), NOW + 35_000)
+            .ingest_statusline(&post(5, 3600 + 7200), NOW + 35_000, true)
             .unwrap()
+            .0
             .visible
     );
     let renewed = held(&state);
@@ -492,30 +499,6 @@ fn statusline_dedupe_and_stale_window() {
         (renewed.used_pct, renewed.resets_at_ms),
         (5.0, Some(NOW + 3_600_000 + 7_200_000))
     );
-}
-
-#[test]
-fn windows_without_reset_times_take_the_max() {
-    let old = reading(
-        Source::ClaudeStatusline,
-        NOW - MIN,
-        vec![win(WinKind::Weekly, 70.0, None)],
-    );
-    let new = reading(Source::ClaudeOauth, NOW, vec![win(WinKind::Weekly, 20.0, None)]);
-    assert_eq!(pcts(&merge(Some(&old), new, NOW)), [70.0]);
-}
-
-#[test]
-fn a_lagging_source_keeps_the_newest_observations_identity() {
-    let mut old = reading(Source::ClaudeStatusline, NOW, vec![five(50.0, 1_000_000)]);
-    old.checked_at_ms = NOW + 500;
-    let mut new = reading(Source::ClaudeOauth, NOW - MIN, vec![five(10.0, 1_000_000)]);
-    new.retry_at_ms = Some(NOW + 9);
-    let merged = merge(Some(&old), new, NOW);
-    assert_eq!(merged.source, Source::ClaudeStatusline);
-    assert_eq!(merged.observed_at_ms, NOW);
-    assert_eq!(merged.checked_at_ms, NOW + 500, "the later attempt time");
-    assert_eq!(merged.retry_at_ms, None);
 }
 
 #[test]

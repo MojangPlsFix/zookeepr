@@ -171,18 +171,16 @@ impl Hub {
         let asks = (self.lock().clients.get(&from)).is_some_and(|client| client.role != Some(Role::App));
         let op = AppOp::Show(target.clone());
         match asks.then(|| self.ask_app(from, None, &op, SHOW_ANSWERS)) {
-            Some(Ok(value)) => {
+            Some(Ok(value)) if value.get("focus").is_some() => {
                 let outcome = serde_json::from_value::<FocusOutcome>(value["focus"].clone()).ok();
                 Focused {
                     focused: outcome == Some(FocusOutcome::Shown),
                     outcome,
                 }
             }
-            // It has the question and acts on it later: asked, and no more is known.
-            Some(Err(err)) if err.code == ErrorCode::Timeout => Focused {
-                focused: self.lock().app().is_some_and(|app| app.view.is_some()),
-                outcome: None,
-            },
+            // It has the question and acts on it later, or does not say what it does: asked, and no more is known.
+            Some(Ok(_)) => self.asked(),
+            Some(Err(err)) if err.code == ErrorCode::Timeout => self.asked(),
             _ => {
                 let Activate {
                     project,
@@ -194,6 +192,14 @@ impl Hub {
                     outcome: None,
                 }
             }
+        }
+    }
+
+    /// An app that was asked and did not say what became of it.
+    fn asked(&self) -> Focused {
+        Focused {
+            focused: self.lock().app().is_some_and(|app| app.view.is_some()),
+            outcome: None,
         }
     }
 

@@ -98,6 +98,49 @@ fn the_released_build_starts_on_this_builds_state_and_nothing_is_lost() {
     assert!(notes.contains("remember"), "{notes}");
 }
 
+/// The same by `core restart`, as the released app's button does it: this build hands its running terminals over, with
+/// everything it has to say about them, and the released core starts on what is left.
+#[test]
+fn the_released_build_starts_after_a_restart_with_a_line_half_typed() {
+    // AC-PERSIST-36
+    let Some(previous) = std::env::var_os("ZOOKEEPR_PREVIOUS_BIN") else {
+        return zookeepr_testkit::skip_without("previous-release", "ZOOKEEPR_PREVIOUS_BIN names no released zookeepr");
+    };
+    let previous = previous.to_str().expect("a UTF-8 path").to_owned();
+    let inst = Instance::builder().build();
+    inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    let shell = app.terminal(&["cat"], None);
+    let stream = app.attach(&shell, 80, 24, true);
+    app.until_painted(stream);
+    app.input(stream, b"half");
+    wait_for("the half line", PATIENCE, || {
+        app.read(&shell, 100)["text"].as_str()?.contains("half").then_some(())
+    });
+    let closed = app.terminal(&["cat"], None);
+    ok(&inst, &["terminal", "close", &closed, "--force"]);
+
+    let mut daemon = inst.daemon();
+    let mut admin = RawConn::connect(inst.socket()).expect("the core");
+    admin.send("core.restart", json!({"if_idle": false})).expect("asked");
+    daemon.wait_exit(PATIENCE);
+    drop(app);
+    let kept = inst.tabs_json().expect("tabs.json");
+    assert_eq!(kept["unfinished"], json!([shell]), "{kept}");
+    // What a poll that lowered Claude's usage leaves, as `usage::store` writes it.
+    let usage = json!({"version": 1, "env": "native", "readings": [], "backoff": [],
+        "lowered": [{"kind": "session", "used_pct": 40.0, "window_min": 300}]});
+    std::fs::write(inst.state().join("usage.json"), usage.to_string()).expect("usage.json");
+
+    let listed = old(&inst, &previous, &["terminal", "list"]);
+    assert_eq!(count(&listed), 1, "{listed}");
+    old(&inst, &previous, &["core", "stop"]);
+
+    inst.start_daemon_direct();
+    assert_eq!(count(&ok(&inst, &["terminal", "list"])), 1);
+    assert_eq!(count(&ok(&inst, &["terminal", "closed"])), 1);
+}
+
 /// The methods of this build that the released core does not have and the app never sends: the command line's alone.
 const COMMAND_LINE_ONLY: [&str; 2] = ["terminal.send_key", "terminal.wait"];
 

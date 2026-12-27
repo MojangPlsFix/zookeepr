@@ -117,19 +117,33 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M4
 
 #### AC-USE-11 — Daemon-side statusline merge rules
-- **Statement:** The daemon emits no `usage.changed` and keeps its stored reading for each of these posts:
-  - a post identical to the previous one within 30 s;
+- **Statement:** While Claude can be polled, the daemon emits no `usage.changed` and keeps its stored reading for each of these posts:
+  - a post with only what its terminal posted before;
   - a post with an older `resets_at` than the stored window;
-  - a post with a lower `used_pct` for the same window (reset within ±60 s);
+  - a post with a lower `used_pct` for the same window (reset within ±60 s); this one asks for a poll (AC-USE-48);
   - a post whose `config_dir` differs from the daemon's Claude credential root.
   
-  A post with a higher `used_pct` or a newer reset replaces the stored window.
+  A post with a higher `used_pct` or a newer reset replaces the stored window. With `usage.claude.poll = false`, or after a failed poll, a post's new values replace the stored ones, lower or not.
 - **Verify:** unit
 - **Test:** `crates/zookeepr/src/usage/merge.rs::tests::statusline_dedupe_and_stale_window`
 - **Source:** PLAN §Scheduler and triggers; research/usage-orca-parity.md (stale-window rule); M4.Q5
 - **Milestone:** M4
 
 ### Providers
+
+#### AC-USE-47 — A poll's answer replaces what is held
+- **Statement:** A newer poll (or cached answer) replaces the provider's windows, lower or not and whatever source the held ones came from; a window it does not name is removed. After a Claude limit reset (five hours 0 % with a new reset time, a model week lower with the same one) both the next poll and a manual reload show the new numbers.
+- **Verify:** unit
+- **Test:** `crates/zookeepr/src/usage/merge_tests.rs::a_poll_replaces_what_is_held_lower_or_not`; `crates/zookeepr/src/usage/timeline_tests.rs::a_limit_reset_shows_with_the_next_poll_and_at_once_with_a_reload`
+- **Source:** DECISIONS "The provider's answer is the usage"
+- **Milestone:** Alpha 7
+
+#### AC-USE-48 — A status line never brings an old number back
+- **Statement:** A statusline value lower than the held one asks for one Claude poll, no earlier than 30 s after the last request and inside the watch, switch, backoff and `Retry-After` rules. Posts that only repeat what their terminal posted before ask for nothing. After a poll has lowered a window, a statusline does not raise it to the old value until a poll shows as much.
+- **Verify:** unit
+- **Test:** `crates/zookeepr/src/usage/timeline_tests.rs::an_idle_session_does_not_bring_the_old_numbers_back`; `crates/zookeepr/src/usage/timeline_tests.rs::a_reset_while_claude_works_is_asked_about_within_the_minimum_gap`
+- **Source:** DECISIONS "The provider's answer is the usage"
+- **Milestone:** Alpha 7
 
 #### AC-USE-12 — Claude OAuth request and mapping
 - **Statement:**
@@ -172,7 +186,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M4
 
 #### AC-USE-15 — OAuth poll skipped while the statusline is fresh
-- **Statement:** With a Claude statusline reading less than 5 min old (injected clock), an automatic Claude fetch makes 0 OAuth calls. A manual refresh in the same state makes 1 call. At 5 min or older, the automatic fetch makes 1 call.
+- **Statement:** With a Claude statusline reading less than 5 min old (injected clock), an automatic Claude fetch makes 0 OAuth calls. A manual refresh in the same state makes 1 call. At 5 min or older, the automatic fetch makes 1 call. A lower statusline value asks for one anyway (AC-USE-48).
 - **Verify:** unit
 - **Test:** `crates/zookeepr/src/usage/scheduler.rs::tests::oauth_skipped_while_statusline_fresh`
 - **Source:** PLAN §Sources and priority; M4.Q4
@@ -1656,7 +1670,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D45 | Security only | AC-SEC-01 to AC-SEC-09, AC-SEC-13 to AC-SEC-17 | The elevated-daemon refusal comes from PLAN/research (no D-number); its error shape is proposed here. |
 | D48 | Usage sources | AC-USE-01 to AC-USE-20, AC-USE-46, AC-LIC-09 | PLAN's chaining (`--chain <b64>`) is followed for user-scoped settings only. It supersedes research/usage-orca-parity.md's "`--chain` dropped". |
 | D49 | Per-environment daemon readings | AC-USE-21, AC-USE-22, AC-USE-44 | Showing only the selected environment is UI (USAGE area). Cross-environment substitution is deferred and gets no criteria. |
-| D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-SEC-18, AC-BUD-03, AC-PKG-30 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
+| D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-USE-47, AC-USE-48, AC-SEC-18, AC-BUD-03, AC-PKG-30 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
 | D51 | Token handling and display data | AC-USE-12, AC-USE-14, AC-USE-17, AC-USE-22, AC-USE-23, AC-USE-35, AC-USE-39, AC-USE-40, AC-USE-41, AC-USE-42, AC-USE-43, AC-SEC-11, AC-SEC-12, AC-BUILD-09, AC-BUILD-19 | The popover, icons and short text line are UI (USAGE area). "Errors hide the value" is tested at the data level (AC-USE-40). |
 | D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24 to AC-PKG-28, AC-PKG-30 to AC-PKG-33, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
 | D44 (OSC 52 clause) | Security | AC-SEC-10 | — |
@@ -1667,7 +1681,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 |---|---|---|
 | `crates/zookeepr/src/agent/harness.rs` (unit `tests`) | USE-01, USE-02, USE-03, USE-05, USE-46 | M4.Q11 (on M3.A3's `HarnessSpec`) |
 | `crates/zookeepr/tests/usage_reporter.rs` | USE-01, USE-04, USE-06, USE-07, USE-08, USE-09, USE-10, USE-46 | M4.Q10, M4.Q11 |
-| `crates/zookeepr/src/usage/merge.rs` (unit) | USE-11, USE-38, USE-39, USE-40 | M4.Q5 |
+| `crates/zookeepr/src/usage/merge.rs` (unit) | USE-11, USE-38, USE-39, USE-40, USE-47, USE-48 | M4.Q5 |
 | `crates/zookeepr/src/usage/claude.rs` (unit) | USE-12, USE-13, USE-14 | M4.Q8 |
 | `crates/zookeepr/src/usage/codex.rs` (unit) | USE-16, USE-17, USE-18 | M4.Q9 |
 | `crates/zookeepr/src/usage/copilot.rs` (unit) | USE-19, USE-20 | M4.Q12 |

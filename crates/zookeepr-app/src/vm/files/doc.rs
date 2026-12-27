@@ -204,10 +204,11 @@ impl Doc {
         line.is_some_and(|line| number == if side == Side::Old { line.old } else { line.new })
     }
 
-    /// Where line `number` of `side` in `old` is now: after what was put in or taken out before it, its number is another.
-    pub fn follow(&self, old: &Doc, side: Side, number: u32) -> Option<(Side, u32)> {
+    /// The number that line `number` of `side` in `old` has now, after what was put in or taken out before it.
+    pub fn follow(&self, old: &Doc, side: Side, number: u32) -> Option<u32> {
         let was = old.at(side, number)?;
         let text = old.text(was);
+        let of = |line: &Line| if side == Side::Old { line.old } else { line.new };
         let same = |a: u32, b: u32| {
             let (a_line, b_line) = (&old.lines[a as usize], &self.lines[b as usize]);
             a_line.kind == b_line.kind && old.text(a) == self.text(b)
@@ -223,17 +224,11 @@ impl Doc {
         } else if was >= before - tail {
             Some(now - (before - was))
         } else {
-            let of = |line: &Line| if side == Side::Old { line.old } else { line.new };
             let far = |at: &u32| of(&self.lines[*at as usize]).abs_diff(number);
             let shows = |at: &u32| of(&self.lines[*at as usize]) > 0 && self.text(*at) == text;
             (0..now).filter(shows).min_by_key(far)
         };
-        let line = at.map(|at| &self.lines[at as usize])?;
-        Some(if side == Side::New && line.new > 0 || line.old == 0 {
-            (Side::New, line.new)
-        } else {
-            (Side::Old, line.old)
-        })
+        at.map(|at| of(&self.lines[at as usize]))
     }
 
     /// Which removed line became which added one, change by change.

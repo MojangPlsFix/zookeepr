@@ -191,3 +191,141 @@ fn an_agent_that_asks_takes_nothing_and_one_that_works_has_a_choice() {
     let (now, idle) = (Some(SendWhen::Now), Some(SendWhen::Idle));
     assert_eq!(rows, [("free", now), ("works", idle), ("works", now), ("asks", None)]);
 }
+
+/// The base of a branch comparison is one state for each branch; the files themselves are the same in all.
+#[test]
+fn a_comment_on_the_base_belongs_to_its_branch() {
+    let main = Against::Branch("main".to_owned());
+    let in_branch = |placed: PlacedNote, against: &Against| {
+        let key = Key::File(ChangeId {
+            group: ChangeGroup::Branch,
+            path: "a".to_owned(),
+        });
+        let doc = doc();
+        let mut comments = Comments::default();
+        comments.set(vec![placed]);
+        let (doc, groups) = (Some(&doc), None);
+        let shown = Shown {
+            key: &key,
+            doc,
+            against,
+            groups,
+        };
+        comments.remarks(&shown, |_| true)[0].under
+    };
+    let on = |side, line, code| {
+        let mut placed = note("n1", ChangeGroup::Branch, line, code);
+        (placed.note.side, placed.note.against) = (side, main.clone());
+        placed
+    };
+    let other = Against::Branch("next".to_owned());
+    let (old, new) = (on(notes::Side::Old, 12, "old"), on(notes::Side::New, 12, "new"));
+    assert_eq!(in_branch(old.clone(), &main), Ok((Side::Old, 12)));
+    assert_eq!(in_branch(old, &other), Err(Apart::Elsewhere));
+    assert_eq!(in_branch(new, &other), Ok((Side::New, 12)));
+}
+
+/// Where nothing is staged the index is the last commit: a comment on a line that was staged away is under the old line.
+#[test]
+fn a_comment_on_an_old_line_stays_when_it_is_unstaged() {
+    use ChangeGroup::{Staged, Unstaged};
+    let mut old = note("n1", Staged, 12, "old");
+    old.note.side = notes::Side::Old;
+    assert_eq!(under_in(Unstaged, &[Unstaged], &old), Ok((Side::Old, 12)));
+    assert_eq!(under_in(Unstaged, &[Staged, Unstaged], &old), Err(Apart::Elsewhere));
+    // One in the file as it is stands under a line of the commit only when neither differs.
+    let same = note("n1", Unstaged, 12, "old");
+    assert_eq!(under_in(Staged, &[Unstaged], &same), Err(Apart::Elsewhere));
+}
+
+/// The core keeps the first 500 characters of a line.
+#[test]
+fn a_comment_stands_under_a_line_longer_than_what_is_kept_of_it() {
+    let long = "x".repeat(KEPT_CHARS);
+    let doc = Doc::compared(&diff("a", &format!("@@ 1 1\n+{long} and more\n+other")), 3);
+    let key = Key::File(ChangeId {
+        group: ChangeGroup::Unstaged,
+        path: "a".to_owned(),
+    });
+    let mut comments = Comments::default();
+    comments.set(vec![note("n1", ChangeGroup::Unstaged, 1, &long)]);
+    let shown = Shown {
+        key: &key,
+        doc: Some(&doc),
+        against: &Against::Commit,
+        groups: None,
+    };
+    assert_eq!(comments.remarks(&shown, |_| true)[0].under, Ok((Side::New, 1)));
+}
+
+/// What he wrote and did not save is only taken for saved when the core has that very comment of his.
+#[test]
+fn what_is_not_saved_outlives_other_comments() {
+    let mut comments = Comments::default();
+    let anchor = Anchor {
+        path: "a".to_owned(),
+        group: ChangeGroup::Unstaged,
+        side: Side::New,
+        first: 1,
+        last: 1,
+    };
+    let kept = comments.write(anchor, None);
+    comments.open_mut().expect("a box").text = "mine".to_owned();
+    comments.close();
+    let mut elsewhere = note("n1", ChangeGroup::Unstaged, 1, "x");
+    (elsewhere.note.path, elsewhere.note.text) = ("b".to_owned(), "mine".to_owned());
+    let mut an_agents = agents(note("n2", ChangeGroup::Unstaged, 1, "x"));
+    an_agents.note.text = "mine".to_owned();
+    comments.set(vec![elsewhere, an_agents, note("n3", ChangeGroup::Unstaged, 1, "x")]);
+    assert_eq!(
+        comments.writing(kept).map(|writing| writing.text.as_str()),
+        Some("mine")
+    );
+    // He writes the same once more, and that is on its way: the box is still his.
+    comments.reopen(kept);
+    let mut before = note("n4", ChangeGroup::Unstaged, 7, "x");
+    before.note.text = "mine".to_owned();
+    comments.set(vec![before.clone()]);
+    assert!(comments.open().is_some());
+    let open = comments.open_mut().expect("the box");
+    (open.open, open.saving) = (false, true);
+    comments.set(vec![before]);
+    assert!(comments.writing(kept).is_some());
+}
+
+#[test]
+fn a_saved_comment_is_there_once_beside_the_others() {
+    let mut comments = Comments::default();
+    comments.set(["n1", "n2"].map(|id| note(id, ChangeGroup::Unstaged, 1, "x")).to_vec());
+    comments.add(note("n3", ChangeGroup::Unstaged, 1, "x"));
+    comments.add(note("n2", ChangeGroup::Unstaged, 1, "x"));
+    let ids: Vec<_> = comments.notes().iter().map(|placed| placed.note.id.as_str()).collect();
+    assert_eq!(ids, ["n1", "n3", "n2"]);
+    assert_eq!(comments.drafts(), 3);
+}
+
+/// The number on the button and the marks in the tree: his drafts and what agents left that is not done.
+#[test]
+fn what_waits_is_counted() {
+    let mut sent = note("n1", ChangeGroup::Unstaged, 1, "x");
+    (sent.note.state, sent.note.path) = (NoteState::Sent, "sent".to_owned());
+    let mut done = agents(note("n2", ChangeGroup::Unstaged, 1, "x"));
+    (done.note.state, done.note.path) = (NoteState::Done, "done".to_owned());
+    let mut comments = Comments::default();
+    let open = ["n3", "n4"].map(|id| agents(note(id, ChangeGroup::Unstaged, 1, "x")));
+    comments.set([vec![sent, done], open.to_vec()].concat());
+    assert_eq!((comments.waiting(), comments.drafts()), (2, 0));
+    assert_eq!(comments.files(), HashSet::from(["a"]));
+}
+
+#[test]
+fn lines_and_comments_are_named_in_words() {
+    assert_eq!(
+        (send_label(1), send_label(3)),
+        ("Send 1 comment".to_owned(), "Send 3 comments".to_owned())
+    );
+    assert_eq!(
+        (lines((4, 4)), lines((4, 7))),
+        ("Line 4".to_owned(), "Lines 4–7".to_owned())
+    );
+}

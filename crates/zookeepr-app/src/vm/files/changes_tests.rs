@@ -120,6 +120,10 @@ fn many_files_with_other_line_endings_are_one_row() {
         ["v 3 files differ only in line endings", "  M c", "  M b", "  M d"]
     );
     assert_eq!(many.parts().len(), 4);
+    many.toggle(&row);
+    assert_eq!(shown(&many)[2..], ["> 3 files differ only in line endings"]);
+    many.toggle(&row);
+    assert_eq!(shown(&many).len(), 6);
 }
 
 /// The next list keeps what is folded and the cursor; a file that is gone gives the cursor to its neighbour.
@@ -138,6 +142,16 @@ fn a_new_list_keeps_the_place() {
         more: false,
     });
     assert_eq!((shown(&list).len(), list.cursor_index()), (4, Some(2)));
+    let above = change(Unstaged, "a/0", Modified, 1, 0);
+    list.set(Changes {
+        files: [vec![above], files.clone()].concat(),
+        more: false,
+    });
+    assert_eq!(list.cursor(), Some(&Key::File(id(&files[1]))), "one came above it");
+    list.set(Changes {
+        files: files.clone(),
+        more: false,
+    });
     list.set(Changes {
         files: vec![files[0].clone(), files[2].clone()],
         more: false,

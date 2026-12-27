@@ -258,12 +258,14 @@ impl Files {
         if live {
             self.tree.retry();
             self.refresh(now);
+            if self.find.is_on() {
+                self.want_found(now);
+            }
             return;
         }
         // What was asked is not answered any more.
         self.asks.clear();
         self.tree.dropped();
-        self.find.dropped();
         for topic in [
             &mut self.listing,
             &mut self.basing,
@@ -280,7 +282,7 @@ impl Files {
 
     pub fn show(&mut self, showing: Showing, now: u64) {
         let before = std::mem::replace(&mut self.showing, showing);
-        if before != showing && showing != Showing::default() {
+        if before != showing {
             self.refresh(now);
         }
     }
@@ -517,7 +519,8 @@ impl Files {
                 if reply.is_err() {
                     self.parts.retain(|(_, taken)| !taken);
                 } else {
-                    self.unread = (true, true);
+                    // A page that is not open is read when it is opened, under no press.
+                    self.unread = (true, self.showing.page);
                 }
                 self.want_list(now);
                 return reply.err().map(|why| reason(&paths.concat(), why));
