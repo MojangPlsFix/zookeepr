@@ -53,11 +53,6 @@ impl Find {
         self.topic.waits()
     }
 
-    /// The connection is gone, and with it the question.
-    pub fn dropped(&mut self) {
-        self.topic.replace();
-    }
-
     /// The answer about `text`; true when what is typed now is to be asked for.
     pub fn answered(&mut self, text: &str, serial: u64, found: Result<FoundFiles, String>, now: u64) -> bool {
         if self.topic.answered(serial, now) == Heard::Stale || !self.is_on() {
@@ -149,5 +144,18 @@ mod tests {
             (find.key(ListKey::Activate), find.note()),
             (None, Some((NOTHING, false)))
         );
+    }
+
+    #[test]
+    fn a_folder_too_large_to_search_says_so() {
+        let mut find = Find::default();
+        find.set("a");
+        find.sent(1, 0);
+        let partial = FoundFiles {
+            paths: vec!["a".to_owned()],
+            partial: true,
+        };
+        find.answered("a", 1, Ok(partial), 1);
+        assert_eq!(find.note(), Some((PARTIAL, false)));
     }
 }

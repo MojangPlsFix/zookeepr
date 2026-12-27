@@ -166,4 +166,48 @@ mod tests {
         );
         assert_eq!(read(json!({ "kind": "hologram" })), "Update this app to see this file");
     }
+
+    /// Opened further, a file whose lines go on says so: how many were asked for decides it.
+    #[test]
+    fn a_wider_diff_knows_where_the_file_goes_on() {
+        let lines = |same: usize| {
+            let same = (0..same).map(|at| json!({ "kind": "same", "text": format!("{at}") }));
+            [json!({ "kind": "added", "text": "new" })]
+                .into_iter()
+                .chain(same)
+                .collect::<Vec<_>>()
+        };
+        let goes_on = |context, same| {
+            let id = ChangeId {
+                group: zookeepr_proto::files::ChangeGroup::Unstaged,
+                path: "a".into(),
+            };
+            let answer = json!([{ "id": id, "hunks": [{ "old_start": 1, "new_start": 1, "lines": lines(same) }] }]);
+            let call = Call::Diff {
+                of: super::super::ask::Comparison::default(),
+                files: vec![id],
+                context,
+            };
+            let Reply::Diff(docs) = reply(call, answer) else {
+                panic!("no diff")
+            };
+            !docs[0].1.gaps.is_empty()
+        };
+        assert!(goes_on(3, 3) && goes_on(25, 25));
+        assert!(!goes_on(25, 3), "that is its end");
+    }
+
+    /// A comment may have several lines, and nothing in it turns the text around it.
+    #[test]
+    fn a_comment_keeps_its_lines_and_hides_nothing() {
+        let note = crate::vm::files::comments::tests::note;
+        let mut placed = note("n1", zookeepr_proto::files::ChangeGroup::Unstaged, 1, "a\u{202e}b");
+        placed.note.text = "one\n\ttwo\x1b[2J".to_owned();
+        let answer = json!({ "notes": [placed] });
+        let Reply::Comments(notes) = reply(Call::Comments, answer) else {
+            panic!("no comments")
+        };
+        assert_eq!(notes[0].note.text, "one\n\ttwo\u{fffd}[2J");
+        assert_eq!(notes[0].note.code, ["a\u{fffd}b"]);
+    }
 }

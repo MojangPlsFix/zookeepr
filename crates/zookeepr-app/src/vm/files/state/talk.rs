@@ -274,7 +274,6 @@ impl Files {
     /// A comment is one line, or whole.
     pub fn turn(&mut self, id: &str) {
         self.comments.turn(id);
-        self.place_comments();
     }
 
     pub fn go_to(&mut self, item: Item) {
