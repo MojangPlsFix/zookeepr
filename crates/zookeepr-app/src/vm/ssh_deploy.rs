@@ -424,6 +424,7 @@ mod tests {
         for bad in ["", "k", "k relative", "k C:", "k C:x", "k 1:\\x", "k \\x"] {
             assert!(matches!(place(bad), Answer::Unknown(_)), "{bad:?}");
         }
+        assert_eq!(answer("administrator"), Answer::Administrator);
         assert_eq!(answer("missing"), Answer::Missing);
         assert_eq!(answer("gone"), Answer::Gone);
         assert_eq!(answer("damaged 3"), Answer::Damaged { bytes: "3".into() });
