@@ -34,13 +34,13 @@ fn targets(s: &Session) -> HashMap<String, PasteTarget> {
         let takes_files = conn.takes_files();
         for t in &conn.terminals {
             let harness = Some(tab_harness(t)).filter(|h| *h != Harness::Shell);
-            let mut target = PasteTarget::new(&t.env, shell, cfg!(windows), root, harness, takes_files);
+            let mut target = PasteTarget::new(&t.env, shell, conn.on_windows(), root, harness, takes_files);
             name_server(&mut target, conn);
             out.insert(t.id.as_str().to_owned(), target);
         }
         // A tab of a server whose terminal is still being made must not take this computer's paths either.
         for tab in s.pending.of_env(env) {
-            let mut target = PasteTarget::new(&conn.spec.id, shell, cfg!(windows), root, None, false);
+            let mut target = PasteTarget::new(&conn.spec.id, shell, conn.on_windows(), root, None, false);
             if name_server(&mut target, conn) {
                 out.insert(tab.key.clone(), target);
             }

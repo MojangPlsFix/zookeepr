@@ -37,6 +37,17 @@ impl EnvConn {
         self.has_feature(TERMINAL_PUT_FILE)
     }
 
+    /// Whether it is a server that runs Windows, as its core says (`welcome`: only a Windows one has no user number). It
+    /// decides how that server's own terminals are written to, and nothing about this computer.
+    pub fn windows_server(&self) -> bool {
+        self.on_server() && self.welcome.as_ref().is_some_and(|w| w.env.uid.is_none())
+    }
+
+    /// Whether the core runs on Windows.
+    pub fn on_windows(&self) -> bool {
+        self.windows_server() || cfg!(windows) && self.spec.id == "native"
+    }
+
     /// Whether the core takes `agent.mark_unread`: only then is it offered.
     pub fn marks_unread(&self) -> bool {
         self.has_feature(AGENT_MARK_UNREAD)

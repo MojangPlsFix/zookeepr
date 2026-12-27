@@ -178,7 +178,8 @@ impl RootView {
             PaletteEvent::Complete(prefix) => {
                 if let Some(s) = this.session.as_mut() {
                     // Completed where the path would be added (M2.P7): a WSL UNC prefix by its distro.
-                    let (env, path) = crate::conn::project_target(prefix, &s.envs[s.selected].spec.id);
+                    let on = &s.envs[s.selected];
+                    let (env, path) = crate::conn::project_target(prefix, &on.spec.id, on.windows_server());
                     let routed = routed_prefix(prefix, path);
                     if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
                         conn.fs_complete(prefix, &routed);
@@ -305,7 +306,8 @@ impl RootView {
             (Mode::Text(Step::AddProject), Some(s)) => {
                 // A WSL UNC path goes to its distro's core with the Linux path (M2.P7); an environment the app
                 // does not list leaves the path to the selected core, which names the right one when it refuses.
-                let (env, path) = crate::conn::project_target(text, &s.envs[s.selected].spec.id);
+                let on = &s.envs[s.selected];
+                let (env, path) = crate::conn::project_target(text, &on.spec.id, on.windows_server());
                 let (at, path) = match s.envs.iter().position(|e| e.spec.id == env) {
                     Some(at) => (at, path),
                     None => (s.selected, text.to_owned()),

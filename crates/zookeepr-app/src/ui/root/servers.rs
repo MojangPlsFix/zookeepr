@@ -10,7 +10,6 @@ use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Window};
 use zookeepr_proto::model::{EnvId, ServerKey};
 
 use super::RootView;
-use crate::conn::Launch;
 use crate::conn::env::Update;
 use crate::ssh_remove::Removal;
 use crate::ui::actions;
@@ -25,8 +24,8 @@ use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server::{End, Server};
 use crate::vm::server_dialog::ServerDialog;
 use crate::vm::server_remove::{self, After, Runs, There};
+use crate::vm::server_words;
 use crate::vm::settings::ServerAct;
-use crate::vm::{server_words, ssh_remove};
 
 pub(super) const SERVER_ADD: &str = crate::vm::settings::catalog::SERVER_ADD;
 pub(super) const ENV_EDIT: &str = "env.edit";
@@ -55,7 +54,7 @@ pub(super) fn is_server(id: &str) -> bool {
 /// The dialog and what it began.
 #[derive(Default)]
 pub(super) struct Servers {
-    dialog: Option<Entity<ServerDialogView>>,
+    pub(super) dialog: Option<Entity<ServerDialogView>>,
     /// Where the focus returns.
     invoker: Option<FocusHandle>,
     /// The entry that "Add" wrote, until its server is connected; closing the dialog before that takes it back.
@@ -65,7 +64,7 @@ pub(super) struct Servers {
     /// The dialog was opened by the settings page, which stays: no other environment is shown.
     on_page: bool,
     /// zookeepr is being taken off this server.
-    removal: Option<(ServerKey, Removal)>,
+    pub(super) removal: Option<(ServerKey, Removal)>,
 }
 
 impl Servers {
@@ -148,7 +147,13 @@ impl RootView {
             return;
         };
         let what = match id {
-            SERVER_ADD => return self.open_server_dialog(ServerDialog::add(), window, cx),
+            SERVER_ADD => {
+                return self.open_server_dialog(
+                    ServerDialog::add(super::native_host(cx) == crate::vm::rail::NativeOs::Windows),
+                    window,
+                    cx,
+                );
+            }
             ENV_MOVE_UP | ENV_MOVE_DOWN => {
                 if let Some(to) = self.moved_place(id == ENV_MOVE_DOWN, cx) {
                     self.move_env(&target, to, cx);
@@ -334,7 +339,7 @@ impl RootView {
     }
 
     /// The entries that lead to the core of environment `env`.
-    fn twins(&self, env: usize) -> Vec<usize> {
+    pub(super) fn twins(&self, env: usize) -> Vec<usize> {
         let Some(s) = self.session.as_ref() else {
             return Vec::new();
         };
@@ -383,7 +388,11 @@ impl RootView {
     /// `Add` on the settings page.
     pub(super) fn add_server_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.server_handles(SERVER_ADD, cx) {
-            self.open_server_dialog(ServerDialog::add(), window, cx);
+            self.open_server_dialog(
+                ServerDialog::add(super::native_host(cx) == crate::vm::rail::NativeOs::Windows),
+                window,
+                cx,
+            );
             self.servers.on_page = true;
         }
     }
@@ -397,6 +406,8 @@ impl RootView {
             ServerEvent::Submit => this.submit_server(window, cx),
             ServerEvent::Done => this.finish_server(window, cx),
             ServerEvent::Cancel => this.cancel_server(window, cx),
+            ServerEvent::SetupCopy => this.copy_setup(window, cx),
+            ServerEvent::SetupHere => this.setup_here(window, cx),
         })
         .detach();
         let hosts = AppConfig::get(cx).ssh_hosts();
@@ -648,122 +659,8 @@ impl RootView {
 
     // Removing.
 
-    /// The confirmed removal of the server `key`; `uninstall`: zookeepr is taken off it first, and the entry stays when
-    /// that fails.
-    pub(super) fn remove_server(
-        &mut self,
-        key: &ServerKey,
-        uninstall: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let id = id_of(key);
-        if !uninstall {
-            return self.drop_server(key, Some(window), cx);
-        }
-        let Some(server) = Self::server(&id, cx) else { return };
-        self.uninstall_server(&server, true, Some(window), cx);
-    }
-
-    /// Takes zookeepr off `server`, then `server` out of the list. `asking`: the user did it, so `ssh` may ask
-    /// him, over the settings page or over that server, which he then sees.
-    pub(super) fn uninstall_server(
-        &mut self,
-        server: &Server,
-        asking: bool,
-        mut window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) {
-        let key = &server.key;
-        let Some(env) = self.env_index(&id_of(key)) else {
-            return;
-        };
-        // Left alone a link would put zookeepr back as soon as its core ends, also one of another entry for this server.
-        for twin in self.twins(env) {
-            if let Some(s) = self.session.as_mut() {
-                s.envs[twin].state.forget_end();
-                s.envs[twin].linked = false;
-            }
-        }
-        self.disconnect_server(env, window.as_deref_mut(), cx);
-        if let Some(window) = window.filter(|_| asking && self.settings.is_none()) {
-            self.show_env_at(env, window, cx);
-        }
-        self.notice = Some(Notice::new(NoticeKind::Progress, server_remove::removing(server)));
-        let removal = Removal::default();
-        if let Some((_, other)) = self.servers.removal.replace((key.clone(), removal.clone())) {
-            other.cancel();
-        }
-        let launch = AppConfig::get(cx).server_launch(server, asking);
-        let cancelled = removal.clone();
-        let key = key.clone();
-        let run = move |_: &mut Self, launch: Launch, cx: &mut Context<Self>| {
-            let run = cx.background_executor().spawn(async move { removal.run(&launch) });
-            cx.spawn(async move |this, cx| {
-                let result = run.await;
-                crate::ui::press::released(cx).await;
-                let _ = this.update(cx, |this, cx| this.uninstalled(&key, result, cx));
-            })
-            .detach();
-        };
-        if asking {
-            self.with_questions(env, launch, move |_, _| cancelled.cancel(), run, cx);
-        } else {
-            run(self, launch, cx);
-        }
-        cx.notify();
-    }
-
-    fn uninstalled(&mut self, key: &ServerKey, result: Result<(), ssh_remove::Kept>, cx: &mut Context<Self>) {
-        // Another removal took its place.
-        if self
-            .servers
-            .removal
-            .as_ref()
-            .is_none_or(|(removing, _)| removing != key)
-        {
-            return;
-        }
-        self.servers.removal = None;
-        let id = id_of(key);
-        if let Some(env) = self.env_index(&id) {
-            self.end_questions(env, cx);
-        }
-        let Some(server) = Self::server(&id, cx) else { return };
-        self.notice = Some(match &result {
-            Ok(()) => Notice::new(NoticeKind::Done, server_remove::removed(&server)),
-            Err(kept) => {
-                let text = ssh_remove::failure(&server, kept);
-                tracing::warn!("{text}");
-                self.removal_failed(&server, kept);
-                Notice::new(NoticeKind::Error, text)
-            }
-        });
-        if result.is_ok() {
-            let (notice, key) = (self.notice.clone(), key.clone());
-            let root = cx.weak_entity();
-            let Some(handle) = self.window else {
-                self.drop_server(&key, None, cx);
-                return self.settle_app_asks(cx);
-            };
-            cx.defer(move |cx| {
-                // Closed meanwhile, the file's change is followed without the window.
-                let _ = cx.update_window(handle, |_, window, cx| {
-                    root.update(cx, |root, cx| {
-                        root.drop_server(&key, Some(window), cx);
-                        // Showing another environment clears the notice, and this one is about no environment any more.
-                        if root.notice.is_none() {
-                            root.notice = notice;
-                        }
-                    })
-                });
-            });
-        }
-        cx.notify();
-    }
-
     /// Takes the server `key` out of `config.toml`, the rail and everything the app keeps. Nothing on the server changes.
-    fn drop_server(&mut self, key: &ServerKey, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(super) fn drop_server(&mut self, key: &ServerKey, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if let Err(error) = self.change_servers(|_| Ok(vec![Step::Remove(key.clone())]), false, window, cx) {
             self.notice = Some(Notice::new(NoticeKind::Error, why(error)));
             cx.notify();

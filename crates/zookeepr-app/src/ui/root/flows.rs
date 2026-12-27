@@ -180,6 +180,7 @@ impl RootView {
             Action::HideWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
             Action::CloseTab { .. }
             | Action::Quit
+            | Action::RestartHere
             | Action::Leave
             | Action::StayOpen
             | Action::Paste { .. }

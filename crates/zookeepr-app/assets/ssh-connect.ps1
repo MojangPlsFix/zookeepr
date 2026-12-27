@@ -68,6 +68,16 @@ function Receive-Files($dir) {
     return $total
 }
 
+# The version in the name $name of a program's folder as one number, as the app counts it in $rank; -1 for another folder.
+function Get-Rank($name) {
+    if ($name -notmatch '^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z]+)(?:\.(\d{1,9}))?)?-[0-9a-f]{8}$') { return [long]-1 }
+    $part = $Matches
+    $kind = if (-not $part[4]) { 4 } else { [int]@{ alpha = 1; beta = 2; rc = 3 }[$part[4]] }
+    $number = [long]0
+    foreach ($n in $part[1], $part[2], $part[3], $kind, $part[5]) { $number = $number * 1000 + [Math]::Min(999, [long]$n) }
+    return $number
+}
+
 # Whether Windows lets the program run.
 function Test-Runs($exe) {
     try {
@@ -158,6 +168,14 @@ function Connect-Core {
     if ([IO.File]::Exists("$core\newest") -and [IO.File]::ReadAllText("$core\newest") -match '^(\d{1,18}) ([0-9A-Za-z.+-]+)\s*$') {
         $newest = [long]$Matches[1]
         $newestKey = $Matches[2]
+    }
+    # The zookeepr of this computer's own desktop puts its program here too, and writes no such note.
+    foreach ($folder in @(Get-ChildItem -LiteralPath $core -Directory -ErrorAction SilentlyContinue)) {
+        $found = Get-Rank $folder.Name
+        if ($found -gt $newest -and $found -gt $rank -and [IO.File]::Exists("$($folder.FullName)\zookeepr.exe")) {
+            $newest = $found
+            $newestKey = $folder.Name
+        }
     }
     if ($newest -gt $rank -and [IO.File]::Exists("$core\$newestKey\zookeepr.exe")) {
         $script:rank = $newest

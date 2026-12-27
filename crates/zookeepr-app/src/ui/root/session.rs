@@ -244,6 +244,7 @@ impl RootView {
             fallback: None,
             activations: 0,
             asking: None,
+            restarting: None,
             quit: None,
             pending: PendingTabs::default(),
             snapshots: None,

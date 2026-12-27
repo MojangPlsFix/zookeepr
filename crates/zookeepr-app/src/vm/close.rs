@@ -49,6 +49,8 @@ pub enum Action {
     CloseTab { id: String, force: bool },
     /// `core.stop` to every connected core of this computer, then exit ([`QuitStop`]).
     Quit,
+    /// The core that a login over the network started stops, and starts again from this desktop.
+    RestartHere,
     /// The app exits, every core keeps running.
     Leave,
     /// The app stays although a core did not stop ([`crate::vm::quit_stop::unstopped`]): the stopped ones are connected
@@ -151,6 +153,7 @@ impl Dialog {
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),
             Action::Quit
+            | Action::RestartHere
             | Action::Leave
             | Action::StayOpen
             | Action::Agents(_)

@@ -54,6 +54,7 @@ use crate::vm::keymap::Keymap;
 use crate::vm::programs;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
+use crate::windows_setup::Setup;
 
 pub use servers::{ServerLaunch, SshHosts};
 pub use state_dir::prepare_state_dir;
@@ -337,6 +338,7 @@ pub struct AppConfig {
     server_launch: ServerLaunch,
     /// Reads the host names of `~/.ssh/config` ([`crate::ssh_hosts`]).
     ssh_hosts: SshHosts,
+    pub(crate) setup: Setup,
 }
 
 /// Whether the named distro runs now, `None` when that cannot be told. Asked off the UI thread.
@@ -361,7 +363,13 @@ impl AppConfig {
             distro_query: Arc::new(conn::distro_running),
             server_launch: Box::new(Launch::server),
             ssh_hosts: Arc::new(crate::ssh_hosts::read),
+            setup: Setup::default(),
         }
+    }
+
+    pub fn with_setup(mut self, setup: Setup) -> AppConfig {
+        self.setup = setup;
+        self
     }
 
     /// This process's config: the layout's `config.toml` on disk. Without a config dir the defaults are in

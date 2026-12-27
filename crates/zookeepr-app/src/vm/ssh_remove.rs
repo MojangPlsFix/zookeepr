@@ -50,8 +50,8 @@ pub fn failure(server: &Server, kept: &Kept) -> String {
     let name = server.name();
     let why = match kept {
         Kept::NoLink(end) => server_words::failure(server, end),
-        Kept::Own => "It was installed there with its own installer. Remove the server here without the tick, or run \
-             install.sh --uninstall there."
+        Kept::Own => "It was installed there with its own installer. Remove the server here without the tick, or \
+             uninstall it there."
             .to_owned(),
         Kept::Refused(why) => format!("The server says: {}.", why.trim_end_matches('.')),
     };
@@ -104,7 +104,7 @@ mod tests {
         };
         for (kept, why) in [
             (Kept::NoLink(End::SignIn), "did not accept the sign-in"),
-            (Kept::Own, "install.sh --uninstall"),
+            (Kept::Own, "uninstall it there"),
             (
                 Kept::Refused("its core is still running".into()),
                 "says: its core is still running.",

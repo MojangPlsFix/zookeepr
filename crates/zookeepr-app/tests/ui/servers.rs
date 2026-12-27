@@ -10,14 +10,21 @@ use std::time::{Duration, Instant};
 use gpui::{ClipboardItem, Entity};
 use serde_json::json;
 use zookeepr_app::conn::{Item, Launch};
-use zookeepr_app::ui::root::RootView;
+use zookeepr_app::ui::root::{RootView, set_test_native_os};
 use zookeepr_app::vm::conn_state::Banner;
-use zookeepr_app::vm::rail::{Distro, EnvState};
+use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::server::End;
+use zookeepr_app::vm::server_dialog::SETUP_TOLD;
+use zookeepr_app::windows_setup::Setup;
 use zookeepr_proto::msg::{DaemonMsg, Settings};
 
 use crate::harness::{Backend, case, config::MemConfig, render::Driver};
 use crate::root_wiring::through_root::{config, open_root_on, silent};
+
+std::thread_local! {
+    /// How often this computer would have been prepared as a server.
+    static SET_UP: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
 /// Names a folder to draw what the tests see into, for looking at it; else nothing is drawn.
 const PICTURES: &str = "ZK_SERVER_PICTURES";
@@ -88,6 +95,14 @@ impl App {
             }
             launch
         }));
+        // Never the real one, which prepares the computer the tests run on.
+        app_config = app_config.with_setup(Setup {
+            text: || ("the setup".to_owned(), true),
+            here: || {
+                SET_UP.with(|times| times.set(times.get() + 1));
+                Ok(())
+            },
+        });
         app_config.set_ssh_hosts(Arc::new(|| ["build", "web-1", "web-2"].map(str::to_owned).to_vec()));
         let home = crate::harness::test_home(true);
         let native = zookeepr(&home);
@@ -768,6 +783,48 @@ fn ac_rail_27_environments_are_dragged() {
                 app.read(|root, _| root.ui_state().env_order.clone()),
                 ["ssh:b", "native", "ssh:a"]
             );
+        },
+    );
+}
+
+/// AC-SSH-101: the text for another PC is only copied, and this one is prepared only by the click on it.
+#[test]
+fn a_windows_pc_is_prepared_from_the_dialog() {
+    case(
+        "a_windows_pc_is_prepared_from_the_dialog",
+        None,
+        "s-server-dialog",
+        "interact",
+        || {
+            let mut app = App::start("");
+            app.d.cx.update(|cx| set_test_native_os(cx, NativeOs::Linux));
+            assert!(app.run("server.add"));
+            assert!(
+                !app.d.capture().has_id("server.setup:copy"),
+                "Linux connects to no Windows PC yet"
+            );
+            app.d.keys("escape");
+            app.d.cx.update(|cx| set_test_native_os(cx, NativeOs::Windows));
+            assert!(app.run("server.add"));
+            app.picture("dialog-windows");
+            app.d.click("server.setup:copy");
+            let copied = app
+                .d
+                .cx
+                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+            assert_eq!(copied.as_deref(), Some("the setup"));
+            let line = |app: &mut App| {
+                app.read(|root, cx| {
+                    root.server_dialog()
+                        .map(|view| view.read(cx).dialog().line().to_owned())
+                })
+            };
+            assert_eq!(line(&mut app).as_deref(), Some(SETUP_TOLD[0]));
+            assert_eq!(SET_UP.with(std::cell::Cell::get), 0);
+            app.picture("dialog-windows-copied");
+            app.d.click("server.setup:here");
+            assert_eq!(SET_UP.with(std::cell::Cell::get), 1);
+            assert_eq!(line(&mut app).as_deref(), Some(SETUP_TOLD[2]));
         },
     );
 }

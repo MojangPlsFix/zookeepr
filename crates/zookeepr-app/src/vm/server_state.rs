@@ -66,6 +66,10 @@ pub enum Act {
     /// End the attempt that runs.
     Disconnect,
     Copy(String),
+    /// Stop the core and start it again from this desktop, after the question about what ends (`vm/network_login.rs`).
+    RestartHere,
+    /// The user read what the banner says.
+    Read,
 }
 
 /// The banner of a server.

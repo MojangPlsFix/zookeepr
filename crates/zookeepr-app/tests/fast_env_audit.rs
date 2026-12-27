@@ -43,20 +43,26 @@ const FORBIDDEN: [&str; 9] = [
 ];
 
 /// The files that start a program, and why no test starts the user's through them.
-const STARTS_PROGRAMS: [&str; 9] = [
-    "conn/launch.rs", // the bridge a test names itself
-    "dozen.rs",       // this program again
-    "motion_sys.rs",  // reads a setting; not with `ui-test`
-    "open_path.rs",   // given to the app by `ui/window.rs` ([`DESKTOP`])
-    "run_sys.rs",     // asks systemd whether it stops
-    "ssh_deploy.rs",  // the `ssh` a test names itself
-    "update_sys.rs",  // the installer of an installed app, which a test's is not
-    "wsl_deploy.rs",  // the `wsl.exe` a test names itself
-    "wsl_sys.rs",     // asks for the distros' state
+const STARTS_PROGRAMS: [&str; 10] = [
+    "conn/launch.rs",   // the bridge a test names itself
+    "dozen.rs",         // this program again
+    "motion_sys.rs",    // reads a setting; not with `ui-test`
+    "open_path.rs",     // given to the app by `ui/window.rs` ([`DESKTOP`])
+    "run_sys.rs",       // asks systemd whether it stops
+    "ssh_deploy.rs",    // the `ssh` a test names itself
+    "update_sys.rs",    // the installer of an installed app, which a test's is not
+    "windows_setup.rs", // given to the app by `ui/window.rs` ([`DESKTOP`])
+    "wsl_deploy.rs",    // the `wsl.exe` a test names itself
+    "wsl_sys.rs",       // asks for the distros' state
 ];
 
-/// The real file manager, tray and notifications: only `ui/window.rs` hands them to the app.
-const DESKTOP: [&str; 3] = ["open_path::open", "tray_sys::start(", "Toasts::platform("];
+/// The real file manager, tray, notifications and setup of this PC as a server: only `ui/window.rs` hands them to the app.
+const DESKTOP: [&str; 4] = [
+    "open_path::open",
+    "tray_sys::start(",
+    "Toasts::platform(",
+    "windows_setup::here",
+];
 
 /// `(line number, line)` of every mention of `forbidden` in the shipped code of `source`.
 fn violations(source: &str, forbidden: &[&str]) -> Vec<(usize, String)> {
@@ -116,8 +122,8 @@ fn ui_and_vm_sources_never_spawn_wsl_or_name_a_unc_path() {
 fn a_test_can_stand_in_for_whatever_reaches_the_desktop() {
     let starts = ["Command::new", "CreateProcess", "ShellExecute"];
     for (dir, forbidden, except) in [
-        ("src", &starts, &STARTS_PROGRAMS[..]),
-        ("src/ui", &DESKTOP, &["window.rs"]),
+        ("src", &starts[..], &STARTS_PROGRAMS[..]),
+        ("src/ui", &DESKTOP[..], &["window.rs"]),
     ] {
         let (_, offenders) = scan(dir, forbidden, except);
         assert!(
