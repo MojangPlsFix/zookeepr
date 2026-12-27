@@ -1,0 +1,272 @@
+//! Whether the user has an unfinished line in a terminal (DECISIONS "What we take from Rex, Pi roam and Herdr"):
+//! decided from the bytes the app sends for his keys, never from the screen. Pure.
+//!
+//! Understood are the encodings the app can send: legacy bytes, the kitty protocol, `modifyOtherKeys`,
+//! win32-input records and bracketed pastes. Mouse and focus reports and terminal answers are no typing. A
+//! doubtful case counts as unfinished: a message that waits says why and can be forced, a glued one cannot be
+//! taken back.
+
+/// The end of a bracketed paste.
+const PASTE_END: &[u8] = b"\x1b[201~";
+
+/// What one key does to the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edit {
+    /// Printable text of this many characters.
+    Text(u32),
+    /// Enter: the line was sent.
+    Submit,
+    /// Ctrl+C, Ctrl+U: the line was thrown away.
+    Clear,
+    /// Esc: twice in a row throws the line away, as agents do.
+    Escape,
+    Backspace,
+    /// History, yank, an image from the clipboard: the line holds text nobody here counts.
+    Recall,
+    /// The cursor left the end: backspaces no longer say when the line is empty.
+    Left,
+    /// Any other key.
+    Other,
+}
+
+/// The line the user is typing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Line {
+    /// Characters typed and not taken back.
+    chars: u32,
+    /// It holds something that is not counted.
+    blind: bool,
+    /// The last key was Esc.
+    escape: bool,
+    /// Inside a bracketed paste: how much of its end marker has arrived.
+    paste: Option<u8>,
+}
+
+impl Line {
+    /// Whether something is in it that Enter would send.
+    pub fn unfinished(&self) -> bool {
+        self.chars > 0 || self.blind
+    }
+
+    /// The line is empty again: sent or thrown away.
+    pub fn clear(&mut self) {
+        *self = Line::default();
+    }
+
+    /// Text put into the line without Enter.
+    pub fn text(&mut self, chars: usize) {
+        self.apply(Edit::Text(u32::try_from(chars).unwrap_or(u32::MAX)));
+    }
+
+    /// Takes the bytes of one input of the user's; returns whether it sent the line.
+    pub fn typed(&mut self, mut bytes: &[u8]) -> bool {
+        let mut submitted = false;
+        while let Some((&first, rest)) = bytes.split_first() {
+            if let Some(matched) = self.paste {
+                self.pasted(matched, first);
+                bytes = rest;
+                continue;
+            }
+            let (edit, used) = match first {
+                0x1b => self.escape_sequence(bytes),
+                b'\r' => (Some(Edit::Submit), 1),
+                0x03 | 0x15 => (Some(Edit::Clear), 1),
+                0x7f => (Some(Edit::Backspace), 1),
+                0x01 | 0x02 => (Some(Edit::Left), 1),
+                // Ctrl+N, Ctrl+P, Ctrl+R (history), Ctrl+V (an image), Ctrl+Y (yank).
+                0x0e | 0x10 | 0x12 | 0x16 | 0x19 => (Some(Edit::Recall), 1),
+                0x00..0x20 => (Some(Edit::Other), 1),
+                // A character's later bytes add nothing.
+                0x80..0xc0 => (None, 1),
+                _ => (Some(Edit::Text(1)), 1),
+            };
+            if let Some(edit) = edit {
+                submitted |= self.apply(edit);
+            }
+            bytes = &bytes[used.min(bytes.len())..];
+        }
+        submitted
+    }
+
+    fn apply(&mut self, edit: Edit) -> bool {
+        let escaped = std::mem::replace(&mut self.escape, edit == Edit::Escape);
+        match edit {
+            Edit::Text(chars) => self.chars = self.chars.saturating_add(chars),
+            Edit::Submit | Edit::Clear => {
+                self.clear();
+                return edit == Edit::Submit;
+            }
+            Edit::Escape if escaped => self.clear(),
+            Edit::Backspace if !self.blind => self.chars = self.chars.saturating_sub(1),
+            Edit::Recall => self.blind = true,
+            Edit::Left => self.blind |= self.chars > 0,
+            Edit::Escape | Edit::Backspace | Edit::Other => {}
+        }
+        false
+    }
+
+    /// One byte inside a bracketed paste, `matched` bytes of the end marker before it: no newline in a paste sends.
+    fn pasted(&mut self, matched: u8, byte: u8) {
+        if PASTE_END.get(usize::from(matched)) == Some(&byte) {
+            let matched = matched + 1;
+            self.paste = (usize::from(matched) < PASTE_END.len()).then_some(matched);
+        } else if byte == 0x1b {
+            self.paste = Some(1);
+        } else {
+            self.paste = Some(0);
+            if !matches!(byte, 0x80..0xc0) {
+                self.apply(Edit::Text(1));
+            }
+        }
+    }
+
+    /// The key (or report) that starts with the Esc at `bytes[0]`, and how many bytes it takes.
+    fn escape_sequence(&mut self, bytes: &[u8]) -> (Option<Edit>, usize) {
+        match bytes.get(1) {
+            None => (Some(Edit::Escape), 1),
+            Some(0x1b) => (Some(Edit::Escape), 1),
+            Some(b'[') if bytes.len() > 2 => self.csi(bytes),
+            Some(b'O') if bytes.len() > 2 => {
+                let edit = match bytes[2] {
+                    b'A' | b'B' => Edit::Recall,
+                    b'D' | b'H' => Edit::Left,
+                    b'M' => Edit::Submit,
+                    _ => Edit::Other,
+                };
+                (Some(edit), 3)
+            }
+            // A terminal's answer: DCS, OSC, APC, up to ST or BEL.
+            Some(b'P' | b']' | b'_') => match string_end(bytes) {
+                Some(end) => (None, end),
+                None => (Some(Edit::Other), 2),
+            },
+            // Alt+B moves a word back.
+            Some(b'b') => (Some(Edit::Left), 2),
+            // Alt+Enter, Alt+Backspace and every other Alt key: none sends the line or empties it.
+            Some(_) => (Some(Edit::Other), 2),
+        }
+    }
+
+    fn csi(&mut self, bytes: &[u8]) -> (Option<Edit>, usize) {
+        let body = &bytes[2..];
+        let Some(end) = body.iter().position(|byte| (0x40..=0x7e).contains(byte)) else {
+            return (Some(Edit::Other), bytes.len());
+        };
+        let (params, last, used) = (&body[..end], body[end], end + 3);
+        // Mouse (SGR, urxvt, X10), focus, cursor position, device attributes and mode reports.
+        match (params.first(), last) {
+            (Some(b'<' | b'?' | b'>'), _) => return (None, used),
+            (None, b'M') => return (None, used + 3),
+            (_, b'M' | b'm' | b'I' | b'O' | b'R' | b'c' | b'y' | b'n' | b't') => return (None, used),
+            _ => {}
+        }
+        if last == b'_' {
+            return (win32(params), used);
+        }
+        // `;`-separated, each `number[:more]`.
+        let mut fields = params.split(|&byte| byte == b';');
+        let (first, second, third) = (fields.next(), fields.next(), fields.next());
+        // The kitty protocol reports releases.
+        if second.is_some_and(|field| field.ends_with(b":3")) {
+            return (None, used);
+        }
+        let number = |field: Option<&[u8]>| field.and_then(number);
+        let mods = number(second).map_or(0, |mods| mods.saturating_sub(1));
+        let edit = match last {
+            b'u' => key(number(first).unwrap_or(0), mods),
+            b'~' => match number(first) {
+                Some(27) => key(number(third).unwrap_or(0), mods),
+                Some(200) => {
+                    self.paste = Some(0);
+                    return (None, used);
+                }
+                Some(1 | 7) => Edit::Left,
+                _ => Edit::Other,
+            },
+            b'A' | b'B' => Edit::Recall,
+            b'D' | b'H' => Edit::Left,
+            _ => Edit::Other,
+        };
+        (Some(edit), used)
+    }
+}
+
+/// The decimal number `field` starts with.
+fn number(field: &[u8]) -> Option<u32> {
+    let digits = field.iter().take_while(|byte| byte.is_ascii_digit());
+    let mut value = None;
+    for digit in digits {
+        value = Some(
+            value
+                .unwrap_or(0_u32)
+                .saturating_mul(10)
+                .saturating_add(u32::from(digit - b'0')),
+        );
+    }
+    value
+}
+
+/// The length of the string sequence at the start of `bytes`, if its end is in there.
+fn string_end(bytes: &[u8]) -> Option<usize> {
+    (2..bytes.len()).find_map(|at| match bytes[at] {
+        0x07 => Some(at + 1),
+        0x1b if bytes.get(at + 1) == Some(&b'\\') => Some(at + 2),
+        _ => None,
+    })
+}
+
+/// A kitty or `modifyOtherKeys` key: its codepoint and modifier bits (Shift 1, Alt 2, Ctrl 4, Super 8).
+fn key(code: u32, mods: u32) -> Edit {
+    let held = mods & 0x0f;
+    let ctrl = held & 4 != 0;
+    match code {
+        // Keypad Enter is 57414; a modified Enter is a new line in the composer.
+        13 | 57414 if held == 0 => Edit::Submit,
+        27 if held == 0 => Edit::Escape,
+        127 if held == 0 => Edit::Backspace,
+        _ if ctrl => match char::from_u32(code) {
+            Some('c' | 'u') => Edit::Clear,
+            Some('n' | 'p' | 'r' | 'v' | 'y') => Edit::Recall,
+            Some('a' | 'b') => Edit::Left,
+            _ => Edit::Other,
+        },
+        // Keypad digits and signs.
+        57399..=57413 | 57415 if held & !1 == 0 => Edit::Text(1),
+        // Kitty's other functional keys and the modifiers themselves are in the private use area.
+        32..57344 | 63744.. if held & !1 == 0 => Edit::Text(1),
+        _ => Edit::Other,
+    }
+}
+
+/// A win32-input record `Vk;Sc;Uc;Kd;Cs;Rc`.
+fn win32(params: &[u8]) -> Option<Edit> {
+    let mut fields = params
+        .split(|&byte| byte == b';')
+        .map(|field| number(field).unwrap_or(0));
+    let [vk, _, unicode, down, state, repeat] = std::array::from_fn(|_| fields.next().unwrap_or(0));
+    // Key up, and Shift, Ctrl and Alt by themselves.
+    if down == 0 || matches!(vk, 16..=18) {
+        return None;
+    }
+    let (ctrl, alt, shift) = (state & 0x0c != 0, state & 0x03 != 0, state & 0x10 != 0);
+    Some(match (vk, unicode) {
+        (13, _) if !(ctrl || alt || shift) => Edit::Submit,
+        (13, _) => Edit::Other,
+        (27, _) => Edit::Escape,
+        (8, _) if !(ctrl || alt) => Edit::Backspace,
+        (36 | 37, _) => Edit::Left,
+        (38 | 40, _) => Edit::Recall,
+        (_, 3 | 21) => Edit::Clear,
+        (_, 14 | 16 | 18 | 22 | 25) => Edit::Recall,
+        (_, 1 | 2) => Edit::Left,
+        // The second half of a surrogate pair adds nothing.
+        (_, 0xdc00..=0xdfff) => return None,
+        // AltGr is Ctrl+Alt and types; Alt alone does not.
+        (_, 32..) if unicode != 127 && (ctrl == alt || !alt) => Edit::Text(repeat.max(1)),
+        _ => Edit::Other,
+    })
+}
+
+#[cfg(test)]
+#[path = "line_tests.rs"]
+mod tests;

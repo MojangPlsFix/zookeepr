@@ -157,6 +157,8 @@ fn input_logger() {
         let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         writeln!(out, "{} {hex}", start.elapsed().as_millis()).unwrap();
         out.flush().unwrap();
+        // Echoed after it is logged, for a test that waits for a text.
+        term.write(&bytes).unwrap();
     }
 }
 
@@ -546,4 +548,188 @@ fn close_kills_tree_busy_without_force() {
         json!({"closed": true})
     );
     assert!(!ids(&ok(&inst, &["terminal", "list"])).contains(&working));
+}
+
+/// Calls `test.clock` to move the virtual clock by `ms`.
+fn advance(inst: &Instance, ms: u64) {
+    let mut conn = RawConn::connect(inst.socket()).unwrap();
+    let reply = conn.call("test.clock", json!({"advance_ms": ms})).unwrap();
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+}
+
+/// How many lines of the core log hold `line`.
+fn logged(inst: &Instance, line: &str) -> usize {
+    inst.core_log().matches(line).count()
+}
+
+/// Runs `args` on a thread and returns once the core logged `line` once more, so the call waits there.
+fn waiting(inst: &Instance, args: &[&str], line: &str) -> std::thread::JoinHandle<(i32, Value)> {
+    let before = logged(inst, line);
+    let cli = inst.cli().args(args.iter().copied());
+    let call = std::thread::spawn(move || {
+        let out = cli.run();
+        (out.exit, out.envelope.unwrap_or_default())
+    });
+    wait_for(line, PATIENCE, || (logged(inst, line) > before).then_some(()));
+    call
+}
+
+const HELD: &str = "message held for the user's line";
+const WATCHING: &str = "terminal wait watching";
+
+/// An instance on the virtual clock whose core logs what waits.
+fn waiting_instance() -> Instance {
+    instance(
+        Instance::builder()
+            .virtual_clock()
+            .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::term_waits=debug"),
+    )
+}
+
+/// `terminal send-key`: the keys as the terminal's modes encode them, refused into a blocked agent. Exact bytes
+/// are a Unix terminal's: ConPTY rewrites input.
+#[cfg(unix)]
+#[test]
+fn send_key_follows_the_terminals_modes_and_spares_a_blocked_agent() {
+    let inst = instance(Instance::builder());
+    let (plain, log) = logger(&inst, "");
+    ok(&inst, &["terminal", "send-key", &plain, "up", "ctrl+l", "f5"]);
+    assert_eq!(concat(&received(&log, 9)), b"\x1b[A\x0c\x1b[15~");
+    // DECCKM, then the kitty protocol's own Esc.
+    let (app, log) = logger(&inst, "\\e[?1h");
+    ok(&inst, &["terminal", "send-key", &app, "up"]);
+    assert_eq!(concat(&received(&log, 3)), b"\x1bOA");
+    let (kitty, log) = logger(&inst, "\\e[>1u");
+    ok(&inst, &["terminal", "send-key", &kitty, "esc"]);
+    assert_eq!(concat(&received(&log, 5)), b"\x1b[27u");
+    err(&inst, &["terminal", "send-key", &plain, "ctlr+c"], "bad_request");
+
+    let (blocked, log) = logger(&inst, "\\e]7501;state=blocked\\e\\\\");
+    err(&inst, &["terminal", "send-key", &blocked, "enter"], "target_blocked");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(chunks(&log).is_empty(), "zero bytes reach a blocked agent");
+    ok(&inst, &["terminal", "send-key", &blocked, "y", "--force"]);
+    assert_eq!(concat(&received(&log, 1)), b"y");
+}
+
+/// A message sent by command waits while the user has an unfinished line, and goes in after he sends it.
+#[cfg(unix)]
+#[test]
+fn a_message_waits_for_the_users_line() {
+    let inst = waiting_instance();
+    let (t, log) = logger(&inst, "");
+    let mut app = TestApp::connect(&inst);
+    let stream = app.attach(&t, 100, 30, true);
+    app.until_painted(stream);
+    app.input(stream, b"half");
+    received(&log, 4);
+
+    let sending = waiting(&inst, &["terminal", "send", &t, "msg"], HELD);
+    assert_eq!(concat(&chunks(&log)), b"half", "nothing is glued to his line");
+    app.input(stream, b"\r");
+    let (code, out) = sending.join().unwrap();
+    assert_eq!((code, &out["result"]), (0, &json!({"sent": 4})), "{out}");
+    assert_eq!(concat(&received(&log, 9)), b"half\rmsg\r");
+
+    // `--force`, a text without Enter and the app's own text wait for nothing.
+    app.input(stream, b"x");
+    received(&log, 10);
+    ok(&inst, &["terminal", "send", &t, "a", "--no-enter"]);
+    app.ok("terminal.send", json!({"id": t, "text": "b", "enter": false}));
+    ok(&inst, &["terminal", "send", &t, "c", "--force"]);
+    assert_eq!(concat(&received(&log, 14)), b"half\rmsg\rxabc\r");
+
+    // He never sends it: the message fails after a minute, saying why, and is not delivered later.
+    app.input(stream, b"y");
+    received(&log, 15);
+    let sending = waiting(&inst, &["terminal", "send", &t, "late"], HELD);
+    advance(&inst, 60_000);
+    let (code, out) = sending.join().unwrap();
+    assert_eq!((code, out["error"]["code"].as_str()), (1, Some("busy")), "{out}");
+    assert!(
+        out["error"]["message"].as_str().unwrap().contains("unfinished line"),
+        "{out}"
+    );
+    app.input(stream, b"\x15");
+    ok(&inst, &["terminal", "send", &t, "d", "--no-enter"]);
+    assert_eq!(concat(&received(&log, 17)), b"half\rmsg\rxabc\ry\x15d");
+}
+
+/// `terminal wait`: a program's end with its code, a text on the screen or printed later, a timeout.
+#[test]
+fn wait_for_a_programs_end_or_a_text() {
+    let inst = waiting_instance();
+    let emit = s(&inst.helper("zk-emit"));
+    let t = id_of(&ok(&inst, &["terminal", "new", "--", &emit, "--text", "bye"]));
+    let waited = ok(&inst, &["terminal", "wait", &t]);
+    assert_eq!(
+        (
+            waited["reason"].as_str(),
+            waited["exit_code"].as_i64(),
+            waited["timed_out"].as_bool()
+        ),
+        (Some("exit"), Some(0), Some(false)),
+        "{waited}"
+    );
+
+    let (t, _log) = logger(&inst, "");
+    let waited = ok(&inst, &["terminal", "wait", &t, "--for", READY]);
+    assert_eq!(waited["reason"], "text", "on the screen already: {waited}");
+
+    let waiting_call = waiting(
+        &inst,
+        &["terminal", "wait", &t, "--for", "never", "--timeout", "7"],
+        WATCHING,
+    );
+    advance(&inst, 7_000);
+    let (code, out) = waiting_call.join().unwrap();
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["result"]["timed_out"], true, "{out}");
+    assert!(out["result"].get("reason").is_none(), "{out}");
+
+    // A text that arrives later: what the program is sent, it echoes back onto its screen.
+    let waiting_call = waiting(&inst, &["terminal", "wait", &t, "--for", "marker-7"], WATCHING);
+    ok(&inst, &["terminal", "send", &t, "marker-7"]);
+    let (_, out) = waiting_call.join().unwrap();
+    assert_eq!(out["result"]["reason"], "text", "{out}");
+
+    err(&inst, &["terminal", "wait", "t_00000001"], "terminal_not_found");
+}
+
+/// `terminal wait` in a shell with shell integration: the command that was just entered, with its exit code.
+#[cfg(target_os = "linux")]
+#[test]
+fn wait_for_a_shells_command() {
+    let inst = instance(Instance::builder().bootstrap_env("SHELL", "/bin/bash"));
+    let t = id_of(&ok(&inst, &["terminal", "new"]));
+    wait_for("the shell's prompt", PATIENCE, || {
+        let waited = ok(&inst, &["terminal", "wait", &t, "--timeout", "0"]);
+        (waited["reason"] == "idle").then_some(())
+    });
+    let block = s(&inst.helper("zk-test-block"));
+    let fifo = inst.path("test/wait.fifo");
+    fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    ok(
+        &inst,
+        &["terminal", "send", &t, &format!("{block} {}; (exit 3)", s(&fifo))],
+    );
+    let call = {
+        let cli = inst.cli().args(["terminal", "wait", &t]);
+        std::thread::spawn(move || cli.run().assert_ok().clone())
+    };
+    // The write end opens once the helper reads; closing it ends the helper.
+    drop(fs::OpenOptions::new().write(true).open(&fifo).unwrap());
+    let waited = call.join().unwrap();
+    assert_eq!(
+        (waited["reason"].as_str(), waited["exit_code"].as_i64()),
+        (Some("command"), Some(3)),
+        "{waited}"
+    );
 }

@@ -1,0 +1,112 @@
+//! The answers of the terminal verbs that wait: a message held while the user has an unfinished line in the
+//! terminal, and `terminal wait`. Both wait like `agent wait`: on the hub's pulse, with the timeout on the daemon
+//! clock and an end when their client leaves; an idle wait costs no work.
+
+use std::thread;
+use std::time::Duration;
+
+use zookeepr_proto::agent::WAIT_TIMEOUT_MAX_S;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::terminal::{SEND_HOLD_S, TerminalWait, TerminalWaited, WaitedFor};
+
+use super::hub::{ClientId, Waiter};
+use super::server::Shared;
+use crate::term::control;
+use crate::term::waiting::Over;
+
+/// Logged (debug) once a message waits for the user's line: tests wait for it before they type on.
+const HELD: &str = "message held for the user's line";
+/// Logged (debug) once a `terminal wait` watches its terminal.
+const WATCHING: &str = "terminal wait watching";
+
+/// The default `terminal.wait` timeout, as the CLI's `agent wait`'s.
+const WAIT_DEFAULT_S: u64 = 110;
+
+/// Asks `check` after every change until it answers, at the latest when `timeout_s` passed on the daemon clock
+/// (`check(true)` must answer). A client that leaves ends the wait: nothing it asked for happens later.
+fn until<T>(
+    shared: &Shared,
+    client: ClientId,
+    id: &TerminalId,
+    timeout_s: u64,
+    mut check: impl FnMut(bool) -> Option<T>,
+) -> Result<T, ErrorBody> {
+    let left = || ErrorBody::new(ErrorCode::Unavailable, "the client that waited left");
+    let clock = &shared.clock;
+    let deadline = clock.mono_ms().saturating_add(timeout_s * 1000);
+    let waiter = shared
+        .hub
+        .wait_begin(Waiter::new(client, vec![id.clone()], deadline))
+        .ok_or_else(left)?;
+    let waited = loop {
+        let seen = shared.hub.pulse.now();
+        if waiter.take().1 {
+            break Err(left());
+        }
+        let now = clock.mono_ms();
+        if let Some(over) = check(now >= deadline) {
+            break Ok(over);
+        }
+        // A virtual clock moves only with `test.clock`, which fires the deadline.
+        let limit = (!clock.is_virtual()).then(|| Duration::from_millis(deadline.saturating_sub(now)));
+        shared.hub.pulse.wait_past(seen, limit);
+    };
+    shared.hub.wait_end(&waiter);
+    waited
+}
+
+/// `attempt`, again each time the user sends or clears the line that held it back ([`control::held_refusal`]),
+/// for [`SEND_HOLD_S`]; then that refusal.
+pub fn deliver<T>(
+    shared: &Shared,
+    client: ClientId,
+    id: &TerminalId,
+    mut attempt: impl FnMut() -> Result<T, ErrorBody>,
+) -> Result<T, ErrorBody> {
+    let held = control::held_refusal();
+    let is_held = |result: &Result<T, ErrorBody>| matches!(result, Err(err) if *err == held);
+    let first = attempt();
+    if !is_held(&first) {
+        return first;
+    }
+    let signals = shared.terminals.signals(id)?;
+    let _watching = signals.watch(None);
+    tracing::debug!(terminal = %id, "{HELD}");
+    until(shared, client, id, SEND_HOLD_S, |timed_out| {
+        if !shared.terminals.unfinished_line(id) {
+            // Let the program take the Enter that just freed the line before the text follows it.
+            thread::sleep(control::ENTER_DELAY);
+        }
+        let result = attempt();
+        (timed_out || !is_held(&result)).then_some(result)
+    })?
+}
+
+/// `terminal.wait`.
+pub fn wait(shared: &Shared, client: ClientId, params: &TerminalWait) -> Result<TerminalWaited, ErrorBody> {
+    let timeout_s = params.timeout_s.unwrap_or(WAIT_DEFAULT_S).min(WAIT_TIMEOUT_MAX_S);
+    let wait = shared.terminals.start_wait(params)?;
+    tracing::debug!(terminal = %params.id, "{WATCHING}");
+    let over = until(shared, client, &params.id, timeout_s, |timed_out| {
+        let over = wait.over();
+        (timed_out || over.is_some()).then_some(over)
+    })?;
+    let mut waited = TerminalWaited {
+        terminal: params.id.clone(),
+        reason: None,
+        exit_code: None,
+        signal: None,
+        timed_out: over.is_none(),
+    };
+    if let Some(over) = over {
+        let (reason, code, signal) = match over {
+            Over::Command(code) => (WaitedFor::Command, code, None),
+            Over::Idle(code) => (WaitedFor::Idle, code, None),
+            Over::Exit(exit) => (WaitedFor::Exit, exit.code, exit.signal),
+            Over::Text => (WaitedFor::Text, None, None),
+        };
+        (waited.reason, waited.exit_code, waited.signal) = (Some(reason), code, signal);
+    }
+    Ok(waited)
+}

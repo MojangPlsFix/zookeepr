@@ -6,13 +6,15 @@ use std::sync::Arc;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Frame, Kind, Payload};
 use zookeepr_proto::handshake::Role;
+use zookeepr_proto::model::Shown;
 use zookeepr_proto::msg::{AttachResult, TerminalAttach};
 use zookeepr_proto::picture::{PicturePart, TerminalPicture};
 
 use super::super::attach::{Key, Outlet};
 use super::super::owner;
-use super::{Entry, Terminals};
+use super::{Entry, Terminals, lock};
 use crate::pty::Size;
+use crate::status;
 
 impl Terminals {
     /// `terminal.attach` from connection `conn`: `reply` gets the new stream id first, then the stream's frames
@@ -60,8 +62,15 @@ impl Terminals {
         let session = &entry.session;
         if frame.kind() == Kind::Data {
             if session.attached(key).is_some() {
+                let (agent, blocked) = {
+                    let info = lock(&entry.info);
+                    (
+                        info.harness.is_some(),
+                        status::shown(&info.status) == Some(Shown::Blocked),
+                    )
+                };
                 // A refusal is reported by the session as `input_rejected`.
-                let _ = session.input(key.stream, frame.into_payload());
+                let _ = session.input(key.stream, frame.into_payload(), agent, blocked);
             }
             return;
         }

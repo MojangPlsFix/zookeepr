@@ -18,6 +18,7 @@ use zookeepr_proto::msg::{DaemonMsg, Event, Reply, Settings, StatusResult, Termi
 use zookeepr_proto::picture::PicturePart;
 use zookeepr_proto::setup::{SetupAnswer, SetupStatus};
 use zookeepr_proto::skill::{SkillParams, SkillStatus};
+use zookeepr_proto::terminal::TerminalWaited;
 use zookeepr_proto::update::{AgentUpdated, AgentVersions, SessionUpdate, SessionUpdateParams};
 use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
 use zookeepr_proto::worktree::WorktreeRemoved;
@@ -176,6 +177,10 @@ fn table() -> Vec<Message> {
         ),
         message::<AgentList>(json!({"state":"idle"}), &[("Shown", "/state")]),
         message::<AgentWait>(json!({"ids":["t_1"],"until":"turn-end"}), &[("Until", "/until")]),
+        message::<TerminalWaited>(
+            json!({"terminal":"t_1","reason":"exit","timed_out":false}),
+            &[("WaitedFor", "/reason")],
+        ),
         message::<ProjectView>(
             json!({"env":"native","id":"p_1","name":"z","root":"/z","kind":"git","order":0,"icon":{"nf":"U+F000"},
                 "groups":[{"name":"g","icon":{"image":"/i.png"}}]}),
