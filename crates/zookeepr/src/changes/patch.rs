@@ -28,6 +28,8 @@ pub struct Section {
     pub binary: bool,
     /// Not all of its lines are here.
     pub more: bool,
+    /// The last hunk goes to the end of the file.
+    pub ended: bool,
 }
 
 /// What may still be answered: of one file, and of all of them, in bytes of text and [`LINE_COST`] a line.

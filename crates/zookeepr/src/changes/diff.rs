@@ -37,6 +37,7 @@ fn file_diff(group: ChangeGroup, path: &str, section: Section, stamp: Option<Str
         hunks: section.hunks,
         binary: section.binary,
         more: section.more,
+        ended: section.ended,
     };
     (id, diff)
 }
@@ -91,7 +92,7 @@ impl Patch<'_> {
             })
             .collect();
         let close = |section: &mut Section, new: &[u8]| {
-            ends::close(&mut section.hunks, &String::from_utf8_lossy(new), self.ignore_spacing);
+            section.ended = ends::close(&mut section.hunks, &String::from_utf8_lossy(new), self.ignore_spacing);
         };
         if !self.range.cached {
             for (record, section) in open {
@@ -160,6 +161,7 @@ impl Patch<'_> {
                 section.hunks.extend(second.hunks);
                 section.binary |= second.binary;
                 section.more |= second.more;
+                section.ended = second.ended;
             }
             files.push((record, section));
         }
@@ -370,6 +372,7 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
                 hunks: Vec::new(),
                 binary: false,
                 more: false,
+                ended: false,
                 stamp: None,
             })
         })
