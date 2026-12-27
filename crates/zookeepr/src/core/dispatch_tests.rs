@@ -259,7 +259,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("errors.list"), Some(Method::ErrorsList));
     assert_eq!(Method::route("errors.clear"), Some(Method::ErrorsClear));
     assert_eq!(Method::route("errors.app"), Some(Method::ErrorsApp));
-    assert_eq!(METHODS.len(), 69);
+    assert_eq!(METHODS.len(), 76, "with the seven of `files`");
 }
 
 #[test]

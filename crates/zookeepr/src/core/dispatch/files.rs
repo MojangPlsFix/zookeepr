@@ -37,3 +37,39 @@ pub(super) fn on_request(conn: &Conn, req: &Request) -> Action {
         Err(err) => send(req.id, Err(err)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::Method;
+    use super::*;
+
+    /// A stage is a change a restart waits for, and each of the seven names reaches this module.
+    #[test]
+    fn the_seven_methods_are_routed_and_only_a_stage_is_work() {
+        use super::super::Admission;
+        let conn = Conn::default();
+        for (name, params) in [
+            (FILES_LIST, serde_json::json!({"worktree": "w"})),
+            (FILES_READ, serde_json::json!({"worktree": "w", "path": "a"})),
+            (FILES_FIND, serde_json::json!({"worktree": "w", "text": "a"})),
+            (CHANGES_LIST, serde_json::json!({"worktree": "w"})),
+            (CHANGES_DIFF, serde_json::json!({"worktree": "w", "files": []})),
+            (CHANGES_BASES, serde_json::json!({"worktree": "w"})),
+            (
+                CHANGES_STAGE,
+                serde_json::json!({"worktree": "w", "paths": ["a"], "stage": true}),
+            ),
+        ] {
+            assert_eq!(Method::route(name), Some(Method::Files), "{name}");
+            let req = Request {
+                id: 1,
+                m: name.into(),
+                p: params,
+            };
+            let action = on_request(&conn, &req);
+            assert!(matches!(action, Action::Files(..)), "{name}: {action:?}");
+            let stage = name == CHANGES_STAGE;
+            assert_eq!(action.admission() == Admission::Work, stage, "{name}");
+        }
+    }
+}

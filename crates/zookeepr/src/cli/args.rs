@@ -21,6 +21,7 @@ use zookeepr_proto::workspace::{
 
 use super::config::{self, ConfigCmd};
 use super::env::{self, EnvCmd};
+use super::files::{self, ChangesCmd, FilesCmd, Show};
 use crate::agent::harness;
 use crate::core::info::VERSION;
 use crate::ipc::client::{CoreCmd, Then};
@@ -66,6 +67,12 @@ pub enum Noun {
     /// Coding agents running in terminals.
     #[command(subcommand)]
     Agent(AgentCmd),
+    /// The files of a worktree: list a folder, find a file, show one in the app.
+    #[command(subcommand)]
+    Files(FilesCmd),
+    /// What changed in a worktree: list it, read the lines, stage whole files, show it in the app.
+    #[command(subcommand)]
+    Changes(ChangesCmd),
     /// The environments of the app: this computer, WSL distros, and Linux servers over SSH.
     #[command(subcommand)]
     Env(EnvCmd),
@@ -460,6 +467,8 @@ pub enum Plan {
     Wire(Call),
     /// `terminal new --program`: `ask` for its command, then `new` with it.
     Program { ask: Call, new: Call },
+    /// `changes show`: `changes.list`, then `changes.diff` of what was asked for.
+    Show(Show),
     /// A management-envelope command; never autostarts.
     Core(CoreCmd),
     /// `core stop`: the management command, refused without `force` inside a terminal of the core it stops.
@@ -533,6 +542,8 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Group(cmd) => group(cmd, cwd),
         Noun::Terminal(cmd) => terminal(cmd, cwd),
         Noun::Agent(cmd) => agent(cmd, cwd),
+        Noun::Files(cmd) => files::files(cmd),
+        Noun::Changes(cmd) => files::changes(cmd),
         Noun::Env(cmd) => env::plan(cmd, cwd),
         Noun::Config(cmd) => config::plan(cmd),
         Noun::Update(UpdateCmd::Check) => env::update_check(),
