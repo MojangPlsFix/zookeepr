@@ -74,7 +74,8 @@ impl Git {
             let said = match self.repository(shared, root) {
                 Ok((found, _)) => Ok(found),
                 Err(err) => {
-                    tracing::info!(%root, error = %err.message, "a folder project does not become a git project");
+                    // Asked again at every focus of the window: nothing for the log a user reads.
+                    tracing::debug!(%root, error = %err.message, "a folder project does not become a git project");
                     Err(lacking(err.code))
                 }
             };

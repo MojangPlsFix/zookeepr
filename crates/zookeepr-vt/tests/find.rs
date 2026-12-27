@@ -308,6 +308,15 @@ fn a_line_joins_its_wrapped_rows_and_skips_the_padding_of_wide_characters() {
     }
 }
 
+/// A link on the screen's last row can be followed although the row says that it goes on: below a scroll region a
+/// line that wraps there stays on that row, and no row follows.
+#[test]
+fn a_last_row_with_a_wrap_mark_is_still_a_line() {
+    let mut t = term(5, 3);
+    t.write(b"\x1b[1;2r\x1b[3;1Habcdef");
+    assert!(t.line_around((0, 2), 10).unwrap().is_some());
+}
+
 #[test]
 fn a_cell_tells_its_osc_8_address() {
     let mut t = term(20, 3);

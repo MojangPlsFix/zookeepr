@@ -2,7 +2,8 @@
 //! [`Spec`], in its own file under `harness/`. Lifecycle, IPC and UI code asks a [`Harness`] for the fact it needs
 //! and never compares it with a named one (`ci/test-policy.py` rule `harness-names`); adding one is the
 //! `zk-add-harness` skill. Code, not config: resume argv comes only from here (D41). Session ids are lowercase
-//! UUIDv4 where zookeepr picks them. No argv ever carries a permission-bypass flag.
+//! UUIDv4 where zookeepr picks them. The table's argv never carries a permission-bypass flag; only the options a user
+//! typed himself come back with his hand-typed agent ([`Spec::options`]).
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +11,7 @@ use zookeepr_proto::handshake::HarnessDescriptor;
 use zookeepr_proto::skill::SkillTarget;
 
 use super::hooks::Roots;
+use super::options::Arg;
 use super::update::version::Release;
 
 mod claude;
@@ -169,6 +171,12 @@ pub struct Spec {
     pub resume: fn(&str) -> Vec<String>,
     /// Whether a hand-typed session resumes from its session file too, not only from its id.
     pub resumes_by_path: bool,
+    /// The options a hand-typed agent comes back with (those that are safe to repeat) and the ones whose values are
+    /// only stepped over ([`super::options`]; sources in `docs/research/agents.md` §Options). Every other option is left
+    /// out.
+    pub options: &'static [(&'static str, Arg)],
+    /// The npm packages that install it, to know it run by `node` or `bun`.
+    pub packages: &'static [&'static str],
     /// Where the session id of its agent terminals comes from.
     pub session_id: SessionId,
     /// Whether its session ids are UUIDs, not any plain word.

@@ -27,6 +27,7 @@ fn rec(state: TermState) -> TerminalRec {
 
 fn typed(resumed: bool) -> TypedAgent {
     TypedAgent {
+        options: Vec::new(),
         harness: "claude".to_owned(),
         session_id: "s".to_owned(),
         path: None,

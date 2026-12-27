@@ -2942,3 +2942,16 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
   while it shows and an agent works there, a slow poll.
 - (agent) **Parts of GPUI Component's diff view are taken over** (Apache-2.0), not the package: that was 5.1 MB in a trial, 6.4 with `syntect`.
   `similar` finds changed words, `syntect` colours code.
+
+## An agent typed by hand comes back with its options (agent, 2026-12-27)
+
+The user's choice 4 of "What we take from Rex, Pi roam and Herdr". The values are the agent's.
+
+- **What comes back** is what the harness table lists for each program: model, effort, profile, added folders that are
+  still there and permission settings, as typed. A permission bypass the user typed comes back too; zookeepr adds none
+  (AC-AGENT-28 stands for the table's own argv). A restriction of the tools is kept: without it the agent would have more
+  access than the user gave it.
+- **Never** a prompt, what picks a session or runs once, an option the table does not list, or a value that looks like a
+  key or password.
+- **Read from the process in front** of the shell when its hook reports the session, not from what was typed.
+- **A program that says how it is resumed** (OSC 7577) still comes back by its own words.

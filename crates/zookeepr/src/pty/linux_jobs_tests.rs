@@ -195,6 +195,12 @@ fn what_outlives_its_tab_is_detached() {
             "/usr/bin/java\0-Xmx512m\0org.gradle.launcher.daemon.bootstrap.GradleDaemon\09\0",
         ),
         (46, "ssh", "ssh: /home/u/.ssh/cm-host [mux]\0"),
+        // A Windows program started from WSL, by its relay: the name is cut before `.exe`.
+        (
+            48,
+            "VeryLongWindows",
+            "/init\0/mnt/c/Program Files/x/VeryLongWindowsTool.exe\0VeryLongWindowsTool.exe\0",
+        ),
         (
             47,
             "dotnet",

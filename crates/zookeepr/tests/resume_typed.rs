@@ -151,6 +151,61 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
     assert_eq!(launches(&inst, &t).len(), 2, "an exited agent is not resumed");
 }
 
+/// What was typed beside the program comes back with the session: the options that are safe to repeat, read from the
+/// process; no prompt, one-time flag, secret or unknown option. The resumed agent's own report keeps them.
+#[test]
+fn a_hand_typed_agent_comes_back_with_its_options() {
+    // AC-RESUME-44
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    inst.fake().script(
+        "typed.zkfake",
+        &format!("session hook {U}\nemit 7501 state=working app=claude-code\nwait ctl\n"),
+    );
+    inst.start_daemon_direct();
+    TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    let lib = inst.path("src/w/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    inst.add_folder(&dir);
+    let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let program = inst.path("fakebin/claude");
+    let line = format!(
+        "'{}' --model opus --effort=high --add-dir lib --api-key sk-test-123 --frobnicate \
+         --permission-mode plan 'fix the bug'",
+        program.display()
+    );
+    ok(&inst, &["terminal", "send", &t, &line]);
+    let options = json!([
+        "--model",
+        "opus",
+        "--effort=high",
+        "--add-dir",
+        "lib",
+        "--permission-mode",
+        "plan"
+    ]);
+    let first = wait_for("the options on the record", PATIENCE, || {
+        let typed = record(&inst, &t)["typed_agent"].clone();
+        (typed["options"] == options).then_some(typed)
+    });
+
+    lose(&inst);
+    let launch = wait_for("the resume inside the shell", PATIENCE, || {
+        launches(&inst, &t).get(1).cloned()
+    });
+    let mut want: Vec<String> = ["claude", "--resume", U].map(str::to_owned).to_vec();
+    want.extend(serde_json::from_value::<Vec<String>>(options.clone()).unwrap());
+    assert_eq!(argv(&launch), want);
+    wait_for("its report again, with the same options", PATIENCE, || {
+        let typed = record(&inst, &t)["typed_agent"].clone();
+        (typed["seq"].as_u64() > first["seq"].as_u64() && typed["options"] == options).then_some(())
+    });
+}
+
 #[test]
 fn hand_typed_claude_resumes_inside_its_shell() {
     hand_typed_agent_resumes_inside_its_shell("claude", "claude-code", &["--resume", U]);

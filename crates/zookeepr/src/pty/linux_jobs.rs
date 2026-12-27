@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use rustix::fs::{AtFlags, CWD, FileType, StatxFlags, statx};
 use zookeepr_proto::msg::MULTIPLEXER_CLIENTS;
 
 use super::Shell;
@@ -174,7 +175,7 @@ fn streams(proc: &Path, group: &[&&Member]) -> Streams {
                 Ok(file) if file.starts_with("/dev/pts") || file == Path::new("/dev/tty") => return Streams::Terminal,
                 Ok(file) if file == Path::new("/dev/null") => {}
                 // By what it is: a fifo has a path too.
-                Ok(_) if fs::metadata(&fd).is_ok_and(|file| file.is_file()) => {}
+                Ok(_) if regular_file(&fd) => {}
                 Err(err) if err.kind() == io::ErrorKind::PermissionDenied => return Streams::Terminal,
                 _ if top => kind = Streams::Private,
                 _ => {}
@@ -182,6 +183,13 @@ fn streams(proc: &Path, group: &[&&Member]) -> Streams {
         }
     }
     kind
+}
+
+/// Whether the descriptor at `fd` is open on a regular file, by what the kernel already knows: an ordinary `stat` of a
+/// file on a network mount whose server is gone waits for it, and `core stop` with it.
+fn regular_file(fd: &Path) -> bool {
+    let kind = statx(CWD, fd, AtFlags::STATX_DONT_SYNC, StatxFlags::TYPE);
+    kind.is_ok_and(|found| FileType::from_raw_mode(found.stx_mode.into()).is_file())
 }
 
 fn ignores_hangup(proc: &Path, pid: u32) -> bool {
@@ -201,13 +209,22 @@ struct Command {
     name: String,
     /// Its arguments, with spaces between them.
     line: String,
+    /// WSL's relay of a Windows program, which stays open. Its process name is cut to 15 characters, so `.exe` may be gone
+    /// from it.
+    relay: bool,
 }
 
 impl Command {
     fn of(proc: &Path, member: &Member) -> Command {
         let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
         let line = fs::read(proc.join(member.pid.to_string()).join("cmdline")).unwrap_or_default();
-        let line = String::from_utf8_lossy(&line).trim_end_matches('\0').replace('\0', " ");
+        let line = String::from_utf8_lossy(&line);
+        let mut raw = line.split('\0');
+        let relay = raw.next() == Some("/init")
+            && raw
+                .next()
+                .is_some_and(|program| program.to_ascii_lowercase().ends_with(".exe"));
+        let line = line.trim_end_matches('\0').replace('\0', " ");
         let mut args = line.split(' ');
         let program = args.next().map(base).unwrap_or_default();
         // A program that gave itself a name is called by that.
@@ -220,11 +237,11 @@ impl Command {
             _ if runtime => program,
             _ => member.name.split(": ").next().unwrap_or_default().to_owned(),
         };
-        Command { name, line }
+        Command { name, line, relay }
     }
 
     fn passed_over(&self) -> bool {
-        PASSED_OVER_COMMANDS.iter().any(|part| self.line.contains(part))
+        self.relay || PASSED_OVER_COMMANDS.iter().any(|part| self.line.contains(part))
     }
 }
 

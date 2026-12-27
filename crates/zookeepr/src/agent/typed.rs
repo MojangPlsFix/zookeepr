@@ -8,6 +8,7 @@ use zookeepr_proto::agent::SessionReport;
 use zookeepr_proto::model::{TermKind, TerminalRec, TypedAgent};
 
 use super::harness::{self, Harness, SessionRef};
+use super::options;
 use crate::resume::plan::is_uuid;
 
 /// The longest path a report may carry.
@@ -94,6 +95,7 @@ pub fn validate(report: &SessionReport) -> Result<TypedAgent, Refused> {
         path: path.map(str::to_owned),
         seq: report.seq,
         resumed: false,
+        options: Vec::new(),
     })
 }
 
@@ -114,15 +116,26 @@ fn same_session(a: &TypedAgent, b: &TypedAgent) -> bool {
 
 /// What the record keeps after the validated report `new`, given the one it holds (`current`): `new` replaces it
 /// (a `/clear` or a fork starts another session), unless it is not newer. The same session reported again (the
-/// resumed agent's own start) stays marked as resumed until its early window has passed.
-pub fn accept(current: Option<&TypedAgent>, new: TypedAgent) -> Result<TypedAgent, Refused> {
+/// resumed agent's own start) stays marked as resumed until its early window has passed. `options` are those of the
+/// process that reports ([`super::options`]); where it was not found, the ones held for this harness stay.
+pub fn accept(
+    current: Option<&TypedAgent>,
+    new: TypedAgent,
+    options: Option<Vec<String>>,
+) -> Result<TypedAgent, Refused> {
     match current {
         Some(current) if current.seq >= new.seq => Err(Refused::Stale),
-        Some(current) => Ok(TypedAgent {
-            resumed: current.resumed && same_session(current, &new),
+        current => Ok(TypedAgent {
+            resumed: current.is_some_and(|current| current.resumed && same_session(current, &new)),
+            options: options
+                .or_else(|| {
+                    current
+                        .filter(|current| current.harness == new.harness)
+                        .map(|current| current.options.clone())
+                })
+                .unwrap_or_default(),
             ..new
         }),
-        None => Ok(new),
     }
 }
 
@@ -140,12 +153,28 @@ fn checked(typed: &TypedAgent) -> Option<(Harness, SessionRef<'_>, Option<&str>)
     Some((harness, session, path))
 }
 
-/// The table resume argv of the record `typed` ([`checked`]) and the session file it needs, if any: the file it resumes
-/// from must still exist, and any other's reported transcript too (an agent quit before its first message has none, and its
-/// id resumes nothing).
-pub fn resume_argv(typed: &TypedAgent) -> Option<(Harness, Vec<String>, Option<&str>)> {
+/// The table resume argv of the record `typed` ([`checked`]), followed by the options it was typed with, and the session
+/// file it needs, if any: the file it resumes from must still exist, and any other's reported transcript too (an agent
+/// quit before its first message has none, and its id resumes nothing). `is_dir` says whether a folder an option names
+/// is still one.
+pub fn resume_argv<'a>(
+    typed: &'a TypedAgent,
+    is_dir: &dyn Fn(&str) -> bool,
+) -> Option<(Harness, Vec<String>, Option<&'a str>)> {
     let (harness, session, path) = checked(typed)?;
-    Some((harness, harness::typed_argv(harness, session)?, path))
+    let mut argv = harness::typed_argv(harness, session)?;
+    argv.extend(options::keep(harness, &typed.options, is_dir));
+    Some((harness, argv, path))
+}
+
+/// `folder` as an option of an agent started in `cwd` names it.
+pub fn from_cwd(cwd: &str, folder: &str) -> String {
+    let drive = folder.as_bytes().get(1) == Some(&b':');
+    if folder.starts_with(['/', '\\']) || drive {
+        folder.to_owned()
+    } else {
+        format!("{cwd}/{folder}")
+    }
 }
 
 /// The conversation of a terminal's agent.
