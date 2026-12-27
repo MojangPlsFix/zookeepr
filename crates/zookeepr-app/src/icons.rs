@@ -5,8 +5,8 @@
 //! Font Mono glyphs the spec names (codicons, devicons, Font Logos, Font Awesome, Material Design; licences in
 //! `licenses/symbols-nerd-font/`), exported by [`glyph_svg`], so their shapes and placement are those of the
 //! codepoints: the view box is the font's 2048-unit em square with the baseline at the ascent, which is where the
-//! glyph sat in an `icon` px line box. The marks of Pi, omp and OpenCode are in no font, nor is today's of Windows:
-//! their assets are drawn by hand in the same box. A glyph the user picks for a project or group (D31: the curated set or the
+//! glyph sat in an `icon` px line box. The marks of Codex, Pi, omp and OpenCode are in no font, nor is today's of Windows:
+//! their assets are drawings of their own. A glyph the user picks for a project or group (D31: the curated set or the
 //! Custom search) is drawn the same way from the embedded font at runtime ([`glyph_path`]). The font itself stays
 //! the fallback only for text programs produce (terminal cells, titles). No GPUI here: `ui::icons` serves these
 //! bytes as GPUI's asset source and paints them.
@@ -76,8 +76,10 @@ macro_rules! icons {
 icons! {
     /// cod-claude: the Claude harness and usage provider.
     Claude = "claude", '\u{ec82}';
-    /// cod-openai: the Codex harness and usage provider.
-    Codex = "codex", '\u{ec81}';
+    /// The Codex harness: its own mark, from LobeHub's icons (MIT, github.com/lobehub/lobe-icons).
+    Codex = "codex";
+    /// cod-openai: the usage of Codex, which is an OpenAI account's.
+    OpenAi = "openai", '\u{ec81}';
     /// Pi's mark (MIT, github.com/earendil-works/pi).
     Pi = "pi";
     /// omp's mark (MIT, github.com/can1357/oh-my-pi).

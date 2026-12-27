@@ -143,7 +143,7 @@
       };
       const meter = (id) => {
         const used = LIMITS[id][2][0][1];
-        return named(id, press(`meter${used > 80 ? ".warn" : ""}${S.pop === id ? ".on" : ""}`, `${LIMITS[id][0]}, ${used} percent used`, () => A.pop(id), icon(id), h("span", `${used}%`)), { "data-g": `pop-${id}`, "aria-expanded": String(S.pop === id) });
+        return named(id, press(`meter${used > 80 ? ".warn" : ""}${S.pop === id ? ".on" : ""}`, `${LIMITS[id][0]}, ${used} percent used`, () => A.pop(id), icon(id === "codex" ? "openai" : id), h("span", `${used}%`)), { "data-g": `pop-${id}`, "aria-expanded": String(S.pop === id) });
       };
       return [env("win"), env("wsl"), env("ssh"), h(".rb.off", icon("add")), h(".sp", ""), meter("claude"), meter("codex"), meter("copilot"), h(".rule", ""), h(".rb.off", icon("config"))];
     };
