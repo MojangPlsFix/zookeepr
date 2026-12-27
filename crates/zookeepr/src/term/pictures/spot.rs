@@ -16,13 +16,13 @@ pub(super) struct Spot {
 }
 
 impl Spot {
-    /// Which of the stamps from number `first` on show at the cursor exactly where this would, at the same `z`; the oldest first.
-    pub fn under(&self, vt: &Terminal, first: u32, z: i32) -> Vec<u32> {
+    /// Which of the stamps `among` show at the cursor exactly where this would, at the same `z`; the oldest first.
+    pub fn under(&self, vt: &Terminal, among: impl Fn(u32) -> bool, z: i32) -> Vec<u32> {
         let (Ok((x, y)), Ok(above)) = (vt.cursor(), vt.scrollback_rows()) else {
             return Vec::new();
         };
         let at = (x, above as u32 + u32::from(y));
-        let shown = vt.stamps_from(first).unwrap_or_default().into_iter();
+        let shown = vt.stamps_of(among).unwrap_or_default().into_iter();
         let same = shown.filter(|(placed, stamp)| {
             (placed.at, placed.z) == (Some(at), z) && (stamp.size, stamp.offset) == (self.size, self.offset)
         });

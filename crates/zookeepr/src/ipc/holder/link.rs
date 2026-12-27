@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -128,6 +128,25 @@ impl Link {
         lock(&self.writer).write_all(bytes)
     }
 
+    /// [`Link::send`] to a holder that may have stopped reading: past `wait` the connection is cut, which ends the write.
+    /// The handover then fails, and the holder keeps its programs.
+    fn send_within(&self, bytes: &[u8], wait: Duration) -> io::Result<()> {
+        thread::scope(|scope| {
+            let (sending, sent) = mpsc::channel::<()>();
+            thread::Builder::new()
+                .stack_size(THREAD_STACK)
+                .spawn_scoped(scope, move || {
+                    if sent.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
+                        tracing::warn!(holder = %self.key, "the holder reads nothing; cutting its connection");
+                        let _ = platform::sys_shutdown(&self.reader);
+                    }
+                })?;
+            let done = self.send(bytes);
+            drop(sending);
+            done
+        })
+    }
+
     fn leaving(&self) -> bool {
         self.leaving.load(Ordering::Acquire)
     }
@@ -174,6 +193,8 @@ pub struct Holders {
     starting: Mutex<()>,
     events: Arc<OnceLock<Arc<dyn Events>>>,
     leaving: Arc<AtomicBool>,
+    /// How long each handover step may take per holder.
+    step_wait: Duration,
 }
 
 /// What a starting core found in the running holders.
@@ -259,6 +280,7 @@ impl Holders {
             starting: Mutex::default(),
             events: Arc::default(),
             leaving: Arc::default(),
+            step_wait: STEP_WAIT,
         })
     }
 
@@ -515,14 +537,15 @@ impl Holders {
     pub fn hand_over(&self, flush: &dyn Fn(), screens: &dyn Fn(&str) -> Option<Screen>) -> HashSet<String> {
         self.leave();
         let links: Vec<Arc<Link>> = lock(&self.links).clone();
+        let goodbye = proto::json(proto::GOODBYE, 0, &Goodbye::Handover);
         for link in &links {
             link.step(Step::Goodbye);
-            if link.send(&proto::json(proto::GOODBYE, 0, &Goodbye::Handover)).is_err() {
+            if link.send_within(&goodbye, self.step_wait).is_err() {
                 link.step(Step::Lost);
             }
         }
         for link in &links {
-            link.wait_past(Handover::Leaving, STEP_WAIT);
+            link.wait_past(Handover::Leaving, self.step_wait);
         }
         flush();
         for link in links.iter().filter(|link| *lock(&link.handover) == Handover::Bye) {
@@ -540,17 +563,21 @@ impl Holders {
                     tracing::warn!(terminal = %name, bytes = screen.len(), "its screen is too large to hand over");
                     continue;
                 }
-                sent &= link.send(&proto::frame(proto::SCREEN, id, &screen)).is_ok();
+                sent &= link
+                    .send_within(&proto::frame(proto::SCREEN, id, &screen), self.step_wait)
+                    .is_ok();
             }
             // Before `done` leaves: `stored` may be read before this thread runs again.
             link.step(Step::Sent);
-            sent &= link.send(&proto::frame(proto::DONE, 0, &[])).is_ok();
+            sent &= link
+                .send_within(&proto::frame(proto::DONE, 0, &[]), self.step_wait)
+                .is_ok();
             if !sent {
                 link.step(Step::Lost);
             }
         }
         for link in &links {
-            let state = link.wait_past(Handover::Sent, STEP_WAIT);
+            let state = link.wait_past(Handover::Sent, self.step_wait);
             tracing::info!(holder = %link.key, ?state, "handover");
         }
         links
@@ -595,7 +622,7 @@ impl Holders {
         let links: Vec<Arc<Link>> = lock(&self.links).clone();
         for link in &links {
             link.step(Step::Goodbye);
-            let _ = link.send(&proto::json(proto::GOODBYE, 0, &Goodbye::Shutdown));
+            let _ = link.send_within(&proto::json(proto::GOODBYE, 0, &Goodbye::Shutdown), STOP_WAIT);
         }
         for link in &links {
             link.wait_past(Handover::Leaving, STOP_WAIT);

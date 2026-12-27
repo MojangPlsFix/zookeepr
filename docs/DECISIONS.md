@@ -2619,7 +2619,9 @@ app needs of the core, research/refactor-2026-12.md W3.)
     every 1,024 stamps and takes no more than about 17,000 places a screen, whatever a core sends. That is far above the core's 4,096: the app's
     mirror has 10,000 lines of scrollback, and what a shorter one of the core dropped still has its place there.
   - Pictures of one z show in the order they came. chafa draws each frame of an animation over the last and deletes none, so of those that show at
-    exactly the same place the newest four stay: what shines through stays right, and an app that waits for the newest frame has one to show.
+    exactly the same place the newest four stay, so what shines through stays right. A frame often takes longer to fetch than to show, and may be gone
+    before the app's question arrives; so beside them stay the frame being read, the last two that were read, and one on offer (`layers_gone`). The app
+    finishes what it began and gives each place its turn. So an animation shows something on a link of any speed, and every still picture comes.
   - The app: 32 MiB of files, whole or not (48 MiB while the screen waits for more than fit), and 96 MiB of pixels, for all terminals. A picture
     that does not fit beside those waiting to be drawn comes after them. What the screen needs is never dropped for something else on it,
     so nothing is made and dropped in turns. Pixels nobody sees go after 30 seconds.
@@ -2736,14 +2738,16 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
     question says so.
   - *What the user detached* (`nohup`, `setsid -f`, `ssh -f`, a tmux server with all its sessions) outlives its tab, and so closing
     one does not ask. Quit ends it: the PTY holder is a systemd unit, whose end takes along everything ever started in it. That is
-    what "stops what runs on this computer" means, but it is asked: `terminal.detached` names it, for Quit only. It is a job that
-    ignores the hangup or is not the shell's, and outside the terminals each process of the holders' units whose starter is gone:
+    what "stops what runs on this computer" means, but it is asked: `terminal.detached` names it, for Quit only. It is a job of
+    which every process ignores the hangup (one that hears it ends with the tab, which is asked about) or that is not the shell's, and outside the terminals each process of the holders' units whose starter is gone:
     a server once, whatever it runs, and nothing that a program in a terminal started. Passed over are agents that start again when
     they are needed (`ssh-agent`, `gpg-agent`, `dirmngr`, dbus, clipboard holders, `adb`, git's credential cache, the
     daemons of Gradle, Kotlin, .NET and Bazel, a shared `ssh` connection; the list with its reasons is in `linux_jobs.rs`), the shared
     daemons of
     harnesses (`omp daemon`, Codex) and relays of Windows programs, which stay open. *Without a unit* (no user systemd) the
-    holder's end reaches only its terminals: nothing detached ends, and nothing is named. *On Windows* the end of a tab and Quit
+    holder's end reaches only its terminals: nothing detached ends with it, and nothing is named. In WSL it then goes on only as
+    long as something else keeps the distro running. A client of tmux or screen in a tab is no program that is lost: what runs in
+    it is its server's, and that is named by itself where it ends. *On Windows* the end of a tab and Quit
     are the same: the job of the terminal ends all that is in it.
   - *`zookeepr core stop`* cannot ask, so its answer names what ended and does not come back (`ended`).
   - *Nothing but a stop ends what is detached* (agent; found with it): a holder without terminals ended as soon as its core left or
@@ -2852,3 +2856,31 @@ are the agent's. AC-CONFIG-12, 13, 19 to 21, AC-SSH-91. Amends "The settings pag
   the end in the words of the banner. The questions of `ssh` open over the page for every server, since the user started them there. Only
   the rail, the palette and `Show it` go to the server. That a hidden or removed environment was the shown one no longer closes the page
   either. Nothing else on it did: distros are only shown and hidden there, and an update tells in its row.
+## A read on Windows sees the end (agent, 2026-12-27)
+
+- **What went wrong:** a `recv` on an `AF_UNIX` socket of Windows can miss the end of its connection. When the peer shuts down or closes just as
+  the `recv` begins to wait, it sometimes never returns, though the socket knows. On a busy Windows 11 that was 1 of 100 shutdowns and 1 of 1,000
+  closes. A core could so miss that a PTY holder died, and a bridge that its core went. Linux has no such gap.
+- **Now a read first waits with the socket driver's poll** (`IOCTL_AFD_POLL`, what `WSAPoll`, libuv and mio use) and calls `recv` only when it
+  returns at once. `WSAPoll` itself misses no end, but a shutdown of the own side does not wake it; looking once more after the `recv` began
+  still missed 1 of some 10,000. It costs nothing while idle (D15).
+- **A handover's write to a holder that no longer reads ends after 5 s** (3 s for a stop): the core cuts the connection, and the holder keeps its programs.
+- **Not done:** a starting core waits without an end for the welcome of a holder that listens and does not answer. No such holder was ever seen.
+## Git is no prerequisite (user, 2026-12-27)
+
+"git doesn't need to be a prerequisite. If the folder is not a git folder then we just can't do the worktrees." Found on his server, which has
+no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 and AC-TREE-12. All below is by the agent.
+
+- **As in Herdr**, which reads `.git` itself and leaves the worktree actions out of the menus of a folder. Ours goes on asking git where there is
+  one. Without one the core looks for `.git` in the directory and above it, and lists no directory, so a huge home costs nothing.
+- **A folder project says what it lacks** (`waits_for`: a repository, git, or a newer git), and it becomes a git project under its id, with its
+  terminals, when that is there. Until then the core only looks whether the folder has a `.git`; git still never runs for a plain
+  folder. No watcher: it looks after a command in the folder's terminals, when a window gets the focus, and at `worktree create`.
+- **What was added as a folder before, or a repository with `--folder`, stays one**: the core cannot tell which of them somebody wanted so.
+  Adding it again without `--folder` makes a repository a git project.
+- **`project add` in scripts:** with git, a directory in no repository is refused as before (`not_a_repo`), since a script may rely on
+  getting a repository or an error. Without git it is added: until now that always failed, so no script relies on it, and `kind` and `waits_for`
+  tell what came of it. The window needs no flag in either case.
+- **A home folder that is a repository** (dotfiles) is not the project of what lies in it: `~/notes` is added as itself, where before all
+  of home was. `~` itself is a git project then. A bare repository for dotfiles elsewhere leaves `~` a plain folder.
+- **What the system said** ("os error 2") goes to the log only. zookeepr has no clone, so nothing else needs git.

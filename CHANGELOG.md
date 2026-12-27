@@ -40,6 +40,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Git is no longer needed: any folder can be a project, also on a server without git. Only worktrees need git, and zookeepr says so in plain words.
+- A folder project becomes a git project by itself once you run `git init` there or install git.
+- Adding a folder inside a home folder that is itself a git repository adds that folder, not all of home.
 - The margins around the terminal are smaller, so more text fits.
 - The settings are easier to read: everything stands in clear columns, and the keyboard shortcuts are in groups.
 - On Linux, terminals started from an SSH session keep running after you log out.
@@ -60,11 +63,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Uninstalling with --purge or -Purge deletes only what is zookeepr's, also where its folders are links or lie elsewhere.
 - With the window closed, zookeepr no longer starts a WSL distro again that you stopped, for example with `wsl --shutdown`.
 - A restart or an update of zookeepr no longer ends your running programs when one terminal's screen is too large to carry over.
+- On Windows, zookeepr could miss that a part of it in the background had ended, and terminals then stood still.
 - Shutting down the PC leaves no errors about lost terminals, and an agent that the shutdown ended comes back.
 - A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
 - The tray menu is dark when Windows is.
 - On Windows, ending zookeepr with its whole process tree in the Task Manager no longer ends your terminals.
-- What you started with `nohup`, `setsid` or `tmux` keeps running when you close your last tab or restart the core. Quit asks before it ends it, and `zookeepr core stop` names what it ended.
+- On Linux, in WSL and on servers, what you started with `nohup`, `setsid` or `tmux` keeps running when you close your last tab or restart the core. Quit asks before it ends it, and `zookeepr core stop` names what it ended.
 
 ## [0.1.0-alpha.5] - 2026-12-24
 

@@ -10,24 +10,24 @@
 
 mod command;
 mod handover;
+mod loading;
 mod spot;
 mod store;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::base64;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::picture::{
-    self, PICTURE_MAX_BYTES, PICTURE_PART_MAX, PictureKey, PicturePart, Place, STAMP_PLACES_MAX, Stamp,
-};
+use zookeepr_proto::picture::{self, PICTURE_PART_MAX, PictureKey, PicturePart, Place, Read, STAMP_PLACES_MAX, Stamp};
 use zookeepr_vt::{Output, Terminal};
 
 use command::{Keys, Picture, Refusal};
 pub use handover::{screen, starts_inside};
+use loading::Loading;
 use spot::Spot;
 use store::Store;
 
@@ -45,10 +45,7 @@ const STAMP_BYTES_MAX: usize = 1 << 20;
 const AT_CELL_BYTES: usize = 112;
 /// What a place in the text takes, at most, with an image of its own.
 const IN_TEXT_BYTES: usize = 208;
-/// How many pictures of one z show on exactly the same cells. A program that draws an animation this way leaves every frame
-/// behind; more than one stays for what shines through, and for a viewer to show while it waits for the newest.
-const LAYERS_MAX: usize = 4;
-/// How many stamps after the first of those they are still looked for.
+/// Among how many stamps before a new one those on the same place are looked for.
 const LAYERS_AMONG: usize = 64;
 /// The numbers of the stamps placed at a cell. A program's own are where its text says so, under the program's number.
 const STAMP_IDS: std::ops::RangeInclusive<u32> = 0xe000_0000..=0xffff_fffe;
@@ -78,6 +75,8 @@ pub struct Pictures {
     placed: u32,
     /// The bytes on their way the store knows of.
     coming: usize,
+    /// How far a viewer read the pictures.
+    read: HashMap<PictureKey, Read>,
 }
 
 /// What a core hands over to the next one.
@@ -102,6 +101,9 @@ struct Screen {
     stamps: BTreeMap<u32, Shown>,
     /// The stamps the text places, the oldest first.
     in_text: Vec<InText>,
+    /// The stamps that stayed longer than the newest on their place ([`picture::layers_gone`]).
+    #[serde(default)]
+    stayed: BTreeSet<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,18 +138,6 @@ struct InText {
     placement: u32,
     /// As in [`Shown`].
     order: u64,
-}
-
-/// A picture that comes in parts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Loading {
-    /// The first part's keys as they were written.
-    keys: String,
-    quiet: u32,
-    #[serde(skip)]
-    data: Vec<u8>,
-    /// Why nothing comes of it; the rest of its parts is read past.
-    refused: Option<Cow<'static, str>>,
 }
 
 /// Where a command's effects go: the stamps to the viewers and the answer to the program.
@@ -231,6 +221,7 @@ impl Pictures {
             seen: [0; 2],
             placed: 0,
             coming: 0,
+            read: HashMap::new(),
         }
     }
 
@@ -284,12 +275,18 @@ impl Pictures {
         }
     }
 
-    /// The bytes of picture `key` from `from` on.
-    pub fn part(&self, key: PictureKey, from: u32) -> Result<PicturePart, ErrorBody> {
+    /// The bytes of picture `key` from `from` on, for a viewer: it stays while it is read.
+    pub fn part(&mut self, key: PictureKey, from: u32) -> Result<PicturePart, ErrorBody> {
         let gone = || ErrorBody::new(ErrorCode::NotAvailable, "the picture is no longer kept");
         let picture = store().get(self.terminal, key).ok_or_else(gone)?;
         let from = from as usize;
         let data = picture.data.get(from..).ok_or_else(gone)?;
+        store().touch(self.terminal, key);
+        if data.len() <= PICTURE_PART_MAX {
+            self.read.insert(key, Read::Done);
+        } else {
+            self.read.entry(key).or_insert(Read::Begun);
+        }
         Ok(PicturePart {
             format: picture.format,
             width: picture.width,
@@ -545,12 +542,23 @@ impl Pictures {
                 io.stamp(vt, &picture::delete(gone));
             }
             let z = keys.signed(b'z');
-            let newest = on.stamps.keys().nth_back(LAYERS_AMONG).or(on.stamps.keys().next());
-            let under = newest.map_or_else(Vec::new, |&first| spot.under(vt, first, z));
-            for &gone in &under[..under.len().saturating_sub(LAYERS_MAX - 1)] {
-                on.stamps.remove(&gone);
-                io.stamp(vt, &picture::delete(gone));
+            let newest = on
+                .stamps
+                .keys()
+                .nth_back(LAYERS_AMONG)
+                .or(on.stamps.keys().next())
+                .copied();
+            let among = |stamp| newest.is_some_and(|newest| stamp >= newest) || on.stayed.contains(&stamp);
+            let under = spot.under(vt, among, z);
+            let read = |shown: &Shown| on.images.get(&shown.image).and_then(|image| self.read.get(&image.key));
+            let layers = under.iter().filter_map(|n| on.stamps.get(n));
+            let layers = layers.map(|shown| (shown.order, read(shown).copied()).into());
+            for gone in picture::layers_gone(&layers.collect::<Vec<_>>(), order) {
+                on.stamps.remove(&under[gone]);
+                io.stamp(vt, &picture::delete(under[gone]));
             }
+            on.stayed.extend(under);
+            on.stayed.retain(|stamp| on.stamps.contains_key(stamp));
             let number = on.free_stamp(&mut self.state.next_stamp);
             let store = picture::store(number, &stamp.pixels());
             let bytes = store.len() + AT_CELL_BYTES;
@@ -677,6 +685,7 @@ impl Pictures {
             let mut others = self.state.screens.iter().flat_map(|screen| screen.images.values());
             if !others.any(|other| other.key == image.key) {
                 store().remove(self.terminal, image.key);
+                self.read.remove(&image.key);
             }
         }
     }
@@ -728,6 +737,7 @@ impl Pictures {
     fn drop_unkept(&mut self) {
         let images = self.state.screens.iter().flat_map(|screen| screen.images.values());
         let keys: BTreeSet<PictureKey> = images.map(|image| image.key).collect();
+        self.read.retain(|key, _| keys.contains(key));
         let mut store = store();
         let gone: Vec<PictureKey> = store
             .of(self.terminal)
@@ -743,22 +753,6 @@ impl Pictures {
 impl Drop for Pictures {
     fn drop(&mut self) {
         store().forget(self.terminal);
-    }
-}
-
-impl Loading {
-    /// Takes the next part; one that is refused keeps nothing.
-    fn take(&mut self, part: &[u8], room: usize) {
-        if self.refused.is_none() {
-            if !base64::decode_onto(part, &mut self.data) {
-                self.refused = Some(command::BAD_DATA.into());
-            } else if self.data.len() > room.min(PICTURE_MAX_BYTES) {
-                self.refused = Some(command::TOO_LARGE.into());
-            }
-        }
-        if self.refused.is_some() {
-            self.data = Vec::new();
-        }
     }
 }
 

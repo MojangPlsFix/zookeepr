@@ -11,7 +11,7 @@ use std::sync::Arc;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{
     AgentStatus, EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermKind, TermState, TerminalRec,
-    Worktree,
+    WaitsFor, Worktree,
 };
 
 use super::groups::Choices;
@@ -19,6 +19,7 @@ use super::path::{PathStyle, normalize};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
 use crate::agent::typed;
+use crate::git::{find, resolve};
 use crate::status::same_turn;
 use crate::store::{DEBOUNCE_MS, Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
 
@@ -192,7 +193,7 @@ impl<I: FnMut() -> u32> Service<I> {
     /// `project add`. The path (relative to home or `~/…` as typed, [`Workspace::resolve_path`]) must be an
     /// existing directory. Without `folder`, the caller resolves the
     /// repository first ([`Service::add_git_project`]); here the request is refused with `not_a_repo` and the
-    /// `--folder` hint.
+    /// `--folder` hint. A repository added as a folder stays one.
     pub fn add_project(
         &mut self,
         path: &str,
@@ -207,14 +208,23 @@ impl<I: FnMut() -> u32> Service<I> {
             ));
         }
         if !folder {
-            return Err(
-                ErrorBody::new(ErrorCode::NotARepo, format!("{root} is not a git repository"))
-                    .with_hint("pass --folder to add a plain folder"),
-            );
+            return Err(resolve::no_repository(root.as_str()));
         }
+        let waits_for = (!find::is_main_checkout(Path::new(root.as_str()))).then_some(WaitsFor::Repository);
+        self.add_folder(root.as_str(), name, waits_for)
+    }
+
+    /// The folder at `root` as a project that lacks `waits_for` to be a git project.
+    pub fn add_folder(
+        &mut self,
+        root: &str,
+        name: Option<&str>,
+        waits_for: Option<WaitsFor>,
+    ) -> Result<Outcome<ProjectView>, ErrorBody> {
         let style = self.ws.style();
         self.apply(Durability::Sync, |ws, ids| {
-            let AddOutcome { project, events, .. } = ws.add_folder(root.as_str(), name, ids, |p| physical(style, p))?;
+            let AddOutcome { project, events, .. } =
+                ws.add_waiting_folder(root, waits_for, name, ids, |p| physical(style, p))?;
             Ok((project, events))
         })
     }
@@ -227,6 +237,11 @@ impl<I: FnMut() -> u32> Service<I> {
             let AddOutcome { project, events, .. } = ws.add_git(repo, name, ids, |p| physical(style, p))?;
             Ok((project, events))
         })
+    }
+
+    /// [`Workspace::settle_folder`].
+    pub fn settle_folder(&mut self, root: &str, said: &Result<GitRoot, WaitsFor>) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| Ok(((), ws.settle_folder(root, said))))
     }
 
     pub fn list_projects(&self) -> Vec<ProjectView> {

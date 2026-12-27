@@ -51,7 +51,7 @@ More commands:
     zookeepr terminal send t_… "text" [--no-enter] [--force]
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
     zookeepr terminal rename t_… NAME  |  terminal move t_… PLACE      "" brings the program's title back; 0 is the first tab
-    zookeepr terminal close t_… [--force]        kills its processes and removes the tab
+    zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
     zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
     zookeepr worktree rename W NAME  |  worktree move W --group G | --order PLACE
     zookeepr worktree remove W [--force] [--delete-branch]
@@ -69,8 +69,9 @@ More commands:
     zookeepr skill install|remove [--target claude|agents]   install or remove the skill stub that points here
     zookeepr errors [--json]             zookeepr's own errors and crashes, with the log lines around each, as text;
                                           `--clear` empties the list: only when the user asked or they are dealt with
-    zookeepr core status|stop|restart    the daemon itself; `stop` ends every agent's run, though they come back at the
-                                         next start, and with `--no-resume` for good, so only the user does that
+    zookeepr core status|stop|restart    the daemon itself; `restart` keeps the terminals running; `stop` ends every agent's
+                                         run, though they come back at the next start, and with `--no-resume` for good,
+                                         so only the user does that
 
 `agent wait` returns when an agent ends its turn: `reason` is `done` or `error` (a result), `blocked` (it needs
 a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` counts results. It also returns after
@@ -108,7 +109,7 @@ work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in 
 Exit 1 carries `error.code`: `bad_request`, `project_not_found`, `worktree_not_found`, `group_not_found`,
 `terminal_not_found`, `not_in_worktree`, `not_in_project` (hint `zookeepr project add <path>`), `ambiguous` (the hint lists the candidates), `conflict`, `busy` (an agent
 is working or blocked: needs `--force`), `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo` (add it
-with `--folder`), `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`,
+with `--folder`; without git on the machine every directory is added as a folder), `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`,
 `locked_worktree`, `is_main_worktree`, `caller_inside` (you run inside the worktree you are removing),
 `git_missing`, `git_too_old`, `git_failed`, `harness_not_found`, `prompt_too_long`, `prompt_unencodable`,
 `spawn_failed`, `input_overflow`, `usage_disabled`, `update_failed` (the rows of `result` say why), `not_available` (no zookeepr app is connected,

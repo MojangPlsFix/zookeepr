@@ -32,6 +32,29 @@ fn key(n: u8) -> PictureKey {
     PictureKey([n; 16])
 }
 
+/// Picture `n` at a place of its own.
+fn alone(n: u8, size: Size) -> Want {
+    let spot = ([n.into(); 4], 0);
+    Want {
+        key: key(n),
+        size,
+        spot,
+    }
+}
+
+/// Picture `n` where all of these are.
+fn stacked(n: u8) -> Want {
+    let spot = ([0; 4], 0);
+    Want { spot, ..alone(n, SIZE) }
+}
+
+/// `wants` of terminal `t` in environments, the highest first, as one paint.
+fn paint_wants(pictures: &mut Pictures<u32>, wants: &[(usize, Want)]) -> Vec<Option<u32>> {
+    let before = pictures.begin_paint();
+    let want = |(env, want): &(usize, Want)| pictures.want(*env, "t", *want, false, &before);
+    wants.iter().map(want).collect()
+}
+
 fn part(all: usize, data: &[u8]) -> PicturePart {
     PicturePart {
         format: PictureFormat::Rgba,
@@ -44,9 +67,8 @@ fn part(all: usize, data: &[u8]) -> PicturePart {
 
 /// What a view of terminal `t` in environment `env` paints.
 fn paint(pictures: &mut Pictures<u32>, env: usize, wants: &[(u8, Size)]) -> Vec<Option<u32>> {
-    pictures.begin_paint();
-    let want = |(n, size): &(u8, Size)| pictures.want(env, "t", key(*n), *size);
-    wants.iter().map(want).collect()
+    let wants: Vec<(usize, Want)> = wants.iter().map(|&(n, size)| (env, alone(n, size))).collect();
+    paint_wants(pictures, &wants)
 }
 
 fn asked(pictures: &mut Pictures<u32>, now: Instant) -> Vec<(usize, u8, u32)> {
@@ -167,16 +189,16 @@ fn an_answer_that_does_not_add_up_ends_it() {
 #[test]
 fn a_lost_link_starts_over() {
     let (mut pictures, now) = (Pictures::default(), Instant::now());
-    pictures.begin_paint();
-    for (env, n) in [(0, 1), (1, 1), (0, 2)] {
-        pictures.want(env, "t", key(n), SIZE);
-    }
+    paint_wants(
+        &mut pictures,
+        &[(0, 1), (1, 1), (0, 2)].map(|(env, n)| (env, alone(n, SIZE))),
+    );
     pictures.asks(now);
     pictures.arrived(0, key(1), Some(&part(4, &[1, 2])), now);
     pictures.arrived(1, key(1), Some(&part(4, &[1, 2])), now);
     pictures.asks(now);
     pictures.link_lost(0);
-    assert_eq!(asked(&mut pictures, now), [(0, 1, 0)], "the other link goes on");
+    assert_eq!(asked(&mut pictures, now), [(0, 2, 0)], "the other link goes on");
     pictures.arrived(1, key(1), Some(&part(4, &[3, 4])), now);
     let job = pictures.next_job().expect("the other link's");
     assert_eq!((job.id.env, &job.file.data[..]), (1, &[1, 2, 3, 4][..]));
@@ -257,7 +279,7 @@ fn an_animation_shows_while_it_plays() {
     let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
     let mut shown = 0;
     for frame in 0..100u8 {
-        let stack = (frame..=frame + 3).map(|n| (key(n), SIZE));
+        let stack = (frame..=frame + 3).map(stacked);
         let there = pictures.paint(0, "t", stack);
         shown += usize::from(there.iter().any(Option::is_some));
         for ask in pictures.asks(now) {
@@ -274,7 +296,7 @@ fn an_animation_shows_while_it_plays() {
 #[test]
 fn the_highest_comes_first_and_the_others_follow() {
     let (mut pictures, now) = (Pictures::<u32>::default(), Instant::now());
-    let all = [1, 2, 3].map(|n| (key(n), SIZE));
+    let all = [1, 2, 3].map(stacked);
     for n in [3, 2, 1] {
         pictures.paint(0, "t", all.into_iter());
         assert_eq!(asked(&mut pictures, now), [(0, n, 0)]);
@@ -376,9 +398,7 @@ fn parts_of_pictures_have_a_limit() {
     assert_eq!(asked(&mut pictures, now), [(0, 7, 10 << 10)]);
     pictures.arrived(0, key(7), Some(&part(30 * KIB, &third)), now);
     // Two at once are more than there is room for: neither starts over.
-    pictures.begin_paint();
-    pictures.want(0, "t", key(7), SIZE);
-    pictures.want(1, "t", key(1), SIZE);
+    paint_wants(&mut pictures, &[(0, alone(7, SIZE)), (1, alone(1, SIZE))]);
     assert_eq!(asked(&mut pictures, now), [(0, 7, 20 << 10), (1, 1, 0)]);
     pictures.arrived(1, key(1), Some(&part(30 * KIB, &third)), now);
     assert_eq!(asked(&mut pictures, now), [(1, 1, 10 << 10)]);
@@ -388,30 +408,23 @@ fn parts_of_pictures_have_a_limit() {
     assert!(pictures.next_job().is_some());
 }
 
-/// The same for pictures that all stay on the screen, each new one before the others.
+/// Pictures that all stay on the screen, each new one above the others: the one that is on its way goes on, so there are never
+/// parts of many.
 #[test]
-fn parts_of_pictures_on_the_screen_have_a_limit() {
+fn a_picture_that_is_on_its_way_goes_on() {
     let (mut pictures, now) = (small(), Instant::now());
     let third = part(30 * KIB, &vec![0; 10 * KIB]);
-    for n in 1..=9 {
+    for (parts, n) in (1..=9).enumerate() {
         let wants: Vec<(u8, Size)> = (1..=n).rev().map(|n| (n, SIZE)).collect();
         paint(&mut pictures, 0, &wants);
-        assert_eq!(asked(&mut pictures, now), [(0, n, 0)]);
-        pictures.arrived(0, key(n), Some(&third), now);
-        let coming = pictures.files.values().map(|file| match file {
-            Kept::Coming { data, .. } => data.len(),
-            _ => 0,
-        });
-        assert!(coming.sum::<usize>() <= 48 * KIB, "{n}");
-        assert_eq!(
-            asked(&mut pictures, now),
-            [(0, n, 10 << 10)],
-            "the first of them goes on"
-        );
-        pictures.asked.clear();
+        // The first; then the highest of those that came by then; then of those that wait longer than the new ones.
+        let one = [1, 4, 3][parts / 3];
+        assert_eq!(asked(&mut pictures, now), [(0, one, (parts as u32 % 3) * (10 << 10))]);
+        pictures.arrived(0, key(one), Some(&third), now);
+        if let Some(job) = pictures.next_job() {
+            pictures.made(&job, Some(1));
+        }
     }
-    let left = |n: u8| pictures.files.contains_key(&Id { env: 0, key: key(n) });
-    assert!(left(9) && left(8) && !left(1), "the last in line go");
 }
 
 /// Which file goes: one whose pixels are made before one that still waits for them, and never the one of which a part came.
@@ -556,10 +569,11 @@ fn a_flood_of_names_is_forgotten() {
     let mut name = |pictures: &mut Pictures<u32>, n: u32, envs: usize| {
         let mut name = [0; 16];
         name[..4].copy_from_slice(&n.to_be_bytes());
-        pictures.begin_paint();
-        for env in 0..envs {
-            pictures.want(env, "t", PictureKey(name), SIZE);
-        }
+        let want = Want {
+            key: PictureKey(name),
+            ..alone(0, SIZE)
+        };
+        paint_wants(pictures, &(0..envs).map(|env| (env, want)).collect::<Vec<_>>());
         pictures.asks(now);
         for env in 0..envs {
             pictures.arrived(env, PictureKey(name), None, now);
@@ -577,10 +591,10 @@ fn a_flood_of_names_is_forgotten() {
     for n in 1..2 * KNOWN_MAX as u32 {
         assert!(name(&mut pictures, n, 2) <= KNOWN_MAX + 2);
     }
-    pictures.begin_paint();
-    for n in 0..=255 {
-        pictures.want(0, "t", key(n), SIZE);
-        pictures.want(0, "t", key(n), (1, 1));
-    }
+    let wants = (0..=255).flat_map(|n| [(0, alone(n, SIZE)), (0, alone(n, (1, 1)))]);
+    paint_wants(&mut pictures, &wants.collect::<Vec<_>>());
     assert_eq!(pictures.wanted.len(), WANTED_MAX);
 }
+
+#[path = "play_tests.rs"]
+mod play;

@@ -2,8 +2,10 @@
 //! `worktree.list` and every refresh apply to the workspace model, and the refresh triggers (OSC 133 D, OSC 7,
 //! the apps' `app.view`s, the 60 s fallback) on the daemon clock and timer thread. IO shell: the
 //! decisions live in `git::{resolve, list, refresh}`; folder projects never reach it (D37). Worktree create, remove
-//! and branch inspection (M2.P1, P6, P9) are in `worktree`.
+//! and branch inspection (M2.P1, P6, P9) are in `worktree`, a machine without git and folders that become git projects in
+//! `folders`.
 
+mod folders;
 pub(super) mod worktree;
 
 use std::collections::{HashMap, HashSet};
@@ -18,7 +20,7 @@ use super::Shared;
 use crate::exec::{self, ExecRequest};
 use crate::git::porcelain::Worktree;
 use crate::git::refresh::{Due, Focus, Outcome, Scope, Triggers};
-use crate::git::{Mode, Refresher, Runner, list, resolve, script};
+use crate::git::{Mode, Refresher, Runner, find, list, resolve, script};
 use crate::model::{GitRoot, Outcome as Changed, PathStyle, Workspace, contains, normalize};
 use crate::term::ExitWait;
 
@@ -97,10 +99,29 @@ impl Git {
             .ok_or_else(|| ErrorBody::new(ErrorCode::GitFailed, "git worktree list printed no usable listing"))
     }
 
+    /// The repository `dir` is in and the listing of its worktrees; `not_a_repo` when it is in none, or in that of the home
+    /// folder ([`find::only_home`]).
+    fn repository(&self, shared: &Shared, dir: &str) -> Result<(GitRoot, Vec<Worktree>), ErrorBody> {
+        let top = resolve::work_tree(dir, (self.run)(resolve::resolve_request(dir)))?;
+        if find::only_home(Path::new(&top), Path::new(dir), Path::new(&shared.info.env.home)) {
+            return Err(resolve::no_repository(dir));
+        }
+        let listing = self.listing(&top)?;
+        let root = list::main_checkout(&listing)
+            .ok_or_else(|| resolve::bare(dir))?
+            .to_owned();
+        let default_branch = (self.run)(resolve::default_branch_request(&root))
+            .ok()
+            .filter(|out| out.code == Some(0))
+            .and_then(|out| resolve::default_branch(out.stdout.as_bytes()));
+        Ok((GitRoot { root, default_branch }, listing))
+    }
+
     /// `project.add` without `--folder` (M2.G2, P7): G2 finds the work tree, the G3 listing names the main
     /// checkout (so a path inside a linked worktree resolves to it) and G8 the default branch. The project is
     /// added idempotently on its main checkout, durably, with the listing applied; statuses follow from a
-    /// refresh. No model lock is held while git runs.
+    /// refresh. No model lock is held while git runs. Without a git that can be used it is a folder project
+    /// ([`Git::add_without_git`]).
     pub(crate) fn add(
         &self,
         shared: &Shared,
@@ -119,24 +140,23 @@ impl Git {
                 format!("{dir} is not an existing directory"),
             ));
         }
-        let top = resolve::work_tree(dir.as_str(), (self.run)(resolve::resolve_request(dir.as_str())))?;
-        let listing = self.listing(&top)?;
-        let main = list::main_checkout(&listing)
-            .ok_or_else(|| resolve::bare(dir.as_str()))?
-            .to_owned();
-        let default_branch = (self.run)(resolve::default_branch_request(&main))
-            .ok()
-            .filter(|out| out.code == Some(0))
-            .and_then(|out| resolve::default_branch(out.stdout.as_bytes()));
-        let repo = GitRoot {
-            root: main,
-            default_branch,
+        let (repo, listing) = match self.repository(shared, dir.as_str()) {
+            Ok(found) => found,
+            Err(err) => {
+                return match folders::lacking(err.code) {
+                    Some(lacking) => Self::add_without_git(shared, dir.as_str(), name, lacking),
+                    None => Err(err),
+                };
+            }
         };
         let mut guard = shared.projects.lock();
         let Some(model) = guard.as_mut() else {
             return Err(shared.no_model());
         };
         let mut added = model.add_git_project(&repo, name)?;
+        // A folder project there is one of git's now.
+        let settled = model.settle_folder(added.value.project.root.as_str(), &Ok(repo))?;
+        added.events.extend(settled.events);
         let project = added.value.project.clone();
         let closed = match model.sync_worktrees(project.id.as_str(), &list::listed(&listing)) {
             Ok(synced) => {
@@ -304,6 +324,9 @@ impl Git {
     /// Before `worktree.list`: with `refresh`, every covered git project is refreshed (an explicit request,
     /// focused or not); otherwise only those this run has not listed yet (G3 on load).
     pub(crate) fn before_list(&self, shared: &Shared, project: Option<&str>, refresh: bool) {
+        if refresh {
+            self.settle(shared, &folders::waiting(shared, project));
+        }
         let mut roots = Self::roots(shared, project);
         if !refresh {
             let listed = lock(&self.listed);
@@ -363,6 +386,7 @@ impl Git {
 
     /// OSC 133 D: a command finished in terminal `id`, or its agent changed state (D36); its worktree is refreshed.
     pub(crate) fn command_finished(&self, id: &TermId) {
+        self.settle_after_command(id);
         self.event(id, None);
     }
 
@@ -376,6 +400,9 @@ impl Git {
     /// this run has not listed yet are listed too (G3 on load).
     pub(crate) fn view_changed(&self, shared: &Shared) {
         let focused = shared.hub.focused();
+        if !focused.is_empty() {
+            self.settle_soon(folders::waiting(shared, None));
+        }
         let (focus, unlisted) = {
             let guard = shared.projects.lock();
             let Some(model) = guard.as_ref() else { return };

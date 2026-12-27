@@ -19,7 +19,7 @@ use zookeepr_proto::worktree::{
     Branches, WorktreeBranches, WorktreeCreate, WorktreeCreated, WorktreeRemove, WorktreeRemoved,
 };
 
-use super::{Git, Scope, lock};
+use super::{Git, Scope, folders, lock};
 use crate::core::app;
 use crate::core::dispatch::LongOp;
 use crate::core::list_order::RecordReply;
@@ -32,7 +32,7 @@ use crate::ipc::agent_update;
 use crate::ipc::conn::{ClientQueue, encode};
 use crate::ipc::hub::{ClientId, Work};
 use crate::ipc::server::Shared;
-use crate::model::{PathStyle, Workspace, contains, normalize};
+use crate::model::{PathStyle, Workspace, contains, no_worktrees, normalize};
 use crate::term::ExitWait;
 use crate::worktree::{self, branches, create, remove, select};
 
@@ -76,8 +76,8 @@ fn place(ws: &Workspace, caller: &Caller) -> Option<EnvPath> {
         .or_else(|| caller.cwd.as_deref().and_then(|cwd| ws.normalize_path(cwd).ok()))
 }
 
-/// The git project a create targets: `project`, else the one holding the caller. A folder project is `not_a_repo`
-/// (R13).
+/// The git project a create targets: `project`, else the one holding the caller. A folder project is refused with
+/// what it lacks (R13).
 fn target_project(ws: &Workspace, project: Option<&str>, caller: &Caller) -> Result<(ProjectId, String), ErrorBody> {
     let at = match project {
         Some(reference) => ws.resolve(reference)?,
@@ -97,10 +97,7 @@ fn target_project(ws: &Workspace, project: Option<&str>, caller: &Caller) -> Res
     };
     let p = &ws.projects[at];
     if p.kind != ProjectKind::Git {
-        return Err(ErrorBody::new(
-            ErrorCode::NotARepo,
-            format!("{} is a folder project, not a git repository", p.name),
-        ));
+        return Err(no_worktrees(p));
     }
     Ok((p.id.clone(), p.root.as_str().to_owned()))
 }
@@ -156,6 +153,7 @@ impl Git {
         caller: &Caller,
         by: &Creator,
     ) -> Result<Value, ErrorBody> {
+        self.settle(shared, &folders::waiting(shared, params.project.as_deref()));
         let (project, root, style) = {
             let guard = shared.projects.lock();
             let ws = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();

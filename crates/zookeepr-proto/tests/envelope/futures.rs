@@ -181,6 +181,10 @@ fn table() -> Vec<Message> {
                 "groups":[{"name":"g","icon":{"image":"/i.png"}}]}),
             &[("ProjectKind", "/kind"), ("Icon", "/icon"), ("Icon", "/groups/0/icon")],
         ),
+        message::<ProjectView>(
+            json!({"env":"native","id":"p_1","name":"z","root":"/z","kind":"folder","order":0,"waits_for":"git"}),
+            &[("WaitsFor", "/waits_for")],
+        ),
         message::<WorktreeRemoved>(
             json!({"removed":true,"terminals_closed":[],"branch":"b","branch_deleted":false,
                 "branch_kept_reason":"not_merged"}),

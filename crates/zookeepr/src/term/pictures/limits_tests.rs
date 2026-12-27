@@ -1,5 +1,7 @@
 //! What a program can make of the limits: every size and count it chooses, as often as it likes.
 
+use zookeepr_proto::picture::{LAYERS_MAX, OFFER_MAX, PICTURE_MAX_BYTES};
+
 use super::*;
 use crate::core::holder_proto::{self, MAX_PAYLOAD};
 
@@ -152,12 +154,22 @@ fn an_animation_leaves_a_few_frames() {
     for n in 1..=300 {
         rig.send("a=T,f=100,q=2,c=3,r=2,C=1", &png(n, 9));
         let widths: Vec<u32> = rig.drawn().iter().map(|(width, _)| *width).collect();
+        // The newest, and one on offer for as long as it may wait.
         let first = n.saturating_sub(LAYERS_MAX as u32 - 1).max(1);
-        assert_eq!(widths, (first..=n).collect::<Vec<_>>());
+        let offer = if n > 1 + OFFER_MAX as u32 {
+            OFFER_MAX as u32 - 2
+        } else {
+            1
+        };
+        let mut left: Vec<u32> = (first..=n).collect();
+        if !left.contains(&offer) {
+            left.insert(0, offer);
+        }
+        assert_eq!(widths, left);
     }
     assert_eq!(
         (rig.kept(), rig.vt.stamps().expect("stamps").len()),
-        (LAYERS_MAX, LAYERS_MAX)
+        (LAYERS_MAX + 1, LAYERS_MAX + 1)
     );
     // Others: of another z, size or place, within the cells too.
     for (n, keys) in ["z=1,c=3,r=2", "c=3,r=3", "c=2,r=2", "c=3,r=2,X=2", "c=3,r=2,Y=2"]
@@ -165,26 +177,63 @@ fn an_animation_leaves_a_few_frames() {
         .enumerate()
     {
         rig.send(&format!("a=T,f=100,q=2,C=1,{keys}"), &png(400, 9));
-        assert_eq!(rig.widths().len(), LAYERS_MAX + 1 + n, "{keys}");
+        assert_eq!(rig.widths().len(), LAYERS_MAX + 2 + n, "{keys}");
     }
     rig.feed(b"\x1b[C");
     rig.send("a=T,f=100,q=2,c=3,r=2,C=1", &png(400, 9));
     rig.feed(b"\x1b[D\x1b[A");
     rig.send("a=T,f=100,q=2,c=3,r=2,C=1", &png(400, 9));
-    assert_eq!(rig.widths().len(), LAYERS_MAX + 7);
+    assert_eq!(rig.widths().len(), LAYERS_MAX + 8);
     // Still there once the text went up into the scrollback; the next ones are elsewhere then.
     rig.feed(b"\x1b[8;1H\r\n\r\n\x1b[H\x1b[B");
     rig.send("a=T,f=100,q=2,c=3,r=2,C=1", &png(500, 9));
-    assert_eq!(rig.vt.stamps().expect("stamps").len(), LAYERS_MAX + 8);
+    assert_eq!(rig.vt.stamps().expect("stamps").len(), LAYERS_MAX + 9);
+}
+
+/// What a viewer reads of an animation stays until it has it, however many frames come meanwhile, and what it shows until two
+/// newer ones were read.
+#[test]
+fn a_frame_that_is_read_stays() {
+    let mut rig = Rig::new();
+    // Each has two parts.
+    let frame = |rig: &mut Rig, n: u32| {
+        rig.send(
+            &format!("a=T,f=24,q=2,c=3,r=2,C=1,s={n},v=100"),
+            &vec![0; n as usize * 300],
+        );
+    };
+    let mut read: Vec<u32> = Vec::new();
+    for round in 0..4 {
+        let first = 220 + 50 * round;
+        frame(&mut rig, first);
+        let one = drawn(&mut rig.vt).last().expect("a frame").key;
+        rig.pictures.part(one, 0).expect("the first part");
+        for later in 1..20 {
+            frame(&mut rig, first + later);
+            let widths = rig.widths();
+            let shown = &read[read.len().saturating_sub(2)..];
+            assert!(
+                shown.iter().chain([&first]).all(|n| widths.contains(n)),
+                "{first} after {later}"
+            );
+        }
+        rig.pictures.part(one, PICTURE_PART_MAX as u32).expect("the rest");
+        read.push(first);
+        frame(&mut rig, first + 20);
+        let widths = rig.widths();
+        let left: Vec<u32> = read.iter().copied().filter(|n| widths.contains(n)).collect();
+        assert_eq!(left, read[read.len().saturating_sub(2)..]);
+        assert!(widths.len() <= LAYERS_MAX + 4, "{widths:?}");
+    }
 }
 
 /// The frames under a new one are found while other pictures come between, up to a number of them.
 #[test]
 fn frames_are_found_among_others() {
-    for (between, stay) in [(LAYERS_AMONG - 3, LAYERS_MAX), (LAYERS_AMONG - 2, LAYERS_MAX + 1)] {
+    for (between, stay) in [(LAYERS_AMONG, LAYERS_MAX + 1), (LAYERS_AMONG + 1, LAYERS_MAX + 2)] {
         let mut rig = Rig::new();
         rig.send("a=t,f=100,q=2,i=1", &png(10, 20));
-        for _ in 0..LAYERS_MAX {
+        for _ in 0..=LAYERS_MAX {
             rig.send("a=p,i=1,q=2,C=1", b"");
         }
         for z in 1..=between {

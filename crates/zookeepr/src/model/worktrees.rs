@@ -8,11 +8,12 @@
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::model::{
-    EnvPath, GitStatus, Project, ProjectEvent, ProjectKind, TermId, Worktree, WorktreeMeta, worktree_id,
+    EnvPath, GitStatus, Project, ProjectEvent, ProjectKind, TermId, WaitsFor, Worktree, WorktreeMeta, worktree_id,
 };
 
 use super::path::{base_name, dedupe_key, normalize};
 use super::workspace::Workspace;
+use crate::git::resolve;
 use crate::worktree::select;
 
 /// A repository's main checkout, as project resolution found it.
@@ -57,11 +58,23 @@ pub struct SyncOutcome {
     pub events: Vec<ProjectEvent>,
 }
 
-fn not_a_repo(project: &Project) -> ErrorBody {
+/// Why the folder project `project` has no worktrees but itself.
+pub(crate) fn no_worktrees(project: &Project) -> ErrorBody {
+    let name = &project.name;
+    let (why, hint) = match project.waits_for {
+        Some(WaitsFor::Git) => return resolve::missing(),
+        Some(WaitsFor::NewerGit) => return resolve::too_old(),
+        Some(WaitsFor::Repository) => ("no git repository", "run `git init` there"),
+        Some(WaitsFor::Unknown) | None => (
+            "a plain folder",
+            "if it is a git repository, add it again with `zookeepr project add` and without --folder",
+        ),
+    };
     ErrorBody::new(
         ErrorCode::NotARepo,
-        format!("{} is a folder project, not a git repository", project.name),
+        format!("{name} is {why}. Worktrees need a git repository."),
     )
+    .with_hint(hint)
 }
 
 /// Where [`Workspace::in_a_worktree`] admits a directory.
@@ -247,7 +260,7 @@ impl Workspace {
         let p = self.resolve(reference)?;
         let project = &self.projects[p];
         if project.kind == ProjectKind::Folder {
-            return Err(not_a_repo(project));
+            return Err(no_worktrees(project));
         }
         let style = self.style();
         let mut found: Vec<(String, EnvPath, &Listed)> = Vec::with_capacity(listed.len());
@@ -376,7 +389,7 @@ impl Workspace {
         let (p, w) = self.resolve_worktree(reference)?;
         let project = &self.projects[p];
         if project.kind == ProjectKind::Folder {
-            return Err(not_a_repo(project));
+            return Err(no_worktrees(project));
         }
         let slot = self.facts.entry(project.worktrees[w].path.clone()).or_default();
         if slot.status == status {

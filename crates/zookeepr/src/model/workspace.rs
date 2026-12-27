@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::ProjectId;
 use zookeepr_proto::model::{
-    EnvId, EnvPath, Project, ProjectEvent, ProjectKind, ProjectView, TermId, TerminalRec, WorktreeMeta, worktree_id,
+    EnvId, EnvPath, Project, ProjectEvent, ProjectKind, ProjectView, TermId, TerminalRec, WaitsFor, WorktreeMeta,
+    worktree_id,
 };
 use zookeepr_proto::statefile::StateFile;
 
@@ -72,6 +73,13 @@ fn split_at_dotdot(style: PathStyle, path: &str) -> Option<(&str, &str)> {
         }
         start = end + 1;
     }
+}
+
+/// What a project is added as.
+enum Kind {
+    /// With its default branch.
+    Git(Option<String>),
+    Folder(Option<WaitsFor>),
 }
 
 impl Workspace {
@@ -211,8 +219,20 @@ impl Workspace {
         fresh_id: impl FnMut() -> u32,
         physical: impl FnMut(&str) -> Option<String>,
     ) -> Result<AddOutcome, ErrorBody> {
+        self.add_waiting_folder(path, None, name, fresh_id, physical)
+    }
+
+    /// [`Workspace::add_folder`] for one that is a git project as soon as it has what it `waits_for`.
+    pub fn add_waiting_folder(
+        &mut self,
+        path: &str,
+        waits_for: Option<WaitsFor>,
+        name: Option<&str>,
+        fresh_id: impl FnMut() -> u32,
+        physical: impl FnMut(&str) -> Option<String>,
+    ) -> Result<AddOutcome, ErrorBody> {
         let root = self.normalize_path(path)?;
-        self.add(root, ProjectKind::Folder, None, name, fresh_id, physical)
+        self.add(root, Kind::Folder(waits_for), name, fresh_id, physical)
     }
 
     /// `project add` of a repository whose main checkout git resolution (M2.G2) found. Idempotent: a root that
@@ -226,21 +246,13 @@ impl Workspace {
         physical: impl FnMut(&str) -> Option<String>,
     ) -> Result<AddOutcome, ErrorBody> {
         let root = self.normalize_path(&repo.root)?;
-        self.add(
-            root,
-            ProjectKind::Git,
-            repo.default_branch.clone(),
-            name,
-            fresh_id,
-            physical,
-        )
+        self.add(root, Kind::Git(repo.default_branch.clone()), name, fresh_id, physical)
     }
 
     fn add(
         &mut self,
         root: EnvPath,
-        kind: ProjectKind,
-        default_branch: Option<String>,
+        kind: Kind,
         name: Option<&str>,
         mut fresh_id: impl FnMut() -> u32,
         mut physical: impl FnMut(&str) -> Option<String>,
@@ -264,6 +276,10 @@ impl Workspace {
             }
         };
         let order = u32::try_from(self.projects.len()).unwrap_or(u32::MAX);
+        let (kind, default_branch, waits_for) = match kind {
+            Kind::Git(default_branch) => (ProjectKind::Git, default_branch, None),
+            Kind::Folder(waits_for) => (ProjectKind::Folder, None, waits_for),
+        };
         let project = Project {
             id,
             name,
@@ -274,6 +290,7 @@ impl Workspace {
             root: root.clone(),
             kind,
             default_branch,
+            waits_for,
             order,
             worktrees: vec![WorktreeMeta {
                 hidden: false,
@@ -291,6 +308,34 @@ impl Workspace {
             created: true,
             events,
         })
+    }
+
+    /// What git said about the folder project at `root`: when it is the main checkout of a repository, it is a git project
+    /// from now on, under its id and with its terminals; else what it still waits for. Nothing changes for any other
+    /// project, nor for one git knows under another path (a link to the checkout).
+    pub fn settle_folder(&mut self, root: &str, said: &Result<GitRoot, WaitsFor>) -> Vec<ProjectEvent> {
+        if let Ok(found) = said
+            && self
+                .normalize_path(&found.root)
+                .map_or(true, |main| main.as_str() != root)
+        {
+            return Vec::new();
+        }
+        let folder = |p: &&mut Project| p.kind == ProjectKind::Folder && p.root.as_str() == root;
+        let Some(project) = self.projects.iter_mut().find(folder) else {
+            return Vec::new();
+        };
+        match said {
+            Ok(found) => {
+                project.kind = ProjectKind::Git;
+                project.default_branch.clone_from(&found.default_branch);
+                project.waits_for = None;
+            }
+            Err(waits_for) if project.waits_for == Some(*waits_for) => return Vec::new(),
+            Err(waits_for) => project.waits_for = Some(*waits_for),
+        }
+        let project = project.clone();
+        vec![self.upsert(&project)]
     }
 
     /// `project remove`: forgets the project, its worktrees and its terminal records; nothing on disk is touched.

@@ -318,9 +318,9 @@ impl Terminal {
         placements(self.raw_terminal(), |_| true)
     }
 
-    /// Those from image `first` on that the active screen shows at cells, by their numbers, and what each says.
-    pub fn stamps_from(&self, first: u32) -> Result<Vec<(Placed, Stamp)>, Error> {
-        let placed = placements(self.raw_terminal(), |image| image >= first)?;
+    /// Those of the images `wanted` that the active screen shows at cells, by their numbers, and what each says.
+    pub fn stamps_of(&self, wanted: impl Fn(u32) -> bool) -> Result<Vec<(Placed, Stamp)>, Error> {
+        let placed = placements(self.raw_terminal(), wanted)?;
         let shown = placed.into_iter().filter(|placed| placed.at.is_some());
         let read = |placed: Placed| Some((placed, Stamp::read(&pixels(self.raw_terminal(), placed.image)?)?));
         Ok(shown.filter_map(read).collect())
