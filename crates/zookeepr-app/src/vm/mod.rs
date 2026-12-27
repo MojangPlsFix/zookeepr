@@ -25,6 +25,7 @@ pub mod env_chooser;
 pub mod env_look;
 pub mod env_snapshot;
 pub mod errors;
+pub mod files;
 pub mod filter;
 pub mod find;
 pub mod folder;

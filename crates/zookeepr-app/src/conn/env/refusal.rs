@@ -94,6 +94,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::PutFile { .. } => TERMINAL_PUT_FILE,
         Pending::PutPart { .. } => TERMINAL_PUT_PART,
         Pending::Picture { .. } => TERMINAL_PICTURE,
+        Pending::Files(ask) => ask.method(),
         Pending::Errors => ERRORS_LIST,
         Pending::Fire(method) => method,
     }
