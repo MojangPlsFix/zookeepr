@@ -34,6 +34,7 @@ must_include = [
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
   "crates/zookeepr-app/src/editor_plan.rs",  # which editor, and what it is told
   "crates/zookeepr-app/src/open_plan.rs",  # which program opens a file
+  "crates/zookeepr-app/src/editor_plan.rs",  # the editor of the setting or the one found, and how it takes a line
   "crates/zookeepr-app/src/signal.rs",     # a change told from another thread to the UI thread
   "crates/zookeepr-app/src/icons.rs",      # chrome icon assets and font-outline SVG export
   "crates/zookeepr/src/store/**/*.rs",

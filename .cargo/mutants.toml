@@ -54,6 +54,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
   "crates/zookeepr-app/src/open_plan.rs",  # which program opens a file
+  "crates/zookeepr-app/src/editor_plan.rs",  # the editor of the setting or the one found, and how it takes a line
   "crates/zookeepr-app/src/signal.rs",     # a change told from another thread to the UI thread
   "crates/zookeepr-app/src/icons.rs",      # chrome icon assets and font-outline SVG export (pinned by unit tests)
   "crates/zookeepr-app/src/conn/**/*.rs",  # client engine: per-environment protocol state, attach streams, frame decoding, pasted paths (IO shell functions in exclude_re)
