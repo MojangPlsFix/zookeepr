@@ -50,7 +50,7 @@ panic = "unwind"
 [profile.release.package.aws-lc-sys]
 opt-level = "s"
 
-# What runs now and then, built for size: 2.3 MB less in the core and in the Linux app (docs/perf.md "Binary sizes" has the
+# What runs now and then, built for size: 2.6 MB less in the core, 2.3 in the Linux app (docs/perf.md "Binary sizes" has the
 # numbers and how the speed was compared). What a terminal's output goes through stays at 3: `zookeepr-vt`, GPUI with what
 # it shapes and paints with, `png` and the app itself. `just size-check` holds the budgets.
 [profile.release.package]

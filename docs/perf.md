@@ -21,16 +21,16 @@ Over budget for real: the binaries (`zookeepr` 11.61 MB of 10, `zookeepr-app` 41
 
 ## Binary sizes (alpha 7, 2026-12-27)
 
-MB are 10^6 bytes. Alpha 6 as released; now the same code with the size profile of `Cargo.toml` and without GPUI's keyring and
-`notify-rust` (`PATCHES.md`). `just size-check` measures and judges.
+MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `Cargo.toml` and without GPUI's keyring and
+`notify-rust` (`PATCHES.md`); and that with the files and changes of alpha 7 in the core. `just size-check` measures and judges.
 
-| Program | Alpha 6 | Now | Budget |
-|---|---|---|---|
-| `zookeepr`, static musl | 12.07 | 9.81 | 10 |
-| `zookeepr-app`, Linux | 41.40 | 36.90 | 40 |
-| `zookeepr-app.exe` | 27.84 | 26.83 | 25, **1.83 over** |
-| `zookeepr.exe` | 11.00 | 8.34 | none |
-| Linux package, compressed | 23.93 | 21.01 | none |
+| Program | Alpha 6 | Built for size | With the files | Budget |
+|---|---|---|---|---|
+| `zookeepr`, static musl | 12.07 | 9.39 | 9.92 | 10 |
+| `zookeepr-app`, Linux | 41.40 | 36.90 | 36.95 | 40 |
+| `zookeepr-app.exe` | 27.84 | 26.83 | 27.02 | 25, **2.02 over** |
+| `zookeepr.exe` | 11.00 | 7.69 | 8.42 | none |
+| Linux package, compressed | 23.93 | 21.27 | | none |
 
 What took the space in alpha 6 (symbol sizes of an unstripped build, MB):
 
@@ -43,6 +43,8 @@ What took the space in alpha 6 (symbol sizes of an unstripped build, MB):
 |---|---|---|
 | HTTPS, command line, settings, logs, D-Bus, icons, clipboard pictures at `opt-level = "s"` | −0.37 | −2.30 |
 | The core, JSON and the protocol at `"s"` | −1.89 | with the row above |
+| The core itself at `"z"` | −0.35 | |
+| No unwind tables for aws-lc's C code, which calls no Rust | −0.07 | |
 | No keyring, no `notify-rust`: 35 packages, the second zbus | | −2.21 |
 
 Speed, alpha 6's profile against this one, alternating on a busy PC. Instructions and cycles are those in user space, counted by
@@ -50,18 +52,19 @@ the CPU; instructions repeat within 1 %, cycles and times spread by 10 to 20 %:
 
 | | Before | Now |
 |---|---|---|
-| 200 MB of ANSI output through PTY holder and core, instructions | 10.40 G | 10.45 G |
-| The same, cycles (least to most of 6 runs) | 7.5 to 8.7 G | 7.0 to 9.0 G |
-| The same, share of our own code in those cycles (sampled, 3 runs) | 6.9 % | 9.0 % |
+| 200 MB of ANSI output through PTY holder and core, instructions | 10.36 G | 10.43 G |
+| The same, cycles (least to most of 14 runs) | 7.3 to 8.2 G | 7.6 to 9.0 G |
+| The same, share of our own code in those cycles (sampled, 3 runs) | 6.9 % | 11.2 % |
+| The same, wall time | 4.0 to 7.7 s | 4.0 to 9.8 s |
 | App: main thread per full redraw of a 200×60 grid, instructions | 51.2 M | 50.9 M |
 | App: launch to first frame, CPU time | 255 ms | 250 ms |
-| `zookeepr terminal list` with 13 terminals: the core's part, instructions | 0.60 M | 0.69 M (0.02 ms more) |
+| `zookeepr terminal list` with 13 terminals: the core's part, instructions | 0.60 M | 0.75 M (0.04 ms more) |
 
-The two points of our own code are locks that are no longer inlined: half a percent of all CPU time of that path, of which four
-fifths are the kernel's. libghostty-vt, which has the rest, is the same code.
+The four points of our own code are mostly locks that are no longer inlined: 1.6 µs for each 4 KB of output, one percent of all CPU
+time of that path, since four fifths of it are the kernel's. libghostty-vt, which has the rest, is the same code. At `"s"` the core
+loses half of that and is 0.4 MB over its budget.
 
-Tried and not taken: the core itself at `"z"` (0.35 MB less, twice the loss above: the next step should it grow over the budget),
-`"z"` for the libraries (larger than `"s"`), folding identical functions with lld or more rounds of it in
+Tried and not taken: `"z"` for the libraries (larger than `"s"`), folding identical functions with lld or more rounds of it in
 MSVC's linker (under 0.1 MB), compressed fonts (1.6 MB, for 4 MB of memory and a later first frame), relative relocations
 in the app (needs glibc 2.36), and the app's own crate at `"s"`: 3.3 MB less on Linux and on Windows (23.53 MB there), but 4 % more
 instructions for each full redraw.
