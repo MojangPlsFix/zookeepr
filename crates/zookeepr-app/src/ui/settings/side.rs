@@ -8,6 +8,7 @@ use gpui::{
 
 use super::{BODY_SIZE, CELL_HEIGHT, COLUMN_GAP, CONTENT_WIDTH, FILL_INSET, PADDING, SIDE_WIDTH, SettingsView};
 use crate::ui::palette::NO_MATCHES;
+use crate::ui::scrollbar::scrollbar;
 use crate::ui::tabs::keep_focus;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
@@ -21,7 +22,9 @@ const CATEGORIES: &str = "Categories";
 /// The project filter's line (`ui/panel_filter.rs`).
 pub(super) const SEARCH_HEIGHT: f32 = 28.0;
 const SEARCH_MARGIN: f32 = 8.0;
-/// The version among the column's parts.
+/// The column's parts: the search field, the categories and the version.
+pub(super) const SEARCH: usize = 0;
+pub(super) const LIST: usize = 1;
 pub(super) const FOOT: usize = 2;
 
 impl SettingsView {
@@ -45,13 +48,20 @@ impl SettingsView {
                 .child(inside)
                 .into_any_element();
         }
-        side.id("settings.side")
-            .w(px(SIDE_WIDTH))
+        let column = side
+            .id("settings.side")
+            .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.side_scroll)
             .child(div().flex_none().child(search))
             .child(div().flex_none().child(list))
-            .child(self.foot(window, cx))
+            .child(self.foot(window, cx));
+        div()
+            .relative()
+            .flex_none()
+            .w(px(SIDE_WIDTH))
+            .child(column)
+            .child(scrollbar("settings.side.scrollbar", &self.side_scroll))
             .into_any_element()
     }
 
