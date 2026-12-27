@@ -263,3 +263,39 @@ fn a_client_of_a_multiplexer_is_not_lost() {
         assert_eq!(front(nothing.clone()).lost_in_front(), None, "{nothing}");
     }
 }
+
+/// What a stop ends for good: an agent whose session nobody knows, a command, and a shell's program in front; with nothing
+/// resumed also what else comes back. Neither an ended terminal nor a shell at its prompt loses anything.
+#[test]
+fn what_does_not_come_back_is_lost() {
+    let lost = |fields: serde_json::Value, resumes: bool| {
+        let mut info = json!({"id": "t_00000001", "title": "tab", "env": "native", "cwd": "/", "kind": "shell",
+            "running": true, "persistence": "durable"});
+        info.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let info: TerminalInfo = serde_json::from_value(info).unwrap();
+        match info.lost(resumes) {
+            Some(Lost::Agent(name)) => format!("agent {name}"),
+            Some(Lost::Program(name)) => name.to_owned(),
+            None => String::new(),
+        }
+    };
+    for (fields, resumed, not) in [
+        (json!({}), "", ""),
+        (json!({"foreground": "vim"}), "vim", "vim"),
+        (json!({"foreground": "vim", "resumable": true}), "", "vim"),
+        (
+            json!({"harness": "claude", "foreground": "node"}),
+            "agent claude",
+            "agent claude",
+        ),
+        (json!({"harness": "claude", "sessions": 1}), "", "agent claude"),
+        (json!({"kind": "command"}), "tab", "tab"),
+        (json!({"kind": "command", "foreground": "make"}), "make", "make"),
+        (json!({"kind": "command", "running": false}), "", ""),
+    ] {
+        assert_eq!(lost(fields.clone(), true), resumed, "{fields}");
+        assert_eq!(lost(fields.clone(), false), not, "{fields}");
+    }
+}

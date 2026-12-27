@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
+use zookeepr_proto::msg::{Lost, TerminalInfo, TerminalKind};
 
 use crate::vm::close::{Action, Alternate, Dialog, StopResult, stops_with_quit};
 use crate::vm::rail::EnvButton;
@@ -135,24 +135,16 @@ impl Stake {
             stake.programs.extend(named);
             for t in terminals.iter().filter(|t| t.running) {
                 runs = true;
-                let reported = t.status.as_ref().and_then(|s| s.status.harness.as_deref());
-                let agent = status::harness_of(t.harness.as_deref(), reported).is_some();
-                // Without a session the core knows, only what it says comes back does.
-                let back = env.resumes && (t.sessions > 0 || t.resumable);
-                let front = t.lost_in_front();
-                if agent && !back {
-                    stake.agents += 1;
-                } else if agent && t.status.is_none() {
-                    stake.unsure += 1;
-                } else if agent && in_a_turn(t) {
-                    stake.interrupted += 1;
-                } else if !agent && !back && (front.is_some() || t.kind != TerminalKind::Shell) {
-                    stake
-                        .programs
-                        .push(short_name(front.unwrap_or(&t.title), NAME_MAX_CHARS));
-                } else {
-                    rest = true;
-                    returns &= env.resumes;
+                let agent = t.agent().is_some();
+                match t.lost(env.resumes) {
+                    Some(Lost::Agent(_)) => stake.agents += 1,
+                    Some(Lost::Program(name)) => stake.programs.push(short_name(name, NAME_MAX_CHARS)),
+                    None if agent && t.status.is_none() => stake.unsure += 1,
+                    None if agent && in_a_turn(t) => stake.interrupted += 1,
+                    None => {
+                        rest = true;
+                        returns &= env.resumes;
+                    }
                 }
                 // Whatever is in front.
                 stake

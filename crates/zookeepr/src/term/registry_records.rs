@@ -1,5 +1,6 @@
 //! The wire records of the registry's terminals: live (`record`), from an earlier run (`dormant`), and their `upsert` event.
 
+use zookeepr_proto::msg::Lost;
 use zookeepr_proto::terminal::Detached;
 
 use super::*;
@@ -39,17 +40,14 @@ impl Terminals {
         }
     }
 
-    /// The names of the programs that a stop ends and no start brings back.
-    pub fn ending(&self) -> Vec<String> {
+    /// The names of the agents and programs that a stop ends and the next start does not bring back; `resumes`: it resumes
+    /// what it can ([`TerminalInfo::lost`]).
+    pub fn ending(&self, resumes: bool) -> Vec<String> {
         let seen = Processes::default();
         let mut names = Vec::new();
-        for t in self.list_among(&seen).into_iter().filter(|t| t.running) {
-            let comes_back = t.harness.is_some() || t.resumable;
-            match (t.kind, t.lost_in_front()) {
-                (TerminalKind::Shell, Some(front)) if !comes_back => names.push(front.to_owned()),
-                (TerminalKind::Shell, _) => {}
-                (_, _) if !comes_back => names.push(t.title),
-                _ => {}
+        for t in self.list_among(&seen) {
+            if let Some(Lost::Agent(name) | Lost::Program(name)) = t.lost(resumes) {
+                names.push(name.to_owned());
             }
             names.extend(t.jobs);
         }

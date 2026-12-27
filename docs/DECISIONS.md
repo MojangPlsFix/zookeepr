@@ -2749,7 +2749,8 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
     long as something else keeps the distro running. A client of tmux or screen in a tab is no program that is lost: what runs in
     it is its server's, and that is named by itself where it ends. *On Windows* the end of a tab and Quit
     are the same: the job of the terminal ends all that is in it.
-  - *`zookeepr core stop`* cannot ask, so its answer names what ended and does not come back (`ended`).
+  - *`zookeepr core stop`* cannot ask, so its answer names the agents and programs that ended and do not come back (`ended`). It and
+    the question go by one rule (`TerminalInfo::lost`): an agent without a session the core knows does not come back.
   - *Nothing but a stop ends what is detached* (agent; found with it): a holder without terminals ended as soon as its core left or
     an update replaced it, 60 s after the app was closed at the latest, and took a tmux server along. It now stays while something
     detached runs, and looks once a minute. In WSL the core stays too, since only its keeper holds the distro.

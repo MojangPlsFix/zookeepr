@@ -705,3 +705,52 @@ fn project_remove_needs_force_for_a_working_agent_and_keeps_every_file() {
     }
     assert_eq!(repo.git(&repo.root, &["worktree", "list", "--porcelain"]), worktrees);
 }
+
+/// AC-WTREE-28: a core that just started knows no branches, so the first `<project>/<branch>` lists the project, once: a
+/// wrong name asks git no second time, also where git cannot list.
+#[test]
+fn a_branch_names_its_worktree_right_after_the_core_started() {
+    let inst = instance();
+    let (repo, _) = project(&inst, "a");
+    let made = create(&inst, "feat-login", &["--branch", "feat/login"]);
+    let fresh = || {
+        let mut daemon = inst.daemon();
+        daemon.sigterm();
+        daemon.wait_exit(PATIENCE);
+        inst.start_daemon_direct();
+        inst.git_shim_log().len()
+    };
+    let lists = |since: usize| {
+        let log = inst.git_shim_log();
+        let list = |l: &&Value| l["argv"].as_array().unwrap().iter().any(|a| a == "list");
+        log[since..].iter().filter(list).count()
+    };
+
+    let started = fresh();
+    assert_eq!(
+        ok(&inst, &["terminal", "list", "--worktree", "app/feat/login"]),
+        json!([])
+    );
+    for _ in 0..3 {
+        err(
+            &inst,
+            &["terminal", "list", "--worktree", "app/nope"],
+            "worktree_not_found",
+        );
+    }
+    assert_eq!(lists(started), 1);
+    fresh();
+    let renamed = ok(&inst, &["worktree", "rename", "app/feat/login", "R"]);
+    assert_eq!(id(&renamed), id(&made));
+
+    let started = fresh();
+    std::fs::rename(repo.root.join(".git"), repo.root.join("git-away")).unwrap();
+    for _ in 0..3 {
+        err(
+            &inst,
+            &["agent", "list", "--worktree", "app/feat/login"],
+            "worktree_not_found",
+        );
+    }
+    assert_eq!(lists(started), 1);
+}

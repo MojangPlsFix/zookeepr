@@ -920,6 +920,8 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - a path relative to the caller's cwd;
   - `current` from inside one of its terminals.
 
+  A branch no listing has told yet (the core just started) makes git list the project once, not once per request.
+
   An unknown selector returns `worktree_not_found`. A `<project>/<x>` that matches one worktree's slug and another's branch returns `ambiguous`, with both ids in `hint`.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/cli_worktree.rs::selector_forms`
