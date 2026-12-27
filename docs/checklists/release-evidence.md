@@ -51,12 +51,15 @@ list of requirements on purpose (DECISIONS "The website"); those stand in the RE
 
 | Claim | Source |
 |---|---|
+| Orca: an IDE; it has an editor, chat and browser | <https://orca.dev/>, <https://orca.dev/docs> |
+| Learned from Orca: projects and worktrees; comments on the changes | DECISIONS D1; "Files and changes in a sidebar", <https://orca.dev/docs/review/annotate-ai-diff> |
 | Herdr: agents in split panes; every part can be changed | <https://github.com/herdrdev/herdr-app>; <https://herdr.dev/>, "Your agent can change any part of it" |
-| Some of our terminal code comes from Herdr | `THIRD-PARTY-NOTICES`, the files with "Derived from herdr-…" |
-| Orca: an IDE with editor, chat and browser | <https://orca.dev/>, <https://orca.dev/docs> |
-| Rex: apps for Mac, Windows (beta), iPhone and iPad; sessions go on from any of them | <https://www.superlogical.com/rex>, <https://www.superlogical.com/rex/download> |
+| Learned from Herdr: which agent needs you; terminals that keep running | PLAN "What we take" (its sidebar and the order blocked, done, working, idle) and "PTY holder now"; `core/holder_proto.rs`, `ipc/holder/serve.rs` |
+| Some of our terminal code is Herdr's | `THIRD-PARTY-NOTICES`, the files with "Derived from herdr-…" |
+| Rex: apps for Mac, Windows (beta), iPhone and iPad | <https://www.superlogical.com/rex>, <https://www.superlogical.com/rex/download> |
+| Learned from Rex: keys, waiting, options on resume | `research/ideas-rex.md` §1, points 1 to 3; DECISIONS "What we take from Rex, Pi roam and Herdr", 1, 2 and 4 |
 | Our terminal engine is Ghostty's | libghostty-vt, `THIRD-PARTY-NOTICES` |
-| zookeepr: one layout; files and changes to read and comment on, no editor | DECISIONS D2, README "Features" |
+| zookeepr: one layout; files and changes to read and comment on; no editor, chat or browser | DECISIONS D2, README "Features" |
 
 ## Alpha 7: a Windows PC as a server
 

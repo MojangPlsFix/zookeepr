@@ -2701,8 +2701,10 @@ app needs of the core, research/refactor-2026-12.md W3.)
   zookeepr, and the limits of the plans. The README's first screen follows the same rule.
 - **[user]** (2026-12-27) "maybe add rex instead of tmux, since herdr is already tmux with agent support? … feels like a dick measuring
   contest. maybe like an homage to them and what differs them to us": **"In good company" instead of a comparison.** Herdr, Orca and Rex
-  each get what is good about them, for whom they are right, and how zookeepr is different, with thanks to Herdr, Ghostty and tmux. No table,
-  ticks or numbers, and nothing at their cost. The README speaks of them in the same way.
+  each get what they are, what we learned from them and what our way is, with thanks to Herdr, Ghostty and tmux. No table, ticks or
+  numbers, nothing at their cost, and no thanks for what came from somewhere else (sources: `checklists/release-evidence.md`). The README speaks of them in the same way.
+- **[user]** (2026-12-27) "maybe mention that for orca we focus on simplicity but keeping the structure like the projects for multi
+  project handling. so maybe tell the user what we take from them and what not": each has "Learned from it" and "Our way".
 - **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
   this one address, and it and AC-COPY-06 no longer refuse `example.com`; `alex`, `user@` and the like stay refused.
 - **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
@@ -2951,7 +2953,7 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
   "Hide spacing changes", next and previous change, copying without `+` and `−`, current by itself while an agent works.
 - **Line endings** are neither hidden nor 500 red and green lines (user asked): a file that differs in them alone says so in one line, and
   one that differs in more shows the rest with a note. Nothing repairs them.
-- **Comments in both directions (user), as the third step:** his go to the agent together as one message, the agent's stand beside the code.
+- **Comments in both directions (user), as the third step** (the idea is Orca's, which writes them on the lines too): his go to the agent together as one message, the agent's stand beside the code.
   Nothing is sent to an agent that asks something, and nothing without his click.
 - **Agents** do all of it by command too (`zookeepr files`, `zookeepr changes`).
 - (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window, and nothing else.
