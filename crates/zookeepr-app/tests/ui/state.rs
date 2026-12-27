@@ -141,7 +141,7 @@ impl App {
     }
 
     /// Kills the bridges alone: the fake bridge's EOF. Never their tree: on Windows the core a `core connect`
-    /// autostarted is still that bridge's child by pid, and `taskkill /T` would take the core and its terminals
+    /// autostarted is still that bridge's child by pid, and [`kill_pid`] would take the core and its terminals
     /// with it (the cores are killed by `Home` and `Lost`).
     pub(crate) fn kill_bridges(&mut self) {
         for (_, pid) in self.read(|r, _| r.bridge_pids()) {

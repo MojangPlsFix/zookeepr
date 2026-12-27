@@ -32,20 +32,15 @@ use super::{Foreground, check, raw, win_plan};
 #[derive(Default)]
 pub struct Processes(OnceCell<Vec<(u32, u32)>>);
 
-/// The terminal's program `root` and the live processes that name it as their parent, out of every process of `seen`:
+/// The terminal's program `root` and the live processes it started ([`win_plan::family`]), out of every process of `seen`:
 /// not only its job's, since a packaged app's children (pwsh from the Store) start outside the job.
 pub(super) fn family(root: u32, seen: &Processes) -> Vec<ProcInfo> {
     let Some(info) = proc_info(root) else {
         return Vec::new();
     };
-    let mut procs = vec![info];
-    procs.extend(
-        seen.0
-            .get_or_init(processes)
-            .iter()
-            .filter(|&&(pid, parent)| parent == root && pid != root)
-            .filter_map(|&(pid, _)| proc_info(pid)),
-    );
+    let named = seen.0.get_or_init(processes).iter();
+    let named = named.filter(|&&(_, parent)| parent == root);
+    let mut procs = win_plan::family(info, named.filter_map(|&(pid, _)| proc_info(pid)));
     mark_helpers(&mut procs);
     procs
 }

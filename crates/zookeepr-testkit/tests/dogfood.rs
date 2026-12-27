@@ -315,9 +315,7 @@ fn dev_launch(canary: &Instance, env: &BTreeMap<String, String>, home: &Path) {
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill.exe")
-            .args(["/PID", &app.to_string(), "/T", "/F"])
-            .output();
+        zookeepr_testkit::procs::kill_tree(app);
     }
     dev(&["core", "stop"]);
     if let Err(why) = connected {

@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use zookeepr_testkit::sys_windows::{app_job, assign_current, image_path, pid_in_job, processes};
+use zookeepr_testkit::sys_windows::{app_job, assign_current, image_path, pid_in_job};
 use zookeepr_testkit::{Instance, PATIENCE, eventually, procs, wait_for};
 
 /// The variable naming the `zookeepr` the launcher starts.
@@ -52,23 +52,9 @@ fn launcher_probe() {
 
 /// The `ping.exe` running in one of `inst`'s terminals.
 fn ping(inst: &Instance) -> Option<u32> {
-    let table = processes();
     let holder = inst.home().holder_processes().first()?.pid;
-    let below = |mut pid: u32| {
-        for _ in 0..8 {
-            let Some(&(_, parent)) = table.iter().find(|(p, _)| *p == pid) else {
-                return false;
-            };
-            if parent == holder {
-                return true;
-            }
-            pid = parent;
-        }
-        false
-    };
-    table.iter().map(|&(pid, _)| pid).find(|&pid| {
+    procs::descendants(holder).into_iter().find(|&pid| {
         image_path(pid).and_then(|p| p.file_name().map(|n| n.eq_ignore_ascii_case("ping.exe"))) == Some(true)
-            && below(pid)
     })
 }
 
