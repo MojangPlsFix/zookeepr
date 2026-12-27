@@ -267,7 +267,14 @@ case_says_what_the_system_lacks() {
     system Linux aarch64 'echo glibc 2.39'; refused '(aarch64)' 'x86_64'
     system Linux x86_64 'exit 1'; refused 'needs a Linux with glibc'
     system Linux x86_64 'echo glibc 2.34'; refused 'too old' 'glibc 2.34' 'Ubuntu 22.04'
-    # The release itself: a library that is missing, then a window that does not open.
+    # What may still come, a library or a driver, is said in the end: zookeepr is installed.
+    lacks() { # PATTERN…: of the last line
+        local want
+        rm -rf "${home:?}/$share"
+        out=$(run "$rel/install.sh" 2>&1) || bad "refused: $out"
+        [[ -x $home/$share/zookeepr/bin/zookeepr-app ]] || bad "$1: not installed"
+        for want in "$@"; do tail -n1 <<<"$out" | grep -q -- "$want" || bad "it does not end with '$want': $out"; done
+    }
     system Linux x86_64 'echo glibc 2.35'
     app() { # SCRIPT: the release's app
         printf '#!/bin/sh\n%s\n' "$1" >"$rel/$tree_name/bin/zookeepr-app"
@@ -275,15 +282,17 @@ case_says_what_the_system_lacks() {
         (cd "$rel" && sha256sum "zookeepr-$ver-linux-x86_64.tar.gz" >SHA256SUMS)
     }
     app 'echo "zookeepr-app: error while loading shared libraries: libxkbcommon-x11.so.0: cannot open shared object file: No such file or directory" >&2; exit 127'
-    refused 'library libxkbcommon-x11.so.0 is missing' 'sudo apt install .*libxkbcommon-x11-0'
+    lacks 'library libxkbcommon-x11.so.0 is missing' 'sudo apt install .*libxkbcommon-x11-0'
     app '[ "$1" = --smoke ] || exit 0; echo "zookeepr-app: smoke FAILED: no GPU" >&2; exit 1'
-    zk_display=:0 refused 'cannot open its window on this system: no GPU' 'graphics driver with Vulkan'
-    # Nothing to look at the window with: it is installed all the same. So it is where /tmp runs no programs.
-    run "$rel/install.sh" >/dev/null 2>&1 || bad "refused without a display"
-    [[ -x $home/$share/zookeepr/bin/zookeepr-app ]] || bad "not installed without a display"
-    rm -rf "${home:?}/$share"
+    zk_display=:0 lacks 'window does not open here yet: no GPU;' 'graphics driver with Vulkan'
+    # Without a display nobody knows, nor where /tmp runs no programs.
+    lacks 'start it from your application menu'
     app 'exit 126'
-    zk_display=:0 run "$rel/install.sh" >/dev/null 2>&1 || bad "refused where the unpacked programs may not run"
+    zk_display=:0 lacks 'start it from your application menu'
+    printf '#!/bin/sh\necho "bad CPU" >&2; exit 1\n' >"$rel/$tree_name/bin/zookeepr"
+    rm -rf "${home:?}/$share"
+    app 'exit 0'
+    refused 'does not run on this system: bad CPU'
 }
 
 # The list of packages is that of the release notes and of the test on a clean Ubuntu.

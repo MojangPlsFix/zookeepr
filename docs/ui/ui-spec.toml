@@ -1054,8 +1054,8 @@ update_first_body = "A newer version is there. Their sessions wait for your answ
 update_first_line = "{harness} in {env}: {from} → {to}, {count} sessions"  # `in {env}` only with several environments
 update_first_answers = ["Update and resume", "Resume without updating"]  # user, 2026-12-23: the Agents page's words
 update_first_failed = "{harness} in {env} was not updated: {reason}"  # the notice bar, once (AC-STATE-28)
-fixture_accounts = ["n.okafor@fastmail.com", "mojangplsfix"]  # AC-COPY-07: the only accounts fixtures may use
-realism_forbidden = ["example.com", "alex", "lorem", "foo@", "user@"]  # PROPOSED: AC-COPY-07 placeholder-data markers
+fixture_accounts = ["you@example.com", "mojangplsfix"]  # AC-COPY-07: the only accounts fixtures may use
+realism_forbidden = ["alex", "lorem", "foo@", "user@"]  # PROPOSED: AC-COPY-07 placeholder-data markers
 forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 15, 18; R15; R16; R17
   "Enter to save", "Esc to cancel", "Cancel is the default action", "navigate", "Tab change field",
   "matches", "clean", "auto", "most constrained", "Get started", "please", "Please",

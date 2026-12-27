@@ -428,7 +428,7 @@ active = true
 [[usage]]
 env = "wsl:Ubuntu"
 provider = "claude"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [
   { key = "five_hour",     label = "5-hour",          used_pct = 42, resets_at = "2026-12-13T16:45:00+00:00" },  # "resets in 2h 13m"
@@ -439,7 +439,7 @@ windows = [
 [[usage]]
 env = "wsl:Ubuntu"
 provider = "codex"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [
   { key = "five_hour", label = "5-hour", used_pct = 82, resets_at = "2026-12-13T15:10:00+00:00" },  # "resets in 38m"
@@ -458,7 +458,7 @@ windows = [
 [[usage]]
 env = "native"
 provider = "claude"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:20:00+00:00"
 windows = [
   { key = "five_hour", label = "5-hour", used_pct = 12, resets_at = "2026-12-13T18:02:00+00:00" },
@@ -937,14 +937,14 @@ active = true
 [[usage]]
 env = "wsl:Ubuntu"
 provider = "claude"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [ { key = "five_hour", label = "5-hour", used_pct = 42, resets_at = "2026-12-13T16:45:00+00:00" }, { key = "weekly", label = "Weekly", used_pct = 18, resets_at = "2026-12-17T09:00:00+00:00" } ]
 
 [[usage]]
 env = "wsl:Ubuntu"
 provider = "codex"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [ { key = "five_hour", label = "5-hour", used_pct = 82, resets_at = "2026-12-13T15:10:00+00:00" }, { key = "weekly", label = "Weekly", used_pct = 47, resets_at = "2026-12-14T14:20:00+00:00" } ]
 ```
@@ -991,7 +991,7 @@ WSL · Arch is stopped with the same cached snapshot as `base-c3`.
 | `c3-edit-custom-color` | c3-edit-project | default | `click modal.color:custom`, `type "#7fb4ca"` into the hex field (replacing its content) | `modal.picker.hex` | "Custom" outlined. Name-field icon tinted `#7fb4ca`. SV square (ring at 74.2, 25.0), hue strip (bar at 109.8), hex field with a `#7fb4ca` dot and caret. |
 | `c3-edit-worktree` | base-c3 | default | `dispatch worktree.rename target w_login` | `modal.name` with all text selected | Title "Rename worktree". Value "Login rework" on `input_selection`. Info row: git-branch icon U+EC6F + mono `feat/login`. No icon or colour rows. Buttons "Cancel" / "Save". |
 | `c3-rename` | base-c3 | default | `dispatch group.create target p_zookeepr`, `type "Experiments"`, `keys "enter"` | `modal.name` (caret), invalid | Title "New group in zookeepr". Name field: default folder icon, muted. Error line "Experiments already exists" in `error`, and the field hairline in `error`. Icon row: folder outlined. Colour row: none outlined. Buttons "Cancel" / "Create group". No `group.create` request reaches FakeCore. |
-| `c3-usage` | base-c3 | default | `click rail.usage:claude` | `usage.popover` (focus inside); popover | `rail.usage:claude` filled. Popover bottom edge aligned with the trigger's. Head: Claude icon and name, "3m ago", ↻; account `n.okafor@fastmail.com`; 5-hour 42% resets in 2h 13m; Weekly 18% resets Thu 09:00; Weekly · Sonnet 31% resets Thu 09:00, each over its bar. Codex's own popover: `n.okafor@fastmail.com`, 5-hour **82%** (`blocked`) resets in 38m; Weekly 47% resets Mon 14:20. Copilot's: `mojangplsfix`, Premium requests **93%** (`error`) resets Jan 1. |
+| `c3-usage` | base-c3 | default | `click rail.usage:claude` | `usage.popover` (focus inside); popover | `rail.usage:claude` filled. Popover bottom edge aligned with the trigger's. Head: Claude icon and name, "3m ago", ↻; account `you@example.com`; 5-hour 42% resets in 2h 13m; Weekly 18% resets Thu 09:00; Weekly · Sonnet 31% resets Thu 09:00, each over its bar. Codex's own popover: `you@example.com`, 5-hour **82%** (`blocked`) resets in 38m; Weekly 47% resets Mon 14:20. Copilot's: `mojangplsfix`, Premium requests **93%** (`error`) resets Jan 1. |
 | `c3-collapsed` | base-c3 | **900×700** @1 | `action sidebar.toggle` | `term`; none | No panel. The strip starts with the show-panel tool + muted `ui-mockups`, then the tabs. The rail starts with the search, set apart from the environments below it; its bottom is unchanged, usage icons included. |
 | `c3-keyboard` | base-c3 | default | `action sidebar.focus` (the cursor starts on the current row ui-mockups), `keys "down"` | `panel.tree.row:w_fix_pty` (cursor outline); ui-mockups keeps the fill | Cursor outline on fix-pty, selection fill on ui-mockups |
 | `f3-palette` | base-f3 | default | `action palette.open`, `type "work"` | `palette.query.input`; palette + scrim | Group "Actions":<br>1. `New worktree…` with chord Ctrl+Shift+N (selected)<br>2. `Next worktree` Ctrl+Shift+]<br>3. `Previous worktree` Ctrl+Shift+[<br>4. `Rename worktree…`<br>5. `Move worktree to group…`<br>6. `Remove worktree…`<br>Group "Worktrees":<br>7. [working] `Login rework`, mono muted `feat/login`, end text `zookeepr`<br>`work` bright in every title. The mockup also draws `Prune worktrees`; the app has no such action (worktree prune is cut). |
@@ -1147,6 +1147,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-changes-menu` | s-files at 1600×900 + `dispatch changes.show`, `click page.spacing`, `click page.split`, `click page.menu` | Each switch says what choosing it does (AC-FILES-29, 32) |
 | `s-site` | base-site (`fixtures/base-site.toml`: `native`, `wsl:Ubuntu` and `ssh:build`, all connected, the server selected; invented names) + `config` with `[servers.build]` | For `ci/site-assets.sh`: the server is on the rail and its projects in the panel; Attention holds an OpenCode question and a finished Codex tab of the server |
 | `s-site-changes` | s-site with the project `storefront`, its worktree `promo-codes` with `files/storefront` and two comments; `changes.show`, `files.toggle`, click `files.side.changes` | For `ci/site-assets.sh`: what the agent changed, two comments between the lines, and the list of files beside it |
+| `s-site-changes-narrow` | s-site-changes at 446×480 + `changes.show` | For `ci/site-assets.sh`: the changes and a comment, to read on a phone |
 | `s-site-picture` | s-site + `t_invoice_claude` as omp with the screen `site-picture` (written by `ci/site-demo/chart.py`) | For `ci/site-assets.sh`: the chart stands between the lines of text |
 | `s-site-usage` | s-site + `click rail.usage:claude` | For `ci/site-assets.sh`: Claude's limits with their bars, beside the rail's three providers |
 | `s-link` | c3-main with the screen `links` in `t_update_ui_plan`; `ctrl_hover [19, 6]` (Ctrl held, the pointer on that column and row of the terminal) | `PR #212` is underlined, its address and `Ctrl+click to open` in a tooltip below (AC-TERM-15, 16) |

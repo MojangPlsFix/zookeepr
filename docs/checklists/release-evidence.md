@@ -55,6 +55,7 @@ The comparison, read on 2026-12-27:
 | Herdr: panes, in a terminal | <https://herdr.dev/tui/docs/concepts/> |
 | Herdr: panes, in a desktop app whose layouts and mods can be changed. It has files and changes too, so the page claims no lead there | <https://github.com/herdrdev/herdr-app> |
 | tmux: runs in a terminal, panes, keeps programs running when detached | <https://github.com/tmux/tmux/wiki/Getting-Started> |
+| Herdr: every part can be changed | <https://herdr.dev/>, "Your agent can change any part of it" |
 | zookeepr: one layout; files and changes to read and comment on, no editor | DECISIONS D2, README "Features" |
 
 ## Alpha 7: a Windows PC as a server
