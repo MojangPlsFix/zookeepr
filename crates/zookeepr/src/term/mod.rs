@@ -3,7 +3,8 @@
 //! repaint (M1.T9) and size ownership (M1.T10).
 //!
 //! Deciding code: `queue`, `coalesce`, `spawn`, `flow` (one stream's paint phases, credit window and backlog),
-//! `owner` (who sets the size) and `control` (`terminal.send|close` refusals and bytes). IO: `session` (one
+//! `owner` (who sets the size), `control` (`terminal.send|close` refusals and bytes), `line` (the user's unfinished
+//! line), `keys` (`send-key` names) and `waiting` (`terminal wait`). IO: `signals`, `session` (one
 //! terminal), `attach` (its streams' frames) and `registry` (the daemon's terminals, `terminal.*` and the attach
 //! frames of every connection).
 
@@ -24,14 +25,18 @@ pub mod coalesce;
 pub mod control;
 pub mod files;
 pub mod flow;
+pub mod keys;
+pub mod line;
 pub mod owner;
 pub mod pictures;
 pub mod program;
 pub mod queue;
 pub mod registry;
 pub mod session;
+pub mod signals;
 pub mod spawn;
 pub mod uploads;
+pub mod waiting;
 
 pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
 
@@ -55,6 +60,8 @@ pub trait Host: Send + Sync {
     fn on_screen(&self, terminal: &TermId) -> bool {
         self.watched(terminal)
     }
+    /// A terminal's line or output changed in a way a wait may care about.
+    fn wake(&self) {}
     /// Connection `conn` shows `terminal` no more: another app has it.
     fn taken_from(&self, _conn: u64, _terminal: &TermId) {}
 }

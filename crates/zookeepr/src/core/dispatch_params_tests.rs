@@ -1,6 +1,7 @@
 //! Params decoding of the metadata, `fs.complete`, worktree, project and terminal methods: what the model and
 //! the registry are handed, and the bad requests.
 
+use zookeepr_proto::terminal::{TerminalClose, TerminalSend, TerminalUpdate};
 use zookeepr_proto::workspace::{
     GroupCreate, GroupRemove, GroupRename, ProjectRename, WorktreeHide, WorktreeMove, WorktreeRename, WorktreeUpdate,
 };
@@ -581,7 +582,21 @@ fn a_question_for_the_app_is_carried_and_only_an_app_answers() {
     let op = AppOp::EnvConnect { env: "ssh:box".into() };
     let by = Some("t_9f2c1a00".parse().unwrap());
     let wait = std::time::Duration::from_secs(600);
-    assert_eq!(ask, Action::Ask(1, AskOp::Ask { by, op, wait }));
+    let Action::Ask(
+        1,
+        AskOp::Ask {
+            by: from,
+            op: asked,
+            wait: for_how_long,
+            caller,
+        },
+    ) = ask
+    else {
+        panic!("{ask:?}");
+    };
+    // A worktree the question names is resolved where the caller is.
+    assert_eq!((&from, asked, for_how_long), (&by, op, wait));
+    assert_eq!(caller.terminal, by);
     let newer = cli.request(2, "app.ask", json!({"op": {"do": "zz_future"}}));
     assert_eq!(err(&newer, 2).code, ErrorCode::BadRequest);
 

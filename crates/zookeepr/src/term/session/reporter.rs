@@ -1,0 +1,135 @@
+//! Turns what a session's VT reports into sink events ([`Sink`]), coalesced and quiet while a replay runs.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::notify::Notify;
+use zookeepr_vt::{Hooks, Notification, ReportedCwd, SemanticPrompt};
+
+use super::{Clock, Mark, Sink, VtEvent};
+use crate::term::coalesce::{self, Coalescer};
+use crate::term::signals::Signals;
+
+/// Turns VT reports into sink events. Owned by the VT's hooks and the session, never by [`Shared`] (whose VT owns
+/// the hooks), so there is no reference cycle.
+pub(super) struct Reporter {
+    pub(super) terminal: TerminalId,
+    pub(super) sink: Arc<dyn Sink>,
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) state: Mutex<Reported>,
+    /// A replay of output that was answered long ago: query replies are dropped and only the title and cwd are
+    /// reported.
+    pub(super) quiet: Arc<AtomicBool>,
+    pub(super) signals: Arc<Signals>,
+}
+
+#[derive(Default)]
+pub(super) struct Reported {
+    pub(super) coalescer: Coalescer,
+    /// The latest reported cwd (also while its coalesced event is pending); `None` until a report or after a reset.
+    pub(super) cwd: Option<String>,
+}
+
+impl Reporter {
+    pub(super) fn poke(&self) {
+        if self.signals.waited() {
+            self.sink.changed();
+        }
+    }
+
+    pub(super) fn lock(&self) -> MutexGuard<'_, Reported> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `hooks` with the reporting hooks set to this reporter.
+    pub(super) fn hooks(self: &Arc<Reporter>, hooks: Hooks) -> Hooks {
+        let this = Arc::clone(self);
+        let title = move |title: &str| {
+            let due = this.lock().coalescer.title(title, this.clock.now());
+            this.schedule(due);
+        };
+        let this = Arc::clone(self);
+        let cwd = move |cwd: ReportedCwd| this.cwd(cwd);
+        let this = Arc::clone(self);
+        let mark = move |mark: SemanticPrompt<'_>| this.emit(VtEvent::Mark(Mark::from(mark)));
+        let this = Arc::clone(self);
+        let notify = move |note: Notification<'_>| {
+            this.emit(VtEvent::Notify(Notify {
+                terminal: Some(this.terminal.clone()),
+                title: (!note.title.is_empty()).then(|| note.title.into_owned()),
+                body: note.body.into_owned(),
+            }));
+        };
+        let this = Arc::clone(self);
+        let reset = move || {
+            let now = this.clock.now();
+            let due = {
+                let mut state = this.lock();
+                state.cwd = None;
+                state.coalescer.title("", now)
+            };
+            this.schedule(due);
+        };
+        hooks
+            .on_title(title)
+            .on_cwd(cwd)
+            .on_semantic_prompt(mark)
+            .on_notification(notify)
+            .on_reset(reset)
+    }
+
+    fn cwd(&self, cwd: ReportedCwd) {
+        if !coalesce::is_local_host(cwd.host.as_deref(), &HOSTNAME) {
+            return;
+        }
+        let now = self.clock.now();
+        let due = {
+            let mut state = self.lock();
+            let due = state.coalescer.cwd(&cwd.path, now);
+            state.cwd = Some(cwd.path);
+            due
+        };
+        self.schedule(due);
+    }
+
+    pub(super) fn output(&self) {
+        let now = self.clock.now();
+        if self.lock().coalescer.output(now) {
+            self.emit(VtEvent::Activity);
+        }
+    }
+
+    fn schedule(&self, due: Option<Instant>) {
+        if let Some(at) = due {
+            self.sink.flush_at(&self.terminal, at);
+        }
+    }
+
+    pub(super) fn emit(&self, event: VtEvent) {
+        if self.quiet.load(Ordering::Acquire) && !matches!(event, VtEvent::Title(_) | VtEvent::Cwd(_)) {
+            return;
+        }
+        if let VtEvent::Mark(mark) = event {
+            self.signals.mark(mark);
+            self.poke();
+        }
+        self.sink.event(&self.terminal, event);
+    }
+}
+
+impl From<SemanticPrompt<'_>> for Mark {
+    fn from(mark: SemanticPrompt<'_>) -> Mark {
+        match mark {
+            SemanticPrompt::PromptStart(_) => Mark::PromptStart,
+            SemanticPrompt::InputStart => Mark::InputStart,
+            SemanticPrompt::OutputStart { .. } => Mark::OutputStart,
+            SemanticPrompt::CommandEnd { exit_code } => Mark::CommandEnd { exit_code },
+        }
+    }
+}
+
+/// This machine's name, for telling local OSC 7 reports from remote ones; empty when unreadable (then only
+/// host-less and `localhost` reports count).
+static HOSTNAME: LazyLock<String> = LazyLock::new(crate::pty::hostname);

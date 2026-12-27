@@ -3,9 +3,10 @@
 //! the apps' `app.view`s, the 60 s fallback) on the daemon clock and timer thread. IO shell: the
 //! decisions live in `git::{resolve, list, refresh}`; folder projects never reach it (D37). Worktree create, remove
 //! and branch inspection (M2.P1, P6, P9) are in `worktree`, a machine without git and folders that become git projects in
-//! `folders`.
+//! `folders`, the line counts of a status in `lines`.
 
 mod folders;
+mod lines;
 pub(super) mod worktree;
 
 use std::collections::{HashMap, HashSet};
@@ -91,6 +92,19 @@ impl Git {
 
     fn shared(&self) -> Option<Arc<Shared>> {
         self.shared.get()?.upgrade()
+    }
+
+    /// The git the core found, for what reads a worktree outside the refresh.
+    pub(crate) fn runner(&self) -> Runner {
+        Arc::clone(&self.run)
+    }
+
+    /// Refreshes one worktree of the project at `root` and returns once its status is applied, or after a while.
+    pub(crate) fn refresh_worktree(&self, root: &str, worktree: &str) {
+        let (done, applied) = mpsc::channel();
+        self.refresh(root, Scope::worktree(worktree), Some(done));
+        // A refresh that takes longer still applies; nobody waits for it any more.
+        let _ = applied.recv_timeout(script::STEP_TIMEOUT);
     }
 
     /// The server drains: no git refresh runs from now on ([`Refresher::stop`]).
@@ -244,7 +258,8 @@ impl Git {
     /// An outcome requested before a create or remove applied its own listing (`asked` is older) is stale and
     /// dropped. Checked under the model lock, which that listing is applied under too.
     fn apply(&self, shared: &Shared, root: &str, outcome: &Outcome, asked: u64) {
-        let facts = list::facts(outcome, shared.clock.wall_ms());
+        let mut facts = list::facts(outcome, shared.clock.wall_ms());
+        self.count_lines(shared, root, &mut facts.statuses);
         let mut guard = shared.projects.lock();
         let Some(model) = guard.as_mut() else { return };
         if self.adoptions(root) != asked {

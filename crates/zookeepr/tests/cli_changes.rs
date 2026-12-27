@@ -1,0 +1,137 @@
+//! `zookeepr files` and `zookeepr changes` against a real daemon and a real repository: the caller's worktree, a stage
+//! that the status follows, the line count of a status an app looks at, and `open` as the question the app gets.
+#![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
+
+mod git_fixture;
+
+use std::fs;
+use std::path::Path;
+use std::process::Stdio;
+
+use git_fixture::{Repo, output, s};
+use serde_json::{Value, json};
+use zookeepr_testkit::{Instance, TestApp, procs};
+
+#[track_caller]
+fn run_in(inst: &Instance, dir: &Path, args: &[&str]) -> Value {
+    let out = output(inst.command(inst.zookeepr()).current_dir(dir).args(args));
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{args:?}: stdout is not JSON ({e}): {out:?}"))
+}
+
+#[track_caller]
+fn ok(inst: &Instance, dir: &Path, args: &[&str]) -> Value {
+    let envelope = run_in(inst, dir, args);
+    assert_eq!(envelope["ok"], true, "{args:?}: {envelope}");
+    envelope["result"].clone()
+}
+
+#[track_caller]
+fn refused(inst: &Instance, dir: &Path, args: &[&str]) -> String {
+    let envelope = run_in(inst, dir, args);
+    assert_eq!(envelope["ok"], false, "{args:?}: {envelope}");
+    envelope["error"]["code"].as_str().unwrap().to_owned()
+}
+
+/// The `status` of the project's main worktree.
+fn status(inst: &Instance, dir: &Path) -> Value {
+    ok(inst, dir, &["worktree", "current"])["status"].clone()
+}
+
+#[test]
+fn files_and_changes_of_the_callers_worktree() {
+    let inst = git_fixture::serve(Instance::builder().git_shim());
+    let repo = Repo::new(&inst.path("t").join("a"));
+    let project = ok(&inst, &repo.base, &["project", "add", &s(&repo.root)])["id"].clone();
+    fs::create_dir(repo.root.join("src")).unwrap();
+    fs::write(repo.root.join("src/new.rs"), "one\ntwo\n").unwrap();
+    fs::write(repo.root.join("f.txt"), "2\nthree\n").unwrap();
+    // Run from below the root: the worktree is the one the caller is in, and paths are from its root.
+    let here = repo.root.join("src");
+
+    let listed = ok(&inst, &here, &["files", "list"]);
+    assert_eq!(listed["entries"][0], json!({"name": "src", "kind": "dir"}));
+    assert_eq!(listed["entries"][1], json!({"name": "f.txt", "kind": "file"}));
+    assert_eq!(
+        ok(&inst, &here, &["files", "find", "new"])["paths"],
+        json!(["src/new.rs"])
+    );
+
+    let changes = ok(&inst, &here, &["changes", "list"]);
+    assert_eq!(
+        changes["files"],
+        json!([
+            {"group": "unstaged", "path": "f.txt", "kind": "modified", "added": 1, "removed": 0},
+            {"group": "unstaged", "path": "src/new.rs", "kind": "added", "added": 2, "removed": 0},
+        ])
+    );
+    let shown = ok(&inst, &here, &["changes", "show", "src"]);
+    assert_eq!(shown.as_array().unwrap().len(), 1, "{shown}");
+    assert_eq!(
+        shown[0]["hunks"][0]["lines"][1],
+        json!({"kind": "added", "text": "two"})
+    );
+
+    // An app that looks at the project gets the lines with the status.
+    let mut app = TestApp::connect_answering(&inst);
+    app.subscribe();
+    app.ok(
+        "app.view",
+        json!({"visible": true, "focused": true, "selected_project": project}),
+    );
+    ok(&inst, &here, &["worktree", "list", "--refresh"]);
+    assert_eq!(status(&inst, &here)["lines"], json!({"added": 3, "removed": 0}));
+
+    // The stage is in the status when it answers.
+    ok(&inst, &here, &["changes", "stage", "f.txt"]);
+    let after = status(&inst, &here);
+    assert_eq!(
+        (&after["staged"], &after["unstaged"]),
+        (&json!(1), &json!(0)),
+        "{after}"
+    );
+    ok(&inst, &here, &["changes", "unstage", "f.txt"]);
+    assert_eq!(status(&inst, &here)["staged"], 0);
+    assert_eq!(fs::read_to_string(repo.root.join("f.txt")).unwrap(), "2\nthree\n");
+    assert_eq!(
+        ok(&inst, &here, &["changes", "bases"])["branches"],
+        json!(["main", "origin/main"])
+    );
+
+    // What the app is asked to show names the worktree by its id, and only what is there is asked.
+    assert_eq!(refused(&inst, &here, &["files", "open", "new.rs"]), "path_not_found");
+    assert_eq!(refused(&inst, &here, &["files", "open", "../f.txt"]), "bad_request");
+    let cli = procs::spawn_owned(
+        inst.command(inst.zookeepr())
+            .current_dir(&here)
+            .args(["files", "open", "src/new.rs", "--line", "2"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
+    let asked = |a: &TestApp| {
+        a.events
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .find(|e| e["ev"] == "app.asked")
+    };
+    app.until("the question", |a| asked(a).is_some());
+    let question = asked(&app).unwrap();
+    let worktree = ok(&inst, &here, &["worktree", "current"])["id"].clone();
+    assert_eq!(
+        question["op"],
+        json!({"do": "file_open", "worktree": worktree, "path": "src/new.rs", "line": 2, "focus": false})
+    );
+    app.ok("app.answer", json!({"ask": question["ask"], "ok": {}}));
+    let pid = cli.id();
+    let answered = cli.wait_with_output().unwrap();
+    procs::disown(pid);
+    assert!(answered.status.success(), "{answered:?}");
+
+    // A folder without git has files and no changes.
+    let folder = inst.path("t").join("plain");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("note"), "x").unwrap();
+    ok(&inst, &folder, &["project", "add", &s(&folder), "--folder"]);
+    assert_eq!(ok(&inst, &folder, &["files", "list"])["entries"][0]["name"], "note");
+    assert_eq!(refused(&inst, &folder, &["changes", "list"]), "not_a_repo");
+}
