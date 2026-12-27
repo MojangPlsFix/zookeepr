@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use zookeepr::exec::{self, ExecError, ExecOutput, ExecRequest};
 use zookeepr::git::view::View;
 
-type Run = Box<dyn Fn(ExecRequest) -> Result<ExecOutput, ExecError>>;
+type Run = Box<dyn Fn(ExecRequest) -> Result<ExecOutput, ExecError> + Sync>;
 
 pub struct Repo {
     tmp: PathBuf,

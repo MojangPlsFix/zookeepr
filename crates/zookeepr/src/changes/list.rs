@@ -2,6 +2,7 @@
 //! once with them, so that a file whose endings changed is known. Only such a file is read whole, to say how.
 
 use std::collections::{HashMap, HashSet};
+use std::thread;
 
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::files::{Against, Change, ChangeGroup, ChangeKind, Changes, EndingChange};
@@ -69,7 +70,7 @@ fn assemble(
     group: ChangeGroup,
     raw: &[Raw<'_>],
     plain: &Counts<'_>,
-    eol: Option<&Counts<'_>>,
+    eol: &Counts<'_>,
     shown: Option<&Counts<'_>>,
     into: &mut Vec<(Change, Open)>,
 ) {
@@ -83,7 +84,7 @@ fn assemble(
         }
         let of = |counts: &Counts<'_>| counts.get(record.path).copied().unwrap_or(Some((0, 0)));
         let with_endings = of(plain);
-        let without = with_endings.and(eol.map_or(with_endings, of));
+        let without = with_endings.and(of(eol));
         let lines = without.and(shown.map_or(without, of));
         let endings = with_endings != without;
         // Spacing left out, and nothing else differs: not a change. A new mode is one.
@@ -121,31 +122,31 @@ fn compare(
     ignore_spacing: bool,
     into: &mut Vec<(Change, Open)>,
 ) -> Result<bool, ErrorBody> {
-    let mut head = DIFF.to_vec();
-    head.extend(["--no-color", "--raw", "--numstat", "-z"]);
-    let (out, cut) = view.read(&range.command(&head, &[]))?;
-    let records = parse::records(&out);
-    // Only where a file has lines that differ can leaving something out count them differently.
-    let lines = records.num.iter().any(|num| num.lines.is_some_and(|(a, r)| a + r > 0));
-    let eol = lines
-        .then(|| numstat(view, range, &["--ignore-cr-at-eol"], &[]))
-        .transpose()?;
-    let shown = (lines && ignore_spacing)
-        .then(|| numstat(view, range, &["--ignore-cr-at-eol", "-w"], &[]))
-        .transpose()?;
+    // Each is a diff of every file: they run side by side, as far as the runner lets them.
+    let (plain, eol, shown) = thread::scope(|scope| {
+        let pass = |flags: &'static [&str]| scope.spawn(move || numstat(view, range, flags, &[]));
+        let eol = pass(&["--ignore-cr-at-eol"]);
+        let shown = ignore_spacing.then(|| pass(&["--ignore-cr-at-eol", "-w"]));
+        let joined = |pass: thread::ScopedJoinHandle<'_, _>| {
+            pass.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        };
+        (numstat(view, range, &["--raw"], &[]), joined(eol), shown.map(joined))
+    });
+    let ((plain, cut), (eol, _)) = (plain?, eol?);
+    let shown = shown.transpose()?;
+    let records = parse::records(&plain);
     assemble(
         range.group,
         &records.raw,
         &by_path(&records.num),
-        parsed(eol.as_ref()).as_ref(),
-        parsed(shown.as_ref()).as_ref(),
+        &by_path(&parse::records(&eol).num),
+        shown
+            .as_ref()
+            .map(|(out, _)| by_path(&parse::records(out).num))
+            .as_ref(),
         into,
     );
     Ok(cut)
-}
-
-fn parsed(out: Option<&(String, bool)>) -> Option<Counts<'_>> {
-    out.map(|(out, _)| by_path(&parse::records(out).num))
 }
 
 /// The lines of the unmerged files against the last commit, markers included.

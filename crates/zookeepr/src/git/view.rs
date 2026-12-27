@@ -11,7 +11,7 @@ use super::script::{GIT_ENV, STEP_TIMEOUT};
 use crate::exec::{ExecError, ExecOutput, ExecRequest};
 
 /// Runs one command and waits for it: the git the core found.
-pub type Run<'a> = &'a dyn Fn(ExecRequest) -> Result<ExecOutput, ExecError>;
+pub type Run<'a> = &'a (dyn Fn(ExecRequest) -> Result<ExecOutput, ExecError> + Sync);
 
 /// Output kept of one call.
 pub const MAX_OUTPUT: usize = 8 * 1024 * 1024;

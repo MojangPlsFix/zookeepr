@@ -216,10 +216,23 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
         if wanted.is_empty() {
             continue;
         }
-        // The whole list: a renamed file's old name is needed, and which paths are unmerged.
-        let mut head = DIFF.to_vec();
-        head.extend(["--no-color", "--raw", "-z"]);
-        let (listing, _) = view.read(&range.command(&head, &[]))?;
+        // The whole list: which paths are unmerged, and a renamed file's old name. Pairing renames reads files, so it is
+        // asked for only where a path asked for looks new without it.
+        let list = |renames| {
+            let mut head = DIFF.to_vec();
+            head.extend(["--no-color", "--raw", "-z", renames]);
+            view.read(&range.command(&head, &[]))
+        };
+        let (mut listing, _) = list("--no-renames")?;
+        let looks_new: HashSet<&str> = parse::records(&listing)
+            .raw
+            .iter()
+            .filter(|record| record.status == b'A')
+            .map(|record| record.path)
+            .collect();
+        if wanted.iter().any(|path| looks_new.contains(path)) {
+            listing = list("-M")?.0;
+        }
         let listed = parse::records(&listing).raw;
         let unmerged: HashSet<&str> = listed
             .iter()
