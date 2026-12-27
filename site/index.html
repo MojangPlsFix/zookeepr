@@ -15,8 +15,11 @@
 <link rel="icon" href="assets/zookeepr-mark.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="raw.css">
 <script>document.documentElement.className = "js";</script>
 <script src="main.js" defer></script>
+<script src="stage.js" defer></script>
+<script src="wild.js" defer></script>
 </head>
 <body>
 <!-- The page's icons. In the page and not in a file of their own: opened from disk, a browser takes none from another file. -->
@@ -45,6 +48,18 @@
 <symbol id="i-window-close" viewBox="0 0 2048 2048"><path d="M22 40L30 30Q52 0 86 0Q121 0 150 21L1024 895L1890 30Q1920 0 1958 0Q2000 0 2024 25Q2048 49 2048 90Q2048 130 2018 159L1154 1024L2018 1890Q2048 1919 2048 1949Q2048 1980 2028 2009L2018 2019Q1997 2048 1964 2048Q1927 2048 1900 2028L1024 1154L160 2019Q130 2048 90 2048Q48 2048 26 2024Q0 1999 0 1959Q0 1919 30 1890L894 1024L30 159Q0 130 0 100Q0 70 22 40L30 30L22 40Z"/></symbol>
 <symbol id="i-owl" viewBox="0 0 2048 2048"><path d="M1024 1395Q1102 1515 1230 1582L1024 1787L820 1582Q947 1515 1024 1395ZM1490 950Q1412 950 1358 1005Q1304 1059 1304 1135Q1304 1212 1358 1266Q1412 1321 1488 1321Q1564 1321 1619 1266Q1674 1211 1674 1135Q1674 1060 1619 1005Q1564 950 1490 950ZM558 950Q484 950 430 1005Q376 1059 376 1135Q376 1212 430 1266Q484 1321 560 1321Q636 1321 692 1266Q746 1212 746 1135Q746 1059 692 1005Q636 950 558 950ZM1490 719Q1642 719 1751 828Q1860 937 1860 1090Q1860 1242 1751 1351Q1642 1460 1488 1460Q1334 1460 1225 1351Q1116 1242 1116 1090Q1116 937 1225 828Q1334 719 1490 719ZM558 719Q716 719 825 828Q934 937 934 1090Q934 1242 825 1351Q716 1460 560 1460Q406 1460 297 1351Q188 1242 188 1090Q188 937 297 828Q406 719 558 719ZM118 0Q192 158 196 314Q201 440 158 584Q135 660 62 841L54 859Q0 974 0 1090Q0 1242 78 1369Q154 1496 282 1571Q410 1647 558 1647L620 1643L1024 2048L1430 1643L1490 1647Q1639 1647 1768 1571Q1895 1496 1972 1369Q2048 1244 2048 1090Q2048 972 1996 859L1986 841Q1916 668 1892 584Q1847 437 1852 314Q1856 160 1930 0Q1739 152 1504 244Q1250 345 1024 345Q799 345 546 244Q310 152 118 0Z"/></symbol>
 <symbol id="i-turtle" viewBox="0 0 2048 2048"><path d="M664 438Q736 394 818 370V236Q818 154 878 94Q938 34 1024 34Q1110 34 1170 94Q1230 154 1230 236V370Q1315 393 1384 438L1220 654H826ZM1740 1058Q1740 1134 1726 1202L1466 1120L1346 744L1508 528Q1576 592 1624 668Q1756 659 1854 706Q1933 751 1984 822Q2039 896 2048 986L1740 1018ZM308 1058V1024L0 986Q9 894 62 822Q114 751 192 706Q305 653 418 672Q473 588 534 534L702 744L582 1120L322 1202Q308 1130 308 1058ZM842 808H1206L1316 1154L1024 1366L730 1154ZM624 1268 946 1500V1768Q861 1764 778 1730L654 2014Q573 1982 516 1908Q463 1839 448 1750Q424 1634 480 1524Q410 1445 366 1346ZM1422 1268 1682 1346Q1637 1445 1566 1524Q1624 1636 1600 1750Q1585 1837 1530 1908Q1474 1982 1394 2014L1268 1730Q1170 1769 1100 1774V1500Z"/></symbol>
+<symbol id="i-files" viewBox="0 0 2048 2048"><path d="M1680 0Q1838 0 1943 105Q2048 210 2048 368V1680Q2048 1838 1943 1943Q1838 2048 1680 2048H368Q210 2048 105 1943Q0 1838 0 1680V368Q0 210 105 105Q210 0 368 0ZM1172 1900V141H368Q274 141 210 207Q149 271 142 368V1680Q149 1776 212 1841Q274 1907 368 1907H1172Z"/></symbol>
+<symbol id="i-diff" viewBox="0 0 2048 2048"><path d="M656 144H218Q126 144 62 210Q0 275 0 372V1684Q0 1778 62 1840Q126 1904 218 1904H656Q750 1904 813 1841Q876 1778 876 1684V372Q876 278 812 214Q750 152 656 144ZM218 292H656Q688 292 710 316Q734 340 734 372V590H148V372Q148 341 168 316Q188 292 218 292ZM656 1762H218Q187 1762 168 1740Q148 1715 148 1684V730H734V1684Q728 1713 706 1738Q687 1762 656 1762ZM1828 144H1392Q1298 144 1235 210Q1172 276 1172 372V1684Q1172 1778 1235 1841Q1298 1904 1392 1904H1828Q1922 1904 1985 1841Q2048 1778 2048 1684V372Q2048 276 1985 210Q1922 144 1828 144ZM1392 292H1828Q1860 292 1883 315Q1906 338 1906 372V1028H1320V372Q1320 341 1340 316Q1360 292 1392 292ZM1828 1762H1392Q1359 1762 1340 1740Q1320 1715 1320 1684V1318H1906V1684Q1906 1716 1884 1738Q1860 1762 1828 1762Z"/></symbol>
+<symbol id="i-remove" viewBox="0 0 2048 2048"><path d="M0 1028Q0 995 22 970Q42 944 76 944H1964Q1998 944 2023 969Q2048 994 2048 1028Q2048 1063 2022 1084Q1998 1104 1964 1104H76Q42 1104 22 1084Q0 1062 0 1028Z"/></symbol>
+<symbol id="i-comment" viewBox="0 0 2048 2048"><path d="M0 440Q0 290 105 185Q210 80 368 80H1680Q1837 72 1942 181Q2048 291 2048 440V1175Q2048 1332 1942 1437Q1836 1543 1680 1543H1126L672 1933Q633 1972 574 1969Q517 1966 476 1926Q438 1887 438 1824V1543H368Q212 1543 106 1437Q0 1332 0 1175ZM368 221Q274 221 210 287Q148 352 148 440V1175Q148 1269 210 1331Q274 1394 368 1394H586V1824L1070 1394H1680Q1774 1394 1840 1331Q1906 1268 1906 1175V440Q1906 353 1840 287Q1774 221 1680 221Z"/></symbol>
+<symbol id="i-edit" viewBox="0 0 2048 2048"><path d="M1938 109Q1829 0 1668 0Q1510 0 1392 109L243 1266Q158 1344 126 1461L1 1961Q-6 2001 21 2027Q47 2054 87 2047L587 1922Q703 1891 781 1805L1938 656Q2048 538 2048 379Q2048 219 1938 109ZM1500 211Q1569 141 1668 141Q1768 141 1836 211Q1906 282 1906 378Q1906 475 1836 547L1720 664L1384 327ZM1281 429 1618 766 681 1703Q626 1758 548 1773L173 1875L267 1500Q290 1422 345 1367Z"/></symbol>
+<symbol id="i-up" viewBox="0 0 2048 2048"><path d="M31 1559Q63 1591 107 1591Q150 1591 173 1559L1022 708L1873 1559Q1896 1591 1939 1591Q1982 1591 2015 1558Q2048 1525 2048 1482Q2048 1440 2015 1417L1100 490Q1069 459 1023 457Q980 456 946 490L31 1417Q0 1439 0 1483Q0 1528 31 1559Z"/></symbol>
+<symbol id="i-down" viewBox="0 0 2048 2048"><path d="M32 637 947 1552Q978 1583 1023 1585Q1067 1586 1101 1552L2016 637Q2046 607 2048 562Q2050 518 2016 491Q1982 463 1940 463Q1897 463 1874 495L1023 1335L174 495Q151 463 108 463Q66 463 32 491Q-2 518 0 562Q2 607 32 637Z"/></symbol>
+<symbol id="i-split" viewBox="0 0 2048 2048"><path d="M1680 0H368Q210 0 105 105Q0 210 0 368V1680Q0 1838 105 1943Q210 2048 368 2048H1680Q1838 2048 1943 1943Q2048 1838 2048 1680V368Q2048 210 1943 105Q1838 0 1680 0ZM148 1680V368Q148 272 210 207Q274 141 368 141H954V1900H368Q274 1900 210 1837Q148 1775 148 1680ZM1906 1680Q1906 1774 1840 1837Q1774 1900 1680 1900H1094V141H1680Q1774 141 1840 207Q1906 273 1906 368Z"/></symbol>
+<symbol id="i-ws" viewBox="0 0 2048 2048"><path d="M892 0H1664Q1700 9 1723 32Q1746 55 1746 90Q1746 126 1723 149Q1700 172 1664 172H1572V1961Q1572 1996 1550 2020Q1529 2043 1492 2047Q1456 2052 1432 2024Q1408 1998 1408 1961V172H1238V1961Q1238 1995 1210 2020Q1185 2042 1146 2047Q1109 2052 1086 2024Q1064 1998 1064 1961V1199H892Q727 1199 592 1117Q454 1033 380 899Q302 762 302 600Q302 437 380 299Q456 162 592 85Q728 8 892 8ZM892 1026H1064V172H892Q718 172 591 299Q464 426 464 603Q464 781 592 903Q719 1026 892 1026Z"/></symbol>
+<symbol id="i-more" viewBox="0 0 2048 2048"><path d="M416 1024Q416 1112 356 1172Q296 1232 208 1232Q120 1232 60 1172Q0 1112 0 1024Q0 936 60 876Q120 816 208 816Q296 816 356 876Q416 936 416 1024ZM1232 1024Q1232 1112 1172 1172Q1112 1232 1024 1232Q936 1232 876 1172Q816 1112 816 1024Q816 936 876 876Q936 816 1024 816Q1112 816 1172 876Q1232 936 1232 1024ZM1840 1232Q1928 1232 1988 1172Q2048 1112 2048 1024Q2048 936 1988 876Q1928 816 1840 816Q1752 816 1692 876Q1632 936 1632 1024Q1632 1112 1692 1172Q1752 1232 1840 1232Z"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 2048 2048"><path d="M168 1028Q168 800 282 600Q397 400 596 286Q796 172 1024 172Q1234 172 1410 263Q1588 355 1706 518H1370Q1334 518 1306 541Q1278 564 1278 600Q1278 635 1306 663Q1334 690 1362 690L1880 682Q1917 691 1938 664Q1962 635 1962 600V90Q1962 55 1938 27Q1916 0 1880 0Q1842 0 1816 27Q1788 55 1788 90V354Q1651 190 1452 99Q1253 8 1024 8Q742 -1 510 140Q278 280 142 513Q4 746 4 1028Q4 1309 142 1542Q279 1775 510 1911Q743 2048 1014 2048Q1287 2048 1510 1924Q1735 1800 1874 1592Q2015 1383 2044 1118Q2044 1081 2020 1055Q1996 1028 1966 1028Q1934 1028 1908 1050Q1879 1073 1870 1109Q1853 1316 1734 1496Q1615 1674 1430 1779Q1244 1884 1020 1884Q796 1884 596 1770Q397 1656 282 1456Q168 1256 168 1028Z"/></symbol>
+<symbol id="i-rocket" viewBox="0 0 2048 2048"><path d="M627 1539 503 1416Q477 1391 469 1356Q461 1321 473 1287Q496 1218 520 1151H97Q70 1151 47 1139Q25 1126 13 1103Q0 1081 0 1055Q1 1028 14 1006L224 653Q263 587 329 549Q395 511 472 511H800Q817 484 829 467Q897 367 978 288Q1059 209 1140 158Q1221 107 1311 72Q1400 38 1481 22Q1562 6 1647 2Q1731 -2 1800 3Q1868 9 1936 21Q1971 28 1996 52Q2020 77 2027 112Q2039 180 2045 248Q2050 317 2046 401Q2042 486 2026 567Q2010 648 1976 737Q1942 827 1891 908Q1840 989 1761 1070Q1682 1151 1582 1219Q1579 1221 1536 1248V1576Q1536 1653 1499 1719Q1461 1785 1395 1824L1041 2034Q1019 2047 993 2048Q967 2048 944 2035Q922 2022 909 2000Q896 1977 896 1951V1523Q787 1560 753 1571Q720 1582 686 1574Q652 1565 627 1539ZM1423 625Q1469 672 1536 672Q1602 672 1649 625Q1696 578 1696 511Q1696 445 1650 398Q1603 352 1536 352Q1469 352 1423 398Q1376 445 1376 511Q1376 578 1423 625Z"/></symbol>
 <symbol id="i-opencode" viewBox="0 0 2048 2048"><path fill-rule="evenodd" d="M320 144H1728V1904H320ZM672 496V1552H1376V496Z"/><path fill-opacity="0.4" d="M672 848H1376V1552H672Z"/></symbol>
 </svg>
 
@@ -52,7 +67,7 @@
   <div class="wrap">
     <a class="brand" href="./"><img src="assets/zookeepr-mark.svg" alt="" width="24" height="24">zookeepr <small>alpha</small></a>
     <nav aria-label="Sections">
-      <a href="#features">Features</a>
+      <a href="#who-needs-you">What it does</a>
       <a href="#company">Good company</a>
       <a class="gh" href="https://github.com/MojangPlsFix/zookeepr">GitHub</a>
     </nav>
@@ -64,15 +79,16 @@
   <div class="wrap">
     <div class="hero-grid">
       <div>
-        <h1 id="title">See which agent needs you.</h1>
-        <p class="tagline">Agents run wild. You hold the keys.</p>
+        <h1 id="title">See which agent<br> <span class="mark">needs you.</span></h1>
+        <p class="tagline">A terminal multiplexer for coding agents.</p>
       </div>
-      <p class="lede">Run your coding agents side by side in real terminals, on Windows, in WSL and on your servers, sorted by project and Git worktree.</p>
+      <p class="lede">Claude Code, Codex, omp, Pi and OpenCode in real terminals, on Windows, in WSL and on your servers.</p>
     </div>
     <div class="install" id="install">
       <div class="install-tabs" role="tablist" aria-label="Install">
         <button type="button" role="tab" id="tab-win" aria-controls="cmd-win" aria-selected="true" data-os="win"><svg class="i" aria-hidden="true"><use href="#i-env-windows"/></svg>Windows</button>
         <button type="button" role="tab" id="tab-linux" aria-controls="cmd-linux" aria-selected="false" data-os="linux"><svg class="i" aria-hidden="true"><use href="#i-env-ubuntu"/></svg>Linux</button>
+        <button type="button" role="tab" id="tab-agent" aria-controls="cmd-agent" aria-selected="false" data-os="agent"><svg class="i" aria-hidden="true"><use href="#i-shell"/></svg>Your agent</button>
       </div>
       <div class="cmd" id="cmd-win" role="tabpanel" aria-labelledby="tab-win" data-os="win">
         <pre><span class="os">Windows</span><span class="p">PS&gt; </span>irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex</pre>
@@ -82,130 +98,70 @@
         <pre><span class="os">Linux</span><span class="p">$ </span>curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash</pre>
         <button class="copy" type="button" aria-label="Copy the Linux install command"><svg class="i cp" aria-hidden="true"><use href="#i-shell"/></svg><svg class="i ok" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button>
       </div>
+      <div class="cmd" id="cmd-agent" role="tabpanel" aria-labelledby="tab-agent" data-os="agent">
+        <pre><span class="os">Your agent</span><span class="p">&gt; </span>Install zookeepr from https://github.com/MojangPlsFix/zookeepr and read its skill.</pre>
+        <button class="copy" type="button" aria-label="Copy the sentence for your agent"><svg class="i cp" aria-hidden="true"><use href="#i-shell"/></svg><svg class="i ok" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button>
+      </div>
       <div class="install-foot">
-        <a href="https://github.com/MojangPlsFix/zookeepr#install">Other ways to install</a>
+        <a href="https://github.com/MojangPlsFix/zookeepr#install">More ways</a>
       </div>
     </div>
+  </div>
+</section>
+
+<section class="show" aria-labelledby="show-title">
+  <div class="wrap">
+    <h2 class="vh" id="show-title">What zookeepr does</h2>
     <div class="stage">
-      <div class="frame" role="img" aria-label="An animated recreation of the zookeepr window: an agent works, asks for permission, finishes, and comes back after a reboot.">
-        <div class="app" data-s="1" aria-hidden="true">
-          <div class="rail">
-            <div class="rb nar"><svg class="i"><use href="#i-search"/></svg></div>
-            <div class="rb"><svg class="i"><use href="#i-env-windows"/></svg></div>
-            <div class="rb on"><svg class="i"><use href="#i-env-ubuntu"/></svg><b class="badge" data-in="1">1</b><span class="ddot" data-in="2 3"></span></div>
-            <div class="rb"><span class="srv">BU</span></div>
-            <div class="rb"><svg class="i"><use href="#i-add"/></svg></div>
-            <div class="sp"></div>
-            <div class="meter"><svg class="i"><use href="#i-claude"/></svg><span>42%</span></div>
-            <div class="meter warn"><svg class="i"><use href="#i-codex"/></svg><span>82%</span></div>
-            <div class="meter crit"><svg class="i"><use href="#i-copilot"/></svg><span>93%</span></div>
-            <div class="rule"></div>
-            <div class="rb"><svg class="i"><use href="#i-config"/></svg></div>
-          </div>
-
-          <div class="panel">
-            <div class="phead">WSL · Ubuntu<span class="tool"><svg class="i"><use href="#i-panel-toggle"/></svg></span></div>
-            <div class="filter"><svg class="i"><use href="#i-search"/></svg>Search everything</div>
-            <div class="attn" data-in="1 2 3">
-              <div class="sh">Attention <span data-in="1 3">1</span><span data-in="2">2</span></div>
-              <div class="att rv" data-in="1">
-                <span class="st blocked">!</span>
-                <span class="who"><svg class="i"><use href="#i-claude"/></svg>landing-page</span><span class="t">0m</span>
-                <span class="msg">Allow edit to site/index.html?</span>
-              </div>
-              <div class="att rv" data-in="2">
-                <span class="st done"><svg class="i"><use href="#i-check"/></svg></span>
-                <span class="who"><svg class="i"><use href="#i-claude"/></svg>landing-page</span><span class="t">0m</span>
-                <span class="msg">Landing page builds, 0 warnings</span>
-              </div>
-              <div class="att rv" data-in="2 3" style="--d:120ms">
-                <span class="st done"><svg class="i"><use href="#i-check"/></svg></span>
-                <span class="who"><svg class="i"><use href="#i-codex"/></svg>invoice-export</span><span class="t">1m</span>
-                <span class="msg">CSV export done, 31 tests pass</span>
-              </div>
-            </div>
-            <div class="tree">
-              <div class="sh">Projects 3</div>
-              <div class="row project"><span class="lead"><svg class="i"><use href="#i-chevron-down"/></svg></span><svg class="i pico" style="color:var(--clay)"><use href="#i-owl"/></svg><span class="name">zookeepr</span></div>
-              <div class="row"><span class="lead"></span><span class="name">main</span></div>
-              <div class="row sel"><span class="lead">
-                  <span class="st working" data-in="0"><svg class="i"><use href="#i-loading"/></svg></span>
-                  <span class="st blocked" data-in="1">!</span>
-                  <span class="st done" data-in="2"><svg class="i"><use href="#i-check"/></svg></span>
-                  <span class="st idle" data-in="3"><svg class="i"><use href="#i-circle"/></svg></span>
-                </span><span class="name">landing-page</span><span class="git">* ↑2</span></div>
-              <div class="row"><span class="lead"></span><span class="name">fix-resize</span><span class="git">↓1</span></div>
-              <div class="row project"><span class="lead"><svg class="i"><use href="#i-chevron-down"/></svg></span><svg class="i pico" style="color:var(--sage)"><use href="#i-turtle"/></svg><span class="name">ledgerline</span></div>
-              <div class="row"><span class="lead"></span><span class="name">main</span></div>
-              <div class="row"><span class="lead">
-                  <span class="st working" data-in="0 1"><svg class="i"><use href="#i-loading"/></svg></span>
-                  <span class="st done" data-in="2 3"><svg class="i"><use href="#i-check"/></svg></span>
-                </span><span class="name">invoice-export</span><span class="git">↑1</span></div>
-              <div class="row project"><span class="lead"><svg class="i"><use href="#i-chevron-right"/></svg></span><svg class="i pico" style="color:var(--muted)"><use href="#i-folder"/></svg><span class="name">dotfiles</span></div>
-            </div>
-            <div class="agents">
-              <div class="sh">Agents 3</div>
-              <div class="row"><span class="lead">
-                  <span class="st working" data-in="0"><svg class="i"><use href="#i-loading"/></svg></span>
-                  <span class="st blocked" data-in="1">!</span>
-                  <span class="st done" data-in="2"><svg class="i"><use href="#i-check"/></svg></span>
-                  <span class="st idle" data-in="3"><svg class="i"><use href="#i-circle"/></svg></span>
-                </span><svg class="i harness"><use href="#i-claude"/></svg><span class="name">landing-page</span><span class="t">0m</span></div>
-              <div class="row"><span class="lead">
-                  <span class="st working" data-in="0 1"><svg class="i"><use href="#i-loading"/></svg></span>
-                  <span class="st done" data-in="2 3"><svg class="i"><use href="#i-check"/></svg></span>
-                </span><svg class="i harness"><use href="#i-codex"/></svg><span class="name">invoice-export</span><span class="t">1m</span></div>
-              <div class="row"><span class="lead"><span class="st idle"><svg class="i"><use href="#i-circle"/></svg></span></span><svg class="i harness"><use href="#i-pi"/></svg><span class="name">dotfiles</span><span class="t">2h</span></div>
-            </div>
-          </div>
-
-          <div class="work">
-            <div class="strip">
-              <div class="nar"><svg class="i"><use href="#i-panel-toggle"/></svg></div>
-              <div class="tab on"><svg class="i"><use href="#i-claude"/></svg>Landing page
-                <span class="st working" data-in="0"><svg class="i"><use href="#i-loading"/></svg></span>
-                <span class="st blocked" data-in="1">!</span>
-                <span class="st done" data-in="2"><svg class="i"><use href="#i-check"/></svg></span>
-                <span class="st idle" data-in="3"><svg class="i"><use href="#i-circle"/></svg></span>
-                <span class="x"><svg class="i"><use href="#i-close"/></svg></span></div>
-              <div class="tab far"><svg class="i"><use href="#i-shell"/></svg>zsh</div>
-              <div class="add"><svg class="i"><use href="#i-add"/></svg></div>
-              <div class="drag"></div>
-              <div class="diff"><svg class="i"><use href="#i-panel-toggle"/></svg><span class="more">+24</span><span class="less">−6</span></div>
-              <div class="cap"><svg class="i"><use href="#i-minimize"/></svg></div>
-              <div class="cap"><svg class="i"><use href="#i-maximize"/></svg></div>
-              <div class="cap"><svg class="i"><use href="#i-window-close"/></svg></div>
-            </div>
-            <div class="term">
-<span class="l rv" data-in="0 1 2"><span class="strong">✻ Claude Code</span>  <span class="dim">session 3f2c9a1e</span></span><span class="l rv" data-in="3"><span class="strong">✻ Claude Code</span>  <span class="dim">claude --resume 3f2c9a1e-7b41-4c1e-9d0a-5e8f2b6c4d17</span></span><span class="l rv dim" data-in="0 1 2 3">  ~/src/zookeepr.worktrees/landing-page</span><span class="l" data-in="0 1 2 3"></span><span class="l rv" data-in="0 1 2" style="--d:300ms"><span class="dim">&gt;</span> Build the landing page in site/</span><span class="l" data-in="0 1 2"></span><span class="l rv" data-in="0 1 2" style="--d:900ms"><span class="ok">●</span> Read(docs/perf.md)</span><span class="l rv dim" data-in="0 1 2" style="--d:1300ms">  └ Read 296 lines</span><span class="l" data-in="0 1 2"></span><span class="l rv" data-in="0 1 2" style="--d:1900ms"><span class="ok">●</span> Write(site/index.html)</span><span class="l rv dim" data-in="0 1 2" style="--d:2400ms">  └ Wrote 318 lines</span><span class="l far" data-in="0 1 2"></span><span class="l far rv" data-in="0 1 2" style="--d:3000ms"><span class="ok">●</span> Write(site/style.css)</span><span class="l far rv dim" data-in="0 1 2" style="--d:3500ms">  └ Wrote 412 lines</span><span class="l" data-in="1"></span><span class="l rv" data-in="1"><span class="box"><span class="dim">site/index.html</span>
-
- 40   &lt;h1&gt;zookeepr&lt;/h1&gt;
-<span class="del"> 41 - &lt;p&gt;A terminal multiplexer for coding agents.&lt;/p&gt;</span>
-<span class="add"> 41 + &lt;p&gt;Run Claude Code, Codex and OpenCode side by side.&lt;/p&gt;</span>
- 42   &lt;pre class="install"&gt;</span></span><span class="l rv" data-in="1" style="--d:150ms">Do you want to make this edit to index.html?</span><span class="l rv sel" data-in="1" style="--d:150ms">› 1. Yes</span><span class="l rv" data-in="1" style="--d:150ms">  2. Yes, and don't ask again this session (shift+tab)</span><span class="l rv" data-in="1" style="--d:150ms">  3. No, and tell Claude what to do differently (esc)</span><span class="l" data-in="2"></span><span class="l rv" data-in="2"><span class="ok">●</span> Update(site/index.html)</span><span class="l rv dim" data-in="2" style="--d:400ms">  └ Updated site/index.html with 1 addition and 1 removal</span><span class="l" data-in="2 3"></span><span class="l rv dim" data-in="3" style="--d:200ms">  … 14 earlier messages</span><span class="l" data-in="3"></span><span class="l rv" data-in="2 3" style="--d:900ms"><span class="ok">●</span> The landing page builds with 0 warnings. Ready for review.</span><span class="l" data-in="2 3"></span><span class="l rv" data-in="2 3" style="--d:1100ms"><span class="dim">&gt;</span> <span class="cursor"></span></span>
-            </div>
-          </div>
-        </div>
-        <div class="toast" aria-hidden="true">
-          <div class="hd"><img src="assets/zookeepr-tray.svg" alt="">zookeepr</div>
-          <b>landing-page needs input</b>
-          Allow edit to site/index.html?
-          <span class="by">Claude Code · zookeepr · WSL · Ubuntu</span>
-        </div>
+      <div class="opening" inert>
+        <p class="wildly">Agents run wild.</p>
+        <p class="ask">One of these needs you. Find it.</p>
+        <button type="button" id="key" aria-keyshortcuts="k"><svg viewBox="0 0 132 44" aria-hidden="true"><path d="M43 22a19 19 0 1 0-1 6h45v9h9v-9h8v12h9V28h12l5-6-5-6H42M24 16a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z"/></svg><span>Bring them in</span></button>
       </div>
-      <ol class="steps" aria-label="What the window shows">
-        <li class="step" data-step="0"><span class="bar"></span><span class="k" style="background:var(--working)"></span>An agent works</li>
-        <li class="step on" data-step="1"><span class="bar"></span><span class="k" style="background:var(--blocked)"></span>It needs you</li>
-        <li class="step" data-step="2"><span class="bar"></span><span class="k" style="background:var(--done)"></span>It is done</li>
-        <li class="step" data-step="3"><span class="bar"></span><span class="k" style="background:var(--idle)"></span>It is back after a reboot</li>
-      </ol>
+      <div class="points">
+        <div class="tabs" role="tablist" aria-label="What zookeepr does">
+        <button type="button" role="tab" id="who-needs-you" aria-controls="stage-window" aria-selected="true" data-title="It tells you who needs you" data-say="An agent that asks or is done stands under Attention, and a notification tells you when you look elsewhere."><i></i><span>Who needs you</span></button>
+        <button type="button" role="tab" id="answer-on-the-line" aria-controls="stage-window" aria-selected="false" data-title="Answer on the line" data-say="Read what your agent changed, comment on a line, and it gets your comments as one message." tabindex="-1"><i></i><span>Answer on the line</span></button>
+        <button type="button" role="tab" id="nothing-gets-lost" aria-controls="stage-window" aria-selected="false" data-title="Nothing gets lost" data-say="Close the window and everything runs on; after a reboot your agents resume their saved sessions." tabindex="-1"><i></i><span>Nothing gets lost</span></button>
+        <button type="button" role="tab" id="every-machine" aria-controls="stage-window" aria-selected="false" data-title="Every machine in one window" data-say="Windows, WSL and your servers stand side by side, and a screenshot you paste reaches the agent on any of them." tabindex="-1"><i></i><span>Every machine</span></button>
+        <button type="button" role="tab" id="agents-use-it-too" aria-controls="stage-window" aria-selected="false" data-title="Agents use zookeepr too" data-say="When you ask, an agent opens a worktree, starts another agent or changes a setting." tabindex="-1"><i></i><span>Agents use it too</span></button>
+        <button type="button" role="tab" id="your-limits" aria-controls="stage-window" aria-selected="false" data-title="Your limits, always in view" data-say="How much of your Claude, Codex and Copilot plan is used, and when it resets." tabindex="-1"><i></i><span>Your limits</span></button>
+        </div>
+        <button type="button" id="loose" aria-label="Let them loose" aria-keyshortcuts="k"><svg viewBox="0 0 132 44" aria-hidden="true"><path d="M43 22a19 19 0 1 0-1 6h45v9h9v-9h8v12h9V28h12l5-6-5-6H42M24 16a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z"/></svg></button>
+        <button type="button" id="stage-play" aria-label="Stop"><span class="pause"></span></button>
+      </div>
+      <div id="stage-window" role="tabpanel" tabindex="0" aria-labelledby="who-needs-you">
+        <div class="caption"><p id="stage-title" aria-hidden="true">It tells you who needs you</p><p id="stage-say">An agent that asks or is done stands under Attention, and a notification tells you when you look elsewhere.</p></div>
+        <div class="set"><span class="field" aria-hidden="true"></span>
+        <div class="frame" role="group" aria-label="The zookeepr window to try out">
+          <div class="desk" data-r="desk"></div>
+          <div class="app" data-r="app">
+            <div class="rail" data-r="rail"></div>
+            <div class="panel" data-r="panel"></div>
+            <div class="work"><div class="strip" data-r="strip"></div><div class="body" data-r="work"></div></div>
+            <div class="side" data-r="side"></div>
+            <div class="over" data-r="over"></div>
+          </div>
+          <div data-r="toast"></div>
+        </div>
+        </div>
+        <p class="vh" id="stage-now"></p>
+      </div>
     </div>
+    <noscript>
+      <figure><figcaption><strong>It tells you who needs you.</strong> An agent that asks or is done stands under Attention, and a notification tells you when you look elsewhere.</figcaption><img src="assets/attention.webp" width="219" height="116" alt="The Attention section: an agent with its question and a finished one" loading="lazy"></figure>
+      <figure><figcaption><strong>Answer on the line.</strong> Read what your agent changed, comment on a line, and it gets your comments as one message.</figcaption><img src="assets/changes.webp" width="710" height="450" alt="The changes of an agent with a comment between the lines" loading="lazy"></figure>
+      <figure><figcaption><strong>Nothing gets lost.</strong> Close the window and everything runs on; after a reboot your agents resume their saved sessions.</figcaption><img src="assets/resuming-crop.webp" width="626" height="290" alt="A Codex tab that comes back in its session" loading="lazy"></figure>
+      <figure><figcaption><strong>Every machine in one window.</strong> Windows, WSL and your servers stand side by side, and a screenshot you paste reaches the agent on any of them.</figcaption><img src="assets/app.webp" width="1080" height="680" alt="The window with a server selected, below Windows and WSL Ubuntu" loading="lazy"></figure>
+      <figure><figcaption><strong>Agents use zookeepr too.</strong> When you ask, an agent opens a worktree, starts another agent or changes a setting.</figcaption><pre>$ zookeepr worktree create login-fix --agent codex</pre></figure>
+      <figure><figcaption><strong>Your limits, always in view.</strong> How much of your Claude, Codex and Copilot plan is used, and when it resets.</figcaption><img src="assets/usage-popover.webp" width="376" height="235" alt="Claude’s limits, opened from the edge of the window" loading="lazy"></figure>
+    </noscript>
   </div>
 </section>
 
 <section class="what reveal" aria-label="What zookeepr is">
   <div class="wrap">
-    <p><strong>A terminal multiplexer for coding agents.</strong> No account, no telemetry.</p>
+    <p><strong>You hold the keys.</strong> No account, no telemetry.</p>
     <ul class="works" aria-label="Works with">
       <li><svg class="i" aria-hidden="true"><use href="#i-claude"/></svg>Claude Code</li>
       <li><svg class="i" aria-hidden="true"><use href="#i-codex"/></svg>Codex</li>
@@ -213,94 +169,6 @@
       <li><svg class="i" aria-hidden="true"><use href="#i-pi"/></svg>Pi</li>
       <li><svg class="i" aria-hidden="true"><use href="#i-opencode"/></svg>OpenCode</li>
     </ul>
-  </div>
-</section>
-
-<section id="features" aria-labelledby="features-title">
-  <div class="wrap">
-    <div class="reveal"><p class="label">Features</p><h2 id="features-title">Built around the agents.</h2></div>
-    <div class="features">
-      <article class="f reveal">
-        <div class="txt">
-          <h3>It tells you who needs you</h3>
-          <p>An agent that waits for you or is done shows up in Attention, with its question or result. If you look elsewhere, a notification and the tray tell you.</p>
-        </div>
-        <figure>
-          <div class="pair">
-            <img src="assets/attention.webp" width="219" height="116" alt="The Attention section: an OpenCode agent with its question and a finished Codex agent" loading="lazy" decoding="async">
-            <div class="note" role="img" aria-label="The notification of the same agent: tax-rules needs input. Round per line or per invoice?">
-              <div class="hd"><img src="assets/zookeepr-tray.svg" alt="">zookeepr</div>
-              <b>tax-rules needs input</b>
-              Round per line or per invoice?
-              <span class="by">OpenCode · ledgerline · SSH · build</span>
-            </div>
-          </div>
-        </figure>
-      </article>
-
-      <article class="f flip big reveal">
-        <div class="txt">
-          <h3>Read the changes, answer on the line</h3>
-          <p>See what your agent changed, since the last commit or against main. Comment on the lines, and it gets all your comments as one message.</p>
-        </div>
-        <figure>
-          <picture>
-            <source media="(max-width: 760px)" srcset="assets/changes-narrow.webp" width="400" height="398">
-            <img src="assets/changes.webp" width="710" height="450" alt="The changes of an agent in a web shop: added and removed lines with two comments between them, and the list of changed files beside them" loading="lazy" decoding="async">
-          </picture>
-        </figure>
-      </article>
-
-      <article class="f reveal">
-        <div class="txt">
-          <h3>Your work survives</h3>
-          <p>Close the window or update zookeepr, and everything runs on. After a reboot your agents resume their saved sessions, and <kbd>Ctrl+Shift+R</kbd> brings back a tab you closed.</p>
-        </div>
-        <figure>
-          <img src="assets/resuming-crop.webp" width="626" height="290" alt="A Codex tab that comes back in its session" loading="lazy" decoding="async">
-        </figure>
-      </article>
-
-      <article class="f flip reveal">
-        <div class="txt">
-          <h3>Windows, WSL and servers in one window</h3>
-          <p>Add a server or, on Windows, another Windows PC. Everything looks and works the same there, and a screenshot you paste reaches the agent too.</p>
-        </div>
-        <figure>
-          <picture>
-            <source media="(max-width: 760px)" srcset="assets/app-narrow.webp" width="560" height="500">
-            <img src="assets/app.webp" width="1080" height="680" alt="The zookeepr window with a server selected on the left, below Windows and WSL Ubuntu: its projects, a Claude Code session at work, and an OpenCode agent that waits for an answer" loading="lazy" decoding="async">
-          </picture>
-        </figure>
-      </article>
-
-      <article class="f reveal">
-        <div class="txt">
-          <h3>Agents can use zookeepr too</h3>
-          <p>When you ask, an agent opens worktrees, starts other agents, adds servers or changes settings. Passwords stay with you.</p>
-        </div>
-        <figure>
-          <div class="paste"><span class="dim"># a second agent, in a worktree of its own</span>
-<span class="dim">$</span> zookeepr worktree create login-fix --agent codex
-
-<span class="dim"># a server; the password is yours to type</span>
-<span class="dim">$</span> zookeepr env add dev@build.example
-
-<span class="dim"># "make the font bigger"</span>
-<span class="dim">$</span> zookeepr config set terminal.font_size 15</div>
-        </figure>
-      </article>
-
-      <article class="f flip reveal">
-        <div class="txt">
-          <h3>Your limits, always in view</h3>
-          <p>How much of your Claude, Codex and Copilot plan is used, and when it resets.</p>
-        </div>
-        <figure class="small">
-          <img src="assets/usage-popover.webp" width="376" height="235" alt="Claude’s limits, opened from the edge of the window" loading="lazy" decoding="async">
-        </figure>
-      </article>
-    </div>
   </div>
 </section>
 

@@ -1,0 +1,132 @@
+/* The page's own hand over style.css, which is complete without it: monospaced type, one amber marker, a field of dots
+   behind the window, and the window that comes straight as it is scrolled into its place. */
+h1, h2, .c h3, .brand, .top nav, .tagline, .what p, #stage-title, .tabs button, .install-tabs button, .copy, .works, footer nav { font-family: var(--mono); font-weight: 400; font-synthesis: none; }
+.brand, .top nav { font-size: 13px; letter-spacing: 0; }
+.brand small { border: 0; padding: 0; font-size: 13px; }
+.top { border-bottom: 0; }
+
+/* title */
+.hero { padding-top: clamp(32px, 4.4vw, 64px); }
+.hero-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 40px; align-items: baseline; }
+.hero-grid > div { display: contents; }
+h1 { grid-column: 1 / 3; font-size: clamp(34px, 9.6vw, 128px); line-height: 1.08; letter-spacing: -0.075em; max-width: none; margin-left: -0.05em; }
+h1 br { display: block; }
+/* Two passes of a broad marker, the second a little shorter. */
+.mark { position: relative; display: inline-block; color: #000; padding: 0 0.2em 0 0.1em; margin-left: -0.05em; isolation: isolate; }
+.mark::before {
+  content: ""; position: absolute; z-index: -1; inset: 0.06em -0.08em -0.08em -0.02em; transform: rotate(-0.7deg);
+  background: no-repeat center / 100% 100% url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 120' preserveAspectRatio='none'%3E%3Cpath fill='%23ffc044' d='M7 14C60 8 118 11 176 7 260 3 330 9 412 5 470 3 540 6 588 2L596 9 591 17 598 26 592 37 597 48 590 60 594 66C520 71 440 66 360 70 240 75 120 69 5 74L9 62 2 51 8 38 1 27Z'/%3E%3Cpath fill='%23ffc044' d='M16 58C110 51 190 57 280 53 380 49 480 55 571 50L577 58 569 67 578 78 571 89 575 99 566 108C480 114 400 108 310 113 210 118 110 111 21 117L13 108 19 97 11 84 18 71Z'/%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.3' opacity='.5' d='M520 27C548 25 575 27 596 25M548 44 597 42M505 88C530 86 556 88 574 86M14 91 66 89'/%3E%3C/svg%3E");
+}
+.tagline { margin: 0; font-size: 16px; line-height: 1.6; letter-spacing: -0.03em; color: var(--fg-strong); }
+.lede { max-width: 62ch; font-size: 17px; color: var(--muted); }
+
+/* one line to install, between two hairlines */
+.install { border: 0; border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); border-radius: 0; margin-top: 36px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+.install-tabs { border: 0; }
+.install-tabs button { border: 0; padding: 0 16px 0 0; height: 56px; white-space: nowrap; }
+.install-tabs button[aria-selected="true"] { background: none; text-decoration: underline; text-underline-offset: 6px; }
+.install-tabs .i, .copy .i { display: none !important; }
+.cmd, .cmd + .cmd { padding: 0; border: 0; }
+.cmd pre { font-size: 12.5px; }
+.copy { border: 0; padding: 0 12px; height: 44px; text-decoration: underline; text-underline-offset: 6px; text-decoration-color: var(--line-strong); }
+.install-foot { border: 0; padding: 0; font: 400 12px/1 var(--mono); }
+
+html:not(.js) .install { display: block; }
+html:not(.js) .install-tabs { display: none; }
+html:not(.js) .cmd, html:not(.js) .install-foot { padding: 12px 0; }
+
+/* the points */
+.tabs { counter-reset: point; grid-template-columns: none; grid-auto-flow: column; justify-content: space-between; border-top: 0; }
+.tabs button { counter-increment: point; font-size: 13px; letter-spacing: -0.02em; padding: 14px 0 12px; white-space: nowrap; }
+.tabs button span::before { content: "[" counter(point) "] "; color: var(--faint); }
+.tabs button[aria-selected="true"] span::before { color: var(--fg-strong); }
+.tabs button i { top: auto; bottom: 4px; right: 0; }
+#stage-title { font-size: clamp(20px, 2.2vw, 28px); letter-spacing: -0.05em; }
+
+/* the field: rows of dots that thicken towards the window */
+.set { position: relative; }
+.field, .field::before, .field::after { position: absolute; pointer-events: none; }
+.field { display: block; inset: -26px calc(50% - 50vw) -150px; opacity: 0.7; transition: opacity 900ms linear; }
+.field::before, .field::after { content: ""; inset: 0; background: radial-gradient(circle, #8a8a8a 0.8px, transparent 1.1px) 50% 0 / 12px 12px; mask-image: radial-gradient(ellipse 62% 64% at 50% 46%, #000 62%, transparent 100%); }
+.field::after { background: radial-gradient(circle, #d0d0d0 1.1px, transparent 1.5px) calc(50% + 6px) 6px / 12px 12px; mask-image: radial-gradient(ellipse 54% 52% at 50% 46%, #000 68%, transparent 100%); }
+.stage.asks .field { opacity: 1; }
+.frame { border-radius: 3px; border-color: var(--muted); }
+
+/* the opening: the windows lie about until the key brings them in (wild.js) */
+.show { overflow-x: clip; }
+.stage { position: relative; }
+.theatre .opening { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; position: absolute; inset: 0 0 auto; height: 132px; transition: opacity 260ms linear; z-index: 3; }
+.wildly { font: 400 clamp(20px, 2.2vw, 28px)/1.25 var(--mono); letter-spacing: -0.05em; color: var(--fg-strong); align-self: end; }
+.ask { grid-row: 2; align-self: start; margin-top: 4px; color: var(--muted); }
+#key, #loose { appearance: none; background: none; border: 0; color: var(--blocked); cursor: pointer; }
+#key { grid-column: 2; grid-row: 1 / 3; padding: 12px 0 12px 24px; display: flex; align-items: center; gap: 20px; font: 400 clamp(16px, 1.6vw, 20px)/1 var(--mono); letter-spacing: -0.04em; }
+#key span { text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 1px; }
+#key svg { width: 132px; height: 44px; }
+#key svg, #loose svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; transition: transform 320ms var(--ease); }
+#key:hover svg { transform: translateX(-6px); }
+#key:active svg { transform: translateX(8px); }
+.theatre #loose { display: grid; place-items: center; width: 44px; height: 44px; flex: none; }
+#loose svg { width: 30px; height: 10px; stroke-width: 6; overflow: visible; }
+.points, .caption, .frame { transition: opacity 420ms linear; }
+.stage.loose .points, .stage.loose .caption, .stage.loose .frame { opacity: 0; visibility: hidden; }
+.stage:not(.loose) .opening { opacity: 0; visibility: hidden; transition: opacity 200ms linear, visibility 0s 200ms; }
+.coming .frame { transition-delay: 380ms; }
+.loose .field { opacity: 0.9; }
+.loose .field::after { animation: fret 1.8s steps(5) infinite; }
+@keyframes fret { 20% { transform: translate(5px, -4px); } 40% { transform: translate(-4px, 3px); } 60% { transform: translate(3px, 5px); } 80% { transform: translate(-5px, -3px); } }
+.wild { position: absolute; inset: 0 calc(50% - 50vw); pointer-events: none; z-index: 2; }
+.w { position: absolute; left: 0; top: 0; width: 262px; transform-origin: 0 0; }
+.w[hidden], .wild[hidden] { display: none; }
+.d { border: 1px solid var(--line-strong); background: #000; animation: drift calc(7s + var(--n) * 0.6s) ease-in-out calc(var(--n) * -1.7s) infinite alternate; }
+.rest .d, .rest .spin { animation-play-state: paused; }
+@keyframes drift { from { transform: translate(-5px, 4px) rotate(-0.8deg); } to { transform: translate(6px, -5px) rotate(0.9deg); } }
+.wt { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; border-bottom: 1px solid var(--line); font: 400 12px/1 var(--ui); color: var(--fg); }
+.wt > .i { width: 13px; height: 13px; color: var(--muted); }
+.wt .st { margin-left: auto; }
+.wt .st .i { width: 13px; height: 13px; }
+.w pre { margin: 0; padding: 8px 10px 10px; min-height: 68px; font-size: 11px; line-height: 16px; color: var(--muted); overflow: hidden; }
+
+/* what it is */
+.show { padding-bottom: 150px; }
+.what { padding-top: 40px; }
+.what p { font-size: clamp(21px, 3.3vw, 44px); letter-spacing: -0.06em; line-height: 1.3; }
+.works { display: flex; flex-wrap: wrap; gap: 0; border: 0; margin-top: 28px; font-size: 14px; }
+.works li { padding: 0; color: var(--muted); }
+.works li:not(:last-child)::after { content: "/"; color: var(--muted); padding-right: 12px; }
+.works .i { display: none; }
+h2 { letter-spacing: -0.06em; }
+.c h3 { letter-spacing: -0.04em; }
+
+/* The window lies back at first and is straight once all of it is in view (stage.js then leaves it so). */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) and (min-width: 761px) {
+    .js .set { perspective: 1500px; view-timeline: --set block; }
+    .js .set:not(.placed) .frame { transform-origin: 50% 100%; animation: rise linear both; animation-timeline: --set; animation-range: entry 0% entry 88%; }
+  }
+}
+@keyframes rise { from { transform: rotateX(16deg) scale(0.96); } to { transform: none; } }
+
+@media (max-width: 1100px) {
+  .hero-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  h1 { grid-column: 1; margin-bottom: 12px; }
+  .tabs { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  h1 { font-size: clamp(28px, 10.6vw, 78px); }
+  .lede { font-size: 16px; }
+  .install { grid-template-columns: minmax(0, 1fr) auto; }
+  .install-tabs button { height: 48px; }
+  .cmd { grid-column: 1 / 3; grid-row: 2; padding-bottom: 8px; }
+  .install-foot { grid-column: 2; grid-row: 1; }
+  .field { inset: -12px -20px -4px; }
+  .show { padding-bottom: 64px; }
+  .points { justify-content: space-between; }
+  .tabs button { width: 42px; font-size: 13px; }
+  .tabs button::before { content: "[" counter(point) "]"; width: auto; height: auto; border: 0; border-radius: 0; background: none !important; }
+  .tabs button i { bottom: 6px; left: 9px; right: 9px; }
+  .theatre .opening { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .ask { grid-row: auto; }
+  #key { grid-column: 1; grid-row: auto; justify-self: start; padding: 14px 0; }
+  #key svg { width: 96px; height: 32px; }
+  .w { width: 214px; }
+}

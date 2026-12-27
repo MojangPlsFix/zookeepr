@@ -45,7 +45,9 @@ list of requirements on purpose (DECISIONS "The website"); those stand in the RE
 | What agents may do | `zookeepr skill` (`GUIDE.md`), `docs/security.md` "Trust boundary" |
 | The limits of Claude, Codex and Copilot | README "Using Claude, Codex or Copilot usage" |
 | No account, no telemetry | `docs/security.md` |
-| The pictures | `just site-assets shots` (scenes `s-site`, `s-site-changes`, `s-resuming`, `s-site-usage`); the window at the top, the notification and the commands are drawn in the page |
+| The window of the stage | drawn in `site/stage.js` after the scenes `s-site*`, `s-comments*` and `s-site-usage`; the words of the notification, the tray menu, the choice "Send comments to" and the answer of `worktree create` are the program's |
+| "Install zookeepr from … and read its skill." | README "For an agent that installs it" |
+| The pictures without JavaScript | `just site-assets shots` (scenes `s-site`, `s-site-changes`, `s-resuming`, `s-site-usage`) |
 
 "In good company", read on 2026-12-27:
 
