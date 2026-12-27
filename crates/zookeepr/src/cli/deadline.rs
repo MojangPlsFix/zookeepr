@@ -21,6 +21,10 @@ const UPDATE_EACH: Duration = Duration::from_secs(UPDATE_TIMEOUT.as_secs() + 30)
 /// their longest.
 const VERSIONS: Duration = Duration::from_secs(45);
 
+/// What may wait for the login shell, whose `PATH` has the git and is the terminals' (two runs of 10 s), and then for git:
+/// a project's repository is looked for and its worktrees are refreshed. A `<project>/<branch>` can need that too.
+const LOOKUP: Duration = Duration::from_secs(120);
+
 /// The CLI deadline of `call`. `worktree create`: fetch 10 s + add 600 s and margin; `worktree remove`: dirty check
 /// 30 s + terminal exit 10 s + remove 600 s + branch 10 s and margin; `core restart` 30 s; `agent wait`: its
 /// `--timeout` (at most the daemon's cap) + 5 s.
@@ -28,6 +32,8 @@ pub fn deadline_for(call: &Call) -> Duration {
     match call.method {
         "worktree.create" => Duration::from_secs(900),
         "worktree.remove" => Duration::from_secs(760),
+        "project.add" | "worktree.list" | "worktree.rename" | "worktree.move" | "worktree.hide" | "worktree.update"
+        | "terminal.new" | "terminal.list" | "agent.spawn" | "agent.list" => LOOKUP,
         "core.restart" => Duration::from_secs(30),
         "agent.wait" => {
             let wait = call.params["timeout_s"].as_u64().unwrap_or(WAIT_TIMEOUT_S);
@@ -60,12 +66,37 @@ mod tests {
     use super::*;
     use crate::cli::outcome::{self, REQUEST_ID};
     use crate::core::ops::Ops;
+    use crate::env::LOGIN_SHELL_TIMEOUT;
+    use crate::git::resolve::DEFAULT_BRANCH_TIMEOUT;
     use crate::git::run::INDEX_LOCK_RETRY;
-    use crate::git::script::STEP_TIMEOUT;
+    use crate::git::script::{MIN_BATCH_WORKTREES, STEP_TIMEOUT, batch_timeout};
     use crate::worktree::remove::{BRANCH_TIMEOUT, DIRTY_TIMEOUT, EXIT_WAIT, REMOVE_TIMEOUT, UNPUSHED_TIMEOUT};
 
     fn call(method: &'static str, params: Value) -> Call {
         Call { method, params }
+    }
+
+    /// A slow login shell and a slow git: the core still answers in time.
+    #[test]
+    fn what_waits_for_the_login_shell_outlasts_it() {
+        let shell = LOGIN_SHELL_TIMEOUT * 2;
+        // The path, its worktrees, the checkout of a submodule, the default branch; then the refresh.
+        let found = STEP_TIMEOUT * 3 + DEFAULT_BRANCH_TIMEOUT;
+        let worst = shell + found + batch_timeout(MIN_BATCH_WORKTREES);
+        for method in [
+            "project.add",
+            "worktree.list",
+            "worktree.rename",
+            "worktree.move",
+            "worktree.hide",
+            "worktree.update",
+            "terminal.new",
+            "terminal.list",
+            "agent.spawn",
+            "agent.list",
+        ] {
+            assert!(deadline_for(&call(method, json!({}))) > worst, "{method}");
+        }
     }
 
     #[test]
@@ -78,6 +109,7 @@ mod tests {
         let ac = [DIRTY_TIMEOUT, EXIT_WAIT, REMOVE_TIMEOUT, BRANCH_TIMEOUT];
         assert_eq!(ac.iter().sum::<Duration>(), Duration::from_secs(650));
         let worst = [
+            LOGIN_SHELL_TIMEOUT * 2,
             STEP_TIMEOUT,
             DIRTY_TIMEOUT,
             UNPUSHED_TIMEOUT,

@@ -1,6 +1,8 @@
 //! CONFIG area on the real root: the settings page over `config.toml` (AC-CONFIG-07 to 14); its categories and its
 //! search are in `settings/shown.rs`.
 
+mod hover;
+mod servers;
 mod shown;
 mod version;
 
@@ -427,7 +429,7 @@ fn ac_config_12_a_shortcut_is_recorded_without_running_anything() {
 
             d.keys("right enter");
             assert_eq!(label(&mut d, palette), "None");
-            assert_eq!(focus(&mut d).as_deref(), Some(palette), "the pressed None is gone");
+            assert_eq!(focus(&mut d).as_deref(), Some(palette), "the pressed cross is gone");
             d.keys("right enter");
             assert_eq!(config.text(), TEMPLATE);
             assert_eq!(label(&mut d, palette), "Ctrl+Shift+P");
@@ -545,7 +547,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             "Keyboard shortcuts",
             &[
                 ("New tab: Ctrl+Shift+T", "Button"),
-                ("No shortcut for New tab", "Button"),
+                ("Remove shortcut of New tab", "Button"),
             ],
         ),
     ];

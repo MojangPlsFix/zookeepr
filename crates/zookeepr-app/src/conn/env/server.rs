@@ -13,7 +13,7 @@ use crate::vm::conn_state::{Banner, Phase};
 use crate::vm::env_chooser::{self, Notice};
 use crate::vm::rail::EnvState;
 use crate::vm::server::{Destination, Server};
-use crate::vm::server_state::{self, Linger, Link};
+use crate::vm::server_state::{self, Linger, Link, ServerBanner};
 
 impl EnvConn {
     /// The server this environment is.
@@ -52,6 +52,18 @@ impl EnvConn {
         match self.server() {
             Some(server) => server_state::rail_state(&self.server_link(&server), self.linked),
             None => env_chooser::env_state(self.state.phase(), self.linked),
+        }
+    }
+
+    /// Why the server is not connected, as its row on the settings page tells it: at once, with no wait for a short loss.
+    pub fn why_away(&self) -> Option<ServerBanner> {
+        let server = self.server()?;
+        if self.state.is_removed() && self.state.is_stopped() {
+            Some(server_state::gone_banner(&server))
+        } else if self.state.is_stopped() {
+            Some(server_state::stopped_banner(&server))
+        } else {
+            server_state::banner(&self.server_link(&server))
         }
     }
 

@@ -1,14 +1,146 @@
-//! Shortcuts on the settings page (AC-CONFIG-12): how an action's chords read, which chord a pressed one is written
-//! as, why it is refused, and the clash with another action, told before anything is saved.
+//! Shortcuts on the settings page (AC-CONFIG-12): which group an action is in (AC-CONFIG-20), how its chords read, which
+//! chord a pressed one is written as, why it is refused, and the clash with another action, told before anything is saved.
 
 use std::collections::BTreeMap;
 
 use crate::vm::keymap::{ALLOWED_CHORDS, Chord, KeyLayout, Keymap, KeymapWarning, NONE};
 
-/// The button that unbinds, and an unbound action's shortcut.
+/// An unbound action's shortcut.
 pub const NONE_LABEL: &str = "None";
+/// `copy.settings_remove_shortcut`: the control that unbinds.
+pub const REMOVE_LABEL: &str = "Remove shortcut";
+/// `copy.settings_programs`: the group of the user's own programs, which come from the file.
+pub const PROGRAMS: &str = "Your programs";
 /// `copy.settings_recording`: the shortcut's field while it waits for the keys.
 pub const RECORDING: &str = "Press the keys";
+
+/// `copy.settings_groups`, each with its actions in the page's order. An action without a place here fails `fast_settings`.
+pub const GROUPS: [(&str, &[&str]); 8] = [
+    (
+        "Tabs",
+        &[
+            "tab.new",
+            "tab.new_shell",
+            "tab.new_claude",
+            "tab.new_codex",
+            "tab.new_omp",
+            "tab.new_pi",
+            "tab.new_opencode",
+            "tab.close",
+            "tab.next",
+            "tab.prev",
+            "tab.rename",
+            "tab.move_left",
+            "tab.move_right",
+        ],
+    ),
+    (
+        "Worktrees",
+        &[
+            "worktree.create",
+            "worktree.next",
+            "worktree.prev",
+            "worktree.rename",
+            "worktree.move",
+            "worktree.move_up",
+            "worktree.move_down",
+            "worktree.reveal",
+            "worktree.remove",
+        ],
+    ),
+    (
+        "Projects and groups",
+        &[
+            "project.add",
+            "project.rename",
+            "project.move_up",
+            "project.move_down",
+            "project.remove",
+            "group.create",
+            "group.rename",
+            "group.remove",
+        ],
+    ),
+    (
+        "Agents and attention",
+        &[
+            "agent.next_blocked",
+            "agent.mark_unread",
+            "skills.open",
+            "agents.install_all",
+            "usage.refresh",
+        ],
+    ),
+    (
+        "Panel",
+        &[
+            "sidebar.toggle",
+            "sidebar.focus",
+            "agents.focus",
+            "panel.search",
+            "panel.reset_width",
+            "panel.reset_sections",
+        ],
+    ),
+    (
+        "Terminal",
+        &[
+            "edit.copy",
+            "edit.paste",
+            "edit.find",
+            "scroll.page_up",
+            "scroll.page_down",
+            "scroll.top",
+            "scroll.bottom",
+            "scroll.prompt_prev",
+            "scroll.prompt_next",
+            "zoom.in",
+            "zoom.out",
+            "zoom.reset",
+        ],
+    ),
+    (
+        "Environments and servers",
+        &[
+            "env.edit",
+            "env.hide",
+            "env.move_up",
+            "env.move_down",
+            "server.add",
+            "server.connect",
+            "server.disconnect",
+            "server.remove",
+        ],
+    ),
+    (
+        "App",
+        &[
+            "palette.open",
+            "session.goto",
+            "settings.open",
+            "config.open",
+            "config.reload",
+            "update.check",
+            "errors.open",
+            "logs.open",
+            "core.stop",
+        ],
+    ),
+];
+
+/// `actions` in the page's order, each behind its group.
+pub fn grouped(actions: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str, &'static str)> {
+    let listed = GROUPS.iter().flat_map(|(group, ids)| {
+        let of = ids
+            .iter()
+            .filter_map(|id| actions.iter().find(|(action, _)| action == id));
+        of.map(move |(id, title)| (*group, *id, *title))
+    });
+    let own = actions
+        .iter()
+        .filter(|(id, _)| !GROUPS.iter().any(|(_, ids)| ids.contains(id)));
+    listed.chain(own.map(|(id, title)| (PROGRAMS, *id, *title))).collect()
+}
 
 /// An action's title in a sentence: without the ellipsis of one that asks further.
 pub fn plain_title(title: &str) -> &str {
@@ -50,7 +182,7 @@ impl Shortcuts<'_> {
         let text = written.to_string();
         match self.clash(action, Some(&text)) {
             Some(other) => Err(format!(
-                "{text} is the shortcut of {other}. Press another one, or set that one to {NONE_LABEL} first"
+                "{text} is the shortcut of {other}. Press another one, or remove that one first"
             )),
             None => Ok(Some(text)),
         }

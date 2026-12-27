@@ -99,14 +99,6 @@ pub fn too_old(harness: Harness, installed: Option<&Release>) -> Option<String> 
     })
 }
 
-/// Whether the program in front of a terminal is `harness`'s own (`claude`, `codex.exe`).
-fn in_front(harness: Harness, foreground: Option<&str>) -> bool {
-    foreground.is_some_and(|name| {
-        let name = name.to_ascii_lowercase();
-        name.strip_suffix(".exe").unwrap_or(&name) == harness.program()
-    })
-}
-
 /// The terminals an agent of `harness` runs in: agent terminals, and shells the user typed it into, known by the
 /// status it reports, by its program's name, or by the session its hook reported (`reported`) while something is in
 /// front of the shell. Each as `describe` tells it ([`sessions::session`]).
@@ -121,7 +113,7 @@ pub fn running(
         .filter(|info| info.running)
         .filter(|info| {
             info.harness.as_deref() == Some(harness.key())
-                || in_front(harness, info.foreground.as_deref())
+                || info.foreground.as_deref().is_some_and(|name| harness.is_program(name))
                 || (info.foreground.is_some() && reported(&info.id))
         })
         .map(describe)

@@ -1,6 +1,6 @@
 //! The questions of `ssh` in the window (DECISIONS "Questions of a server's ssh"): only a connection the user started asks
-//! ([`RootView::connect_asking`]); its questions show while its server is the selected environment and nothing else is
-//! open, and wait otherwise, without a window too. What is shown and where an answer goes is `vm/ask.rs`'s.
+//! ([`RootView::connect_asking`]); its questions show while its server is the selected environment, or over the
+//! settings page, and nothing else is open; they wait otherwise, without a window too. What is shown and where an answer goes is `vm/ask.rs`'s.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +13,7 @@ use crate::conn::{Item, Launch};
 use crate::ui::actions;
 use crate::ui::ask_dialog::{AskEvent, AskView, ask_key};
 use crate::ui::press::released;
-use crate::vm::ask::{About, Asks, GivenUp};
+use crate::vm::ask::{About, Asks, GivenUp, Sheet};
 use crate::vm::conn_state::Phase;
 use crate::vm::keymap::{self, Focus, Route};
 use crate::vm::rail::NATIVE_ID;
@@ -294,13 +294,25 @@ impl RootView {
         }
     }
 
-    /// After every change of the root: the dialog shows what the selected server's `ssh` asks now.
+    /// The server whose question is to be shown, and what it asks: the selected one; over the settings page, where the user
+    /// connects servers without selecting them, the one that asks already, else any.
+    fn asks_now(&self) -> Option<(String, About, Sheet)> {
+        let of = |id: &str| {
+            let (about, sheet) = self.asking.connections.get(id)?.asks.sheet()?;
+            Some((id.to_owned(), about, sheet))
+        };
+        let selected = self.session.as_ref().map(|s| s.env().spec.id.as_str());
+        if self.settings.is_none() {
+            return of(selected?);
+        }
+        let open = self.asking.open.as_ref().map(|open| open.env.as_str());
+        let others = self.asking.connections.keys().map(String::as_str);
+        open.into_iter().chain(selected).chain(others).find_map(of)
+    }
+
+    /// After every change of the root: the dialog shows what is asked now.
     pub(super) fn follow_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = self.session.as_ref().map(|s| s.env().spec.id.clone());
-        let wanted = selected.and_then(|id| {
-            let (about, sheet) = self.asking.connections.get(&id)?.asks.sheet()?;
-            Some((id, about, sheet))
-        });
+        let wanted = self.asks_now();
         let shown = self.asking.open.as_ref().map(|open| (open.env.as_str(), open.about));
         if shown == wanted.as_ref().map(|(id, about, _)| (id.as_str(), *about)) {
             return;

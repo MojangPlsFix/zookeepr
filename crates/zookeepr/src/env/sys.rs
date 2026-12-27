@@ -88,14 +88,3 @@ pub fn find_in_path(path_var: &str, name: &str) -> Option<PathBuf> {
         .map(|d| d.join(name))
         .find(|p| p.is_file())
 }
-
-/// Locate git (login PATH first, then the process PATH) and read its version on the runner.
-pub fn git_facts(login_path: Option<&str>, timeout: Duration) -> Option<super::GitFacts> {
-    let process_path = std::env::var("PATH").ok();
-    let path = login_path
-        .and_then(|p| find_in_path(p, "git"))
-        .or_else(|| process_path.as_deref().and_then(|p| find_in_path(p, "git")))?;
-    let out = exec::run(ExecRequest::new([path.to_str()?, "--version"]).timeout(timeout)).ok()?;
-    let version = probe::parse_git_version(&out.stdout)?;
-    Some(super::GitFacts { path, version })
-}

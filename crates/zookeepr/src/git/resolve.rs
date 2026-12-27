@@ -14,6 +14,8 @@ use crate::exec::{ExecError, ExecOutput, ExecRequest};
 pub const DEFAULT_BRANCH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Longest stderr carried in a `git_failed` message.
 pub const MAX_STDERR: usize = 4096;
+/// The oldest git that worktrees work with (`rev-parse --path-format`).
+pub const OLDEST_GIT: &str = "2.31";
 /// The `--folder` hint of `not_a_repo`.
 pub const FOLDER_HINT: &str = "pass --folder to add a plain folder";
 
@@ -62,15 +64,43 @@ fn clip(s: &str) -> &str {
     &s[..end]
 }
 
-/// The error of a git call that could not run or failed for a reason other than the ones `project add` names.
+/// `git_missing`, in words a user can act on.
+#[must_use]
+pub fn missing() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::GitMissing,
+        "git is not installed, or it cannot be started. Worktrees need it.",
+    )
+    .with_hint("install git; if it is installed, see to it that it is on PATH and run `zookeepr core restart`")
+}
+
+/// `git_too_old`.
+#[must_use]
+pub fn too_old() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::GitTooOld,
+        format!("The installed git is too old. Worktrees need git {OLDEST_GIT} or newer."),
+    )
+    .with_hint("update git")
+}
+
+/// The error of a git call that could not run or failed for a reason other than the ones `project add` names. What the
+/// system said about it is only logged.
 #[must_use]
 pub fn failure(what: &str, err: &ExecError) -> ErrorBody {
     match err {
         ExecError::NoProgram | ExecError::Spawn(_) => {
-            ErrorBody::new(ErrorCode::GitMissing, format!("cannot run git: {err}"))
-                .with_hint("install git in this environment and make sure it is on PATH")
+            tracing::warn!(%err, "git cannot be started");
+            missing()
         }
-        _ => ErrorBody::new(ErrorCode::GitFailed, format!("git {what} failed: {err}")),
+        ExecError::Timeout => ErrorBody::new(ErrorCode::GitFailed, format!("git {what} failed: it took too long")),
+        ExecError::Io(_) | ExecError::Pool(_) => {
+            tracing::warn!(%err, what, "git broke off");
+            ErrorBody::new(
+                ErrorCode::GitFailed,
+                format!("git {what} failed: it broke off, try again"),
+            )
+        }
     }
 }
 
@@ -91,9 +121,7 @@ pub fn work_tree(path: &str, out: Result<ExecOutput, ExecError>) -> Result<Strin
     let out = out.map_err(|err| failure("rev-parse", &err))?;
     if out.code != Some(0) {
         if out.stderr.contains("not a git repository") {
-            return Err(
-                ErrorBody::new(ErrorCode::NotARepo, format!("{path} is not a git repository")).with_hint(FOLDER_HINT),
-            );
+            return Err(no_repository(path));
         }
         if out.stderr.contains("must be run in a work tree") {
             return Err(bare(path));
@@ -102,6 +130,8 @@ pub fn work_tree(path: &str, out: Result<ExecOutput, ExecError>) -> Result<Strin
     }
     let mut lines = out.stdout.lines();
     match (lines.next(), lines.next(), lines.next()) {
+        // One before 2.31 prints the option it does not know.
+        (Some(first), ..) if first.starts_with("--path-format") => Err(too_old()),
         (_, _, Some("true")) => Err(bare(path)),
         (Some(top), Some(_), Some("false")) if !top.is_empty() => Ok(top.to_owned()),
         _ => Err(ErrorBody::new(
@@ -109,6 +139,12 @@ pub fn work_tree(path: &str, out: Result<ExecOutput, ExecError>) -> Result<Strin
             format!("git rev-parse printed unexpected output: {:?}", clip(&out.stdout)),
         )),
     }
+}
+
+/// `not_a_repo` with the `--folder` hint.
+#[must_use]
+pub fn no_repository(path: &str) -> ErrorBody {
+    ErrorBody::new(ErrorCode::NotARepo, format!("{path} is not a git repository")).with_hint(FOLDER_HINT)
 }
 
 /// `not_a_repo` with the [`NO_WORK_TREE`] detail: `path` is in a bare repository or a `.git` directory, which the
@@ -309,6 +345,7 @@ mod tests {
             let e = work_tree("/r", Err(err)).unwrap_err();
             assert_eq!(e.code, ErrorCode::GitMissing);
             assert!(e.hint.unwrap().contains("git"));
+            assert!(!e.message.contains("No such file"), "{}", e.message);
         }
         for err in [
             ExecError::Timeout,
@@ -317,8 +354,15 @@ mod tests {
         ] {
             let e = work_tree("/r", Err(err)).unwrap_err();
             assert_eq!(e.code, ErrorCode::GitFailed);
-            assert!(e.message.starts_with("git rev-parse failed: "), "{}", e.message);
+            assert!(e.message.starts_with("git rev-parse failed: it "), "{}", e.message);
         }
+    }
+
+    /// What git 2.25 prints for the request, which it does not know the option of.
+    #[test]
+    fn an_old_git_is_named() {
+        let old = out(Some(0), "--path-format=absolute\n/r\n.git\nfalse\n", "");
+        assert_eq!(code(work_tree("/r", old)), ErrorCode::GitTooOld);
     }
 
     #[test]

@@ -141,6 +141,29 @@ fn fetch(io: &mut impl GitIo, root: &str, default: &str) -> bool {
     io.run(fetch).is_ok_and(|out| out.code == Some(0))
 }
 
+/// Whether the main checkout is on a branch without a commit, as after `git init`.
+fn is_unborn(main: &Worktree) -> bool {
+    let head = main.head.as_deref().unwrap_or_default();
+    main.branch.is_some() && !head.is_empty() && head.bytes().all(|c| c == b'0')
+}
+
+/// `git_failed` for a new branch that would start where there is no commit; `others`: there are other branches.
+fn no_commit(root: &str, others: bool) -> ErrorBody {
+    let name = root.rsplit(['/', '\\']).next().unwrap_or(root);
+    let (message, hint) = if others {
+        (
+            format!("{name} is on a branch that has no commit yet. Commit once, or choose the branch to start from."),
+            "commit in the main checkout, or pass --from",
+        )
+    } else {
+        (
+            format!("{name} has no commit yet. Commit once, then create the worktree."),
+            "commit in the main checkout first",
+        )
+    };
+    ErrorBody::new(ErrorCode::GitFailed, message).with_hint(hint)
+}
+
 /// The base of a new branch and whether a fetch succeeded: `from` as given (resolved; fetched first only when it
 /// names the remote default `origin/<default>`, D33's fresh base); else `origin/<default>` after a best-effort
 /// G10, the local default, or what the main checkout's `HEAD` names (R10).
@@ -149,7 +172,9 @@ fn base(
     root: &str,
     from: Option<&str>,
     listing: &[Worktree],
+    refs: &[RefRow],
 ) -> Result<(String, bool), ErrorBody> {
+    let unborn = listing.first().filter(|main| is_unborn(main));
     if let Some(from) = from {
         let fetched = match from.strip_prefix("origin/") {
             Some(branch) => match default_base(probe(io, root).as_deref(), listing) {
@@ -164,11 +189,18 @@ fn base(
             .run(script::git(root, &args).timeout(VALIDATE_TIMEOUT))
             .map_err(|e| resolve::failure("rev-parse", &e))?;
         if out.code != Some(0) {
+            if unborn.is_some_and(|main| from == "HEAD" || branch_of(main) == Some(from)) {
+                return Err(no_commit(root, !refs.is_empty()));
+            }
             return Err(invalid_branch(format!("{from:?} names no commit")));
         }
         return Ok((from.to_owned(), fetched));
     }
-    match default_base(probe(io, root).as_deref(), listing) {
+    let default = probe(io, root);
+    if default.is_none() && unborn.is_some() {
+        return Err(no_commit(root, !refs.is_empty()));
+    }
+    match default_base(default.as_deref(), listing) {
         Some(Base::Origin(default)) => {
             let fetched = fetch(io, root, &default);
             Ok((format!("origin/{default}"), fetched))
@@ -292,7 +324,7 @@ pub fn create(
     }
     let (base, fetched) = match &source {
         Source::New { from, .. } => {
-            let (base, fetched) = base(io, repo.root, from.as_deref(), &before)?;
+            let (base, fetched) = base(io, repo.root, from.as_deref(), &before, &refs)?;
             (Some(base), fetched)
         }
         Source::Local(_) | Source::Remote(_) => (None, false),

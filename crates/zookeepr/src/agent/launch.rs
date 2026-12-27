@@ -22,6 +22,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 
 use super::harness::{self, Harness, Options, Start};
 use super::prompt::{self, PromptError};
+use crate::env::probe::on_windows_drive;
 use crate::pty::win_plan;
 use crate::resume::plan::is_uuid;
 
@@ -72,11 +73,11 @@ pub fn unix_tail(program: &str, installs: &[String]) -> String {
 }
 
 /// The first `<dir>/<program>` of the `:`-separated `path` that `usable` (an executable file the [`Fence`]
-/// allows), skipping relative directories (the daemon's cwd is no harness location) and directories under `skip`
-/// (a WSL daemon's Windows drives: Windows programs are not this environment's harnesses).
+/// allows), skipping relative directories (the daemon's cwd is no harness location) and directories on a drive
+/// below `skip` (where WSL mounts those of Windows: its programs are not this environment's harnesses).
 pub fn unix_find(program: &str, path: &str, skip: Option<&str>, usable: impl Fn(&str) -> bool) -> Option<String> {
     path.split(':')
-        .filter(|dir| dir.starts_with('/') && !skip.is_some_and(|skip| dir.starts_with(skip)))
+        .filter(|dir| dir.starts_with('/') && !skip.is_some_and(|root| on_windows_drive(root, dir)))
         .map(|dir| format!("{}/{program}", dir.trim_end_matches('/')))
         .find(|file| usable(file))
 }

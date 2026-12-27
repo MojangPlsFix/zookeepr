@@ -20,7 +20,7 @@ use crate::vm::config::ChangeError;
 use crate::vm::config::servers::{Listed, Step, is_root};
 use crate::vm::conn_state::Phase;
 use crate::vm::keymap::{self, Focus, Route};
-use crate::vm::rail::{EnvState, NATIVE_ID, reordered};
+use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, reordered};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server::{End, Server};
 use crate::vm::server_dialog::ServerDialog;
@@ -62,6 +62,8 @@ pub(super) struct Servers {
     adding: Option<ServerKey>,
     /// The environment shown before.
     before: Option<String>,
+    /// The dialog was opened by the settings page, which stays: no other environment is shown.
+    on_page: bool,
     /// zookeepr is being taken off this server.
     removal: Option<(ServerKey, Removal)>,
 }
@@ -163,15 +165,31 @@ impl RootView {
         self.server_act(&target, what, window, cx);
     }
 
+    /// [`Self::server_act`] by the settings page: it stays, and tells what comes of it in the server's row (AC-SSH-91).
+    pub(super) fn page_server_act(&mut self, id: &str, what: ServerAct, window: &mut Window, cx: &mut Context<Self>) {
+        match (what, self.env_index(id)) {
+            (ServerAct::Connect, Some(env)) => {
+                self.connect_server(env, cx);
+                self.refresh_phase(window, cx);
+            }
+            _ => self.server_act(id, what, window, cx),
+        }
+    }
+
     /// Does `what` to the server with the environment id `id`.
     pub(super) fn server_act(&mut self, id: &str, what: ServerAct, window: &mut Window, cx: &mut Context<Self>) {
+        if what == ServerAct::Show {
+            return self.rail_action(RailAction::SelectEnv(id.to_owned()), window, cx);
+        }
         let (Some(server), Some(env)) = (Self::server(id, cx), self.env_index(id)) else {
             return;
         };
         match what {
+            ServerAct::Show => {}
+            ServerAct::Details => self.show_changed_host(env, cx),
             // Questions show over the server they are about.
             ServerAct::Connect => {
-                self.rail_action(crate::vm::rail::RailAction::SelectEnv(id.to_owned()), window, cx);
+                self.rail_action(RailAction::SelectEnv(id.to_owned()), window, cx);
                 self.connect_server(env, cx);
                 self.refresh_phase(window, cx);
             }
@@ -362,6 +380,14 @@ impl RootView {
 
     // The dialog.
 
+    /// `Add` on the settings page.
+    pub(super) fn add_server_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.server_handles(SERVER_ADD, cx) {
+            self.open_server_dialog(ServerDialog::add(), window, cx);
+            self.servers.on_page = true;
+        }
+    }
+
     pub(super) fn open_server_dialog(&mut self, dialog: ServerDialog, window: &mut Window, cx: &mut Context<Self>) {
         self.close_server_dialog(cx);
         self.servers.invoker = self.chrome_focus(window, cx);
@@ -392,6 +418,7 @@ impl RootView {
         if let Some(view) = self.servers.dialog.take() {
             self.leave(view, cx);
         }
+        self.servers.on_page = false;
         self.servers.adding = None;
         self.servers.before = None;
         self.servers.invoker = None;
@@ -400,6 +427,7 @@ impl RootView {
     /// The window went with the dialog. A server on its way stays in the list.
     pub(super) fn drop_server_dialog(&mut self) {
         self.servers.dialog = None;
+        self.servers.on_page = false;
         self.servers.adding = None;
         self.servers.before = None;
         self.servers.invoker = None;
@@ -524,9 +552,11 @@ impl RootView {
         view.update(cx, |view, cx| {
             view.update_dialog(|d| d.progress(server_words::progress(server.name(), None)), window, cx);
         });
-        // A question shows only over the server it is about, and not over the settings page.
-        self.leave_settings(window, cx);
-        self.show_env_at(env, window, cx);
+        // A question shows over the server it is about, or over the settings page.
+        if !self.servers.on_page {
+            self.leave_settings(window, cx);
+            self.show_env_at(env, window, cx);
+        }
         view.update(cx, |view, cx| view.sync_focus(window, cx));
         self.connect_server(env, cx);
         self.follow_adding(env, false, window, cx);
@@ -535,9 +565,9 @@ impl RootView {
     /// The dialog closes and what it did stays.
     fn finish_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let invoker = self.servers.invoker.take();
-        let added = self.servers.adding.is_some();
+        let shown = self.servers.adding.is_some() && !self.servers.on_page;
         self.close_server_dialog(cx);
-        if added {
+        if shown {
             self.focus_shown(window, cx);
         } else {
             self.refocus(invoker, window, cx);
@@ -555,7 +585,9 @@ impl RootView {
     fn cancel_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let invoker = self.servers.invoker.take();
         if let Some(key) = self.servers.adding.take() {
-            self.show_before(window, cx);
+            if !self.servers.on_page {
+                self.show_before(window, cx);
+            }
             self.drop_server(&key, Some(window), cx);
         }
         self.close_server_dialog(cx);
@@ -630,12 +662,11 @@ impl RootView {
             return self.drop_server(key, Some(window), cx);
         }
         let Some(server) = Self::server(&id, cx) else { return };
-        self.leave_settings(window, cx);
         self.uninstall_server(&server, true, Some(window), cx);
     }
 
-    /// Takes zookeepr off `server`, then `server` out of the list. `asking`: the user did it, so he sees that server, and
-    /// `ssh` may ask him.
+    /// Takes zookeepr off `server`, then `server` out of the list. `asking`: the user did it, so `ssh` may ask
+    /// him, over the settings page or over that server, which he then sees.
     pub(super) fn uninstall_server(
         &mut self,
         server: &Server,
@@ -655,7 +686,7 @@ impl RootView {
             }
         }
         self.disconnect_server(env, window.as_deref_mut(), cx);
-        if let Some(window) = window.filter(|_| asking) {
+        if let Some(window) = window.filter(|_| asking && self.settings.is_none()) {
             self.show_env_at(env, window, cx);
         }
         self.notice = Some(Notice::new(NoticeKind::Progress, server_remove::removing(server)));

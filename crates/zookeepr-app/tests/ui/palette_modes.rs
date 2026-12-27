@@ -220,6 +220,7 @@ fn project(id: &str, name: &str, env: EnvId) -> ProjectView {
             root: EnvPath(format!("/home/u/src/{name}")),
             kind: ProjectKind::Git,
             default_branch: Some("main".into()),
+            waits_for: None,
             order: 0,
             worktrees: Vec::new(),
         },

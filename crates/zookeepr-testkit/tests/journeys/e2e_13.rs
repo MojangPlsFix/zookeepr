@@ -12,29 +12,13 @@ use serde_json::json;
 use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::instance::pwsh;
 use zookeepr_testkit::probe::{DA1_REPLY, field, hex};
-use zookeepr_testkit::sys_windows::{command_line, image_path, modules, processes};
+use zookeepr_testkit::sys_windows::{command_line, image_path, modules, process_counters};
 use zookeepr_testkit::{BlockHandle, Hold, Must, PATIENCE, TestApp, eventually, procs, ps_quote, wait_for, zk_journey};
 
 const TWO_SECONDS: Duration = Duration::from_secs(2);
 
 /// `zk-probe`, built with this test target.
 const PROBE: &str = env!("CARGO_BIN_EXE_zk-probe");
-
-/// Every process below `root` (children, grandchildren, …), by parent pid.
-fn descendants(root: u32) -> Vec<u32> {
-    let table = processes();
-    let mut out = Vec::new();
-    let mut frontier = vec![root];
-    while let Some(parent) = frontier.pop() {
-        for &(pid, ppid) in &table {
-            if ppid == parent && pid != parent && !out.contains(&pid) {
-                out.push(pid);
-                frontier.push(pid);
-            }
-        }
-    }
-    out
-}
 
 /// The pid of `inst`'s PTY holder, which owns the pseudo consoles and is every terminal program's parent (PLAN §PTY
 /// holder); waits for the first terminal to have started it.
@@ -46,15 +30,10 @@ fn holder_of(inst: &zookeepr_testkit::Instance) -> u32 {
 
 /// The direct children of `parent` whose image file name is `name` (lower case).
 fn children_named(parent: u32, name: &str) -> Vec<u32> {
-    processes()
+    process_counters()
         .into_iter()
-        .filter(|&(pid, ppid)| {
-            ppid == parent
-                && image_path(pid)
-                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
-                    .is_some_and(|n| n == name)
-        })
-        .map(|(pid, _)| pid)
+        .filter(|p| p.ppid == parent && p.name.to_lowercase() == name)
+        .map(|p| p.pid)
         .collect()
 }
 
@@ -312,7 +291,7 @@ zk_journey! {
                 // A tab of its own: the earlier steps closed theirs, and what a close leaves dying is no tree.
                 let id = wire.terminal(&strs(&pwsh_argv("'zk-tree'; Read-Host")), None);
                 wait_line(&mut wire, &id, "zk-tree");
-                let tree = descendants(holder_of(&inst));
+                let tree = procs::descendants(holder_of(&inst));
                 assert!(
                     tree.iter().any(|&p| image_path(p)
                         .is_some_and(|i| i.file_name().is_some_and(|n| n.eq_ignore_ascii_case("pwsh.exe")))),

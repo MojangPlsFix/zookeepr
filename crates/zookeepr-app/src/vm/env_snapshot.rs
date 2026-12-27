@@ -240,6 +240,7 @@ pub fn tree(content: &Content, env: &EnvId) -> (Vec<ProjectView>, Vec<Worktree>)
                     root: p.root.clone(),
                     kind: p.kind,
                     default_branch: p.default_branch.clone(),
+                    waits_for: None,
                     order: index(i),
                     worktrees: p
                         .worktrees

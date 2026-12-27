@@ -132,10 +132,10 @@ pub(crate) fn tell(hub: std::sync::Arc<Hub>) {
     }));
 }
 
-/// `raw`, which happened now, as it is kept if it turns out to be an error ([`keep`]); `None` in a process that keeps
-/// none.
-pub(crate) fn prepare(raw: &Raw) -> Option<KeptError> {
-    Some(SERVICE.get()?.keeper.keep(raw, now_ms()))
+/// `raw`, logged at `at_ms`, as it is kept if it turns out to be an error ([`keep`]); `None` in a process that keeps none.
+/// Its lines in the log are found by that time, however long it took to get here.
+pub(crate) fn prepare(raw: &Raw, at_ms: u64) -> Option<KeptError> {
+    Some(SERVICE.get()?.keeper.keep(raw, at_ms))
 }
 
 /// Keeps `error`, which turned out to be one after it was logged.

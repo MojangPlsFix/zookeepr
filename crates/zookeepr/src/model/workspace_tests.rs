@@ -743,3 +743,34 @@ fn windows_directories_hold_regardless_of_spelling_case() {
     assert!(ws.in_a_worktree("C:\\SRC\\repo", no_links).is_some());
     assert!(ws.in_a_worktree("C:\\src\\repo2", no_links).is_none());
 }
+
+/// What git says of a folder that waits: the project, what is missing, or that nothing is missing and it is a plain folder.
+#[test]
+fn a_waiting_folder_is_what_git_says() {
+    let said_of = |waits_for, said| {
+        let mut ws = posix();
+        ws.add_waiting_folder("/src/app", waits_for, None, counter(), no_links)
+            .unwrap();
+        let told = !ws.settle_folder("/src/app", &said).is_empty();
+        (told, ws.projects[0].kind, ws.projects[0].waits_for)
+    };
+    let found = |root: &str| {
+        Ok(GitRoot {
+            root: root.to_owned(),
+            default_branch: None,
+        })
+    };
+    let (git, folder) = (ProjectKind::Git, ProjectKind::Folder);
+    let (no_git, no_repository) = (Some(WaitsFor::Git), Some(WaitsFor::Repository));
+    for (waits_for, said, want) in [
+        (no_git, found("/src/app"), (true, git, None)),
+        (no_git, found("/src/other"), (true, folder, None)),
+        (no_repository, found("/src/other"), (true, folder, None)),
+        (no_git, Err(None), (true, folder, None)),
+        (no_repository, Err(None), (false, folder, no_repository)),
+        (no_git, Err(no_git), (false, folder, no_git)),
+        (no_repository, Err(no_git), (true, folder, no_git)),
+    ] {
+        assert_eq!(said_of(waits_for, said.clone()), want, "{waits_for:?} {said:?}");
+    }
+}

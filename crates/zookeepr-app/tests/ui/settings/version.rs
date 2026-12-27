@@ -1,4 +1,4 @@
-//! The version on the settings page: its row with `Check now` (AC-CONFIG-18) and the foot of the page (AC-CONFIG-19), over
+//! The version on the settings page: its row with `Check now` (AC-CONFIG-18) and the version below the categories (AC-CONFIG-19), over
 //! checks the test answers (`crate::update`).
 
 use std::sync::atomic::Ordering;
@@ -172,14 +172,19 @@ fn copied(d: &mut Driver) -> Option<String> {
 }
 
 #[test]
-fn ac_config_19_the_version_stands_at_the_foot_of_the_categories() {
+fn ac_config_19_the_version_stands_below_the_categories() {
     case(
-        "ac_config_19_the_version_stands_at_the_foot_of_the_categories",
+        "ac_config_19_the_version_stands_below_the_categories",
         Some("AC-CONFIG-19"),
         "s-settings",
         "interact, layout, text",
         || {
-            for (size, scale) in [((1280.0, 800.0), 1.0), ((1280.0, 800.0), 1.5), ((1017.0, 360.0), 1.0)] {
+            for (size, scale) in [
+                ((1280.0, 800.0), 1.0),
+                ((1280.0, 800.0), 1.5),
+                ((1280.0, 700.0), 2.0),
+                ((1029.0, 360.0), 1.0),
+            ] {
                 let mut d = Scenario::new("s-settings")
                     .size(size.0, size.1)
                     .scale(scale)
@@ -187,16 +192,17 @@ fn ac_config_19_the_version_stands_at_the_foot_of_the_categories() {
                     .open();
                 let shot = d.capture();
                 let what = format!("{size:?} at {scale}");
-                let (version, page) = (shot.bounds_of(VERSION), shot.bounds_of("settings.page"));
+                let version = shot.bounds_of(VERSION);
                 let (list, body) = (shot.bounds_of("settings.categories"), shot.bounds_of("settings.body"));
                 assert!(
-                    version.y >= list.bottom() && version.right() < body.x + 16.0,
-                    "{what}: {version:?}"
+                    version.right() <= list.right() + 0.5 && list.right() <= body.x + 0.5,
+                    "{what}: {version:?} {list:?}"
                 );
                 let tol = shot.layout_tolerance();
+                // Below the list, after a gap and a hairline, whatever the window's height.
                 assert!(
-                    (page.bottom() - version.bottom() - 12.0).abs() <= tol,
-                    "{what}: {version:?}"
+                    (version.y - list.bottom() - 25.0).abs() <= tol + 0.5,
+                    "{what}: {version:?} {list:?}"
                 );
                 assert!((version.x - list.x).abs() <= tol, "{what}: {version:?} {list:?}");
                 // Whole, in the narrow column too.
@@ -209,6 +215,9 @@ fn ac_config_19_the_version_stands_at_the_foot_of_the_categories() {
                 }
                 // `Copied` stands in for the first line and moves nothing.
                 tab_to_version(&mut d);
+                let shot = d.capture();
+                shot.assert_inside(VERSION, "settings.page");
+                let version = shot.bounds_of(VERSION);
                 d.keys("enter");
                 let text = "zookeepr 0.1.0-alpha.3 · build 583a4657 · Windows 11 26100";
                 assert_eq!(copied(&mut d).as_deref(), Some(text));
@@ -226,6 +235,49 @@ fn ac_config_19_the_version_stands_at_the_foot_of_the_categories() {
     );
 }
 
+/// The longest names of systems go on in a line of their own; nothing is cut and nothing overlaps.
+#[test]
+fn ac_config_19_the_name_of_a_system_is_whole() {
+    case(
+        "ac_config_19_the_name_of_a_system_is_whole",
+        Some("AC-CONFIG-19"),
+        "s-settings",
+        "layout, text",
+        || {
+            for (name, lines) in [
+                ("Fedora Linux 41", 2.0),
+                ("Debian GNU/Linux 12", 3.0),
+                ("Red Hat Enterprise Linux 9.5", 3.0),
+            ] {
+                let mut d = Scenario::new("s-settings")
+                    .size(1029.0, 360.0)
+                    .backend(Backend::NoGpu)
+                    .open();
+                let system = zookeepr_app::vm::about::System {
+                    name: name.into(),
+                    detail: None,
+                };
+                let own = zookeepr_app::vm::about::Own {
+                    version: "0.1.0-alpha.3".into(),
+                    build: Some("583a4657".into()),
+                    system,
+                };
+                d.cx.update(|cx| zookeepr_app::ui::about::set_test_own(cx, own));
+                d.click("settings.close");
+                d.click(GEAR);
+                let shot = d.capture();
+                let (version, list) = (shot.bounds_of(VERSION), shot.bounds_of("settings.categories"));
+                assert_eq!(version.h, 8.0 + lines * 16.0, "{name}: {version:?}");
+                assert!(
+                    version.y > list.bottom() && version.right() <= list.right() + 0.5,
+                    "{name}"
+                );
+                assert!(d.text_dump().has(&format!("583a4657 · {name}")), "{name} is cut");
+            }
+        },
+    );
+}
+
 /// `DEV` is not cut; in a window too low for the column, over a broken file, the focus brings the version into view.
 #[test]
 fn ac_config_19_the_version_of_a_dev_build_is_whole() {
@@ -236,7 +288,7 @@ fn ac_config_19_the_version_of_a_dev_build_is_whole() {
         "interact, layout, text",
         || {
             let mut d = Scenario::new("s-settings-broken")
-                .size(1017.0, 360.0)
+                .size(1029.0, 360.0)
                 .backend(Backend::NoGpu)
                 .open();
             d.cx.update(|cx| cx.set_global(zookeepr_app::vm::dev_mark::DevMark(true)));
@@ -305,6 +357,48 @@ fn ac_config_14_golden_s_settings_update() {
             watch(&mut d, offer(), None, true);
             until(&mut d, "the release", |d| about(d).contains("is available"));
             d.capture().golden();
+        },
+    );
+}
+
+/// A bar above the page takes its height from it, on any system: in the lowest window the column then scrolls, says so, and
+/// follows the wheel and the keys, so that all of it can be reached.
+#[test]
+fn ac_config_13_a_bar_above_the_page_puts_nothing_out_of_reach() {
+    case(
+        "ac_config_13_a_bar_above_the_page_puts_nothing_out_of_reach",
+        Some("AC-CONFIG-13"),
+        "s-rail-settings",
+        "interact, layout",
+        || {
+            const THUMB: &str = "settings.side.scrollbar.thumb";
+            const LAST: &str = "settings.category:Keyboard shortcuts";
+            let mut d = Scenario::new("s-rail-settings")
+                .size(1029.0, 360.0)
+                .backend(Backend::NoGpu)
+                .open();
+            edit(&mut d, "[terminal]\nfont_size = \"big\"\n");
+            let shot = d.capture();
+            assert!(shot.has_id("term.banner:config"));
+            let bottom = shot.bounds_of("settings.page").bottom();
+            let below = shot.id(VERSION).expect("the version").bounds.bottom();
+            assert!(below > bottom && shot.has_id(THUMB), "{below} {bottom}");
+            d.wheel("settings.categories", -200.0);
+            d.capture().assert_inside(VERSION, "settings.page");
+            d.wheel("settings.categories", 200.0);
+            show(&mut d, "Log");
+            tab_to_version(&mut d);
+            d.capture().assert_inside(VERSION, "settings.page");
+            d.click(LAST);
+            for (keys, id) in [
+                ("home", "settings.category:General"),
+                ("shift-tab", "settings.search"),
+                ("tab end", LAST),
+            ] {
+                d.keys(keys);
+                assert!(on(&mut d, id), "{keys}");
+                d.capture().assert_inside(id, "settings.page");
+            }
         },
     );
 }

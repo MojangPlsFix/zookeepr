@@ -83,22 +83,56 @@ pub fn reap_orphans() -> Vec<u32> {
     Vec::new()
 }
 
-/// Pid → ppid of every live process, a parent link dropped when that parent is younger than its child (Windows
-/// reuses pids, and a ppid is never updated when the parent exits).
+/// Pid → ppid of every live process, by [`true_parents`].
 #[cfg(windows)]
 fn ppids() -> BTreeMap<u32, u32> {
     let table = sys::processes();
-    let starts: BTreeMap<u32, u64> = table
+    true_parents(table.into_iter().map(|(pid, ppid)| (pid, ppid, sys::start_time(pid))))
+}
+
+/// Pid → ppid of the processes `(pid, ppid, creation time)`: 0 where that parent is gone. Windows never changes a ppid and
+/// gives the pid of an ended process to a later one, which is younger than the child. What cannot be read counts as gone.
+#[cfg(any(windows, test))]
+pub(crate) fn true_parents(table: impl IntoIterator<Item = (u32, u32, Option<u64>)>) -> BTreeMap<u32, u32> {
+    let table: Vec<_> = table.into_iter().collect();
+    let created: BTreeMap<u32, u64> = table
         .iter()
-        .filter_map(|&(pid, _)| Some((pid, sys::start_time(pid)?)))
+        .filter_map(|&(pid, _, created)| Some((pid, created?)))
         .collect();
     table
         .into_iter()
-        .map(|(pid, ppid)| {
-            let parent_older = matches!((starts.get(&ppid), starts.get(&pid)), (Some(p), Some(c)) if p <= c);
+        .map(|(pid, ppid, _)| {
+            let parent_older = matches!((created.get(&ppid), created.get(&pid)), (Some(p), Some(c)) if p <= c);
             (pid, if parent_older { ppid } else { 0 })
         })
         .collect()
+}
+
+/// Every live process below `root`.
+#[cfg(windows)]
+pub fn descendants(root: u32) -> Vec<u32> {
+    let ppids = ppids();
+    ppids
+        .keys()
+        .copied()
+        .filter(|&pid| descends(&ppids, pid, root))
+        .collect()
+}
+
+/// Kills `root` and everything below it, as `taskkill /F /T` does, but never what only names the number of a process that
+/// ended ([`true_parents`]), which can be a program of Windows itself. Returns whether `root` was killed.
+#[cfg(windows)]
+pub fn kill_tree(root: u32) -> bool {
+    let tree: Vec<_> = std::iter::once(root)
+        .chain(descendants(root))
+        .filter_map(|pid| Some((pid, start_time(pid)?)))
+        .collect();
+    let killed: Vec<u32> = tree
+        .into_iter()
+        .filter(|&(pid, start)| kill9(pid, start))
+        .map(|(pid, _)| pid)
+        .collect();
+    killed.contains(&root)
 }
 
 /// Which of `pid`'s image path or command line refers to `home`, if any (case-insensitive, as Windows paths are).
@@ -420,6 +454,24 @@ mod tests {
         assert!(refers_to(br"pwsh -command c:\zkt\ab12 x", home));
         assert!(refers_to(br"path=c:\zkt\ab12;c:\windows", home));
         assert!(!refers_to(br"c:\zkt\ab123\x", home));
+    }
+
+    #[test]
+    fn a_reused_parent_id_makes_no_family() {
+        let parents = true_parents([
+            (4, 0, None),
+            (10, 1, Some(50)),
+            (11, 10, Some(2)),  // csrss: an earlier process 10 started it
+            (12, 11, Some(60)), // below it: not below 10
+            (13, 10, Some(50)), // the same tick
+            (14, 13, Some(70)),
+            (15, 10, None), // cannot be read
+            (16, 99, Some(80)),
+        ]);
+        let want = [(4, 0), (10, 0), (11, 0), (12, 11), (13, 10), (14, 13), (15, 0), (16, 0)];
+        assert_eq!(parents, want.into());
+        let below: Vec<u32> = (0..20).filter(|&pid| descends(&parents, pid, 10)).collect();
+        assert_eq!(below, [13, 14]);
     }
 
     #[test]

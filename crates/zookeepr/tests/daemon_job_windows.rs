@@ -14,36 +14,19 @@ use git_fixture::{Repo, s};
 use serde_json::json;
 use zookeepr::serving;
 use zookeepr_proto::frame::{Frame, Kind};
-use zookeepr_testkit::sys_windows::{alive, image_path, processes, start_time};
+use zookeepr_testkit::sys_windows::{alive, image_path, start_time};
 use zookeepr_testkit::{BlockHandle, DaemonHandle, Hold, Instance, PATIENCE, TestApp, procs, wait_for};
 
 const TERMINALS: usize = 5;
 
 /// Every live descendant of `root`: pid → (start time, image file name).
 fn descendants(root: u32) -> BTreeMap<u32, (u64, String)> {
-    let all = processes();
-    let mut found = BTreeMap::new();
-    let mut frontier = vec![root];
-    while let Some(parent) = frontier.pop() {
-        for &(pid, ppid) in &all {
-            if ppid == parent && pid != root && !found.contains_key(&pid) {
-                let (Some(start), Some(image)) = (start_time(pid), image_path(pid)) else {
-                    continue;
-                };
-                // A recycled pid started after its parent is not that parent's child.
-                if start_time(parent).is_some_and(|parent_start| start < parent_start) {
-                    continue;
-                }
-                let name = image
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                found.insert(pid, (start, name));
-                frontier.push(pid);
-            }
-        }
-    }
-    found
+    let named = |pid| {
+        let image = image_path(pid)?;
+        let name = image.file_name()?.to_string_lossy().to_lowercase();
+        Some((pid, (start_time(pid)?, name)))
+    };
+    procs::descendants(root).into_iter().filter_map(named).collect()
 }
 
 fn count(procs: &BTreeMap<u32, (u64, String)>, name: &str) -> usize {
@@ -221,10 +204,9 @@ fn what_the_terminals_zookeepr_starts_ends_with_it() {
         .expect("spawn the copy");
     procs::own(forwarder.id());
     let (pid, started) = wait_for("the program the copy hands over to", PATIENCE, || {
-        processes().into_iter().find_map(|(pid, parent)| {
-            let image = image_path(pid).filter(|_| parent == forwarder.id())?;
-            (image.file_name()? == "zk-test-block.exe").then_some((pid, start_time(pid)?))
-        })
+        let below = descendants(forwarder.id()).into_iter();
+        let mut block = below.filter(|(_, (_, image))| image == "zk-test-block.exe");
+        block.next().map(|(pid, (started, _))| (pid, started))
     });
     forwarder.kill().expect("end the copy");
     forwarder.wait().expect("wait for the copy");

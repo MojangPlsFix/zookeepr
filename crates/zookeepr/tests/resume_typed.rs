@@ -270,6 +270,40 @@ fn run_claude(inst: &Instance, t: &str) -> u64 {
     launch["pid"].as_u64().unwrap()
 }
 
+/// AC-AGENT-21, AC-CLI-18: an agent without the session hook is one for the CLI after a core restart too, until its shell's
+/// prompt returns; a stop, which it does not come back from, names it.
+#[test]
+fn a_hand_typed_agent_stays_one_across_a_core_restart() {
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    inst.fake().script(
+        "typed.zkfake",
+        "emit 7501 state=working app=claude-code\nemit 7501 state=idle app=claude-code\nwait ctl\n",
+    );
+    inst.start_daemon_direct();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pid = run_claude(&inst, &t);
+    let mut daemon = inst.daemon();
+    daemon.sigterm();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+    wait_for("the shell adopted", PATIENCE, || running(&inst, &t).then_some(()));
+    let agents = || ok(&inst, &["agent", "list"]).as_array().unwrap().len();
+    assert_eq!((agent_of(&inst, &t).0, agents()), (json!("claude"), 1));
+    ok(&inst, &["agent", "output", &t]);
+
+    inst.fake().ctl(pid).send("exit 0");
+    wait_for("the agent dropped", PATIENCE, || (agents() == 0).then_some(()));
+
+    run_claude(&inst, &t);
+    assert_eq!(ok(&inst, &["core", "stop"])["ended"], json!(["claude"]));
+}
+
 #[test]
 fn an_agent_that_quit_or_was_lost_leaves_a_plain_shell() {
     // AC-AGENT-48, AC-RESUME-30 (Agent decisions 2026-12-20)

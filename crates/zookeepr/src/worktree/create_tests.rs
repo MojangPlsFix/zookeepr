@@ -598,3 +598,42 @@ fn sibling_location_only() {
     let e = create(&mut io, |p| p == r"C:\src\app.worktrees\CON_", windows, &ask("CON")).unwrap_err();
     assert_eq!(e.code, ErrorCode::PathExists);
 }
+
+/// After `git init` there is no commit a branch could start from, and git's own words for it say nothing to a user.
+#[test]
+fn a_repository_without_a_commit_says_so() {
+    let unborn = || {
+        let zeros = "0".repeat(40);
+        out(
+            0,
+            &format!("worktree {ROOT}\nHEAD {zeros}\nbranch refs/heads/main\n\n"),
+            "",
+        )
+    };
+    let from = |from: &str| WorktreeCreate {
+        from: Some(from.into()),
+        ..ask("x")
+    };
+    let missing = || out(1, "", "");
+    for (ask, refs, answers) in [
+        (ask("x"), g4(&[]), vec![ok()]),
+        (from("main"), g4(&[]), vec![missing()]),
+        (from("HEAD"), g4(&[]), vec![missing()]),
+        (ask("x"), g4(&["refs/heads/other"]), vec![ok()]),
+    ] {
+        let others = refs.as_ref().is_ok_and(|refs| !refs.stdout.is_empty());
+        let mut io = Fake::new([valid("x"), unborn(), refs].into_iter().chain(answers));
+        let err = create(&mut io, none, repo(), &ask).unwrap_err();
+        assert_eq!(err.code, ErrorCode::GitFailed);
+        let want = if others {
+            "app is on a branch that has no commit yet. Commit once, or choose the branch to start from."
+        } else {
+            "app has no commit yet. Commit once, then create the worktree."
+        };
+        assert_eq!(err.message, want);
+    }
+    // A name that is none stays one.
+    let mut io = Fake::new([valid("x"), unborn(), g4(&[]), missing()]);
+    let err = create(&mut io, none, repo(), &from("nope")).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidBranch);
+}

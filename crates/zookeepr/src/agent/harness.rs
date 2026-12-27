@@ -225,6 +225,12 @@ impl Harness {
         self.key()
     }
 
+    /// Whether the process name `name` is this harness's own program (`claude`, `codex.exe`).
+    pub fn is_program(self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        name.strip_suffix(".exe").unwrap_or(&name) == self.program()
+    }
+
     /// The OSC 7501 `app` values this harness reports.
     pub fn app_ids(self) -> &'static [&'static str] {
         self.spec().app_ids

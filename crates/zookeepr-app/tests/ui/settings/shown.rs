@@ -223,7 +223,7 @@ fn ac_config_16_the_search_finds_settings_of_every_category() {
             // A shortcut is found by its keys and stays while it gets others.
             d.click(SEARCH);
             d.type_text("ctrl+shift+p");
-            let found = ["keys.palette.open", "keys.scroll.page_up", "keys.scroll.page_down"];
+            let found = ["keys.scroll.page_up", "keys.scroll.page_down", "keys.palette.open"];
             assert_eq!(drawn(&d.capture(), "settings.row:"), found);
             d.click(PALETTE);
             d.keys("ctrl-shift-y");
@@ -243,9 +243,18 @@ fn assert_apart(shot: &Shot, what: &str) {
         .filter(|b| above.contains(&b.id.as_str()) || b.id.starts_with("settings.category:"));
     let mut parts: Vec<_> = ids.collect();
     parts.push(shot.id("settings.body").expect("the rows"));
+    // Beside the rows or behind them, the version is in one of the two alone.
+    parts.extend(
+        shot.id("settings.about")
+            .filter(|b| b.visible && !parts[parts.len() - 1].bounds.contains(&b.bounds)),
+    );
     let page = shot.bounds_of("settings.page");
+    // A bar above the page can make it too low for the list and the version, whose column scrolls then.
+    let scrolls = shot.has_id("settings.side.scrollbar.thumb");
+    let in_column = |id: &str| id.starts_with("settings.category:") || id == "settings.about";
     for (i, a) in parts.iter().enumerate() {
-        assert!(a.visible && page.contains(&a.bounds), "{what}: {a:?} in {page:?}");
+        let whole = a.visible && page.contains(&a.bounds);
+        assert!(whole || scrolls && in_column(&a.id), "{what}: {a:?} in {page:?}");
         for b in &parts[i + 1..] {
             let (a, b) = (a.bounds, b.bounds);
             let apart = a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y;
@@ -262,12 +271,35 @@ fn assert_apart(shot: &Shot, what: &str) {
             "{what}: {broken:?} {body:?}"
         );
     }
-    for prefix in ["settings.row:", "settings.control:", "settings.choice."] {
+    let prefixes = [
+        "settings.row:",
+        "settings.control:",
+        "settings.choice.",
+        "settings.unbind:",
+        "settings.reset:",
+        "settings.server.",
+        "settings.group:",
+    ];
+    for prefix in prefixes {
         for b in shot.ids_matching(prefix) {
             assert!(
                 b.bounds.x >= body.x && b.bounds.right() <= body.right(),
                 "{what}: {b:?}"
             );
+        }
+    }
+    // Neither do the controls of the rows, nor the rows and the headings of their groups.
+    let of = |prefixes: &[&str]| -> Vec<_> { prefixes.iter().flat_map(|prefix| shot.ids_matching(prefix)).collect() };
+    for parts in [
+        of(&prefixes[1..]),
+        of(&["settings.row:", "settings.group:", "settings.section:"]),
+    ] {
+        for (i, a) in parts.iter().enumerate() {
+            for b in &parts[i + 1..] {
+                let (id, other, a, b) = (&a.id, &b.id, a.bounds, b.bounds);
+                let apart = a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y + 0.5 || b.bottom() <= a.y + 0.5;
+                assert!(apart, "{what}: {id} {a:?} {other} {b:?}");
+            }
         }
     }
 }
@@ -280,7 +312,7 @@ fn fits(scenario: &str, sizes: &[(f32, f32)], beside: bool) {
             .size(size.0, size.1)
             .backend(Backend::NoGpu)
             .open();
-        for title in ["General", "Terminal", "Keyboard shortcuts"] {
+        for title in ["General", "Terminal", "Environments", "Log", "Keyboard shortcuts"] {
             show(&mut d, title);
             let what = format!("{scenario} {title} {size:?}");
             let shot = d.capture();
@@ -340,12 +372,12 @@ fn ac_config_13_every_control_is_whole_in_the_narrowest_page() {
 
 /// The categories stand beside the rows while a row's controls fit beside its name.
 fn fits_wide_windows(scenario: &str) {
-    fits(scenario, &[(1280.0, 800.0), (1017.0, 500.0)], true);
+    fits(scenario, &[(1280.0, 800.0), (1029.0, 500.0), (1029.0, 360.0)], true);
 }
 
 /// Above the rows in a narrower window, down to the smallest.
 fn fits_a_narrow_window(scenario: &str) {
-    fits(scenario, &[(1016.0, 500.0)], false);
+    fits(scenario, &[(1028.0, 500.0)], false);
 }
 
 fn fits_the_smallest_window(scenario: &str) {
@@ -417,4 +449,90 @@ fn ac_config_13_the_page_fits_the_smallest_window_over_a_broken_file() {
         "layout",
         || fits_the_smallest_window("s-settings-broken"),
     );
+}
+
+/// AC-CONFIG-20: the keys are one column, below the close button, whether a shortcut has a cross and `Reset` or not; the
+/// cross shows with the pointer or the focus on its row, takes the shortcut away, and leaves the focus there.
+#[test]
+fn ac_config_20_the_keys_are_one_column() {
+    case(
+        "ac_config_20_the_keys_are_one_column",
+        Some("AC-CONFIG-20"),
+        "s-settings",
+        "layout, interact",
+        || {
+            for (size, scale) in [((1568.0, 853.0), 1.0), ((1029.0, 700.0), 1.0), ((1280.0, 700.0), 2.0)] {
+                let mut d = Scenario::new("s-settings")
+                    .size(size.0, size.1)
+                    .scale(scale)
+                    .backend(Backend::NoGpu)
+                    .open();
+                show(&mut d, "Keyboard shortcuts");
+                let shot = d.capture();
+                assert!(shot.has_id("settings.reset:keys.tab.new"));
+                let what = format!("{size:?} at {scale}");
+                let end = shot.bounds_of("settings.control:keys.tab.new").right();
+                for b in shot.ids_matching("settings.control:keys.") {
+                    assert!((b.bounds.right() - end).abs() <= 1.0, "{what}: {b:?} {end}");
+                }
+                // The glyph of the close button is 12 px wide in the middle of 24.
+                let close = shot.bounds_of("settings.close").right() - 6.0;
+                assert!((close - end).abs() <= 1.0, "{what}: {close} {end}");
+                let groups = drawn(&shot, "settings.group:");
+                assert_eq!(groups.first().map(String::as_str), Some("Tabs"), "{what}");
+            }
+            let mut d = over_template();
+            let config = file(&mut d);
+            show(&mut d, "Keyboard shortcuts");
+            d.hover("settings.row:keys.tab.close");
+            d.click("settings.unbind:keys.tab.close");
+            assert!(config.text().contains("\n\"tab.close\" = \"none\"\n"));
+            let shot = d.capture();
+            assert_eq!(shot.focus(), Some("settings.control:keys.tab.close"));
+            assert!(!shot.has_id("settings.unbind:keys.tab.close"));
+        },
+    );
+}
+
+/// The cross is not drawn on a row nobody is at.
+#[test]
+fn ac_config_20_the_cross_shows_at_its_row_alone() {
+    case(
+        "ac_config_20_the_cross_shows_at_its_row_alone",
+        Some("AC-CONFIG-20"),
+        "s-rail-settings",
+        "interact, probe",
+        || {
+            let mut d = Scenario::new("s-rail-settings").open();
+            show(&mut d, "Keyboard shortcuts");
+            let crosses = |d: &mut Driver| -> Vec<String> {
+                let shot = d.capture();
+                let all = shot.ids_matching("settings.unbind:").into_iter();
+                let inked = all.filter(|b| {
+                    let glyph = [(b.id.as_str(), zookeepr_app::icons::Icon::Close, 12.0)];
+                    b.visible && shot.icons_inked(&glyph, crate::harness::Spec::get().color("muted"))
+                });
+                inked.map(|b| b.id.clone()).collect()
+            };
+            d.hover("settings.title");
+            assert!(crosses(&mut d).is_empty());
+            d.hover("settings.row:keys.tab.close");
+            assert_eq!(crosses(&mut d), ["settings.unbind:keys.tab.close"]);
+            d.hover("settings.title");
+            d.keys("tab down");
+            assert_eq!(crosses(&mut d), ["settings.unbind:keys.tab.new_shell"]);
+        },
+    );
+}
+
+/// AC-CONFIG-20: every action has its place in one group of the shortcuts.
+#[test]
+fn every_action_is_in_one_group() {
+    let listed: Vec<&str> = zookeepr_app::vm::settings::shortcuts::GROUPS
+        .iter()
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect();
+    let known: std::collections::BTreeSet<&str> = zookeepr_app::ui::actions::ids().collect();
+    assert_eq!(listed.iter().copied().collect::<std::collections::BTreeSet<_>>(), known);
+    assert_eq!(listed.len(), known.len(), "none twice");
 }

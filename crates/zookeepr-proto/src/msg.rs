@@ -673,6 +673,51 @@ pub struct TerminalInfo {
     pub sessions: u32,
 }
 
+/// The process names of clients of tmux and screen. Their server and what runs in it live outside the terminal.
+pub const MULTIPLEXER_CLIENTS: [&str; 2] = ["tmux: client", "screen"];
+
+/// What ends for good when a terminal's core stops ([`TerminalInfo::lost`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lost<'a> {
+    /// An agent, by its harness.
+    Agent(&'a str),
+    /// A program, by its name; a command tab's by the tab's title.
+    Program(&'a str),
+}
+
+impl TerminalInfo {
+    /// The harness of the agent that runs in it: the record's, or the one of the program that reports its status. A
+    /// shell's is the record's alone: the status of an agent that ended there stays until somebody saw it.
+    pub fn agent(&self) -> Option<&str> {
+        let reported = self.status.as_ref().filter(|_| self.kind != TerminalKind::Shell);
+        self.harness
+            .as_deref()
+            .or(reported.and_then(|s| s.status.harness.as_deref()))
+    }
+
+    /// What does not come back at the next start when its core stops, beside its [`TerminalInfo::jobs`]; `resumes`: that
+    /// start resumes what the stop ended. A shell loses nothing, and without a session the core knows, only what it says
+    /// comes back does. The app's question and the answer to `core.stop` go by this.
+    pub fn lost(&self, resumes: bool) -> Option<Lost<'_>> {
+        if !self.running || (resumes && (self.sessions > 0 || self.resumable)) {
+            return None;
+        }
+        let front = self.lost_in_front();
+        match self.agent() {
+            Some(harness) => Some(Lost::Agent(harness)),
+            None if self.kind == TerminalKind::Shell => front.map(Lost::Program),
+            None => Some(Lost::Program(front.unwrap_or(&self.title))),
+        }
+    }
+
+    /// The program in front that is lost with the terminal: not a client of tmux or screen, whose sessions go on or are told
+    /// by themselves ([`crate::terminal::Detached`]).
+    pub fn lost_in_front(&self) -> Option<&str> {
+        let front = self.foreground.as_deref().filter(|name| !name.is_empty());
+        front.filter(|name| !MULTIPLEXER_CLIENTS.contains(name))
+    }
+}
+
 fn no_session(sessions: &u32) -> bool {
     *sessions == 0
 }

@@ -85,9 +85,9 @@ fn holders() -> Vec<Holder> {
 #[cfg(windows)]
 fn holders() -> Vec<Holder> {
     use zookeepr_testkit::sys_windows as sys;
-    sys::processes()
+    sys::process_counters()
         .into_iter()
-        .filter_map(|(pid, _)| {
+        .filter_map(|sys::ProcCounters { pid, .. }| {
             let cmdline = sys::command_line(pid).filter(|line| is_holder(line))?;
             Some(Holder {
                 pid,

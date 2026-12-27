@@ -1220,7 +1220,7 @@ job blocks the release.
     goes when a tab, a worktree or an environment is shown; results under it do not count as seen. `Open settings`
     (`settings.open`) is a palette action without a default chord. `Reset` shows while the value is not the default or is
     wrong. Memory is in MiB. Leaving a field saves a right value. A clash is refused, not swapped: the other action is set
-    to `None` first.
+    to `None` first (since 2026-12-27: its shortcut is removed first).
   - What a control asks for is worked out on the file as it is at the write, and again when another program saves in
     between, also while Windows waits for one that holds the file (agent): hiding a distro changes the list as it is then,
     a clash of shortcuts is looked for there, and an edit from outside applies even when the page's own is refused. Distros
@@ -2228,7 +2228,7 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   system, the clipboard it was pasted from and `ssh` keep is theirs.
 - **An answer belongs to one question id**, which is never used again. A question that ends while the user has it in front of
   him turns into "*name* is no longer waiting" with a Close button, so what he types on reaches no other question.
-- **A question shows only while its server is the selected environment** and nothing else is open; it waits otherwise, also
+- **A question shows only while its server is the selected environment**, or over the settings page (2026-12-27), and nothing else is open; it waits otherwise, also
   while the window is closed to the tray. A dialog that came over another server or terminal would take keys meant for that one.
   Several servers can ask at once, each on its own page.
 - **Cancel ends the connection**: `ssh` is killed before it could send an empty password, and nothing is tried again. A wrong
@@ -2365,6 +2365,7 @@ On 2026-12-25, after a Windows notification of a new version: annoying. Amends "
 
 (The user: a footer with the version info, in gray, as other apps have. AC-CONFIG-19. The rest is the agent's.)
 
+- **Its place** is below the list of pages since 2026-12-27 ("The settings page has a grid"), no longer the foot of the page.
 - **Its shape** **[user, 2026-12-25]** ("new footer looks shit", of a line below the rows with an underlined link, which grew with
   every core of another version): as in Discord, two small quiet lines at the foot of the categories' column, `zookeepr <version>` and
   `<build> · <system>`, and nothing else. A click copies the whole text as before. `What's new` is a quiet button in the version's
@@ -2618,7 +2619,9 @@ app needs of the core, research/refactor-2026-12.md W3.)
     every 1,024 stamps and takes no more than about 17,000 places a screen, whatever a core sends. That is far above the core's 4,096: the app's
     mirror has 10,000 lines of scrollback, and what a shorter one of the core dropped still has its place there.
   - Pictures of one z show in the order they came. chafa draws each frame of an animation over the last and deletes none, so of those that show at
-    exactly the same place the newest four stay: what shines through stays right, and an app that waits for the newest frame has one to show.
+    exactly the same place the newest four stay, so what shines through stays right. A frame often takes longer to fetch than to show, and may be gone
+    before the app's question arrives; so beside them stay the frame being read, the last two that were read, and one on offer (`layers_gone`). The app
+    finishes what it began and gives each place its turn. So an animation shows something on a link of any speed, and every still picture comes.
   - The app: 32 MiB of files, whole or not (48 MiB while the screen waits for more than fit), and 96 MiB of pixels, for all terminals. A picture
     that does not fit beside those waiting to be drawn comes after them. What the screen needs is never dropped for something else on it,
     so nothing is made and dropped in turns. Pixels nobody sees go after 30 seconds.
@@ -2735,16 +2738,19 @@ AC-CORE-42, AC-CORE-43, AC-RESUME-07, AC-RESUME-39, AC-SSH-56, AC-SSH-77; AC-SSH
     question says so.
   - *What the user detached* (`nohup`, `setsid -f`, `ssh -f`, a tmux server with all its sessions) outlives its tab, and so closing
     one does not ask. Quit ends it: the PTY holder is a systemd unit, whose end takes along everything ever started in it. That is
-    what "stops what runs on this computer" means, but it is asked: `terminal.detached` names it, for Quit only. It is a job that
-    ignores the hangup or is not the shell's, and outside the terminals each process of the holders' units whose starter is gone:
+    what "stops what runs on this computer" means, but it is asked: `terminal.detached` names it, for Quit only. It is a job of
+    which every process ignores the hangup (one that hears it ends with the tab, which is asked about) or that is not the shell's, and outside the terminals each process of the holders' units whose starter is gone:
     a server once, whatever it runs, and nothing that a program in a terminal started. Passed over are agents that start again when
     they are needed (`ssh-agent`, `gpg-agent`, `dirmngr`, dbus, clipboard holders, `adb`, git's credential cache, the
     daemons of Gradle, Kotlin, .NET and Bazel, a shared `ssh` connection; the list with its reasons is in `linux_jobs.rs`), the shared
     daemons of
     harnesses (`omp daemon`, Codex) and relays of Windows programs, which stay open. *Without a unit* (no user systemd) the
-    holder's end reaches only its terminals: nothing detached ends, and nothing is named. *On Windows* the end of a tab and Quit
+    holder's end reaches only its terminals: nothing detached ends with it, and nothing is named. In WSL it then goes on only as
+    long as something else keeps the distro running. A client of tmux or screen in a tab is no program that is lost: what runs in
+    it is its server's, and that is named by itself where it ends. *On Windows* the end of a tab and Quit
     are the same: the job of the terminal ends all that is in it.
-  - *`zookeepr core stop`* cannot ask, so its answer names what ended and does not come back (`ended`).
+  - *`zookeepr core stop`* cannot ask, so its answer names the agents and programs that ended and do not come back (`ended`). It and
+    the question go by one rule (`TerminalInfo::lost`): an agent without a session the core knows does not come back.
   - *Nothing but a stop ends what is detached* (agent; found with it): a holder without terminals ended as soon as its core left or
     an update replaced it, 60 s after the app was closed at the latest, and took a tmux server along. It now stays while something
     detached runs, and looks once a minute. In WSL the core stays too, since only its keeper holds the distro.
@@ -2837,3 +2843,74 @@ After the spike ([`spikes/g-win-server.md`](spikes/g-win-server.md)) he was aske
 - **From Linux too**, as Herdr: the app fetches Windows' program from the release and sends it. After the first version, which is Windows to
   Windows.
 
+## The settings page has a grid (user and agent, 2026-12-27)
+
+(The user, with a picture of the shortcuts in a wide window: margins and footer are ugly, "think how we can improve it"; the version needs
+a better place; "the hover effect is weird"; "if I connect in settings to a server I get moved away from the settings page". The values
+are the agent's. AC-CONFIG-12, 13, 19 to 21, AC-SSH-91. Amends "The settings page says which zookeepr this is".)
+
+- **One grid for every page:** a list of 176 px, 32 px of room, and a content of at most 600 px, centred together. Fills and the search
+  field's line are as wide as the list and start 8 px before its text, so title, search, pages and version have one left edge. All values
+  end on one line, below the close button. What takes a value away (`Reset`, `Remove`, a shortcut's cross) hangs in the margin behind
+  that line, whose room is always there, so nothing moves when it comes.
+- **In a smaller window** first the outer margins go, then the content narrows to 440 px, then the list goes above it, as before. There
+  a control stays beside its name while it fits.
+- **The version** **[user]** no longer stands at the window's foot but directly below the list, after 16 px and a hairline, and moves with
+  it. A window too low for both scrolls the column; the smallest one is not. In a narrow page it still ends the rows.
+- **Shortcuts in groups** **[user]**: Tabs, Worktrees, Projects and groups, Agents and attention, Panel, Terminal, Environments and servers, App,
+  Your programs. The order is a table in `vm/settings/shortcuts.rs`; a test fails for an action without a place. A search finds a group's
+  name too.
+- **One frame around the keys, no keycaps:** three small boxes in each of sixty rows are more to look at than one. `None` has no frame. The
+  second word `None`, which removed the shortcut, is a cross with the name "Remove shortcut of …"; it shows with the pointer or the focus on
+  its row.
+- **Hover is a fill and nothing else** **[user]**, as on the panel's rows. The page also turned texts white, and GPUI decides that by the last
+  move of the pointer: after a click or a scroll a text stayed white that nobody pointed at. What is chosen has the stronger fill, under
+  the pointer too.
+- **What is done to a server on the page leaves the user on the page** **[user]**, with the focus where it was. Its row tells the progress and
+  the end in the words of the banner. The questions of `ssh` open over the page for every server, since the user started them there. Only
+  the rail, the palette and `Show it` go to the server. That a hidden or removed environment was the shown one no longer closes the page
+  either. Nothing else on it did: distros are only shown and hidden there, and an update tells in its row.
+## A read on Windows sees the end (agent, 2026-12-27)
+
+- **What went wrong:** a `recv` on an `AF_UNIX` socket of Windows can miss the end of its connection. When the peer shuts down or closes just as
+  the `recv` begins to wait, it sometimes never returns, though the socket knows. On a busy Windows 11 that was 1 of 100 shutdowns and 1 of 1,000
+  closes. A core could so miss that a PTY holder died, and a bridge that its core went. Linux has no such gap.
+- **Now a read first waits with the socket driver's poll** (`IOCTL_AFD_POLL`, what `WSAPoll`, libuv and mio use) and calls `recv` only when it
+  returns at once. `WSAPoll` itself misses no end, but a shutdown of the own side does not wake it; looking once more after the `recv` began
+  still missed 1 of some 10,000. It costs nothing while idle (D15).
+- **A handover's write to a holder that no longer reads ends after 5 s** (3 s for a stop): the core cuts the connection, and the holder keeps its programs.
+- **Not done:** a starting core waits without an end for the welcome of a holder that listens and does not answer. No such holder was ever seen.
+## Git is no prerequisite (user, 2026-12-27)
+
+"git doesn't need to be a prerequisite. If the folder is not a git folder then we just can't do the worktrees." Found on his server, which has
+no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 and AC-TREE-12. All below is by the agent.
+
+- **As in Herdr**, which reads `.git` itself and leaves the worktree actions out of the menus of a folder. Ours goes on asking git where there is
+  one. Without one the core looks for `.git` in the directory and above it, and lists no directory, so a huge home costs nothing.
+- **A folder project says what it lacks** (`waits_for`: a repository, git, or a newer git), and it becomes a git project under its id, with its
+  terminals, when that is there. Until then the core only looks whether the folder has a `.git`; git still never runs for a plain
+  folder. No watcher: it looks after a command in the folder's terminals, when a window gets the focus, and at `worktree create`.
+- **What was added as a folder before, or a repository with `--folder`, stays one**: the core cannot tell which of them somebody wanted so.
+  Adding it again without `--folder` makes a repository a git project.
+- **`project add` in scripts:** with git, a directory in no repository is refused as before (`not_a_repo`), since a script may rely on
+  getting a repository or an error. Without git it is added: until now that always failed, so no script relies on it, and `kind` and `waits_for`
+  tell what came of it. The window needs no flag in either case.
+- **A home folder that is a repository** (dotfiles) is not the project of what lies in it: `~/notes` is added as itself, where before all
+  of home was. `~` itself is a git project then. A bare repository for dotfiles elsewhere leaves `~` a plain folder.
+- **What the system said** ("os error 2") goes to the log only. zookeepr has no clone, so nothing else needs git.
+- **The core's git is that of the user's terminals** (round 6). A Linux core is started without a `PATH`, so it called git from Homebrew, Nix or
+  `/usr/local` not installed. It uses the login shell's `PATH` now, which the terminals have too, then its own. In WSL the folders of the
+  Windows drives are left out; on Windows the `PATH` of a new terminal counts when the core's own has no git. The login shell may be slow
+  or hang (up to 20 s): a git the core finds itself does until then, and only without one, or with one that is too old, `project add`
+  waits. The list of the worktrees never does. `Probe::git`, which nothing used, is gone.
+- **Git's first worktree is not always a checkout.** For a submodule and `--separate-git-dir` it is the git directory; the project's top
+  takes its place in every listing. A project that an older version made at `.git/modules/…` stays until it is removed.
+
+## A repaint of a line with a gap (agent, 2026-12-27)
+
+- **A row goes on with the one above only where the text does**: that one is full to its edge and this one starts with text. The
+  formatter of libghostty-vt 1.1.0 joins every row the terminal once marked, also after a program erased a part (`CSI 2 K` in the
+  second row of a long line). Then a letter was lost or the text moved, in a new window and after a restart of the core. Such rows
+  are formatted apart (`zookeepr-vt/src/wraps.rs`), since we link that library as it is released. The price: such a line does not
+  become one again when the window gets wider.
+- **Insert mode is painted last**, as no wrapping is: it changes what the text before it does.

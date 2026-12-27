@@ -8,6 +8,8 @@ use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Window};
 use toml::Value;
 
 use super::RootView;
+use super::servers::SERVER_ADD;
+use crate::conn::env::EnvConn;
 use crate::ui::settings::{SettingsEvent, SettingsView};
 use crate::ui::window::{AppConfig, dev_mark};
 use crate::ui::{about, actions};
@@ -69,12 +71,13 @@ impl RootView {
             window,
             |this, _, event: &SettingsEvent, window, cx| match event {
                 SettingsEvent::Close => this.close_settings(window, cx),
+                SettingsEvent::Run(action) if *action == SERVER_ADD => this.add_server_here(window, cx),
                 SettingsEvent::Run(action) => {
                     this.run_action(action, window, cx);
                 }
                 SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
                 SettingsEvent::Update(action) => this.run_update(*action, cx),
-                SettingsEvent::Server { id, what } => this.server_act(id, *what, window, cx),
+                SettingsEvent::Server { id, what } => this.page_server_act(id, *what, window, cx),
                 SettingsEvent::Show { id, shown } => {
                     let (_, result) = this.set_shown(id, *shown, cx);
                     this.setting_changed(HIDDEN, (false, result), cx);
@@ -171,7 +174,13 @@ impl RootView {
             .into_iter()
             .map(|server| {
                 let id = server.env_id().to_string();
+                let conn = self
+                    .env_index(&id)
+                    .zip(self.session.as_ref())
+                    .map(|(env, s)| &s.envs[env]);
                 ServerRow {
+                    installing: conn.and_then(|conn| conn.installing),
+                    banner: conn.and_then(EnvConn::why_away),
                     name: server.name().to_owned(),
                     address: server.destination.as_str().to_owned(),
                     state: rail

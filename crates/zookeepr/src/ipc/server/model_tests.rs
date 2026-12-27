@@ -10,6 +10,7 @@ use zookeepr_proto::terminal::TerminalPutPart;
 
 use super::*;
 use crate::core::timer::Cmd;
+use crate::git::search::Search;
 use crate::ipc::clock::DaemonClock;
 use crate::ipc::hub::{Deadline, IdleHook};
 use crate::model::Workspace;
@@ -47,7 +48,10 @@ fn fixture() -> Fixture {
         clock: Arc::new(DaemonClock::virtual_at(0)),
         timer: send,
     };
-    let model = Model::new(Arc::new(Hub::with_idle(hook, 1, 0)), Arc::new(Git::new()));
+    let model = Model::new(
+        Arc::new(Hub::with_idle(hook, 1, 0)),
+        Arc::new(Git::new(Search::new(None, false, Box::new(|| None)))),
+    );
     *model.lock() = Some(projects);
     Fixture {
         model,

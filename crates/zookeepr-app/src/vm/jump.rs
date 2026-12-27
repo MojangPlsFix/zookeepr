@@ -205,6 +205,7 @@ mod tests {
                 root: EnvPath(format!("/src/{name}")),
                 kind: ProjectKind::Git,
                 default_branch: default.map(Into::into),
+                waits_for: None,
                 order: 0,
                 worktrees: Vec::new(),
             },

@@ -211,17 +211,17 @@ mod tests {
     #[test]
     fn per_method_deadlines() {
         // AC-CLI-08.
-        for method in [
-            "status",
-            "project.add",
-            "project.list",
-            "terminal.new",
-            "op.result",
-            "worktree.list",
-        ] {
+        for method in ["status", "project.list", "op.result"] {
             assert_eq!(
                 deadline_for(&call(method, json!({}))),
                 Duration::from_secs(10),
+                "{method}"
+            );
+        }
+        for method in ["project.add", "worktree.list", "terminal.new", "agent.spawn"] {
+            assert_eq!(
+                deadline_for(&call(method, json!({}))),
+                Duration::from_secs(120),
                 "{method}"
             );
         }

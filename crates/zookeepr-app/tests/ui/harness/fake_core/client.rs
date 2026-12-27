@@ -133,9 +133,10 @@ pub(super) fn reap_at_exit(launch: &Launch, pid: u32, home: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
-        // `cmd /c "…"` strips the outer quotes; `set /p` returns at EOF.
+        // `cmd /c "…"` strips the outer quotes; `set /p` returns at EOF. No `/T`: it goes by parent ids, which Windows
+        // gives to other processes again.
         reaper.raw_arg(format!(
-            r#"/d /c "set /p _= & ("{}" core stop || taskkill /F /T /PID {pid}) >nul 2>&1 & rmdir /s /q "{}" >nul 2>&1""#,
+            r#"/d /c "set /p _= & ("{}" core stop || taskkill /F /PID {pid}) >nul 2>&1 & rmdir /s /q "{}" >nul 2>&1""#,
             zookeepr_bin().display(),
             home.display()
         ));

@@ -746,6 +746,7 @@ pub struct Project {
     pub groups: Vec<Group>,                                // manual folders, one level
     pub root: EnvPath,                                     // main checkout or folder
     pub kind: ProjectKind,                                 // Git | Folder (D37)
+    pub waits_for: Option<WaitsFor>,                       // a folder's: Repository | Git | NewerGit
     pub order: u32,
     pub worktrees: Vec<WorktreeMeta>,                      // metadata only, keyed by path
 }
@@ -918,7 +919,7 @@ Agents resume through the harness resume argv with the id of the conversation th
 - Exit codes: 0 ok · 1 command error (including a method deadline, `timeout`) · 2 usage error (clap) · 3 transport error (no socket, refused, **connect timeout**, `sandbox_denied`).
 - IDs opaque `p_…`, `w_…`, `t_…`. Selectors: `<project>` = id \| name; `<worktree>` = id \| `<project>/<branch-or-slug>` \| path \| `current`; `<terminal>` = id \| `current`. Omitted project/worktree default from `ZOOKEEPR_TERMINAL_ID`. Paths are in the caller's environment syntax, relative to its cwd.
 - CLI-created tabs never take focus unless `--focus` (D44); `--focus` sends `focus_requested` to the attached app, and is a no-op (`focused:false`) with no app attached.
-- Deadlines are **per method** and cover the daemon's full bounded execution: 10 s default; `worktree create` 900 s (fetch 10 s + add 600 s and margin); `worktree remove` 760 s (dirty check 30 s + terminal exit 10 s + remove 600 s + branch 10 s, plus margin); `core restart` 30 s; `agent wait` = `--timeout` + 5 s. Long operations return an op id first (see [Protocol › Requests](#requests-stream-0)); if the CLI deadline passes, it exits 1 with `timeout` and `hint:"op op_…: zookeepr status shows the result"` while the daemon finishes the operation.
+- Deadlines are **per method** and cover the daemon's full bounded execution: 10 s default; 120 s for what may wait for the login shell (20 s) and then for git: `project add`, `worktree list|rename|move`, `terminal new|list`, `agent spawn|list`; `worktree create` 900 s (fetch 10 s + add 600 s and margin); `worktree remove` 760 s (dirty check 30 s + terminal exit 10 s + remove 600 s + branch 10 s, plus margin); `core restart` 30 s; `agent wait` = `--timeout` + 5 s. Long operations return an op id first (see [Protocol › Requests](#requests-stream-0)); if the CLI deadline passes, it exits 1 with `timeout` and `hint:"op op_…: zookeepr status shows the result"` while the daemon finishes the operation.
 
 ### Command table
 
@@ -928,7 +929,7 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | Command | Args | Result (`result`) | Errors |
 |---|---|---|---|
 | `status` | — | `{core:{running, build, proto, pid, env, started_ms, start_class, safe_mode, live_terminals, persistence, app_attached, warnings}, caller:{terminal?, worktree?, project?}, app:{visible_terminal?, focused}?, ops:[{op, method, state, result?}]}` (`app` from the attached app's `app.view`; `ops` = long operations of the last 10 min) | — |
-| `project add <path>` | `[--name N] [--folder] [--focus]`; the CLI sends an absolute path (relative to its cwd), the app sends the Add project text as typed and the daemon reads it as a shell would: `~`, `~/…`, a relative path and an empty text start at the environment's home, a Windows daemon also takes `C:\…` and `/`, a Linux or WSL daemon only Linux paths | `Project {id, name, env, root, kind, default_branch?}`; idempotent on root; path inside a linked worktree resolves to main | `not_a_repo` (hint `--folder`), `path_not_found`, `git_missing`, `git_too_old` |
+| `project add <path>` | `[--name N] [--folder] [--focus]`; the CLI sends an absolute path (relative to its cwd), the app sends the Add project text as typed and the daemon reads it as a shell would: `~`, `~/…`, a relative path and an empty text start at the environment's home, a Windows daemon also takes `C:\…` and `/`, a Linux or WSL daemon only Linux paths | `Project {id, name, env, root, kind, default_branch?}`; idempotent on root; path inside a linked worktree resolves to main; without a usable git a folder project with `waits_for` | `not_a_repo` (hint `--folder`), `path_not_found` |
 | `project list` | — | `[Project]` in user order | — |
 | `project remove <project>` | `[--force]` | `{removed, terminals_closed:[t]}`; forgets only, no disk changes | `project_not_found`, `busy` (agents working, needs `--force`) |
 | `project rename <project> [<name>]` | `[--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated project alias and/or icon and colour | `project_not_found`, `invalid_name` |

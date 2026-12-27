@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use super::list;
 use super::porcelain::Batch;
 use super::refresh::{self, Flights, Outcome, Report, Run, Scope};
 use super::script::{self, Untracked};
@@ -168,6 +169,9 @@ fn batched(run: &Runner, root: &str, untracked: Untracked, known: usize) -> Resu
     if out.code != Some(0) {
         batch.worktrees = None;
     }
+    if let Some(listing) = &mut batch.worktrees {
+        list::name_main(listing, root);
+    }
     let missed = refresh::reconcile(&mut batch);
     statuses(run, missed, untracked, &mut batch, &mut times);
     Ok((batch, times))
@@ -179,7 +183,10 @@ fn per_command(
     scope: &Scope,
     untracked: Untracked,
 ) -> Result<(Batch, Vec<Duration>), ExecError> {
-    let worktrees = script::list_result(&run(script::list_request(root))?);
+    let mut worktrees = script::list_result(&run(script::list_request(root))?);
+    if let Some(listing) = &mut worktrees {
+        list::name_main(listing, root);
+    }
     let refs = run(script::refs_request(root))
         .ok()
         .and_then(|o| script::refs_result(&o));

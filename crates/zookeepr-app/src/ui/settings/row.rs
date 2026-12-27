@@ -1,6 +1,8 @@
-//! A row of the settings page: its name and what it is about, its controls and its `Reset`.
+//! A row of the settings page: its name and what it is about, its values, which end on one line in all rows, and behind them
+//! what takes a value away: the cross of a shortcut and `Reset`.
 
 use super::*;
+use crate::ui::tabs;
 
 impl SettingsView {
     /// The field of `cell` while its value is typed.
@@ -51,13 +53,16 @@ impl SettingsView {
             .justify_center()
             .px(px(COLUMN_GAP))
             .rounded(px(theme::RADIUS_MAX))
+            .line_height(px(LINE_HEIGHT))
             .text_color(ink)
             // A long one takes a second line.
             .when(self.tight, |d| {
                 d.h_auto().min_h(px(CELL_HEIGHT)).max_w_full().whitespace_normal()
             })
-            .when(live, |d| {
-                d.hover(|s| s.bg(theme::FILL_HOVER).text_color(theme::FG_STRONG))
+            // The fill alone, as in the panel, and what is chosen has a stronger one. The ink stays: GPUI finds that of a
+            // text by the last move of the pointer, so it would stay behind when the page scrolls away under it.
+            .when(live && !matches!(cell.look, Look::Word { chosen: true }), |d| {
+                d.hover(|s| s.bg(theme::FILL_HOVER))
             });
         let toggled = |on: bool| if on { Toggled::True } else { Toggled::False };
         let drawn = match cell.look {
@@ -87,7 +92,18 @@ impl SettingsView {
                     },
                     window,
                 ),
-            Look::Button => base.role(Role::Button).child(label),
+            // While it waits for the keys it is a field like the others.
+            Look::Unset if recording => base
+                .role(Role::Button)
+                .child(label)
+                .hairline_frame(theme::FG_STRONG, window),
+            Look::Unset | Look::Button => base.role(Role::Button).child(label),
+            Look::Remove => base
+                .role(Role::Button)
+                .w(px(CELL_HEIGHT))
+                .px_0()
+                .tooltip(move |_, cx| tabs::tooltip(&label, cx))
+                .child(icon(Icon::Close, CLOSE_ICON, theme::MUTED)),
         };
         self.control(drawn, cell, !recording, window, cx)
     }
@@ -129,59 +145,105 @@ impl SettingsView {
                 .child(text)
         };
         let refused = self.refused.as_ref().filter(|(path, _)| *path == row.id);
-        let wrong = refused.map(|(_, why)| why.clone()).or_else(|| row.problem.clone());
+        let wrong = refused
+            .map(|(_, why)| why.clone())
+            .or_else(|| row.problem.clone())
+            .or_else(|| row.failed.clone());
+        let tall = row.about.is_some() && row.group.is_none();
         let names = div()
             .flex_grow_1()
-            .flex_basis(px(NAMES_WIDTH))
+            .flex_basis(px(if tall { NAMES_WIDTH } else { SHORT_WIDTH }))
             .min_w_0()
+            .max_w(px(if self.narrow { CONTENT_WIDTH } else { NAMES_MAX }))
             .flex()
             .flex_col()
+            // On a line with the controls, which are as high.
             .child(
                 div()
-                    .line_height(px(LINE_HEIGHT))
+                    .line_height(px(CELL_HEIGHT))
                     .text_color(theme::FG)
                     .child(row.title.clone()),
             )
-            .children(row.about.clone().map(|about| small(about, theme::MUTED)))
+            .children(row.about.as_ref().map(|about| {
+                // The default stays on one line with its name.
+                small(about.replace("Default: ", "Default:\u{a0}"), theme::MUTED)
+            }))
             .children(wrong.map(|why| ui_id(small(why, theme::BLOCKED.color), format!("settings.error:{}", row.id))));
-        let cells: Vec<AnyElement> = row.cells.iter().map(|cell| self.cell(cell, window, cx)).collect();
-        let reset = row.reset.as_ref().map(|cell| self.cell(cell, window, cx));
+        // The cross shows while the pointer is on the row or the focus in it; it can always be found by its name.
+        let group = SharedString::from(format!("settings.row:{}", row.id));
+        let cells = || row.cells.iter().chain(&row.reset);
+        let here = cells().any(|cell| self.stops.get(&cell.id).is_some_and(|stop| stop.is_focused(window)));
+        let (crosses, values): (Vec<&Cell>, Vec<&Cell>) = row.cells.iter().partition(|cell| cell.look == Look::Remove);
+        let values: Vec<AnyElement> = values.into_iter().map(|cell| self.cell(cell, window, cx)).collect();
+        let cross = crosses.first().map(|cell| {
+            div()
+                .when(!here, |d| d.opacity(0.0).group_hover(group.clone(), |s| s.opacity(1.0)))
+                .child(self.cell(cell, window, cx))
+        });
+        let trails = cross.is_some() || row.reset.is_some();
+        let mut reset = row.reset.as_ref().map(|cell| self.cell(cell, window, cx));
+        // In a narrow page `Reset` of a shortcut stands below its keys, beside the line that says the default.
+        let below = reset.take_if(|_| self.narrow && !self.tight && row.group.is_some());
         let tight = self.tight;
-        let controls = div()
-            .flex_none()
+        // In a narrow page only the shortcuts keep the room for what may come: their keys are a column.
+        let trail = (trails || !tight && (!self.narrow || row.group.is_some())).then(|| {
+            div()
+                .map(|d| {
+                    if tight {
+                        d.w_full().justify_end()
+                    } else if self.narrow {
+                        d
+                    } else {
+                        d.w(px(TRAIL_WIDTH))
+                    }
+                })
+                .flex_none()
+                .flex()
+                .when(row.group.is_some(), |d| {
+                    d.child(div().flex_none().size(px(CELL_HEIGHT)).children(cross))
+                })
+                .children(reset)
+        });
+        let line = div()
             .max_w_full()
             .flex()
             .gap(px(COLUMN_GAP))
             .when(tight, |d| d.w_full().flex_col().gap(px(COLUMN_GAP / 2.0)))
             .child(
                 div()
-                    .map(|d| if tight { d.w_full() } else { d.w(px(CELLS_WIDTH)) })
+                    .when(tight, |d| d.w_full())
                     .min_w_0()
                     .flex()
                     .flex_wrap()
                     .justify_end()
                     .gap(px(COLUMN_GAP / 2.0))
-                    .children(cells),
+                    .children(values),
             )
-            .when(!tight || reset.is_some(), |d| {
-                d.child(
-                    div()
-                        .map(|d| if tight { d.w_full() } else { d.w(px(RESET_WIDTH)) })
-                        .flex_none()
-                        .flex()
-                        .justify_end()
-                        .children(reset),
-                )
-            });
+            .children(trail);
+        let controls = div()
+            .flex_none()
+            .max_w_full()
+            .ml_auto()
+            .when(tight, |d| d.w_full())
+            .flex()
+            .flex_col()
+            .items_end()
+            .child(line)
+            .children(below.map(|reset| {
+                let cross = div().flex_none().w(px(CELL_HEIGHT));
+                div().flex().gap(px(COLUMN_GAP)).child(reset).child(cross)
+            }));
         let bare = row.cells.is_empty() && row.reset.is_none();
         ui_id(
             div()
+                .group(group)
                 .w_full()
                 .flex()
                 .flex_wrap()
-                .items_center()
+                .items_start()
                 .gap_x(px(COLUMN_GAP))
-                .py(px(ROW_PADDING))
+                .py(px(if tall { TALL_ROW_PADDING } else { ROW_PADDING }))
+                .when(row.entry(), |d| d.pl(px(INDENT)))
                 .child(names)
                 .when(!bare, |d| d.child(controls)),
             format!("settings.row:{}", row.id),

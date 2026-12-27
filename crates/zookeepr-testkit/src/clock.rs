@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use zookeepr_proto::msg::Reply;
 
-use crate::instance::TestHome;
+use crate::instance::{Instance, InstanceBuilder, TestHome};
 use crate::wire::RawConn;
 use crate::{Must, journey};
 
@@ -82,6 +82,29 @@ impl Clock {
         std::fs::write(&self.file, format!("{{\"now_ms\":{now}}}\n")).must("write clock.json");
         journey::record("clock", json!({"advance_ms": ms, "now_ms": now}));
         now
+    }
+}
+
+impl Instance {
+    /// The clients that connected since `core.log` was `from` bytes long and that the daemon has not noticed leave. It counts
+    /// its idle time from when it notices: before the clock moves to an idle exit, the CLI calls before must be gone here.
+    /// Needs [`InstanceBuilder::log_clients`].
+    pub fn clients_since(&self, from: usize) -> usize {
+        let log = self.core_log();
+        let ids = |what: &str| -> std::collections::BTreeSet<String> {
+            let id = |line: &str| Some(line.split_once(what)?.1.split_whitespace().next()?.to_owned());
+            log[from..].lines().filter_map(id).collect()
+        };
+        ids("client connected client=")
+            .difference(&ids("client disconnected client="))
+            .count()
+    }
+}
+
+impl InstanceBuilder {
+    /// `core.log` says when a client connects and leaves ([`Instance::clients_since`]).
+    pub fn log_clients(self) -> Self {
+        self.bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::conn=debug")
     }
 }
 
