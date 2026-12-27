@@ -429,6 +429,7 @@ mod tests {
 
     fn shell(status: AgentStatus) -> Info {
         Info {
+            held: Vec::new(),
             user_title: None,
             vt_title: String::new(),
             program: "sh".to_owned(),

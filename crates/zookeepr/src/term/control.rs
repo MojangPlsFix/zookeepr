@@ -31,6 +31,14 @@ pub fn held_refusal() -> ErrorBody {
         .with_hint("nothing was sent: it waits a while for him to send or clear it; try again later, or --force")
 }
 
+/// The app's message would be glued to the line the user is typing.
+pub fn typing_refusal() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Busy,
+        "You have started typing in this agent. Send or clear that first.",
+    )
+}
+
 /// `terminal.close` of an agent displaying `working` or `blocked` is refused unless `force`.
 pub fn close_refusal(shown: Option<Shown>, force: bool) -> Option<ErrorBody> {
     (matches!(shown, Some(Shown::Working | Shown::Blocked)) && !force).then(|| {
@@ -149,6 +157,7 @@ mod tests {
     fn removal_set_checks_running_agents_and_takes_every_terminal_of_the_worktree() {
         use zookeepr_proto::model::{AgentStatus, Creator, TermKind, Word};
         let rec = |id: u32, worktree: &str, state: TermState, word: Option<Word>| TerminalRec {
+            line_unfinished: false,
             id: TermId::from_u32(id),
             worktree: EnvPath(worktree.to_owned()),
             kind: TermKind::Shell,

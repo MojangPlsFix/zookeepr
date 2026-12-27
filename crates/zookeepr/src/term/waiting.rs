@@ -20,6 +20,12 @@ pub struct Commands {
 }
 
 impl Commands {
+    /// The shell of a terminal taken over from an earlier core marks its prompts; `running`: it is not at one.
+    pub fn restored(&mut self, running: bool) {
+        self.marked = true;
+        self.running = running;
+    }
+
     /// Enter went into the terminal: a command may be about to run, though the shell has not said so yet.
     pub fn submitted(&mut self) {
         self.submitted = Some(self.marked);
@@ -107,6 +113,8 @@ pub struct Finder {
     /// The lines of what was sent last that hold the needle: the terminal shows them back, which is not the program
     /// saying it. With any, only the screen is looked at, without them.
     echo: Vec<String>,
+    /// The last line of what was sent last: what the screen shows above it is from before.
+    after: String,
 }
 
 impl Finder {
@@ -129,6 +137,7 @@ impl Finder {
             strip: Strip::Text,
             found: false,
             echo: Vec::new(),
+            after: String::new(),
         }
     }
 
@@ -136,6 +145,8 @@ impl Finder {
     pub fn typed(&mut self, sent: &str) {
         let holding = sent.lines().map(str::trim_end).filter(|line| self.contains(line));
         self.echo = holding.map(str::to_owned).collect();
+        let last = sent.lines().map(str::trim_end).rfind(|line| !line.trim().is_empty());
+        self.after = last.unwrap_or_default().to_owned();
     }
 
     fn contains(&self, text: &str) -> bool {
@@ -146,7 +157,7 @@ impl Finder {
 
     /// Whether `text`, plain screen text (wrapped rows joined), holds the needle.
     pub fn in_text(&self, text: &str) -> bool {
-        let mut left = std::borrow::Cow::Borrowed(text);
+        let mut left = std::borrow::Cow::Borrowed(below(text, &self.after, &self.needle));
         for line in &self.echo {
             // A line that is only the text waited for is shown back once; the program may say it again.
             left = if line.as_bytes() == self.needle {
@@ -231,6 +242,27 @@ impl Finder {
         self.matched += usize::from(self.needle[self.matched] == byte);
         self.found = self.matched == self.needle.len();
     }
+}
+
+/// `text` from the last place on where the line `sent` stands as it was entered, with nothing but punctuation behind
+/// it in its row; all of `text` where it does not (scrolled away, or the program redrew it), and where `sent` is the
+/// `needle` itself, which the program may repeat.
+fn below<'a>(text: &'a str, sent: &str, needle: &[u8]) -> &'a str {
+    if sent.is_empty() || sent.as_bytes() == needle {
+        return text;
+    }
+    let entered = |&(at, _): &(usize, &str)| {
+        // Not the end of a longer word.
+        if text[..at].chars().next_back().is_some_and(char::is_alphanumeric) {
+            return false;
+        }
+        let rest = text[at + sent.len()..].split('\n').next().unwrap_or_default();
+        !rest.chars().any(char::is_alphanumeric)
+    };
+    // From the line's start, so that what holds the needle is still left out below.
+    text.rmatch_indices(sent)
+        .find(entered)
+        .map_or(text, |(at, _)| &text[at..])
 }
 
 #[cfg(test)]

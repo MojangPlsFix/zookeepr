@@ -212,6 +212,13 @@ fn comments_go_to_an_agent_and_come_from_it() {
                 .any(|t| state(t).is_some_and(|state| state != Some(zookeepr_proto::model::Shown::Blocked)))
         })
     });
+    // Nor into a line he is writing there himself.
+    repo.app.driver.keys("escape").type_text("half").click("tabs.page");
+    repo.app.driver.click("page.send").keys("enter");
+    let told = |a: &mut App| a.read(|r, _| r.notice().map(|notice| notice.text.clone()));
+    let typing = "You have started typing in this agent. Send or clear that first.";
+    repo.wait("the refusal", |a| told(a).as_deref() == Some(typing));
+    repo.app.driver.keys("escape ctrl-u").click("tabs.page");
     repo.app.driver.click("page.send");
     repo.app.driver.keys("enter");
     repo.wait("the message", |a| folded(a, "my words") == Some(true));
