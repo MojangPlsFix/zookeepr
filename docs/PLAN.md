@@ -1068,6 +1068,9 @@ Buckets: Claude 5h/weekly/model-weekly; Codex 5h/weekly/monthly; Copilot `AIC` (
 
 ### Scheduler and triggers (D50)
 
+A poll's answer replaces the held windows, lower or not (usage can go down inside a window: a limit reset). A status
+line may only raise a value while Claude can be polled.
+
 **Automatic predicate.** An automatic network fetch for provider *p* happens only when **all** hold: `usage.<p>.enabled` (and `usage.claude.poll` for the Claude OAuth source), an app connection whose `app.view` is `visible && focused` with **this env selected**, and *p* is not inside a backoff/`Retry-After`/auth hold. Polling is on by default (D50): there is no master switch, no `usage.network` and no disclosure notice. The watch is connection-scoped: app EOF or `visible/focused:false` clears it and drops the timer.
 
 | Trigger | Behaviour |
@@ -1077,7 +1080,7 @@ Buckets: Claude 5h/weekly/model-weekly; Codex 5h/weekly/monthly; Copilot `AIC` (
 | credential file signature (len, mtime) changed | invalidate the cached reading for that provider, reset backoff and auth hold; fetch **only if the predicate holds** (else at the next time it does) |
 | regular | every 15 min while the predicate holds; no timer otherwise |
 | failure | per provider 30 s × 2^(n−1) up to 15 min; never before `Retry-After` (≤ 24 h); none for `missing_scope`, `no_subscription`, `unavailable` |
-| statusline post | ingested anytime (local, free); dedupe identical within 30 s |
+| statusline post | ingested anytime (local, free); what a terminal only repeats is nothing new; it raises values, and a lower one asks for one poll, 30 s after the last request at the earliest (DECISIONS "The provider's answer is the usage") |
 | manual (↻, palette `usage.refresh`; no CLI verb) | always allowed: bypasses the visible/focused watch, **not** the provider switches (→ `usage_disabled`), the ≥ 30 s per-provider minimum (inside → re-read local sources, return `throttled:[{provider,until_ms,reason}]`) or `Retry-After`; joins an in-flight fetch; one send per held token after a 401 |
 
 ### Display spec

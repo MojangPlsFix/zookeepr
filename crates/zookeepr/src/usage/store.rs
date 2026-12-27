@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::statefile::StateFile;
-use zookeepr_proto::usage::{Provider, Reading};
+use zookeepr_proto::usage::{Provider, Reading, Window};
 
 use super::state::{Backoff, UsageState};
 use crate::store::Schema;
@@ -38,6 +38,9 @@ pub struct UsageFile {
     pub readings: Vec<Reading>,
     #[serde(default)]
     pub backoff: Vec<BackoffRec>,
+    /// The Claude windows a poll lowered, as they stood before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lowered: Vec<Window>,
 }
 
 impl UsageFile {
@@ -47,6 +50,7 @@ impl UsageFile {
             version: VERSION,
             env: state.env().clone(),
             readings: state.readings(),
+            lowered: state.lowered().to_vec(),
             backoff: state
                 .backoffs()
                 .into_iter()
@@ -62,7 +66,9 @@ impl UsageFile {
             return UsageState::new(env.clone());
         }
         let backoff = self.backoff.into_iter().map(|r| (r.provider, r.backoff)).collect();
-        UsageState::restore(env.clone(), self.readings, backoff, now_ms)
+        let mut state = UsageState::restore(env.clone(), self.readings, backoff, now_ms);
+        state.set_lowered(self.lowered, now_ms);
+        state
     }
 }
 
