@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::unknown::Unrecognized;
+
 /// `files.list` [`FilesList`] → [`FileEntries`]: one folder, not what is below it.
 pub const FILES_LIST: &str = "files.list";
 /// `files.read` [`FilesRead`] → [`FileContent`].
@@ -108,6 +110,9 @@ pub enum Against {
     Commit,
     /// Where the branch left this one (its merge base): what the branch adds, committed or not.
     Branch(String),
+    /// One a newer build asks for: a core refuses it.
+    #[serde(untagged)]
+    Unknown(Unrecognized),
 }
 
 /// `changes.list` params.
@@ -128,7 +133,8 @@ pub enum ChangeGroup {
     Staged,
     /// The index against the files, and the new files git does not know.
     Unstaged,
-    /// [`Against::Branch`], which knows no groups.
+    /// [`Against::Branch`], which knows no groups. A group of a newer build reads as this one.
+    #[serde(other)]
     Branch,
 }
 
@@ -209,9 +215,11 @@ pub struct ChangesDiff {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LineKind {
-    Same,
     Added,
     Removed,
+    /// Unchanged; also a kind of a newer build.
+    #[serde(other)]
+    Same,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

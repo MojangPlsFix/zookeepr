@@ -245,6 +245,7 @@ mod tests {
                 untracked: Some(2),
                 conflicted: 1,
                 checked_at_ms: 7,
+                lines: None,
             }
         );
         let uno = status(&s, Untracked::No, 7);

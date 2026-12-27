@@ -2937,6 +2937,7 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - **Comments in both directions (user), as the third step:** his go to the agent together as one message, the agent's stand beside the code.
   Nothing is sent to an agent that asks something, and nothing without his click.
 - **Agents** do all of it by command too (`zookeepr files`, `zookeepr changes`).
+- (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window, and nothing else.
 - (agent) **Git compares, the core reads its answer** where the files are, so WSL and servers work alike, and the app draws. No tool of its own, no
   external diff, text conversion or file monitor a repository names runs for it. No file watcher (D36): the list follows the status refresh, and
   while it shows and an agent works there, a slow poll.

@@ -148,6 +148,12 @@ pub fn sys_open_nofollow(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// Opens the file `path` leads to for reading; the caller looks at what it got (a FIFO or a device is no file of a
+/// folder here).
+pub fn sys_open_listed(path: &Path) -> io::Result<File> {
+    File::open(path)
+}
+
 /// The owner and DACL of the open `file` as SDDL.
 pub fn sys_file_sddl(file: &File) -> io::Result<String> {
     let info = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;

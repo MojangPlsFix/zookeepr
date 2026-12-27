@@ -66,9 +66,18 @@ fn assert_read_only(inst: &Instance) {
             .iter()
             .filter_map(Value::as_str)
             .collect();
+        let has = |all: &[&str]| all.iter().all(|word| argv.contains(word));
         let ok = match sub.as_str() {
             "--version" | "rev-parse" | "for-each-ref" | "status" => true,
             "worktree" => argv.iter().skip_while(|a| **a != "worktree").nth(1) == Some(&"list"),
+            // The line count of the selected worktree.
+            "ls-files" => has(&["--no-optional-locks", "core.fsmonitor=false"]),
+            "diff-index" | "diff-files" => has(&[
+                "--no-optional-locks",
+                "core.fsmonitor=false",
+                "--no-ext-diff",
+                "--no-textconv",
+            ]),
             _ => false,
         };
         assert!(ok, "a refresh or listing ran {argv:?}");
@@ -314,7 +323,20 @@ fn refresh_runs_read_only_commands() {
     let clock = inst.clock();
     let mut app = TestApp::connect(&inst);
     app.subscribe();
-    view(&mut app, true, &project);
+    // The dirty worktree is the selected one, so its lines are counted too.
+    ok(&inst, &["worktree", "list", "--refresh"]);
+    let listed = ok(&inst, &["worktree", "list"]);
+    let path = s(&a);
+    let selected = listed.as_array().unwrap().iter().find(|w| w["path"] == path.as_str());
+    app.ok(
+        "app.view",
+        json!({"visible": true, "focused": true, "selected_project": project,
+            "selected_worktree": selected.unwrap()["id"]}),
+    );
+    wait_for("the line count", PATIENCE, || {
+        let log = inst.git_shim_log();
+        log.iter().any(|line| subcommand(line) == "diff-files").then_some(())
+    });
     emit(&inst, &mut app, &a, D);
     clock.advance(Duration::from_secs(61));
     // The explicit refresh returns once its run (or the rerun it joined) is applied.

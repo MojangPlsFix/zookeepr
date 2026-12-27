@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 
 use serde_json::{Value, json};
-use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::app_ask::AppAsked;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::errors::KeptError;
@@ -21,8 +20,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::CORE_STATUS;
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH,
-    TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
+    APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
@@ -627,52 +625,6 @@ impl EnvConn {
         self.state.accepts_input() && self.request(method, params, pending)
     }
 
-    /// `terminal.new` of `argv` (empty: the default shell) in `cwd`, started at `grid` (cols, rows: the area it will
-    /// show in, so it is not resized at once); the request id its answer names, `None` when nothing was sent.
-    pub fn new_terminal(&mut self, cwd: Option<&str>, argv: &[String], grid: Option<(u16, u16)>) -> Option<u64> {
-        let mut params = json!({});
-        if let Some(cwd) = cwd {
-            params["cwd"] = json!(cwd);
-        }
-        if !argv.is_empty() {
-            params["argv"] = json!(argv);
-        }
-        if let Some((cols, rows)) = grid {
-            params["cols"] = json!(cols);
-            params["rows"] = json!(rows);
-        }
-        let request = self.next_id;
-        self.live_request(TERMINAL_NEW, params, Pending::TerminalNew { request })
-            .then_some(request)
-    }
-
-    /// `terminal.list` before closing tab `id`: the answer refreshes every tab's foreground program and ends in
-    /// [`Update::CloseChecked`], where the close confirmation is decided.
-    pub fn check_close(&mut self, id: &str) -> bool {
-        let pending = Pending::CloseCheck {
-            terminal: id.to_owned(),
-        };
-        self.live_request(TERMINAL_LIST, json!({}), pending)
-    }
-
-    /// `terminal.close` as the user confirmed it (or for a program that ended): forced past the daemon's
-    /// busy-agent guard (D44, AC-CLI-25). Kills the program and removes the tab.
-    pub fn close_terminal(&mut self, id: &str) -> bool {
-        self.live_request(
-            TERMINAL_CLOSE,
-            json!({ "id": id, "force": true }),
-            Pending::Fire(TERMINAL_CLOSE),
-        )
-    }
-
-    /// An unconfirmed `terminal.close`: the daemon refuses it while the tab's agent is busy.
-    pub fn try_close(&mut self, id: &str) -> bool {
-        let pending = Pending::Close {
-            terminal: id.to_owned(),
-        };
-        self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": false }), pending)
-    }
-
     /// `core.status {}`: the harnesses on PATH are read again; the answer comes as [`Update::Harnesses`].
     pub fn core_status(&mut self) -> bool {
         self.live_request(CORE_STATUS, json!({}), Pending::CoreStatus)
@@ -687,30 +639,6 @@ impl EnvConn {
     /// terminal; the list is read again after its answer.
     pub fn resume_all(&mut self) -> bool {
         self.live_request(CORE_RESUME_ALL, json!({}), Pending::ResumeAll)
-    }
-
-    /// `terminal.resume {id}`: the terminal's program starts again; its record follows as an upsert.
-    pub fn resume_terminal(&mut self, id: &str) -> bool {
-        self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire(TERMINAL_RESUME))
-    }
-
-    /// `agent.spawn` of `harness` in `place` (the core's default without one): a new agent tab the app shows
-    /// itself, behind a pending tab; the request id its answer ([`Update::TerminalCreated`] or
-    /// [`Update::TerminalNewFailed`]) names, `None` when nothing was sent.
-    pub fn spawn_agent(&mut self, harness: &str, place: Option<Place<'_>>) -> Option<u64> {
-        let mut params = AgentSpawn {
-            harness: harness.to_owned(),
-            ..AgentSpawn::default()
-        };
-        match place {
-            Some(Place::Worktree(id)) => params.worktree = Some(id.to_owned()),
-            Some(Place::Cwd(cwd)) => params.cwd = Some(cwd.to_owned()),
-            None => {}
-        }
-        let params = serde_json::to_value(params).unwrap_or(Value::Null);
-        let request = self.next_id;
-        self.live_request(AGENT_SPAWN, params, Pending::AgentSpawn { request })
-            .then_some(request)
     }
 
     /// `usage.refresh {}` (↻, palette `Reload usage`): every provider; false without a live connection.

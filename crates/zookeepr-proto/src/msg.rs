@@ -215,6 +215,8 @@ pub struct AppView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_worktree: Option<WorktreeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible_terminal: Option<TerminalId>,
 }
 

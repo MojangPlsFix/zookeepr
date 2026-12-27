@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use zookeepr_proto::handshake::Role;
-use zookeepr_proto::ids::{ProjectId, TerminalId};
+use zookeepr_proto::ids::{ProjectId, TerminalId, WorktreeId};
 use zookeepr_proto::msg::{AppView, Display, EventBody};
 
 use super::super::conn::encode;
@@ -42,6 +42,14 @@ impl Hub {
         let views = reg.apps().filter_map(|app| Some((app.id, app.view?)));
         let focused = views.filter(|(_, view)| view.visible && view.focused);
         focused.map(|(id, view)| (id, view.selected_project.clone())).collect()
+    }
+
+    /// The worktrees selected in the windows that are visible and focused.
+    pub(crate) fn focused_worktrees(&self) -> Vec<WorktreeId> {
+        let reg = self.lock();
+        let views = reg.apps().filter_map(|app| app.view);
+        let focused = views.filter(|view| view.visible && view.focused);
+        focused.filter_map(|view| view.selected_worktree.clone()).collect()
     }
 
     /// Whether `shows` holds for the view of any app.

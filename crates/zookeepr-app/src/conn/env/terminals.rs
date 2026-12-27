@@ -1,9 +1,11 @@
-//! The list of an environment's terminals: as its core lists them, and as its events change them.
+//! An environment's terminals: the list as its core lists them and as its events change them, and what the app asks of
+//! them.
 
-use serde_json::Value;
-use zookeepr_proto::msg::TerminalInfo;
+use serde_json::{Value, json};
+use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
+use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo};
 
-use super::{EnvConn, Update};
+use super::{EnvConn, Pending, Place, Update};
 
 impl EnvConn {
     /// Lists `info`: nothing to tell for a record that arrives equal. A terminal that was not running and now is, under
@@ -43,5 +45,75 @@ impl EnvConn {
             self.terminals_listed = true;
             self.reads_programs = false;
         }
+    }
+
+    /// `terminal.new` of `argv` (empty: the default shell) in `cwd`, started at `grid` (cols, rows: the area it will
+    /// show in, so it is not resized at once); the request id its answer names, `None` when nothing was sent.
+    pub fn new_terminal(&mut self, cwd: Option<&str>, argv: &[String], grid: Option<(u16, u16)>) -> Option<u64> {
+        let mut params = json!({});
+        if let Some(cwd) = cwd {
+            params["cwd"] = json!(cwd);
+        }
+        if !argv.is_empty() {
+            params["argv"] = json!(argv);
+        }
+        if let Some((cols, rows)) = grid {
+            params["cols"] = json!(cols);
+            params["rows"] = json!(rows);
+        }
+        let request = self.next_id;
+        self.live_request(TERMINAL_NEW, params, Pending::TerminalNew { request })
+            .then_some(request)
+    }
+
+    /// `terminal.list` before closing tab `id`: the answer refreshes every tab's foreground program and ends in
+    /// [`Update::CloseChecked`], where the close confirmation is decided.
+    pub fn check_close(&mut self, id: &str) -> bool {
+        let pending = Pending::CloseCheck {
+            terminal: id.to_owned(),
+        };
+        self.live_request(TERMINAL_LIST, json!({}), pending)
+    }
+
+    /// `terminal.close` as the user confirmed it (or for a program that ended): forced past the daemon's
+    /// busy-agent guard (D44, AC-CLI-25). Kills the program and removes the tab.
+    pub fn close_terminal(&mut self, id: &str) -> bool {
+        self.live_request(
+            TERMINAL_CLOSE,
+            json!({ "id": id, "force": true }),
+            Pending::Fire(TERMINAL_CLOSE),
+        )
+    }
+
+    /// An unconfirmed `terminal.close`: the daemon refuses it while the tab's agent is busy.
+    pub fn try_close(&mut self, id: &str) -> bool {
+        let pending = Pending::Close {
+            terminal: id.to_owned(),
+        };
+        self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": false }), pending)
+    }
+
+    /// `terminal.resume {id}`: the terminal's program starts again; its record follows as an upsert.
+    pub fn resume_terminal(&mut self, id: &str) -> bool {
+        self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire(TERMINAL_RESUME))
+    }
+
+    /// `agent.spawn` of `harness` in `place` (the core's default without one): a new agent tab the app shows
+    /// itself, behind a pending tab; the request id its answer ([`Update::TerminalCreated`] or
+    /// [`Update::TerminalNewFailed`]) names, `None` when nothing was sent.
+    pub fn spawn_agent(&mut self, harness: &str, place: Option<Place<'_>>) -> Option<u64> {
+        let mut params = AgentSpawn {
+            harness: harness.to_owned(),
+            ..AgentSpawn::default()
+        };
+        match place {
+            Some(Place::Worktree(id)) => params.worktree = Some(id.to_owned()),
+            Some(Place::Cwd(cwd)) => params.cwd = Some(cwd.to_owned()),
+            None => {}
+        }
+        let params = serde_json::to_value(params).unwrap_or(Value::Null);
+        let request = self.next_id;
+        self.live_request(AGENT_SPAWN, params, Pending::AgentSpawn { request })
+            .then_some(request)
     }
 }

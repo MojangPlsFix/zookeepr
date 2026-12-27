@@ -3,7 +3,7 @@
 //! `args` is the grammar and the argument → request mapping, `outcome` the envelope, the exit codes and the
 //! wait for a reply, `deadline` the per-method deadlines (PLAN §Conventions), `terminal` the `current` terminal
 //! selector; all four are pure.
-//! `env` is the noun that asks the app. `session` is the connection IO. Usage errors exit 2 before any socket is touched; `core status|stop|restart`
+//! `env` is the noun that asks the app, `files` holds `files` and `changes`. `session` is the connection IO. Usage errors exit 2 before any socket is touched; `core status|stop|restart`
 //! go through the management-envelope client and never autostart. Logs go to stderr only (`warn` unless
 //! `ZOOKEEPR_LOG` says otherwise, M1.D2); stdout carries only the envelope.
 
@@ -12,6 +12,7 @@ pub mod config;
 pub mod deadline;
 pub mod env;
 mod errors;
+pub mod files;
 pub mod outcome;
 mod session;
 pub mod terminal;
@@ -152,6 +153,11 @@ where
         Plan::Program { ask, mut new } => print(&request(&layout, ask, cwd.as_deref()).and_then(|program| {
             new.params["argv"] = program["command"].clone();
             request(&layout, new, cwd.as_deref())
+        })),
+        Plan::Show(show) => print(&request(&layout, show.list_call(), cwd.as_deref()).and_then(|listed| {
+            let listed = serde_json::from_value(listed)
+                .map_err(|err| ErrorBody::new(ErrorCode::Internal, format!("cannot read the changes: {err}")))?;
+            request(&layout, show.diff_call(listed)?, cwd.as_deref())
         })),
         Plan::Wire(call) => {
             let method = call.method;
