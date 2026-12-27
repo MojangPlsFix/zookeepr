@@ -71,6 +71,8 @@ pub const SAFE_MODE_TEXT: &str = "Core crashed repeatedly";
 /// Its action: `core.resume_all`.
 pub const RESUME_ALL: &str = "Resume all";
 pub const OPEN_LOGS: &str = "Open logs folder";
+/// `copy.update_restarting_title`.
+pub const UPDATE_RESTARTING_TEXT: &str = "Restarting the core…";
 /// `copy.update_pending_title`.
 pub const UPDATE_PENDING_TEXT: &str = "Core update pending";
 /// `welcome.warnings` / `core` event code: the core runs inside an outer kill-on-close launcher job (D10, S5 P4).
@@ -158,13 +160,22 @@ pub enum Banner {
     /// Another app stopped the core: "Start again".
     Stopped,
     /// Another app shows the visible tab, on another `computer` or on this one: "Show it here".
-    Taken { computer: bool },
+    Taken {
+        computer: bool,
+    },
     /// Terminals of this environment do not survive closing its WSL windows (D7), or, in an outer kill-on-close
     /// launcher job, closing that launcher (D10): `text` says which.
-    Degraded { text: String },
+    Degraded {
+        text: String,
+    },
     /// "Core update pending" with "Restart core (n terminals keep running)", or with "Restart core (ends n
     /// terminals)" when the core runs no PTY holder (`holder` false: its restart ends them).
-    Update { live_terminals: u32, holder: bool },
+    /// The update banner once confirmed: no action.
+    Restarting,
+    Update {
+        live_terminals: u32,
+        holder: bool,
+    },
     /// "Core crashed repeatedly" with "Resume all": nothing was resumed (D41).
     SafeMode,
     /// A server is not connected, or ends programs at logout (`vm/server_state.rs`).
@@ -180,7 +191,7 @@ impl Banner {
             Banner::Stopped => "stopped",
             Banner::Taken { .. } => "taken",
             Banner::Degraded { .. } => "degraded",
-            Banner::Update { .. } => "update",
+            Banner::Update { .. } | Banner::Restarting => "update",
             Banner::SafeMode => "safe_mode",
             Banner::Server(banner) => banner.key,
         }
@@ -194,6 +205,7 @@ impl Banner {
             Banner::Taken { computer } => TAKEN_TEXT[usize::from(!computer)].to_owned(),
             Banner::Degraded { text } => text.clone(),
             Banner::Update { .. } => UPDATE_PENDING_TEXT.to_owned(),
+            Banner::Restarting => UPDATE_RESTARTING_TEXT.to_owned(),
             Banner::SafeMode => SAFE_MODE_TEXT.to_owned(),
             Banner::Server(banner) => banner.text.clone(),
         }
@@ -215,6 +227,7 @@ impl Banner {
                 holder: false,
             } => vec![restart_core_ends_action(*live_terminals)],
             Banner::SafeMode => vec![RESUME_ALL.to_owned()],
+            Banner::Restarting => Vec::new(),
             Banner::Server(banner) => banner.actions.iter().map(|(label, _)| (*label).to_owned()).collect(),
         }
     }
@@ -329,6 +342,8 @@ pub struct ConnState {
     /// Update pending (M5.D1): the welcomed core runs another build and refused the silent restart with this many
     /// live terminals; the update banner shows until the user confirms.
     update: Option<u32>,
+    /// The user confirmed that update: the core drains, and the bar says so until the link ends.
+    restarting: bool,
     /// The core's terminals run in a PTY holder ([`PTY_HOLDER`] in its last `welcome` or `refused`): they keep
     /// running across its restart.
     holder: bool,
@@ -352,6 +367,7 @@ impl ConnState {
             removed: false,
             restart: Restart::None,
             update: None,
+            restarting: false,
             holder: false,
         }
     }
@@ -455,6 +471,7 @@ impl ConnState {
         self.deadline = None;
         self.restart = Restart::None;
         self.update = None;
+        self.restarting = false;
         self.reason = None;
         self.phase = Phase::Connected;
         self.degraded = degraded;
@@ -479,6 +496,12 @@ impl ConnState {
     /// is no longer pending (`None`: the user confirmed).
     pub fn set_update(&mut self, live_terminals: Option<u32>) {
         self.update = live_terminals;
+        self.restarting = false;
+    }
+
+    /// The user confirmed the update banner.
+    pub fn restarting(&mut self) {
+        self.restarting = true;
     }
 
     /// Whether the welcomed core said that its terminals can end with something else.
@@ -582,6 +605,7 @@ impl ConnState {
                 holder: self.holder,
             }),
             Phase::Connected if self.safe_mode => Some(Banner::SafeMode),
+            Phase::Connected if self.update.is_some() && self.restarting => Some(Banner::Restarting),
             Phase::Connected if self.update.is_some() => Some(Banner::Update {
                 live_terminals: self.update.unwrap_or_default(),
                 holder: self.holder,

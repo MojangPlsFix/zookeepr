@@ -208,3 +208,69 @@ fn a_flood_of_a_server_leaves_the_window_its_turns() {
         a.screen().is_some_and(|s| s.lines().any(|l| l == "the end"))
     });
 }
+
+/// `zookeepr` of the server's core, while the window goes on: what it answers.
+fn asked_by(app: &mut App, server: &Home, args: &[&str]) -> Value {
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| server.cli(args, &[]));
+        app.wait("the server's answer", |_| asked.is_finished());
+        asked.join().expect("the command")
+    })
+}
+
+/// AC-SSH-74: a `--focus` of a server is answered the same whatever the user does, so it cannot tell when he types or
+/// what is open; and it takes the place of nothing of this computer that waits for him to stop.
+#[test]
+fn a_server_learns_nothing_from_a_focus_and_replaces_no_local_one() {
+    let (mut app, _native, server) = open(false);
+    let work = crate::conn::add_work_project(&server.env());
+    app.new_tab_and_run("echo other", "other");
+    let other = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("a tab");
+    app.new_tab_and_run("echo mine", "mine");
+    let mine = app.read(|r, _| r.active_tab().map(str::to_owned));
+    app.driver.advance(std::time::Duration::from_secs(2));
+    let args = ["terminal", "new", "--focus", "--cwd", &work];
+    let answer = |app: &mut App| {
+        let made = asked_by(app, &server, &args);
+        (made["focused"].clone(), made["focus"].clone())
+    };
+    let idle = answer(&mut app);
+    assert_eq!(idle, (json!(true), Value::Null), "asked, and no more");
+    app.driver.type_text("half a li");
+    assert_eq!(answer(&mut app), idle, "while he types");
+
+    // One of this computer waits for him; the server's does not take its place.
+    tell(
+        &mut app,
+        0,
+        json!({"ev": "focus_requested", "seq": 1, "env": "native", "terminal": other}),
+    );
+    assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), mine);
+    assert_eq!(answer(&mut app), idle);
+    app.driver.advance(std::time::Duration::from_millis(1_100));
+    assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), Some(other.clone()));
+    assert!(!app.read(|r, _| r.is_marked(0, &other)));
+
+    app.driver.keys("ctrl-shift-p");
+    assert_eq!(answer(&mut app), idle, "over the palette");
+}
+
+/// AC-SSH-74: nor is a server told what the user reads of its files.
+#[test]
+fn a_server_is_not_told_what_he_reads() {
+    let (mut app, _native, server) = open(true);
+    let work = crate::conn::add_work_project(&server.env());
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(std::path::Path::new(&work).join(name), "one\n").expect("a file");
+    }
+    app.wait("the server's project", |a| {
+        a.read(|r, _| !r.requests_pending() && !r.inbox_pending())
+    });
+    let open_file = |app: &mut App, name: &str, focus: &[&str]| {
+        let args = ["files", "open", name, "--worktree", &work];
+        asked_by(app, &server, &[&args, focus].concat())
+    };
+    let shown = open_file(&mut app, "a.txt", &["--focus"]);
+    app.wait("the page", |a| a.read(|r, _| r.files_page_shown()));
+    assert_eq!(open_file(&mut app, "b.txt", &[]), shown, "while he reads");
+}

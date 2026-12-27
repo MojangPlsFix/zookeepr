@@ -432,3 +432,30 @@ fn a_press_on_the_same_place_waits_after_rows_moved() {
     assert!(files.means((10.0, 40.0), 200), "another place");
     assert!(files.means((10.0, 40.0), 600));
 }
+
+/// A stage made with no page open moves nothing under a press of a page that is read much later.
+#[test]
+fn a_stage_with_no_page_open_guards_no_later_press() {
+    let list_alone = Showing {
+        list: Some(Side::Changes),
+        page: false,
+    };
+    let mut files = files(list_alone);
+    let (_, asks) = sent(&mut files);
+    let one = listed(&[("a", ChangeKind::Modified)]);
+    answer(&mut files, &asks[0], one.clone(), 1);
+    assert!(files.means((10.0, 20.0), 2));
+    files.stage(vec!["a".into()], true);
+    let (_, asks) = sent(&mut files);
+    files.answer(&asks[0], Reply::of(&asks[0], Ok(json!({}))), 3);
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], one, 4);
+    files.show(PAGE, 5_000);
+    files.open_changes(None, 5_000);
+    let (_, asks) = sent(&mut files);
+    let diff = asks.iter().find(|ask| matches!(ask.call, Call::Diff { .. }));
+    let diff = diff.expect("the page reads its diff");
+    let read = diff_of(diff);
+    answer(&mut files, diff, read, 5_001);
+    assert!(files.means((10.0, 20.0), 5_100));
+}

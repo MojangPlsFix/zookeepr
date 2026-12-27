@@ -352,7 +352,14 @@ pub fn on_removed(request: &RemoveWorktree, removed: &WorktreeRemoved) -> Option
     if let Some(path) = &removed.leftover_path {
         parts.push(format!("{} was left behind.", path.as_str()));
     }
-    parts.extend(removed.warnings.iter().map(|w| sentence(w)));
+    parts.extend(removed.warnings.iter().map(|warning| {
+        let named = removed.branch.as_deref().filter(|branch| warning.starts_with(branch));
+        // A branch's name is written as it is, also at the start of a sentence.
+        match named {
+            Some(_) => format!("{}.", warning.trim_end_matches('.')),
+            None => sentence(warning),
+        }
+    }));
     if let (true, false, Some(branch)) = (request.delete_branch, removed.branch_deleted, &removed.branch) {
         parts.push(match removed.branch_kept_reason {
             Some(BranchKept::DefaultBranch) => format!("{branch} is the default branch and is kept."),
@@ -711,7 +718,7 @@ mod tests {
         assert_eq!(n.kind, NoticeKind::Info);
         assert_eq!(
             n.text,
-            "/src/z.worktrees/login was left behind. Feat/login has 2 commits on no remote; the branch is kept. \
+            "/src/z.worktrees/login was left behind. feat/login has 2 commits on no remote; the branch is kept. \
              feat/login is not merged and is kept."
         );
         assert_eq!(n.reveal.as_deref(), Some("/src/z.worktrees/login"));

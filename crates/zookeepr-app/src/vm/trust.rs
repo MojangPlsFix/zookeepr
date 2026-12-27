@@ -39,13 +39,24 @@ pub struct Place {
 pub struct Shows(Option<u64>);
 
 impl Shows {
+    /// Whether a server would be shown its tab now: it is selected, nothing is open and it did not show one lately.
+    fn free(&self, place: Place, now_ms: u64) -> bool {
+        let lately = self.0.is_some_and(|at| now_ms.saturating_sub(at) < SHOW_EVERY_MS);
+        place.selected && !place.covered && !lately
+    }
+
+    /// Whether a program of an environment, a `server` or not, may be considered for the front at all: a server's that
+    /// only gets a mark never waits for the user to stop typing, so it takes nobody's place there.
+    pub fn may_wait(&self, server: bool, place: Place, now_ms: u64) -> bool {
+        !server || self.free(place, now_ms)
+    }
+
     /// A program of an environment, a `server` or not, asks to be shown at `now_ms` while the user is at `place`.
     pub fn asked(&mut self, server: bool, place: Place, now_ms: u64) -> Asked {
         if !server {
             return Asked::Show;
         }
-        let lately = self.0.is_some_and(|at| now_ms.saturating_sub(at) < SHOW_EVERY_MS);
-        if !place.selected || place.covered || lately {
+        if !self.free(place, now_ms) {
             return Asked::Mark;
         }
         self.0 = Some(now_ms);

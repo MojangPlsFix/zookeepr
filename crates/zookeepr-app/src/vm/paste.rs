@@ -416,8 +416,11 @@ pub mod uploads;
 /// Whether the text cursor stands behind a word, not a space, once `typed` went to the program; `before`: whether it did
 /// before. What a key without text does to the line is not known, so it stays as it was.
 pub fn in_word(typed: &[u8], before: bool) -> bool {
-    const PASTED: &[u8] = b"\x1b[201~";
-    let typed = typed.strip_suffix(PASTED).unwrap_or(typed);
+    // A paste is its text, whatever its last byte: nothing in it is a key.
+    if let Some(pasted) = typed.strip_prefix(b"\x1b[200~") {
+        let text = pasted.strip_suffix(b"\x1b[201~").unwrap_or(pasted);
+        return text.last().map_or(before, |last| *last > b' ');
+    }
     // The key a protocol names by its code: `ESC [ code … u`, and ConPTY's records, `ESC [ key ; scan ; code ; … _`.
     let mut keys = typed.rsplit(|b| *b == 0x1b).next().unwrap_or_default();
     let code = match (typed, keys.split_off_last().copied()) {
@@ -435,7 +438,7 @@ pub fn in_word(typed: &[u8], before: bool) -> bool {
     }
     match typed {
         [0x1b, b'\r'] => false,
-        [0x1b, rest @ ..] if !rest.starts_with(b"[200~") => before,
+        [0x1b, ..] => before,
         [.., 0x7f | 0x08] | [] => before,
         [.., last] => *last > b' ',
     }

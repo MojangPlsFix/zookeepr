@@ -411,3 +411,14 @@ fn a_word_goes_on_until_a_space_or_enter() {
         );
     }
 }
+
+/// A paste is its text, whatever its last byte: `_` and `u` end a key's record only where a key sent it.
+#[test]
+fn a_pasted_word_that_ends_like_a_key_record_is_a_word() {
+    for word in ["name_", "menu", "a;1u", "x;_"] {
+        let pasted = format!("\x1b[200~{word}\x1b[201~");
+        assert!(super::in_word(pasted.as_bytes(), false), "{word}");
+    }
+    assert!(!super::in_word(b"\x1b[200~u \x1b[201~", true));
+    assert!(super::in_word(b"\x1b[200~\x1b[201~", true), "nothing was pasted");
+}

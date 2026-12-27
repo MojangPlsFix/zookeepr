@@ -218,6 +218,7 @@ impl RootView {
             let Some(id) = conn.map(|conn| conn.spec.id.clone()) else {
                 return FocusOutcome::Marked;
             };
+            let focus_env = focus.env();
             let come = move |this: &mut Self, front: bool, window: &mut Window, cx: &mut Context<Self>| {
                 // The others may have moved up meanwhile.
                 let Some(focus) = this.env_index(&id).map(|env| focus.at(env)) else {
@@ -231,7 +232,11 @@ impl RootView {
                 }
             };
             self.front.came_as = None;
-            self.bring(Box::new(come), window, cx);
+            if self.may_bring(focus_env, window, cx) {
+                self.bring(Box::new(come), window, cx);
+            } else {
+                come(self, false, window, cx);
+            }
             return match self.front.came_as {
                 _ if self.front.is_waiting() => FocusOutcome::Waits,
                 Some(Asked::Show) => FocusOutcome::Shown,
