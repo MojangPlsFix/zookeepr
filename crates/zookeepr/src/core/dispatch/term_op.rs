@@ -3,6 +3,7 @@
 use zookeepr_proto::agent::{AgentList, AgentSpawn, AgentWait};
 use zookeepr_proto::closed::TerminalReopen;
 use zookeepr_proto::handshake::Caller;
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
 use zookeepr_proto::picture::TerminalPicture;
@@ -27,8 +28,9 @@ pub enum TermOp {
     Read(TerminalRead),
     Kill(TerminalTarget),
     Close(TerminalClose),
-    Send(TerminalSend),
-    SendKey(TerminalSendKey),
+    /// With the terminal it was sent from, when it was from one.
+    Send(TerminalSend, Option<TerminalId>),
+    SendKey(TerminalSendKey, Option<TerminalId>),
     Wait(TerminalWait),
     PutFile(TerminalPutFile),
     PutPart(TerminalPutPart),
@@ -42,7 +44,7 @@ pub enum TermOp {
     /// `agent.list`; the scope's selectors resolve against `caller`.
     AgentList(AgentList, Caller),
     /// `agent.send`: `terminal.send` for agents.
-    AgentSend(TerminalSend),
+    AgentSend(TerminalSend, Option<TerminalId>),
     /// `agent.output`: `terminal.read` for agents.
     AgentOutput(TerminalRead),
     /// `agent.wait --until turn-end`.

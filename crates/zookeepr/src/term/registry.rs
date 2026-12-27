@@ -151,6 +151,8 @@ struct Info {
     sessions: u32,
     /// The prompt returned since the latest root report ([`report::returned`]).
     prompt_back: bool,
+    /// Who sent the messages that wait for the user's line.
+    held: Vec<String>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -415,6 +417,7 @@ impl Terminals {
                     quiet,
                     unread_hold: false,
                     typed_agent: None,
+                    line_unfinished: false,
                 })?;
                 (worktree, None)
             }
@@ -467,6 +470,7 @@ impl Terminals {
             typed: typed.typed,
             sessions,
             prompt_back: false,
+            held: Vec::new(),
         }));
         let key = {
             let mut inner = self.lock();

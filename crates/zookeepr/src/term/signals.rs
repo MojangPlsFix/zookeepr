@@ -22,6 +22,9 @@ pub struct State {
     pub exit: Option<Exit>,
     /// The text `terminal.send` entered last.
     pub sent: String,
+    /// The shell marked where its input starts (`OSC 133;B`) since this core watches it: its screen shows what is in
+    /// the line.
+    input_marked: bool,
     finders: Vec<Arc<Mutex<Finder>>>,
 }
 
@@ -33,11 +36,16 @@ pub struct Signals {
     full_screen: AtomicBool,
     /// Waits that are to be woken on a change.
     waiting: AtomicUsize,
+    /// Messages that wait for the user's line: they are woken by output too, which shows what became of the line.
+    holding: AtomicUsize,
+    /// The user typed, and nothing was printed since: the screen may not show his keys yet.
+    unechoed: AtomicBool,
 }
 
 /// While it lives, changes wake the waits, and its text is looked for.
 pub struct Watching {
     signals: Arc<Signals>,
+    holds: bool,
     finder: Option<Arc<Mutex<Finder>>>,
 }
 
@@ -66,9 +74,54 @@ impl Signals {
         self.has_line(agent) && self.lock().line.unfinished()
     }
 
+    /// The user's keys changed the line.
+    pub(crate) fn typed(&self) {
+        self.unechoed.store(true, Ordering::Release);
+    }
+
+    /// Whether the user's line stands in the way of a message, `state` being this terminal's and `vt` its screen. At a
+    /// prompt the shell marked, an input area the screen shows empty is believed over the keys counted: they cannot
+    /// tell what Ctrl+W or Ctrl+K left. No agent's composer is marked so.
+    pub fn line_in_the_way(&self, state: &mut State, vt: &Terminal, agent: bool) -> bool {
+        if !self.has_line(agent) || !state.line.unfinished() {
+            return false;
+        }
+        let empty = !agent
+            && state.input_marked
+            && !self.unechoed.load(Ordering::Acquire)
+            && matches!(vt.prompt_input_empty(), Ok(Some(true)));
+        if empty {
+            state.line.clear();
+        }
+        !empty
+    }
+
+    /// Whether the line should be carried to the next core: as [`Signals::line_in_the_way`], and a marked input area
+    /// that shows text is unfinished whatever the keys say (a recalled command, say).
+    pub fn line_left(&self, vt: &Terminal, agent: bool) -> bool {
+        let mut state = self.lock();
+        let shown = state.input_marked && !agent && matches!(vt.prompt_input_empty(), Ok(Some(false)));
+        shown || self.line_in_the_way(&mut state, vt, agent)
+    }
+
+    /// A terminal taken over from an earlier core: `unfinished` as that one left the line; the screen's `vt`, whose rows
+    /// keep their prompt marks, tells a shell at its prompt from one that runs a command.
+    pub(crate) fn restore(&self, vt: &Terminal, unfinished: bool) {
+        let at_prompt = vt.prompt_input_empty().ok().flatten().is_some();
+        let marked = at_prompt || vt.has_prompts().unwrap_or(false);
+        let mut state = self.lock();
+        if unfinished {
+            state.line.unknown();
+        }
+        if marked {
+            state.commands.restored(!at_prompt);
+        }
+    }
+
     /// A shell's mark: a command that ended leaves no line behind (a key a pager read, say).
     pub(crate) fn mark(&self, mark: Mark) {
         let mut state = self.lock();
+        state.input_marked |= mark == Mark::InputStart;
         state.commands.mark(mark);
         if matches!(mark, Mark::CommandEnd { .. }) {
             state.line.clear();
@@ -80,12 +133,13 @@ impl Signals {
         if let Ok(full_screen) = vt.is_alt_screen() {
             self.full_screen.store(full_screen, Ordering::Release);
         }
+        self.unechoed.store(false, Ordering::Release);
         if !self.waited() {
             return false;
         }
         let finders = self.lock().finders.clone();
         let mut screen = None;
-        let mut found = false;
+        let mut found = self.holding.load(Ordering::SeqCst) > 0;
         for finder in &finders {
             let mut finder = lock(finder);
             if finder.found() {
@@ -122,8 +176,17 @@ impl Signals {
         });
         Watching {
             signals: Arc::clone(self),
+            holds: false,
             finder,
         }
+    }
+
+    /// [`Signals::watch`] for a message that waits for the user's line.
+    pub fn watch_line(self: &Arc<Signals>) -> Watching {
+        self.holding.fetch_add(1, Ordering::SeqCst);
+        let mut watching = self.watch(None);
+        watching.holds = true;
+        watching
     }
 }
 
@@ -141,6 +204,9 @@ impl Watching {
 impl Drop for Watching {
     fn drop(&mut self) {
         self.signals.waiting.fetch_sub(1, Ordering::SeqCst);
+        if self.holds {
+            self.signals.holding.fetch_sub(1, Ordering::SeqCst);
+        }
         if let Some(finder) = &self.finder {
             self.signals.lock().finders.retain(|other| !Arc::ptr_eq(other, finder));
         }

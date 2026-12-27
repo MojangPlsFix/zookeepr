@@ -93,6 +93,7 @@ impl crate::store::Clock for Zero {
 
 fn rec(n: u32, state: TermState) -> TerminalRec {
     TerminalRec {
+        line_unfinished: false,
         id: TermId::from_u32(n),
         worktree: zookeepr_proto::model::EnvPath("/r".to_owned()),
         kind: zookeepr_proto::model::TermKind::Shell,

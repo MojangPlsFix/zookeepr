@@ -658,6 +658,7 @@ fn foreground_names_the_child_and_none_for_an_idle_shell() {
 
 fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> TerminalRec {
     TerminalRec {
+        line_unfinished: false,
         id: TermId::from_u32(id),
         worktree: EnvPath("/w".to_owned()),
         kind,

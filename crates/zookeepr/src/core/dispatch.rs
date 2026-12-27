@@ -671,8 +671,8 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             },
             Err(err) => send(req.id, Err(err)),
         },
-        Method::TerminalSend => terminal(req, TermOp::Send),
-        Method::TerminalSendKey => terminal(req, TermOp::SendKey),
+        Method::TerminalSend => terminal(req, |p| TermOp::Send(p, caller(conn).terminal)),
+        Method::TerminalSendKey => terminal(req, |p| TermOp::SendKey(p, caller(conn).terminal)),
         Method::TerminalWait => terminal(req, TermOp::Wait),
         Method::TerminalPutFile => terminal(req, TermOp::PutFile),
         Method::TerminalPutPart => terminal(req, TermOp::PutPart),
@@ -695,7 +695,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             },
             Err(err) => send(req.id, Err(err)),
         },
-        Method::AgentSend => terminal(req, TermOp::AgentSend),
+        Method::AgentSend => terminal(req, |p| TermOp::AgentSend(p, caller(conn).terminal)),
         Method::AgentMarkUnread => terminal(req, TermOp::MarkUnread),
         Method::AgentOutput => terminal(req, TermOp::AgentOutput),
         Method::AgentWait => match req.params::<AgentWait>().and_then(known::agent_wait) {
@@ -792,7 +792,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
 }
 
 /// A `terminal.*` request whose params decode as `P`.
-fn terminal<P: DeserializeOwned>(req: &Request, op: fn(P) -> TermOp) -> Action {
+fn terminal<P: DeserializeOwned>(req: &Request, op: impl FnOnce(P) -> TermOp) -> Action {
     match req.params::<P>() {
         Ok(params) => Action::Terminal {
             id: req.id,

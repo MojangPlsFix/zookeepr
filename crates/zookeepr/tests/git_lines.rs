@@ -29,6 +29,7 @@ fn lines(app: &mut TestApp) -> Value {
 fn a_window_that_comes_during_a_refresh_gets_the_count() {
     let inst = git_fixture::serve(
         Instance::builder()
+            .git_shim()
             .virtual_clock()
             .bootstrap_env("ZOOKEEPR_TEST_HOLD", "git.apply"),
     );

@@ -10,6 +10,7 @@ pub mod input;
 pub mod link;
 mod paint;
 mod placeholder;
+mod prompt;
 pub mod render;
 mod terminal;
 pub mod text;

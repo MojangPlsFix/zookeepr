@@ -222,8 +222,8 @@ impl FileTree {
     }
 
     /// The poll time of the root, which stands for the tree's.
-    pub fn due(&self) -> Option<u64> {
-        self.dirs.get("")?.topic.due()
+    pub fn due(&self, least: u64) -> Option<u64> {
+        self.dirs.get("")?.topic.due(least)
     }
 
     /// The answer about folder `dir`; true when it is to be asked once more.

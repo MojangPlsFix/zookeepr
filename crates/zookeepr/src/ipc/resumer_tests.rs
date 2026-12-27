@@ -18,6 +18,7 @@ const U: &str = "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c";
 /// A lost shell in `dir` whose hand-typed Codex ran session [`U`], last active at `since_ms`.
 fn claimant(n: u32, dir: &str, since_ms: u64) -> TerminalRec {
     let mut rec = TerminalRec {
+        line_unfinished: false,
         id: TerminalId::from_u32(n),
         worktree: EnvPath(dir.to_owned()),
         kind: TermKind::Shell,

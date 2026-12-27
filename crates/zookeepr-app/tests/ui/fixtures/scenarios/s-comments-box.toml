@@ -25,4 +25,4 @@ dispatch = "change.next"
 dispatch = "comment.add"
 
 [[step]]
-type = "Can the discount be less than nothing here? Then the total would be more than the sum of the items, and nobody would see why."
+type = "Can this be less than nothing?"

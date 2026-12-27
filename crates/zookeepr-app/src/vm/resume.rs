@@ -106,6 +106,7 @@ mod tests {
 
     fn info(kind: TerminalKind, harness: Option<&str>) -> TerminalInfo {
         TerminalInfo {
+            held: Vec::new(),
             id: TerminalId::from_u32(1),
             title: "t".into(),
             env: "native".into(),
