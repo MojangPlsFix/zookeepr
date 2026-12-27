@@ -43,7 +43,7 @@ More commands:
 
     zookeepr agent spawn codex --worktree app/login-fix --prompt "Review the diff."   (also --project, --cwd,
                                           --prompt-file F, --title T, --quiet; harness arguments after --)
-    zookeepr agent resume t_…             start a stopped agent again; --all resumes every stopped one
+    zookeepr agent resume t_…             start a stopped agent again; --all: the lost and safe-mode ones
     zookeepr agent update [--check]       installed and newest version of each agent program; changes nothing
     zookeepr agent update claude | --all  run its own updater; refused (`busy`) while an agent of it runs here
     zookeepr terminal new --worktree W [--title T] [-- argv…]    a shell, or the command after --

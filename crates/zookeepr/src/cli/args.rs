@@ -409,7 +409,7 @@ pub enum AgentCmd {
     Wait {
         #[arg(required = true)]
         terminals: Vec<String>,
-        #[arg(long, value_enum)]
+        #[arg(long, value_enum, default_value = "turn-end")]
         until: Until,
         /// Seconds before returning `timed_out:true` (at most 600).
         #[arg(long, default_value_t = WAIT_TIMEOUT_S)]

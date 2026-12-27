@@ -46,6 +46,17 @@ if status is-interactive; and not set -q __zk_integrated
                 end
             end
         end
+        # A right prompt is part of the prompt, not of what is typed at it.
+        if functions -q fish_right_prompt
+            functions -c fish_right_prompt __zk_user_fish_right_prompt
+            function fish_right_prompt
+                set -l last_status $status
+                printf '\e]133;P;k=r\a'
+                __zk_status $last_status
+                __zk_user_fish_right_prompt
+                printf '\e]133;B\a'
+            end
+        end
     end
 
     function __zk_status

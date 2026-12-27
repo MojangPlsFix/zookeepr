@@ -229,6 +229,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python3 ci/file-size-check.py
+          python3 ci/owned-files-check.py
       - name: notices-check
         run: just notices-check
       # The image's clang provides libclang; rust-cache keeps the installed bindgen-cli in ~/.cargo/bin.

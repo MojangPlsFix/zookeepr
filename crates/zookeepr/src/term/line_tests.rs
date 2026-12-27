@@ -43,8 +43,8 @@ fn backspace_empties_only_a_line_whose_characters_are_all_known() {
         assert!(unfinished(&[recall, "\x7f"]), "{recall:?}");
         assert!(!unfinished(&[recall, "\r"]), "{recall:?}");
     }
-    // Moving on an empty line leaves it empty.
-    assert!(!unfinished(&["\x1b[D", "\x1b[H", "\x1b[C", "\x1b[F"]));
+    // Moving towards the start of an empty line leaves it empty.
+    assert!(!unfinished(&["\x1b[D", "\x1b[H", "\x01"]));
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn win32_records() {
     assert!(!unfinished(&["\x1b[16;42;0;1;16;1_"]));
     // AltGr (right Alt + left Ctrl) types; Alt+F does not.
     assert!(unfinished(&["\x1b[81;16;64;1;9;1_"]));
-    assert!(!unfinished(&["\x1b[70;33;102;1;2;1_"]));
+    assert!(!unfinished(&["\x1b[68;32;100;1;2;1_"]), "Alt+D");
     // Backspace takes the one character back; Up recalls history.
     assert!(!unfinished(&[a[0], "\x1b[8;14;8;1;0;1_"]));
     assert!(unfinished(&["\x1b[38;72;0;1;256;1_"]));
@@ -136,4 +136,64 @@ fn down_in_an_empty_line_types_nothing() {
         assert!(unfinished(&["\x1b[A", down]), "{down:?}");
         assert!(unfinished(&["a", down, "\x7f"]), "{down:?}");
     }
+}
+
+/// Completion, an accepted suggestion, history and the like put text into the line that nobody typed: backspaces no
+/// longer say when it is empty, and on an empty line it may not be.
+#[test]
+fn keys_that_can_put_text_there_leave_the_line_unfinished() {
+    let keys = [
+        "\t",
+        "\x1b[C",
+        "\x1bOC",
+        "\x1b[F",
+        "\x1bOF",
+        "\x1b[4~",
+        "\x1b[1;5C",
+        "\x1b[5~",
+        "\x05",
+        "\x06",
+        "\x0f",
+        "\x12",
+        "\x13",
+        "\x16",
+        "\x18",
+        "\x19",
+        "\x1f",
+        "\x1bf",
+        "\x1b.",
+        "\x1b3",
+        "\x1b<",
+        "\x1bq",
+        "\x1b\t",
+        "\x1b[9u",
+        "\x1b[101;5u",
+        "\x1b[102;3u",
+        "\x1b[9;15;9;1;0;1_",
+        "\x1b[39;77;0;1;256;1_",
+        "\x1b[35;79;0;1;256;1_",
+        "\x1b[70;33;102;1;2;1_",
+    ];
+    for key in keys {
+        assert!(unfinished(&[key]), "{key:?} on an empty line");
+        assert!(unfinished(&["a", "b", key, "\x7f", "\x7f", "\x7f"]), "{key:?}");
+        assert!(!unfinished(&["a", key, "\r"]), "{key:?} and Enter");
+    }
+    // Shift+Tab, Alt+Backspace and Alt+D put nothing there.
+    for key in ["\x1b[Z", "\x1b\x7f", "\x1bd"] {
+        assert!(!unfinished(&[key]), "{key:?}");
+    }
+}
+
+#[test]
+fn enter_behind_a_backslash_goes_on_with_the_line() {
+    for typed in [
+        ["a \\", "\r"],
+        ["\x1b[92u", "\x1b[13u"],
+        ["\x1b[220;43;92;1;0;1_", "\x1b[13;28;13;1;0;1_"],
+    ] {
+        assert!(unfinished(&typed), "{typed:?}");
+    }
+    assert!(!unfinished(&["a\\b", "\r"]), "a backslash in the middle");
+    assert!(!unfinished(&["\\", "\r", "x", "\r"]), "the next Enter sends");
 }

@@ -25,6 +25,8 @@ pub struct State {
     /// The shell marked where its input starts (`OSC 133;B`) since this core watches it: its screen shows what is in
     /// the line.
     input_marked: bool,
+    /// The user's keys changed the line since it was last sent: text in the marked input area is his.
+    pub(crate) touched: bool,
     finders: Vec<Arc<Mutex<Finder>>>,
 }
 
@@ -80,20 +82,25 @@ impl Signals {
     }
 
     /// Whether the user's line stands in the way of a message, `state` being this terminal's and `vt` its screen. At a
-    /// prompt the shell marked, an input area the screen shows empty is believed over the keys counted: they cannot
-    /// tell what Ctrl+W or Ctrl+K left. No agent's composer is marked so.
+    /// prompt the shell marked, the screen is believed over the keys counted: an input area it shows empty (they cannot
+    /// tell what Ctrl+W or Ctrl+K left) holds nothing back, and text there that the user put in (a completion) does.
+    /// No agent's composer is marked so.
     pub fn line_in_the_way(&self, state: &mut State, vt: &Terminal, agent: bool) -> bool {
-        if !self.has_line(agent) || !state.line.unfinished() {
+        if !self.has_line(agent) {
             return false;
         }
-        let empty = !agent
-            && state.input_marked
-            && !self.unechoed.load(Ordering::Acquire)
-            && matches!(vt.prompt_input_empty(), Ok(Some(true)));
-        if empty {
-            state.line.clear();
+        let counted = state.line.unfinished();
+        let looks = !agent && state.input_marked && state.touched && !self.unechoed.load(Ordering::Acquire);
+        let empty = looks.then(|| vt.prompt_input_empty().ok().flatten()).flatten();
+        match empty {
+            Some(true) if counted => {
+                state.line.clear();
+                state.touched = false;
+                false
+            }
+            Some(false) => true,
+            _ => counted,
         }
-        !empty
     }
 
     /// Whether the line should be carried to the next core: as [`Signals::line_in_the_way`], and a marked input area
@@ -127,6 +134,7 @@ impl Signals {
         state.commands.mark(mark);
         if matches!(mark, Mark::CommandEnd { .. }) {
             state.line.clear();
+            state.touched = false;
         }
     }
 

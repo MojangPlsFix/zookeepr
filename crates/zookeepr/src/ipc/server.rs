@@ -669,6 +669,8 @@ impl Drop for Server {
 }
 
 fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
+    // Whoever is refused tries again within moments: said once, not once a try.
+    let mut refusing = false;
     loop {
         let stream = match platform::sys_accept(listener) {
             Ok(stream) => stream,
@@ -696,9 +698,13 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
             let _ = platform::sys_shutdown(&stream);
             continue;
         }
-        if let Err(err) = conn::spawn(stream, shared) {
+        let started = conn::spawn(stream, shared);
+        if let Err(err) = &started
+            && !refusing
+        {
             tracing::error!(%err, "cannot start client threads");
         }
+        refusing = started.is_err();
     }
 }
 

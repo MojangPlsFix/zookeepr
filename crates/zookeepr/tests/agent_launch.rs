@@ -426,8 +426,10 @@ fn fish() -> Option<&'static str> {
 }
 
 /// Spawns `claude --prompt "fix it"` on `inst` (built with a `$SHELL`) and checks AC-AGENT-22's exact argv.
-fn launches_exactly(inst: &Instance) {
+fn launches_exactly(inst: &Instance, shell: &str) {
     inst.start_daemon_direct();
+    // The passwd shell is the default: the shell is named, so that it is the one that runs.
+    TestApp::connect(inst).ok("core.settings", json!({"shell": shell}));
     let cwd = src(inst);
     let r = spawn(inst, &["claude", "--cwd", &cwd, "--prompt", "fix it"]);
     let session = r["session_id"].as_str().unwrap().to_owned();
@@ -442,11 +444,8 @@ fn wrapper_fish_and_unknown_shell_fallback() {
     use std::os::unix::fs::PermissionsExt;
 
     if let Some(fish) = fish() {
-        let inst = Instance::builder()
-            .fake_harnesses(&["claude"])
-            .bootstrap_env("SHELL", fish)
-            .build();
-        launches_exactly(&inst);
+        let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+        launches_exactly(&inst, fish);
     }
 
     // An unknown shell that logs every run (the daemon's start-time env probe runs it too); `<h>` is unknown before
@@ -466,7 +465,7 @@ fn wrapper_fish_and_unknown_shell_fallback() {
         .fake_harnesses(&["claude"])
         .bootstrap_env("SHELL", &shell)
         .build();
-    launches_exactly(&inst);
+    launches_exactly(&inst, &shell);
     drop(inst);
     let runs = fs::read_to_string(&runs).expect("the unknown shell ran (the daemon's env probe at least)");
     fs::remove_dir_all(&dir).unwrap();
