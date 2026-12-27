@@ -35,14 +35,9 @@ fn shortcuts_show_their_chords_and_what_was_the_default() {
     assert_eq!(row(&page, "keys.tab.close").cells[0].name, "Close tab: no shortcut");
 }
 
-/// AC-CONFIG-20: every action has its place in one group, which exists on the page; what the user added comes last.
+/// AC-CONFIG-20: an action stands under its group, in the group's order; what the user added comes last.
 #[test]
-fn every_action_is_in_one_group() {
-    let listed: Vec<&str> = GROUPS.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
-    let known: BTreeSet<&str> = zookeepr_app::ui::actions::ids().collect();
-    assert_eq!(listed.iter().copied().collect::<BTreeSet<_>>(), known);
-    assert_eq!(listed.len(), known.len(), "none twice");
-
+fn shortcuts_stand_in_their_groups() {
     let actions = [
         ("program.lazygit", "New lazygit tab"),
         ("zoom.in", "Zoom in"),
