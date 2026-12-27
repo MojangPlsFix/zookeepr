@@ -3,8 +3,8 @@
 //! [`TOOLTIP_MAX_WIDTH`].
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Global, HighlightStyle, IntoElement, ParentElement as _, Render,
-    Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
+    AnyView, App, AppContext as _, Context, Global, HighlightStyle, IntoElement, ParentElement as _, Pixels, Point,
+    Render, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::theme::Hairlines as _;
@@ -25,12 +25,12 @@ pub(crate) fn tooltip(text: &str, cx: &mut App) -> AnyView {
 
 /// A tooltip with an optional `muted` second line (a status glyph's message, AC-STAT-16).
 pub(crate) fn note_tooltip(tip: Tooltip, cx: &mut App) -> AnyView {
-    cx.new(|cx| StripTooltip::new(tip, None, cx)).into()
+    cx.new(|_| StripTooltip(tip, None)).into()
 }
 
 /// A tab's tooltip: its whole title, wrapped, over where it is.
 pub(super) fn tab_tooltip(tip: Tooltip, cx: &mut App) -> AnyView {
-    cx.new(|cx| StripTooltip::new(tip, Some(TOOLTIP_MAX_WIDTH), cx)).into()
+    cx.new(|_| StripTooltip(tip, Some(TOOLTIP_MAX_WIDTH))).into()
 }
 
 /// The tooltip of a link in the terminal: `hint` says how to open it or why it does not, under its `address` when that must be told, wrapped like a tab's.
@@ -42,33 +42,24 @@ pub(crate) fn link_tooltip(address: Option<String>, hint: String, cx: &mut App) 
     tab_tooltip(Tooltip { title, note }, cx)
 }
 
-/// How often something opened over the window.
-#[derive(Default)]
-struct Covers(u64);
+/// Where the pointer was when something opened over the window, until it closes.
+struct Covered(Option<Point<Pixels>>);
 
-impl Global for Covers {}
+impl Global for Covered {}
 
-/// Something opened over the window: the tooltips there are now, one of the button that opened it, would stand over it.
-pub(crate) fn cover(cx: &mut App) {
-    cx.default_global::<Covers>().0 += 1;
+/// Something opened over the window (`true`) or closed. A tooltip that comes while the pointer still rests where it was then
+/// is one of the button that opened it, and would stand over it.
+pub(crate) fn cover(open: bool, window: &Window, cx: &mut App) {
+    cx.set_global(Covered(open.then(|| window.mouse_position())));
 }
 
-fn covers(cx: &App) -> u64 {
-    cx.try_global::<Covers>().map_or(0, |covers| covers.0)
-}
-
-/// The hover surface: the width its text wraps at, and [`covers`] when it came.
-pub(super) struct StripTooltip(Tooltip, Option<f32>, u64);
-
-impl StripTooltip {
-    fn new(tip: Tooltip, width: Option<f32>, cx: &App) -> StripTooltip {
-        StripTooltip(tip, width, covers(cx))
-    }
-}
+/// The hover surface; the second field is the width its text wraps at.
+pub(super) struct StripTooltip(Tooltip, Option<f32>);
 
 impl Render for StripTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.2 != covers(cx) {
+        let covered = cx.try_global::<Covered>().and_then(|covered| covered.0);
+        if covered == Some(window.mouse_position()) {
             return div().into_any_element();
         }
         let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {

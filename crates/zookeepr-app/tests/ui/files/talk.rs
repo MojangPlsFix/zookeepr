@@ -393,14 +393,16 @@ fn a_message_that_a_restart_of_the_core_drops_is_told() {
     assert_eq!(kept(&repo), [users("draft", "my words")]);
 }
 
-/// The tooltip of a button does not stand over what the button opened.
+/// The tooltip of a button does not come over what the button opened while the pointer rests where it pressed; what is
+/// open has its own.
 #[test]
-fn a_tooltip_goes_when_something_opens() {
+fn a_tooltip_does_not_come_over_what_its_button_opened() {
     let mut repo = repo(Home::new());
     let d = &mut repo.app.driver;
-    d.hover("page.menu").advance(std::time::Duration::from_secs(1));
-    assert!(d.layout().has_id("tooltip"));
-    d.keys("ctrl-shift-p");
-    assert!(repo.app.read(|r, _| r.palette().is_some()));
-    assert!(!repo.app.driver.layout().has_id("tooltip"));
+    let second = std::time::Duration::from_secs(1);
+    d.hover("page.menu").click("page.menu").advance(second);
+    assert!(!d.layout().has_id("tooltip"));
+    d.keys("escape");
+    d.hover("page.split").hover("page.menu").advance(second);
+    assert!(d.layout().has_id("tooltip"), "again once it is closed");
 }
