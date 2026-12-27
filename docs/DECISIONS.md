@@ -2964,8 +2964,9 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 
 - **What runs now and then is built for size**, by crate, in `Cargo.toml`: HTTPS, the command line, JSON, settings, logs, D-Bus,
   icons and pictures from the clipboard, and the core itself, whose work is done by libghostty-vt and the system. libghostty-vt, GPUI,
-  what it shapes and paints with, `png` and the app's own crate stay at the highest level. Painting costs the same. A flood of output
-  costs one percent more CPU time in the core, at the same throughput; without that the core would be 0.4 MB over.
+  what it shapes and paints with, `png` and the app's own crate stay at the highest level. Against alpha 6 a
+  flood of output costs 3 % more CPU time in the core, at the same throughput, and full redraws 3.5 % more in the app (measured in the
+  review, 2026-12-27; an earlier measurement here said one percent and none). Without that the core would be 0.4 MB larger.
 - **GPUI's keyring and system notifications are left out** of the vendored Linux platform crate. zookeepr never called them, and they
   brought a second D-Bus library. The bug rule of D25 stays: this changes a crate that is patched already.
 - **Unwinding stays** (`panic = "unwind"`, the tables, the backtraces): 1 MB in the core and 3 in the app. Only the C code of aws-lc has no

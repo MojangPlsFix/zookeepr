@@ -20,7 +20,7 @@ pub struct Limit {
 pub enum EnvCmd {
     /// List the environments of the app: this computer, WSL distros and servers, the hidden ones last.
     List,
-    /// Add a Linux server over SSH and connect it, without a question: a password or a new fingerprint is the user's.
+    /// Add a server over SSH (Linux, or a Windows PC from the app on Windows) and connect it, without a question: a password or a new fingerprint is the user's.
     Add {
         /// user@server, with :port if needed, or a name from ~/.ssh/config.
         address: String,

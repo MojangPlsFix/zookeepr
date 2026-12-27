@@ -75,7 +75,8 @@ More commands:
     zookeepr changes note-edit ID TEXT  |  changes note-remove ID      your own notes only
     zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
     zookeepr project move P PLACE  |  project remove P [--force]
-    zookeepr env add user@server [--name N]      add a Linux server and connect it; `user@server:2222` for a port
+    zookeepr env add user@server [--name N]      add a server and connect it; `user@server:2222` for a port;
+                                          Linux, or a Windows PC where the app runs on Windows
     zookeepr env connect|disconnect E  |  env show|hide E  |  env move E PLACE      E is an id or a name, PLACE 0 the top
     zookeepr env edit E [--name N] [--icon I] [--color C] [--address A]
     zookeepr env remove E [--uninstall] [--force]    take a server out of the app; --uninstall takes zookeepr off it too

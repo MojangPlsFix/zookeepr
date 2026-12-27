@@ -419,6 +419,11 @@ fn zookeepr_leaves_a_windows_pc() {
             assert_eq!(Removal::default().run(&pc.launch()), Err(Kept::Own));
             assert!(installed.join("zookeepr-app.exe").exists());
             std::fs::remove_dir_all(installed).expect("no installation");
+            // One that runs from an unpacked folder keeps its history here.
+            std::fs::create_dir_all(pc.home()).expect("its state");
+            std::fs::write(pc.home().join("app.lock"), "").expect("its lock");
+            assert_eq!(Removal::default().run(&pc.launch()), Err(Kept::Own));
+            std::fs::remove_dir_all(pc.home()).expect("no state");
         }
     }
 }
