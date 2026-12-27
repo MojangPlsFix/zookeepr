@@ -2,17 +2,17 @@
 //! `zookeepr`, the Huddle image as `app_icon` and a `default` action; the server's `ActionInvoked(id, "default")`
 //! (a click on the notification) reports the toast.
 //!
-//! IO shell over blocking `zbus` (no runtime of ours): one parked thread sends, one follows `ActionInvoked`. The
+//! IO shell over `zbus::block_on` (no runtime of ours): one parked thread sends, one follows `ActionInvoked`. The
 //! payload is `vm/attention.rs`, the body encoding and the click table `vm::toast`.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use zbus::MatchRule;
-use zbus::blocking::{Connection, MessageIterator, connection};
+use futures_lite::StreamExt as _;
 use zbus::message::Type as MessageType;
-use zbus::zvariant::Value;
+use zbus::{Connection, MatchRule, MessageStream, Variant, connection};
 
 use super::Clicks;
 use crate::vm::attention::{APP_NAME, Route, Toast};
@@ -42,21 +42,21 @@ impl Notifier {
 /// Connects to the session bus (`address`, else `DBUS_SESSION_BUS_ADDRESS`); `icon` is the Huddle image's `file://`
 /// URI. A click on toast `id` calls `clicks(id)` on the signal thread.
 pub fn start(address: Option<&str>, icon: String, clicks: Clicks) -> Result<Notifier, String> {
-    let conn = match address {
+    let builder = match address {
         Some(address) => connection::Builder::address(address),
         None => connection::Builder::session(),
-    }
-    .and_then(|b| b.build())
-    .map_err(|e| format!("session bus: {e}"))?;
+    };
+    let conn = zbus::block_on(builder.build()).map_err(|e| format!("session bus: {e}"))?;
     let rule = MatchRule::builder()
         .msg_type(MessageType::Signal)
         .path(PATH)
-        .and_then(|b| b.interface(SERVER))
-        .and_then(|b| b.member("ActionInvoked"))
-        .map(|b| b.build())
+        .interface(SERVER)
+        .member("ActionInvoked")
+        .build()
         .map_err(|e| format!("{SERVER}: {e}"))?;
     // Subscribed before the first `Notify`, so no click can come before its match rule.
-    let actions = MessageIterator::for_match_rule(rule, &conn, Some(16)).map_err(|e| format!("{SERVER}: {e}"))?;
+    let mut actions = zbus::block_on(MessageStream::for_match_rule(rule, &conn, NonZeroUsize::new(16)))
+        .map_err(|e| format!("{SERVER}: {e}"))?;
     // The notifications the server accepted. The sending thread holds the lock from before each `Notify` until
     // its id is recorded, so a click the server signals ahead of its reply waits for the id instead of missing it.
     let sent: Arc<Mutex<Sent>> = Arc::default();
@@ -85,7 +85,8 @@ pub fn start(address: Option<&str>, icon: String, clicks: Clicks) -> Result<Noti
     std::thread::Builder::new()
         .name("notify-actions".into())
         .spawn(move || {
-            for message in actions.flatten() {
+            while let Some(message) = zbus::block_on(actions.next()) {
+                let Ok(message) = message else { continue };
                 let Ok((server_id, action)) = message.body().deserialize::<(u32, String)>() else {
                     continue;
                 };
@@ -107,7 +108,7 @@ pub fn start(address: Option<&str>, icon: String, clicks: Clicks) -> Result<Noti
 
 /// Whether the server lists [`BODY_MARKUP`] among its capabilities.
 fn body_markup(conn: &Connection) -> zbus::Result<bool> {
-    let reply = conn.call_method(Some(SERVER), PATH, Some(SERVER), "GetCapabilities", &())?;
+    let reply = zbus::block_on(conn.call_method(Some(SERVER), PATH, Some(SERVER), "GetCapabilities", &()))?;
     Ok(reply
         .body()
         .deserialize::<Vec<String>>()?
@@ -117,8 +118,8 @@ fn body_markup(conn: &Connection) -> zbus::Result<bool> {
 
 /// One `Notify` call; returns the replying server's bus name and its id for the notification.
 fn notify(conn: &Connection, icon: &str, toast: &Toast, markup: bool) -> zbus::Result<(String, u32)> {
-    let hints: HashMap<&str, Value<'_>> = HashMap::new();
-    let reply = conn.call_method(
+    let hints: HashMap<&str, Variant<'_>> = HashMap::new();
+    let reply = zbus::block_on(conn.call_method(
         Some(SERVER),
         PATH,
         Some(SERVER),
@@ -133,7 +134,7 @@ fn notify(conn: &Connection, icon: &str, toast: &Toast, markup: bool) -> zbus::R
             hints,
             -1i32,
         ),
-    )?;
+    ))?;
     let owner = reply
         .header()
         .sender()

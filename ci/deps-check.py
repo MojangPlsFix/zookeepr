@@ -7,7 +7,8 @@
 Covers the direct crates (vendored ones included), what `cargo update` would change in Cargo.lock, the Rust toolchain,
 Zig, libghostty-vt, ConPTY, the bundled fonts, the GitHub Actions, the pinned CI tools and the CI images with their
 pinned git and shells. A release younger than `global-min-publish-age` (.cargo/config.toml) is listed as waiting and
-is not to be taken yet. It changes nothing and exits 0 whatever it lists; it fails when a source cannot be read.
+is not to be taken yet; one that ci/deps-held.toml holds back, or that was
+taken early, is listed with its reason. It changes nothing and exits 0 whatever it lists; it fails when a source cannot be read.
 Needs the network, cargo and `gh` signed in.
 """
 import json
@@ -31,7 +32,7 @@ TOOL_VARS = {
     "CARGO_ABOUT_VERSION": "cargo-about",
     "CARGO_XWIN_VERSION": "cargo-xwin",
 }
-TOOL_PIN = re.compile(r"\b(just|cargo-(?:nextest|mutants|deny|about|xwin)|bindgen-cli)@=?(\d[\w.]*)")
+TOOL_PIN = re.compile(r"\b(just|sccache|cargo-(?:nextest|mutants|deny|about|xwin)|bindgen-cli)@=?(\d[\w.]*)")
 ACTION = re.compile(r"uses:\s*([\w.-]+/[\w.-]+)[\w./-]*@[0-9a-f]{40}\s*#\s*(v[\w.]+)")
 
 
@@ -59,6 +60,13 @@ def pick(versions: list[tuple[str, datetime]], current: str, now: datetime, min_
     take = old[-1] if old else None
     young = newer[-1] if newer and newer[-1] != take else None
     return take, young
+
+
+def split_held(versions: list[tuple[str, datetime]], current: str, lines: list[str]):
+    """(the releases on no held line, the newest release above `current` on one or None)."""
+    on = lambda v: any(key(v)[: len(key(line))] == key(line) for line in lines)
+    newer = [e for e in versions if on(e[0]) and stable(e[0]) and key(e[0]) > key(current)]
+    return [e for e in versions if not on(e[0])], max(newer, key=lambda e: key(e[0]), default=None)
 
 
 def min_age(root: Path) -> timedelta:
@@ -130,10 +138,15 @@ def direct_crates(root: Path) -> list[tuple[str, str]]:
     return sorted({(packages[i]["name"], packages[i]["version"]) for i in ids - members})
 
 
-def lock_changes(root: Path) -> list[str]:
-    """What `cargo update` would change now: compatible updates, and locked versions that are still too young."""
+def lock_changes(root: Path, early: set[str]) -> list[str]:
+    """What `cargo update` would change now: compatible updates, and locked versions that are still too young. The crates
+    of `early` are left as they are: a manifest asks for them, and cargo takes back no version that is too young."""
+    specs = []
+    if early:
+        locked = tomllib.loads(read(root, "Cargo.lock"))["package"]
+        specs = [f"{p['name']}@{p['version']}" for p in locked if "source" in p and p["name"] not in early]
     out = subprocess.run(
-        ["cargo", "update", "--dry-run", "--color", "never"], cwd=root, capture_output=True, text=True, check=True
+        ["cargo", "update", "--dry-run", "--color", "never", *specs], cwd=root, capture_output=True, text=True, check=True
     )
     verbs = ("Updating ", "Downgrading ", "Adding ", "Removing ")
     return [
@@ -234,8 +247,17 @@ def report(root: Path) -> None:
     wanted = pins(root)
     with ThreadPoolExecutor(8) as pool:
         released = list(pool.map(lambda p: p[4](), wanted))
-    rows, waiting, current = [], [], 0
+    kept = tomllib.loads(read(root, "ci/deps-held.toml"))
+    held, early = kept.get("held", []), kept.get("early", [])
+    idle = {(h["name"], h["line"]) for h in held}
+    rows, waiting, back, current = [], [], [], 0
+    fresh = {e["name"]: dict(crate_versions(e["name"]))[e["version"]] + age > now for e in early}
     for (area, name, pinned, cargo, _), versions in zip(wanted, released):
+        for h in (h for h in held if h["name"] == name):
+            versions, newest = split_held(versions, pinned, [h["line"]])
+            if newest:
+                idle.discard((name, h["line"]))
+                back.append((area, name, pinned, newest[0], kind(pinned, newest[0], cargo), now - newest[1], h["why"]))
         take, young = pick(versions, pinned, now, age)
         if take:
             rows.append((area, name, pinned, take[0], kind(pinned, take[0], cargo), now - take[1]))
@@ -247,8 +269,8 @@ def report(root: Path) -> None:
 
     def table(title: str, lines: list[tuple]) -> None:
         print(f"\n{title}")
-        cells = [(a, n, f"{p} -> {v}", k, f"{d.days} d") for a, n, p, v, k, d in sorted(lines)]
-        width = [max(len(c[i]) for c in cells) for i in range(5)] if cells else []
+        cells = [(a, n, f"{p} -> {v}", k, f"{d.days} d", *why) for a, n, p, v, k, d, *why in sorted(lines)]
+        width = [max(map(len, column)) for column in zip(*cells)]
         for c in cells:
             print("  " + "  ".join(t.ljust(w) for t, w in zip(c, width)).rstrip())
         if not cells:
@@ -256,8 +278,17 @@ def report(root: Path) -> None:
 
     table(f"Outdated (released at least {age.days} days ago)", rows)
     table("Waiting (too young to take)", waiting)
+    table("Held back (ci/deps-held.toml)", back)
+    for name, line in sorted(idle):
+        print(f"  {name} {line} holds nothing back any more: remove it from ci/deps-held.toml")
+    if early:
+        print("\nTaken early (ci/deps-held.toml)")
+    for e in early:
+        print(f"  {e['name']} {e['version']}  {e['why']}")
+        if not fresh[e["name"]]:
+            print("    old enough now: remove it from ci/deps-held.toml")
     print("\nCargo.lock, what `cargo update` would change (compatible versions; a downgrade is a locked one too young):")
-    for line in lock_changes(root) or ["nothing"]:
+    for line in lock_changes(root, {name for name, is_fresh in fresh.items() if is_fresh}) or ["nothing"]:
         print("  " + line)
     print(f"\n{current} of {len(wanted)} pins have nothing newer.")
 
@@ -270,6 +301,10 @@ def selftest() -> None:
     assert (take[0], young[0]) == ("1.10.0", "1.11.0"), (take, young)
     assert pick(versions, "1.11.0", now, timedelta(days=7)) == (None, None)
     assert pick([("1.10.0+spec-1.1.0", day(13))], "1.9.0", now, timedelta(days=7))[0][0] == "1.10.0+spec-1.1.0"
+    lines = [("5.19.0", day(1)), ("5.20.0", day(2)), ("6.0.0", day(3)), ("6.7.0", day(19)), ("60.0.0", day(4))]
+    free, back = split_held(lines, "5.19.0", ["6"])
+    assert ([v for v, _ in free], back[0]) == (["5.19.0", "5.20.0", "60.0.0"], "6.7.0"), (free, back)
+    assert split_held(lines, "6.7.0", ["6"])[1] is None
     kinds = [kind("0.8.9", "0.9.1", True), kind("0.8.8", "0.8.9", True), kind("1.2.3", "1.3.0", True),
              kind("0.101.0", "1.0.0", True), kind("1.25.1", "1.26.0"), kind("5.3", "5.3.1")]
     assert kinds == ["major", "patch", "minor", "major", "minor", "patch"], kinds

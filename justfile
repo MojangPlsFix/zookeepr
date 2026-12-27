@@ -298,6 +298,7 @@ test-root:
 test-policy:
     {{ python }} ci/affected.py --selftest
     {{ python }} ci/target-prune.py --selftest
+    {{ python }} ci/size-check.py --selftest
     {{ python }} ci/test-policy.py --selftest
     {{ python }} ci/test-policy.py
 
@@ -954,6 +955,20 @@ notices-check:
         exit 1
     fi
 
+# The size budgets of the shipped programs (ci/size-check.py, AC-BUD-16): of `files`, or of the release build of this tree.
+[group('release')]
+[unix]
+size-check *files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    files=({{ files }})
+    if ((${#files[@]} == 0)); then
+        just build-musl
+        cargo build --release --locked -p zookeepr-app
+        files=(target/x86_64-unknown-linux-musl/release/zookeepr target/release/zookeepr-app)
+    fi
+    {{ python }} ci/size-check.py "${files[@]}"
+
 # What is pinned and has a newer release, with age and kind: crates, Cargo.lock, toolchain, libraries, fonts, actions,
 # CI tools and images (ci/deps-check.py). Changes nothing; needs the network and `gh` signed in.
 [group('release')]
@@ -1140,6 +1155,7 @@ mutants-filter-check: _mutants-tools
 mutants-selftest:
     #!/usr/bin/env bash
     set -euo pipefail
+    {{ python }} ci/mutants-plan.py --selftest
     for t in ci/tests/mutants_*.sh; do
         echo "== $t"
         bash "$t"

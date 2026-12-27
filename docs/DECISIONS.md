@@ -36,7 +36,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D16 | Toolchain: Rust **1.100.1** pinned in `rust-toolchain.toml`, edition 2024; libghostty-vt **1.1.0**; Zig **0.17.1** (pinned exactly; confirmed by S1). Linux builds libghostty-vt from source with `-Dcpu=baseline` (glibc for the app, musl for `zookeepr`). On Windows, libghostty-vt is the **official prebuilt `ghostty-vt.dll` plus its import lib** (`ghostty-vt-1.1.0-x86_64-windows-gnu.zip`), linked by MSVC with `+crt-static`, and the DLL ships beside both exes (S2 passed with this mode, so no Zig-built MSVC static lib and no Zig on Windows; MSVC can't link the GNU static lib). No VC++ redistributable is needed: the exes link the CRT statically and the DLL imports only OS DLLs (UCRT API sets). See `docs/spikes/a-ghostty.md#s2-windows`. |
 | D17 | Windows builds use the **native MSVC toolchain** on the Windows side, driven from WSL through interop, plus GitHub Actions. `cargo-xwin` is for `cargo check` only. **[user: most standard/compatible]** **[user, 2026-12-14]: Visual Studio 2026 everywhere**: the local toolchain is VS 2026 Build Tools 18.x (MSVC 14.5x, Windows 11 SDK 26100), and CI uses `windows-2025`, which carries VS 18 / MSVC 14.52 (runner-images#15373). Preflight finds the install with `vswhere`. |
 | D18 | CI: GitHub Actions on `ubuntu-24.04` runners (ubuntu-22.04 hosted runners retire 2027-04-17), building the glibc app inside a pinned Ubuntu 22.04 container so the glibc 2.35 baseline holds, plus a clean 22.04 smoke test; and `windows-2025` (Visual Studio 2026, MSVC 14.52; **[user, 2026-12-14]** VS 2026 everywhere, see D17; it replaced `windows-2022`). Steps: fmt, clippy `-D warnings`, tests, `cargo-deny`, notices check. Release profile: `lto = "fat"`, `codegen-units = 1`, `strip = true`. |
-| D18a | **Mutation testing** checks that the tests are good, not just green. **[user]** It uses `cargo-mutants` **27.1.0** with `cargo-nextest` **0.9.154** (M0.B10 pins; `just deps-check` before every release, [below](#dependencies-before-every-release-user-2026-12-25)). **Scope:** `zookeepr-proto`, the pure logic modules of `zookeepr` (state machines, classification, retry/backoff, status and completion generations, git porcelain parsing, path and socket resolution, usage scheduling, CLI envelope and error mapping) and the app's gpui-free logic modules (the view models `src/vm/*.rs`, including `vm/attention.rs`, the reconnect backoff `vm/reconnect.rs` and the mirror LRU policy `vm/mirror_lru.rs`). `mutants.toml` excludes FFI (`ghostty-vt-sys`, the `zookeepr-vt` glue), platform syscalls, GPUI rendering code (covered by the UI pixel tests) and generated bindings. **Gates** (since 2026-12-25, "Development speed"): a PR that is ready for review runs `cargo mutants --in-diff` on Linux over the modules of `ci/mutants-critical.txt`, and any *missed* mutant in their changed code fails it (a *timeout* counts as caught). A weekly full run on `main` (sharded) keeps the caught ratio for in-scope code at or above 90 %, published as a report; a release uses the last good one. Survivors may be silenced only with `#[mutants::skip]` plus a one-line reason comment, and every skip is listed in the report. **Self-validation:** whoever changes a module of that list runs `just mutants-diff` and treats a missed mutant like a failing test. The fix is a new or stronger test, never weaker code or a skip without a reason. |
+| D18a | **Mutation testing** checks that the tests are good, not just green. **[user]** It uses `cargo-mutants` **27.1.0** with `cargo-nextest` **0.9.154** (M0.B10 pins; `just deps-check` before every release, [below](#dependencies-before-every-release-user-2026-12-25)). **Scope:** `zookeepr-proto`, the pure logic modules of `zookeepr` (state machines, classification, retry/backoff, status and completion generations, git porcelain parsing, path and socket resolution, usage scheduling, CLI envelope and error mapping) and the app's gpui-free logic modules (the view models `src/vm/*.rs`, including `vm/attention.rs`, the reconnect backoff `vm/reconnect.rs` and the mirror LRU policy `vm/mirror_lru.rs`). `mutants.toml` excludes FFI (`ghostty-vt-sys`, the `zookeepr-vt` glue), platform syscalls, GPUI rendering code (covered by the UI pixel tests) and generated bindings. **Gates** (since 2026-12-25, "Development speed"): a PR that is ready for review runs `cargo mutants --in-diff` on Linux over the modules of `ci/mutants-critical.txt`, and any *missed* mutant in their changed code fails it (a *timeout* counts as caught). A weekly run on `main` (sharded) keeps the caught ratio for in-scope code at or above 90 %, published as a report; a release uses the last good one. Since 2026-12-27 it tests every mutant of those modules, of terminals, connections and updates, and a third of the others, the next third each week (["A shorter mutation run"](#a-shorter-mutation-run-user-and-agent-2026-12-27)). Survivors may be silenced only with `#[mutants::skip]` plus a one-line reason comment, and every skip is listed in the report. **Self-validation:** whoever changes a module of that list runs `just mutants-diff` and treats a missed mutant like a failing test. The fix is a new or stronger test, never weaker code or a skip without a reason. |
 | D18b | **End-to-end and complex integration tests** are a first-class suite. **[user]** **Integration tests** check one subsystem against real dependencies: real git repos, real PTYs, a real daemon process, real sockets and the filesystem under an isolated `ZOOKEEPR_HOME`, with fake harnesses (scripted programs that emit OSC 7501 and session ids) instead of real agents. **E2E tests** drive whole user journeys across process boundaries: `zookeepr-app` (headless test window), the per-environment daemons, `core connect` bridges, and the `zookeepr` CLI as called from inside a managed terminal. They cover daemon crash or restart with auto-resume, app close and reopen with live terminals, upgrades, and on Windows the native + WSL topology. A journey catalogue (`docs/testing/E2E.md`) maps every journey to its acceptance criteria. They run per PR on Linux (fast tier) and Windows, and nightly in full, including the WSL journeys on GitHub's Windows runner under WSL1, with the WSL2-only steps run locally before each release (2026-12-17). Flaky tests are quarantined with an issue link, never retried silently. |
 | D19 | License **Apache-2.0**, so Herdr code can be copied with attribution. `THIRD-PARTY-NOTICES` is generated by `cargo-about`, plus a `licenses/` folder for the fonts, libghostty-vt and ConPTY. **[user]** |
 
@@ -2534,7 +2534,7 @@ budgets stay in force** and are changed there: `perf.md` and `just perf-budget` 
 - **Mutation tests** (amends D18a, the nightly run and the release gate of M5.X6): the pull request's gate covers the modules
   where a wrong decision deletes, breaks a state file or the protocol, resumes the wrong thing or lets somebody in
   (`ci/mutants-critical.txt`). In alpha 6 the gate over every module took 25 to 35 minutes of 41 and found missing assertions, no
-  bug a user could see. The whole tree runs on Saturdays on `main`. A release takes
+  bug a user could see. The whole tree runs on Saturdays on `main` (since 2026-12-27 a part of it, see "A shorter mutation run"). A release takes
   the last one, if its report is green, it is of an ancestor of the tagged commit and at most 10 days old; otherwise it runs the
   whole tree for the tagged commit, as before.
 - **The newest verdict counts**, in both release gates: a green run does not outvote a newer red one, of the same commit or, for
@@ -2949,6 +2949,27 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - (agent) **Parts of GPUI Component's diff view are taken over** (Apache-2.0), not the package: that was 5.1 MB in a trial, 6.4 with `syntect`.
   `similar` finds changed words, `syntect` colours code.
 
+## The programs back under their size budget (agent, 2026-12-27)
+
+(The user, 2026-12-26: find what grew; only he raises a budget. Keeps the budgets of 2026-12-18. Numbers and what was measured:
+[`perf.md`](perf.md) "Binary sizes".)
+
+- **What runs now and then is built for size**, by crate, in `Cargo.toml`: HTTPS, the command line, JSON, settings, logs, D-Bus,
+  icons and pictures from the clipboard, and the core itself, whose work is done by libghostty-vt and the system. libghostty-vt, GPUI,
+  what it shapes and paints with, `png` and the app's own crate stay at the highest level. Painting costs the same. A flood of output
+  costs one percent more CPU time in the core, at the same throughput; without that the core would be 0.4 MB over.
+- **GPUI's keyring and system notifications are left out** of the vendored Linux platform crate. zookeepr never called them, and they
+  brought a second D-Bus library. The bug rule of D25 stays: this changes a crate that is patched already.
+- **Unwinding stays** (`panic = "unwind"`, the tables, the backtraces): 1 MB in the core and 3 in the app. Only the C code of aws-lc has no
+  tables any more; it calls no Rust.
+- **A check holds the budgets** (`ci/size-check.py`): in `release.yml` on what it packs, and on Mondays in `test-weekly.yml` on a build
+  with the same profile, for a pull request builds without it. With the files and changes of alpha 7 in them the Linux core has
+  0.04 MB left, the Linux app 0.05.
+- **The Windows app is 5.0 MB over its 25 MB**, 3.0 of it the sidebar (alpha 6: 2.8 over; nobody had measured it since alpha 1). It is held at today's
+  size: the check fails when it grows and says each time what is missing. Building the app's own crate for size too takes 3.3 MB off
+  it and off the Linux app, for 4 % more work per full redraw of a terminal, and would not be enough alone. That is the user's to weigh
+  against a higher budget.
+
 ## An agent typed by hand comes back with its options (agent, 2026-12-27)
 
 The user's choice 4 of "What we take from Rex, Pi roam and Herdr". The values are the agent's.
@@ -3034,6 +3055,54 @@ The roadmap asked for a measurement first. Built, because it pays for the core a
   at a time (2.5 to 5 ms for a full tab). A core without terminals is not woken for it.
 - **What it costs on return**: reading a whole full history takes 1 to 5 ms longer (a paint of 10 ms became 11 ms at
   80 columns, 4.5 ms became 10 ms at 200).
+- Not measured on Windows; where the library cannot give memory back it does nothing.
+
+## A shorter mutation run (user and agent, 2026-12-27)
+
+(The user: "3h long mutant build? is this really ok?" He agreed the same day to the full amount for the risky parts (terminals, updates,
+saving, connections) and a sample of the rest, for more than half the time saved. How is the agent's. Amends D18a, "Development
+speed", AC-BUILD-25.)
+
+- **Every mutant of the critical modules, a third of the others.** Critical are those that gate a pull request (`ci/mutants-critical.txt`)
+  and the rest of what the user named: terminals, connections, updates (`ci/mutants-weekly.txt`). The next third follows each week, so each mutant is
+  tested at least every three weeks. Its third comes from what it changes, not from its line, so edits above it move nothing.
+- **The unit tests of the changed module run first**, before anything else is compiled, then the crate's other unit tests, then the `fast_*`
+  target with the module's name, and only then the rest is built and run (`ci/mutants-cargo.sh`). Of 13,963 caught mutants of the last full run a unit test of the crate caught 88 %, one of the same module 68 %. The verdict is
+  the same: all 7,639 mutants of run 52108335417 came out as in the full run before it, one of them as a timeout instead of a failed test.
+- **Shards of equal time, not of equal number**: twelve instead of sixteen, neighbours together, nearly always one crate per shard, a worker per
+  CPU. The first compile of the dependencies is shared within a shard (sccache).
+- **The gate says no less than before.** At least 90 % must be caught, a run counts for 10 days, every shard needs a green baseline. New: the
+  critical modules and the others are judged apart, so neither covers for the other; the sampled part must beat 90 % by three standard
+  deviations (about 91.6 %), so that a tree below 90 % passes by luck once in 700 runs; and every planned mutant must have a result.
+- **No kind of mutant is left out.** Those that do not compile cost 3 % of the time. Of the six kinds five had a missed one, and the sixth (a
+  match arm deleted) costs 4 %.
+- **Measured** on the same code: 1 h 55 instead of 3 h 35 from start to end, 12 hours of runner time instead of about 45. Eleven of the twelve shards took
+  40 to 74 minutes, one 114, because it held `usage/http.rs`, which no unit test covers. Since then such files weigh more in the cut and
+  the target named after them is built first. Replayed with the measured times, and with the modules added since, the shards take 57 to 79 minutes on
+  an average runner; that was not run again. Runners differ by half.
+- **What would change this**: a missed mutant in the two thirds of a week that let a real bug through.
+
+## Majors that stay out (agent, 2026-12-27)
+
+- **A new major is not taken for its number.** It stays out if the tree would then hold a second version of the crate, or if a program grows by
+  it. The reason stands in `ci/deps-held.toml`; `just deps-check` lists it beside the version and says when an entry holds nothing back.
+- Out for this: `jiff` 1, `windows` 0.101 and `x11rb` 0.14: GPUI 0.3.0 uses the older line of each. They come with the next GPUI. `zbus` 6 is in
+  all the same, for a fix (next section).
+- In: `miniz_oxide` 0.9 and `windows-sys` 0.101, whose lines were in the tree already. Their older lines stay for `png` and for `rustix`
+  and others.
+
+## A second D-Bus library for a fix (agent, 2026-12-27)
+
+- **RUSTSEC-2026-0724**: zbus before 6.9.0 stops reading at a message with an unknown header field, so any program of the same user can cut
+  another off the bus. No data and no rights are at risk. Without the bus our tray icon ignores clicks and no notification appears until
+  the app is started again.
+- **Our own use is on zbus 6.9.0**, one day after its release and against the seven days: only the fix of a named flaw may be taken early,
+  after its diff was read, and it stands in `ci/deps-held.toml` until it is old enough. A bare `cargo update` stops at it until 2027-01-02;
+  `cargo update <crate>` works.
+- **zbus 5 stays beside it** for GPUI's accesskit, atspi and ashpd: screen readers, the desktop's dark mode, file dialogs. There is no 5.x with the
+  fix. `deny.toml` ignores the advisory for them with that reason, to be looked at again by 2027-01-31. A fork was not made.
+- **It costs 0.8 MB in the Linux app**, which had 0.8 left. The code for Wayland and X11 messages is now built for size too, and 0.05 MB are left.
+- zbus 6 has no blocking calls any more: ours go through `zbus::block_on`, and a helper thread of zbus serves the tray's calls while nobody is in there.
 - **Windows** (native, 10 tabs): the core's physical memory (private working set) goes from 73 MB to 16 MB, its
   working set from 98 MB to 41 MB. Its committed memory (private bytes) does not shrink: 76 MB full, 85 MB quiet. The
   pages are handed back as unused, not decommitted, and the compressed copy is new.

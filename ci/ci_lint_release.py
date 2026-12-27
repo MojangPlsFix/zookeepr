@@ -174,6 +174,8 @@ def check_release(lint, rel: str, text: str, doc, pins: dict, linux_image) -> No
     for cmd in ("just fetch", "just dist", "just no-test-hooks"):
         if not re.search(rf"^\s*{re.escape(cmd)}(\s|$)", runs, re.M):
             err(f"job `linux` must run `{cmd}`")
+    if not re.search(r"ci/size-check\.py\b.*musl/release/zookeepr\b.*release/zookeepr-app\b", str(steps_named(lint, linux).get("binary-size", {}).get("run", ""))):
+        err("job `linux` needs a `binary-size` step running ci/size-check.py on both programs (AC-BUD-16)")
     if "ci/dist-manifest.py" not in str(steps_named(lint, linux).get("tarball-manifest", {}).get("run", "")):
         err("job `linux` needs a `tarball-manifest` step running ci/dist-manifest.py (AC-PKG-04)")
 
@@ -191,6 +193,7 @@ def check_release(lint, rel: str, text: str, doc, pins: dict, linux_image) -> No
     for step, needle in (("zip-manifest", "ci/dist-manifest.py"), ("linux-binary-identical", "sha256sum"),
                          ("conpty-hashes", "CONPTY_DLL_SHA256"), ("vcruntime-import-check", "ci/dist-imports.ps1"),
                          ("version-smoke", "--version"), ("ui-smoke", "--smoke"), ("no-test-hooks", "just no-test-hooks"),
+                         ("binary-size", "ci/size-check.py"),
                          ("one-line-install", "Get-Content -Raw dist/install.ps1 | Invoke-Expression")):
         if needle not in str(named.get(step, {}).get("run", "")):
             err(f"job `windows` needs a `{step}` step running `{needle}`")

@@ -19,6 +19,60 @@ failed with 0.00 wakeups/s. The timed wait in the timer rows is the software ren
 Over budget for real: the binaries (`zookeepr` 11.61 MB of 10, `zookeepr-app` 41.19 MB of 40) and the warm first frame (p95
 303 ms of 300). Windows was not measured again: its numbers are those of alpha 1 below.
 
+## Binary sizes (alpha 7, 2026-12-27)
+
+MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `Cargo.toml` and without GPUI's keyring and
+`notify-rust` (`PATCHES.md`); and that with the files and changes of alpha 7 in the core and in the app's sidebar, and with the second D-Bus library of the Linux app. `just size-check` measures and judges.
+
+| Program | Alpha 6 | Built for size | With all of alpha 7 so far | Budget |
+|---|---|---|---|---|
+| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 9.96 | 10 |
+| `zookeepr-app`, Linux | 41.40 | 36.90 | 39.95 | 40 |
+| `zookeepr-app.exe` | 27.84 | 26.83 | 29.98 | 25, **4.98 over** |
+| `zookeepr.exe` | 11.00 | 7.69 | 8.50 | none |
+| Linux package, compressed | 23.93 | 21.27 | | none |
+
+The core's 9.39 is the measured 9.46 at `"z"` less the 0.07 of the unwind tables below. The sidebar is 2.3 MB of the Linux app and
+3.0 of the Windows one, comments and Windows servers included. zbus 6.9 beside GPUI's zbus 5 is 0.8 of the Linux app.
+
+What took the space in alpha 6 (symbol sizes of an unstripped build, MB):
+
+- **Core**: its own code 2.7, `core`/`alloc`/`std` 1.8, HTTPS (aws-lc, rustls, ureq) about 1.9, libghostty-vt with its tables
+  about 1.8, JSON and the protocol 1.0, unwind tables 1.0, clap 0.25. Nothing big is embedded; the texts are 22 KB.
+- **Linux app**: its own code 5.5 with the generics it instantiates, the fonts 3.9, unwind tables 3.2, wgpu with naga 2.9, D-Bus
+  with accessibility 3.8 (two versions of zbus), GPUI 2.4, picture decoders 2.2 (half of it formats that only GPUI asks for).
+
+| Step | Core | Linux app |
+|---|---|---|
+| HTTPS, command line, settings, logs, D-Bus, icons, clipboard pictures at `opt-level = "s"` | −0.37 | −2.30 |
+| The core, JSON and the protocol at `"s"` | −1.89 | with the row above |
+| The core itself at `"z"` | −0.35 | |
+| No unwind tables for aws-lc's C code, which calls no Rust | −0.07 | |
+| No keyring, no `notify-rust`: 35 packages, the second zbus | | −2.21 |
+| The messages of Wayland and X11 at `"s"` | | −0.08 |
+
+Speed, alpha 6's profile against this one, alternating on a busy PC. Instructions and cycles are those in user space, counted by
+the CPU; instructions repeat within 1 %, cycles and times spread by 10 to 20 %:
+
+| | Before | Now |
+|---|---|---|
+| 200 MB of ANSI output through PTY holder and core, instructions | 10.36 G | 10.43 G |
+| The same, cycles (least to most of 14 runs) | 7.3 to 8.2 G | 7.6 to 9.0 G |
+| The same, share of our own code in those cycles (sampled, 3 runs) | 6.9 % | 11.2 % |
+| The same, wall time | 4.0 to 7.7 s | 4.0 to 9.8 s |
+| App: main thread per full redraw of a 200×60 grid, instructions | 51.2 M | 50.9 M |
+| App: launch to first frame, CPU time | 255 ms | 250 ms |
+| `zookeepr terminal list` with 13 terminals: the core's part, instructions | 0.60 M | 0.75 M (0.04 ms more) |
+
+The four points of our own code are mostly locks that are no longer inlined: 1.6 µs for each 4 KB of output, one percent of all CPU
+time of that path, since four fifths of it are the kernel's. libghostty-vt, which has the rest, is the same code. At `"s"` the core
+loses half of that and is 0.4 MB over its budget.
+
+Tried and not taken: `"z"` for the libraries (larger than `"s"`), folding identical functions with lld or more rounds of it in
+MSVC's linker (under 0.1 MB), compressed fonts (1.6 MB, for 4 MB of memory and a later first frame), relative relocations
+in the app (needs glibc 2.36), and the app's own crate at `"s"`: 3.3 MB less on Linux and on Windows (23.53 MB there, before the sidebar), but 4 % more
+instructions for each full redraw.
+
 ## 0.1.0-alpha.1
 
 The [Linux](perf/2026-12-21-linux.md) and [Windows](perf/2026-12-21-windows.md) reports are reference measurements

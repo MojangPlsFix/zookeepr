@@ -65,6 +65,8 @@ wf=.github/workflows/test-weekly.yml
 rule=test-weekly-shape
 break_it $wf $rule "no flake-review" 'flake-review. is missing' 's = s.replace("  flake-review:", "  review:")'
 break_it $wf $rule "report retention" 'flake-report' 's = s.replace("retention-days: 90", "retention-days: 5")'
+break_it $wf $rule "sizes unmeasured" 'binary-size. must run' 's = s.replace("run: just size-check", "run: true")'
+break_it $wf $rule "sizes of another profile" 'release profile as it is' 's = s.replace("env:\n", "env:\n  CARGO_PROFILE_RELEASE_LTO: thin\n", 1)'
 
 wf=.github/workflows/e2e-nightly.yml
 rule=test-caps
