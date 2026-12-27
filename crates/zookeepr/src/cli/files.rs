@@ -1,6 +1,7 @@
 //! `zookeepr files …` and `zookeepr changes …`: the files of a worktree and what changed in them, asked of the core of
 //! the caller's environment; `open` asks it to show them in the app (`app.ask`). Pure.
 
+use crate::changes::MAX_CHANGES;
 use clap::builder::RangedU64ValueParser;
 use clap::{Args, Subcommand};
 use zookeepr_proto::app_ask::AppOp;
@@ -513,8 +514,18 @@ impl Show {
             .iter()
             .find(|path| !changes.files.iter().any(|change| is(path, change)))
         {
-            return Err(ErrorBody::bad_request(format!("nothing changed at {path:?}"))
-                .with_hint("`zookeepr changes list` shows the changed files"));
+            let (why, hint) = if changes.more {
+                (
+                    format!("no change at {path:?} among the first {MAX_CHANGES} changed files"),
+                    "the list is cut there: git shows the rest",
+                )
+            } else {
+                (
+                    format!("nothing changed at {path:?}"),
+                    "`zookeepr changes list` shows the changed files",
+                )
+            };
+            return Err(ErrorBody::bad_request(why).with_hint(hint));
         }
         let files = changes
             .files

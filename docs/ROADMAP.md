@@ -764,6 +764,14 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - `send-key ctrl+m` has no encoding.
   - Split index together with sparse index: `git apply --cached` of git 2.98 leaves a tree entry, also without zookeepr.
   - A reopened agent tab has a new id and cannot edit its earlier notes.
+  - An agent's `done` reported while a crashed core is gone is lost: it stays `working` until its next report.
+  - A wait whose core was killed with no app running ends with `unavailable` after about 30 s: nothing starts a core.
+  - `worktree remove` of a worktree deleted on disk ends with git's own words; `--force` removes it.
+  - `project add` refuses the worktree of a bare repository.
+  - A usage error's JSON carries the first line only; the argument it names is on stderr.
+  - With `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, `status` still reports `~/.config` and `~/.local/share`.
+  - A frozen holder or core fails or delays calls until it runs again.
+  - On a disk that is full at start, the error names the socket, not the program copy that could not be written.
   - Each file with a note on its old side costs one `diff --raw` of the repository per `changes.notes`.
   - nushell and tcsh give no login `PATH`: each needs a probe of its own, and tcsh has no login run with a command.
   - A wrapped wide character after a gap leaves one cell without background, underline or link after a repaint.

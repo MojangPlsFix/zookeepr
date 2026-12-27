@@ -91,7 +91,10 @@ function Remove-Zookeepr {
         $exe = "$($program.FullName)\zookeepr.exe"
         $stopped = Invoke-Program $exe 'core stop --removed'
         if ($stopped.Code -ne 0 -and $stopped.Said -notlike '*no core is running*') {
-            return "kept $(@($stopped.Said -split "`n")[-1])"
+            # An older program refuses the option and ends with an empty line: its error says why.
+            $lines = @($stopped.Said -split "`n" | Where-Object { $_.Trim() })
+            $why = @($lines -like 'error*') + @($lines | Select-Object -Last 1) + 'its core would not stop'
+            return "kept $($why[0].Trim())"
         }
         # The core holds this file until it has ended.
         $lock = "$state\core.lock"
