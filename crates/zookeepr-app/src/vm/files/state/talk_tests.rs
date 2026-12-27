@@ -276,3 +276,110 @@ fn delete_takes_only_his_own_draft_away() {
         ]
     );
 }
+
+/// One written while comparing with a branch says with which: its old lines are that branch's.
+#[test]
+fn a_comment_on_a_branch_names_the_branch() {
+    let mut files = files(Vec::new());
+    let main = Against::Branch("main".to_owned());
+    files.compare_with(main.clone(), 2);
+    let anchor = |group| Anchor {
+        path: "a".to_owned(),
+        group,
+        side: Side::Old,
+        first: 3,
+        last: 3,
+    };
+    for (group, against) in [(ChangeGroup::Branch, main), (ChangeGroup::Unstaged, Against::Commit)] {
+        files.comment_on(anchor(group));
+        files.write("why?");
+        assert!(files.save_writing());
+        let ask = one_ask(&mut files, |call| matches!(call, Call::AddComment { .. }));
+        assert_eq!(ask.params()["against"], serde_json::to_value(&against).expect("json"));
+    }
+}
+
+/// `Enter`: his draft opens to be changed, what an agent wrote folds away and comes back.
+#[test]
+fn enter_changes_a_draft_and_folds_the_others() {
+    let mut theirs = note("n1", ChangeGroup::Unstaged, 12, "new");
+    let agent = json!({ "by": "agent", "terminal": "t_1", "harness": "codex" });
+    theirs.note.author = serde_json::from_value(agent).expect("an author");
+    let mut files = files(vec![theirs, note("n2", ChangeGroup::Unstaged, 12, "new")]);
+    let item = |id: &str| Item::Note(id.to_owned());
+    let folded = |files: &Files| files.comments.folded(&files.comments.note("n1").expect("it").note);
+    files.open_or_turn(&item("n1"));
+    assert!(folded(&files) && files.comments.open().is_none());
+    files.open_or_turn(&item("n1"));
+    assert!(!folded(&files));
+    files.open_or_turn(&item("n2"));
+    assert_eq!(files.comments.open().and_then(|open| open.note.as_deref()), Some("n2"));
+}
+
+#[test]
+fn a_box_thrown_away_is_gone_from_the_page() {
+    let mut files = files(vec![note("n1", ChangeGroup::Unstaged, 10, "ten")]);
+    files.changes.step(true);
+    files.comment_here();
+    files.write("no");
+    let open = Item::Writing(files.comments.open().expect("a box").id);
+    files.go_to(Item::Note("n1".to_owned()));
+    files.remove(&open);
+    files.pump();
+    assert_eq!(
+        rows(&files),
+        ["...", "ten", "#n1", "eleven", "new", "thirteen", "fourteen"]
+    );
+    assert_eq!(
+        files.comments.current(),
+        Some(&Item::Note("n1".to_owned())),
+        "he stays where he was"
+    );
+}
+
+/// The comments come before the diff, another file opens, another comparison is chosen: they are always under their lines.
+#[test]
+fn comments_find_their_lines_whatever_comes_first() {
+    let of = |id: &str, path: &str| {
+        let mut placed = note(id, ChangeGroup::Unstaged, 2, "two");
+        placed.note.path = path.to_owned();
+        placed
+    };
+    let mut files = files(Vec::new());
+    let open = |files: &mut Files, path: &str| {
+        files.open_file(path, None, 5);
+        let ask = one_ask(files, |call| matches!(call, Call::Read(_)));
+        answer(
+            files,
+            &ask,
+            Ok(json!({ "kind": "text", "size": 1, "text": "one\ntwo\nthree\n" })),
+        );
+        let block = &files.file.blocks[0];
+        let row = block
+            .rows
+            .iter()
+            .position(|row| matches!(row, crate::vm::files::doc::Row::Remark(_)));
+        (row, block.remarks.len())
+    };
+    files.comments.set(vec![of("n1", "x"), of("n2", "y")]);
+    files.pump();
+    assert_eq!(open(&mut files, "x"), (Some(2), 1));
+    assert_eq!(open(&mut files, "y"), (Some(2), 1));
+
+    files.comments.set(vec![note("n3", ChangeGroup::Unstaged, 12, "new")]);
+    files.open_changes(None, 6);
+    let list = json!({ "files": [change(ChangeGroup::Unstaged, "a", ChangeKind::Modified, 1, 0)], "more": false });
+    for against in [Against::Branch("main".to_owned()), Against::Commit] {
+        files.compare_with(against, 6);
+        let ask = one_ask(&mut files, |call| matches!(call, Call::Changes(_)));
+        answer(&mut files, &ask, Ok(list.clone()));
+        let ask = one_ask(&mut files, |call| matches!(call, Call::Diff { .. }));
+        let lines = json!([{ "kind": "same", "text": "eleven" }, { "kind": "added", "text": "new" }]);
+        let Call::Diff { files: ids, .. } = &ask.call else {
+            panic!("{ask:?}")
+        };
+        let diff = json!([{ "id": ids[0], "hunks": [{ "old_start": 11, "new_start": 11, "lines": lines }] }]);
+        answer(&mut files, &ask, Ok(diff));
+        assert_eq!(rows(&files), ["...", "eleven", "new", "#n3"]);
+    }
+}

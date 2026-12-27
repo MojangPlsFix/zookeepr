@@ -165,6 +165,7 @@ fn a_drawn_line_hides_nothing_and_keeps_its_places() {
         (0, 1),
         "a tab is left or right of the pointer"
     );
+    assert_eq!(Drawn::of("\x07\t.").text, "␇   .");
     let plain = Drawn::of("let x = 1;");
     assert_eq!(
         (plain.place(4), plain.byte(4), plain.text.as_str()),
@@ -172,4 +173,87 @@ fn a_drawn_line_hides_nothing_and_keeps_its_places() {
     );
     let long = Drawn::of(&"x".repeat(1 << 20));
     assert_eq!(long.text.chars().count(), COLUMNS_MAX + 1);
+}
+
+/// A comment, a selection and the place he reads go along with their line, also among lines that read the same.
+#[test]
+fn a_line_is_followed_through_an_edit() {
+    let of = |text: &str| Doc::compared(&diff("f", text), 3);
+    let old = of("@@ 1 1\n {\n }\n {\n }\n-gone\n+came\n end\n");
+    // Three lines were put in far above: every number moves by as many.
+    let below = of("@@ 1 4\n {\n }\n {\n }\n-gone\n+came\n end\n");
+    assert_eq!(below.follow(&old, Side::New, 2), Some(5));
+    assert_eq!(below.follow(&old, Side::Old, 5), Some(5), "the old side did not change");
+    // Put in at the top of what is shown, with the same text.
+    let above = of("@@ 1 1\n+{\n+}\n+x\n {\n }\n {\n }\n-gone\n+came\n end\n");
+    assert_eq!(above.follow(&old, Side::New, 2), Some(5));
+    assert_eq!(above.follow(&old, Side::Old, 2), Some(2));
+    // Between two edits it is found by its text, and one that is gone by nothing.
+    let between = of("@@ 1 1\n+a\n {\n }\n-gone\n+b\n+came\n+end\n");
+    assert_eq!(between.follow(&old, Side::New, 5), Some(5));
+    assert_eq!(of("@@ 1 1\n other\n").follow(&old, Side::New, 5), None);
+}
+
+/// Of several lines each stands beside the one it became, not beside the first that begins alike.
+#[test]
+fn lines_are_paired_by_what_they_have_in_common() {
+    let pairs = |text: &str| {
+        let doc = Doc::compared(&diff("f", &format!("@@ 1 1\n{text}")), 3);
+        let mutual = |(at, line): (usize, &Line)| {
+            line.pair
+                .is_none_or(|pair| doc.lines[pair as usize].pair == Some(at as u32))
+        };
+        assert!(doc.lines.iter().enumerate().all(mutual), "{text}");
+        let removed = doc
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.kind == LineKind::Removed);
+        removed
+            .filter_map(|(at, line)| Some((doc.text(at as u32).to_owned(), doc.text(line.pair?).to_owned())))
+            .collect::<Vec<_>>()
+    };
+    let pair = |old: &str, new: &str| (old.to_owned(), new.to_owned());
+    assert_eq!(
+        pairs("-foo(alpha);\n-foo(beta);\n+foo(beta, 1);"),
+        [pair("foo(beta);", "foo(beta, 1);")]
+    );
+    assert_eq!(
+        pairs("-foo(alpha);\n-foo(beta);\n+foo(zeta);\n+foo(alpha, 1);\n+foo(beta, 1);"),
+        [
+            pair("foo(alpha);", "foo(alpha, 1);"),
+            pair("foo(beta);", "foo(beta, 1);")
+        ]
+    );
+    assert_eq!(
+        pairs("-let first = 1\n+let first = other"),
+        [pair("let first = 1", "let first = other")]
+    );
+    let numbered = |sign: &str, end: &str| {
+        (1..4)
+            .map(|at| format!("{sign}call({at}{at}{at}{end});\n"))
+            .collect::<String>()
+    };
+    let each = (1..4).map(|at| pair(&format!("call({at}{at}{at});"), &format!("call({at}{at}{at}, x);")));
+    let text = format!("{}{}", numbered("-", ""), numbered("+", ", x"));
+    assert_eq!(pairs(&text), each.collect::<Vec<_>>());
+    // One line that became two, or two that became one: a line is beside one other.
+    for text in ["-same();\n+ same();\n+ same();", "-same();\n-same();\n+ same();"] {
+        assert_eq!(pairs(text).len(), 1, "{text}");
+    }
+    assert_eq!(
+        pairs("-return one;\n+while two;"),
+        [],
+        "an ending alone is nothing in common"
+    );
+}
+
+/// The view scrolls sideways as far as the widest line goes.
+#[test]
+fn a_tab_reaches_to_the_next_stop() {
+    let width = |text: &str| Doc::plain(text, false).columns;
+    assert_eq!(
+        (width("\tab"), width("a\tb"), width("ab\nabcd\nc"), width("字")),
+        (6, 5, 4, 2)
+    );
 }

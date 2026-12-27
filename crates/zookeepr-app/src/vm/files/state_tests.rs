@@ -459,3 +459,128 @@ fn a_stage_with_no_page_open_guards_no_later_press() {
     answer(&mut files, diff, read, 5_001);
     assert!(files.means((10.0, 20.0), 5_100));
 }
+
+/// He typed when the connection went: what fits is asked for once it is back.
+#[test]
+fn a_search_goes_on_after_a_lost_connection() {
+    let mut files = files(TREE);
+    sent(&mut files);
+    files.set_find("car", 1);
+    assert_eq!(sent(&mut files).0, ["find car"]);
+    files.set_live(false, 2);
+    files.set_find("cart", 3);
+    assert!(sent(&mut files).0.is_empty());
+    files.set_live(true, 4);
+    let (names, asks) = sent(&mut files);
+    assert_eq!(names.iter().filter(|name| *name == "find cart").count(), 1, "{names:?}");
+    let find = asks.iter().find(|ask| matches!(ask.call, Call::Find(_))).expect("it");
+    answer(&mut files, find, json!({ "paths": ["cart.ts"] }), 5);
+    assert_eq!(files.find.paths(), ["cart.ts"]);
+}
+
+#[test]
+fn a_file_opened_without_a_connection_is_read_when_it_is_back() {
+    let mut files = files(PAGE);
+    sent(&mut files);
+    files.set_live(false, 1);
+    files.open_file("a", None, 2);
+    assert!(sent(&mut files).0.is_empty());
+    files.set_live(true, 3);
+    assert!(sent(&mut files).0.contains(&"file a".to_owned()));
+}
+
+/// The first comparison that fails says why; one that fails later leaves what was read.
+#[test]
+fn a_comparison_that_fails_says_so_or_keeps_the_list() {
+    let mut files = files(PAGE);
+    files.open_changes(None, 0);
+    let (_, asks) = sent(&mut files);
+    files.answer(&asks[0], Err("git is not there".into()), 1);
+    assert_eq!(files.no_changes(), Some(("git is not there".to_owned(), true)));
+    files.set_status(status(2, false), 2);
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], listed(&[]), 3);
+    files.set_status(status(3, false), 4);
+    let (_, asks) = sent(&mut files);
+    files.answer(&asks[0], Err("busy".into()), 5);
+    assert_eq!(files.no_changes(), Some(("Nothing changed.".to_owned(), false)));
+}
+
+/// Another comparison shows nothing of the last one, not even for a file that is in both; the layout stays as it was.
+#[test]
+fn another_comparison_starts_afresh() {
+    let mut files = files(PAGE);
+    files.open_changes(None, 0);
+    files.changes.set_split(true);
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], listed(&[("a", ChangeKind::Modified)]), 1);
+    let (_, diffs) = sent(&mut files);
+    answer(&mut files, &diffs[0], diff_of(&diffs[0]), 2);
+    assert!(files.changes.blocks[0].doc.is_some());
+    files.compare_with(Against::Branch("main".into()), 3);
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], listed(&[("a", ChangeKind::Modified)]), 4);
+    assert!(
+        files.changes.blocks[0].doc.is_none(),
+        "still the lines of the last commit"
+    );
+    assert!(files.changes.split() && files.changes.height() == 400.0);
+    assert_eq!(sent(&mut files).0, ["diff 1"]);
+}
+
+/// Without the changes in spacing the list and every diff are others.
+#[test]
+fn leaving_spacing_out_asks_for_everything_anew() {
+    let mut files = files(PAGE);
+    files.open_changes(None, 0);
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], listed(&[("a", ChangeKind::Modified)]), 1);
+    let (_, diffs) = sent(&mut files);
+    answer(&mut files, &diffs[0], diff_of(&diffs[0]), 2);
+    let ignores = |ask: &Ask| match &ask.call {
+        Call::Changes(of) | Call::Diff { of, .. } => of.ignore_spacing,
+        other => panic!("{other:?}"),
+    };
+    files.set_ignore_spacing(false, 3);
+    assert!(sent(&mut files).0.is_empty(), "as it was");
+    files.set_ignore_spacing(true, 3);
+    let (names, asks) = sent(&mut files);
+    assert_eq!((names, ignores(&asks[0])), (vec!["list Commit".to_owned()], true));
+    answer(&mut files, &asks[0], listed(&[("a", ChangeKind::Modified)]), 4);
+    let (names, asks) = sent(&mut files);
+    assert_eq!((names, ignores(&asks[0])), (vec!["diff 1".to_owned()], true));
+}
+
+/// He looks at another tab and comes back: the changes are where he left them.
+#[test]
+fn the_changes_keep_their_place_while_nobody_looks() {
+    let mut files = files(PAGE);
+    files.open_changes(None, 0);
+    let (_, asks) = sent(&mut files);
+    let many: Vec<String> = (10..60).map(|at| format!("f{at}")).collect();
+    let many: Vec<_> = many.iter().map(|path| (path.as_str(), ChangeKind::Modified)).collect();
+    answer(&mut files, &asks[0], listed(&many), 1);
+    files.changes.scroll_to(300.0);
+    let place = files.changes.position();
+    files.rest();
+    files.show(PAGE, 2);
+    assert_eq!((files.changes.position(), place > 0.0), (place, true));
+}
+
+#[test]
+fn a_file_on_the_screen_gets_its_colours_once() {
+    let mut files = files(PAGE);
+    files.open_file("a.rs", None, 0);
+    let (_, asks) = sent(&mut files);
+    let read = asks.iter().find(|ask| matches!(ask.call, Call::Read(_))).expect("it");
+    answer(
+        &mut files,
+        read,
+        json!({ "kind": "text", "size": 1, "text": "let x;" }),
+        1,
+    );
+    let (page, key, doc) = files.undressed().expect("a file without colours");
+    assert!(files.undressed().is_none(), "they are being made");
+    files.dressed(&page, &key, &doc, Dress::of("a.rs", &doc));
+    assert!(files.file.blocks[0].dress.is_some() && files.undressed().is_none());
+}

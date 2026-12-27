@@ -72,27 +72,27 @@ fn another_environments_reading_is_refused() {
 }
 
 #[test]
-fn statusline_posts_merge_dedupe_and_skip_empty() {
+fn statusline_posts_merge_repeats_and_skip_empty() {
     let mut state = UsageState::new(EnvId::Native);
+    let taken = Delta {
+        visible: true,
+        dirty: true,
+    };
+    assert_eq!(state.ingest_statusline(&post(10), NOW, true), Some((taken, false)));
     assert_eq!(
-        state.ingest_statusline(&post(10), NOW),
-        Some(Delta {
-            visible: true,
-            dirty: true
-        })
-    );
-    assert_eq!(
-        state.ingest_statusline(&post(10), NOW + 29_999),
+        state.ingest_statusline(&post(10), NOW + 60_000, true),
         None,
-        "identical within 30 s"
+        "said before"
     );
-    assert!(state.ingest_statusline(&post(10), NOW + 30_000).is_some());
+    let mut other = post(10);
+    other.terminal = serde_json::from_value(json!("t_00000002")).unwrap();
     assert!(
-        state.ingest_statusline(&post(11), NOW + 30_001).is_some(),
-        "a changed value is not a duplicate"
+        state.ingest_statusline(&other, NOW + 60_000, true).is_some(),
+        "another session's first"
     );
+    assert!(state.ingest_statusline(&post(11), NOW + 60_001, true).is_some());
     let empty: Statusline = serde_json::from_value(json!({"terminal": "t_00000001"})).unwrap();
-    assert_eq!(state.ingest_statusline(&empty, NOW + 99_000), None);
+    assert_eq!(state.ingest_statusline(&empty, NOW + 99_000, true), None);
     assert_eq!(state.reading(Provider::Claude).unwrap().windows[0].used_pct, 11.0);
 }
 

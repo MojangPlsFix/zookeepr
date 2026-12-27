@@ -201,7 +201,7 @@ impl CodeView {
             if spot.key == self.blocks[at].key
                 && let Some(now) = doc.follow(&old, spot.side, spot.number)
             {
-                (spot.side, spot.number) = now;
+                spot.number = now;
             }
         }
     }

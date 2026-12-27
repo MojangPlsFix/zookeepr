@@ -5,11 +5,15 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::usage::{Provider, Reading, Status, Statusline};
+use zookeepr_proto::usage::{Provider, Reading, Source, Status, Statusline, Window};
 
-use super::merge::{expire, merge, same_view};
-use super::statusline::{self, Last};
+use super::merge::{expire, lowered, merge, same_view, status_line};
+use super::statusline;
+
+/// The terminals whose last status line post is remembered.
+const MAX_POSTERS: usize = 256;
 
 /// What an update changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,7 +49,10 @@ pub struct UsageState {
     env: EnvId,
     readings: BTreeMap<Provider, Reading>,
     backoff: BTreeMap<Provider, Backoff>,
-    last_statusline: Last,
+    /// What each terminal's status line posted last.
+    posts: BTreeMap<TerminalId, Vec<Window>>,
+    /// The Claude windows a poll lowered, as they stood before ([`lowered`]).
+    lowered: Vec<Window>,
     claude_root: Option<PathBuf>,
 }
 
@@ -55,7 +62,8 @@ impl UsageState {
             env,
             readings: BTreeMap::new(),
             backoff: BTreeMap::new(),
-            last_statusline: None,
+            posts: BTreeMap::new(),
+            lowered: Vec::new(),
             claude_root: None,
         }
     }
@@ -105,6 +113,16 @@ impl UsageState {
         self.backoff.get(&provider).copied().unwrap_or_default()
     }
 
+    pub fn lowered(&self) -> &[Window] {
+        &self.lowered
+    }
+
+    /// Takes what a previous run saved; what was reset by `now_ms` is left out.
+    pub fn set_lowered(&mut self, mut windows: Vec<Window>, now_ms: i64) {
+        windows.retain(|w| w.resets_at_ms.is_none_or(|at| at > now_ms));
+        self.lowered = windows;
+    }
+
     pub fn backoffs(&self) -> Vec<(Provider, Backoff)> {
         self.backoff.iter().map(|(p, b)| (*p, *b)).collect()
     }
@@ -130,6 +148,10 @@ impl UsageState {
     pub fn forget(&mut self, provider: Provider) -> Delta {
         let reading = self.readings.remove(&provider).is_some();
         let backoff = self.backoff.remove(&provider).is_some();
+        if provider == Provider::Claude {
+            self.posts.clear();
+            self.lowered.clear();
+        }
         Delta {
             visible: reading,
             dirty: reading || backoff,
@@ -143,33 +165,53 @@ impl UsageState {
         }
         let provider = incoming.provider;
         let held = self.readings.get(&provider);
+        let observed = incoming.observed_at_ms;
+        let polled = provider == Provider::Claude
+            && incoming.status == Status::Ok
+            && incoming.source != Source::ClaudeStatusline;
         let merged = merge(held, incoming, now_ms);
+        let mut changed = false;
+        // An answer that was taken, not one older than the held.
+        if let Some(held) = held.filter(|_| polled && merged.observed_at_ms == observed) {
+            let now_lowered = lowered(&self.lowered, held, &merged, now_ms);
+            changed = now_lowered != self.lowered;
+            self.lowered = now_lowered;
+        }
+        self.put(merged, changed)
+    }
+
+    fn put(&mut self, reading: Reading, changed: bool) -> Delta {
+        let held = self.readings.get(&reading.provider);
         let delta = Delta {
-            visible: !same_view(held, Some(&merged)),
-            dirty: held != Some(&merged),
+            visible: !same_view(held, Some(&reading)),
+            dirty: changed || held != Some(&reading),
         };
-        self.readings.insert(provider, merged);
+        self.readings.insert(reading.provider, reading);
         delta
     }
 
-    /// Ingests a statusline post; `None` when it is from another Claude config dir, carried no usable window or
-    /// repeats the last one inside 30 s.
-    pub fn ingest_statusline(&mut self, post: &Statusline, now_ms: i64) -> Option<Delta> {
-        let windows = statusline::windows(post);
+    /// Ingests a statusline post; `None` when it is from another Claude config dir or says nothing new. `polls`:
+    /// Claude can be asked. The flag beside the change: ask it.
+    pub fn ingest_statusline(&mut self, post: &Statusline, now_ms: i64, polls: bool) -> Option<(Delta, bool)> {
         if !statusline::from_root(self.claude_root.as_deref(), post) {
             return None;
         }
-        if windows.is_empty() || statusline::is_duplicate(&self.last_statusline, &windows, now_ms) {
-            return None;
-        }
+        let windows = statusline::windows(post);
         let reading = statusline::reading(windows.clone(), &self.env, now_ms)?;
-        self.last_statusline = Some((windows, now_ms));
-        Some(self.ingest(reading, now_ms))
+        // Terminals come and go; one forgotten only says its next post is news.
+        if self.posts.len() >= MAX_POSTERS {
+            self.posts.clear();
+        }
+        let last = self.posts.insert(post.terminal.clone(), windows).unwrap_or_default();
+        let held = self.readings.get(&Provider::Claude);
+        let posted = status_line(held, reading, &last, &self.lowered, polls, now_ms)?;
+        Some((self.put(posted.reading, false), posted.ask))
     }
 
     /// Ages every reading to `now_ms`.
     pub fn expire(&mut self, now_ms: i64) -> Delta {
         let mut delta = Delta::default();
+        self.lowered.retain(|w| w.resets_at_ms.is_none_or(|at| at > now_ms));
         for reading in self.readings.values_mut() {
             let before = reading.clone();
             if expire(reading, now_ms) {
