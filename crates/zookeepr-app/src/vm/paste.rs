@@ -55,12 +55,12 @@ pub struct PasteTarget {
 
 impl PasteTarget {
     /// The target of a terminal in environment `env` whose core reports default shell
-    /// `shell` and, for a distro, `automount_root` (default `/mnt/`). `host_windows`: the app runs on Windows, so the
-    /// native environment's shell is PowerShell or cmd.
+    /// `shell` and, for a distro, `automount_root` (default `/mnt/`). `on_windows`: that core runs on
+    /// Windows, so its shell is PowerShell or cmd.
     pub fn new(
         env: &str,
         shell: &str,
-        host_windows: bool,
+        on_windows: bool,
         automount_root: Option<&str>,
         harness: Option<Harness>,
         takes_files: bool,
@@ -73,10 +73,9 @@ impl PasteTarget {
             }
             Ok(EnvId::Ssh(key)) => {
                 server = Some(key.to_string());
-                (ShellKind::Posix, None)
+                (shell_kind(shell, on_windows), None)
             }
-            Ok(EnvId::Native) | Err(_) if host_windows => (windows_shell(shell), None),
-            Ok(EnvId::Native) | Err(_) => (ShellKind::Posix, None),
+            Ok(EnvId::Native) | Err(_) => (shell_kind(shell, on_windows), None),
         };
         PasteTarget {
             shell,
@@ -88,9 +87,12 @@ impl PasteTarget {
     }
 }
 
-/// The quoting of a native Windows terminal whose shell is `shell`: cmd for `cmd.exe`, POSIX for a Unix shell
-/// (Git Bash, MSYS2), else PowerShell (the default shell).
-fn windows_shell(shell: &str) -> ShellKind {
+/// The quoting of a terminal whose shell is `shell`. On Windows: cmd for `cmd.exe`, POSIX for a Unix shell (Git Bash,
+/// MSYS2), else PowerShell (the default shell).
+fn shell_kind(shell: &str, on_windows: bool) -> ShellKind {
+    if !on_windows {
+        return ShellKind::Posix;
+    }
     let name = shell.rsplit(['\\', '/']).next().unwrap_or(shell).to_ascii_lowercase();
     let name = name.strip_suffix(".exe").unwrap_or(&name);
     match name {

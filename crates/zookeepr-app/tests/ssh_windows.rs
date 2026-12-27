@@ -10,8 +10,11 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use zookeepr_app::conn::{Before, Inbox, Item, Launch, Link};
 use zookeepr_app::ssh_deploy::Ssh;
+use zookeepr_app::ssh_remove::Removal;
 use zookeepr_app::vm::server::{Destination, End, Server};
+use zookeepr_app::vm::ssh_remove::Kept;
 use zookeepr_app::wsl_deploy;
+use zookeepr_proto::base64;
 use zookeepr_proto::handshake::Welcome;
 use zookeepr_proto::model::ServerKey;
 use zookeepr_proto::msg::{DaemonMsg, Reply};
@@ -319,6 +322,60 @@ fn a_removed_program_stays_away_and_a_newer_one_stays() {
     assert_eq!(pc.core_names(), [newer.as_str(), "newest"]);
     app.stop();
     let _ = std::fs::remove_dir_all(program);
+}
+
+/// AC-SSH-96, AC-SSH-97: files that are pasted, and folders that are typed, have the server's own paths.
+#[test]
+fn files_and_folders_are_its_own() {
+    let pc = pc!(PLAIN, "g");
+    let mut app = pc.connect();
+    let terminal = app.run(&pc, &["ping", "-n", "900", "127.0.0.1"]);
+    let part = json!({"id": terminal, "name": "a b.txt", "data": base64::encode(b"hello"), "total": 5, "last": true});
+    let put = app.ask("terminal.put_part", part);
+    let path = put["path"].as_str().unwrap_or_else(|| panic!("{put}"));
+    assert!(
+        path.starts_with(r"C:\Users\zkplain\") && path.ends_with(".txt"),
+        "{path}"
+    );
+    assert_eq!(std::fs::read(path).expect("the file there"), b"hello");
+
+    let folder = pc.home().join("Straße").join("zookeepr app");
+    std::fs::create_dir_all(&folder).expect("a folder there");
+    let typed = pc.home().join("stra").display().to_string();
+    let answer = app.ask("fs.complete", json!({"prefix": typed}));
+    assert_eq!(answer, json!([pc.home().join("Straße").display().to_string()]));
+    let added = app.ask("project.add", json!({"path": folder, "folder": true}));
+    assert_eq!(added["root"], json!(folder));
+}
+
+/// AC-SSH-98: zookeepr leaves with all it brought, also for an administrator, and an installed one stays.
+#[test]
+fn zookeepr_leaves_a_windows_pc() {
+    for (login, case) in [(PLAIN, "h"), (ADMIN, "")] {
+        let mut pc = pc!(login, case);
+        if case.is_empty() {
+            pc.root = String::new();
+        }
+        let near = pc.home().with_file_name("theirs.txt");
+        let mut app = pc.connect();
+        std::fs::write(&near, "mine").expect("a file beside it");
+        app.run(&pc, &["ping", "-n", "900", "127.0.0.1"]);
+        assert_eq!(Removal::default().run(&pc.launch()), Ok(()), "{login}");
+        assert!(!pc.home().exists(), "{:?}", names(&pc.home()));
+        assert_eq!(std::fs::read_to_string(&near).expect("the file beside it"), "mine");
+        drop(app);
+        pc.known = true;
+        assert_eq!(App::connect(&pc.launch()).err(), Some(End::Gone));
+        assert_eq!(Removal::default().run(&pc.launch()), Ok(()), "nothing there is fine");
+        if case.is_empty() {
+            let installed = pc.home().with_file_name("Programs").join("zookeepr");
+            std::fs::create_dir_all(&installed).expect("an installation");
+            std::fs::write(installed.join("zookeepr-app.exe"), "").expect("its program");
+            assert_eq!(Removal::default().run(&pc.launch()), Err(Kept::Own));
+            assert!(installed.join("zookeepr-app.exe").exists());
+            std::fs::remove_dir_all(installed).expect("no installation");
+        }
+    }
 }
 
 /// AC-SSH-92: whatever shell `sshd` starts there. The setting is the machine's, so this is one test.

@@ -159,7 +159,8 @@ impl RootView {
         if let Some(id) = &id {
             let env = &s.envs[s.selected];
             let open = env.state.accepts_input();
-            let console_host = CoreOs::of(&env.spec.id, native_host(cx)) == CoreOs::Windows;
+            let native = CoreOs::of(&env.spec.id, native_host(cx)) == CoreOs::Windows;
+            let console_host = native || env.windows_server();
             s.mirrors
                 .ensure(id, s.selected, &keymap, font, zoom, open, console_host, window, cx);
         }

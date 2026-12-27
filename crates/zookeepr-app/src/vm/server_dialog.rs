@@ -10,7 +10,7 @@ pub const ADDRESS: &str = "Address";
 pub const ADDRESS_PLACEHOLDER: &str = "user@server";
 pub const NAME: &str = "Name (optional)";
 pub const HINT: &str =
-    "A Linux server you reach with SSH: user@server, with :port if needed, or a name from ~/.ssh/config.";
+    "A server or PC you reach with SSH: user@server, with :port if needed, or a name from ~/.ssh/config.";
 pub const ADD: &str = "Add";
 pub const RETRY: &str = "Try again";
 pub const OK: &str = "OK";
