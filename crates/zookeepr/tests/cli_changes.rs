@@ -106,6 +106,12 @@ fn files_and_changes_of_the_callers_worktree() {
     wait_for("the line count", PATIENCE, || {
         (status(&inst, &here)["lines"] == lines).then_some(())
     });
+    // A window that is only visible (a second monitor) keeps the number through a refresh.
+    let looking = |focused: bool| json!({"visible": true, "focused": focused, "selected_project": project, "selected_worktree": worktree});
+    app.ok("app.view", looking(false));
+    ok(&inst, &here, &["worktree", "list", "--refresh"]);
+    assert_eq!(status(&inst, &here)["lines"], lines);
+    app.ok("app.view", looking(true));
     ok(&inst, &here, &["changes", "unstage", "f.txt"]);
     fs::write(repo.root.join("f.txt"), "2\nthree\n").unwrap();
 
