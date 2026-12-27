@@ -39,8 +39,8 @@ pub enum HubEvent {
     Side(Side),
     /// The focus goes back to what is beside the sidebar.
     Leave,
-    /// The tab is closed.
-    Close,
+    /// The terminal comes back in front of the tab.
+    Back,
     /// The menu of a file.
     Menu(String),
     /// An action of the registry.

@@ -12,7 +12,7 @@ use crate::harness::{
 use crate::narrow::resize_to;
 use crate::splitter;
 
-mod live;
+pub(crate) mod live;
 
 const BASE: &str = "s-files";
 /// The core of [`BASE`] and the scenarios on it.
@@ -154,13 +154,21 @@ fn ac_files_02_the_left_edge_resizes_the_sidebar() {
 fn ac_files_03_the_tree_is_used_with_the_keys() {
     interact("ac_files_03_the_tree_is_used_with_the_keys", "AC-FILES-03", BASE, |d| {
         // Opened by its shortcut, it has the focus.
+        after(d, |d| {
+            d.keys("ctrl-shift-g ctrl-shift-g");
+        });
+        // The first folds `src/cart`, the second goes to the folder it is in.
         let shot = after(d, |d| {
-            d.keys("ctrl-shift-g ctrl-shift-g home");
+            d.keys("left left");
         });
         assert_eq!(shot.focus(), Some("files.tree.row:src"));
         assert!(!shot.has_id("files.tree.row:src/api/client.ts"));
+        // Into the folder, on its first one, which opens.
+        after(d, |d| {
+            d.keys("right right");
+        });
         let shot = after(d, |d| {
-            d.keys("down left up right enter");
+            d.keys("right enter");
         });
         assert_eq!(shot.focus(), Some("page"), "Enter reads the file");
         assert!(shot.has_id("tabs.page") && shot.has_id("page.code"));
@@ -227,7 +235,7 @@ fn ac_files_06_each_worktree_has_its_own_tab() {
             d.click("files.tree.row:package.json");
         });
         let shot = after(d, |d| {
-            d.click(&row("w_fix_pty"));
+            d.click(&row("w_login"));
         });
         assert!(!shot.has_id("page") && !shot.has_id("tabs.page"));
         let shot = after(d, |d| {

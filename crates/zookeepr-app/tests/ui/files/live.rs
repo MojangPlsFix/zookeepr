@@ -6,14 +6,53 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 use zookeepr_app::vm::files::state::Page;
+use zookeepr_proto::msg::Settings;
 
 use crate::conn::{App, Home};
-use crate::harness::{report::untimed, zookeepr_bin};
+use crate::harness::{Backend, report::untimed, zookeepr_bin};
 
 struct Repo {
     app: App,
     home: Home,
     dir: PathBuf,
+}
+
+/// The changes of a repository with `files` files of `lines` lines each that all changed, in a window that `backend`
+/// draws: the app and its home, for the frame times.
+pub(crate) fn large(files: usize, lines: usize, backend: Backend) -> (App, Home) {
+    let mut home = Home::new();
+    let dir = home.root.join("fakehome").join("work");
+    let write = |kind: &str| {
+        for file in 0..files {
+            let folder = dir.join(format!("src/part{}", file / 10));
+            std::fs::create_dir_all(&folder).expect("the folder");
+            let line = |n| {
+                format!("    export const {kind}{n} = load(\"{file}\", {{ depth: {n}, of: items[{n}] }}); // {kind}\n")
+            };
+            let text: String = (0..lines).map(line).collect();
+            std::fs::write(folder.join(format!("file{file}.ts")), text).expect("a file");
+        }
+    };
+    write("old");
+    git(&home, &dir, &["init", "-q", "-b", "main"]);
+    git(&home, &dir, &["add", "."]);
+    git(&home, &dir, &["commit", "-qm", "first"]);
+    write("new");
+    let mut app = App::open_in(vec![home.spec()], None, Settings::default(), backend, (1280.0, 800.0));
+    app.connected(&mut home);
+    untimed(|| home.cli(&["project", "add", dir.to_str().expect("UTF-8")], &[]));
+    app.wait("the worktree", |a| a.read(crate::conn::has_worktree));
+    app.driver.keys("ctrl-shift-.");
+    app.wait("the first diff", |a| {
+        a.read(|r, cx| {
+            let files = r.files_hub().read(cx).files();
+            files.at_rest()
+                && files
+                    .view()
+                    .is_some_and(|view| view.blocks.first().is_some_and(|b| b.doc.is_some()))
+        })
+    });
+    (app, home)
 }
 
 fn git(home: &Home, dir: &Path, args: &[&str]) -> String {
@@ -41,7 +80,10 @@ fn lines(range: std::ops::Range<u32>) -> String {
 impl Repo {
     /// `a.txt` and `src/b.txt` are committed, and in both one line is changed since. `git`: whether it is a repository.
     fn start(repository: bool) -> Repo {
-        let mut home = Home::new();
+        Repo::start_in(Home::new(), repository)
+    }
+
+    fn start_in(mut home: Home, repository: bool) -> Repo {
         let dir = home.root.join("fakehome").join("work");
         std::fs::create_dir_all(dir.join("src")).expect("the folder");
         let write = |name: &str, text: String| std::fs::write(dir.join(name), text).expect("a file");
@@ -177,18 +219,26 @@ fn unchanged_lines_open_in_place() {
     let mut repo = Repo::start(true);
     repo.changes();
     repo.app.driver.click("changes.row:unstaged/a.txt");
-    repo.wait("the diff", |a| a.driver.layout().has_id("page.gap:a.txt:0"));
+    repo.wait("the diff", |a| a.driver.layout().has_id("page.gap:unstaged/a.txt:0"));
     let rows = |a: &mut App| {
         a.read(|r, cx| {
             let files = r.files_hub().read(cx).files();
-            files.view().expect("the changes").blocks[0].rows.len()
+            let blocks = &files.view().expect("the changes").blocks;
+            let block = blocks.iter().find(|block| block.path() == "a.txt");
+            block.expect("the file").rows.len()
         })
     };
     // Lines 1–8 with the change, and one row for 9–29.
     assert_eq!(rows(&mut repo.app), 10);
-    repo.app.driver.click("page.gap:a.txt:0");
+    repo.app.driver.click("page.gap:unstaged/a.txt:0");
     repo.wait("all lines", |a| rows(a) == 30);
-    assert!(repo.app.driver.layout().ids_matching("page.gap:a.txt").is_empty());
+    assert!(
+        repo.app
+            .driver
+            .layout()
+            .ids_matching("page.gap:unstaged/a.txt")
+            .is_empty()
+    );
 }
 
 /// AC-FILES-12: a folder without git has its files, and neither changes nor numbers.
@@ -255,18 +305,15 @@ fn an_agent_shows_a_file_and_the_changes() {
 
 /// AC-FILES-11: a file is given to the agent of the worktree as text in its input; sending it is the user's.
 #[test]
-#[cfg(unix)]
 fn a_file_is_given_to_the_agent() {
-    let mut repo = Repo::start(true);
-    repo.app.in_project();
-    repo.app.driver.keys("ctrl-shift-t");
-    repo.app.wait("the tab", |a| a.read(|r, _| r.active_tab().is_some()));
-    let agent = "printf '\\033]7501;state=working;app=claude\\033\\\\'; echo up; read x; echo sent";
-    repo.app.driver.type_text(agent).keys("enter");
-    let has = |a: &mut App, text: &str| a.screen().is_some_and(|s| s.lines().any(|line| line.trim() == text));
-    repo.app.wait("the agent", |a| has(a, "up"));
-    repo.app.wait("its status", |a| {
-        a.read(|r, _| r.terminals().iter().any(|t| t.status.is_some()))
+    let home = Home::new();
+    home.fake_claude_launch("print up\nemit 7501 state=working app=claude\nwait input a.txt\nprint given\nwait input \\r\nprint sent\nwait ctl\n");
+    let mut repo = Repo::start_in(home, true);
+    let dir = repo.dir.to_str().expect("UTF-8").to_owned();
+    repo.home
+        .cli(&["agent", "spawn", "claude", "--focus", "--cwd", &dir], &[]);
+    repo.app.wait("the agent", |a| {
+        a.read(|r, _| r.terminals().iter().any(|t| t.status.is_some())) && a.screen().is_some_and(|s| s.contains("up"))
     });
 
     repo.app.driver.click("files.tree.row:a.txt");
@@ -276,16 +323,12 @@ fn a_file_is_given_to_the_agent() {
         root.update(cx, |r, cx| r.run_action("file.give", window, cx))
     });
     assert_eq!(gave.ok(), Some(true));
-    let path = repo.dir.join("a.txt");
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .expect("a name")
-        .to_owned();
-    repo.app.wait("the path", |a| {
-        a.screen()
-            .is_some_and(|s| s.split("up").last().is_some_and(|s| s.contains(&name)))
-    });
+    repo.app
+        .wait("the path", |a| a.screen().is_some_and(|s| s.contains("given")));
     assert!(!repo.app.driver.layout().has_id("page"), "the agent is in front");
-    assert!(!has(&mut repo.app, "sent"), "nothing was sent for the user");
+    let screen = repo.app.screen().unwrap_or_default();
+    assert!(!screen.contains("sent"), "Enter is the user's: {screen}");
+    repo.app.driver.keys("enter");
+    repo.app
+        .wait("his Enter", |a| a.screen().is_some_and(|s| s.contains("sent")));
 }

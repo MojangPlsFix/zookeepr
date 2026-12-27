@@ -222,17 +222,19 @@ impl RootView {
             }
             return Ok(());
         }
-        self.files.wanted = Some(place);
         if against.is_some() {
             self.ui.files.side = Side::Changes;
             self.files.list.update(cx, |list, cx| list.set_side(Side::Changes, cx));
             self.changed(cx);
         }
         let Some(window) = window else {
+            self.files.wanted = Some(place);
             self.focus_asked(shown, None, cx);
             return Ok(());
         };
         self.activate(shown, window, cx);
+        // Only now: going to the worktree puts its terminal in front.
+        self.files.wanted = Some(place);
         self.refresh_tabs(window, cx);
         // A server's may only wait there until the user comes.
         self.files.wanted = None;
@@ -391,7 +393,10 @@ impl RootView {
                 }
             }
             HubEvent::Leave => self.focus_shown(window, cx),
-            HubEvent::Close => self.close_files_page(window, cx),
+            HubEvent::Back => {
+                self.leave_files_page(window, cx);
+                self.focus_shown(window, cx);
+            }
             HubEvent::Menu(path) => self.open_file_menu(path, window, cx),
             HubEvent::Run(id) => {
                 self.run_action(id, window, cx);

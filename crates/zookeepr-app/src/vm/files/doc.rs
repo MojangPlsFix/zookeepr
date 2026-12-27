@@ -134,7 +134,8 @@ impl Doc {
             .take_while(|line| line.kind == LineKind::Same)
             .count();
         let ended = doc.lines.last().is_some_and(|line| line.no_newline);
-        if tail > 0 && tail as u32 >= context && !ended && !doc.more {
+        // More of them than asked for are all there are: the core shows a few lines rather than to leave them out.
+        if tail > 0 && tail as u32 == context && !ended && !doc.more {
             doc.gaps.push(Gap {
                 before: doc.lines.len() as u32,
                 lines: None,

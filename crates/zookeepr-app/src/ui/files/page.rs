@@ -109,6 +109,15 @@ pub struct FilesPage {
     chords: [Option<Chord>; 4],
 }
 
+/// A file may stand in two groups.
+fn ui_key(key: &Key) -> String {
+    match key {
+        Key::Plain(path) => path.clone(),
+        Key::File(id) => changes::Key::File(id.clone()).ui_key(),
+        Key::Endings(group) => changes::Key::Endings(*group).ui_key(),
+    }
+}
+
 impl Focusable for FilesPage {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -221,7 +230,7 @@ impl FilesPage {
             return;
         }
         match key {
-            "escape" => self.hub.update(cx, |_, cx| cx.emit(HubEvent::Close)),
+            "escape" => self.hub.update(cx, |_, cx| cx.emit(HubEvent::Back)),
             "up" => line(-STEP_LINES, self, cx),
             "down" => line(STEP_LINES, self, cx),
             "left" => column(-STEP_COLUMNS, self, cx),
@@ -450,10 +459,7 @@ impl FilesPage {
                 (plain(tree::name(path)), Some(folder.trim().to_owned()), lines)
             }
         };
-        let id = match &block.key {
-            Key::File(id) => format!("page.file:{}", changes::Key::File(id.clone()).ui_key()),
-            _ => "page.file:endings".to_owned(),
-        };
+        let id = format!("page.file:{}", ui_key(&block.key));
         let stage = match &block.key {
             Key::File(id) if id.group == ChangeGroup::Staged => Some((id.path.clone(), false, "Unstage", Icon::Remove)),
             Key::File(id) if id.group == ChangeGroup::Unstaged => Some((id.path.clone(), true, "Stage", Icon::Add)),
@@ -548,7 +554,7 @@ impl FilesPage {
                             Some(lines) => format!("⋯  {lines} unchanged lines"),
                             None => "⋯  Unchanged lines".to_owned(),
                         };
-                        let id = format!("page.gap:{}:{gap}", block.path());
+                        let id = format!("page.gap:{}:{gap}", ui_key(&block.key));
                         let at = seen.block;
                         let gap = line(text.clone().into())
                             .id(SharedString::from(id.clone()))
@@ -562,7 +568,7 @@ impl FilesPage {
                     }
                     Row::Note(note) => {
                         let text = block.notes.get(note as usize).cloned().unwrap_or_default();
-                        let id = format!("page.note:{}:{note}", block.path());
+                        let id = format!("page.note:{}:{note}", ui_key(&block.key));
                         notes.push(ui_id(line(text.into()), id).into_any_element());
                     }
                     Row::Line(_) | Row::Both(..) => {}
