@@ -135,7 +135,7 @@ impl Reporter {
             return;
         }
         if let VtEvent::Mark(mark) = event {
-            self.signals.mark(mark);
+            self.signals.mark(mark, self.sink.now_ms());
             self.poke();
         }
         self.sink.event(&self.terminal, event);

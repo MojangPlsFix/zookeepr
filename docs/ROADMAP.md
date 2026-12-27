@@ -764,6 +764,14 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - `send-key ctrl+m` has no encoding.
   - Split index together with sparse index: `git apply --cached` of git 2.98 leaves a tree entry, also without zookeepr.
   - A reopened agent tab has a new id and cannot edit its earlier notes.
+  - A second `terminal send` before the first command ended: the next wait is over with the first.
+  - Codex brings the last prompt back on Esc twice in an empty composer, and the line counts as empty.
+  - A continuation typed ahead while a command ran (`echo "` and Enter) is not held.
+  - `GIT_CONFIG_COUNT=1` in git's environment replaces a `GIT_CONFIG_*` set of the user's own, and `core.fsmonitor`
+    off also turns off git's own monitor: a full scan in a very large repository.
+  - `install.sh --purge` leaves the empty `~/.claude/skills` and `~/.agents/skills`.
+  - The README's `[keys]` example binds `session.goto` to `Ctrl+Shift+G`, now the sidebar's key.
+  - A server learns from `--focus` whether its tab came or waited, so whether you type.
   - An agent's `done` reported while a crashed core is gone is lost: it stays `working` until its next report.
   - A wait whose core was killed with no app running ends with `unavailable` after about 30 s: nothing starts a core.
   - `worktree remove` of a worktree deleted on disk ends with git's own words; `--force` removes it.

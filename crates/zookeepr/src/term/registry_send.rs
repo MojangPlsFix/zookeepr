@@ -49,22 +49,25 @@ pub struct Wait {
 }
 
 impl Wait {
-    /// Why it is over; `None` while it goes on.
-    pub fn over(&self) -> Option<Over> {
+    /// Why it is over at `now`, `None` while it goes on; and when a prompt that stands may make it so.
+    pub fn over(&self, now: u64) -> (Option<Over>, Option<u64>) {
         if self.over.is_some() {
-            return self.over;
+            return (self.over, None);
         }
-        let watching = self.watching.as_ref()?;
+        let Some(watching) = self.watching.as_ref() else {
+            return (None, None);
+        };
         if watching.found() {
-            return Some(Over::Text);
+            return (Some(Over::Text), None);
         }
-        let state = watching.signals().lock();
+        let mut state = watching.signals().lock();
+        state.commands.settle(now);
         if self.text {
-            state.exit.map(Over::Exit)
-        } else {
-            waiting::command_over(&state.commands, self.base, state.exit)
-                .or_else(|| waiting::idle(&state.commands).filter(|_| self.starting))
+            return (state.exit.map(Over::Exit), None);
         }
+        let over = waiting::command_over(&state.commands, self.base, state.exit)
+            .or_else(|| waiting::idle(&state.commands).filter(|_| self.starting));
+        (over, state.commands.due())
     }
 }
 
@@ -134,7 +137,11 @@ impl Terminals {
         let has_line = signals.has_line(agent);
         let mut state = signals.lock();
         // What the app itself types is the user's own, but a message of his must not join what he is writing.
-        if params.enter && !params.force && (!app || whole) && signals.line_in_the_way(&mut state, &vt, agent) {
+        if params.enter
+            && !params.force
+            && (!app || whole)
+            && signals.line_in_the_way(&mut state, &vt, agent, self.host.wall_ms())
+        {
             return Err(if app {
                 control::typing_refusal()
             } else {
@@ -149,8 +156,7 @@ impl Terminals {
         if sent.is_ok() {
             if params.enter {
                 state.line.clear();
-                state.touched = false;
-                state.commands.submitted();
+                state.commands.submitted(self.host.wall_ms());
                 state.sent.clone_from(&params.text);
             } else if app && has_line {
                 state.line.text(params.text.chars().count());
@@ -180,17 +186,20 @@ impl Terminals {
         let len = parts.iter().map(Vec::len).sum();
         let signals = entry.session.signals();
         let mut state = signals.lock();
-        if effect.submits && !params.force && !app && signals.line_in_the_way(&mut state, &vt, agent) {
+        if effect.submits
+            && !params.force
+            && !app
+            && signals.line_in_the_way(&mut state, &vt, agent, self.host.wall_ms())
+        {
             return Err(control::held_refusal());
         }
         let sent = entry.session.send_parts(parts, control::ENTER_DELAY);
         if sent.is_ok() {
             if effect.submits || effect.clears {
                 state.line.clear();
-                state.touched = false;
             }
             if effect.submits {
-                state.commands.submitted();
+                state.commands.submitted(self.host.wall_ms());
             }
         }
         drop(state);
@@ -228,6 +237,14 @@ impl Terminals {
             entry,
             name,
         })
+    }
+
+    /// When the line that holds a message back in terminal `id` may be found gone though nothing happens there.
+    pub fn line_due(&self, id: &TerminalId) -> Option<u64> {
+        let entry = self.running_entry(id).ok()?;
+        let (signals, agent) = (entry.session.signals(), shown_agent(&entry).1);
+        let vt = entry.session.vt();
+        signals.line_due(&signals.lock(), &vt, agent, self.host.wall_ms())
     }
 
     /// Whether the user has an unfinished line in terminal `id`; `false` when it does not run.
@@ -268,7 +285,8 @@ impl Terminals {
         let vt = entry.session.vt();
         let watching = signals.watch(text.map(|text| (&*vt, text)));
         drop(vt);
-        let state = signals.lock();
+        let mut state = signals.lock();
+        state.commands.settle(self.host.wall_ms());
         let base = state.commands.ended();
         let starting = state.commands.starting();
         let over = match text {

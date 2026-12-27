@@ -5,6 +5,7 @@
 //! UUIDv4 where zookeepr picks them. The table's argv never carries a permission-bypass flag; only the options a user
 //! typed himself come back with his hand-typed agent ([`Spec::options`]).
 
+use crate::term::line::Composer;
 use std::path::{Path, PathBuf};
 
 use zookeepr_proto::handshake::HarnessDescriptor;
@@ -152,6 +153,8 @@ pub struct Updates {
 pub struct Spec {
     /// The wire and CLI key, also the program looked up on `PATH`.
     pub key: &'static str,
+    /// What its empty composer may take from Tab and Right.
+    pub composer: Composer,
     /// The display name.
     pub name: &'static str,
     /// The OSC 7501 `app` values it reports.

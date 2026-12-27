@@ -1,7 +1,7 @@
 use super::*;
 
-fn marks(commands: &mut Commands, marks: &[Mark]) {
-    marks.iter().for_each(|&mark| commands.mark(mark));
+fn marks(commands: &mut Commands, now: u64, marks: &[Mark]) {
+    marks.iter().for_each(|&mark| commands.mark(mark, now));
 }
 
 const PROMPT: [Mark; 2] = [Mark::PromptStart, Mark::InputStart];
@@ -15,68 +15,90 @@ fn end(exit_code: i32) -> Mark {
 #[test]
 fn an_entered_command_ends_with_its_exit_code() {
     let mut shell = Commands::default();
-    marks(&mut shell, &PROMPT);
+    marks(&mut shell, 0, &PROMPT);
+    shell.settle(SETTLE_MS);
     assert_eq!(idle(&shell), Some(Over::Idle(None)));
     // Entered, and the shell has not said `C` yet: the wait must not take the prompt for the end.
-    shell.submitted();
+    shell.submitted(1_000);
     assert_eq!(idle(&shell), None);
     let base = shell.ended();
     assert_eq!(command_over(&shell, base, None), None);
-    marks(&mut shell, &[Mark::OutputStart]);
+    marks(&mut shell, 1_000, &[Mark::OutputStart]);
     assert_eq!(command_over(&shell, base, None), None);
-    marks(&mut shell, &[end(3)]);
+    marks(&mut shell, 9_000, &[end(3)]);
     assert_eq!(command_over(&shell, base, None), Some(Over::Command(Some(3))));
     // The prompt after it ends nothing more; asking now says so, with the last code.
-    marks(&mut shell, &PROMPT);
+    marks(&mut shell, 9_000, &PROMPT);
     assert_eq!(shell.ended(), base + 1);
     assert_eq!(idle(&shell), Some(Over::Idle(Some(3))));
 }
 
+/// A prompt drawn anew (a resize, a wrapped or transient line on Enter, one that arrives late) has its command's
+/// start right behind it: it ends nothing.
 #[test]
-fn a_prompt_without_a_command_ends_an_entered_line_but_not_the_first_one() {
+fn a_prompt_with_a_command_behind_it_ends_nothing() {
     let mut shell = Commands::default();
-    // Typed ahead of the shell's first prompt.
-    shell.submitted();
+    marks(&mut shell, 0, &PROMPT);
+    shell.submitted(100);
     let base = shell.ended();
-    marks(&mut shell, &PROMPT);
-    assert_eq!(command_over(&shell, base, None), None, "the first prompt");
-    marks(&mut shell, &[Mark::OutputStart, end(0)]);
-    assert_eq!(command_over(&shell, base, None), Some(Over::Command(Some(0))));
-    // An empty line entered at a prompt: the next prompt ends the wait, with no code.
-    marks(&mut shell, &PROMPT);
-    shell.submitted();
-    let base = shell.ended();
-    marks(&mut shell, &PROMPT);
-    assert_eq!(command_over(&shell, base, None), Some(Over::Command(None)));
+    for at in [100, 200, 300] {
+        marks(&mut shell, at, &PROMPT);
+        assert_eq!(shell.due(), Some(at + SETTLE_MS));
+        shell.settle(at + SETTLE_MS - 1);
+        assert_eq!(command_over(&shell, base, None), None);
+    }
+    marks(&mut shell, 300 + SETTLE_MS - 1, &[Mark::OutputStart]);
+    assert_eq!(shell.due(), None);
+    shell.settle(60_000);
+    assert_eq!(command_over(&shell, base, None), None);
 }
 
-/// zsh marks its first prompt twice before it takes input: a command typed ahead of it has not run by the second.
+/// An empty line, or one that does not parse: a prompt stands and nothing starts behind it.
 #[test]
-fn a_first_prompt_marked_twice_ends_nothing() {
+fn a_prompt_that_stands_ends_an_entered_line() {
+    let mut shell = Commands::default();
+    marks(&mut shell, 0, &PROMPT);
+    shell.submitted(1_000);
+    let base = shell.ended();
+    marks(&mut shell, 1_100, &PROMPT);
+    shell.settle(1_100 + SETTLE_MS);
+    assert_eq!(command_over(&shell, base, None), Some(Over::Command(None)));
+    assert!(shell.at_prompt());
+}
+
+/// A prompt that replaced ours (powerlevel10k) marks no `B`: it takes input once it has stood.
+#[test]
+fn a_prompt_without_b_takes_input_once_it_stands() {
     let mut shell = Commands::default();
     assert!(shell.starting());
-    shell.submitted();
+    marks(&mut shell, 0, &[Mark::PromptStart]);
+    assert!(!shell.at_prompt());
+    shell.settle(SETTLE_MS);
+    assert_eq!(idle(&shell), Some(Over::Idle(None)));
+    assert!(!shell.starting());
+}
+
+/// A command entered before the shell's first prompt has not run when that prompt is drawn, however often.
+#[test]
+fn a_command_typed_ahead_of_the_first_prompt_is_not_over_with_it() {
+    let mut shell = Commands::default();
+    shell.submitted(0);
     let base = shell.ended();
-    marks(&mut shell, &[Mark::PromptStart]);
-    // Entered between the two marks of the one prompt.
-    shell.submitted();
-    marks(&mut shell, &[Mark::PromptStart, Mark::InputStart]);
+    marks(
+        &mut shell,
+        500,
+        &[Mark::PromptStart, Mark::PromptStart, Mark::InputStart],
+    );
     assert_eq!(command_over(&shell, base, None), None);
-    marks(&mut shell, &[Mark::OutputStart, end(0)]);
+    marks(&mut shell, 501, &[Mark::OutputStart, end(0)]);
     assert_eq!(command_over(&shell, base, None), Some(Over::Command(Some(0))));
-    // Nothing entered: the prompt is not ready before it takes input.
-    let mut quiet = Commands::default();
-    marks(&mut quiet, &[Mark::PromptStart]);
-    assert_eq!(idle(&quiet), None);
-    marks(&mut quiet, &[Mark::PromptStart, Mark::InputStart]);
-    assert_eq!(idle(&quiet), Some(Over::Idle(None)));
 }
 
 #[test]
 fn without_marks_only_the_programs_end_counts() {
     let mut program = Commands::default();
     assert_eq!(idle(&program), None);
-    program.submitted();
+    program.submitted(0);
     let exit = Exit {
         code: Some(7),
         signal: None,

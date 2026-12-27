@@ -50,6 +50,7 @@ use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
 use crate::pty::{self, Exit, Foreground, Processes, Pty, Size, Spawn};
+use crate::term::line::Composer;
 use input::{Input, Writer};
 use reporter::Reporter;
 
@@ -66,6 +67,11 @@ pub trait Sink: Send + Sync {
     fn event(&self, terminal: &TerminalId, event: VtEvent);
     /// A coalesced change is pending: call [`Session::flush`] at or after `at`. Called once per opened window.
     fn flush_at(&self, terminal: &TerminalId, at: Instant);
+    /// The daemon's wall clock, which the user's line and a shell's prompt are timed by; the system's where there is
+    /// no daemon.
+    fn now_ms(&self) -> u64 {
+        crate::ipc::clock::real_wall_ms()
+    }
     /// Something a wait looks for changed ([`Signals`]). Called only while someone waits; from the reader thread it
     /// holds the VT.
     fn changed(&self) {}
@@ -450,7 +456,7 @@ impl Parts {
                 // Still under the VT lock: whoever sees the chunk on screen also sees its `activity` decision.
                 reporter.output();
                 shared.streams().output(&vt, bytes);
-                if reporter.signals.output(&vt, bytes) {
+                if reporter.signals.output(&vt, bytes, reporter.sink.now_ms()) {
                     reporter.sink.changed();
                 }
             }
@@ -543,26 +549,30 @@ impl Session {
 
     /// Raw input from attach stream `stream` (one `DATA` frame): admitted whole, or refused whole with an
     /// `input_rejected` event to the sink. It is the user typing: his unfinished line follows it, unless the
-    /// keys answer a question of the agent (`answering`). `agent`: an agent runs there.
-    pub fn input(&self, stream: u32, bytes: Vec<u8>, agent: bool, answering: bool) -> Result<(), RejectReason> {
+    /// keys answer a question of the agent (`answering`). `composer`: what reads them.
+    pub fn input(&self, stream: u32, bytes: Vec<u8>, composer: Composer, answering: bool) -> Result<(), RejectReason> {
         let len = bytes.len() as u64;
         let signals = &self.reporter.signals;
         // Held over the admission: a message goes in before these keys or waits for what they leave.
+        let now = self.reporter.sink.now_ms();
         let mut state = signals.lock();
+        state.commands.settle(now);
         let mut line = state.line;
-        let submitted = !answering && signals.has_line(agent) && line.typed(&bytes);
+        let composer = Composer {
+            keeps: composer.shell && state.commands.shell_reads(),
+            ..composer
+        };
+        let submitted = !answering && signals.has_line(!composer.shell) && line.typed(&bytes, composer);
         let admitted = self.send(bytes);
         let mut emptied = false;
         if admitted.is_ok() {
-            if line != state.line {
-                signals.typed();
-                state.touched = true;
+            if !answering {
+                state.touched_ms = now;
             }
             emptied = state.line.unfinished() && !line.unfinished();
             state.line = line;
             if submitted {
-                state.touched = false;
-                state.commands.submitted();
+                state.commands.submitted(now);
             }
         }
         drop(state);

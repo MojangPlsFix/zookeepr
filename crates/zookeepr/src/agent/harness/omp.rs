@@ -2,6 +2,7 @@
 //!
 //! Images: it attaches pasted image paths (#3506) and reads the clipboard on its own key too.
 
+use crate::term::line::Composer;
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
@@ -12,6 +13,8 @@ use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "omp",
+    // Tab on an empty composer lists files, and another takes one.
+    composer: Composer::agent(true, false),
     name: "omp",
     app_ids: &["omp", "oh-my-pi"],
     min_versions: &[Version(18, 10, 3)],
