@@ -121,7 +121,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-changes-bases` | `c3-main` | M5 | What to compare with; main is behind its remote. |
 | `s-changes-menu` | `s-files` | M5 | The menu of the changes, two switches on. |
 | `s-site` | `base-site` | M5 | The website's main picture: Windows, a WSL distro and a server over SSH, which is selected. |
-| `s-site-edit` | `s-site` | M5 | The server's edit window with an icon and a colour chosen. |
+| `s-site-changes` | `s-site` | M5 | An agent's changes with two comments, and their list. |
 | `s-site-picture` | `s-site` | M5 | A chart that omp shows between its lines. |
 | `s-site-usage` | `s-site` | M5 | The details of Claude's usage, opened from the rail. |
 | `s-link` | `c3-main` | M5 | Ctrl held over an OSC 8 link whose text is not its address. |

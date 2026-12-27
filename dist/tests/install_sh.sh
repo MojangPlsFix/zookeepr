@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28, AC-PKG-31): checksum refusal, layout,
+# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28, AC-PKG-31, AC-PKG-33): checksum refusal, layout,
 # desktop entry, no write outside the data directory, opt-in links, upgrade, uninstall and the piped one-line install.
 # Every case runs under a throwaway HOME; downloads come from a local directory (ZOOKEEPR_RELEASE_URL, `zk_release`),
 # never the network. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an
@@ -247,6 +247,53 @@ case_piped_one_line_install() {
 
 # What the app's "Update now" runs (AC-PKG-31): the release in a folder replaces the installed one under the running app,
 # or nothing at all.
+# AC-PKG-33: where zookeepr cannot run, one sentence says why, and nothing is written.
+case_says_what_the_system_lacks() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name out before
+    stub() { printf '#!/bin/sh\n%s\n' "$2" >"$home/bin-stub/$1"; chmod +x "$home/bin-stub/$1"; }
+    system() { stub uname "case \$1 in -s) echo '$1' ;; *) echo '$2' ;; esac"; stub getconf "$3"; }
+    refused() { # PATTERN…
+        local want
+        before=$(cd "$home" && find . | sort)
+        out=$(run "$rel/install.sh" 2>&1) && bad "installed in spite of: $*"
+        for want in "$@"; do grep -q -- "$want" <<<"$out" || bad "it does not say '$want': $out"; done
+        [[ $(grep -c . <<<"$out") -le 2 ]] || bad "more than a sentence: $out"
+        [[ $(cd "$home" && find . | sort) == "$before" ]] || bad "$1: something was written"
+    }
+    system Darwin arm64 'exit 1'; refused 'no zookeepr for macOS'
+    system MINGW64_NT-10.0 x86_64 'exit 1'; refused 'in PowerShell: irm https.*install.ps1 | iex'
+    system FreeBSD amd64 'exit 1'; refused 'no zookeepr for FreeBSD'
+    system Linux aarch64 'echo glibc 2.39'; refused '(aarch64)' 'x86_64'
+    system Linux x86_64 'exit 1'; refused 'needs a Linux with glibc'
+    system Linux x86_64 'echo glibc 2.34'; refused 'too old' 'glibc 2.34' 'Ubuntu 22.04'
+    # The release itself: a library that is missing, then a window that does not open.
+    system Linux x86_64 'echo glibc 2.35'
+    app() { # SCRIPT: the release's app
+        printf '#!/bin/sh\n%s\n' "$1" >"$rel/$tree_name/bin/zookeepr-app"
+        tar -czf "$rel/zookeepr-$ver-linux-x86_64.tar.gz" -C "$rel" "$tree_name"
+        (cd "$rel" && sha256sum "zookeepr-$ver-linux-x86_64.tar.gz" >SHA256SUMS)
+    }
+    app 'echo "zookeepr-app: error while loading shared libraries: libxkbcommon-x11.so.0: cannot open shared object file: No such file or directory" >&2; exit 127'
+    refused 'library libxkbcommon-x11.so.0 is missing' 'sudo apt install .*libxkbcommon-x11-0'
+    app '[ "$1" = --smoke ] || exit 0; echo "zookeepr-app: smoke FAILED: no GPU" >&2; exit 1'
+    zk_display=:0 refused 'cannot open its window on this system: no GPU' 'graphics driver with Vulkan'
+    # Nothing to look at the window with: it is installed all the same. So it is where /tmp runs no programs.
+    run "$rel/install.sh" >/dev/null 2>&1 || bad "refused without a display"
+    [[ -x $home/$share/zookeepr/bin/zookeepr-app ]] || bad "not installed without a display"
+    rm -rf "${home:?}/$share"
+    app 'exit 126'
+    zk_display=:0 run "$rel/install.sh" >/dev/null 2>&1 || bad "refused where the unpacked programs may not run"
+}
+
+# The list of packages is that of the release notes and of the test on a clean Ubuntu.
+case_names_the_runtime_packages() {
+    local package
+    while read -r package _; do
+        [[ -z $package || $package == '#'* ]] || grep -q "^PACKAGES=.*[' ]${package}[ ']" "$installer" || bad "$package is not named"
+    done <"$root/ci/runtime-packages.txt"
+}
+
 case_update_replaces_all_or_nothing() {
     new_home; make_release "$work/rel-$case_name"
     local rel=$work/rel-$case_name d=$home/$share/zookeepr dir=$home/up out before
@@ -284,7 +331,7 @@ case_update_replaces_all_or_nothing() {
     printf '#!/bin/sh\n[ "$1" = --smoke ] || exit 0\necho "zookeepr-app: smoke FAILED: no GPU" >&2\necho later >&2\nexit 1\n' \
         >"$rel/$tree_name/bin/zookeepr-app"
     repack
-    zk_display=:0 refused "an app without a window" 'cannot open its window on this system: no GPU$'
+    zk_display=:0 refused "an app without a window" 'the new version cannot open its window on this system: no GPU;'
     # Half of the files cannot be written (the binaries can): none is replaced and no copy is left.
     new_update v3
     chmod 0555 "$home/$share/applications"

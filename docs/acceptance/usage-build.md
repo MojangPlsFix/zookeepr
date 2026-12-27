@@ -1346,6 +1346,15 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D55, D8, User decisions 2026-12-22 (update notice)
 - **Milestone:** M5
 
+#### AC-PKG-33 — An installer says what the system lacks
+- **Statement:** Where zookeepr cannot run, an install ends with a non-zero exit code and one sentence that says what is missing and what to do, and has changed nothing.
+  - **`install.sh`**, before it downloads: macOS, a Unix-like shell on Windows (it gives the PowerShell command), another system, a processor other than x86_64, no glibc, or one before 2.35. From the unpacked release, before a file is installed: a library that `zookeepr-app` cannot load, by its name, with the packages for Ubuntu and Debian, and, on a display, a window that does not open (`--smoke`). Without a display, or where the temporary folder runs no programs, it installs without that check.
+  - **`install.ps1`**, before it downloads: a processor other than x64, asked of the computer and not of the PowerShell, or a Windows before build 19044.
+- **Verify:** integration; windows (Pester)
+- **Test:** `dist/tests/install_sh.sh::case_says_what_the_system_lacks`; `dist/tests/install_sh.sh::case_names_the_runtime_packages`; `dist/tests/install_ps1.Tests.ps1::says_what_the_system_lacks`
+- **Source:** D3, D55; the user, 2026-12-27 ("The website")
+- **Milestone:** M5
+
 ---
 
 ## LIC — licensing and notices (D19, D28/D28a licensing)
@@ -1648,7 +1657,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D49 | Per-environment daemon readings | AC-USE-21, AC-USE-22, AC-USE-44 | Showing only the selected environment is UI (USAGE area). Cross-environment substitution is deferred and gets no criteria. |
 | D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-SEC-18, AC-BUD-03, AC-PKG-30 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
 | D51 | Token handling and display data | AC-USE-12, AC-USE-14, AC-USE-17, AC-USE-22, AC-USE-23, AC-USE-35, AC-USE-39, AC-USE-40, AC-USE-41, AC-USE-42, AC-USE-43, AC-SEC-11, AC-SEC-12, AC-BUILD-09, AC-BUILD-19 | The popover, icons and short text line are UI (USAGE area). "Errors hide the value" is tested at the data level (AC-USE-40). |
-| D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24 to AC-PKG-28, AC-PKG-30 to AC-PKG-32, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
+| D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24 to AC-PKG-28, AC-PKG-30 to AC-PKG-33, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
 | D44 (OSC 52 clause) | Security | AC-SEC-10 | — |
 
 ## Test files

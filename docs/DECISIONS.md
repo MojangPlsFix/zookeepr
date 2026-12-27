@@ -2691,8 +2691,14 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
   The page says in words what the app is and links to `docs/perf.md`.
 - **[user]** "maybe let's think how we can simplify the page a bit, currently very much text?": six features of at most two short
-  sentences with a picture each, one line per tool in the comparison, and only the limits one must know before installing. The
-  rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+  sentences with a picture each, and one line per tool in the comparison. The rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+- **[user]** (2026-12-27) "for a potential user this info is completely useless … in the README we can be technical": **no technical
+  requirements and no list of what does not work on the page.** They stand in the README, and an installer says in one sentence what
+  the system lacks, before it changes anything (AC-PKG-33). "alpha" stays as one word beside the name.
+- **[user]** (2026-12-27) "same about features. I saw we say that we support images, like duh obviously. We want to show real
+  features that not an out-of-the-box terminal has": a feature is on the page only if somebody would leave their terminal for it.
+  Which agent needs you, its changes and the answer on the line, work that survives, one window for all systems, agents that use
+  zookeepr, and the limits of the plans. The README's first screen follows the same rule.
 - **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
 
 ## One Quit, which stops and comes back (user, 2026-12-26)

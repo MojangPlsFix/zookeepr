@@ -31,32 +31,31 @@ terminal closed and ends with `removed:true` or a "left behind" notice, never a 
 Real-distro scratch runs of the same rows need `ci/wsl/setup.ps1` (M3.B2, on `agent/s9` at the time of writing, not
 on `wave15`): once it lands, `just win-wsl-setup` provides the distro and these rows can run in it.
 
-## Website claims, 0.1.0-alpha.6 (2026-12-25)
+## Website claims, alpha 7 (2026-12-27)
 
-What backs `site/index.html`, for the release check of the page. Not evidence for a criterion. The page has no measured figure on
-purpose (DECISIONS "The website").
+What backs `site/index.html`, for the release check of the page. Not evidence for a criterion. The page has no measured figure and no
+list of requirements on purpose (DECISIONS "The website"); those stand in the README, and the installers say what a system lacks.
 
 | On the page | Backed by |
 |---|---|
-| Windows, WSL and servers; what goes on there | README "Environments", `docs/security.md` "Servers over SSH" |
 | Attention, notification, tray | README "Quit semantics", "Agents"; CHANGELOG alpha 5 |
-| What survives closing, an update and a reboot | README "Updates", "Auto-resume" |
-| What agents may do, and that it is no sandbox | `zookeepr skill` (`GUIDE.md`), `docs/security.md` "Trust boundary" |
-| Names and icons, own programs, settings, shortcuts, find, links, usage | README "Environments", "Keyboard", "Using Claude, Codex or Copilot usage" |
-| Pictures that programs show; pasted pictures and dropped files | README "Pictures in the terminal", "Linux servers over SSH"; CHANGELOG alpha 6 |
-| Rust, no Electron, no web view | `Cargo.toml`, README |
-| Before you install | README "Install", "Status and roadmap", DECISIONS D3 |
-| The pictures | `just site-assets shots` (scenes `s-site`, `s-site-edit`, `s-site-picture` with the chart of `ci/site-demo/chart.py`, `s-resuming`); the window at the top, the notification and the commands are drawn in the page |
+| Changes since the last commit or against main, comments sent as one message | README "Features"; `changes/files-and-changes.md`, `changes/notes-on-changes.md` |
+| What survives closing, an update and a reboot; a closed tab | README "Updates", "Auto-resume"; `changes/closed-tabs.md` |
+| Linux servers, and Windows PCs from Windows; pasted screenshots there | README "Servers over SSH"; `changes/windows-servers.md` |
+| What agents may do | `zookeepr skill` (`GUIDE.md`), `docs/security.md` "Trust boundary" |
+| The limits of Claude, Codex and Copilot | README "Using Claude, Codex or Copilot usage" |
+| No account, no telemetry | `docs/security.md` |
+| The pictures | `just site-assets shots` (scenes `s-site`, `s-site-changes`, `s-resuming`, `s-site-usage`); the window at the top, the notification and the commands are drawn in the page |
 
-The comparison, read on 2026-12-25:
+The comparison, read on 2026-12-27:
 
 | Claim | Source |
 |---|---|
-| Orca: an IDE with chat, editor, diff review and browser | <https://orca.dev/docs> |
+| Orca: an IDE with editor, chat and browser | <https://orca.dev/docs> |
 | Herdr: panes, in a terminal | <https://herdr.dev/tui/docs/concepts/> |
-| Herdr: panes, in a desktop app whose layouts and mods can be changed | <https://github.com/herdrdev/herdr-app> |
+| Herdr: panes, in a desktop app whose layouts and mods can be changed. It has files and changes too, so the page claims no lead there | <https://github.com/herdrdev/herdr-app> |
 | tmux: runs in a terminal, panes, keeps programs running when detached | <https://github.com/tmux/tmux/wiki/Getting-Started> |
-| zookeepr: one layout, no panes, chat, editor or diff review | DECISIONS D2 |
+| zookeepr: one layout; files and changes to read and comment on, no editor | DECISIONS D2, README "Features" |
 
 ## Alpha 7: a Windows PC as a server
 

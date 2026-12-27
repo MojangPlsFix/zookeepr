@@ -260,6 +260,10 @@ if ((uninstall)); then
     exit 0
 fi
 
+# ---- the system --------------------------------------------------------------------------------------------------
+
+[[ -n $update ]] || check_system
+
 # ---- the source --------------------------------------------------------------------------------------------------
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/zookeepr-install.XXXXXX")
@@ -368,16 +372,20 @@ for need in bin/zookeepr-app bin/zookeepr share/applications/zookeepr.desktop sh
     [[ -e $payload/$need ]] || die "the release has no $need (is this a zookeepr linux tarball?)"
 done
 
-# A program that cannot start here (a library too old), or an app that cannot open its window on this display, would leave
-# the user without one. `--smoke` shows the window for one frame and touches no state.
-if [[ -n $update ]]; then
-    for name in zookeepr-app zookeepr; do
-        runs=$("$payload/bin/$name" --version 2>&1) || die "the new version does not run on this system: ${runs##*$'\n'}"
-    done
-    if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && ! runs=$("$payload/bin/zookeepr-app" --smoke 2>&1); then
-        runs=${runs#*smoke FAILED: }
-        die "the new version cannot open its window on this system: ${runs%%$'\n'*}"
-    fi
+# A program that cannot start here (a library too old or missing), or an app that cannot open its window on this display,
+# would leave the user without one. `--smoke` shows the window for one frame and touches no state.
+what=zookeepr
+[[ -z $update ]] || what="the new version"
+for name in zookeepr-app zookeepr; do
+    code=0
+    runs=$("$payload/bin/$name" --version 2>&1) || code=$?
+    # A /tmp that forbids running programs says nothing about the installed ones.
+    if ((code == 126)) && [[ -z $update ]]; then break; fi
+    ((!code)) || die "$what does not run on this system: $(missing_library "${runs##*$'\n'}")"
+done
+if ((!code)) && [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && ! runs=$("$payload/bin/zookeepr-app" --smoke 2>&1); then
+    runs=${runs#*smoke FAILED: }
+    die "$what cannot open its window on this system: ${runs%%$'\n'*}$window_help"
 fi
 
 # ---- install -----------------------------------------------------------------------------------------------------
@@ -500,6 +508,43 @@ if app_runs; then
 else
     note "start it from your application menu, or run $app"
 fi
+}
+
+# Ends the install, before anything is downloaded, where zookeepr cannot run: what is missing and what to do.
+check_system() {
+    local system machine libc
+    system=$(uname -s) machine=$(uname -m)
+    case $system in
+        Linux) ;;
+        Darwin) die "there is no zookeepr for macOS yet, only for Windows and Linux; nothing was installed" ;;
+        MINGW* | MSYS* | CYGWIN*)
+            die "this installer is for Linux; on Windows run this in PowerShell: irm $RELEASES/latest/download/install.ps1 | iex" ;;
+        *) die "there is no zookeepr for $system, only for Windows and Linux; nothing was installed" ;;
+    esac
+    case $machine in
+        x86_64 | amd64) ;;
+        *) die "this computer has a processor of another kind ($machine); zookeepr needs a 64-bit Intel or AMD one (x86_64); nothing was installed" ;;
+    esac
+    # "glibc 2.39"; a system without glibc (Alpine) has no answer.
+    libc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || libc=
+    [[ $libc =~ ^glibc\ ([0-9]+)\.([0-9]+) ]] ||
+        die "zookeepr needs a Linux with glibc, such as Ubuntu, Debian or Fedora; this one has another C library; nothing was installed"
+    ((BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 35))) ||
+        die "this Linux is too old for zookeepr (it has $libc, and 2.35 is needed): update it to Ubuntu 22.04, Debian 12 or newer, then run this again"
+}
+
+# What ci/runtime-packages.txt lists, and a Vulkan driver.
+PACKAGES='libxcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libegl1 libwayland-client0 libwayland-egl1 mesa-vulkan-drivers'
+window_help="; zookeepr needs a graphics driver with Vulkan (on Ubuntu and Debian: sudo apt install $PACKAGES), then run this again"
+
+# $1, the loader's line about a program that did not start, in words when a library is missing.
+missing_library() {
+    local lib=${1#*loading shared libraries: }
+    if [[ $lib == "$1" || $lib != *'cannot open shared object file'* ]]; then
+        printf '%s' "$1"
+    else
+        printf '%s' "the library ${lib%%:*} is missing; install it (on Ubuntu and Debian: sudo apt install $PACKAGES), then run this again"
+    fi
 }
 
 # Whether $1, a line of a manifest, is a file that this script installs below the data directory.

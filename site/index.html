@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zookeepr · Agents run wild. You hold the keys.</title>
-<meta name="description" content="Agents run wild. You hold the keys. Run Claude Code, Codex, omp, Pi and OpenCode side by side on Windows, in WSL and on Linux servers, and see which one needs you.">
+<meta name="description" content="Agents run wild. You hold the keys. Run Claude Code, Codex, omp, Pi and OpenCode side by side on Windows, in WSL and on your servers, and see which one needs you.">
 <meta name="theme-color" content="#000000">
 <meta property="og:title" content="zookeepr">
 <meta property="og:description" content="Agents run wild. You hold the keys. A terminal multiplexer for coding agents on Windows, in WSL, on Linux and on your servers over SSH.">
@@ -54,7 +54,6 @@
     <nav aria-label="Sections">
       <a href="#features">Features</a>
       <a href="#compare">Compare</a>
-      <a href="#limits">Before you install</a>
       <a class="gh" href="https://github.com/MojangPlsFix/zookeepr">GitHub</a>
     </nav>
   </div>
@@ -68,7 +67,7 @@
         <h1 id="title">See which agent needs you.</h1>
         <p class="tagline">Agents run wild. You hold the keys.</p>
       </div>
-      <p class="lede">Run your coding agents side by side in real terminals, on Windows, in WSL and on Linux servers, sorted by project and Git worktree.</p>
+      <p class="lede">Run your coding agents side by side in real terminals, on Windows, in WSL and on your servers, sorted by project and Git worktree.</p>
     </div>
     <div class="install" id="install">
       <div class="install-tabs" role="tablist" aria-label="Install">
@@ -76,15 +75,14 @@
         <button type="button" role="tab" id="tab-linux" aria-controls="cmd-linux" aria-selected="false" data-os="linux"><svg class="i" aria-hidden="true"><use href="#i-env-ubuntu"/></svg>Linux</button>
       </div>
       <div class="cmd" id="cmd-win" role="tabpanel" aria-labelledby="tab-win" data-os="win">
-        <pre><span class="os">Windows 10 22H2 / 11 x64, PowerShell</span><span class="p">PS&gt; </span>irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex</pre>
+        <pre><span class="os">Windows</span><span class="p">PS&gt; </span>irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex</pre>
         <button class="copy" type="button" aria-label="Copy the Windows install command"><svg class="i cp" aria-hidden="true"><use href="#i-shell"/></svg><svg class="i ok" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button>
       </div>
       <div class="cmd" id="cmd-linux" role="tabpanel" aria-labelledby="tab-linux" data-os="linux">
-        <pre><span class="os">Linux x86_64, glibc 2.35+</span><span class="p">$ </span>curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash</pre>
+        <pre><span class="os">Linux</span><span class="p">$ </span>curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash</pre>
         <button class="copy" type="button" aria-label="Copy the Linux install command"><svg class="i cp" aria-hidden="true"><use href="#i-shell"/></svg><svg class="i ok" aria-hidden="true"><use href="#i-check"/></svg><span>Copy</span></button>
       </div>
       <div class="install-foot">
-        <span>The script checks the download against <code>SHA256SUMS</code>.</span>
         <a href="https://github.com/MojangPlsFix/zookeepr#install">Other ways to install</a>
       </div>
     </div>
@@ -173,6 +171,7 @@
               <div class="tab far"><svg class="i"><use href="#i-shell"/></svg>zsh</div>
               <div class="add"><svg class="i"><use href="#i-add"/></svg></div>
               <div class="drag"></div>
+              <div class="diff"><svg class="i"><use href="#i-panel-toggle"/></svg><span class="more">+24</span><span class="less">−6</span></div>
               <div class="cap"><svg class="i"><use href="#i-minimize"/></svg></div>
               <div class="cap"><svg class="i"><use href="#i-maximize"/></svg></div>
               <div class="cap"><svg class="i"><use href="#i-window-close"/></svg></div>
@@ -206,7 +205,7 @@
 
 <section class="what reveal" aria-label="What zookeepr is">
   <div class="wrap">
-    <p><strong>A terminal multiplexer for coding agents.</strong> A native app in Rust, without Electron or a web view.</p>
+    <p><strong>A terminal multiplexer for coding agents.</strong> No account, no telemetry.</p>
     <ul class="works" aria-label="Works with">
       <li><svg class="i" aria-hidden="true"><use href="#i-claude"/></svg>Claude Code</li>
       <li><svg class="i" aria-hidden="true"><use href="#i-codex"/></svg>Codex</li>
@@ -222,19 +221,6 @@
     <div class="reveal"><p class="label">Features</p><h2 id="features-title">Built around the agents.</h2></div>
     <div class="features">
       <article class="f reveal">
-        <div class="txt">
-          <h3>Windows, WSL and servers in one window</h3>
-          <p>Click +, type <code>user@server</code>, and a Linux server works like a WSL distro. What runs there goes on when the connection drops or your PC is off.</p>
-        </div>
-        <figure>
-          <picture>
-            <source media="(max-width: 760px)" srcset="assets/app-narrow.webp" width="560" height="500">
-            <img src="assets/app.webp" width="1080" height="680" alt="The zookeepr window with a server selected on the left, below Windows and WSL Ubuntu: its projects, a Claude Code session at work, and an OpenCode agent that waits for an answer" loading="lazy" decoding="async">
-          </picture>
-        </figure>
-      </article>
-
-      <article class="f flip reveal">
         <div class="txt">
           <h3>It tells you who needs you</h3>
           <p>An agent that waits for you or is done shows up in Attention, with its question or result. If you look elsewhere, a notification and the tray tell you.</p>
@@ -252,10 +238,23 @@
         </figure>
       </article>
 
+      <article class="f flip reveal">
+        <div class="txt">
+          <h3>Read the changes, answer on the line</h3>
+          <p>See what your agent changed, since the last commit or against main. Comment on the lines, and it gets all your comments as one message.</p>
+        </div>
+        <figure>
+          <picture>
+            <source media="(max-width: 760px)" srcset="assets/changes-narrow.webp" width="550" height="500">
+            <img src="assets/changes.webp" width="871" height="520" alt="The changes of an agent in a web shop: added and removed lines with two comments between them, and the list of changed files beside them" loading="lazy" decoding="async">
+          </picture>
+        </figure>
+      </article>
+
       <article class="f reveal">
         <div class="txt">
           <h3>Your work survives</h3>
-          <p>Close the window or update zookeepr, and everything runs on. After a reboot your shells open again and saved agent sessions resume.</p>
+          <p>Close the window or update zookeepr, and everything runs on. After a reboot your agents resume their saved sessions, and <kbd>Ctrl+Shift+R</kbd> brings back a tab you closed.</p>
         </div>
         <figure>
           <img src="assets/resuming-crop.webp" width="626" height="290" alt="A Codex tab that comes back in its session" loading="lazy" decoding="async">
@@ -264,8 +263,21 @@
 
       <article class="f flip reveal">
         <div class="txt">
+          <h3>Windows, WSL and servers in one window</h3>
+          <p>Add a Linux server, or from Windows another Windows PC, and it works like a WSL distro. A screenshot you paste reaches the agent there too.</p>
+        </div>
+        <figure>
+          <picture>
+            <source media="(max-width: 760px)" srcset="assets/app-narrow.webp" width="560" height="500">
+            <img src="assets/app.webp" width="1080" height="680" alt="The zookeepr window with a server selected on the left, below Windows and WSL Ubuntu: its projects, a Claude Code session at work, and an OpenCode agent that waits for an answer" loading="lazy" decoding="async">
+          </picture>
+        </figure>
+      </article>
+
+      <article class="f reveal">
+        <div class="txt">
           <h3>Agents can use zookeepr too</h3>
-          <p>When you ask, an agent opens worktrees, starts other agents, adds servers or changes settings. Passwords stay with you, but agents run as your user: it is no sandbox.</p>
+          <p>When you ask, an agent opens worktrees, starts other agents, adds servers or changes settings. Passwords stay with you.</p>
         </div>
         <figure>
           <div class="paste"><span class="dim"># a second agent, in a worktree of its own</span>
@@ -279,32 +291,16 @@
         </figure>
       </article>
 
-      <article class="f reveal">
-        <div class="txt">
-          <h3>Make it yours</h3>
-          <p>Give servers, distros and projects a name, an icon and a colour, and add your own programs to the + menu. All settings and shortcuts are on one page.</p>
-        </div>
-        <figure>
-          <img src="assets/env-edit.webp" width="715" height="472" alt="The window that gives a server its name, its icon and its colour" loading="lazy" decoding="async">
-        </figure>
-      </article>
-
       <article class="f flip reveal">
         <div class="txt">
-          <h3>Pictures, both ways</h3>
-          <p>Pictures that omp, Pi and other programs show appear between the text. Paste or drop your own, and the agent gets the path, also in WSL and on a server.</p>
+          <h3>Your limits, always in view</h3>
+          <p>How much of your Claude, Codex and Copilot plan is used, and when it resets.</p>
         </div>
-        <figure>
-          <img src="assets/picture.webp" width="685" height="415" alt="A terminal of omp on a server: asked for the invoices per month, it shows a bar chart between its lines of text" loading="lazy" decoding="async">
+        <figure class="small">
+          <img src="assets/usage-popover.webp" width="376" height="235" alt="Claude’s limits, opened from the edge of the window" loading="lazy" decoding="async">
         </figure>
       </article>
     </div>
-    <ul class="points reveal" aria-label="Also in it">
-      <li><kbd>Ctrl+Shift+P</kbd> Every action, with its key</li>
-      <li><kbd>Ctrl+Shift+F</kbd> Find in the terminal</li>
-      <li><kbd>Ctrl+click</kbd> Open a link</li>
-      <li>Your Claude, Codex and Copilot limits, always in view</li>
-    </ul>
   </div>
 </section>
 
@@ -314,41 +310,23 @@
     <div class="compare reveal">
       <div class="c">
         <h3><a href="https://orca.dev/docs">Orca</a></h3>
-        <p>An IDE around agents, with chat, editor, diff review and browser.</p>
-        <p><strong>zookeepr is only the terminals, the worktrees and who needs you.</strong></p>
+        <p>A whole IDE around agents, with editor, chat and browser.</p>
+        <p><strong>zookeepr shows files and changes to read and answer. The editing stays with your agent or your editor.</strong></p>
       </div>
       <div class="c">
         <h3><a href="https://github.com/herdrdev/herdr-app">Herdr</a></h3>
         <p>Agents in split panes, in your terminal or a desktop app that you can rebuild.</p>
-        <p><strong>zookeepr has one fixed layout, sorted by project and worktree.</strong></p>
+        <p><strong>zookeepr has one fixed layout, with Windows, WSL and servers side by side.</strong></p>
       </div>
       <div class="c">
         <h3><a href="https://github.com/tmux/tmux/wiki/Getting-Started">tmux</a></h3>
         <p>Splits your terminal into panes and keeps what runs in them alive.</p>
-        <p><strong>zookeepr is a window of its own that knows agents and worktrees.</strong></p>
+        <p><strong>zookeepr is a window of its own that knows agents, worktrees and changes.</strong></p>
       </div>
     </div>
   </div>
 </section>
 
-<section id="limits" aria-labelledby="limits-title">
-  <div class="wrap">
-    <div class="limits reveal">
-      <h2 id="limits-title">Before you install.</h2>
-      <div>
-        <ul>
-          <li><strong>It is an alpha.</strong> Expect rough edges and changes between releases.</li>
-          <li><strong>Windows 10 22H2, 11 or Linux, on x64.</strong> No macOS and no ARM.</li>
-          <li><strong>The Windows build is not signed.</strong></li>
-          <li><strong>Linux needs a Vulkan driver</strong> and glibc 2.35 or newer.</li>
-          <li><strong>Git is optional.</strong> Every folder can be a project. Worktrees need git 2.31 or newer.</li>
-          <li><strong>Servers must run Linux on x86_64.</strong></li>
-        </ul>
-        <p><a href="https://github.com/MojangPlsFix/zookeepr#readme">Everything else is in the README</a> · <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/docs/perf.md#010-alpha6">Measurements</a> · <a href="https://github.com/MojangPlsFix/zookeepr/issues">Report a bug</a></p>
-      </div>
-    </div>
-  </div>
-</section>
 </main>
 
 <footer>
@@ -359,8 +337,11 @@
     </div>
     <nav aria-label="Links">
       <a href="https://github.com/MojangPlsFix/zookeepr">GitHub</a>
+      <a href="https://github.com/MojangPlsFix/zookeepr#readme">README</a>
       <a href="https://github.com/MojangPlsFix/zookeepr/releases">Releases</a>
+      <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/docs/perf.md">Measurements</a>
       <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/docs/security.md">Security</a>
+      <a href="https://github.com/MojangPlsFix/zookeepr/issues">Report a bug</a>
     </nav>
   </div>
 </footer>

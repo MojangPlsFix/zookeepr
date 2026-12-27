@@ -35,7 +35,7 @@ need() { for t in "$@"; do command -v "$t" >/dev/null || { echo "site-assets: $t
 # ---------------------------------------------------------------------------------------------------------------
 # Scenes rendered; FULL ones are copied whole (`scene:name`), CROPS are `name:scene:w:h:x:y` in device pixels of the
 # 2x render (2560×1600).
-SCENES=(s-site s-site-edit s-site-picture f3-palette s-resuming s-all-statuses s-site-usage)
+SCENES=(s-site s-site-changes s-site-picture f3-palette s-resuming s-all-statuses s-site-usage)
 FULL=(s-site:app)
 CROPS=(
     app-narrow:s-site:1120:1000:0:0
@@ -45,7 +45,8 @@ CROPS=(
     palette-crop:f3-palette:1120:720:720:120
     resuming-crop:s-resuming:1252:580:528:0
     picture:s-site-picture:1370:830:530:0
-    env-edit:s-site-edit:1430:944:365:319
+    changes:s-site-changes:1742:1040:530:0
+    changes-narrow:s-site-changes:1100:1000:530:0
 )
 
 publish() { # publish <png> <name>: WebP for the site, PNG for the README, where they show that picture

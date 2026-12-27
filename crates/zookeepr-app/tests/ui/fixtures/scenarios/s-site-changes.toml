@@ -1,0 +1,48 @@
+# docs/ui/FIXTURES.md `s-site-changes`: s-site in a web shop's worktree, the agent's changes with comments, for the website.
+id = "s-site-changes"
+available = "M5"
+base = "s-site"
+scene = "app-root"
+size = [1136.0, 680.0]
+scales = [1.0]
+config = """
+[servers.build]
+destination = "dev@build.example"
+"""
+
+[[delta]]
+op = "set"
+id = "p_ledgerline"
+fields = { name = "storefront" }
+
+[[delta]]
+op = "set"
+id = "w_invoice_export"
+
+[delta.fields]
+name = "promo-codes"
+branch = "promo-codes"
+files = "storefront"
+git = { dirty = false, ahead = 0, behind = 0 }
+
+[[delta.fields.comments]]
+path = "src/cart/promo.ts"
+first = 3
+code = ["  WINTER: 0.1,"]
+staged = true
+text = "Read the codes from the server. Here everybody can see them."
+
+[[delta.fields.comments]]
+path = "src/api/client.ts"
+first = 10
+code = ["  if (response.status >= 500 && attempt < MAX_RETRIES)", "    return getJson(path, attempt + 1);"]
+text = "Please wait a second before you try again."
+
+[[step]]
+dispatch = "changes.show"
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.side.changes"

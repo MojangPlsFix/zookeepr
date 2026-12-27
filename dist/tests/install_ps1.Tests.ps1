@@ -1,4 +1,4 @@
-# dist/install.ps1 against a fake release zip, natively on Windows (AC-PKG-07, 08, 09, 11, 12, 13, 25, 27, 28, 29, 31).
+# dist/install.ps1 against a fake release zip, natively on Windows (AC-PKG-07, 08, 09, 11, 12, 13, 25, 27, 28, 29, 31, 33).
 #
 # Pester 3.4 (Windows PowerShell 5.1) and Pester 5 (the windows-2025 runner): assertions are plain `throw`s, and
 # state lives in one hashtable, so the file runs the same under both. Run:
@@ -933,6 +933,20 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             $r = Invoke-Installer @('-Uninstall', '-Quiet', '-InstallDir', $sb.Install, '-StartMenuDir', $menu) $copy
             Assert-True ($r.Code -eq 0 -and -not (Test-Path $sb.Install) -and -not (Test-Path $sb.Uninstall)) "the older release's quiet uninstall: $($r.Out)"
         }
+    }
+
+    # AC-PKG-33: the decision by itself; that this computer passes, every other install here shows.
+    It 'says_what_the_system_lacks' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile($ctx.Installer, [ref]$null, [ref]$null)
+        $decide = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-SystemFault' }, $true)
+        Assert-True ($null -ne $decide) 'no Get-SystemFault in install.ps1'
+        . ([scriptblock]::Create($decide.Extent.Text))
+        foreach ($build in 19044, 19045, 20348, 26100) {
+            Assert-True (-not (Get-SystemFault $build 'AMD64')) "build $build is refused"
+        }
+        Assert-True ((Get-SystemFault 19043 'AMD64') -match 'too old .*build 19043.*22H2.*run this again') "19043: $(Get-SystemFault 19043 'AMD64')"
+        Assert-True ((Get-SystemFault 26200 'ARM64') -match 'ARM64.*Intel or AMD') "ARM64: $(Get-SystemFault 26200 'ARM64')"
+        Assert-True ((Get-SystemFault 26200 'x86') -match '64-bit') "x86: $(Get-SystemFault 26200 'x86')"
     }
 
     # AC-PKG-28
