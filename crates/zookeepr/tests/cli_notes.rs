@@ -350,9 +350,16 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
     let explain = |when: &str| json!({"worktree": set.worktree, "terminal": set.agent, "when": when});
     let (waits, now) = (explain("idle"), explain("now"));
     let before = watched(&set.inst);
+    // A Unix terminal shows what comes in. A Windows console takes the paste's escape as "erase the line" while the
+    // program reads by lines, so there the fake reads it key by key and says so.
     let asked = |inst: &Instance| {
         let out = ok(inst, &root, &["agent", "output", &set.agent]);
-        out["text"].as_str().unwrap().matches("Explain your changes").count()
+        let shown = if cfg!(windows) {
+            "asked-once"
+        } else {
+            "Explain your changes"
+        };
+        out["text"].as_str().unwrap().matches(shown).count()
     };
     let (app, inst, ctl) = (&mut set.app, &set.inst, &set.ctl);
     let late = thread::scope(|scope| {
@@ -361,6 +368,9 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
             (watched(inst) > before).then_some(())
         });
         assert_eq!(code_of(&again.call("changes.explain", waits.clone())), "conflict");
+        if cfg!(windows) {
+            ctl.send("wait input Explain your changes\nprint asked-once");
+        }
         again.ok("changes.explain", now.clone());
         wait_for("the request", PATIENCE, || (asked(inst) > 0).then_some(()));
         ctl.send("emit 7501 state=done app=claude-code");
