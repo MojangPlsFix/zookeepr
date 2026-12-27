@@ -80,3 +80,21 @@ administrator rights. Two PCs with Windows 11, both with the release candidate; 
 | Paste a picture and drop a file from `A`; add a project; the files sidebar | They arrive on `B`, and nothing opens on `A` by itself | | | | human-pending |
 | Smart App Control or another virus scan on `B` | It connects, or says why not | | | | human-pending |
 | Remove the server with "Also stop everything and remove zookeepr there", with and without zookeepr installed on `B` | Without: `%LOCALAPPDATA%\zookeepr` is gone. With: it stays, and the app says so | | | | human-pending |
+
+**Tried by an agent on 2026-12-27** (build 39c77491; one virtual Windows 11 Enterprise 25H2 with Secure Boot, TPM and the question for rights as
+Windows sets it; the real app, driven by mouse and keyboard; a second client over the home network). It replaces no row above.
+
+- **Setup:** the pasted text installed the server in 7 minutes and said what it opened. Pasted twice, it left one key. "No" to Windows changed nothing.
+- **Accounts:** a normal one with its password, an administrator with a key and with the hint. The agent of the administrator had the medium level and
+  got "Access is denied", while the login itself was elevated.
+- **One core, both sides:** joined in both directions. In a core from outside `cmdkey` cannot save a login; after `Restart it here` it can. The
+  button asked only while a program ran.
+- **Interruptions:** 45 s without network and 60 s with the whole machine paused: the same core and terminal, back 4 to 12 s after the PC answered.
+  A restart with nobody signed in: back after 34 s, the tab came again.
+- **Two versions:** the older client started the newer core that lay there; the older app at the desktop joined it and says to update.
+- **Work:** completion, project, worktree, files, changes, a pasted picture and a pasted file with an awkward name, the keys of a German keyboard.
+- **Default shell** `cmd`, Windows PowerShell and Git's bash. **Defender** with that day's signatures found nothing.
+- **Removal:** nothing of zookeepr was left in the profile; where it was installed it stayed, and the window said why.
+- **Smart App Control switched on blocks zookeepr** on a PC that did not know it yet, as our programs are not signed. The window says so now.
+
+Not seen: a Microsoft account, real sleep (that machine has none), Wi-Fi, dragging a file with the mouse, a real agent with a login.
