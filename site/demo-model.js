@@ -230,6 +230,7 @@ Demo.model = () => {
     panel: did(() => {
       S.panel = !S.panel;
       if (S.panel && narrow()) S.side = null;
+      if (!S.panel && small()) S.pop = null; // it hangs on the rail, which goes too
     }),
     tab: did((id) => {
       here().tab = id;
