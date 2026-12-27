@@ -146,7 +146,7 @@ impl RootView {
                     self.close_tab(&id, window, cx);
                 }
             }
-            TAB_REOPEN => self.reopen_tab(None, cx),
+            TAB_REOPEN => self.reopen_tab(None, window, cx),
             TAB_CLOSED => self.list_closed(),
             TAB_NEXT => self.cycle_tab(true, window, cx),
             TAB_PREV => self.cycle_tab(false, window, cx),

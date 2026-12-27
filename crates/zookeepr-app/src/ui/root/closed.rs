@@ -10,14 +10,19 @@ use crate::vm::palette::{Mode, Palette};
 use crate::vm::remove::{Notice, NoticeKind};
 
 impl RootView {
-    /// Asks the selected environment's core to open the closed tab `id` again, the last closed one without.
-    pub(super) fn reopen_tab(&mut self, id: Option<TerminalId>, cx: &mut Context<Self>) {
+    /// Asks the selected environment's core to open the closed tab `id` again, the last closed one without, behind a
+    /// pending tab as for a new one: keys typed until it exists wait in it, never reaching the previous tab's program.
+    pub(super) fn reopen_tab(&mut self, id: Option<TerminalId>, window: &mut Window, cx: &mut Context<Self>) {
         let zoom = self.ui.zoom_state().terminal;
         let Some(s) = self.session.as_mut() else { return };
         let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
-        s.envs[env].reopen_tab(id, grid);
-        cx.notify();
+        let Some(request) = s.envs[env].reopen_tab(id, grid) else {
+            return;
+        };
+        let key = s.pending.open_reopen(env, request, s.active.clone());
+        self.select_tab(Some(key), window, cx);
+        self.refresh_tabs(window, cx);
     }
 
     /// `tab.closed`: the list is asked for; it opens on the answer.

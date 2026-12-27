@@ -5,12 +5,18 @@ use zookeepr_proto::ids::TerminalId;
 
 use crate::vm::new_worktree::age;
 use crate::vm::palette::{Group, Lead, Line, PaletteItem};
+use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::tabs::Harness;
 
 /// What a row's key starts with; the closed tab's id follows.
 const ROW: &str = "closed:";
 /// What the window says when there is nothing to list.
 pub const NOTHING: &str = "There is no closed tab to reopen.";
+
+/// The notice for a tab the core did not open again.
+pub fn refused(message: &str) -> Notice {
+    Notice::new(NoticeKind::Error, format!("Could not reopen the tab: {message}"))
+}
 
 /// The rows of `tabs` at `now_ms`: the tab's title, its folder below, and how long ago it was closed.
 pub fn items(tabs: &[ClosedTab], now_ms: u64) -> Vec<PaletteItem> {

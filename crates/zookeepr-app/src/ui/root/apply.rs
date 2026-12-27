@@ -98,7 +98,6 @@ impl RootView {
             | Update::CloseRefused(_)
             | Update::Refused(_)
             | Update::ClosedTabs(_)
-            | Update::Reopened(_)
             | Update::FilePut { .. }) => {
                 if let Some(window) = window {
                     self.apply_shown(env, update, window, cx);
@@ -219,6 +218,7 @@ impl RootView {
             }
             Update::TerminalCreated { request, terminal } => {
                 // The pending tab becomes the terminal's: its view, focus and held keys stay.
+                let mut reopened = None;
                 if let Some(pending) = s.pending.take(env, request) {
                     // Start fresh: the failed tab it replaces goes now that the new agent exists.
                     if let Some(old) = pending.replaces.as_deref()
@@ -227,11 +227,22 @@ impl RootView {
                         s.envs[env].close_terminal(old);
                     }
                     s.mirrors.rename(&pending.key, &terminal);
-                    if s.active.as_deref() == Some(pending.key.as_str()) {
+                    let looking = s.active.as_deref() == Some(pending.key.as_str());
+                    if looking {
                         s.active = Some(terminal.clone());
                     }
+                    reopened = pending.reopen.then_some(looking);
                 }
-                if selected {
+                // A reopened tab may belong to another worktree: that one shows, unless the user has moved on.
+                if let Some(looking) = reopened {
+                    if looking
+                        && selected
+                        && let Ok(id) = terminal.parse()
+                    {
+                        self.show_focus(Focus::tab(env, id), window, cx);
+                    }
+                    self.refresh_tabs(window, cx);
+                } else if selected {
                     self.show_tab(Some(terminal), window, cx);
                     self.refresh_tabs(window, cx);
                 }
@@ -240,7 +251,10 @@ impl RootView {
                 if let Some(pending) = s.pending.take(env, request) {
                     // The notice belongs to the selected environment (cleared when another is selected).
                     if selected {
-                        self.notice = Some(crate::vm::remove::spawn_failed(pending.agent, &message));
+                        self.notice = Some(match pending.reopen {
+                            true => crate::vm::closed_tabs::refused(&message),
+                            false => crate::vm::remove::spawn_failed(pending.agent, &message),
+                        });
                     }
                     self.drop_pending(vec![pending], window, cx);
                 }
@@ -250,7 +264,6 @@ impl RootView {
                     self.show_closed(&tabs, window, cx);
                 }
             }
-            Update::Reopened(terminal) => self.show_focus(Focus::tab(env, terminal), window, cx),
             Update::ProjectAdded(id) => {
                 if selected {
                     self.feed_tree(env, cx);

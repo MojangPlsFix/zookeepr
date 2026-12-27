@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use zookeepr_proto::agent::AgentSpawned;
-use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
+use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
 use zookeepr_proto::handshake::{PROTO, Persistence};
@@ -294,7 +294,6 @@ impl EnvConn {
                     Pending::WorktreeList { project: None } => vec![Update::Projects],
                     Pending::Close { .. } => refused(TERMINAL_CLOSE, &err),
                     Pending::ClosedTabs => refused(TERMINAL_CLOSED, &err),
-                    Pending::Reopen => refused(TERMINAL_REOPEN, &err),
                     Pending::ResumeAll => refused(CORE_RESUME_ALL, &err),
                     Pending::Linger => self.lingers(Err(&err)),
                     Pending::Fire(CORE_RESTART) => self.restart_refused(&err),
@@ -487,7 +486,6 @@ impl EnvConn {
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
             Pending::Linger => self.lingers(Ok(value)),
             Pending::ClosedTabs => self.closed_listed(value),
-            Pending::Reopen => self.reopened(value),
             Pending::WorktreeCreate { branch } => match self.read::<WorktreeCreated>(value) {
                 Ok(done) => {
                     self.upsert_worktree(done.worktree.clone());

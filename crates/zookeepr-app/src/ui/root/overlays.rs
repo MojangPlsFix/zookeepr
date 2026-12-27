@@ -114,7 +114,7 @@ impl RootView {
     /// A chosen palette row that is not an action: a worktree jump or a program for a new tab.
     pub(super) fn pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(tab) = closed_tabs::of_row(key) {
-            self.reopen_tab(Some(tab), cx);
+            self.reopen_tab(Some(tab), window, cx);
             return true;
         }
         if let Some(worktree) = jump::worktree_of(key) {
