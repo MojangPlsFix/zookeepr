@@ -517,8 +517,10 @@ pub fn settle(driver: &mut Driver) {
             let with_status = worktrees.iter().filter(|w| w.status.is_some()).count();
             // An open new-worktree step is shown once `worktree.branches` answered (slower with per-call git on
             // Windows than the steps that open it).
-            // A `tab.close` step is decided once its `terminal.list` read answered (slower on Windows).
-            let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending()) || r.close_checking();
+            // A `tab.close` or quit step is decided once its `terminal.list` read answered (slower on Windows).
+            let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending())
+                || r.close_checking()
+                || r.quit_reading();
             let files = r.files_hub().read(cx).files().at_rest();
             let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
             // An open Agents page has its answers: no section reading, no action in flight, the versions known.

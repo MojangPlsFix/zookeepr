@@ -44,6 +44,11 @@ fn stake(s: &Session, cx: &gpui::App) -> Stake {
 }
 
 impl RootView {
+    /// `Quit zookeepr` was chosen and its question is not up yet: it reads which programs run.
+    pub fn quit_reading(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.asking.is_some())
+    }
+
     /// The palette's `core.stop` and the tray's item, with or without a window: quits, after the question about what would
     /// be lost when something is.
     pub fn quit(&mut self, cx: &mut Context<Self>) {

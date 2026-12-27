@@ -116,9 +116,11 @@ fn real_daemon_keys_typed_while_a_tab_reopens_reach_only_it() {
     app.wait("the tab that stays", |a| active(a).as_deref() == Some(kept.as_str()));
     home.cli(&["terminal", "close", &closed, "--force"], &[]);
     app.driver.keys("ctrl-shift-r");
+    // Pending, or the reopened one already: the core may answer before the key's frame is done.
+    let now = active(&mut app);
     assert!(
-        active(&mut app).is_some_and(|t| t.starts_with("pending:")),
-        "a pending tab at once"
+        now.as_deref().is_some_and(|t| t != kept),
+        "another tab at once: {now:?}"
     );
     app.driver.type_text("echo held-$((40+2))").keys("enter");
     app.wait("the typed keys in the reopened tab", |a| {
