@@ -89,6 +89,8 @@ impl RootView {
             match stroke.key.as_str() {
                 "enter" | "escape" => hands.came(),
                 "space" if !texts => hands.acted(),
+                // Going from one of its buttons to the next writes nothing.
+                "tab" | "up" | "down" | "left" | "right" | "home" | "end" => hands.acted(),
                 _ => hands.wrote(now, None),
             }
             return;

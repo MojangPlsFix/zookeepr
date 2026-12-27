@@ -304,7 +304,7 @@ fn a_command_takes_no_key_of_a_password() {
     app.driver.type_text("2").keys("enter");
     assert_eq!(got(caller), (Some(0), "hunter2\n".into()));
     assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), tab);
-    assert!(!app.screen().unwrap_or_default().contains("ter"));
+    assert!(!app.screen().expect("the shell").contains("ter"));
     job.end(&mut app);
 }
 
