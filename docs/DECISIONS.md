@@ -3179,3 +3179,10 @@ options with the value in the same word; claude `--settings`, `--setting-sources
 the gate), omp `--config` and `--only-mcp`. All are repeated as typed, or the agent is not resumed. Not seen, and so not
 repeated: environment variables set in front of the command (`OPENCODE_PERMISSION=…`, `CODEX_HOME=…`) and settings in
 files the program reads by itself. A shell alias is seen, as the program gets its arguments.
+
+## A restart or crash of the core, for lines and waits (agent, 2026-12-27)
+
+- After a crash the half-typed line is read from the restored screen (text in the shell's marked input area), so a
+  message still waits for it. Known and left: without shell integration and in an agent's own input nothing says it.
+- `terminal wait` and `agent wait` whose core went away ask the next one again for the time left, for up to 30 s of
+  looking; they start no core, so after `Quit zookeepr` they end with `unavailable`.

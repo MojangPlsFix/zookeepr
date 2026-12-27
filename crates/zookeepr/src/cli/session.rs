@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
@@ -18,7 +18,7 @@ use zookeepr_proto::handshake::{Caller, Handshake, Hello, Role};
 use zookeepr_proto::layout::{Env, Layout};
 use zookeepr_proto::msg::{Request, decode_daemon_msg};
 
-use super::args::Call;
+use super::args::{Call, WAIT_TIMEOUT_S};
 use super::outcome::{self, DEADLINE_HOOK, Inbound, Opening, REQUEST_ID};
 use crate::core::info::{PROTO_HOOK, VERSION, proto_override};
 use crate::ipc::daemon::hook;
@@ -28,6 +28,9 @@ use crate::ipc::{bridge_plan, launch};
 fn unavailable(message: impl Into<String>) -> ErrorBody {
     ErrorBody::new(ErrorCode::Unavailable, message)
 }
+
+/// How long a wait that lost its core looks for the next one before it says so.
+const SUCCESSOR: Duration = Duration::from_secs(30);
 
 /// The framed `hello` and the framed request.
 fn opening(call: &Call, caller: Caller) -> Result<(Vec<u8>, Vec<u8>), ErrorBody> {
@@ -94,8 +97,11 @@ fn read_loop(sock: impl Read, tx: &Sender<Inbound>, answered: &AtomicBool) {
 /// never served it (a killed core's listener, `launch::policy::relaunches`): the launcher runs again and `hello`
 /// goes to the core it finds or starts, under the same deadline. Sending the request with `hello` instead would
 /// let a core that recorded it and died before its first byte have it run again by its successor.
+///
+/// A wait only reads, so one whose core went away (`core restart`) is asked again of the next core, for the time it
+/// has left.
 pub fn call(layout: &Layout, call: &Call, caller: Caller, exe: &Path) -> Result<Value, ErrorBody> {
-    let (hello, request) = opening(call, caller)?;
+    let (hello, mut request) = opening(call, caller.clone())?;
     let env = launch::caller_env();
     let deadline = outcome::deadline_override(hook(DEADLINE_HOOK).as_deref(), super::deadline::deadline_for(call));
     let start = Instant::now();
@@ -104,8 +110,20 @@ pub fn call(layout: &Layout, call: &Call, caller: Caller, exe: &Path) -> Result<
         let got = conn.rx.recv_timeout(deadline.saturating_sub(start.elapsed()));
         match outcome::opening(got, conn.answered.load(Ordering::Acquire), start.elapsed()) {
             Opening::Send => {
-                write(&mut conn.sock, &request)?;
-                return outcome::await_reply(&conn.rx, call.method, start, deadline);
+                let mut asked = write(&mut conn.sock, &request)
+                    .and_then(|()| outcome::await_reply(&conn.rx, call.method, start, deadline));
+                loop {
+                    let cut = matches!(&asked, Err(err) if err.code == ErrorCode::Unavailable);
+                    if !cut || !matches!(call.method, "terminal.wait" | "agent.wait") {
+                        return asked;
+                    }
+                    let Some(mut next) = successor(layout, &env, &hello, start, deadline) else {
+                        return asked;
+                    };
+                    (_, request) = opening(&remaining(call, start.elapsed()), caller.clone())?;
+                    asked = write(&mut next.sock, &request)
+                        .and_then(|()| outcome::await_reply(&next.rx, call.method, start, deadline));
+                }
             }
             Opening::Relaunch => {
                 // The old core is still going away: give it a poll interval, as the launcher's own waits do.
@@ -116,6 +134,35 @@ pub fn call(layout: &Layout, call: &Call, caller: Caller, exe: &Path) -> Result<
             Opening::TimedOut => return Err(outcome::timeout(call.method, deadline, None)),
         }
     }
+}
+
+/// `call` with the seconds of its wait that are left after `elapsed`.
+fn remaining(call: &Call, elapsed: Duration) -> Call {
+    let mut params = call.params.clone();
+    let wait = params["timeout_s"].as_u64().unwrap_or(WAIT_TIMEOUT_S);
+    params["timeout_s"] = wait.saturating_sub(elapsed.as_secs()).into();
+    Call {
+        method: call.method,
+        params,
+    }
+}
+
+/// A connection to the core that took the place of one that went away, its `hello` answered. Nothing is started here:
+/// after `Quit zookeepr` there is none, and it stays so. `None` when none answers in time.
+fn successor(layout: &Layout, env: &Env, hello: &[u8], start: Instant, deadline: Duration) -> Option<Conn> {
+    let lost = Instant::now();
+    while lost.elapsed() < SUCCESSOR && start.elapsed() < deadline {
+        thread::sleep(launch::policy::POLL);
+        let Ok(sock) = launch::connect_socket(env, &layout.socket) else {
+            continue;
+        };
+        if let Ok(conn) = open_on(sock, hello)
+            && let Ok(Ok(_)) = conn.rx.recv_timeout(deadline.saturating_sub(start.elapsed()))
+        {
+            return Some(conn);
+        }
+    }
+    None
 }
 
 /// One connection: its socket's writing side, the reader thread's messages, and whether the core sent a byte.
@@ -137,7 +184,11 @@ fn write(sock: &mut impl Write, bytes: &[u8]) -> Result<(), ErrorBody> {
 
 /// Connects through the launcher, sends `hello` and starts the reader thread.
 fn connect(layout: &Layout, env: &Env, exe: &Path, hello: &[u8]) -> Result<Conn, ErrorBody> {
-    let mut sock = launch::connect(layout, env, exe).map_err(|err| err.body())?;
+    open_on(launch::connect(layout, env, exe).map_err(|err| err.body())?, hello)
+}
+
+/// Sends `hello` on `sock` and starts the reader thread.
+fn open_on(mut sock: Stream, hello: &[u8]) -> Result<Conn, ErrorBody> {
     write(&mut sock, hello)?;
     let reader = platform::sys_try_clone(&sock).map_err(|err| unavailable(format!("cannot read the core: {err}")))?;
     let (tx, rx) = mpsc::channel();
