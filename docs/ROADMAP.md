@@ -773,9 +773,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A frozen holder or core fails or delays calls until it runs again.
   - On a disk that is full at start, the error names the socket, not the program copy that could not be written.
   - The first `+` or `Ctrl+Shift+T` after a restart of the core opens a plain shell until the login `PATH` is known.
-  - A notice that begins with a branch has its first letter in a capital: `Mouse-wt has 1 commit…`.
   - Keys typed while the core restarts are lost, as AC-STATE-08 says; with quick typing that is two or three characters.
-  - `Restart core` takes some seconds without a sign when the new core cannot start: five attempts a minute.
   - An app with a core from before alpha 7's comments kept their text saves them by their line numbers alone; only unreleased builds are such.
   - Each file with a note on its old side costs one `diff --raw` of the repository per `changes.notes`.
   - nushell and tcsh give no login `PATH`: each needs a probe of its own, and tcsh has no login run with a command.

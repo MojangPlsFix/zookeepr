@@ -79,7 +79,7 @@ mod tests {
         let (kept, at) = meant("one\n", 2, 2, &said).unwrap();
         assert_eq!(
             (kept, at),
-            (said.clone(), None),
+            (said, None),
             "gone: with the words it had, though the file is shorter"
         );
         let bad = |code: &[&str], first, last| {
