@@ -1155,6 +1155,7 @@ mutants-filter-check: _mutants-tools
 mutants-selftest:
     #!/usr/bin/env bash
     set -euo pipefail
+    {{ python }} ci/mutants-plan.py --selftest
     for t in ci/tests/mutants_*.sh; do
         echo "== $t"
         bash "$t"

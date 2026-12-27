@@ -28,8 +28,8 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 - [ ] CI on `main` is green for the merge commit. Watch it too, not only the slow gates.
 - [ ] Then start the nightly on `main`: `gh workflow run e2e-nightly.yml --ref main`. The release reuses a run of the tagged
       commit.
-- [ ] The last Saturday's `mutants-weekly.yml` on `main` is green and at most 10 days old. If not, start it too: about two hours
-      on every hosted runner, so other CI queues behind it.
+- [ ] The last Saturday's `mutants-weekly.yml` on `main` is green and at most 10 days old. If not, start it too: about an hour
+      on twelve of the twenty hosted runners.
 - [ ] Merge nothing until the tag is pushed, or tag the exact commit the nightly tested.
 - [ ] Green: tag that commit (annotated), push the tag, watch `release.yml`.
 - [ ] Verify what users get: the release is the latest, its files match `SHA256SUMS`, and both one-line install URLs
@@ -42,7 +42,7 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 | `linux`, `windows` | `just dist`, `just no-test-hooks`, the size budgets (`just size-check`; over budget: find what grew, only the user raises one), the artifact manifest; on Windows the import check and `--smoke` |
 | `smoke-linux` | The package runs on Ubuntu 22.04 with the documented packages |
 | `e2e-gate` | The tagged commit's nightly jobs are green (`e2e-*`, `int-*-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`; not `flake-hunt`), and a stable tag has its WSL2 record |
-| `mutation-gate` | The last weekly mutation run (of an ancestor of the tag, at most 10 days old) or one of the tagged commit: every shard job succeeded and has a result with a good baseline, at least 90 % of mutants are caught, plus the skips check |
+| `mutation-gate` | The last weekly mutation run (of an ancestor of the tag, at most 10 days old) or one of the tagged commit: every shard job succeeded and has a good baseline and a result for each of its mutants, at least 90 % are caught of the critical modules and of the week's third of the others, plus the skips check |
 
 ## When it fails
 

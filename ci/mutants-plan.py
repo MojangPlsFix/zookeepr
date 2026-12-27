@@ -4,7 +4,7 @@
   python3 ci/mutants-plan.py --shard K/N --part P/M --out DIR [--list FILE]
   python3 ci/mutants-plan.py --selftest
 
-Every mutant of the modules in ci/mutants-critical.txt, and of the others the part P of M: a new part each week, so that each
+Every mutant of the critical modules (WHOLE), and of the others the part P of M: a new part each week, so that each
 mutant is reached within M weeks. A mutant's part comes from what it changes, not from its line, so that it stays in it
 while code above it moves. The mutants stay in source order and are cut into N shards of about the same time (SECONDS), since
 what a shard tests next to each other compiles faster and a crate costs its first build once per shard.
@@ -25,7 +25,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CRITICAL = ROOT / "ci/mutants-critical.txt"
+WHOLE = ("ci/mutants-critical.txt", "ci/mutants-weekly.txt")
 CONFIG = ROOT / ".cargo/mutants.toml"
 
 # Seconds of one of two workers on a hosted runner: per mutant, and for a crate's first build in a shard. Only the ratios matter.
@@ -41,7 +41,7 @@ def glob_regex(glob: str) -> str:
 def critical_files(text: str) -> re.Pattern:
     globs = [g for line in text.splitlines() if (g := line.split("#")[0].strip())]
     if not globs:
-        raise SystemExit("mutants-plan: ci/mutants-critical.txt names no module")
+        raise SystemExit(f"mutants-plan: {' and '.join(WHOLE)} name no module")
     return re.compile("|".join(map(glob_regex, globs)))
 
 
@@ -163,7 +163,7 @@ def main() -> int:
     a = args.parse_args()
     listing = a.list.read_text() if a.list else subprocess.run(
         ["cargo", "mutants", "--list", "--json"], check=True, capture_output=True, text=True).stdout
-    p = plan(json.loads(listing), critical_files(CRITICAL.read_text()), *a.shard, *a.part)
+    p = plan(json.loads(listing), critical_files("\n".join((ROOT / f).read_text() for f in WHOLE)), *a.shard, *a.part)
     if not p["mutants"]:
         sys.exit(f"mutants-plan: nothing left for shard {p['shard']} of {p['shards']}: use fewer shards")
     (a.out / "plan.json").write_text(json.dumps(p))

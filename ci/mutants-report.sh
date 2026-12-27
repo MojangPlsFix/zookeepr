@@ -74,7 +74,7 @@ if ((shards)); then
     done
     plans=$(for f in "${files[@]}"; do cat "$(dirname "$f")/plan.json"; done | jq -s --argjson n "$shards" '{
         one: (map({shards, part, parts, total, critical, sampled}) | unique | length == 1),
-        all: (map(.shard) | sort == [range($n)]) and .[0].shards == $n,
+        all: ((map(.shard) | sort == [range($n)]) and .[0].shards == $n),
         complete: (([.[].mutants[].name] | length) as $l | ($l == ([.[].mutants[].name] | unique | length)) and $l == .[0].critical + .[0].sampled),
         part: .[0].part, parts: .[0].parts, total: .[0].total}') || refuse "a plan.json is unreadable"
     jq -e '.one and .all and .complete' <<<"$plans" >/dev/null || refuse "the shards are not one run's: their plans do not add up"

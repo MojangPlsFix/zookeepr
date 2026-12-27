@@ -1,6 +1,7 @@
 # The modules where a wrong decision hurts: the mutation run of a pull request (`mutants-pr` in ci.yml) and of
 # `just mutants-diff` covers these, and a missed mutant in their changed lines fails it (DECISIONS 2026-12-25 "Development
-# speed"). The rest of the scope of .cargo/mutants.toml is judged by the weekly full run (mutants-weekly.yml, 90 %).
+# speed"). The weekly run (mutants-weekly.yml, 90 %) tests them whole, with ci/mutants-weekly.txt, and a third
+# of the rest of the scope of .cargo/mutants.toml, another each week.
 # One glob per line, read by ci/mutants-critical-diff.sh; what .cargo/mutants.toml excludes stays excluded.
 # `just mutants-scope-check` fails on a glob that names no mutated file.
 
