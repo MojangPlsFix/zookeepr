@@ -615,7 +615,7 @@ fn provider_names_ids_and_icons() {
     assert_eq!(Provider::ALL.map(provider_name), ["Claude", "Codex", "Copilot"]);
     assert_eq!(
         Provider::ALL.map(provider_icon),
-        [Icon::Claude, Icon::Codex, Icon::Copilot]
+        [Icon::Claude, Icon::OpenAi, Icon::Copilot]
     );
 }
 

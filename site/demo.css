@@ -12,14 +12,32 @@ noscript strong { color: var(--fg-strong); font-weight: 500; }
 .points button { appearance: none; background: none; border: 0; border-top: 1px solid transparent; margin-top: -1px; padding: 14px 0; cursor: pointer; color: var(--muted); font: 500 14px/1.35 var(--ui); text-align: left; scroll-margin-top: 24px; }
 .points button:hover, .points button[aria-selected="true"] { color: var(--fg-strong); }
 .points button[aria-selected="true"] { border-top-color: var(--fg-strong); }
-.caption { padding: 14px 0 14px; }
+.points button[aria-selected="true"] { cursor: default; }
+.points .i { display: none; width: 12px; height: 12px; margin-left: 6px; color: var(--muted); }
+.points .done .i { display: inline-block; }
+.caption { padding: 14px 0 8px; }
 #stage-title { color: var(--fg-strong); font-weight: 500; font-size: 20px; line-height: 1.25; letter-spacing: -0.015em; }
 #stage-say { margin-top: 4px; color: var(--muted); }
-.now { display: flex; gap: 20px; min-height: 26px; }
-#stage-cue { flex: 1; color: var(--fg-strong); }
-.now button { appearance: none; background: none; border: 0; padding: 0; color: var(--muted); font: 400 14px/26px var(--ui); cursor: pointer; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
-.now button:hover { color: var(--fg-strong); }
+.now { display: flex; align-items: center; gap: 16px; min-height: 46px; padding-bottom: 12px; }
+#stage-cue { color: var(--fg-strong); font-size: 17px; line-height: 1.35; }
+#stage-cue .step { margin-right: 10px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+#next { background: var(--fg-strong); border-color: var(--fg-strong); color: #000; height: 34px; padding: 0 14px; font-size: 14px; }
+#next:hover { background: #fff; color: #000; }
+#reopen, #start-over { appearance: none; background: none; border: 0; padding: 0; color: var(--muted); font: 400 14px/26px var(--ui); cursor: pointer; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+#next ~ #reopen:not([hidden]), #reopen[hidden] + #start-over { margin-left: auto; }
+#reopen:hover, #start-over:hover { color: var(--fg-strong); }
 .now [hidden] { display: none; }
+
+/* The one thing to press next: a ring that breathes, rests, and comes back. */
+[data-ring]:not(.pl) { position: relative; }
+.frame .tray[data-ring], .frame .toast[data-ring] { position: absolute; }
+.frame .tray[data-ring] { position: relative; }
+[data-ring]::after { content: ""; position: absolute; z-index: 2; inset: 0; border: 2px solid var(--blocked); border-radius: 4px; pointer-events: none; opacity: 0.4; }
+[data-ring="go"]::after { animation: breathe 2s ease-in-out 4; }
+[data-ring][data-near]::after, [data-ring]:focus-visible::after { animation: none; opacity: 1; }
+#next[data-ring]::after, .copy[data-ring]::after { inset: -4px; border-radius: 7px; }
+.frame .pl[data-ring] { opacity: 1; }
+@keyframes breathe { 0%, 100% { opacity: 0.3; } 45%, 55% { opacity: 1; } }
 
 .frame { position: relative; height: 580px; border: 1px solid var(--line-strong); border-radius: 8px; overflow: hidden; background: var(--bg); font: 400 13px/1.25 var(--ui); color: var(--fg); cursor: default; touch-action: pan-y pinch-zoom; }
 /* It has the focus only when what had it is gone; the next key goes on from there. */
@@ -233,8 +251,13 @@ noscript strong { color: var(--fg-strong); font-weight: 500; }
   .points button[aria-selected="true"]::before { background: var(--fg-strong); border-color: var(--fg-strong); }
   .caption { padding-top: 0; }
   #stage-say { min-height: 98px; }
-  .now { flex-wrap: wrap; align-content: start; height: 56px; gap: 0 20px; }
-  #stage-cue { flex: 1 0 100%; }
+  #stage-window { display: flex; flex-direction: column; }
+  /* The words and Next stand below the window, where the thumb is. */
+  .now { order: 2; flex-wrap: wrap; align-content: start; height: 104px; padding: 12px 0 0; gap: 8px 20px; }
+  #stage-cue { flex: 1 0 100%; font-size: 16px; min-height: 22px; }
+  #next { height: 40px; }
+  .points .done::before { background: var(--line-strong); }
+  .points .i { display: none !important; }
   .frame { height: 500px; }
   .panel { flex: 1; width: auto; border-right: 0; }
   .panel .in { width: 100%; }
@@ -250,5 +273,9 @@ noscript strong { color: var(--fg-strong); font-weight: 500; }
 }
 @media (max-width: 379px) {
   #stage-say { min-height: 148px; }
-  .now { height: 80px; }
+  .now { height: 126px; }
 }
+@media (prefers-reduced-motion: reduce) {
+  [data-ring]::after { opacity: 1; }
+}
+.picker .q { display: flex; align-items: center; justify-content: space-between; }

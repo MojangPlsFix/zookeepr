@@ -9,9 +9,9 @@
 # the two test gates) fails its job, and `publish` needs every job, so no release is created.
 # The gates judge the nightly runs of the tagged commit (ci/release-gate.py; a run is dispatched when there is none and
 # waited for, so a gate can take hours; a dry run on a branch does the same for the branch's commit). `mutation-gate`:
-# every skip has its reason, the 12 shard jobs of mutants-weekly.yml succeeded, and ci/mutants-report.sh (caught +
+# every skip has its reason, all shard jobs that mutants-weekly.yml has today succeeded, and ci/mutants-report.sh (caught +
 # timeout over caught + timeout + missed, >= 90 % of the critical modules and of the week's part of the others) judges their
-# results: all 12 readable with a successful baseline and a result for every mutant they were given. `e2e-gate`: e2e-linux-full, e2e-windows-full, e2e-wsl (WSL1), int-linux-full,
+# results: all readable with a successful baseline and a result for every mutant they were given. `e2e-gate`: e2e-linux-full, e2e-windows-full, e2e-wsl (WSL1), int-linux-full,
 # int-windows-full, systemd-linux, offline-guard, git-matrix and shell-matrix are green, and a stable tag's commit has a passing WSL2 record (the note refs/notes/e2e-wsl2 of `just win-e2e-wsl2`); a pre-release
 # without one publishes and its release notes say so (DECISIONS 2026-12-17). The e2e-report.md stays an artifact of the
 # run; the release body gets one line on it (AC-PKG-06). Builds are clean (no Rust cache) with the

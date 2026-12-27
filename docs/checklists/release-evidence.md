@@ -49,19 +49,16 @@ list of requirements on purpose (DECISIONS "The website"); those stand in the RE
 | "Install zookeepr from … and read its skill." | README "For an agent that installs it" |
 | The picture without JavaScript | `just site-assets shots` (scene `s-site`) |
 
-"In good company", read on 2026-12-27:
+"Thank you", read on 2026-12-27:
 
 | Claim | Source |
 |---|---|
-| Orca: an IDE; it has an editor, chat and browser | <https://orca.dev/>, <https://orca.dev/docs> |
-| Learned from Orca: projects and worktrees; comments on the changes | DECISIONS D1; "Files and changes in a sidebar", <https://orca.dev/docs/review/annotate-ai-diff> |
-| Herdr: agents in split panes; every part can be changed | <https://github.com/herdrdev/herdr-app>; <https://herdr.dev/>, "Your agent can change any part of it" |
-| Learned from Herdr: which agent needs you; terminals that keep running | PLAN "What we take" (its sidebar and the order blocked, done, working, idle) and "PTY holder now"; `core/holder_proto.rs`, `ipc/holder/serve.rs` |
-| Some of our terminal code is Herdr's | `THIRD-PARTY-NOTICES`, the files with "Derived from herdr-…" |
-| Rex: apps for Mac, Windows (beta), iPhone and iPad | <https://www.superlogical.com/rex>, <https://www.superlogical.com/rex/download> |
-| Learned from Rex: keys, waiting, options on resume | `research/ideas-rex.md` §1, points 1 to 3; DECISIONS "What we take from Rex, Pi roam and Herdr", 1, 2 and 4 |
-| Our terminal engine is Ghostty's | libghostty-vt, `THIRD-PARTY-NOTICES` |
-| zookeepr: one layout; files and changes to read and comment on; no editor, chat or browser | DECISIONS D2, README "Features" |
+| Herdr: who is waiting | PLAN "What we take" (its sidebar and the order blocked, done, working, idle) |
+| Some of our terminal code comes from Herdr | `THIRD-PARTY-NOTICES`, the files with "Derived from herdr-…" |
+| Orca: worktrees side by side, comments on a change | DECISIONS D1; "Files and changes in a sidebar", <https://orca.dev/docs/review/annotate-ai-diff> |
+| Rex: agents that use a terminal themselves | `research/ideas-rex.md` §1, points 1 to 3; DECISIONS "What we take from Rex, Pi roam and Herdr" |
+| The three logos, only scaled | `assets/logo.svg` in herdrdev/herdr; `resources/build/icon.png` in stablyai/orca; `Logos/rex-icon.png` in <https://blob.superlogical.com/public/Press-Kit/PressKit.zip> |
+| Ghostty's engine runs in every terminal | libghostty-vt, `THIRD-PARTY-NOTICES` |
 
 ## Alpha 7: a Windows PC as a server
 
@@ -95,6 +92,13 @@ Windows sets it; the real app, driven by mouse and keyboard; a second client ove
 - **Work:** completion, project, worktree, files, changes, a pasted picture and a pasted file with an awkward name, the keys of a German keyboard.
 - **Default shell** `cmd`, Windows PowerShell and Git's bash. **Defender** with that day's signatures found nothing.
 - **Removal:** nothing of zookeepr was left in the profile; where it was installed it stayed, and the window said why.
-- **Smart App Control switched on blocks zookeepr** on a PC that did not know it yet, as our programs are not signed. The window says so now.
+- **Smart App Control switched on blocks zookeepr**, as our programs are not signed. Over SSH the window says so. With the README's command on a
+  Windows that never had zookeepr: the script itself runs; then Windows refuses `zookeepr-app.exe`, or lets it pass and refuses its `ghostty-vt.dll`
+  (box "Bad Image", 0xc0e90002), or `zookeepr.exe`; event 3077 names each. The same for the released alpha 6 and for a build of that day.
+  The installer of alpha 6 ends with "installed" and, in the case of the DLL, "started"; the new one tries both programs first, names the reason and
+  leaves nothing behind.
+- **How to test that:** "On" in the registry is not enough. The state may say On while Windows still lets every program pass, also for a minute after a
+  restart. A run counts only when a small program compiled on the spot is blocked right before it. What made it so: current signatures,
+  `MpCmdRun -RemoveDefinitions -DynamicSignatures`, `VerifiedAndReputablePolicyState` 1, restart. `CI\TestFlags` 0x300 logs what passes (3090).
 
 Not seen: a Microsoft account, real sleep (that machine has none), Wi-Fi, dragging a file with the mouse, a real agent with a login.

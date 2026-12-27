@@ -45,8 +45,12 @@ Fonts, embedded unmodified:
 
 Chrome icon SVGs (crates/zookeepr-app/assets/icons/*.svg): glyph outlines exported unmodified from the Symbols Nerd
 Font Mono 3.5.1 file above (codicons CC-BY-4.0, Devicons MIT, Font Logos Unlicense, Font Awesome Free CC-BY-4.0,
-Material Design Icons Apache-2.0), under the same licence texts. opencode.svg alone is drawn by hand, after the mark of
-OpenCode (https://github.com/anomalyco/opencode, MIT, Copyright (c) 2025 opencode); no other icon source is used.
+Material Design Icons Apache-2.0), under the same licence texts. Three are drawn by hand, after the marks of the programs:
+opencode.svg (https://github.com/anomalyco/opencode, MIT, Copyright (c) 2025 opencode), pi.svg
+(https://github.com/earendil-works/pi, MIT, Copyright (c) 2026 Earendil Inc.) and omp.svg
+(https://github.com/can1357/oh-my-pi, MIT, Copyright (c) 2025 Mario Zechner, 2025-2026 Can Bölük, 2026 Stencil Labs, Inc.);
+env_windows.svg is four squares drawn by hand after the mark of Windows (a trademark of Microsoft). codex.svg is the outline from
+LobeHub's icons (https://github.com/lobehub/lobe-icons, MIT, Copyright (c) 2023 LobeHub). No other icon source is used.
 
 Website (site/, published with GitHub Pages; not part of the release archives): Geist 1.900 and JetBrains Mono 2.304
 as the upstream WOFF2 files of the release archives named in licenses/fonts.toml (Geist[wght].woff2 as

@@ -346,10 +346,10 @@ fn terminal(
             result(request, shared.terminals.put_file(&params))
         }),
         TermOp::PutPart(params) => {
-            // On the reader, whose end drops it: a part that is carried out later finds none and leaves nothing.
-            terminals.start_upload(id, &params);
+            // On the reader, whose end drops it: a part that is carried out later is refused and leaves nothing.
+            let upload = terminals.upload_of(id, &params);
             offload((id, request), queue, shared, work, move |shared| {
-                result(request, shared.terminals.put_part(id, &params))
+                result(request, shared.terminals.put_part(id, upload, &params))
             })
         }
         TermOp::Detached => reply(queue, result(request, Ok(terminals.detached()))),

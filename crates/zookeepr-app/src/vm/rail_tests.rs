@@ -1,6 +1,5 @@
 use super::*;
 use crate::icons::Icon;
-use crate::vm::usage::provider_icon;
 
 fn spec() -> toml::Table {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
@@ -99,9 +98,6 @@ fn metrics_and_icons_equal_ui_spec() {
     assert_eq!(EnvIcon::Ubuntu.icon(), Some(Icon::EnvUbuntu));
     assert_eq!(EnvIcon::Arch.icon(), Some(Icon::EnvArch));
     assert_eq!(EnvIcon::Linux.icon(), Some(Icon::EnvLinux));
-    for provider in Provider::ALL {
-        assert_eq!(provider_icon(provider).key(), provider_id(provider), "{provider:?}");
-    }
     assert_eq!(GROUP_SPACING, 12.0, "c3-main.png: 12 px between two groups");
 }
 

@@ -2700,11 +2700,10 @@ app needs of the core, research/refactor-2026-12.md W3.)
   Which agent needs you, its changes and the answer on the line, work that survives, one window for all systems, agents that use
   zookeepr, and the limits of the plans. The README's first screen follows the same rule.
 - **[user]** (2026-12-27) "maybe add rex instead of tmux, since herdr is already tmux with agent support? … feels like a dick measuring
-  contest. maybe like an homage to them and what differs them to us": **"In good company" instead of a comparison.** Herdr, Orca and Rex
-  each get what they are, what we learned from them and what our way is, with thanks to Herdr, Ghostty and tmux. No table, ticks or
-  numbers, nothing at their cost, and no thanks for what came from somewhere else (sources: `checklists/release-evidence.md`). The README speaks of them in the same way.
-- **[user]** (2026-12-27) "maybe mention that for orca we focus on simplicity but keeping the structure like the projects for multi
-  project handling. so maybe tell the user what we take from them and what not": each has "Learned from it" and "Our way".
+  contest. maybe like an homage to them and what differs them to us": a thank you, not a comparison. It first said for
+  each what we learned and what our way is; the user found that odd, so it is **plain thanks** to Herdr, Orca, Rex, Ghostty and
+  tmux, and nothing about us. Herdr, Orca and Rex stand with their logos, unchanged and small. **Ghostty's logo is never used**: its maintainers
+  allow it to nobody (<https://github.com/ghostty-org/ghostty/discussions/10272>). Sources: `checklists/release-evidence.md`. The README says the same.
 - **[user]** (2026-12-27) "the page is too long, maybe we can show the features too in like a presentation style … more interactive, like
   simulating it": **one window that can be used, with six points**, instead of a list of features. It plays by itself
   once, an agent that asks, and then waits. It shows nothing the app cannot do, in the app's own words, icons and colours.
@@ -2713,6 +2712,10 @@ app needs of the core, research/refactor-2026-12.md W3.)
   show.** One state (`site/demo-model.js`) that every click changes, drawn without replacing what stands (`demo-view.js`); the points only bring
   the window to the right place (`demo.js`). What has a pointer does something, and what is not built has none. The raw look (marker,
   dots, loose windows) was tried and left: commit `754eabef`.
+- **[user]** (2026-12-27) "it should at least hint better what to click? also the tabs should be able to move? Like a clickthrough.":
+  **a guide that never locks anything.** One ring marks the next useful thing to press, the line above says it in words, and each point is
+  a story of a few clicks that ends with `Next`. Nothing moves on by itself. After a detour the ring waits and then marks the way back.
+- **[user]** (2026-12-27) The header has the name and `Star on GitHub`, no chapters: the page is too short for them. No count of stars, no request.
 - (agent, 2026-12-27) **An agent can install zookeepr**: one sentence to copy, and the README tells the agent what to run and to ask first.
 - **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
   this one address, and it and AC-COPY-06 no longer refuse `example.com`; `alex`, `user@` and the like stay refused.
@@ -3200,6 +3203,15 @@ From the second review: what an agent brought to the front took the user's next 
 - A click on a notification or in the tray, a second start of the app and going to its window are his doing like a click inside it.
 - **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.
 - A list of more than 5,000 changed files has no line count anywhere: a part of it was shown as the whole.
+
+## Pi and omp have their own marks (user, 2026-12-27)
+
+Both stood under the icon font's general π (`md-pi`, `md-pi_box`), which neither uses. Their assets are now drawn after the marks on
+https://pi.dev and https://omp.sh, in one colour like every chrome icon, as OpenCode's is; amends D28. The website uses the same outlines.
+All other marks were then held against the originals: Windows had the slanted one from before Windows 11 and is drawn as four squares now.
+Claude, OpenAI, Copilot, OpenCode, Ubuntu, Arch and Tux were right. Codex as an agent (tabs, lists, choosers) has its own mark, the cloud with
+`>_`; its usage keeps OpenAI's, which people know as the account that the limits belong to.
+
 ## Which forms of a restriction count (agent, 2026-12-27)
 
 Second review. Besides the tool and sandbox flags: codex `-c`/`--config` of a permission key (`sandbox_mode`,

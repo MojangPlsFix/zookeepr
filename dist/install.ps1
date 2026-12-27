@@ -383,7 +383,10 @@ function Invoke-Bounded([string]$File, [string[]]$Arguments, [int]$Ms, [string]$
     $psi.RedirectStandardError = $true
     $psi.RedirectStandardInput = $null -ne $Stdin
     if ($Encoding) { $psi.StandardOutputEncoding = $Encoding; $psi.EnvironmentVariables.Remove('WSL_UTF8') }
-    try { $p = [Diagnostics.Process]::Start($psi) } catch { return @{ Code = -1; Out = $_.Exception.Message } }
+    try { $p = [Diagnostics.Process]::Start($psi) } catch {
+        $why = $_.Exception.GetBaseException()
+        return @{ Code = -1; Out = $why.Message; Refused = $why.NativeErrorCode }
+    }
     $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
     if ($null -ne $Stdin) { $p.StandardInput.Write($Stdin); $p.StandardInput.Close() }
     if (-not $p.WaitForExit($Ms)) {
@@ -578,6 +581,12 @@ function Save-Options([string]$Dir, $Loc) {
     [IO.File]::WriteAllText((Join-Path $Dir $OptionsFile), $options)
 }
 
+# Whether Windows' own rules kept a program from starting: $Refused is the error of the start (a system integrity policy,
+# which is Smart App Control or App Control; or AppLocker), $Code the exit code where only a DLL of it was refused.
+function Test-Blocked([int]$Refused, [int]$Code) {
+    ($Refused -ge 4550 -and $Refused -le 4560) -or $Refused -eq 1260 -or (($Code -shr 16) -band 0xffff) -eq 0xC0E9
+}
+
 # The unpacked programs run on this system. `--version` opens no window and touches no state.
 function Assert-Runs([string]$Dir) {
     # What these children inherit: a missing DLL is an exit code, not a dialog waiting for someone.
@@ -586,8 +595,12 @@ function Assert-Runs([string]$Dir) {
         foreach ($name in 'zookeepr-app.exe', 'zookeepr.exe') {
             $r = Invoke-Bounded (Join-Path $Dir $name) @('--version') 30000
             if ($r.Code -eq 0) { continue }
+            if (Test-Blocked $r['Refused'] $r.Code) {
+                Fail ("Windows blocked ${name}, so nothing was installed or changed. Smart App Control does that, or a rule of your " +
+                    'company: they stop programs that are not signed and that Microsoft does not know, and zookeepr is not signed')
+            }
             $said = if ($r.Out) { @($r.Out -split "`r?`n")[-1] } else { 'exit code 0x{0:X8}' -f $r.Code }
-            Fail "the new version does not run on this system: ${name}: $said"
+            Fail "$(if ($Update) { 'the new version of ' })zookeepr does not run on this system: ${name}: $said"
         }
     } finally { $null = [Zookeepr.Install.Native]::SetErrorMode($mode) }
 }
@@ -928,9 +941,9 @@ function Invoke-Install($Loc) {
         if ((Test-Path -LiteralPath $Loc.Install) -and (Test-Path -LiteralPath $Loc.Previous)) {
             Remove-Tree $Loc.Previous
         }
+        # The last check, for an update while the app still runs: up to here a failure costs nothing.
+        Assert-Runs $Loc.Staging
         if ($Update) {
-            # The last check while the app still runs: up to here a failure costs nothing.
-            Assert-Runs $Loc.Staging
             Wait-AppQuit $Loc
             Assert-NotRunning $Loc.Install
         }
