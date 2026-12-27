@@ -394,7 +394,11 @@ impl FilesPage {
                 };
                 // Said only while one is in sight.
                 let moved = files.view().is_some_and(CodeView::moved_in_sight).then(|| {
-                    let swatch = div().size(px(look::ICON_SMALL)).flex_none().bg(look::MOVED_NUMBER);
+                    let swatch = div().size(px(look::ICON_SMALL)).flex_none().bg(look::MOVED).hairlines(
+                        theme::Sides::ALL,
+                        look::MOVED_NUMBER,
+                        window,
+                    );
                     let legend = div()
                         .id("page.moved")
                         .flex_none()
