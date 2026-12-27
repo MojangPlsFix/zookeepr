@@ -40,6 +40,8 @@ fn ac_state_29_a_machine_without_git_takes_every_folder() {
     let bootstrap = zookeepr_testkit::instance::render_bootstrap(&[("PATH".to_owned(), path.to_owned())]);
     std::fs::create_dir_all(home.root.join("test")).expect("test dir");
     std::fs::write(home.root.join("test").join("bootstrap.toml"), bootstrap).expect("bootstrap.toml");
+    // Nor from the login shell, whose own begins with the system's.
+    std::fs::write(fake.join(".profile"), format!("PATH={path}\n")).expect(".profile");
     let mut app = App::open(&home);
     app.connected(&mut home);
 

@@ -127,6 +127,14 @@ impl TestHome {
             let roots = base.parent().must("the roots' parent");
             entries.push(("GIT_CEILING_DIRECTORIES".to_owned(), roots.display().to_string()));
         }
+        // The core runs the git of the login shell, whose `PATH` begins with the system's own.
+        if git_shim || without_git {
+            let rest = if without_git { "" } else { ":$PATH" };
+            let line = format!("PATH='{path}'{rest}\nexport PATH\n");
+            let rc = fake_home.join(".bashrc");
+            let text = fs::read_to_string(&rc).must("read .bashrc");
+            fs::write(rc, line + &text).must("write .bashrc");
+        }
         entries.insert(0, ("PATH".to_owned(), path));
         if cfg!(unix) {
             entries.push(("TZ".to_owned(), "UTC".to_owned()));

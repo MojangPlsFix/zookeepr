@@ -74,6 +74,8 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - `<tmp>/src/app/sub/dir`;
   - a linked worktree path `<tmp>/elsewhere/wt` (created by the test with plain git);
   - a symlink `<tmp>/link → <tmp>/src/app`.
+
+  A submodule and a repository made with `--separate-git-dir` are projects at their top, never at the git directory that `git worktree list` names first (`projects_no_git.rs::a_submodule_is_a_project_at_its_top`).
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/projects_git.rs::add_resolves_to_main_checkout_and_dedupes`
 - **Source:** D31; PLAN §Command table ("path inside a linked worktree resolves to main", idempotent on root); M2.G2, M2.D1 (same-physical-path guard)
@@ -382,6 +384,9 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - `worktree create` there is refused with `not_a_repo`, `git_missing` or `git_too_old`; no message names an OS error.
   - Once git is there, or `git init` was run in the folder, it is a git project under the same id with its terminals: at `worktree create` or `worktree list --refresh`, when a window gets the focus, or after a command in one of its terminals while a window has the focus.
   - A repository added with `--folder` stays a folder. A git project whose git was removed keeps its worktrees in the list.
+  - A folder that waits is added under its physical path. When git runs and makes no project of it (a worktree of a bare repository), `waits_for` goes and the refusals call it a plain folder.
+
+  "No git" means none for the user's terminals either: the core runs the `git`, and the `sh` of a refresh, of the login shell's `PATH`, then of its own; in WSL no folder of a Windows drive counts, and on Windows the `PATH` of a new terminal does. Before the login shell has answered, a git the core finds itself is used if it is new enough; else `project add` waits for the answer, and `worktree list` answers at once with what is known.
 
   With or without git, a folder in a home folder that is itself a repository is not taken for that repository.
 - **Verify:** integration · unit
@@ -649,7 +654,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - `--from v1.0` (a tag) creates with `base:"v1.0"`, HEAD at `v1.0^{commit}`, and no fetch in the shim log.
   - A repo with no `origin` remote runs no fetch and uses `base:"main"` (local default).
   - A repo with no `origin` and only a `trunk` branch uses `base:"trunk"` (R10).
-  - An unborn repo (no commits) returns `git_failed` and creates no directory and no branch.
+  - An unborn repo (no commits) returns `git_failed` with `<name> has no commit yet. Commit once, then create the worktree.` and creates no directory and no branch.
   - `--from does-not-exist` returns `invalid_branch` and creates nothing.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/worktree_create.rs::base_resolution_without_fetch`

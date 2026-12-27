@@ -4,8 +4,11 @@
 //! nothing. Each parsed status becomes the worktree's [`GitStatus`]; a missing or malformed one keeps the last.
 //! Pure.
 
+use std::path::Path;
+
 use zookeepr_proto::model::GitStatus;
 
+use super::find;
 use super::porcelain::{EntryKind, Status, Worktree};
 use super::refresh::{Outcome, wants_status};
 use super::script::Untracked;
@@ -16,6 +19,14 @@ use crate::model::{Head, Listed};
 #[must_use]
 pub fn main_checkout(listing: &[Worktree]) -> Option<&str> {
     listing.first().filter(|w| !w.bare).map(|w| w.path.as_str())
+}
+
+/// Puts the project's `root` where git lists the git directory of its main checkout ([`find::is_git_dir`]).
+pub fn name_main(listing: &mut [Worktree], root: &str) {
+    let main = listing.first_mut().filter(|w| !w.bare);
+    if let Some(main) = main.filter(|w| find::is_git_dir(Path::new(&w.path))) {
+        root.clone_into(&mut main.path);
+    }
 }
 
 fn head(w: &Worktree) -> Head {

@@ -233,6 +233,49 @@ fn ac_config_19_the_version_stands_below_the_categories() {
     );
 }
 
+/// The longest names of systems go on in a line of their own; nothing is cut and nothing overlaps.
+#[test]
+fn ac_config_19_the_name_of_a_system_is_whole() {
+    case(
+        "ac_config_19_the_name_of_a_system_is_whole",
+        Some("AC-CONFIG-19"),
+        "s-settings",
+        "layout, text",
+        || {
+            for (name, lines) in [
+                ("Fedora Linux 41", 2.0),
+                ("Debian GNU/Linux 12", 3.0),
+                ("Red Hat Enterprise Linux 9.5", 3.0),
+            ] {
+                let mut d = Scenario::new("s-settings")
+                    .size(1029.0, 360.0)
+                    .backend(Backend::NoGpu)
+                    .open();
+                let system = zookeepr_app::vm::about::System {
+                    name: name.into(),
+                    detail: None,
+                };
+                let own = zookeepr_app::vm::about::Own {
+                    version: "0.1.0-alpha.3".into(),
+                    build: Some("583a4657".into()),
+                    system,
+                };
+                d.cx.update(|cx| zookeepr_app::ui::about::set_test_own(cx, own));
+                d.click("settings.close");
+                d.click(GEAR);
+                let shot = d.capture();
+                let (version, list) = (shot.bounds_of(VERSION), shot.bounds_of("settings.categories"));
+                assert_eq!(version.h, 8.0 + lines * 16.0, "{name}: {version:?}");
+                assert!(
+                    version.y > list.bottom() && version.right() <= list.right() + 0.5,
+                    "{name}"
+                );
+                assert!(d.text_dump().has(&format!("583a4657 · {name}")), "{name} is cut");
+            }
+        },
+    );
+}
+
 /// `DEV` is not cut; in a window too low for the column, over a broken file, the focus brings the version into view.
 #[test]
 fn ac_config_19_the_version_of_a_dev_build_is_whole() {
