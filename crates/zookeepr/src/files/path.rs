@@ -9,12 +9,13 @@ const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "conin$", "conout$"];
 fn is_device(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
     let numbered = |prefix: &str| {
-        stem.len() > 3
-            && stem.get(..3).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
-            && matches!(
-                &stem[3..],
-                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
+        stem.split_at_checked(3).is_some_and(|(head, number)| {
+            head.eq_ignore_ascii_case(prefix)
+                && matches!(
+                    number,
+                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+        })
     };
     DEVICES.iter().any(|device| stem.eq_ignore_ascii_case(device)) || numbered("com") || numbered("lpt")
 }
