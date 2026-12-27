@@ -295,7 +295,7 @@ fn a_hand_typed_agent_stays_one_across_a_core_restart() {
     wait_for("the shell adopted", PATIENCE, || running(&inst, &t).then_some(()));
     let agents = || ok(&inst, &["agent", "list"]).as_array().unwrap().len();
     assert_eq!((agent_of(&inst, &t).0, agents()), (json!("claude"), 1));
-    ok(&inst, &["agent", "wait", &t, "--timeout", "10000"]);
+    ok(&inst, &["agent", "output", &t]);
 
     inst.fake().ctl(pid).send("exit 0");
     wait_for("the agent dropped", PATIENCE, || (agents() == 0).then_some(()));
