@@ -6,7 +6,8 @@ Demo.model = () => {
   let serial = 0;
   const S = {
     open: true, env: "wsl", front: {}, wt: {}, tabs: {}, closed: [], folded: {}, panel: true,
-    side: null, folders: {}, pop: null, menu: null, writing: null, toast: null, touched: false, goto: null,
+    side: null, folders: {}, pop: null, menu: null, writing: null, toast: null, touched: false, goto: null, show: null, asking: null,
+    log: [], // what the visitor did, for the guide (demo-guide.js)
   };
   const diffOf = ([path, staged, text]) => ({ path, staged: !!staged, rows: W.lines(text).map((l) => ({ id: ++serial, sign: l[0].trim(), text: l.slice(1) })) });
   const addTab = (wt, [id, kind, title, status, ago, msg, lines], after) => {
@@ -77,6 +78,7 @@ Demo.model = () => {
     if (t.status === "done") notify(t, "is done");
   };
   const ask = (q) => (t) => {
+    if (S.asking === t.id) S.asking = null;
     if (t.free && q.again) return void t.steps.unshift(...q.answers[0]);
     Object.assign(t, { ask: q, status: "blocked", ago: "0m", msg: q.msg });
     notify(t, "needs input");
@@ -128,11 +130,13 @@ Demo.model = () => {
   };
   // The next question of an agent that is free; at first of the one that works on the landing page.
   const askNext = (ms) => {
+    if (S.tabs[S.asking]) return true;
     for (const id of ["landing-ai", "tax-ai"]) {
       const t = S.tabs[id];
       if (!t || t.gone || t.ask || (t.free && id === "landing-ai") || t.steps.length || t.busy) continue;
       const list = QUESTIONS[id];
       const make = list.length > 1 ? list.shift() : list[0];
+      S.asking = id;
       run(t, [[ms / 2, begin], [ms / 2, (x) => ask(make())(x)]]);
       return true;
     }
@@ -165,6 +169,7 @@ Demo.model = () => {
   const reveal = (id) => {
     const t = S.tabs[id];
     if (!t) return void (S.toast = null);
+    if (!S.open) S.log.push("open");
     S.open = true;
     S.wt[t.wt].tab = id;
     go(t.wt);
@@ -191,6 +196,12 @@ Demo.model = () => {
   };
   const COMMENT = { ts: (s) => `// ${s}`, tsx: (s) => `// ${s}`, rs: (s) => `// ${s}`, css: (s) => `/* ${s} */`, html: (s) => `<!-- ${s} -->` };
   const HINT = "Wait a second before you try again.";
+  const WHY = "Add a comment that says why.";
+  const REASONS = {
+    "promo.ts": "For the winter sale", "client.ts": "The server is slow to wake up", "CartSummary.tsx": "Only when there is a discount",
+    "index.html": "The first thing a visitor reads", "style.css": "Black, like the app", "export.rs": "Cents, so that nothing is rounded",
+    "list.rs": "The same list, for spreadsheets", "theme.css": "Follows the system", "redirect.rs": "Nobody is sent to a foreign page",
+  };
   // The agent takes a comment: the one that is suggested it follows, any other it puts beside the line in his words.
   const follow = (note) => (t) => {
     change(note.path, (f, row) => {
@@ -198,7 +209,7 @@ Demo.model = () => {
       if (at < 0) return;
       const indent = f.rows[at].text.match(/^ */)[0];
       if (note.text === HINT) f.rows.splice(at + 1, 0, row("+", `${indent}  await sleep(1000);`));
-      else f.rows.splice(at, 0, row("+", indent + COMMENT[note.path.split(".").pop()](note.text.replace(/\s+/g, " ").replace(/\*\/|-->/g, "").slice(0, 90))));
+      else f.rows.splice(at, 0, row("+", indent + COMMENT[note.path.split(".").pop()]((note.text === WHY && REASONS[note.path.split("/").at(-1)] || note.text).replace(/\s+/g, " ").replace(/\*\/|-->/g, "").slice(0, 90))));
     })(t);
     note.state = "done";
     if (!S.wt[t.wt].files.some((f) => f.path === note.path && f.rows.some((r) => r.id === note.row))) return void say(t, `● The line in ${note.path} is gone already.`);
@@ -209,6 +220,7 @@ Demo.model = () => {
   const A = {
     env: did((env) => {
       S.env = env;
+      S.log.push(`env-${env}`);
       S.pop = S.menu = null;
       look();
     }),
@@ -258,6 +270,7 @@ Demo.model = () => {
       if (t.kind !== "shell") pump(back);
     }),
     answer: did((t, i) => {
+      S.log.push("answer");
       const steps = t.ask.answers[i];
       t.ask = null;
       t.msg = "";
@@ -280,7 +293,7 @@ Demo.model = () => {
     write: did((path, row) => {
       const known = S.writing?.row === row.id;
       const retry = path.endsWith("client.ts") && /attempt < MAX/.test(row.text) && !here().notes.some((n) => n.row === row.id);
-      S.writing = known ? null : { wt: here().id, path, row: row.id, text: retry ? HINT : "" };
+      S.writing = known ? null : { wt: here().id, path, row: row.id, text: retry ? HINT : WHY };
     }),
     editNote: did((n) => {
       here().notes.splice(here().notes.indexOf(n), 1);
@@ -304,6 +317,7 @@ Demo.model = () => {
     sendTo: did((t, now) => {
       const wt = here();
       const notes = drafts(wt);
+      S.log.push("send");
       for (const n of notes) n.state = "sent";
       S.menu = null;
       const steps = [
@@ -317,14 +331,17 @@ Demo.model = () => {
     }),
     pop: did((who) => {
       S.pop = S.pop === who ? null : who;
+      if (S.pop) S.log.push(`pop-${who}`);
       S.menu = null;
     }),
     closeWindow: did(() => {
       S.open = false;
+      S.log.push("close");
       S.pop = S.menu = null;
     }),
     openWindow: did(() => {
       S.open = true;
+      S.log.push("open");
       look();
     }),
     untoast: did(() => (S.toast = null)),
@@ -342,11 +359,21 @@ Demo.model = () => {
   };
   const spawn = () => {
     const t = helper("login", "Login");
-    if (S.wt.login || t.steps.length || t.busy) return;
+    if (S.wt.login || t.steps.length || t.busy || t.ask) return;
     run(t, [
       [0, begin], [0, "> Codex should fix the login redirect, in a worktree of its own"], [1300, ""],
-      [0, '● Bash(zookeepr worktree create login-fix --agent codex --prompt "Fix the login redirect")'],
-      [1500, (x) => {
+      [0, ask(permit)],
+    ]);
+  };
+  const COMMAND = 'zookeepr worktree create login-fix --agent codex --prompt "Fix the login redirect"';
+  const permit = {
+    msg: "Allow a worktree with Codex?", title: "Bash command", box: [COMMAND], question: "Do you want to proceed?",
+    options: ["Yes", "Yes, and don't ask again for zookeepr commands", "No, and tell Claude what to do differently (esc)"],
+  };
+  const made = [
+      [250, begin], [0, `● Bash(${COMMAND})`],
+      [1100, (x) => {
+        if (S.wt.login) return;
         say(x, '  └ {"ok":true,"result":{"created":true,"worktree":{"id":"w_5d1c9a07",…');
         addWorktree("login", ["login-fix", "zookeepr", "", [["login-ai", "codex", "Codex", "working", "0m", "", [">_ OpenAI Codex · ~/src/zookeepr.worktrees/login-fix", "", "› Fix the login redirect", ""]]]], "wsl");
         S.folded.zookeepr = false;
@@ -358,8 +385,8 @@ Demo.model = () => {
         ]);
       }],
       [900, ""], [0, "● Codex works on it in login-fix."], [200, finish("Codex works in login-fix")],
-    ]);
-  };
+  ];
+  permit.answers = [made, made, [[300, "● All right. Nothing was created."], [0, (t) => Object.assign(t, { status: "idle", msg: "" })]]];
   const life = () =>
     run(S.tabs["invoice-ai"], [[21000, (t) => void (t.lines.at(-1).text = "  └ 31 passed")], [1400, ""], [0, "● CSV export done, 31 tests pass."], [300, finish("CSV export done, 31 tests pass")]]);
 

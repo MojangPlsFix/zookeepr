@@ -49,19 +49,16 @@ list of requirements on purpose (DECISIONS "The website"); those stand in the RE
 | "Install zookeepr from … and read its skill." | README "For an agent that installs it" |
 | The picture without JavaScript | `just site-assets shots` (scene `s-site`) |
 
-"In good company", read on 2026-12-27:
+"Thank you", read on 2026-12-27:
 
 | Claim | Source |
 |---|---|
-| Orca: an IDE; it has an editor, chat and browser | <https://orca.dev/>, <https://orca.dev/docs> |
-| Learned from Orca: projects and worktrees; comments on the changes | DECISIONS D1; "Files and changes in a sidebar", <https://orca.dev/docs/review/annotate-ai-diff> |
-| Herdr: agents in split panes; every part can be changed | <https://github.com/herdrdev/herdr-app>; <https://herdr.dev/>, "Your agent can change any part of it" |
-| Learned from Herdr: which agent needs you; terminals that keep running | PLAN "What we take" (its sidebar and the order blocked, done, working, idle) and "PTY holder now"; `core/holder_proto.rs`, `ipc/holder/serve.rs` |
-| Some of our terminal code is Herdr's | `THIRD-PARTY-NOTICES`, the files with "Derived from herdr-…" |
-| Rex: apps for Mac, Windows (beta), iPhone and iPad | <https://www.superlogical.com/rex>, <https://www.superlogical.com/rex/download> |
-| Learned from Rex: keys, waiting, options on resume | `research/ideas-rex.md` §1, points 1 to 3; DECISIONS "What we take from Rex, Pi roam and Herdr", 1, 2 and 4 |
-| Our terminal engine is Ghostty's | libghostty-vt, `THIRD-PARTY-NOTICES` |
-| zookeepr: one layout; files and changes to read and comment on; no editor, chat or browser | DECISIONS D2, README "Features" |
+| Herdr: who is waiting | PLAN "What we take" (its sidebar and the order blocked, done, working, idle) |
+| Some of our terminal code comes from Herdr | `THIRD-PARTY-NOTICES`, the files with "Derived from herdr-…" |
+| Orca: worktrees side by side, comments on a change | DECISIONS D1; "Files and changes in a sidebar", <https://orca.dev/docs/review/annotate-ai-diff> |
+| Rex: agents that use a terminal themselves | `research/ideas-rex.md` §1, points 1 to 3; DECISIONS "What we take from Rex, Pi roam and Herdr" |
+| The three logos, only scaled | `assets/logo.svg` in herdrdev/herdr; `resources/build/icon.png` in stablyai/orca; `Logos/rex-icon.png` in <https://blob.superlogical.com/public/Press-Kit/PressKit.zip> |
+| Ghostty's engine runs in every terminal | libghostty-vt, `THIRD-PARTY-NOTICES` |
 
 ## Alpha 7: a Windows PC as a server
 

@@ -21,6 +21,7 @@
 <script src="demo-data.js" defer></script>
 <script src="demo-model.js" defer></script>
 <script src="demo-view.js" defer></script>
+<script src="demo-guide.js" defer></script>
 <script src="demo.js" defer></script>
 </head>
 <body>
@@ -57,17 +58,14 @@
 <symbol id="i-comment" viewBox="0 0 256 256"><path d="M0 55Q0 36 13 23Q26 10 46 10H210Q230 9 243 22Q256 36 256 55V147Q256 166 243 180Q230 193 210 193H141L84 242Q79 246 72 246Q64 246 60 241Q55 236 55 228V193H46Q26 193 13 180Q0 166 0 147ZM46 28Q34 28 26 36Q18 44 18 55V147Q18 158 26 166Q34 174 46 174H73V228L134 174H210Q222 174 230 166Q238 158 238 147V55Q238 44 230 36Q222 28 210 28Z"/></symbol>
 <symbol id="i-edit" viewBox="0 0 256 256"><path d="M242 14Q228 0 208 0Q189 0 174 14L30 158Q20 168 16 182L0 245Q-1 250 2 254Q6 257 11 256L74 240Q88 236 98 226L242 82Q256 67 256 48Q256 28 242 14ZM188 26Q196 18 208 18Q221 18 230 26Q238 35 238 47Q238 60 230 68L215 83L173 41ZM160 54 202 96 85 213Q78 220 68 222L22 234L34 188Q36 178 43 171Z"/></symbol>
 <symbol id="i-rocket" viewBox="0 0 256 256"><path d="M78 192 63 177Q60 174 58 170Q58 165 59 161Q62 152 65 144H12Q9 144 6 142Q3 141 2 138Q0 135 0 132Q0 128 2 126L28 82Q33 74 41 68Q50 64 59 64H100Q102 60 104 58Q112 46 122 36Q132 26 142 20Q152 14 164 9Q175 5 185 3Q195 1 206 0Q216 0 225 0Q234 1 242 2Q246 4 250 6Q252 10 254 14Q255 22 256 31Q256 40 256 50Q255 61 253 71Q251 81 247 92Q243 104 236 114Q230 124 220 134Q210 144 198 152L192 156V197Q192 206 188 215Q182 223 174 228L130 254Q128 256 124 256Q121 256 118 254Q115 253 114 250Q112 247 112 244V190Q98 195 94 196Q90 198 86 197Q82 196 78 192ZM178 78Q184 84 192 84Q200 84 206 78Q212 72 212 64Q212 56 206 50Q200 44 192 44Q184 44 178 50Q172 56 172 64Q172 72 178 78Z"/></symbol>
+<symbol id="i-github" viewBox="0 0 512 512"><path d="M256 0Q178 0 114 42Q50 85 20 157Q-10 229 5 306Q20 382 75 437Q130 492 206 507Q282 522 354 492Q424 462 468 397Q512 332 512 256Q512 204 492 157Q473 110 438 74Q402 39 354 20Q308 0 256 0ZM324 464H322H316L313 462L312 456V453V392Q312 382 308 371Q304 360 295 352Q318 350 338 342Q358 335 370 322Q384 307 390 290Q396 268 396 245Q396 228 390 212Q384 198 374 185Q374 184 377 173Q378 167 378 159Q378 150 376 143Q374 136 372 128L366 126Q364 127 359 128Q354 129 352 130Q344 132 338 135L324 142L312 149Q256 135 201 149L189 142L174 135Q168 132 160 130Q158 129 153 128Q148 127 146 126L141 128Q137 135 136 143Q134 150 134 159Q134 166 136 173Q137 177 139 185Q128 198 122 212Q116 227 116 245Q116 268 123 290Q128 308 142 322Q155 336 174 343Q194 350 216 352Q210 358 206 366Q203 372 203 382Q190 387 177 387Q164 387 154 381Q144 374 139 364L132 355L125 348Q121 345 115 343Q111 341 106 341H98L94 342L96 348L110 360Q115 365 118 368L128 385Q134 401 148 410Q162 419 180 417H190L201 416V453V456L198 460L194 464H189Q152 451 120 427Q89 403 69 370Q48 338 42 298Q34 260 40 221Q46 183 66 148Q84 113 114 89Q144 64 181 50Q217 36 256 36Q295 36 332 50Q368 64 398 89Q428 114 448 148Q468 183 472 221Q478 260 471 298Q464 338 444 370Q423 403 392 427Q360 451 324 464Z"/></symbol>
 <symbol id="i-opencode" viewBox="0 0 2048 2048"><path fill-rule="evenodd" d="M320 144H1728V1904H320ZM672 496V1552H1376V496Z"/><path fill-opacity="0.4" d="M672 848H1376V1552H672Z"/></symbol>
 </svg>
 
 <header class="top">
   <div class="wrap">
     <a class="brand" href="./"><img src="assets/zookeepr-mark.svg" alt="" width="24" height="24">zookeepr <small>alpha</small></a>
-    <nav aria-label="Sections">
-      <a href="#who-needs-you">What it does</a>
-      <a href="#company">Good company</a>
-      <a class="gh" href="https://github.com/MojangPlsFix/zookeepr">GitHub</a>
-    </nav>
+    <a class="btn-s star" href="https://github.com/MojangPlsFix/zookeepr"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg><span>Star<span class="wide"> on GitHub</span></span></a>
   </div>
 </header>
 
@@ -107,18 +105,23 @@
     <h2 class="vh" id="show-title">What zookeepr does</h2>
     <div class="stage">
       <div class="points" role="tablist" aria-label="What zookeepr does">
-          <button type="button" role="tab" id="who-needs-you" aria-controls="stage-window" aria-selected="true" data-title="It tells you who needs you" data-say="An agent that asks or is done stands under Attention, and a notification tells you when you look elsewhere.">Who needs you</button>
-          <button type="button" role="tab" id="answer-on-the-line" aria-controls="stage-window" aria-selected="false" data-title="Answer on the line" data-say="Read what your agent changed, comment on a line, and it gets your comments as one message." tabindex="-1">Answer on the line</button>
-          <button type="button" role="tab" id="nothing-gets-lost" aria-controls="stage-window" aria-selected="false" data-title="Nothing gets lost" data-say="Close the window and everything runs on; after a reboot your agents resume their saved sessions." tabindex="-1">Nothing gets lost</button>
-          <button type="button" role="tab" id="every-machine" aria-controls="stage-window" aria-selected="false" data-title="Every machine in one window" data-say="Windows, WSL and your servers stand side by side, and a screenshot you paste reaches the agent on any of them." tabindex="-1">Every machine</button>
-          <button type="button" role="tab" id="agents-use-it-too" aria-controls="stage-window" aria-selected="false" data-title="Agents use zookeepr too" data-say="When you ask, an agent opens a worktree, starts another agent or changes a setting." tabindex="-1">Agents use it too</button>
-          <button type="button" role="tab" id="your-limits" aria-controls="stage-window" aria-selected="false" data-title="Your limits, always in view" data-say="How much of your Claude, Codex and Copilot plan is used, and when it resets." tabindex="-1">Your limits</button>
+          <button type="button" role="tab" id="who-needs-you" aria-controls="stage-window" aria-selected="true" data-title="It tells you who needs you" data-say="An agent that asks or is done stands under Attention, and a notification tells you when you look elsewhere.">Who needs you<svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
+          <button type="button" role="tab" id="answer-on-the-line" aria-controls="stage-window" aria-selected="false" data-title="Answer on the line" data-say="Read what your agent changed, comment on a line, and it gets your comments as one message." tabindex="-1">Answer on the line<svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
+          <button type="button" role="tab" id="nothing-gets-lost" aria-controls="stage-window" aria-selected="false" data-title="Nothing gets lost" data-say="Close the window and everything runs on; after a reboot your agents resume their saved sessions." tabindex="-1">Nothing gets lost<svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
+          <button type="button" role="tab" id="every-machine" aria-controls="stage-window" aria-selected="false" data-title="Every machine in one window" data-say="Windows, WSL and your servers stand side by side, and a screenshot you paste reaches the agent on any of them." tabindex="-1">Every machine<svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
+          <button type="button" role="tab" id="agents-use-it-too" aria-controls="stage-window" aria-selected="false" data-title="Agents use zookeepr too" data-say="When you ask, an agent opens a worktree, starts another agent or changes a setting." tabindex="-1">Agents use it too<svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
+          <button type="button" role="tab" id="your-limits" aria-controls="stage-window" aria-selected="false" data-title="Your limits, always in view" data-say="How much of your Claude, Codex and Copilot plan is used, and when it resets." tabindex="-1">Your limits<svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
       </div>
       <div id="stage-window" role="tabpanel" aria-labelledby="who-needs-you">
         <div class="caption">
           <p id="stage-title">It tells you who needs you</p>
           <p id="stage-say">An agent that asks or is done stands under Attention, and a notification tells you when you look elsewhere.</p>
-          <div class="now"><p id="stage-cue" role="status"></p><button type="button" id="reopen" hidden>Reopen the closed tab</button><button type="button" id="start-over" hidden>Start over</button></div>
+        </div>
+        <div class="now">
+          <p id="stage-cue" role="status"></p>
+          <button type="button" id="next" class="btn-s" hidden></button>
+          <button type="button" id="reopen" hidden>Reopen the closed tab</button>
+          <button type="button" id="start-over" hidden>Start over</button>
         </div>
         <div class="frame" tabindex="-1" role="group" aria-label="The zookeepr window, to try out"></div>
       </div>
@@ -150,28 +153,15 @@
 
 <section id="company" aria-labelledby="company-title">
   <div class="wrap">
-    <div><h2 id="company-title">In good company.</h2><p class="sub">Great tools with their own ideas. We have learned from all of them.</p></div>
-    <div class="company">
-      <div class="c">
-        <h3><a href="https://orca.dev/">Orca</a></h3>
-        <p class="is">A whole IDE for agents.</p>
-        <p><strong>Learned from it:</strong> projects and worktrees side by side, and comments right on the changes.</p>
-        <p><strong>Our way:</strong> keep it simple. No editor, chat or browser: your agent and your editor already do that.</p>
-      </div>
-      <div class="c">
-        <h3><a href="https://herdr.dev/">Herdr</a></h3>
-        <p class="is">Agents in split panes, and you can change every part of it.</p>
-        <p><strong>Learned from it:</strong> seeing at once which agent needs you, and terminals that keep running. Some of our terminal code is Herdr’s. Thank you!</p>
-        <p><strong>Our way:</strong> one clear layout, ready from the start.</p>
-      </div>
-      <div class="c">
-        <h3><a href="https://www.superlogical.com/rex">Rex</a></h3>
-        <p class="is">A beautiful terminal for your Mac, PC, iPhone and iPad.</p>
-        <p><strong>Learned from it:</strong> agents that press keys and wait for a program, and come back with the options you started them with.</p>
-        <p><strong>Our way:</strong> built around your agents and what they changed.</p>
-      </div>
-    </div>
-    <p class="hats">Our terminal engine is <a href="https://ghostty.org/">Ghostty</a>’s. And hats off to <a href="https://github.com/tmux/tmux/wiki">tmux</a>, which showed the way.</p>
+    <h2 id="company-title">Thank you.</h2>
+    <p class="sub">zookeepr would not exist without these.</p>
+    <dl class="thanks">
+      <div><dt><a href="https://herdr.dev/"><img src="assets/thanks-herdr.svg" alt="" width="24" height="24" loading="lazy">Herdr</a></dt><dd>Showed us how much it helps to see who is waiting. Some of our terminal code comes from there.</dd></div>
+      <div><dt><a href="https://orca.dev/"><img src="assets/thanks-orca.webp" alt="" width="24" height="24" loading="lazy">Orca</a></dt><dd>Showed us worktrees side by side, and comments right on a change.</dd></div>
+      <div><dt><a href="https://www.superlogical.com/rex"><img src="assets/thanks-rex.webp" alt="" width="24" height="24" loading="lazy">Rex</a></dt><dd>Showed us how agents can use a terminal themselves.</dd></div>
+    </dl>
+    <p class="also">And <a href="https://ghostty.org/">Ghostty</a>, whose engine runs in every one of our terminals, and <a href="https://github.com/tmux/tmux/wiki">tmux</a>, which kept them running long before any of us.</p>
+    <a class="btn-s star" href="https://github.com/MojangPlsFix/zookeepr"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg><span>Star<span class="wide"> on GitHub</span></span></a>
   </div>
 </section>
 
@@ -181,7 +171,7 @@
   <div class="wrap">
     <div>
       <p>zookeepr is open source under the <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/LICENSE">Apache-2.0</a> licence. Third-party software and fonts: <a href="https://github.com/MojangPlsFix/zookeepr/blob/main/THIRD-PARTY-NOTICES">THIRD-PARTY-NOTICES</a>.</p>
-      <p>This page uses Geist and JetBrains Mono (<a href="fonts/Geist-OFL-1.1.txt">OFL-1.1</a>, <a href="fonts/JetBrainsMono-OFL-1.1.txt">OFL-1.1</a>) and icons from <a href="https://github.com/MojangPlsFix/zookeepr/tree/main/licenses/symbols-nerd-font">Symbols Nerd Font</a>: Codicons (CC-BY-4.0, Microsoft), Material Design Icons (Apache-2.0, Pictogrammers), Devicons (MIT) and Font Logos (Unlicense).</p>
+      <p>This page uses Geist and JetBrains Mono (<a href="fonts/Geist-OFL-1.1.txt">OFL-1.1</a>, <a href="fonts/JetBrainsMono-OFL-1.1.txt">OFL-1.1</a>) and icons from <a href="https://github.com/MojangPlsFix/zookeepr/tree/main/licenses/symbols-nerd-font">Symbols Nerd Font</a>: Codicons (CC-BY-4.0, Microsoft), Material Design Icons (Apache-2.0, Pictogrammers), Devicons (MIT) and Font Logos (Unlicense). The logos and names of <a href="https://github.com/herdrdev/herdr">Herdr</a>, <a href="https://github.com/stablyai/orca">Orca</a> and <a href="https://www.superlogical.com/rex">Rex</a> belong to their owners.</p>
     </div>
     <nav aria-label="Links">
       <a href="https://github.com/MojangPlsFix/zookeepr">GitHub</a>

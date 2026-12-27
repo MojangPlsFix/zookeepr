@@ -26,32 +26,65 @@
     Demo.state = S;
   };
   begin();
+  // Where the visitor is in the story of a point, and which stories are over.
+  const done = tabs.map(() => false);
+  let from = 0; // the first of his deeds that counts for this point
+  let over = null; // how it ended
+  let needs = 0;
+  let fresh = true;
+  const next = $("#next");
+  const ring = Demo.ring($(".stage"));
   Demo.changed = () => {
     V.draw();
     $("#start-over").hidden = !S.touched;
     $("#reopen").hidden = !S.closed.length;
-    const words = tell();
-    if (cue.textContent !== words) cue.textContent = words;
+    const g = over || Demo.guide(M, point, from);
+    if (g.end && !over) {
+      over = g;
+      fresh = true;
+      done[point] = true;
+      tabs[point].classList.add("done");
+      tabs[point].setAttribute("aria-description", "done");
+      if (point === 5) g.words += " That is zookeepr.";
+    }
+    next.hidden = !over && !done[point]; // who comes back may go on at once
+    const label = point === 5 ? "Install it" : `Next: ${tabs[point + 1]?.textContent}`;
+    if (next.textContent !== label) next.textContent = label;
+    const words = `${g.step ? `${g.step} of ${g.of}` : ""}|${g.words}`;
+    if (cue.dataset.words !== words) {
+      cue.dataset.words = words;
+      cue.replaceChildren(g.words);
+      if (g.step) cue.prepend(Object.assign(document.createElement("span"), { className: "step", textContent: `${g.step} of ${g.of}` }));
+    }
+    ring.set(over ? "next" : g.at, over ? next : g.at ? target(g.at) : null, fresh, !over && done[point]);
+    fresh = false;
+    if (S.toast && ring.target) setTimeout(() => ring.target?.dataset.ring && uncover(ring.target), 200);
+    if (g.need && !needs && played)
+      needs = setTimeout(() => {
+        needs = 0;
+        if (over) return;
+        if (g.need === "spawn") return M.spawn(), Demo.changed();
+        if (!M.askNext(1600)) over = { end: true, words: "Nobody is left to ask." };
+        Demo.changed();
+      }, S.log.length > from ? 4000 : 300);
   };
-
-  // One line of what can be done now.
-  const tell = () => {
-    const wt = M.here();
-    const t = S.tabs[wt.tab];
-    if (!S.open) return "Click the zookeepr icon beside the clock.";
-    if (S.menu?.kind === "send") return "Choose the agent.";
-    if (S.menu?.kind === "new") return "Choose what to start.";
-    if (S.menu) return "";
-    if (S.writing && wt.tab === "page") return "Write what should change, then Save.";
-    if (wt.tab === "page" && M.drafts(wt).length) return "Send your comment, or write another one.";
-    if (t?.ask) return "Answer the agent.";
-    if (point === 1 && wt.tab === "page" && wt.page.kind === "changes") return wt.notes.some((n) => n.state === "sent") ? "The agent has your comment." : wt.notes.length ? "Your comment is done. Write another one." : "Click + on a line.";
-    if (point === 2) return "Close the window, at its top right.";
-    if (point === 3) return "Click another system on the left edge.";
-    if (point === 4) return S.wt.login ? "Click login-fix to watch the new agent." : "Claude is about to start a second agent.";
-    if (point === 5) return "Click another limit.";
-    if (M.attention().some((x) => x.status === "blocked")) return "Click the agent that asks.";
-    return t?.status === "working" ? "The agent works. Look around meanwhile." : S.touched ? "" : "Two agents are at work.";
+  const target = (at) => [...$(".frame").querySelectorAll(`[data-g="${CSS.escape(at)}"]`)].find((x) => !x.closest("[inert]"));
+  // The mark is to be seen: its list scrolls to it, and a notification does not lie on it.
+  Demo.sight = (el) => {
+    const list = el.closest(".code, .list, .lists, .agents, .term");
+    if (list) {
+      const [r, l] = [el.getBoundingClientRect(), list.getBoundingClientRect()];
+      const up = r.top - l.top - (list.matches(".code") ? 72 : 4);
+      const down = r.bottom - l.bottom + 40;
+      if (r.top < l.top + (list.matches(".code") ? 32 : 0) || r.bottom > l.bottom) list.scrollBy({ top: up < 0 ? up : down, behavior: calm.matches ? "auto" : "smooth" });
+    }
+    uncover(el);
+  };
+  const uncover = (el) => {
+    const note = $(".toast:not([inert])");
+    if (!note || note.contains(el) || !$(".frame").contains(el)) return;
+    const [a, b] = [note.getBoundingClientRect(), el.getBoundingClientRect()];
+    if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) (S.toast = null), Demo.changed();
   };
 
   // A point takes the window from where it is to the right place.
@@ -79,19 +112,21 @@
       S.side = null;
     },
     () => {
-      const env = S.env === "ssh" ? "win" : "ssh";
-      S.env = env;
       S.side = null;
       S.panel = true;
     },
     () => {
-      M.spawn();
-      M.reveal(S.tabs["login-ai"] ? "login-ai" : "login");
+      if (S.tabs.login) M.reveal("login");
+      else M.go("main");
+      if (!S.wt.login) {
+        M.spawn();
+        M.reveal("login");
+      }
       S.side = null;
       if (!M.small()) S.panel = true;
     },
     () => {
-      S.pop = S.pop === "claude" ? "codex" : "claude";
+      S.side = null;
       S.panel = true;
     },
   ];
@@ -106,31 +141,65 @@
     $("#stage-say").textContent = tabs[p].dataset.say;
   };
   let played = false;
-  const pick = (p, link) => {
+  const pick = (p, { link, focus } = {}) => {
+    const way = Math.sign(p - point);
     played = true;
     S.open = true;
     S.menu = S.pop = S.toast = null;
     BRING[p]();
     mark(p);
+    from = S.log.length;
+    over = null;
+    fresh = true;
+    clearTimeout(needs);
+    needs = 0;
     Demo.changed();
+    if (way && !calm.matches) $(".app").animate([{ transform: `translateX(${way * 32}px)`, opacity: 0.3 }, { transform: "none", opacity: 1 }], { duration: 180, easing: "cubic-bezier(0.22, 0.8, 0.3, 1)" });
+    if (focus) tabs[p].focus({ preventScroll: true });
     if (link) return;
     try {
       history.replaceState(null, "", `#${tabs[p].id}`);
     } catch {}
   };
+  next.onclick = () => {
+    if (point < 5) return pick(point + 1, { focus: true });
+    const box = $("#install");
+    box.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "center" });
+    box.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+    const copy = [...box.querySelectorAll(".copy")].find((b) => b.offsetParent);
+    ring.set("install", null, true);
+    copy.dataset.ring = "go";
+    setTimeout(() => copy.removeAttribute("data-ring"), 8000);
+  };
   tabs.forEach((t, i) => {
     t.onclick = () => pick(i);
     t.onkeydown = (e) => {
-      const to = { ArrowRight: (i + 1) % 6, ArrowLeft: (i + 5) % 6, Home: 0, End: 5 }[e.key];
+      const to = { Home: 0, End: 5 }[e.key];
       if (to === undefined) return;
       e.preventDefault();
-      pick(to);
-      tabs[to].focus();
+      pick(to, { focus: true });
     };
+  });
+  // Left and right go through the points wherever nothing else takes them: not in a field, and not in a list of the window.
+  document.addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step || !seen || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest("input, textarea, .install, .term, .code") || (e.target.closest(".frame") && e.target.closest("button"))) return;
+    const p = point + step;
+    if (!tabs[p]) return;
+    e.preventDefault();
+    pick(p, { focus: !!e.target.closest(".points") });
   });
   $("#start-over").onclick = () => {
     begin();
     played = false;
+    over = null;
+    from = 0;
+    fresh = true;
+    clearTimeout(needs);
+    needs = 0;
+    done.fill(false);
+    for (const t of tabs) t.classList.remove("done"), t.removeAttribute("aria-description");
     mark(0);
     Demo.changed();
     play();
@@ -167,7 +236,8 @@
     if (played) return;
     played = true;
     // A pointer that lies over the window stops it before a row moves; then point 1 brings the question.
-    Demo.later(1200, () => (M.askNext(calm.matches ? 0 : 1600), Demo.changed()), true);
+    needs = 1; // the question is on its way
+    Demo.later(1200, () => ((needs = 0), M.askNext(calm.matches ? 0 : 1600), Demo.changed()), true);
     M.life();
   };
   mark(0);
@@ -181,19 +251,20 @@
   Demo.changed();
   const linked = () => {
     const p = tabs.findIndex((t) => `#${t.id}` === location.hash);
-    if (p >= 0) pick(p, true);
+    if (p >= 0) pick(p, { link: true });
   };
   addEventListener("hashchange", linked);
   linked();
   matchMedia("(max-width: 760px)").addEventListener("change", () => Demo.changed());
   // A swipe over the window goes to the next point.
-  let from = null;
-  $(".frame").addEventListener("touchstart", (e) => (from = e.touches.length === 1 ? e.touches[0] : null), { passive: true });
+  let touch = null;
+  $(".frame").addEventListener("touchstart", (e) => (touch = e.touches.length === 1 ? e.touches[0] : null), { passive: true });
   $(".frame").addEventListener("touchend", (e) => {
-    const [dx, dy] = from ? [e.changedTouches[0].clientX - from.clientX, e.changedTouches[0].clientY - from.clientY] : [0, 0];
-    from = null;
+    const [dx, dy] = touch ? [e.changedTouches[0].clientX - touch.clientX, e.changedTouches[0].clientY - touch.clientY] : [0, 0];
+    touch = null;
     if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy) || e.target.closest("textarea")) return;
     e.preventDefault(); // no click after it
-    pick((point + (dx < 0 ? 1 : 5)) % 6);
+    const p = point + (dx < 0 ? 1 : -1);
+    if (tabs[p]) pick(p);
   });
 })();
