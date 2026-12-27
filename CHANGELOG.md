@@ -13,8 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Linux servers over SSH: click + on the left and type user@server. Your terminals and agents there keep running when you disconnect.
 - OpenCode 1 and 2 as an agent, like Claude Code.
-- Right-click Windows, a WSL distro or a server on the left to give it a name, an icon and a colour.
-- Add your own programs to the + menu, for example lazygit.
+- There is one Quit now: it stops this computer's terminals, and they come back at the next start. To keep them running, close the window.
+- Any folder can be a project, also without git. Only worktrees need git.
 - Pictures that omp, Pi and other programs show appear in the terminal, on Windows, in WSL and on servers.
 - Agents can manage servers and change settings for you. Passwords and fingerprints always stay with you.
 
