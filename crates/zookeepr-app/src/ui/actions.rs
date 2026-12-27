@@ -105,7 +105,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("project.move_down", "Move project down", Ctx::List),
     def("worktree.move_up", "Move worktree up", Ctx::List),
     def("worktree.move_down", "Move worktree down", Ctx::List),
-    def("files.toggle", "Files and changes", Ctx::Global),
+    def("files.toggle", "Toggle files and changes", Ctx::Global),
     def("files.find", "Find a file", Ctx::Global),
     def("changes.show", "Show changes", Ctx::Global),
     def("change.next", "Next change", Ctx::Global),

@@ -33,9 +33,13 @@ pub struct Client {
 
 impl Client {
     pub fn open(launch: &Launch, log: PathBuf) -> Client {
+        Client::open_as(Role::Cli, launch, log)
+    }
+
+    fn open_as(role: Role, launch: &Launch, log: PathBuf) -> Client {
         let inbox = Inbox::default();
         let link = Link::spawn(launch, &inbox, 0, 0).unwrap_or_else(|e| panic!("spawn {launch:?}: {e}"));
-        link.wire.hello(Role::Cli);
+        link.wire.hello(role);
         let pid = wait_for(&inbox, &log, "the core's welcome", |msg| match msg {
             DaemonMsg::Welcome(welcome) => Some(welcome.pid),
             _ => None,
@@ -61,6 +65,32 @@ impl Client {
             Reply::Ok(value) => value,
             other => panic!("{method} {params}: {other:?}"),
         }
+    }
+
+    /// Has the core count the changed lines of `worktrees` that have no count: it counts the one selected in a focused
+    /// window, so each is, for a moment, in one that is not there.
+    pub(super) fn count_lines(launch: &Launch, log: PathBuf, worktrees: &[String]) {
+        let mut app = Client::open_as(Role::App, launch, log);
+        for id in worktrees {
+            let start = Instant::now();
+            while !app.counted(id) {
+                app.call(
+                    "app.view",
+                    json!({ "visible": true, "focused": true, "selected_worktree": id }),
+                );
+                assert!(
+                    start.elapsed() < PATIENCE,
+                    "FakeCore: the lines of {id} were never counted"
+                );
+                std::thread::sleep(POLL);
+            }
+        }
+    }
+
+    fn counted(&mut self, worktree: &str) -> bool {
+        let all = self.call("worktree.list", json!({}));
+        let own = all.as_array().and_then(|all| all.iter().find(|w| w["id"] == worktree));
+        own.is_some_and(|w| !w["status"]["lines"].is_null())
     }
 
     /// Waits until terminal `id`'s program reported its status to the core.

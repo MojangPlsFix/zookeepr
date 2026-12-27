@@ -225,6 +225,8 @@ struct EnvCore {
     expect: Expect,
     /// The fixture's selection in the environment (`[app] selected`): project, worktree and tab, as the core's ids.
     selection: Option<(String, String, Option<String>)>,
+    /// Its worktrees with changes, by the core's ids.
+    dirty: Vec<String>,
 }
 
 /// A data base's environments, the connected ones each in its own real core.
@@ -271,6 +273,15 @@ impl FakeCore {
     fn core_of(&self, id: &str) -> Option<&EnvCore> {
         self.envs.iter().find(|e| e.id == id)?.core.as_ref()
     }
+
+    /// Every case begins with the changed lines counted, whether or not its window or that of the case before has the
+    /// focus.
+    fn count_lines(&self) {
+        let core = self.selected_core();
+        if !core.dirty.is_empty() {
+            Client::count_lines(&core.launch, core.home.join("state/core.log"), &core.dirty);
+        }
+    }
 }
 
 /// The place in the pool of the copy of `base` this case is on; a case without one joins a copy that `has` what it
@@ -305,6 +316,7 @@ pub fn connect(driver: &mut Driver, base: &str) {
     if let (_, Some(scenario)) = split_key(base) {
         super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));
     }
+    super::report::untimed(|| core.count_lines());
     let specs = core.specs();
     let root = driver
         .cx

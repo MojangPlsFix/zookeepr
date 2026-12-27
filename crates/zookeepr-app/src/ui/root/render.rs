@@ -661,12 +661,14 @@ impl RootView {
         let term = div()
             .relative()
             .flex_1()
-            .min_h_0()
-            .w_full()
-            .pr(px(self.files_width(cx) as f32))
+            .min_w_0()
+            .h_full()
             .flex()
             .flex_col()
             .child(self.connected_term(s, banner, window, cx));
+        // Under the strip, which goes on over the sidebar.
+        let beside = div().w(px(self.files_width(cx) as f32)).flex_none();
+        let term = div().flex_1().min_h_0().w_full().flex().child(term).child(beside);
         let work = div()
             .relative()
             .flex_1()

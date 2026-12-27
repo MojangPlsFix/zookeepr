@@ -56,12 +56,9 @@ impl RootView {
         if self.window.is_none() {
             return;
         }
-        let project = self
-            .projects
-            .read(cx)
-            .tree()
-            .selected_project()
-            .map(|p| p.project.id.as_str().to_owned());
+        let tree = self.projects.read(cx).tree();
+        let project = tree.selected_project().map(|p| p.project.id.as_str().to_owned());
+        let worktree = tree.selected_id().map(str::to_owned);
         let focused = window.is_window_active();
         let visible = self.seen_terminal().map(|(_, id)| id.to_owned());
         if focused && let Some(id) = &visible {
@@ -74,6 +71,7 @@ impl RootView {
             focused,
             selected_env: &selected_env,
             selected_project: project.as_deref(),
+            selected_worktree: worktree.as_deref(),
             visible_terminal: visible.as_deref(),
         };
         let views: Vec<_> = s.envs.iter().map(|e| view_for(&e.spec.id, &input)).collect();

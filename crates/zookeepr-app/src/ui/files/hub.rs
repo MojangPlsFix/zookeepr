@@ -129,6 +129,29 @@ impl Hub {
         self.settle(cx);
     }
 
+    /// Changes what is known of the files of `place`, the current worktree or another: what that asks for goes out when it is
+    /// the current one.
+    pub fn act_on(
+        &mut self,
+        place: Place,
+        open: impl FnOnce(&Place) -> Vec<String>,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Files, u64),
+    ) {
+        if self.place.as_ref() == Some(&place) {
+            self.act(cx, act);
+            return;
+        }
+        let at = self.away.iter().position(|(away, _)| *away == place);
+        let (_, mut files) = match at {
+            Some(at) => self.away.remove(at),
+            None => (place.clone(), Files::new(&place.worktree, open(&place))),
+        };
+        act(&mut files, self.now(cx));
+        self.away.insert(0, (place, files));
+        self.away.truncate(AWAY_MAX);
+    }
+
     /// Environment `env` is gone, or worktrees of it that `listed` does not know.
     pub fn forget(&mut self, env: &str, listed: impl Fn(&str) -> bool) {
         self.away

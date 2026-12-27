@@ -9,9 +9,11 @@ use crate::vm::app_asks;
 
 impl EnvConn {
     /// A core of this computer gets what it asks for. One behind SSH never does, whatever it calls itself: it is to learn
-    /// nothing about the user's other machines (AC-SSH-74).
+    /// nothing about the user's other machines (AC-SSH-74). To show a file or the changes of a worktree of its own tells
+    /// it nothing.
     pub(super) fn app_asked(&mut self, asked: AppAsked) -> Vec<Update> {
-        let refused = if self.on_server() {
+        let own = matches!(asked.op, AppOp::FileOpen { .. } | AppOp::ChangesOpen { .. });
+        let refused = if self.on_server() && !own {
             app_asks::for_a_server()
         } else if asked.op == AppOp::Unknown {
             app_asks::unknown()

@@ -7,10 +7,13 @@ use gpui::{
     MouseDownEvent, ParentElement as _, Styled as _, Subscription, Window, div, px,
 };
 use serde_json::Value;
-use zookeepr_proto::files::ChangeId;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::files::{Against, ChangeId};
 
+use super::focus::Focus;
 use super::status::tab_status;
 use super::{RootView, Session, dim};
+use crate::conn::env::EnvConn;
 use crate::icons::Icon;
 use crate::ui::files::hub::{Hub, HubEvent, Place};
 use crate::ui::files::list::FilesList;
@@ -18,8 +21,9 @@ use crate::ui::files::page::{self, FilesPage};
 use crate::ui::tabs::FilesStrip;
 use crate::ui::test_ids::ui_id;
 use crate::ui::titlebar;
+use crate::vm::app_asks;
 use crate::vm::files::ask::Ask;
-use crate::vm::files::state::{Page, Showing, Side, Status};
+use crate::vm::files::state::{Files, Page, Showing, Side, Status};
 use crate::vm::files::{bar, tree};
 use crate::vm::panel;
 use crate::vm::projects::tab_worktree;
@@ -35,6 +39,8 @@ pub(super) struct FilesUi {
     pub(super) room: Option<u32>,
     /// Its tab is the one in front.
     pub(super) shown: bool,
+    /// The worktree whose tab comes to the front once it is the current one.
+    wanted: Option<Place>,
     /// The file whose menu is the open palette.
     pub(super) menu: Option<String>,
 }
@@ -55,6 +61,7 @@ impl FilesUi {
             resize: bar::Resize::default(),
             room: None,
             shown: false,
+            wanted: None,
             menu: None,
         }
     }
@@ -158,6 +165,78 @@ impl RootView {
             self.focus_shown(window, cx);
             self.push_views(window, cx);
         }
+        let hub = self.files.hub.read(cx);
+        if self.files.wanted.is_some() && self.files.wanted.as_ref() == hub.place() {
+            self.files.wanted = None;
+            if hub.files().page().is_some() {
+                self.show_files_page(true, window, cx);
+            }
+        }
+    }
+
+    /// A program of environment `env` shows something in the tab of its worktree: `open` puts it there. With `focus` it
+    /// comes to the front; without, nothing changes that the user has before him. `against` is what it compares with.
+    pub(super) fn show_for_agent(
+        &mut self,
+        (env, worktree): (usize, &str),
+        against: Option<&Against>,
+        focus: bool,
+        open: impl FnOnce(&mut Files, u64),
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ErrorBody> {
+        let conn = self.session.as_ref().map(|s| &s.envs[env]);
+        let listed = |conn: &&EnvConn| conn.worktrees().iter().any(|w| w.id.as_str() == worktree);
+        let Some(conn) = conn.filter(listed) else {
+            return Err(ErrorBody::new(
+                ErrorCode::WorktreeNotFound,
+                "the app does not list this worktree",
+            ));
+        };
+        let place = Place {
+            env: conn.spec.id.clone(),
+            worktree: worktree.to_owned(),
+        };
+        let hub = self.files.hub.read(cx);
+        if !focus && hub.place() == Some(&place) && window.is_some() {
+            let other = against.is_some_and(|against| against != hub.files().against());
+            if self.files.shown {
+                let what = match hub.files().page() {
+                    Some(Page::File(path)) => path.clone(),
+                    _ => "the changes".to_owned(),
+                };
+                return Err(app_asks::reads(&what));
+            }
+            if other && self.files_open(cx) && self.files_side(cx) == Side::Changes {
+                return Err(app_asks::reads("another comparison"));
+            }
+        }
+        let ui = &self.ui.files;
+        self.files.hub.update(cx, |hub, cx| {
+            hub.act_on(place.clone(), |place| ui.open_in(&place.env, &place.worktree), cx, open);
+        });
+        let shown = Focus::worktree(env, worktree);
+        if !focus {
+            if let Some(window) = window {
+                self.files_page_changed(window, cx);
+            }
+            return Ok(());
+        }
+        self.files.wanted = Some(place);
+        if against.is_some() {
+            self.ui.files.side = Side::Changes;
+            self.files.list.update(cx, |list, cx| list.set_side(Side::Changes, cx));
+            self.changed(cx);
+        }
+        let Some(window) = window else {
+            self.focus_asked(shown, None, cx);
+            return Ok(());
+        };
+        self.activate(shown, window, cx);
+        self.refresh_tabs(window, cx);
+        // A server's may only wait there until the user comes.
+        self.files.wanted = None;
+        Ok(())
     }
 
     /// What of the files is on the screen: the core is asked for nothing else.

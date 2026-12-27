@@ -427,7 +427,7 @@ impl FilesList {
         let zoom = UiZoom::get(cx);
         let shown = plain(&of.name);
         if let Kind::Note { error } = of.kind {
-            let id = format!("files.tree.note:{}", of.path);
+            let id = format!("files.tree.note:{}/", of.path);
             let color = if error { theme::ERROR.color } else { theme::MUTED };
             let line = row(&id, of.level, state, zoom)
                 .text_color(color)

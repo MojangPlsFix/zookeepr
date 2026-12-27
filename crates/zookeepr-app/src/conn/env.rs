@@ -732,6 +732,7 @@ impl EnvConn {
             let mut params = json!({ "visible": view.visible, "focused": view.focused });
             for (key, value) in [
                 ("selected_project", view.selected_project),
+                ("selected_worktree", view.selected_worktree),
                 ("visible_terminal", view.visible_terminal),
             ] {
                 if let Some(value) = value {

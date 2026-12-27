@@ -26,6 +26,15 @@ impl Focus {
         }
     }
 
+    pub(super) fn worktree(env: usize, worktree: &str) -> Focus {
+        Focus {
+            env,
+            project: None,
+            worktree: Some(worktree.to_owned()),
+            terminal: None,
+        }
+    }
+
     /// Its `env` field is the core's own name for itself; the connection it came on is what the rail selects.
     pub(super) fn requested(env: usize, target: FocusRequested) -> Focus {
         let FocusRequested {

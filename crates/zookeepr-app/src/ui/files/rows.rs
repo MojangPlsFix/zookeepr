@@ -96,12 +96,15 @@ pub fn row(id: &str, level: usize, state: RowState, zoom: ZoomStep) -> Stateful<
         .flex()
         .items_center()
         .gap(px(look::LEAD_GAP))
-        .pl(px(look::PADDING + level as f32 * look::INDENT))
-        .pr(px(look::PADDING))
+        .px(px(look::PADDING))
         .whitespace_nowrap()
         .text_size(px(zoom.scaled(look::ROW_TEXT)))
         .text_color(state.label())
         .when_some(state.fill(), |d, fill| d.bg(fill))
+        .when(level > 0, |d| {
+            let indent = level as f32 * look::INDENT - look::LEAD_GAP;
+            d.child(div().w(px(indent)).flex_none())
+        })
 }
 
 /// The keyboard cursor over its row.
