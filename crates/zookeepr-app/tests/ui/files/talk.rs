@@ -323,6 +323,12 @@ fn a_comment_stays_on_its_lines_while_the_file_changes() {
     repo.app.driver.type_text("def");
     std::fs::write(&file, format!("new 0\nnew 1\nnew 2\n{text}")).expect("written");
     assert_eq!(saved(&mut repo), (Some((9, 9)), vec![line(&text, 6)]));
+    repo.wait("the comment under its line", |a| {
+        a.read(|r, cx| {
+            let view = &r.files_hub().read(cx).files().changes;
+            view.remarks().next().is_some_and(|remark| remark.under.is_ok())
+        })
+    });
     assert_eq!(kept(&repo), [users("draft", "abcdef")]);
 }
 

@@ -428,9 +428,14 @@ impl Files {
                 }
                 None
             }
-            (Call::AddComment { of, .. }, Ok(Reply::Comment(placed))) => {
+            (Call::AddComment { of, anchor, .. }, Ok(Reply::Comment(placed))) => {
                 self.comments.drop_writing(*of);
+                // Its lines are elsewhere than on the screen: that is old.
+                let moved = placed.at != Some((anchor.first, anchor.last));
                 self.comments.add(*placed);
+                if moved {
+                    self.refresh(now);
+                }
                 None
             }
             (Call::AddComment { of, .. } | Call::EditComment { of, .. }, reply) => {
