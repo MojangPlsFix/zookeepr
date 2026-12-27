@@ -730,6 +730,17 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] The holder has the screens of all terminals in memory at once during a restart: 721 MB with twelve full ones.
   - [ ] A terminal that prints all the time comes back from its last 1 MiB of output, without the scrollback before it.
   - [ ] Developers only: a glibc holder grows 17 MB per restart, and the picture tests need nextest, for they share the store.
+- [ ] **What the seventh review left** (2026-12-27), all of it old or rare:
+  - [ ] A repository added with `--folder` through a linked path never becomes a git project, though adding it again answers ok.
+  - [ ] A submodule project of alpha 5 at `.git/modules/…` stays beside the one at its top, and a linked worktree is in both under one id.
+  - [ ] Worktrees of a submodule land inside the checkout around it, which then shows them as untracked.
+  - [ ] A folder that waits for git and has a `.git` logs a line at every focus of the window.
+  - [ ] nushell and tcsh give no login `PATH`, so the core finds only its own git there.
+  - [ ] The thumb of the settings' category column lies 2 to 3 px over the chosen category's fill and focus ring.
+  - [ ] The core reads the foreground of every adopted shell before it looks whether its status names an agent; on Windows that is a
+    snapshot of all processes per shell at each start.
+  - [ ] An agent typed by hand that runs as `node` (an npm shim) is not recognised after a restart of the core.
+  - [ ] In a 349×360 window with a config error, the control that has the focus is cut at the bottom until one scrolls.
 
 ### Alpha 8
 

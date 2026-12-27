@@ -386,7 +386,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - A repository added with `--folder` stays a folder. A git project whose git was removed keeps its worktrees in the list.
   - A folder that waits is added under its physical path. When git runs and makes no project of it (a worktree of a bare repository), `waits_for` goes and the refusals call it a plain folder.
 
-  "No git" means none for the user's terminals either: the core runs the `git`, and the `sh` of a refresh, of the login shell's `PATH`, then of its own; in WSL no folder of a Windows drive counts, and on Windows the `PATH` of a new terminal does. Before the login shell has answered, a git the core finds itself is used if it is new enough; else `project add` waits for the answer, and `worktree list` answers at once with what is known.
+  "No git" means none for the user's terminals either: the core runs the `git`, and the `sh` of a refresh, of the login shell's `PATH`, then of its own; in WSL no folder of a Windows drive counts (one letter below the automount root, which may be `/`), and on Windows the `PATH` of a new terminal does. Before the login shell has answered, a git the core finds itself is used if it is new enough; else `project add` waits for the answer, and `worktree list` answers at once with what is known.
 
   With or without git, a folder in a home folder that is itself a repository is not taken for that repository.
 - **Verify:** integration · unit
