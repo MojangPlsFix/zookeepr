@@ -2,6 +2,7 @@
 //! then the remaining bytes, gives the source's screen at every split offset; the alternate screen keeps the main
 //! screen it hid; history and soft wraps survive; mode 9001 comes from Ghostty. AC-VT-04, AC-VT-20 (unit half).
 
+use zookeepr_vt::text::Scroll;
 use zookeepr_vt::{CONTINUATION_MAX_BYTES, Cell, CellWidth, Hooks, Mode, Terminal};
 
 fn term(cols: u16, rows: u16) -> Terminal {
@@ -230,6 +231,47 @@ fn an_over_bound_sequence_has_no_repaint_until_it_ends() {
     let v = viewer(&source, 0, b"");
     assert_eq!(screen(&v), screen(&source));
     assert!(!screen(&v).text.contains('x'));
+}
+
+/// The jumps from prompt to prompt find the same rows after a repaint: in the scrollback, on the screen and on the one that the
+/// alternate screen hides, for prompts of several rows and with lines that wrap.
+#[test]
+fn a_repaint_keeps_the_prompts() {
+    let mut source = term(20, 6);
+    source.write(b"before\r\n");
+    for n in 1..=30 {
+        source.write(
+            format!("\x1b]133;A\x1b\\{n} in ~/some/folder/of/mine\r\n$ \x1b]133;B\x1b\\make {n}\r\n").as_bytes(),
+        );
+        source.write(b"\x1b]133;C\x1b\\done\r\n".repeat(n % 4).as_slice());
+        source.write(b"\x1b]133;D;0\x1b\\");
+    }
+    source.write(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\typed");
+    let jumps = |t: &mut Terminal| {
+        t.scroll_viewport(Scroll::Bottom).unwrap();
+        let mut at = Vec::new();
+        for by in [vec![-1; 32], vec![1; 32]].concat() {
+            t.scroll_viewport(Scroll::Prompt(by)).unwrap();
+            at.push(t.scrollbar().unwrap().offset);
+        }
+        at
+    };
+    let want = jumps(&mut source);
+    assert!(
+        want.iter().collect::<std::collections::BTreeSet<_>>().len() > 25,
+        "{want:?}"
+    );
+    assert_eq!(jumps(&mut viewer(&source, 10_000, b"")), want);
+    // What the shell goes on with is no prompt by itself.
+    let mut v = viewer(&source, 10_000, b"\r\n\x1b]133;C\x1b\\one\r\ntwo\r\n");
+    source.write(b"\r\n\x1b]133;C\x1b\\one\r\ntwo\r\n");
+    assert_eq!(jumps(&mut v), jumps(&mut source));
+    assert_eq!(screen(&v), screen(&source));
+
+    source.write(b"\x1b[?1049hfull screen");
+    let mut v = viewer(&source, 10_000, b"\x1b[?1049l");
+    source.write(b"\x1b[?1049l");
+    assert_eq!(jumps(&mut v), jumps(&mut source));
 }
 
 /// A repaint within a size has the last of the history, on both screens, and never more bytes.

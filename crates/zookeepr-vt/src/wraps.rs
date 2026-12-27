@@ -46,6 +46,27 @@ impl Rows {
         }
     }
 
+    /// Whether a shell marked row `y` as one of its prompt (OSC 133), and as one that goes on with it.
+    pub fn prompt(self, y: u32) -> Option<bool> {
+        let grid = self.grid(0, y)?;
+        let (mut row, mut kind): (GhosttyRow, GhosttyRowSemanticPrompt) = (0, 0);
+        // SAFETY: `grid` is a valid ref until the next mutation (none here); SEMANTIC_PROMPT writes a
+        // GhosttyRowSemanticPrompt.
+        let read = unsafe {
+            ghostty_grid_ref_row(&grid, &mut row) == GhosttyResult_GHOSTTY_SUCCESS
+                && ghostty_row_get(
+                    row,
+                    GhosttyRowData_GHOSTTY_ROW_DATA_SEMANTIC_PROMPT,
+                    (&raw mut kind).cast(),
+                ) == GhosttyResult_GHOSTTY_SUCCESS
+        };
+        match kind {
+            GhosttyRowSemanticPrompt_GHOSTTY_ROW_SEMANTIC_PROMPT if read => Some(false),
+            GhosttyRowSemanticPrompt_GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION if read => Some(true),
+            _ => None,
+        }
+    }
+
     /// Whether the cell holds text, and which part of a wide character it is.
     fn cell(self, x: u16, y: u32) -> (bool, GhosttyCellWide) {
         let (mut cell, mut text): (GhosttyCell, bool) = (0, false);
