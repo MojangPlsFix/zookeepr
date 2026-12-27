@@ -1,1 +1,1 @@
-Changed: The programs are smaller: the Linux core by a fifth, the Linux app by a tenth.
+Changed: The Linux core is a sixth smaller, and the Linux app a little, although files and changes came in.

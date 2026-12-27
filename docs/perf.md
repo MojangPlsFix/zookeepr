@@ -22,15 +22,18 @@ Over budget for real: the binaries (`zookeepr` 11.61 MB of 10, `zookeepr-app` 41
 ## Binary sizes (alpha 7, 2026-12-27)
 
 MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `Cargo.toml` and without GPUI's keyring and
-`notify-rust` (`PATCHES.md`); and that with the files and changes of alpha 7 in the core. `just size-check` measures and judges.
+`notify-rust` (`PATCHES.md`); and that with the files and changes of alpha 7 in the core and in the app's sidebar. `just size-check` measures and judges.
 
 | Program | Alpha 6 | Built for size | With the files | Budget |
 |---|---|---|---|---|
-| `zookeepr`, static musl | 12.07 | 9.39 | 9.92 | 10 |
-| `zookeepr-app`, Linux | 41.40 | 36.90 | 36.95 | 40 |
-| `zookeepr-app.exe` | 27.84 | 26.83 | 27.02 | 25, **2.02 over** |
-| `zookeepr.exe` | 11.00 | 7.69 | 8.42 | none |
+| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 9.94 | 10 |
+| `zookeepr-app`, Linux | 41.40 | 36.90 | 38.84 | 40 |
+| `zookeepr-app.exe` | 27.84 | 26.83 | 29.47 | 25, **4.47 over** |
+| `zookeepr.exe` | 11.00 | 7.69 | 8.46 | none |
 | Linux package, compressed | 23.93 | 21.27 | | none |
+
+The core's 9.39 is the measured 9.46 at `"z"` less the 0.07 of the unwind tables below. The sidebar is 1.9 MB of the Linux app and 2.4 of
+the Windows one.
 
 What took the space in alpha 6 (symbol sizes of an unstripped build, MB):
 
@@ -66,7 +69,7 @@ loses half of that and is 0.4 MB over its budget.
 
 Tried and not taken: `"z"` for the libraries (larger than `"s"`), folding identical functions with lld or more rounds of it in
 MSVC's linker (under 0.1 MB), compressed fonts (1.6 MB, for 4 MB of memory and a later first frame), relative relocations
-in the app (needs glibc 2.36), and the app's own crate at `"s"`: 3.3 MB less on Linux and on Windows (23.53 MB there), but 4 % more
+in the app (needs glibc 2.36), and the app's own crate at `"s"`: 3.3 MB less on Linux and on Windows (23.53 MB there, before the sidebar), but 4 % more
 instructions for each full redraw.
 
 ## 0.1.0-alpha.1

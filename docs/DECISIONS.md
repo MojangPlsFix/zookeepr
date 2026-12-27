@@ -2962,11 +2962,13 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - **Unwinding stays** (`panic = "unwind"`, the tables, the backtraces): 1 MB in the core and 3 in the app. Only the C code of aws-lc has no
   tables any more; it calls no Rust.
 - **A check holds the budgets** (`ci/size-check.py`): in `release.yml` on what it packs, and on Mondays in `test-weekly.yml` on a build
-  with the same profile, for a pull request builds without it. With the files of alpha 7 in it the Linux core has 0.08 MB left, the
-  Linux app 3.0.
-- **The Windows app is still 2.0 MB over its 25 MB** (alpha 6: 2.8 over; nobody had measured it since alpha 1). It is held at today's
+  with the same profile, for a pull request builds without it. With the files and changes of alpha 7 in them the Linux core has
+  0.06 MB left, the Linux app 1.2.
+- **The Windows app is 4.5 MB over its 25 MB**, 2.4 of it the sidebar (alpha 6: 2.8 over; nobody had measured it since alpha 1). It is held at today's
   size: the check fails when it grows and says each time what is missing. Building the app's own crate for size too takes 3.3 MB off
-  it and off the Linux app, for 4 % more work per full redraw of a terminal. That is the user's to weigh against a higher budget.
+  it and off the Linux app, for 4 % more work per full redraw of a terminal, and would not be enough alone. That is the user's to weigh
+  against a higher budget.
+
 ## An agent typed by hand comes back with its options (agent, 2026-12-27)
 
 The user's choice 4 of "What we take from Rex, Pi roam and Herdr". The values are the agent's.

@@ -727,7 +727,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
   Find what grew; only the user raises a budget. (DECISIONS, same name.)
   - [x] The Linux core and app, and the check in `release.yml` and `test-weekly.yml`.
-  - [ ] The Windows app has 27.0 MB of 25, and the core 0.08 MB of room.
+  - [ ] The Windows app has 29.5 MB of 25, and the core 0.06 MB of room.
   - [ ] The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
 - [ ] **What the third review of the pictures left** (2026-12-26), none of it met in ordinary use:
   - [x] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
