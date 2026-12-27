@@ -325,7 +325,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           dirs=(gate/shards/mutants-shard-*)
-          ci/mutants-report.sh --full-tree 12 "${dirs[@]}"
+          ci/mutants-report.sh --full-tree 14 "${dirs[@]}"
       - name: job summary
         if: always()
         run: |

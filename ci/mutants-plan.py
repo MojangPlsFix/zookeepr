@@ -28,11 +28,16 @@ ROOT = Path(__file__).resolve().parent.parent
 WHOLE = ("ci/mutants-critical.txt", "ci/mutants-weekly.txt")
 CONFIG = ROOT / ".cargo/mutants.toml"
 
-# Seconds of one of four workers on a hosted runner (run 52108335417): per mutant, and for a crate's first build in a shard. Only
+# Seconds of one of four workers on a hosted runner (run 52146992706): per mutant, and for a crate's first build in a shard. Only
 # the ratios matter.
-SECONDS = {"zookeepr": 20, "zookeepr-app": 19, "zookeepr-proto": 9}
-# Caught by no unit test, but by a target that is built for it first.
-SLOW_FILES = {"crates/zookeepr/src/usage/http.rs": 65, "crates/zookeepr/src/usage/creds.rs": 50}
+SECONDS = {"zookeepr": 20, "zookeepr-app": 18, "zookeepr-proto": 7}
+# Files and folders that cost more: caught by a target that is built for it first, or by nothing yet.
+SLOW = {
+    "crates/zookeepr/src/usage/http.rs": 70,
+    "crates/zookeepr/src/usage/creds.rs": 50,
+    "crates/zookeepr-app/src/vm/files/": 29,
+    "crates/zookeepr-app/src/vm/config/": 30,
+}
 FIRST_BUILD = {"zookeepr": 600, "zookeepr-app": 600, "zookeepr-proto": 200}
 
 
@@ -59,7 +64,8 @@ def parts_of(mutants: list[dict], parts: int) -> list[int]:
 
 
 def seconds(mutant: dict) -> int:
-    return SLOW_FILES.get(mutant["file"]) or SECONDS.get(mutant["package"], 10)
+    slow = (cost for path, cost in SLOW.items() if mutant["file"].startswith(path))
+    return next(slow, None) or SECONDS.get(mutant["package"], 10)
 
 
 def cut(mutants: list[dict], shards: int) -> list[list[dict]]:

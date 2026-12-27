@@ -521,6 +521,9 @@ fn requests_need_a_live_connection() {
 #[path = "events_tests.rs"]
 mod events;
 
+#[path = "offer_tests.rs"]
+mod offer;
+
 /// The `notify` and `attention` events reach the UI as updates (AC-CLI-32): the daemon reports `shown:true` for an
 /// attached app, so the app must not drop them.
 #[test]

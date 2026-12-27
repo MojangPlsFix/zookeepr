@@ -405,6 +405,17 @@ fn decision_table() {
     }
 }
 
+/// Whoever may not start a core reads whether there is none or whether it may not reach it.
+#[test]
+fn a_managed_caller_reads_why_it_has_no_core() {
+    let says = |kind| {
+        let result = run(&mut Fake::new(kind), Caller::Managed);
+        result.unwrap_err().to_string()
+    };
+    assert!(says(io::ErrorKind::NotFound).starts_with("there is no core socket at "));
+    assert!(says(io::ErrorKind::PermissionDenied).starts_with("cannot connect to the core socket "));
+}
+
 #[test]
 fn windows_netdown_is_a_missing_socket() {
     // Server 2022 reports a socket path whose directory does not exist (first start) as WSAENETDOWN.

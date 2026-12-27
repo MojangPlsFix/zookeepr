@@ -54,6 +54,23 @@ fn automatic_takes_the_first_of_the_list_that_is_installed() {
     );
 }
 
+/// Where each installer puts its editor, with nothing of it on `PATH`.
+#[test]
+fn an_editor_is_found_where_its_installer_puts_it() {
+    for (name, path) in [
+        ("VS Code", "/snap/bin/code"),
+        ("Sublime Text", "/opt/sublime_text/sublime_text"),
+    ] {
+        assert_eq!(found(linux("", &[], &[path])), pair(name, path));
+    }
+    for path in [
+        r"C:\Users\n\AppData\Local\Programs\cursor\Cursor.exe",
+        r"C:\Program Files\cursor\Cursor.exe",
+    ] {
+        assert_eq!(found(windows("", "", &[path])), pair("Cursor", path));
+    }
+}
+
 /// `code` is a batch file on Windows, which would read a file's name as commands.
 #[test]
 fn a_batch_file_is_never_started() {
@@ -77,6 +94,15 @@ fn a_batch_file_is_never_started() {
         found(windows("cursor", r"D:\cursor\resources\app\bin", &cursor)),
         pair("Cursor", cursor[1])
     );
+    for (setting, name, exe) in [
+        ("code-insiders", "VS Code Insiders", "Code - Insiders.exe"),
+        ("codium", "VSCodium", "VSCodium.exe"),
+        ("windsurf", "Windsurf", "Windsurf.exe"),
+    ] {
+        let there = [format!(r"D:\e\bin\{setting}.cmd"), format!(r"D:\e\{exe}")];
+        let editor = windows(setting, r"D:\e\bin", &[&there[0], &there[1]]);
+        assert_eq!(found(editor), pair(name, &there[1]));
+    }
     let own = windows("mine", r"D:\b", &[r"D:\b\mine.cmd"]).expect_err("no program behind it");
     assert!(own.starts_with("mine.cmd is a batch file"), "{own}");
     assert_eq!(windows("", dir, &code[..1]), Ok(None), "nor by itself");

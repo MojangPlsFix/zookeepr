@@ -285,15 +285,18 @@ mod tests {
         assert!(port.borrow().is_attached());
         let mut sink = StreamSink(port.clone());
         sink.send(b"a");
+        sink.wheel(b"w");
         port.borrow_mut().set_open(false);
         sink.send(b"b");
+        sink.wheel(b"b");
         port.borrow_mut().set_open(true);
         port.borrow_mut().detached();
         assert!(!port.borrow().is_attached());
         sink.send(b"c");
+        sink.wheel(b"c");
         let sent = frames(&rx);
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].parse_payload().unwrap(), Payload::Data(b"a"));
+        let payloads: Vec<_> = sent.iter().map(|frame| frame.parse_payload().unwrap()).collect();
+        assert_eq!(payloads, [Payload::Data(b"a"), Payload::Data(b"w")]);
     }
 
     /// Only the visible attachment resizes.
