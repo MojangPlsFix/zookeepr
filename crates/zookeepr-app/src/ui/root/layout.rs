@@ -163,6 +163,11 @@ impl RootView {
 
     pub(super) fn resize_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.section_move(event, cx);
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.files_resize_end(cx);
+        } else if self.files_resize_move(f32::from(event.position.x)) {
+            cx.notify();
+        }
         if !self.resize.active() {
             return;
         }
@@ -177,7 +182,7 @@ impl RootView {
     /// The pointer layer of a running drag of the panel's width or a section splitter (`panel::drag_layer`), drawn
     /// over the whole window; `None` while no drag runs.
     pub(super) fn drag_layer(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let cursor = if self.resize.active() {
+        let cursor = if self.resize.active() || self.files_resizing() {
             CursorStyle::ResizeColumn
         } else if self.section_dragging(cx) {
             CursorStyle::ResizeRow
@@ -196,6 +201,7 @@ impl RootView {
 
     pub(super) fn resize_release(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.section_release(cx);
+        self.files_resize_end(cx);
         self.finish_resize(cx);
     }
 
@@ -224,6 +230,7 @@ impl RootView {
         }
         self.projects.update(cx, |p, cx| p.set_keymap(keymap.clone(), cx));
         self.keymap = keymap;
+        self.files_keymap(cx);
         self.sync_rail_search(cx);
         cx.notify();
     }

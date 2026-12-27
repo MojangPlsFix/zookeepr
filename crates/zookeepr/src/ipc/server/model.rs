@@ -2,6 +2,7 @@
 //! the debounced `workspace.json` writes and the fan-out of model changes as `upsert` / `remove` events.
 
 use std::ops::{Deref, DerefMut};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,8 @@ use crate::core::dispatch::{StopKind, shutting_down};
 use crate::core::lifecycle::final_state;
 use crate::ipc::hub::{ClientId, Hub};
 use crate::model::{Outcome, Service};
-use crate::store::{Due, to_bytes};
+use crate::notes::Shelf;
+use crate::store::{Due, Env, to_bytes};
 use crate::term::{Host, Records, control};
 
 /// The daemon's workspace model (M1.D11), with random project ids.
@@ -85,6 +87,8 @@ pub(crate) struct Model {
     git: Arc<Git>,
     /// `core.settings` `closed`: how many closed tabs are kept, and how long.
     closed: Mutex<ClosedLimits>,
+    /// The notes on the worktrees' changes, which go with their worktree.
+    pub(crate) notes: Shelf,
 }
 
 #[derive(Default)]
@@ -103,6 +107,7 @@ impl Model {
             hub,
             git,
             closed: Mutex::default(),
+            notes: Shelf::default(),
         }
     }
 
@@ -143,6 +148,11 @@ impl Model {
     pub(crate) fn publish(&self, events: &[ProjectEvent]) {
         for event in events {
             self.hub.publish(&upsert_or_remove(event));
+            if let ProjectEvent::RemoveWorktree { id } = event
+                && self.notes.forget(id.as_str())
+            {
+                self.hub.to_apps_but(None, &EventBody::Notes { worktree: id.clone() });
+            }
         }
     }
 
@@ -215,6 +225,13 @@ impl Model {
             // Arms the timer for that.
             drop(self.lock());
         }
+    }
+}
+
+impl super::Server {
+    /// Takes the notes of `notes.json` in the state directory `state`, and keeps them there.
+    pub fn attach_notes(&self, env: &Env, state: &Path) {
+        self.shared.projects.notes.open(env, &state.join(crate::notes::FILE));
     }
 }
 

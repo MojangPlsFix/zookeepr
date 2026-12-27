@@ -8,9 +8,10 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{MouseMoveEvent, PlatformInput, Point, px};
+use gpui::{MouseMoveEvent, PlatformInput, Point, ScrollDelta, ScrollEvent, px};
 use zookeepr_app::vm::keymap::Keymap;
 
+use crate::conn::App;
 use crate::harness::{
     Backend, Scenario, logger,
     render::{self, Driver},
@@ -143,6 +144,49 @@ fn terminal(area: (f32, f32)) -> (Vec<Frame>, usize, (u16, u16)) {
     (frames, sprites, grid)
 }
 
+/// The changes of 100 files, 79,000 lines, in one scroll: the wheel moves it by three lines every frame, or by a whole
+/// view (`page`), where every line is new. The diffs and colours arrive meanwhile, as they do for the user.
+fn changes_row(page: bool) -> (Vec<Frame>, usize) {
+    let (mut app, _home) = crate::files::live::large(100, 395, Backend::selected());
+    let area = app.driver.layout().bounds_of("page.code");
+    let (x, y) = area.center();
+    let dy = if page { -area.h } else { -60.0 };
+    move_to(&mut app.driver, (x, y));
+    let at = |app: &mut App| {
+        app.read(|r, cx| {
+            let files = r.files_hub().read(cx).files();
+            files.view().expect("the changes").position()
+        })
+    };
+    let frames = time_frames(
+        &mut app,
+        |app| &mut app.driver,
+        |app, i| {
+            let event = PlatformInput::Scroll(ScrollEvent {
+                position: Point { x: px(x), y: px(y) },
+                delta: ScrollDelta::Pixels(Point { x: px(0.0), y: px(dy) }),
+                ..Default::default()
+            });
+            let driver = &mut app.driver;
+            driver
+                .cx
+                .update_window(driver.window, |_, window, cx| window.dispatch_event(event, cx))
+                .expect("window open");
+            driver.cx.run_until_parked();
+            if i == WARMUP + FRAMES - 1 {
+                let (shown, want) = (at(app), f64::from(-dy) * (i + 1) as f64);
+                assert!((shown - want).abs() < 1.0, "it scrolled to {shown}, not {want}");
+            }
+        },
+    );
+    let total = app.read(|r, cx| {
+        let files = r.files_hub().read(cx).files();
+        files.view().expect("the changes").total()
+    });
+    println!("{total} px of changes");
+    (frames, app.driver.glyph_sprites().len())
+}
+
 /// The M0.S3 gate scene: a static 200 × 60 grid, redrawn whole every frame (AC-PERF-10's scene).
 fn gate_grid() -> (Vec<Frame>, usize) {
     let mut driver = Scenario::new("s-gate-grid").open();
@@ -200,6 +244,8 @@ fn ui_frames() {
         .bounds_of("term");
     let (term, term_sprites, grid) = terminal((area.w, area.h));
     let (gate, gate_sprites) = gate_grid();
+    let (changes, changes_sprites) = changes_row(false);
+    let (pages, pages_sprites) = changes_row(true);
     let adapter = logger::adapter().unwrap_or_default();
     println!(
         "Adapter: {adapter}; {} backend; {FRAMES} frames per row after {WARMUP}",
@@ -251,6 +297,22 @@ fn ui_frames() {
             "Gate grid: the static 200 × 60 grid redrawn (s-gate-grid)",
             &gate,
             gate_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Changes: 79,000 lines of 100 files, scrolled by the wheel (1280 × 800)",
+            &changes,
+            changes_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Changes: the same, a whole view further every frame",
+            &pages,
+            pages_sprites
         )
     );
 }

@@ -254,17 +254,23 @@ impl Session {
         )?;
         let (mut output, exited, writer) = parts.callbacks();
         quiet.store(true, Ordering::Release);
+        if matches!(replay, Replay::Exact { .. } | Replay::Gap)
+            && let Some(screen) = &held.screen
+        {
+            let mut vt = parts.shared.vt();
+            parts.shared.pictures().take_over(&mut vt, &screen.paint);
+        }
         match replay {
             Replay::Exact { from } => {
-                if let Some(screen) = &held.screen {
-                    let mut vt = parts.shared.vt();
-                    parts.shared.pictures().take_over(&mut vt, &screen.paint);
-                }
                 // Output after the handed-over screen was never parsed: its replies and reports are due now.
                 quiet.store(false, Ordering::Release);
                 output(held.tail.get(from..).unwrap_or_default());
             }
-            Replay::Inexact => {
+            Replay::Gap | Replay::Inexact => {
+                if replay == Replay::Gap {
+                    // Whatever the screen ended in, its end is lost.
+                    output(b"\x18\r\n");
+                }
                 if held.raw_offset > 0 && pictures::starts_inside(&held.tail) {
                     // The rest of a picture is no text: a string nobody reads takes it.
                     output(b"\x1b_-");

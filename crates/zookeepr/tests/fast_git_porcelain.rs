@@ -238,6 +238,7 @@ fn capped(bytes: &[u8], cap: usize) -> ExecOutput {
         stdout_truncated: kept.truncated(),
         stderr_truncated: false,
         elapsed: Duration::ZERO,
+        bytes: Vec::new(),
     }
 }
 

@@ -327,9 +327,14 @@ Each is useful when the ones before it are there.
 1 and 2 can be built at the same time: one is the app, the other the core. **A release needs 1 to 4 and 6.** Without 4 two
 versions fight over one core.
 
-**Built so far** (2026-12-27): 1 and 2. Other than planned: the entry in `config.toml` holds no `system`. The app remembers it while it runs
+**Built** (2026-12-27): 1 to 5. The security review (6) is open. Other than planned: the entry in `config.toml` holds no `system`. The app remembers it while it runs
 and `ssh` says it at every connection, so a computer that starts another system gets the right script. After the app's start
 the first connection to Windows takes one more `ssh`, which ends before the sign-in; only a jump host that asks for a password asks twice then.
+
+Slice 4 follows the user's decision: joining, not moving. A core of the other kind of login is never replaced by an app, whatever the
+versions; where section 8 offers *Move it here*, a banner has the button *Restart it here*, and over SSH only *Got it*. An older
+app at the desktop therefore stays with a newer core from outside until that one stops. Slice 5 is two quiet lines in the add dialog of the app for
+Windows; the text to paste is `assets/windows-ssh-setup.ps1`.
 
 ### Tests
 

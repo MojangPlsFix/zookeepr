@@ -20,6 +20,7 @@ mod env_edit;
 mod env_snapshot;
 mod env_switch;
 mod errors;
+mod files;
 mod filter;
 mod find;
 mod frames;

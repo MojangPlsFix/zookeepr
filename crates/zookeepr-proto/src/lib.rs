@@ -19,6 +19,7 @@ pub mod linger;
 pub mod mgmt;
 pub mod model;
 pub mod msg;
+pub mod notes;
 pub mod notify;
 pub mod picture;
 pub mod release;

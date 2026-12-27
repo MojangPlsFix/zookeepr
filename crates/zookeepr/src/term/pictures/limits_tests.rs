@@ -190,6 +190,27 @@ fn an_animation_leaves_a_few_frames() {
     assert_eq!(rig.vt.stamps().expect("stamps").len(), LAYERS_MAX + 9);
 }
 
+/// Pictures with a name are the program's to delete: however many it lays over one another, each stays.
+#[test]
+fn named_pictures_on_one_place_all_stay() {
+    let mut rig = Rig::new();
+    for n in 1..=9 {
+        rig.send(&format!("a=T,f=100,q=2,c=3,r=2,C=1,i={n}"), &png(n, 9));
+    }
+    assert_eq!(rig.widths(), (1..=9).collect::<Vec<_>>());
+    // Frames without one between them go, and one shown again and again.
+    for n in 20..50 {
+        rig.send("a=T,f=100,q=2,c=3,r=2,C=1", &png(n, 9));
+        rig.send("a=p,q=2,c=3,r=2,C=1,i=5", b"");
+    }
+    let widths = rig.widths();
+    assert!(
+        (1..=9).all(|n| widths.contains(&n)) && widths.contains(&49),
+        "{widths:?}"
+    );
+    assert!(widths.len() <= 9 + 2 * (LAYERS_MAX + 1), "{widths:?}");
+}
+
 /// What a viewer reads of an animation stays until it has it, however many frames come meanwhile, and what it shows until two
 /// newer ones were read.
 #[test]

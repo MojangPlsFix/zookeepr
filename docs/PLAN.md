@@ -518,6 +518,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
 | `notify` | `{title?, body}` → `{shown}`; routed to every attached app as a `notify` event tagged with the caller's terminal; `shown:false` (dropped) with no app | CLI |
+| `changes.send_notes` / `changes.explain` | `{worktree, terminal, when:"now"\|"idle"}` → `{notes:[ids]}` / `{}` (`explain` also `against`): the user's draft notes as one message, or the request to leave notes, typed into the agent; `idle` waits for the end of its turn, at most 600 s. Notes become `sent` once delivered. `target_blocked`, `not_an_agent`, `not_running`, `timeout` | app |
 | `usage.show` / `usage.refresh` | `show` = cached readings; `refresh` = long operation, throttled | app (↻, palette), no CLI verb |
 | `usage.claude_statusline` | `{terminal, config_dir?, five_hour?, seven_day?}` → ok | reporter (D48) |
 
@@ -542,6 +543,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
 | `op.done` | `{op, ok\|err}` | final result of a long operation |
 | `usage.changed` | `{env, readings}` | only on change (1 % rounding) |
+| `notes` | `{worktree}`: its notes changed; read them with `changes.notes` | to apps |
 | `core` | `{safe_mode, resuming:[ids], persistence, warnings, updates?:[{harness, name, round, phase:"checking"\|"asking"\|"waiting"\|"updating"\|"failed", from?, to?, sessions?, waiting_for?:[{terminal, title, busy?, returns?, empty?, in_shell?}], error?}]}`; `updates`: the harnesses updated together with their sessions | banners; `Update agents before they resume?`; Agents page |
 
 ### Errors and backpressure
@@ -615,7 +617,15 @@ Scrollback 10,000 lines / 8 MiB per terminal in the daemon; pictures within the 
 
 ### Layout
 
-Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal, or the settings page in its place (AC-CONFIG-07); on Windows the tab strip doubles as titlebar. No splits or right panel. Panel width and visibility are persisted; the rail remains when the panel collapses.
+Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal, or the settings page in its place (AC-CONFIG-07); on Windows the tab strip doubles as titlebar. No splits. At its right edge the sidebar "Files and changes" opens over the full height below the strip (below). Panel width and visibility are persisted; the rail remains when the panel collapses.
+
+### Files and changes (DECISIONS 2026-12-27)
+
+The button at the right end of the strip (`+13 −6`, `Ctrl+Shift+G`) opens a sidebar right of the terminal, 320 px (300–640, dragged at its left edge; width, side and open folders in `ui.json`). In a window without room for the panel, 304 px of terminal and it, it is gone until there is. Its sides are **Files** (a tree read folder by folder, `Find a file`) and **Changes** (not committed: Staged and Not staged; or against a branch). What is read, a file or all changes in one scroll, stands in one tab, last in the strip, that is no terminal: the core never hears of it, and while it is in front no terminal counts as seen or gets a key.
+
+`vm/files/` decides everything without gpui: what to ask (`ask.rs`), when again (`pace.rs`), the tree, the list, a diff's rows (`doc.rs`), the scroll with its headers, selection and steps (`view.rs`), colours (`code.rs`: `syntect` on a background thread, per file, up to 20,000 lines) and changed words (`words.rs`: `similar`). `ui/files/hub.rs` holds it for the current worktree and carries questions to its core (`files.*`, `changes.*`); one question of a kind is on its way at a time, and an answer to a replaced one is dropped. `ui/files/code.rs` paints the lines in sight; the place is kept by the line at the top, so what changes above does not move it. Small comparisons are asked for whole, so that moved lines are found among all files; from 100 files or 5,000 lines on, eight files near the view at a time.
+
+Comments are the core's notes (`changes.*_note`), read again when it says they changed. `vm/files/comments.rs` says where each stands: under its line only while the line reads as the note's code, else at the top of its file with the reason. In a diff a comment and the open box are rows of their own height, measured by the painter (`view/remarks.rs`, `ui/files/page/talk.rs`); `state/talk.rs` holds what is written, sent and not yet saved, which lives as long as the window. The keys for comments are the page's own, none is global. `Send` and `Explain changes` are a choice in the palette (`root/comment_actions.rs`).
 
 ### Panel and rail (D26, D30b, D31)
 
@@ -673,6 +683,8 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `sidebar.focus` / `agents.focus` | `Ctrl+Shift+E` / `Ctrl+Shift+A` | list keys: ↑↓ ←→ Enter Esc, `[`/`]` env, Delete remove |
 | `sidebar.toggle` | `Ctrl+Shift+B` | layout C |
 | `project.move_up` / `project.move_down`, `worktree.move_up` / `worktree.move_down` | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` in a focused list | persisted user order (D26) |
+| `files.toggle` | `Ctrl+Shift+G` | user, 2026-12-27: opens the sidebar "Files and changes" with the keyboard in it, and closes it |
+| `change.next` / `change.prev` | `Ctrl+Shift+.` / `Ctrl+Shift+,` | the next change and the one before; from a terminal they show the changes first |
 | `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) | no right-click copy/paste; `Shift+Insert`/`Ctrl+Insert` follow the actions; `Ctrl+V` is a D29 exception (user, 2026-12-18) like Windows Terminal: `"edit.paste" = "none"` or `"Ctrl+Shift+V"` gives `^V` back to programs; a paste chord pastes text, else copied files (quoted, WSL paths translated), else the image as a file put on the terminal's core and its path pasted (`^V` with nothing pasteable or an older core); dropped files paste like copied ones; a middle click pastes when the program does not take the mouse (DECISIONS 2026-12-19) |
 | `scroll.page_up` / `scroll.page_down` / `scroll.top` / `scroll.bottom` | `Ctrl+Shift+PageUp` / `PageDown` / `Home` / `End` | the visible terminal's scrollback by a page (height less one line) or to an end; nothing is sent to the program. The alternate screen has no scrollback: its program gets plain `PageUp` / `PageDown` / `Ctrl+Home` / `Ctrl+End`. Rebind or `"none"` to give a program the chord itself |
 | `scroll.prompt_prev` / `scroll.prompt_next` | palette only | the previous / next OSC 133 prompt |
@@ -789,7 +801,7 @@ All git runs in the daemon's own environment through one function (`git/`): `git
 | G2 | resolve repo | `-C <p> rev-parse --path-format=absolute --show-toplevel --git-common-dir --is-bare-repository` | `project add`, `worktree current` | 10 s |
 | G3 | list worktrees | `-C <root> worktree list --porcelain [-z]` | load, refresh, after mutations | 10 s |
 | G4 | branches | `-C <root> for-each-ref --format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix) refs/heads refs/remotes/origin` | with G3 | 10 s |
-| G5 | status | `-C <wt> --no-optional-locks status --porcelain=v2 --branch -z [--untracked-files=no]` | refresh triggers; > 1.5 s → project switches to `-uno` | 10 s |
+| G5 | status | `-C <wt> --no-optional-locks status --porcelain=v2 --branch -z [--untracked-files=no]` | refresh triggers; > 1.5 s → project switches to `-uno` for 20 times as long (30 s to 10 min), then is tried again | 10 s |
 | G8 | default branch | `-C <root> for-each-ref --format=%(refname)%00%(symref) refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master` | create | 5 s |
 | G9 | validate branch | `check-ref-format --branch <b>` | create | 5 s |
 | G10 | fetch base | `-C <root> fetch --quiet --no-tags origin <default>` | create, best-effort, fixed 10 s timeout (D33) | 10 s |
@@ -958,8 +970,11 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `changes list` | `[--against BRANCH] [--ignore-spacing] [--worktree W]` | `changes.list` → `{files:[{group:"staged"\|"unstaged"\|"branch", path, old_path?, kind, added?, removed?, endings?}], more?}` | `not_a_repo`, `bad_request` (no such branch) |
 | `changes show [<path>…]` | `[--against BRANCH] [--ignore-spacing] [--context N] [--worktree W]` | `changes.list`, then `changes.diff` of what the paths name → `[{id:{group, path}, hunks, binary?, more?}]` | `bad_request` (nothing changed at a path), `not_a_repo` |
 | `changes bases` | `[--worktree W]` | `changes.bases` → `{usual?, branches}` | `not_a_repo` |
-| `changes stage <path>…` / `changes unstage <path>…` | `[--worktree W]` | `changes.stage` → `{}`; whole files or folders, `git add -A` / `git reset`; no file on disk changes; the status is refreshed first | `bad_request` (nothing changed at a path), `not_a_repo`, `git_failed` |
+| `changes stage <path>…` / `changes unstage <path>…` | `[--hunk N]… [--worktree W]` | `changes.stage` → `{}`; whole files or folders, `git add -A` / `git reset`; with `--hunk` blocks of one file (`changes.diff`, then `git apply --cached` of those lines); no file on disk changes; the status is refreshed first | `bad_request` (nothing changed at a path, or lines that cannot be taken alone), `conflict` (`stale_diff`: the file changed), `not_a_repo`, `git_failed` |
 | `changes open [<path>]` | `[--against BRANCH] [--focus] [--worktree W]` | `{}` from the app (`app.ask`), which shows the changes | `not_a_repo`, `bad_request`, `not_available` |
+| `changes note <path>:<line>[-<last>] <text>…` | `[--old] [--staged \| --against BRANCH] [--worktree W]` | `changes.note_add` → the note `{id, path, group, side, first, last, code, text, author, state, at}`; the core reads the lines. From an agent's terminal it is the agent's (`sent`), else the user's `draft` | `bad_request` (no such lines, empty or too long text, 200 notes), `path_not_found`, `not_a_repo` |
+| `changes notes` | `[--worktree W]` | `changes.notes` → `{notes:[…]}` by file and line, `at` where the lines are now, absent when gone | `not_a_repo` |
+| `changes note-edit <id> <text>…` / `changes note-remove <id>` / `changes note-done <id>` | `[--worktree W]` | `changes.note_edit` / `changes.note_remove` / `changes.note_mark` → `{}`; an agent edits and removes its own only, and marks the user's `done` | `bad_request` (no such note), `conflict` (not the agent's) |
 | `terminal new` | `[--worktree W \| --cwd DIR] [--title T] [--focus] [--program NAME \| -- argv…]` | `Terminal {id, title, env, project?, worktree?, cwd, kind, harness?, running, exit_code?, persistence, focused}` (no argv = shell) | `worktree_not_found`, `spawn_failed` |
 | `terminal list` | `[--project P \| --worktree W]` | `[Terminal]` in tab order | — |
 | `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter 100 ms after the text reached the PTY (≥ 50 ms as the program sees it; 50 ms for delivery and scheduler jitter under load) . With Enter it waits while the user has an unfinished line in that terminal (at most 60 s; the app's own sends never wait) | `busy` (his line stayed unfinished; `--force` sends at once), `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
@@ -1105,7 +1120,7 @@ pub struct Reading {
 |---|---|---|---|---|
 | `config.toml` (app) | `$XDG_CONFIG_HOME/zookeepr/` | — | `%APPDATA%\zookeepr\` | `<h>/config/` |
 | `ui.json`, `app-errors.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
-| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `notes.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
 | `core.sock`, reporter stamps `sl-<terminal>` | `$ZOOKEEPR_SOCKET` › `$XDG_RUNTIME_DIR/zookeepr/` (owned by us, 0700, **not under `/mnt/wslg`**) › `$XDG_STATE_HOME/zookeepr/run/` (owner-checked 0700); a running core or PTY holder keeps the instance in the run dir it was started with (`core.json.run_dir`) | same rule; anything under `/mnt/wslg` is rejected even if owner/mode checks pass (D45) | `%LOCALAPPDATA%\zookeepr\run\` | `<h>/run/` |
 | versioned core | `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/` | `~/.local/share/zookeepr/core/<ver>-<hash8>/` + `bin/zookeepr` link (D54) | `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\` | `<h>/core/` (WSL: `$HOME/.zookeepr-home/<hash8 of full Windows path>/core/`) |
 | skill stubs (D47) | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | same, distro home | `%USERPROFILE%\.claude\…`, `%USERPROFILE%\.agents\…` | `<h>/skills/{claude,agents}/` |
@@ -1213,8 +1228,9 @@ A wrong value falls back alone, to the one in force before; it and an unknown ke
   "display": { "fg": "#d0d0d0", "bg": "#000000", "cursor": "#d0d0d0", "cell": [8, 17], "grid": [130, 48] } }
 
 // ui.json (app, D9)
-{ "version": 1, "window": { "x": 120, "y": 80, "w": 1280, "h": 800, "maximized": false },
+{ "version": 3, "window": { "x": 120, "y": 80, "w": 1280, "h": 800, "maximized": false },
   "panel": { "width": 220, "visible": true, "agents_collapsed": false, "attention_height": null, "agents_height": null },
+  "files": { "width": 320, "visible": true, "side": "changes", "split": false, "open": { "wsl:Ubuntu": { "w_5d1c9a07": ["src"] } } },
   "env_order": ["native", "wsl:Ubuntu", "wsl:Arch"], "selected_env": "wsl:Ubuntu",
   "selection": { "wsl:Ubuntu": { "project": "p_9f0c11aa", "worktree": "w_5d1c9a07",
                                  "tab_per_worktree": { "w_5d1c9a07": "t_7a01c3e2" } } },
@@ -1241,7 +1257,8 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `<run>/h-<key>.json` | 1 (none: 1) | the core that starts a holder → the holder and every later core | reads `token`, which never changes, and ignores the rest; never rewrites | the same |
 | `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
 | `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
-| `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
+| `notes.json` (+`.bak`) | 1 | core → next core | starts without notes, keeps new ones in memory and never writes the file | ladder |
+| `ui.json` (+`.bak`) | 3 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 
 **A newer file** has a higher `version`, or, at the reader's own version, an enum value the reader does not have, or a key or value that reading it and writing it back would drop. It is never renamed, rewritten or replaced with defaults, as the primary or as the `.bak`. Refusing rather than carrying unknown records along is what loses nothing when two builds take turns: a build that cannot interpret a record would still prune, reorder or reconcile the records around it. So **every change of what a file holds raises its version**, adds the ladder rung and a new fixture, and leaves the old fixtures; the unknown-value and unknown-key rules only catch a change that forgot to.

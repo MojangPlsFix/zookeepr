@@ -1,0 +1,498 @@
+//! The comments on the changes of a worktree, his for an agent and an agent's for him ("notes" to the core, which keeps
+//! them and finds their lines again): which of them stand under which lines, folded or not, and what he writes.
+
+use std::collections::{HashMap, HashSet};
+
+use zookeepr_proto::files::{Against, ChangeGroup};
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::notes::{self, Author, Note, NoteState, PlacedNote, SendWhen};
+
+use super::block::Key;
+use super::doc::{Doc, Side};
+
+/// The core keeps so many characters of a line.
+const KEPT_CHARS: usize = 500;
+
+/// Lines of one side of a file: what a comment is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Anchor {
+    pub path: String,
+    pub group: ChangeGroup,
+    pub side: Side,
+    pub first: u32,
+    pub last: u32,
+}
+
+/// A comment being written, or whose text was left standing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Writing {
+    pub id: u32,
+    pub anchor: Anchor,
+    /// The comment whose text this is to become; a new one without.
+    pub note: Option<String>,
+    pub text: String,
+    /// The box is open; else one line says that something is not saved.
+    pub open: bool,
+    /// On its way to the core.
+    pub saving: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Item {
+    /// A comment by the core's id.
+    Note(String),
+    /// A [`Writing`] by its id.
+    Writing(u32),
+}
+
+/// Why a comment does not stand under its lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Apart {
+    /// They are there and not shown.
+    Hidden,
+    /// They are gone or read otherwise now.
+    Outdated,
+    /// They are of a state of the file that is not compared here.
+    Elsewhere,
+}
+
+/// A comment in a file of the code view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Remark {
+    pub item: Item,
+    /// The line it stands under, or why it stands at the top of the file.
+    pub under: Result<(Side, u32), Apart>,
+    /// Logical px, once the window measured it.
+    pub height: Option<f32>,
+}
+
+/// A state of a file that one of the two sides of a comparison shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Files,
+    Index,
+    Commit,
+    Base,
+}
+
+fn state(group: ChangeGroup, side: Side) -> State {
+    match (group, side) {
+        (ChangeGroup::Unstaged | ChangeGroup::Branch, Side::New) => State::Files,
+        (ChangeGroup::Unstaged, Side::Old) | (ChangeGroup::Staged, Side::New) => State::Index,
+        (ChangeGroup::Staged, Side::Old) => State::Commit,
+        (ChangeGroup::Branch, Side::Old) => State::Base,
+    }
+}
+
+/// Whether two states of a file are the same because nothing changed between them. `groups` are those the file has
+/// changes in, where the index and the last commit are compared.
+fn alike(a: State, b: State, groups: Option<&[ChangeGroup]>) -> bool {
+    let changed = |group| groups.is_none_or(|groups| groups.contains(&group));
+    let (staged, unstaged) = (changed(ChangeGroup::Staged), changed(ChangeGroup::Unstaged));
+    let either = |x, y| (a, b) == (x, y) || (b, a) == (x, y);
+    a == b
+        || !unstaged && either(State::Files, State::Index)
+        || !staged && either(State::Index, State::Commit)
+        || !staged && !unstaged && either(State::Files, State::Commit)
+}
+
+pub fn side(side: notes::Side) -> Side {
+    match side {
+        notes::Side::Old => Side::Old,
+        notes::Side::New => Side::New,
+    }
+}
+
+/// What the comments are placed in.
+pub struct Shown<'a> {
+    pub key: &'a Key,
+    pub doc: Option<&'a Doc>,
+    pub against: &'a Against,
+    /// The groups the file has changes in, where they are known.
+    pub groups: Option<&'a [ChangeGroup]>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Comments {
+    notes: Vec<PlacedNote>,
+    writings: Vec<Writing>,
+    /// Comments he folded or unfolded, with the state they had then: a new one counts afresh.
+    turned: HashMap<String, NoteState>,
+    /// The comment gone to.
+    current: Option<Item>,
+    last: u32,
+    /// Changes with everything that may change what is drawn.
+    revision: u64,
+}
+
+impl Comments {
+    pub fn notes(&self) -> &[PlacedNote] {
+        &self.notes
+    }
+
+    pub fn note(&self, id: &str) -> Option<&PlacedNote> {
+        self.notes.iter().find(|placed| placed.note.id == id)
+    }
+
+    pub fn writing(&self, id: u32) -> Option<&Writing> {
+        self.writings.iter().find(|writing| writing.id == id)
+    }
+
+    /// The box that is open.
+    pub fn open(&self) -> Option<&Writing> {
+        self.writings.iter().find(|writing| writing.open)
+    }
+
+    pub(super) fn open_mut(&mut self) -> Option<&mut Writing> {
+        self.revision += 1;
+        self.writings.iter_mut().find(|writing| writing.open)
+    }
+
+    pub fn current(&self) -> Option<&Item> {
+        self.current.as_ref()
+    }
+
+    pub(super) fn go(&mut self, item: Option<Item>) {
+        if self.current != item {
+            self.current = item;
+            self.revision += 1;
+        }
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty() && self.writings.is_empty()
+    }
+
+    /// The core's comments are `notes` now.
+    pub(super) fn set(&mut self, notes: Vec<PlacedNote>) {
+        // One whose saving was not heard of is here all the same.
+        self.writings.retain(|writing| {
+            let saved = |placed: &PlacedNote| {
+                let note = &placed.note;
+                note.path == writing.anchor.path && note.text == writing.text.trim() && note.author == Author::User
+            };
+            writing.open || writing.saving || writing.note.is_some() || !notes.iter().any(saved)
+        });
+        self.notes = notes;
+        self.turned.retain(|id, was| {
+            self.notes
+                .iter()
+                .any(|placed| placed.note.id == *id && placed.note.state == *was)
+        });
+        if let Some(Item::Note(id)) = &self.current
+            && self.note(id).is_none()
+        {
+            self.current = None;
+        }
+        self.revision += 1;
+    }
+
+    /// A comment the core just made of what was written.
+    pub(super) fn add(&mut self, placed: PlacedNote) {
+        self.notes.retain(|known| known.note.id != placed.note.id);
+        self.current = Some(Item::Note(placed.note.id.clone()));
+        self.notes.push(placed);
+        self.revision += 1;
+    }
+
+    /// Whether `note` is one line alone: what is dealt with, and his once an agent has it.
+    pub fn folded(&self, note: &Note) -> bool {
+        let done = match note.author {
+            Author::User => note.state != NoteState::Draft,
+            Author::Agent { .. } | Author::Unknown => note.state == NoteState::Done,
+        };
+        done != self.turned.contains_key(&note.id)
+    }
+
+    pub(super) fn turn(&mut self, id: &str) {
+        let Some(state) = self.note(id).map(|placed| placed.note.state) else {
+            return;
+        };
+        if self.turned.remove(id).is_none() {
+            self.turned.insert(id.to_owned(), state);
+        }
+        self.current = Some(Item::Note(id.to_owned()));
+        self.revision += 1;
+    }
+
+    /// His that no agent has yet.
+    pub fn drafts(&self) -> usize {
+        let draft = |placed: &&PlacedNote| placed.note.author == Author::User && placed.note.state == NoteState::Draft;
+        self.notes.iter().filter(draft).count()
+    }
+
+    fn waits(note: &Note) -> bool {
+        match note.author {
+            Author::User => note.state == NoteState::Draft,
+            Author::Agent { .. } | Author::Unknown => note.state != NoteState::Done,
+        }
+    }
+
+    /// Those that wait for him: his drafts and what an agent left that is not done.
+    pub fn waiting(&self) -> usize {
+        self.notes.iter().filter(|placed| Self::waits(&placed.note)).count()
+    }
+
+    /// The files with one that waits.
+    pub fn files(&self) -> HashSet<&str> {
+        let waits = self.notes.iter().filter(|placed| Self::waits(&placed.note));
+        waits.map(|placed| placed.note.path.as_str()).collect()
+    }
+
+    // Writing.
+
+    /// Opens the box for `anchor`, with what was left standing there; `note` is the comment to be changed.
+    pub(super) fn write(&mut self, anchor: Anchor, note: Option<&str>) -> u32 {
+        self.close();
+        self.revision += 1;
+        let same = |writing: &&mut Writing| match note {
+            Some(note) => writing.note.as_deref() == Some(note),
+            None => writing.note.is_none() && writing.anchor == anchor,
+        };
+        if let Some(writing) = self.writings.iter_mut().find(same) {
+            writing.open = true;
+            self.current = Some(Item::Writing(writing.id));
+            return writing.id;
+        }
+        self.last += 1;
+        let text = note.and_then(|id| self.note(id)).map(|placed| placed.note.text.clone());
+        self.writings.push(Writing {
+            id: self.last,
+            anchor,
+            note: note.map(str::to_owned),
+            text: text.unwrap_or_default(),
+            open: true,
+            saving: false,
+        });
+        self.current = Some(Item::Writing(self.last));
+        self.last
+    }
+
+    /// The box closes; its text stays while there is something of his in it.
+    pub(super) fn close(&mut self) {
+        let Some(writing) = self.open_mut() else { return };
+        writing.open = false;
+        let (id, note, text) = (writing.id, writing.note.clone(), writing.text.trim().to_owned());
+        let as_it_was = note
+            .as_deref()
+            .and_then(|note| self.note(note))
+            .is_some_and(|placed| placed.note.text == text);
+        if text.is_empty() || as_it_was {
+            self.drop_writing(id);
+        }
+        self.current = match note {
+            Some(note) => Some(Item::Note(note)),
+            None => self.writing(id).map(|_| Item::Writing(id)),
+        };
+    }
+
+    pub(super) fn reopen(&mut self, id: u32) {
+        self.close();
+        self.revision += 1;
+        if let Some(writing) = self.writings.iter_mut().find(|writing| writing.id == id) {
+            writing.open = true;
+            self.current = Some(Item::Writing(id));
+        }
+    }
+
+    pub(super) fn drop_writing(&mut self, id: u32) {
+        self.writings.retain(|writing| writing.id != id);
+        if self.current == Some(Item::Writing(id)) {
+            self.current = None;
+        }
+        self.revision += 1;
+    }
+
+    /// What was on its way is not answered any more.
+    pub(super) fn dropped(&mut self) {
+        self.writings.iter_mut().for_each(|writing| writing.saving = false);
+        self.revision += 1;
+    }
+
+    /// Whether what is written for `id` could be saved: something is in it, and it is not on its way.
+    pub fn savable(writing: &Writing) -> bool {
+        !writing.saving && !writing.text.trim().is_empty() && writing.text.trim().len() <= notes::MAX_NOTE_TEXT
+    }
+
+    // Where they stand.
+
+    /// The comments of the file `of`, those at its top first, `own` being whether it is the block of the file they belong to
+    /// when it has several.
+    pub fn remarks(&self, of: &Shown<'_>, own: impl Fn(ChangeGroup) -> bool) -> Vec<Remark> {
+        let path = of.key.path();
+        let mut remarks: Vec<Remark> = Vec::new();
+        for placed in self.notes.iter().filter(|placed| placed.note.path == path) {
+            let note = &placed.note;
+            let written = self
+                .writings
+                .iter()
+                .any(|writing| writing.note.as_deref() == Some(&note.id));
+            if written || !own(note.group) {
+                continue;
+            }
+            remarks.push(Remark {
+                item: Item::Note(note.id.clone()),
+                under: place(placed, of),
+                height: None,
+            });
+        }
+        for writing in self.writings.iter().filter(|writing| writing.anchor.path == path) {
+            if !own(writing.anchor.group) {
+                continue;
+            }
+            let kept = writing.note.as_deref().and_then(|note| self.note(note));
+            let under = match kept {
+                Some(placed) => place(placed, of),
+                None => {
+                    let Anchor {
+                        group,
+                        side,
+                        first,
+                        last,
+                        ..
+                    } = writing.anchor;
+                    under(state(group, side), (first, last), of, |_, _| true)
+                }
+            };
+            remarks.push(Remark {
+                item: Item::Writing(writing.id),
+                under,
+                height: None,
+            });
+        }
+        remarks
+    }
+}
+
+/// Where `placed` stands in `of`.
+fn place(placed: &PlacedNote, of: &Shown<'_>) -> Result<(Side, u32), Apart> {
+    let note = &placed.note;
+    let same_base = note.group != ChangeGroup::Branch || side(note.side) == Side::New || note.against == *of.against;
+    if !same_base {
+        return Err(Apart::Elsewhere);
+    }
+    let Some(at) = placed.at else {
+        return Err(Apart::Outdated);
+    };
+    // The diff may be older or newer than the place: under a line that reads otherwise it does not go.
+    let reads = |number: u32, text: &str| {
+        // A long range and a long line are kept in part.
+        let Some(kept) = note.code.get((number - at.0) as usize) else {
+            return true;
+        };
+        let whole = kept.chars().count() < KEPT_CHARS;
+        bare(kept).eq(bare(text).take(if whole { usize::MAX } else { bare(kept).count() }))
+    };
+    under(state(note.group, side(note.side)), at, of, reads)
+}
+
+fn bare(line: &str) -> impl Iterator<Item = char> + '_ {
+    line.chars().filter(|c| !c.is_whitespace())
+}
+
+/// Under the last line of `at` that `of` shows, the lines being of `state`.
+fn under(
+    of_state: State,
+    at: (u32, u32),
+    of: &Shown<'_>,
+    reads: impl Fn(u32, &str) -> bool,
+) -> Result<(Side, u32), Apart> {
+    let sides: &[(Side, State)] = &match of.key {
+        Key::File(id) => [Side::New, Side::Old].map(|side| (side, state(id.group, side))),
+        // The file itself has one side.
+        Key::Plain(_) | Key::Endings(_) => [(Side::New, State::Files), (Side::New, State::Files)],
+    };
+    let Some((side, _)) = sides.iter().find(|(_, shown)| alike(of_state, *shown, of.groups)) else {
+        return Err(Apart::Elsewhere);
+    };
+    let Some(doc) = of.doc else { return Err(Apart::Hidden) };
+    let line = doc.at(*side, at.1).map(|line| (line, &doc.lines[line as usize]));
+    let number = |line: &super::doc::Line| if *side == Side::Old { line.old } else { line.new };
+    match line {
+        Some((index, line)) if number(line) >= at.0 && number(line) <= at.1 => {
+            if reads(number(line), doc.text(index)) {
+                Ok((*side, number(line)))
+            } else {
+                Err(Apart::Hidden)
+            }
+        }
+        _ => Err(Apart::Hidden),
+    }
+}
+
+/// `Line 4`, `Lines 4–7`.
+pub fn lines((first, last): (u32, u32)) -> String {
+    if first == last {
+        format!("Line {first}")
+    } else {
+        format!("Lines {first}–{last}")
+    }
+}
+
+/// `Send 1 comment`, `Send 3 comments`.
+pub fn send_label(drafts: usize) -> String {
+    match drafts {
+        1 => "Send 1 comment".to_owned(),
+        _ => format!("Send {drafts} comments"),
+    }
+}
+
+/// What goes into an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Message {
+    /// His drafts.
+    Comments,
+    /// The request to leave comments on the changes.
+    Explain,
+}
+
+/// A row of the menu that chooses the agent and the time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taker {
+    pub terminal: TerminalId,
+    pub title: String,
+    /// Behind the name: its state, or when the message goes.
+    pub told: &'static str,
+    /// `None`: it takes none now.
+    pub when: Option<SendWhen>,
+}
+
+/// How an agent of the worktree stands, for [`takers`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    Free,
+    Works,
+    Asks,
+}
+
+/// The rows for the agents `agents`: one that works has two, one that asks has a reason instead.
+pub fn takers(agents: Vec<(TerminalId, String, Stands)>) -> Vec<Taker> {
+    let rows = agents.into_iter().flat_map(|(terminal, title, stands)| {
+        let row = |told, when| Taker {
+            terminal: terminal.clone(),
+            title: title.clone(),
+            told,
+            when,
+        };
+        match stands {
+            Stands::Free => vec![row("Now", Some(SendWhen::Now))],
+            Stands::Works => vec![
+                row("Working · when it is done", Some(SendWhen::Idle)),
+                row("Working · now", Some(SendWhen::Now)),
+            ],
+            Stands::Asks => vec![row("Waits for your answer", None)],
+        }
+    });
+    let mut rows: Vec<Taker> = rows.collect();
+    // The one chosen first is one that takes it.
+    rows.sort_by_key(|row| row.when.is_none());
+    rows
+}
+
+#[cfg(test)]
+#[path = "comments_tests.rs"]
+pub(crate) mod tests;

@@ -13,6 +13,7 @@ use super::{Entry, Info, Terminals, lock, not_found};
 
 /// An agent terminal as the agent verbs see it.
 pub struct AgentState {
+    pub harness: String,
     pub status: AgentStatus,
     pub running: bool,
     /// Its record's state once no program of this run backs it (`backoff` after a failed resume attempt).
@@ -82,10 +83,16 @@ impl Terminals {
     /// The state of `id` from the record of an earlier run.
     fn dormant_agent(&self, id: &TerminalId) -> Result<AgentState, ErrorBody> {
         match self.persisted(id) {
-            Some(rec) if matches!(rec.kind, TermKind::Agent { .. }) => Ok(AgentState {
-                status: rec.status,
+            Some(TerminalRec {
+                kind: TermKind::Agent { harness, .. },
+                status,
+                state,
+                ..
+            }) => Ok(AgentState {
+                harness,
+                status,
                 running: false,
-                state: Some(rec.state),
+                state: Some(state),
             }),
             Some(_) => Err(not_an_agent(id)),
             None => Err(not_found(id)),
@@ -95,8 +102,9 @@ impl Terminals {
 
 /// The state of live terminal `id` with `info`.
 fn live_agent(id: &TerminalId, info: &Info) -> Result<AgentState, ErrorBody> {
-    match info.harness {
-        Some(_) => Ok(AgentState {
+    match &info.harness {
+        Some(harness) => Ok(AgentState {
+            harness: harness.clone(),
             status: info.status.clone(),
             running: info.exit.is_none(),
             state: info.state.clone(),

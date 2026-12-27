@@ -159,6 +159,12 @@ where
                 .map_err(|err| ErrorBody::new(ErrorCode::Internal, format!("cannot read the changes: {err}")))?;
             request(&layout, show.diff_call(listed)?, cwd.as_deref())
         })),
+        Plan::Hunks(hunks) => print(&hunks.diff_call().and_then(|diff| {
+            let diffs = request(&layout, diff, cwd.as_deref())?;
+            let diffs: Vec<zookeepr_proto::files::FileDiff> = serde_json::from_value(diffs)
+                .map_err(|err| ErrorBody::new(ErrorCode::Internal, format!("cannot read the diff: {err}")))?;
+            request(&layout, hunks.stage_call(&diffs)?, cwd.as_deref())
+        })),
         Plan::Wire(call) => {
             let method = call.method;
             let outcome = request(&layout, call, cwd.as_deref());

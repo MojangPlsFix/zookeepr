@@ -16,17 +16,43 @@ use gpui::{
 use crate::ui::{test_ids, theme};
 use crate::vm::scrollbar::{Grab, INSET, Scroll, THUMB_WIDTH, TRACK_WIDTH};
 
-/// The scrollbar of the list that tracks `handle`; `id` names it (the thumb records as `<id>.thumb`).
-pub fn scrollbar(id: impl Into<SharedString>, handle: &ScrollHandle) -> Scrollbar {
+/// What a scrollbar belongs to: where it is and how far it is scrolled, as the frame just laid it out.
+pub trait Scrolled: Clone + 'static {
+    fn viewport(&self) -> Bounds<Pixels>;
+    fn max(&self) -> f32;
+    fn offset(&self) -> f32;
+    fn scroll_to(&self, offset: f32);
+}
+
+impl Scrolled for ScrollHandle {
+    fn viewport(&self) -> Bounds<Pixels> {
+        self.bounds()
+    }
+
+    fn max(&self) -> f32 {
+        f32::from(self.max_offset().y)
+    }
+
+    fn offset(&self) -> f32 {
+        -f32::from(ScrollHandle::offset(self).y)
+    }
+
+    fn scroll_to(&self, offset: f32) {
+        self.set_offset(point(ScrollHandle::offset(self).x, px(-offset)));
+    }
+}
+
+/// The scrollbar of what `handle` scrolls; `id` names it (the thumb records as `<id>.thumb`).
+pub fn scrollbar<H: Scrolled>(id: impl Into<SharedString>, handle: &H) -> Scrollbar<H> {
     Scrollbar {
         id: id.into(),
         handle: handle.clone(),
     }
 }
 
-pub struct Scrollbar {
+pub struct Scrollbar<H> {
     id: SharedString,
-    handle: ScrollHandle,
+    handle: H,
 }
 
 /// The drag in progress, kept across frames.
@@ -41,7 +67,7 @@ pub struct Laid {
     drag: DragState,
 }
 
-impl Element for Scrollbar {
+impl<H: Scrolled> Element for Scrollbar<H> {
     type RequestLayoutState = ();
     type PrepaintState = Option<Laid>;
 
@@ -78,11 +104,11 @@ impl Element for Scrollbar {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Laid> {
-        let viewport = self.handle.bounds();
+        let viewport = self.handle.viewport();
         let scroll = Scroll {
             viewport: f32::from(viewport.size.height),
-            max: f32::from(self.handle.max_offset().y),
-            offset: -f32::from(self.handle.offset().y),
+            max: self.handle.max(),
+            offset: self.handle.offset(),
         };
         let id = id?;
         let drag = window.with_element_state(id, |state: Option<DragState>, _| {
@@ -141,8 +167,8 @@ impl Element for Scrollbar {
         let (top, scroll) = (laid.viewport.top(), laid.scroll);
         let y = move |at: gpui::Point<Pixels>| f32::from(at.y - top);
         let (handle, drag, track, over_thumb) = (self.handle.clone(), laid.drag, laid.track, laid.over_thumb);
-        let scroll_to = move |handle: &ScrollHandle, offset: f32, window: &mut Window| {
-            handle.set_offset(point(handle.offset().x, px(-offset)));
+        let scroll_to = move |handle: &H, offset: f32, window: &mut Window| {
+            handle.scroll_to(offset);
             window.refresh();
         };
         // In the capture phase: a press on the track is the scrollbar's even where a later element without its own

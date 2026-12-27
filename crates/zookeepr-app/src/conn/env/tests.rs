@@ -765,6 +765,7 @@ fn app_view_is_pushed_once_per_change() {
         visible: true,
         focused: true,
         selected_project: None,
+        selected_worktree: None,
         visible_terminal: Some("t_1".into()),
     };
     c.push_view(view.clone());

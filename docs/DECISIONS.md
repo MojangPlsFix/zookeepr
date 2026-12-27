@@ -2620,7 +2620,8 @@ app needs of the core, research/refactor-2026-12.md W3.)
     every 1,024 stamps and takes no more than about 17,000 places a screen, whatever a core sends. That is far above the core's 4,096: the app's
     mirror has 10,000 lines of scrollback, and what a shorter one of the core dropped still has its place there.
   - Pictures of one z show in the order they came. chafa draws each frame of an animation over the last and deletes none, so of those that show at
-    exactly the same place the newest four stay, so what shines through stays right. A frame often takes longer to fetch than to show, and may be gone
+    exactly the same place the newest four without a name stay, so what shines through stays right; one with an id or a number is the program's to
+    delete and stays (2026-12-27). A frame often takes longer to fetch than to show, and may be gone
     before the app's question arrives; so beside them stay the frame being read, the last two that were read, and one on offer (`layers_gone`). The app
     finishes what it began and gives each place its turn. So an animation shows something on a link of any speed, and every still picture comes.
   - The app: 32 MiB of files, whole or not (48 MiB while the screen waits for more than fit), and 96 MiB of pixels, for all terminals. A picture
@@ -2646,6 +2647,9 @@ app needs of the core, research/refactor-2026-12.md W3.)
   pictures take what is left, the last shown first; a picture cut in the middle that does not fit is read past, not printed.
 - **A planned restart of the core hands the pictures over** with the screen. After a crash the next core has the last 1 MiB of a
   terminal's output (AC-CORE-56), with the pictures in it; a larger one is gone, with no trace of its bytes on the screen.
+- **A program that prints more than that 1 MiB while a planned restart is under way** keeps its scrollback (2026-12-27): the next core shows the
+  screen that was handed over and then the newest output; what came between is not there. A repaint also keeps the marks of a shell's prompts
+  (OSC 133), so the jumps from prompt to prompt work after a restart and in every new view.
 ## The end of the computer or the login is no error (agent, 2026-12-26)
 
 (Main's task after the user's PC was shut down on 2026-12-25 and both cores showed `PTY holder lost` the next morning. Extends
@@ -2841,6 +2845,7 @@ After the spike ([`spikes/g-win-server.md`](spikes/g-win-server.md)) he was aske
   outside. No core moves by itself. Where a login kept by Windows is missing for that reason, a hint says so, with a button.
 - **Setting up the other PC is the user's** (user: "that's not for us to do, we just provide the connection via terminal + agent"): working `ssh`,
   keys and logins. A button that prepares Windows' SSH server is welcome, last.
+- The dialog and the settings say "Servers" and "A server or PC you reach with SSH" (agent; were "Linux servers").
 - **From Linux too**, as Herdr: the app fetches Windows' program from the release and sends it. After the first version, which is Windows to
   Windows.
 

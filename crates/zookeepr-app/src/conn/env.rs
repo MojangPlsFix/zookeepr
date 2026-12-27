@@ -34,6 +34,7 @@ use super::{Item, Launch, Link, StreamFrame, Wire};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
+use crate::vm::files::ask::Ask;
 use crate::vm::harness_versions::HarnessVersions;
 use crate::vm::remove::{Notice, RemoveWorktree};
 use crate::vm::server::Destination;
@@ -51,6 +52,7 @@ mod asks;
 mod closed;
 mod exited;
 mod features;
+mod files;
 mod harnesses;
 mod incoming;
 mod kept;
@@ -151,6 +153,8 @@ enum Pending {
     StopReady,
     /// `core.stop` of `Quit zookeepr`.
     Stop,
+    /// `core.stop` of [`EnvConn::restart_here`].
+    RestartHere,
     /// `worktree.create` of the new-worktree step (a long operation).
     WorktreeCreate {
         branch: String,
@@ -195,6 +199,8 @@ enum Pending {
     },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
+    /// Answered as [`Update::Files`].
+    Files(Ask),
     /// The named method, whose result is not used.
     Fire(&'static str),
 }
@@ -346,6 +352,13 @@ pub enum Update {
         key: PictureKey,
         part: Option<PicturePart>,
     },
+    /// The comments on the changes of a worktree are others now.
+    Comments(String),
+    /// The core's answer to what the sidebar asked, or why there is none.
+    Files {
+        ask: Ask,
+        result: Result<Value, String>,
+    },
     /// What the user asked for was refused or failed; the notice says why.
     Refused(Notice),
     /// The core's kept errors.
@@ -414,6 +427,10 @@ pub struct EnvConn {
     /// How much of the program was sent to a server that had none, in percent; `None` while nothing is sent.
     pub installing: Option<u8>,
     linger: Linger,
+    /// [`EnvConn::restart_here`] was sent: the core's end is this app's wish, and the next one starts at once.
+    moving: bool,
+    /// The user read what a core started over the network lacks (`vm/network_login.rs`); told once while the app runs.
+    network_read: bool,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
@@ -476,6 +493,8 @@ impl EnvConn {
             link_build: None,
             installing: None,
             linger: Linger::Untold,
+            moving: false,
+            network_read: false,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
             closing: Vec::new(),
@@ -658,6 +677,7 @@ impl EnvConn {
             let mut params = json!({ "visible": view.visible, "focused": view.focused });
             for (key, value) in [
                 ("selected_project", view.selected_project),
+                ("selected_worktree", view.selected_worktree),
                 ("visible_terminal", view.visible_terminal),
             ] {
                 if let Some(value) = value {

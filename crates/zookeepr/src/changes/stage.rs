@@ -1,12 +1,17 @@
-//! `changes.stage`: whole files into the index (`git add -A`) or back out of it (`git reset`). Neither writes a file of
-//! the worktree; another git holding the index is waited for once, as for every change to a repository.
+//! `changes.stage`: whole files into the index (`git add -A`) or back out of it (`git reset`), or some lines of one
+//! (`git apply --cached`, [`part`]). None writes a file of the worktree; another git holding the index is waited for once,
+//! as for every change to a repository.
 
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::files::{ChangeGroup, Part, STALE_DIFF};
 
 use super::parse::{self, Raw, UNMERGED};
-use super::{Range, untracked};
+use super::part::{self, Refused, Way};
+use super::{Range, content_ids, empty_tree, new_stamp, stamp, untracked};
 use crate::exec::{ExecError, ExecOutput, ExecRequest};
 use crate::files::path;
 use crate::git::run::{GitIo, mutation};
@@ -109,6 +114,140 @@ pub fn stage(view: &View<'_>, paths: &[String], stage: bool) -> Result<(), Error
     let what = args[0];
     let out = mutation(&mut Io { run: view.run }, request).map_err(|err| crate::git::resolve::failure(what, &err))?;
     succeeded(what, out).map(drop)
+}
+
+/// The file is not what the diff of the part showed.
+fn stale() -> ErrorBody {
+    ErrorBody::new(ErrorCode::Conflict, "the file changed since this diff; read it again").with_detail(STALE_DIFF)
+}
+
+fn refused(why: Refused) -> ErrorBody {
+    ErrorBody::bad_request(match why {
+        Refused::Nothing => "these lines have no change to move",
+        Refused::Hidden => {
+            "spacing or line endings differ here too, which this view does not show: take the whole file"
+        }
+        Refused::Whole => "this file has no lines to take one by one: take the whole file",
+    })
+}
+
+/// git's patch of the `paths` of `range`, in its bytes, with `flags`.
+fn patch_of(
+    view: &View<'_>,
+    range: &Range,
+    flags: &[&str],
+    paths: &[&str],
+    index: Option<&Path>,
+) -> Result<Vec<u8>, ErrorBody> {
+    let mut options = vec![
+        "--no-color",
+        "-p",
+        "-U3",
+        "--inter-hunk-context=0",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ];
+    options.extend_from_slice(flags);
+    let mut request = view
+        .request(view.root, &[], &range.command(&options, paths))?
+        .keep_bytes();
+    if let Some(index) = index {
+        request = request.env("GIT_INDEX_FILE", index.to_string_lossy());
+    }
+    let out = view.call("diff", request)?;
+    let cut = out.stdout_truncated;
+    let bytes = if out.code == Some(0) && !cut {
+        out.bytes
+    } else if cut {
+        return Err(refused(Refused::Whole));
+    } else {
+        return Err(crate::git::resolve::exited("diff", &out));
+    };
+    Ok(bytes)
+}
+
+/// git's patch that adds the whole of the new file `path`, as `git add` would take it: through an index of its own.
+fn patch_of_new(view: &View<'_>, path: &str) -> Result<Vec<u8>, ErrorBody> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let index = std::env::temp_dir().join(format!(
+        "zookeepr-index-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let made = (|| {
+        let request = view.request(view.root, &[], &["add", "--", path])?;
+        let request = request.env("GIT_INDEX_FILE", index.to_string_lossy());
+        succeeded("add", view.call("add", request)?)?;
+        let empty = Range {
+            cached: true,
+            ..Range::with(ChangeGroup::Unstaged, empty_tree(view)?.to_owned())
+        };
+        patch_of(view, &empty, &[], &[path], Some(&index))
+    })();
+    let _ = std::fs::remove_file(&index);
+    made
+}
+
+/// Moves the lines of `part` of the file `path` into the index (`stage`) or out of it, by `git apply --cached` with a
+/// patch made from a fresh diff; the file on disk is not touched.
+///
+/// # Errors
+/// git's; `conflict` with [`STALE_DIFF`] when the file changed since the diff of `part`; `bad_request` for lines that
+/// cannot be taken alone.
+pub fn stage_part(view: &View<'_>, path: &str, part: &Part, stage: bool) -> Result<(), ErrorBody> {
+    let path = path::below(cfg!(windows), path)?;
+    let range = if stage { Range::unstaged() } else { Range::staged(view)? };
+    // The whole list: a renamed file's old name is needed.
+    let options = ["--no-color", "--raw", "-z", "--ignore-cr-at-eol"];
+    let (listing, _) = view.read(&range.command(&options, &[]))?;
+    let records = parse::records(&listing).raw;
+    let record = records.iter().find(|record| record.path == path);
+    let (now, truth, shown) = if let Some(record) = record {
+        let worktree = if stage && record.status != b'D' {
+            &[path][..]
+        } else {
+            &[]
+        };
+        let ids = content_ids(view, worktree)?;
+        let Some(now) = stamp(record, ids.get(path).map(String::as_str)) else {
+            return Err(refused(Refused::Whole));
+        };
+        if now != part.stamp {
+            return Err(stale());
+        }
+        let paths: Vec<&str> = std::iter::once(path).chain(record.old_path).collect();
+        let truth = patch_of(view, &range, &[], &paths, None)?;
+        let mut flags = vec!["--ignore-cr-at-eol"];
+        if part.ignore_spacing {
+            flags.push("-w");
+        }
+        (now, truth, Some(patch_of(view, &range, &flags, &paths, None)?))
+    } else {
+        // A new file git does not know has no old side to differ from.
+        if !stage || !untracked(view, &[path])?.0.iter().any(|name| name == path) {
+            return Err(stale());
+        }
+        let (id, _) = view.read(&["hash-object", "--", path])?;
+        (new_stamp(id.trim()), patch_of_new(view, path)?, None)
+    };
+    if now != part.stamp {
+        return Err(stale());
+    }
+    let way = if stage { Way::Stage } else { Way::Unstage };
+    let patch = part::build(&truth, shown.as_deref().unwrap_or(&truth), &part.blocks, way).map_err(refused)?;
+    let mut args = vec!["apply", "--cached", "--whitespace=nowarn"];
+    args.extend((!stage).then_some("--reverse"));
+    args.push("-");
+    let request = view
+        .request(view.root, &["apply.ignoreWhitespace=no"], &args)?
+        .stdin(patch);
+    let out =
+        mutation(&mut Io { run: view.run }, request).map_err(|err| crate::git::resolve::failure("apply", &err))?;
+    // The index moved between the diff and here.
+    if out.code != Some(0) && out.stderr.contains("patch does not apply") {
+        return Err(stale());
+    }
+    succeeded("apply", out).map(drop)
 }
 
 #[cfg(test)]

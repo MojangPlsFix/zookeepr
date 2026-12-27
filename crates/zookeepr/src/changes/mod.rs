@@ -3,11 +3,15 @@
 
 mod bases;
 mod diff;
+mod ends;
 mod list;
 pub mod parse;
+pub mod part;
 pub mod patch;
+mod side;
 mod stage;
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -15,10 +19,13 @@ use std::path::Path;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{Against, ChangeGroup};
 
+use self::parse::{Raw, UNMERGED};
+
 pub use bases::bases;
 pub use diff::diff;
 pub use list::{list, total};
-pub use stage::stage;
+pub use side::{Sides, content};
+pub use stage::{stage, stage_part};
 
 use crate::files;
 use crate::git::view::{DIFF, View, succeeded};
@@ -27,6 +34,65 @@ use crate::git::view::{DIFF, View, succeeded};
 pub const MAX_CHANGES: usize = 5000;
 /// Paths on one command line, in bytes: Windows takes 32,767 characters.
 const ARGS: usize = 24 * 1024;
+
+/// The id of a tree with nothing in it, which git knows without having it.
+fn empty_tree(view: &View<'_>) -> Result<&'static str, ErrorBody> {
+    let (format, _) = view.read(&["rev-parse", "--show-object-format"])?;
+    Ok(match format.trim() {
+        "sha256" => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+        _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    })
+}
+
+/// [`FileDiff::stamp`](zookeepr_proto::files::FileDiff::stamp) of a file git compared: none where lines of it cannot be
+/// moved alone (unmerged, a link, a submodule). `content` is the id of the worktree's file where that is the new side
+/// ([`content_ids`]): git has not read every such file, and an older one none.
+fn stamp(record: &Raw<'_>, content: Option<&str>) -> Option<String> {
+    let text = |mode: &str| matches!(mode, "000000" | "100644" | "100755");
+    let new_id = content.unwrap_or(record.new_id);
+    let read = new_id.bytes().any(|digit| digit != b'0') || record.new_mode == "000000";
+    (record.status != UNMERGED && text(record.old_mode) && text(record.new_mode) && read)
+        .then(|| format!("{}.{new_id}", record.old_id))
+}
+
+/// The ids git would give the content of the worktree's files and links among `paths`, its filters applied; none for a
+/// name git cannot be handed on a line.
+fn content_ids<'a>(view: &View<'_>, paths: &[&'a str]) -> Result<HashMap<&'a str, String>, ErrorBody> {
+    let mut ids = HashMap::new();
+    let mut files = Vec::new();
+    for &path in paths {
+        let full = Path::new(view.root).join(path);
+        let Ok(meta) = fs::symlink_metadata(&full) else {
+            continue;
+        };
+        if meta.is_file() && !path.contains('\n') {
+            files.push(path);
+        } else if meta.is_symlink()
+            && let Ok(target) = fs::read_link(&full)
+        {
+            let args = ["hash-object", "--stdin", "--no-filters"];
+            let request = view
+                .request(view.root, &[], &args)?
+                .stdin(target.into_os_string().into_encoded_bytes());
+            let (id, _) = succeeded("hash-object", view.call("hash-object", request)?)?;
+            ids.insert(path, id.trim().to_owned());
+        }
+    }
+    if !files.is_empty() {
+        let names: String = files.iter().flat_map(|path| [path, "\n"]).collect();
+        let request = view
+            .request(view.root, &[], &["hash-object", "--stdin-paths"])?
+            .stdin(names);
+        let (found, _) = succeeded("hash-object", view.call("hash-object", request)?)?;
+        ids.extend(files.into_iter().zip(found.lines().map(str::to_owned)));
+    }
+    Ok(ids)
+}
+
+/// [`stamp`] of the new file git does not know whose content has the id `id`.
+fn new_stamp(id: &str) -> String {
+    format!("new.{id}")
+}
 
 /// The commit `branch` names and where `HEAD` left it: the merge base, else the commit itself.
 ///
@@ -70,18 +136,18 @@ impl Range {
         })
     }
 
+    /// Whether it is a side of the index, whose lines can be moved into it or out of it.
+    fn stages(&self) -> bool {
+        self.cached || self.command == "diff-files"
+    }
+
     /// The last commit against the index; a branch without one has the empty tree there.
     fn staged(view: &View<'_>) -> Result<Range, ErrorBody> {
         let head = view.git(&["rev-parse", "--verify", "--quiet", "HEAD"])?;
         let commit = if head.code == Some(0) {
             head.stdout.trim().to_owned()
         } else {
-            let (format, _) = view.read(&["rev-parse", "--show-object-format"])?;
-            match format.trim() {
-                "sha256" => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
-                _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-            }
-            .to_owned()
+            empty_tree(view)?.to_owned()
         };
         Ok(Range {
             cached: true,

@@ -225,6 +225,8 @@ struct EnvCore {
     expect: Expect,
     /// The fixture's selection in the environment (`[app] selected`): project, worktree and tab, as the core's ids.
     selection: Option<(String, String, Option<String>)>,
+    /// Its worktrees with changes, by the core's ids.
+    dirty: Vec<String>,
 }
 
 /// A data base's environments, the connected ones each in its own real core.
@@ -271,6 +273,15 @@ impl FakeCore {
     fn core_of(&self, id: &str) -> Option<&EnvCore> {
         self.envs.iter().find(|e| e.id == id)?.core.as_ref()
     }
+
+    /// Every case begins with the changed lines counted, whether or not its window or that of the case before has the
+    /// focus. What is returned keeps the count until the case's own window shows the worktree.
+    fn count_lines(&self) -> Option<Client> {
+        let core = self.selected_core();
+        let log = core.home.join("state/core.log");
+        let current = core.expect.current.as_deref();
+        (!core.dirty.is_empty()).then(|| Client::count_lines(&core.launch, log, &core.dirty, current))
+    }
 }
 
 /// The place in the pool of the copy of `base` this case is on; a case without one joins a copy that `has` what it
@@ -305,6 +316,7 @@ pub fn connect(driver: &mut Driver, base: &str) {
     if let (_, Some(scenario)) = split_key(base) {
         super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));
     }
+    let counted = super::report::untimed(|| core.count_lines());
     let specs = core.specs();
     let root = driver
         .cx
@@ -350,7 +362,41 @@ pub fn connect(driver: &mut Driver, base: &str) {
         _turn: turn,
     });
     settle(driver);
+    if counted.is_some() {
+        await_lines(driver);
+    }
+    drop(counted);
     show_usage(driver);
+}
+
+/// Waits until the window has the changed lines of the fixture's current worktree: on a busy PC a refresh may have
+/// taken the count back, and the button in the strip is as wide as its numbers.
+fn await_lines(driver: &mut Driver) {
+    let Some(Connected { core, root, .. }) = &driver.core else {
+        return;
+    };
+    let (root, core) = (root.clone(), core.selected_core());
+    let Some(current) = core.expect.current.clone().filter(|id| core.dirty.contains(id)) else {
+        return;
+    };
+    let start = Instant::now();
+    loop {
+        let shown = driver.cx.update(|cx| {
+            let tree = root.read(cx).projects().read(cx).tree();
+            let status = tree.worktrees().iter().find(|w| w.id.as_str() == current);
+            status.is_some_and(|w| w.status.as_ref().is_some_and(|status| status.lines.is_some()))
+        });
+        if shown {
+            return;
+        }
+        assert!(
+            start.elapsed() < PATIENCE,
+            "{}: no changed lines of {current}",
+            driver.scenario
+        );
+        std::thread::sleep(POLL);
+        driver.frame();
+    }
 }
 
 /// The scenario's usage readings reach the app as the selected core's `usage.changed` would bring them (a core
@@ -471,6 +517,7 @@ pub fn settle(driver: &mut Driver) {
             // Windows than the steps that open it).
             // A `tab.close` step is decided once its `terminal.list` read answered (slower on Windows).
             let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending()) || r.close_checking();
+            let files = r.files_hub().read(cx).files().at_rest();
             let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
             // An open Agents page has its answers: no section reading, no action in flight, the versions known.
             let skills = r.skills_page(cx).is_none_or(|page| {
@@ -496,7 +543,7 @@ pub fn settle(driver: &mut Driver) {
                 (tree.projects().len(), worktrees.len(), with_status),
                 (r.tab_ids(cx).len(), want_tabs, agents),
                 (active, screen),
-                (branches, skills && drawn >= pictures),
+                (branches, skills && files && drawn >= pictures),
             )
         });
         let (

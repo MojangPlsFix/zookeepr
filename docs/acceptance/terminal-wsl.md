@@ -548,6 +548,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 
 ---
 
+#### AC-VT-34 · A repaint keeps a shell's prompts
+- **Statement:** 30 prompts of two or three rows, some in the scrollback, some on the screen, some hidden by the alternate screen: after a repaint every jump to the previous or next prompt stops at the same row as in the source. What the shell prints next is no prompt because of it.
+- **Verify:** unit
+- **Test:** `crates/zookeepr-vt/tests/paint.rs::a_repaint_keeps_the_prompts`
+- **Source:** DECISIONS "Pictures in the terminals" (2026-12-27)
+- **Milestone:** M5
+
 ## WSL
 
 ### M0 spike S5: WSL deploy, lifetime, detach

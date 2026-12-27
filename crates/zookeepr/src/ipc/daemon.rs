@@ -25,9 +25,9 @@ use crate::core::dispatch::StopKind;
 use crate::core::ending::{self, Loss};
 use crate::core::holder;
 use crate::core::info::{
-    BUILD_HOOK, DaemonInfo, LOGOUT_ENDS_TERMINALS, LOGOUT_ENDS_TERMINALS_NOTE, NO_INTEROP, OUTER_KILL_JOB,
-    OUTER_KILL_JOB_NOTE, PROTO_HOOK, build_override, env_info, kills_on_close, layout_paths, proto_override,
-    wsl_distro,
+    BUILD_HOOK, DaemonInfo, LOGOUT_ENDS_TERMINALS, LOGOUT_ENDS_TERMINALS_NOTE, NETWORK_LOGIN, NO_INTEROP,
+    OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, build_override, env_info, kills_on_close, layout_paths,
+    proto_override, wsl_distro,
 };
 use crate::core::keeper::{self, Keeper};
 use crate::core::lifecycle::{self, Deferred, Drain, final_state, load_of};
@@ -245,6 +245,10 @@ fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
             code = OUTER_KILL_JOB,
             "{OUTER_KILL_JOB_NOTE} The core runs in a kill-on-close job it could not leave; start zookeepr from the Start menu for durable terminals"
         );
+    }
+    if platform::sys_from_network() {
+        info.from_network();
+        tracing::info!(code = NETWORK_LOGIN, "a login over the network started this core");
     }
     info
 }
@@ -612,6 +616,7 @@ fn serve() -> i32 {
     info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
     // All of `files.*` and `changes.*`.
     info.features.push(zookeepr_proto::files::FILES_LIST.to_owned());
+    info.features.push(zookeepr_proto::notes::CHANGES_NOTES.to_owned());
     info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());
     info.features
         .push(zookeepr_proto::update::AGENT_SESSION_UPDATE.to_owned());
@@ -665,6 +670,7 @@ fn serve() -> i32 {
     };
     let server = started.bound;
     attach_usage(&server, &io.env, usage_json(&layout), layout.providers.claude.clone());
+    server.attach_notes(&io.env, &layout.state);
     server.tell_errors();
     register_network(&server, &layout);
     tracing::info!(

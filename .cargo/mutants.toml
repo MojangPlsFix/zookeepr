@@ -21,6 +21,11 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/files/rank.rs",     # the order of found files
   "crates/zookeepr/src/changes/parse.rs",  # git's raw and numstat records
   "crates/zookeepr/src/changes/patch.rs",  # hunks, moved lines, bounds and line endings of a patch
+  "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
+  "crates/zookeepr/src/changes/ends.rs",   # the short gaps a diff closes
+  "crates/zookeepr/src/notes/book.rs",     # who may change which note
+  "crates/zookeepr/src/notes/place.rs",    # where a note's lines are now
+  "crates/zookeepr/src/notes/message.rs",  # what is typed into an agent, file text fenced and cleaned
   "crates/zookeepr/src/worktree/**/*.rs",  # create/reuse/remove decisions
   "crates/zookeepr/src/ssh_ask/**/*.rs",   # who may ask, which question an answer belongs to
   "crates/zookeepr/src/cli/**/*.rs",       # envelope and error mapping
@@ -48,6 +53,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
+  "crates/zookeepr-app/src/open_plan.rs",  # which program opens a file
   "crates/zookeepr-app/src/signal.rs",     # a change told from another thread to the UI thread
   "crates/zookeepr-app/src/icons.rs",      # chrome icon assets and font-outline SVG export (pinned by unit tests)
   "crates/zookeepr-app/src/conn/**/*.rs",  # client engine: per-environment protocol state, attach streams, frame decoding, pasted paths (IO shell functions in exclude_re)

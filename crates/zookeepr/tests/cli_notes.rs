@@ -1,0 +1,292 @@
+//! Notes on the changes against a real daemon, a real repository and a fake agent: who may change which note, where
+//! its lines are after the file moved on, what survives a restart and a removed worktree, and the message of the
+//! user's drafts into the agent: not while it asks something, at the end of its turn when asked for that.
+#![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
+
+mod git_fixture;
+
+use std::fs;
+use std::path::Path;
+use std::thread;
+use std::time::Duration;
+
+use git_fixture::{Repo, s};
+use serde_json::{Value, json};
+use zookeepr_proto::msg::{Event, EventBody, Reply};
+use zookeepr_testkit::fake::Ctl;
+use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
+
+/// The daemon's debug line once something waits for an agent's turn (`ipc::agent_verbs`).
+const WATCHING: &str = "agent wait watching";
+
+/// Runs `args` in `dir`, as the agent of `terminal` when given.
+fn run(inst: &Instance, dir: &Path, terminal: Option<&str>, args: &[&str]) -> Result<Value, String> {
+    let mut cli = inst.cli().cwd(dir).args(args.iter().copied());
+    if let Some(terminal) = terminal {
+        cli = cli.env("ZOOKEEPR_TERMINAL_ID", terminal);
+    }
+    let out = cli.run();
+    let envelope = out
+        .envelope
+        .clone()
+        .unwrap_or_else(|| panic!("{args:?}: no JSON: {}", out.stderr));
+    if envelope["ok"] == true {
+        Ok(envelope["result"].clone())
+    } else {
+        Err(envelope["error"]["code"].as_str().unwrap().to_owned())
+    }
+}
+
+#[track_caller]
+fn ok(inst: &Instance, dir: &Path, args: &[&str]) -> Value {
+    run(inst, dir, None, args).unwrap_or_else(|code| panic!("{args:?}: {code}"))
+}
+
+/// `(id, text, state, at)` of every note.
+fn notes(inst: &Instance, dir: &Path) -> Vec<(String, String, String, Value)> {
+    let listed = ok(inst, dir, &["changes", "notes"]);
+    let text = |note: &Value, key: &str| note[key].as_str().unwrap().to_owned();
+    listed["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| {
+            (
+                text(note, "id"),
+                text(note, "text"),
+                text(note, "state"),
+                note["at"].clone(),
+            )
+        })
+        .collect()
+}
+
+struct Set {
+    inst: Instance,
+    repo: Repo,
+    app: TestApp,
+    worktree: String,
+    agent: String,
+    ctl: Ctl,
+}
+
+/// A repository with a changed file, an app, and a fake agent running in it.
+fn set() -> Set {
+    let inst = git_fixture::serve(
+        Instance::builder()
+            .git_shim()
+            .fake_harnesses(&["claude"])
+            .virtual_clock()
+            .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::agent_verbs=debug"),
+    );
+    inst.fake().plan("[default]\nscript = \"ctl.zkfake\"\n");
+    inst.fake().script("ctl.zkfake", "wait ctl\n");
+    let repo = Repo::new(&inst.path("t").join("a"));
+    ok(&inst, &repo.base, &["project", "add", &s(&repo.root)]);
+    let mut app = TestApp::connect_answering(&inst);
+    app.subscribe();
+    let worktree = ok(&inst, &repo.root, &["worktree", "current"])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fs::write(repo.root.join("f.txt"), "2\nalpha\nbeta\n").unwrap();
+    let spawned = ok(
+        &inst,
+        &repo.root,
+        &["agent", "spawn", "claude", "--cwd", &s(&repo.root)],
+    );
+    let agent = spawned["terminal"]["id"].as_str().unwrap().to_owned();
+    let launch = wait_for("the fake launch", PATIENCE, || {
+        inst.fake()
+            .launches()
+            .into_iter()
+            .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == agent.as_str())
+    });
+    let ctl = inst.fake().ctl(launch["pid"].as_u64().unwrap());
+    Set {
+        inst,
+        repo,
+        app,
+        worktree,
+        agent,
+        ctl,
+    }
+}
+
+impl Set {
+    fn state(&self, state: &str) {
+        self.ctl.send(&format!("emit 7501 state={state} app=claude-code"));
+        wait_for(&format!("the agent {state}"), PATIENCE, || {
+            let agents = ok(&self.inst, &self.repo.root, &["agent", "list"]);
+            (agents[0]["state"] == state).then_some(())
+        });
+    }
+
+    /// Waits until the fake read `words` from its terminal.
+    fn reads(&self, words: &str) {
+        self.ctl.send(&format!("wait input {words}"));
+        self.ctl.send("print read-it");
+        wait_for(&format!("{words:?} read by the agent"), PATIENCE, || {
+            let out = ok(&self.inst, &self.repo.root, &["agent", "output", &self.agent]);
+            out["text"].as_str().unwrap().contains("read-it").then_some(())
+        });
+    }
+
+    fn send(&mut self, when: &str) -> Reply {
+        let params = json!({"worktree": self.worktree, "terminal": self.agent, "when": when});
+        self.app.call("changes.send_notes", params)
+    }
+}
+
+#[track_caller]
+fn code_of(reply: &Reply) -> String {
+    match reply {
+        Reply::Err(err) => serde_json::to_value(err.code).unwrap().as_str().unwrap().to_owned(),
+        other => panic!("expected an error, got {other:?}"),
+    }
+}
+
+#[test]
+fn notes_are_the_authors_follow_their_lines_and_stay() {
+    let mut set = set();
+    let (inst, root) = (&set.inst, set.repo.root.as_path());
+    let agent = Some(set.agent.as_str());
+
+    let users = ok(inst, root, &["changes", "note", "f.txt:2-3", "why", "both?"]);
+    assert_eq!(
+        (&users["author"], &users["state"], &users["code"], &users["at"]),
+        (
+            &json!({"by": "user"}),
+            &json!("draft"),
+            &json!(["alpha", "beta"]),
+            &json!([2, 3])
+        ),
+        "{users}"
+    );
+    let told =
+        |event: &Event| matches!(&event.body, EventBody::Notes { worktree } if worktree.as_str() == set.worktree);
+    set.app
+        .until("the app told of the note", |app| app.events.iter().any(told));
+    let own = run(inst, root, agent, &["changes", "note", "f.txt:1", "bumped"]).unwrap();
+    assert_eq!(
+        own["author"],
+        json!({"by": "agent", "terminal": set.agent, "harness": "claude"})
+    );
+    assert_eq!(own["state"], "sent");
+    assert_eq!(
+        run(inst, root, None, &["changes", "note", "f.txt:9", "x"]),
+        Err("bad_request".into())
+    );
+
+    // The agent changes its own alone, and marks the user's done.
+    let (mine, theirs) = (own["id"].as_str().unwrap(), users["id"].as_str().unwrap());
+    for args in [
+        ["changes", "note-edit", theirs, "other words"].as_slice(),
+        &["changes", "note-remove", theirs],
+    ] {
+        assert_eq!(run(inst, root, agent, args), Err("conflict".into()), "{args:?}");
+    }
+    run(inst, root, agent, &["changes", "note-edit", mine, "bumped the number"]).unwrap();
+    run(inst, root, agent, &["changes", "note-done", theirs]).unwrap();
+
+    // The lines move; then one of them changes.
+    fs::write(root.join("f.txt"), "new\n2\nalpha\nbeta\n").unwrap();
+    let moved = notes(inst, root);
+    assert_eq!(
+        moved
+            .iter()
+            .map(|n| (n.1.as_str(), n.2.as_str(), n.3.clone()))
+            .collect::<Vec<_>>(),
+        [
+            ("bumped the number", "sent", json!([2, 2])),
+            ("why both?", "done", json!([3, 4]))
+        ]
+    );
+    fs::write(root.join("f.txt"), "2\nalpha\ngamma\n").unwrap();
+    assert_eq!(notes(inst, root)[1].3, Value::Null, "outdated");
+
+    // They are there again after a restart, with the same ids.
+    drop(set.app);
+    ok(inst, root, &["core", "restart"]);
+    let kept = notes(inst, root);
+    assert_eq!(kept.iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), [mine, theirs]);
+    run(inst, root, None, &["changes", "note-remove", mine]).unwrap();
+    assert_eq!(notes(inst, root).len(), 1);
+}
+
+#[test]
+fn a_removed_worktree_takes_its_notes() {
+    let set = set();
+    let (inst, root) = (&set.inst, set.repo.root.as_path());
+    let made = ok(inst, root, &["worktree", "create", "topic"]);
+    let dir = Path::new(made["worktree"]["path"].as_str().unwrap());
+    fs::write(dir.join("f.txt"), "changed\n").unwrap();
+    ok(inst, dir, &["changes", "note", "f.txt:1", "gone with the worktree"]);
+    let stored = || fs::read_to_string(inst.state().join("notes.json")).unwrap();
+    assert!(stored().contains("gone with the worktree"));
+    let id = made["worktree"]["id"].as_str().unwrap();
+    ok(inst, root, &["worktree", "remove", id, "--force"]);
+    assert!(!stored().contains("gone with the worktree"), "{}", stored());
+}
+
+#[test]
+fn drafts_reach_the_agent_and_only_then_are_sent() {
+    let mut set = set();
+    let root = set.repo.root.clone();
+    let nothing = set.send("now");
+    assert_eq!(code_of(&nothing), "bad_request", "no drafts");
+    ok(&set.inst, &root, &["changes", "note", "f.txt:2", "why alpha here"]);
+    ok(&set.inst, &root, &["changes", "note", "f.txt:3", "and beta"]);
+
+    // Sending is the app's alone.
+    let params = json!({"worktree": set.worktree, "terminal": set.agent});
+    let mut tool = TestApp::connect_as(&set.inst, "cli");
+    assert_eq!(code_of(&tool.call("changes.send_notes", params)), "bad_request");
+
+    set.state("blocked");
+    for when in ["now", "idle"] {
+        assert_eq!(code_of(&set.send(when)), "target_blocked", "{when}");
+    }
+    assert!(notes(&set.inst, &root).iter().all(|n| n.2 == "draft"));
+
+    // A turn that does not end: nothing is sent.
+    set.state("working");
+    let clock = set.inst.clock();
+    let watched = |inst: &Instance| inst.core_log().matches(WATCHING).count();
+    let before = watched(&set.inst);
+    let (app, worktree, agent) = (&mut set.app, set.worktree.clone(), set.agent.clone());
+    let params = json!({"worktree": worktree, "terminal": agent, "when": "idle"});
+    let late = thread::scope(|scope| {
+        let call = scope.spawn(|| app.call("changes.send_notes", params.clone()));
+        wait_for("the send waiting", PATIENCE, || {
+            (watched(&set.inst) > before).then_some(())
+        });
+        clock.advance(Duration::from_secs(601));
+        call.join().unwrap()
+    });
+    assert_eq!(code_of(&late), "timeout");
+    assert!(notes(&set.inst, &root).iter().all(|n| n.2 == "draft"));
+
+    // At the end of the turn it goes in.
+    let before = watched(&set.inst);
+    let (app, inst, ctl) = (&mut set.app, &set.inst, &set.ctl);
+    let sent = thread::scope(|scope| {
+        let call = scope.spawn(|| app.call("changes.send_notes", params.clone()));
+        wait_for("the send waiting", PATIENCE, || (watched(inst) > before).then_some(()));
+        assert!(!call.is_finished(), "sent into a turn");
+        ctl.send("emit 7501 state=done app=claude-code");
+        call.join().unwrap()
+    });
+    let Reply::Ok(sent) = sent else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(sent["notes"].as_array().unwrap().len(), 2, "{sent}");
+    set.reads("why alpha here");
+    set.reads("and beta");
+    assert!(notes(&set.inst, &root).iter().all(|n| n.2 == "sent"));
+
+    // Explain: a request the agent can follow, through the same way.
+    let params = json!({"worktree": set.worktree, "terminal": set.agent, "against": {"branch": "main"}});
+    set.app.ok("changes.explain", params);
+    set.reads("zookeepr changes show --against main");
+}

@@ -22,7 +22,7 @@ use zookeepr_proto::workspace::{
 
 use super::config::{self, ConfigCmd};
 use super::env::{self, EnvCmd};
-use super::files::{self, ChangesCmd, FilesCmd, Show};
+use super::files::{self, ChangesCmd, FilesCmd, Hunks, Show};
 use crate::agent::harness;
 use crate::core::info::VERSION;
 use crate::ipc::client::{CoreCmd, Then};
@@ -498,6 +498,8 @@ pub enum Plan {
     Program { ask: Call, new: Call },
     /// `changes show`: `changes.list`, then `changes.diff` of what was asked for.
     Show(Show),
+    /// `changes stage|unstage --hunk`: `changes.diff`, then `changes.stage` of those blocks of it.
+    Hunks(Hunks),
     /// A management-envelope command; never autostarts.
     Core(CoreCmd),
     /// `core stop`: the management command, refused without `force` inside a terminal of the core it stops.

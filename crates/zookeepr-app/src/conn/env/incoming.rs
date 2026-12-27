@@ -7,7 +7,7 @@ use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
 use zookeepr_proto::handshake::{PROTO, Persistence};
-use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
+use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STOP, CoreStatus};
 use zookeepr_proto::model::{ProjectView, TermState, Worktree};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
@@ -19,9 +19,11 @@ use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST, Work
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
 use super::features::{self, LINK_ENDED};
+use super::files;
 use super::refusal::{log_refusal, refused};
 use super::{EnvConn, Item, Pending, StreamFrame, TAB_UPDATE_IDS, Update, params};
 use crate::vm::close::StopResult;
+use crate::vm::network_login;
 use crate::vm::palette::completion_answer;
 use crate::vm::server::End;
 use crate::vm::server_state::Linger;
@@ -155,7 +157,12 @@ impl EnvConn {
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
                 self.state.set_features(&welcome.features);
-                let (upgrade, next) = if self.on_server() {
+                self.moving = false;
+                let network = welcome.warnings.iter().any(|w| w == network_login::CODE);
+                let windows_server = self.on_server() && welcome.env.uid.is_none();
+                let (upgrade, next) = if network_login::is_others(network, windows_server) {
+                    Upgrade::others_welcome()
+                } else if self.on_server() {
                     Upgrade::server_welcome(&welcome.build, self.link_build.as_deref())
                 } else {
                     Upgrade::welcome(&welcome.build, self.link_build.as_deref())
@@ -248,6 +255,10 @@ impl EnvConn {
                         refused(TERMINAL_ATTACH, &err)
                     }
                     Pending::StopReady | Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
+                    Pending::RestartHere => {
+                        self.moving = false;
+                        refused(CORE_STOP, &err).into_iter().collect()
+                    }
                     Pending::QuitCheck => vec![Update::QuitChecked],
                     Pending::TerminalNew { request } | Pending::AgentSpawn { request } => {
                         vec![Update::TerminalNewFailed {
@@ -284,6 +295,7 @@ impl EnvConn {
                         vec![Update::PartPut { terminal, result }]
                     }
                     Pending::Picture { key } => vec![Update::Picture { key, part: None }],
+                    Pending::Files(ask) => vec![files::answered(ask, Err(err))],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -388,6 +400,7 @@ impl EnvConn {
                 key,
                 part: serde_json::from_value(value).ok(),
             }],
+            Pending::Files(ask) => vec![files::answered(ask, Ok(value))],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {
@@ -484,6 +497,7 @@ impl EnvConn {
             }
             Pending::StopReady => self.send_stop(),
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
+            Pending::RestartHere => Vec::new(),
             Pending::Linger => self.lingers(Ok(value)),
             Pending::ClosedTabs => self.closed_listed(value),
             Pending::WorktreeCreate { branch } => match self.read::<WorktreeCreated>(value) {
@@ -642,6 +656,7 @@ impl EnvConn {
                     Vec::new()
                 }
             }
+            EventBody::Notes { worktree } => vec![Update::Comments(worktree.as_str().to_owned())],
             EventBody::UsageChanged { readings, .. } if self.set_usage(readings.clone()) => vec![Update::Usage],
             _ => Vec::new(),
         }

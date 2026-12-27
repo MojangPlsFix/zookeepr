@@ -31,10 +31,16 @@ const WALK: &[Step] = &[
     // 4–5 the tab strip: the active tab, then right ×2.
     ("tab", &["tabs.tab:t_update_ui_plan"]),
     ("right right", &["tabs.tab:t_zsh", "tabs.tab:t_nvim"]),
-    // 6 `+` and the caption buttons.
+    // 6 `+`, the button of the files and the caption buttons.
     (
-        "tab tab tab tab",
-        &["tabs.add", "tabs.ctl:min", "tabs.ctl:max", "tabs.ctl:close"],
+        "tab tab tab tab tab",
+        &[
+            "tabs.add",
+            "tabs.files",
+            "tabs.ctl:min",
+            "tabs.ctl:max",
+            "tabs.ctl:close",
+        ],
     ),
     // 7 round to the rail, the panel head and the search.
     (
@@ -169,6 +175,7 @@ pub(super) const FOCUS_IDS: &[&str] = &[
     "tabs.tab:t_zsh",
     "tabs.tab:t_nvim",
     "tabs.add",
+    "tabs.files",
     "tabs.ctl:min",
     "tabs.ctl:max",
     "tabs.ctl:close",
@@ -218,7 +225,7 @@ fn ring_of(id: &str) -> Ring {
             inset: 1.0,
             above: 0.0,
         },
-        _ if id == "tabs.add" || id.starts_with("tabs.ctl:") => Ring::Loop {
+        _ if id == "tabs.add" || id == "tabs.files" || id.starts_with("tabs.ctl:") => Ring::Loop {
             color: "muted",
             inset: 0.0,
             above: 1.0,

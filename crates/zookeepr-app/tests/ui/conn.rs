@@ -453,7 +453,17 @@ impl App {
         config: Option<zookeepr_app::ui::window::AppConfig>,
         settings: Settings,
     ) -> App {
-        let backend = Backend::NoGpu;
+        App::open_in(specs, config, settings, Backend::NoGpu, (1000.0, 600.0))
+    }
+
+    /// In a window of `logical` px that `backend` draws.
+    pub(crate) fn open_in(
+        specs: Vec<EnvSpec>,
+        config: Option<zookeepr_app::ui::window::AppConfig>,
+        settings: Settings,
+        backend: Backend,
+        logical: (f32, f32),
+    ) -> App {
         let (mut cx, missing) = new_context(backend);
         // The palette text steps edit with the app's key bindings, as in production.
         cx.update(|cx| zookeepr_app::ui::text_input::bind_keys(cx).unwrap_or_else(|e| panic!("bind_keys: {e:?}")));
@@ -462,7 +472,6 @@ impl App {
         }
         let notifies = Rc::new(std::cell::Cell::new(0));
         let mut root = None;
-        let logical = (1000.0, 600.0);
         let window = Driver::open_view(&mut cx, logical, notifies.clone(), |window, cx| {
             let r = cx.new(|cx| RootView::new(UiState::default(), None, window, cx));
             root = Some(r.clone());

@@ -201,6 +201,8 @@ fn redraws_itself(update: &Update) -> bool {
         Update::Attached { .. }
             | Update::Closed { .. }
             | Update::Usage
+            | Update::Files { .. }
+            | Update::Comments(_)
             | Update::Errors(_)
             | Update::ErrorsCleared
             | Update::Clipboard(_)
@@ -225,6 +227,7 @@ impl RootView {
         self.flush_deferred_toasts(window.is_window_active(), cx);
         self.settle_questions(cx);
         self.settle_app_asks(cx);
+        self.sync_files(window, cx);
         self.open_waiting(window, cx);
         // Last, so the one frame that follows shows the output with everything else the batch brought.
         if let Some(s) = &self.session {
@@ -276,6 +279,9 @@ impl RootView {
         }
         for (env, change) in lists {
             self.lists_changed(env, change, cx);
+            if change.projects {
+                self.prune_files(env, cx);
+            }
             if change.terminals {
                 self.reread_versions(env, cx);
                 self.refresh_title(window, cx);

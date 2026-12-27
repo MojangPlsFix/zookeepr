@@ -79,7 +79,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::FsComplete { .. } => FS_COMPLETE,
         Pending::Close { .. } => TERMINAL_CLOSE,
         Pending::ClosedTabs => TERMINAL_CLOSED,
-        Pending::Stop => CORE_STOP,
+        Pending::Stop | Pending::RestartHere => CORE_STOP,
         Pending::WorktreeCreate { .. } => WORKTREE_CREATE,
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
@@ -97,6 +97,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::PutFile { .. } => TERMINAL_PUT_FILE,
         Pending::PutPart { .. } => TERMINAL_PUT_PART,
         Pending::Picture { .. } => TERMINAL_PICTURE,
+        Pending::Files(ask) => ask.method(),
         Pending::Errors => ERRORS_LIST,
         Pending::Fire(method) => method,
     }

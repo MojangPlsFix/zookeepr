@@ -719,18 +719,16 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [x] A Windows program started from WSL with a name of over 15 characters is named although it stays open.
   - [ ] A holder that drains looks for detached programs before the released terminal is hung up. Looking later is not enough: it has
     to learn that the released program is gone, which a dropped PTY no longer reports.
-  - [ ] A picture that cannot be made holds up the next large one for good (over 96 MiB of pixels in one view).
-  - [ ] Of more than four pictures of the same size, cell and depth the lowest are lost.
+  - [x] A picture that cannot be made holds up the next large one for good (over 96 MiB of pixels in one view).
+  - [x] Of more than four pictures of the same size, cell and depth the lowest are lost, though the program named them.
 - [x] **Typing into a restored Windows tab before its prompt.** What was typed landed inside the "Previous command … ended"
   line: the console host did not know of the line and took the first row for its own. It now asks where the cursor is.
 - [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5
   had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
   Find what grew; only the user raises a budget. The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
 - [ ] **What the third review of the pictures left** (2026-12-26), none of it met in ordinary use:
-  - [ ] A changed core can stall the app for seconds: 160,000 pictures with a place each take 12 s to read in.
-  - [ ] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
-  - [ ] The holder has the screens of all terminals in memory at once during a restart: 721 MB with twelve full ones.
-  - [ ] A terminal that prints all the time comes back from its last 1 MiB of output, without the scrollback before it.
+  - [x] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
+  - [x] A terminal that prints all the time comes back from its last 1 MiB of output, without the scrollback before it.
   - [ ] Developers only: a glibc holder grows 17 MB per restart, and the picture tests need nextest, for they share the store.
 - [ ] **What the seventh review left** (2026-12-27), all of it old or rare:
   - [ ] Worktrees of a submodule land inside the checkout around it, which then shows them as untracked. Needs the user: D33 puts
@@ -756,6 +754,10 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A submodule project of alpha 5 at `.git/modules/…` stays beside the one at its top: removing it once clears it.
   - nushell and tcsh give no login `PATH`: each needs a probe of its own, and tcsh has no login run with a command.
   - A wrapped wide character after a gap leaves one cell without background, underline or link after a repaint.
+  - A changed core can stall the app for seconds with 160,000 pictures: only a server that was tampered with sends them, and it could as well send text.
+  - The holder has all screens in memory during a restart: 721 MB took twelve terminals full of colour, for the second it lasts; plain text of
+    the same length is 1 MB each. Writing them to disk instead is against D23.
+  - Of more than four pictures without a name on one place the lowest go: nothing tells them from the frames of an animation.
   - A clock set back makes a Windows shell's children look older than it: closing still names them, as jobs.
   - No test feeds the holder's log time to `errors::prepare`: it hands it on to `Keeper::keep`, and the service is process-wide.
 

@@ -255,6 +255,13 @@ pub struct FileDiff {
     /// Too large: the hunks are its beginning.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// The last hunk goes to the end of the file: nothing is left out behind it. An older core never says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
+    /// What the file was on both sides, opaque: a [`Part`] of it is staged only while it is still that. Absent where
+    /// lines of the file cannot be staged alone: against a branch, unmerged, binary, a link, a submodule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<String>,
 }
 
 /// `changes.bases` params.
@@ -272,10 +279,39 @@ pub struct Bases {
     pub branches: Vec<String>,
 }
 
-/// `changes.stage` params: whole files, into the index (`stage`) or back out of it.
+/// `changes.stage` params: whole files, into the index (`stage`) or back out of it; with `part`, some lines of the one
+/// file in `paths`, of its unstaged diff with `stage` and of its staged one without.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangesStage {
     pub worktree: String,
     pub paths: Vec<String>,
     pub stage: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<Part>,
 }
+
+/// Changed lines of a file, named by their numbers so that every view of it names them alike. The core answers
+/// `conflict` with the detail [`STALE_DIFF`] when the file is no longer the one of the stamp, and `bad_request` where
+/// the lines cannot be told apart from what the view left out (spacing, line endings): the whole file is then the way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    /// [`FileDiff::stamp`] of the diff the lines are from.
+    pub stamp: String,
+    /// `ignore_spacing` of that diff.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_spacing: bool,
+    pub blocks: Vec<Block>,
+}
+
+/// The removed lines among the old file's lines `old` and the added ones among the new file's lines `new`, both ends
+/// included; a whole hunk, or some lines of one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Block {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<(u32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new: Option<(u32, u32)>,
+}
+
+/// The detail of the `conflict` a [`Part`] of an outdated diff is answered with.
+pub const STALE_DIFF: &str = "stale_diff";

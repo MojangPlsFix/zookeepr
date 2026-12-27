@@ -1,0 +1,417 @@
+//! The actions on the files and changes of the worktree: those of the page, of the sidebar and of a file's menu.
+
+use gpui::{ClipboardItem, Context, Window};
+use zookeepr_proto::files::{Against, ChangeGroup};
+
+use super::status::{tab_harness, tab_status};
+use super::{RootView, Session};
+use crate::ui::file_manager;
+use crate::ui::files::page;
+use crate::vm::files::state::{Page, Side};
+use crate::vm::files::{changes, tree};
+use crate::vm::palette::{Group, Mode, Palette, PaletteItem};
+use crate::vm::projects::tab_worktree;
+use crate::vm::scroll_step::ScrollStep;
+use crate::vm::tabs::{Harness, TabStatus};
+
+/// The sidebar opens and closes, `Ctrl+Shift+G`.
+pub(super) const TOGGLE: &str = "files.toggle";
+const FIND: &str = "files.find";
+pub(super) const EDIT_COPY: &str = "edit.copy";
+const SHOW_CHANGES: &str = "changes.show";
+const BASE: &str = crate::ui::files::changes_rows::CHOOSE_BASE;
+const STAGE: &str = "changes.stage";
+const UNSTAGE: &str = "changes.unstage";
+const STAGE_PART: &str = "changes.stage_part";
+const UNSTAGE_PART: &str = "changes.unstage_part";
+const SHOW: &str = "file.show";
+const COPY_PATH: &str = "file.copy_path";
+const COPY_RELATIVE: &str = "file.copy_relative_path";
+const OPEN_EDITOR: &str = "file.open_editor";
+const REVEAL: &str = "file.reveal";
+const GIVE: &str = "file.give";
+
+/// The menu of a file, in the registry's order.
+const MENU: &[&str] = &[
+    SHOW,
+    STAGE,
+    UNSTAGE,
+    GIVE,
+    COPY_PATH,
+    COPY_RELATIVE,
+    OPEN_EDITOR,
+    REVEAL,
+];
+
+/// The rows of the pickers: a branch to compare with, a terminal to give the file to.
+const BASE_ROW: &str = "base:";
+const GIVE_ROW: &str = "give:";
+const PICK_BASE: &str = "Compare with";
+const PICK_AGENT: &str = "Give to agent";
+
+pub(super) fn is_file(id: &str) -> bool {
+    [
+        TOGGLE,
+        FIND,
+        SHOW_CHANGES,
+        BASE,
+        page::NEXT,
+        page::PREV,
+        page::SPLIT,
+        page::SPACING,
+        STAGE_PART,
+        UNSTAGE_PART,
+    ]
+    .contains(&id)
+        || MENU.contains(&id)
+}
+
+/// `relative` in the folder `root`, written as `root` is.
+fn join(root: &str, relative: &str) -> String {
+    if root.contains('\\') {
+        return format!("{}\\{}", root.trim_end_matches('\\'), relative.replace('/', "\\"));
+    }
+    format!("{}/{relative}", root.trim_end_matches('/'))
+}
+
+impl RootView {
+    /// What action `id` does while the page is in front instead of on the terminal it covers; false for any other.
+    pub(super) fn page_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let page = self.files.page.clone();
+        match (id, ScrollStep::from_action(id)) {
+            (super::TAB_CLOSE, _) => self.close_files_page(window, cx),
+            (EDIT_COPY, _) => {
+                page.update(cx, |page, cx| page.copy(cx));
+            }
+            // The tab has no name of its own and no place among the others.
+            (super::TAB_RENAME | super::TAB_MOVE_LEFT | super::TAB_MOVE_RIGHT, _) => {}
+            (_, Some(ScrollStep::PageUp)) => page.update(cx, |page, cx| page.page_by(-1.0, cx)),
+            (_, Some(ScrollStep::PageDown)) => page.update(cx, |page, cx| page.page_by(1.0, cx)),
+            (_, Some(ScrollStep::Top)) => page.update(cx, |page, cx| page.to_end(false, cx)),
+            (_, Some(ScrollStep::Bottom)) => page.update(cx, |page, cx| page.to_end(true, cx)),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The file the menu's actions are about: that of the open menu, else of the page, else the row the cursor of the
+    /// sidebar is on.
+    fn file_target(&self, cx: &gpui::App) -> Option<String> {
+        if let Some(menu) = &self.files.menu {
+            return Some(menu.clone());
+        }
+        let hub = self.files.hub.read(cx);
+        hub.place()?;
+        let files = hub.files();
+        if self.files.shown {
+            return match files.page()? {
+                Page::File(path) => Some(path.clone()),
+                Page::Changes => files
+                    .changes
+                    .blocks
+                    .get(files.changes.sticky()?.0)
+                    .map(|block| block.path().to_owned()),
+            }
+            .filter(|path| !path.is_empty());
+        }
+        if !self.files_open(cx) {
+            return None;
+        }
+        match self.files_side(cx) {
+            Side::Files => files.tree.cursor_row().map(|row| row.path.clone()),
+            Side::Changes => match files.list.cursor()? {
+                changes::Key::File(id) => Some(id.path.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// Whether `path` stands in `group` of what is not committed.
+    fn in_group(&self, path: &str, group: ChangeGroup, cx: &gpui::App) -> bool {
+        let files = self.files.hub.read(cx).files();
+        files
+            .list
+            .files()
+            .iter()
+            .any(|file| file.group == group && file.path == path)
+    }
+
+    pub(super) fn file_handles(&self, id: &str, cx: &gpui::App) -> bool {
+        let hub = self.files.hub.read(cx);
+        let (here, git) = (hub.place().is_some(), hub.files().git());
+        let target = || self.file_target(cx);
+        match id {
+            TOGGLE | FIND => here && self.files.room.is_some(),
+            SHOW_CHANGES | BASE | page::NEXT | page::PREV | page::SPACING => here && git,
+            page::SPLIT => here && git && self.files.shown,
+            STAGE_PART | UNSTAGE_PART => {
+                let changes = self.files.shown && hub.files().page() == Some(&Page::Changes);
+                changes && !hub.files().changes.chosen(id == STAGE_PART, false).is_empty()
+            }
+            STAGE => target().is_some_and(|path| self.in_group(&path, ChangeGroup::Unstaged, cx)),
+            UNSTAGE => target().is_some_and(|path| self.in_group(&path, ChangeGroup::Staged, cx)),
+            SHOW => target().is_some_and(|path| {
+                let is = Page::File(path.clone());
+                let shown = self.files.shown && hub.files().page() == Some(&is);
+                let folder = hub
+                    .files()
+                    .tree
+                    .rows()
+                    .iter()
+                    .any(|row| row.path == path && row.is_dir());
+                !shown && !folder
+            }),
+            OPEN_EDITOR | REVEAL => {
+                let env = self.selected_env();
+                target().is_some() && env.is_some_and(crate::reveal_plan::offered)
+            }
+            COPY_PATH | COPY_RELATIVE | GIVE => target().is_some(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn run_file(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match id {
+            TOGGLE => {
+                let open = self.files_open(cx);
+                self.toggle_files(window, cx);
+                if open {
+                    self.focus_shown(window, cx);
+                } else {
+                    self.files.list.update(cx, |list, cx| list.focus_rows(window, cx));
+                }
+            }
+            FIND => {
+                self.set_files_side(Side::Files, window, cx);
+                self.files.list.update(cx, |list, cx| list.focus_find(window, cx));
+            }
+            SHOW_CHANGES => self.open_changes(None, true, window, cx),
+            BASE => self.pick_base(window, cx),
+            page::NEXT | page::PREV => {
+                let changes = self.files.hub.read(cx).files().page() == Some(&Page::Changes);
+                if self.files.shown && changes {
+                    self.files.page.update(cx, |page, cx| page.step(id == page::NEXT, cx));
+                } else {
+                    self.open_changes(None, true, window, cx);
+                }
+            }
+            page::SPLIT => {
+                self.ui.files.split = !self.ui.files.split;
+                let split = self.ui.files.split;
+                self.changed(cx);
+                self.files.page.update(cx, |page, cx| page.set_split(split, cx));
+            }
+            STAGE_PART | UNSTAGE_PART => {
+                self.files
+                    .page
+                    .update(cx, |page, cx| page.stage_chosen(id == STAGE_PART, cx));
+            }
+            page::SPACING => {
+                self.files.hub.update(cx, |hub, cx| {
+                    hub.act(cx, |files, now| files.set_ignore_spacing(!files.ignore_spacing(), now));
+                });
+            }
+            _ => {
+                if let Some(path) = self.file_target(cx) {
+                    self.run_on_file(id, &path, window, cx);
+                }
+            }
+        }
+    }
+
+    fn run_on_file(&mut self, id: &str, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((env, whole)) = self.whole_path(path, cx) else {
+            return;
+        };
+        match id {
+            SHOW => self.open_file(path, None, true, window, cx),
+            STAGE | UNSTAGE => {
+                let paths = vec![path.to_owned()];
+                self.files
+                    .hub
+                    .update(cx, |hub, cx| hub.act(cx, |files, _| files.stage(paths, id == STAGE)));
+            }
+            COPY_PATH => cx.write_to_clipboard(ClipboardItem::new_string(whole)),
+            COPY_RELATIVE => cx.write_to_clipboard(ClipboardItem::new_string(path.to_owned())),
+            OPEN_EDITOR | REVEAL => {
+                let conn = self.session.as_ref().map(Session::env);
+                let root = conn.and_then(super::paste::automount_root);
+                let folder = match tree::parent(path) {
+                    "" => whole.strip_suffix(path).unwrap_or(&whole).to_owned(),
+                    parent => self.whole_path(parent, cx).map_or(whole.clone(), |(_, whole)| whole),
+                };
+                let result = if id == REVEAL {
+                    file_manager::open(cx, &env, folder.trim_end_matches('/'), root)
+                } else {
+                    file_manager::open_file(cx, &env, &whole, root)
+                };
+                if let Err(why) = result {
+                    self.files_notice(why, cx);
+                }
+            }
+            GIVE => self.give(path, window, cx),
+            _ => {}
+        }
+    }
+
+    /// The environment of the current worktree and the whole path of `relative` in it.
+    fn whole_path(&self, relative: &str, cx: &gpui::App) -> Option<(String, String)> {
+        let place = self.files.hub.read(cx).place()?;
+        let tree = self.projects.read(cx).tree();
+        let worktree = tree
+            .selected()
+            .filter(|worktree| worktree.id.as_str() == place.worktree)?;
+        Some((place.env.clone(), join(worktree.path.as_str(), relative)))
+    }
+
+    /// The sidebar opens or closes; the focus stays.
+    pub(super) fn toggle_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.files.room.is_none() || self.files.hub.read(cx).place().is_none() {
+            return;
+        }
+        let focused = self.files.list.read(cx).is_focused(window, cx);
+        self.files.resize.cancel();
+        self.ui.files.visible = !self.ui.files.visible;
+        self.changed(cx);
+        self.sync_files(window, cx);
+        if focused && !self.ui.files.visible {
+            self.focus_shown(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The sidebar is open on `side`.
+    pub(super) fn set_files_side(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+        self.ui.files.side = side;
+        self.files.list.update(cx, |list, cx| list.set_side(side, cx));
+        self.changed(cx);
+        if !self.ui.files.visible {
+            self.toggle_files(window, cx);
+        }
+        self.sync_files(window, cx);
+    }
+
+    pub(super) fn open_file_menu(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.files.menu = Some(path.clone());
+        let items = crate::ui::actions::listed_items(MENU, &self.keymap, &|id| self.handles(id, cx));
+        // Opening it forgets the file of the one before.
+        self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+        self.files.menu = Some(path);
+    }
+
+    /// `Compare with`: the usual base first, then the other branches.
+    fn pick_base(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let files = self.files.hub.read(cx).files();
+        let Some(bases) = files.bases() else {
+            // Never opened, the sidebar has not asked yet.
+            self.set_files_side(Side::Changes, window, cx);
+            return;
+        };
+        let row = |name: &String| {
+            PaletteItem::new(format!("{BASE_ROW}{name}"), crate::ui::files::plain(name).to_string())
+                .group(Group::Choices)
+        };
+        let others = bases.branches.iter().filter(|name| Some(*name) != bases.usual.as_ref());
+        let items: Vec<PaletteItem> = bases.usual.iter().chain(others).map(row).collect();
+        if items.is_empty() {
+            self.files_notice("There is no other branch to compare with".to_owned(), cx);
+            return;
+        }
+        self.open_palette(Palette::open(Mode::Pick(PICK_BASE), items), window, cx);
+    }
+
+    /// A row of one of the pickers here was chosen; false for any other.
+    pub(super) fn file_pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(base) = key.strip_prefix(BASE_ROW) {
+            let against = Against::Branch(base.to_owned());
+            self.set_files_side(Side::Changes, window, cx);
+            self.files
+                .hub
+                .update(cx, |hub, cx| hub.act(cx, |files, now| files.compare_with(against, now)));
+            return true;
+        }
+        if let Some(terminal) = key.strip_prefix(GIVE_ROW) {
+            if let Some(path) = self.file_target(cx) {
+                self.give_to(terminal, &path, window, cx);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The agents of the current worktree that can take a path: those that run and do not wait for an answer, which the
+    /// path would be typed into.
+    fn takers(&self, cx: &gpui::App) -> (Vec<(String, String)>, bool) {
+        let tree = self.projects.read(cx).tree();
+        let (Some(s), Some(worktree)) = (self.session.as_ref(), tree.selected()) else {
+            return (Vec::new(), false);
+        };
+        let conn = s.env();
+        let mut blocked = false;
+        let mut takers = Vec::new();
+        for t in &conn.terminals {
+            let here = tab_worktree(&t.worktree, &t.cwd) == worktree.path.as_str();
+            if !here || !t.running || tab_harness(t) == Harness::Shell {
+                continue;
+            }
+            if tab_status(conn, t) == Some(TabStatus::Blocked) {
+                blocked = true;
+                continue;
+            }
+            takers.push((t.id.as_str().to_owned(), t.title.clone()));
+        }
+        (takers, blocked)
+    }
+
+    fn give(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.takers(cx) {
+            (takers, blocked) if takers.is_empty() => {
+                let why = if blocked {
+                    "The agent here waits for your answer"
+                } else {
+                    "No agent runs in this worktree"
+                };
+                self.files_notice(why.to_owned(), cx);
+            }
+            (takers, _) if takers.len() == 1 => self.give_to(&takers[0].0, path, window, cx),
+            (takers, _) => {
+                let row = |(id, title): (String, String)| {
+                    PaletteItem::new(format!("{GIVE_ROW}{id}"), title).group(Group::Choices)
+                };
+                let items = takers.into_iter().map(row).collect();
+                self.open_palette(Palette::open(Mode::Pick(PICK_AGENT), items), window, cx);
+                self.files.menu = Some(path.to_owned());
+            }
+        }
+    }
+
+    /// Terminal `id` shows, with the path of the file in its agent's input: the user goes on typing there.
+    fn give_to(&mut self, id: &str, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, whole)) = self.whole_path(path, cx) else {
+            return;
+        };
+        // What the agent does may have changed while the list of them was open.
+        if !self.takers(cx).0.iter().any(|(taker, _)| taker == id) {
+            self.files_notice("The agent waits for your answer or is gone".to_owned(), cx);
+            return;
+        }
+        self.select_tab(Some(id.to_owned()), window, cx);
+        self.refresh_tabs(window, cx);
+        if let Some(view) = self.terminal_view(id) {
+            view.update(cx, |view, cx| view.paste_sent_files(&[whole], cx));
+        }
+        self.focus_shown(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_written_as_its_worktree_is() {
+        assert_eq!(join("/home/n/shop", "src/a.ts"), "/home/n/shop/src/a.ts");
+        assert_eq!(join("/", "a"), "/a");
+        assert_eq!(join(r"C:\src\shop", "src/a.ts"), r"C:\src\shop\src\a.ts");
+    }
+}

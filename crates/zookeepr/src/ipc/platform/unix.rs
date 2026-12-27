@@ -16,6 +16,11 @@ pub fn sys_euid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
+/// Which programs may use a user's saved logins depends on how he signed in on Windows only.
+pub fn sys_from_network() -> bool {
+    false
+}
+
 /// The elevation refusal is a Windows rule (a root daemon on Unix is the user's own choice): never elevated.
 pub fn sys_is_elevated() -> io::Result<bool> {
     Ok(false)

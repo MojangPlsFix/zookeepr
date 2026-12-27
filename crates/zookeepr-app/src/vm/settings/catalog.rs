@@ -192,7 +192,7 @@ pub const SECTIONS: [Section; 6] = [
             // The servers stand below it.
             Item::Action(Action {
                 id: SERVER_ADD,
-                title: "Linux servers",
+                title: "Servers",
                 about: "Servers you reach with SSH. Terminals and agents run there and go on without zookeepr.",
                 button: "Add",
                 name: ADD_TITLE,

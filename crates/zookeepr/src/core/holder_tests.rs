@@ -227,7 +227,7 @@ fn replay_is_exact_only_after_a_stored_handover() {
         Replay::Exact { from: 0 }
     );
     // Over a tail's worth of output came after the screen: the tail starts past it, a gap nothing can repaint.
-    assert_eq!(replay(Previous::Handover, true, 100, 40, 50, false), Replay::Inexact);
+    assert_eq!(replay(Previous::Handover, true, 100, 40, 50, false), Replay::Gap);
     assert_eq!(replay(Previous::Handover, true, 100, 99, 50, true), Replay::Blank);
     assert_eq!(replay(Previous::Handover, false, 0, 0, 5, false), Replay::Inexact);
     assert_eq!(replay(Previous::Crash, true, 0, 0, 5, false), Replay::Inexact);

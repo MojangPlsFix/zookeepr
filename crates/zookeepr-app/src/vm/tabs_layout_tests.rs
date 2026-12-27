@@ -8,6 +8,7 @@ fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> Strip
         add: true,
         label_width: label,
         zoom_width: None,
+        files: Files::default(),
         content,
         active: None,
     };
@@ -24,6 +25,7 @@ fn the_zoom_label_sits_at_the_gap_end_and_tabs_leave_it_room() {
             add: true,
             label_width: None,
             zoom_width: Some(46.0),
+            files: Files::default(),
             content,
             active: None,
         }
@@ -99,6 +101,7 @@ fn ac_state_01_no_project_strip_has_no_add() {
         add: false,
         label_width: None,
         zoom_width: None,
+        files: Files::default(),
         content,
         active: None,
     };
@@ -189,6 +192,7 @@ fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
             add: true,
             label_width: Some(label),
             zoom_width: Some(46.0),
+            files: Files::default(),
             content: 2000.0,
             active: None,
         }
@@ -239,4 +243,52 @@ fn ac_tabs_09_windows_hit_test() {
     let l = layout(Chrome::LinuxServer, None, 364.0, 970.0);
     assert_eq!(l.hit(969.0, 16.0), Hit::Caption);
     assert_eq!(l.hit(396.0, 16.0), Hit::Caption);
+}
+
+/// "Files and changes" in the strip: its tab after the terminals', its button at the end of what the sidebar leaves. In a
+/// narrow strip the numbers go first, then the button; the tabs and the gap to move the window by keep their room.
+#[test]
+fn the_files_have_their_tab_and_their_button() {
+    let at = |width, sidebar| {
+        LayoutInput {
+            chrome: Chrome::Windows,
+            add: true,
+            label_width: None,
+            zoom_width: None,
+            files: Files {
+                page: Some(120.0),
+                button: Some((90.0, 32.0)),
+                sidebar,
+            },
+            content: 200.0,
+            active: None,
+        }
+        .layout(width, &mut Scroll::default())
+    };
+    let l = at(1_000.0, 0.0);
+    assert_eq!(l.page, Some(Span { x: 200.0, w: 120.0 }));
+    assert_eq!(l.add.x, 320.0);
+    assert_eq!(
+        l.button,
+        Some((
+            Span {
+                x: 1_000.0 - 138.0 - 90.0,
+                w: 90.0
+            },
+            true
+        ))
+    );
+    assert_eq!(l.drag.right(), 772.0);
+    // Open, the sidebar's head and the caption buttons share the strip's end.
+    let l = at(1_000.0, 320.0);
+    assert_eq!(l.button.map(|(span, _)| span.right()), Some(680.0));
+    assert_eq!(l.caption.map(|c| c[2].right()), Some(1_000.0));
+    let least = 138.0 + 32.0 + 46.0 + 88.0 + 88.0;
+    assert_eq!(
+        at(least + 89.0, 0.0).button.map(|(span, numbers)| (span.w, numbers)),
+        Some((32.0, false))
+    );
+    let l = at(least + 31.0, 0.0);
+    assert_eq!((l.button, l.drag.w), (None, 46.0));
+    assert!(l.viewport.w >= 88.0 && l.page.is_some_and(|page| page.w >= 88.0));
 }

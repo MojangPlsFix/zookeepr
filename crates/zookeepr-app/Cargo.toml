@@ -77,6 +77,11 @@ image = { version = "0.25", default-features = false, features = ["png", "bmp", 
 # `vm/pictures/decode.rs`: pictures of programs, read row by row so that a big one never stands in memory whole. The version
 # `image` uses, so nothing new is vendored.
 png = "0.18"
+# `vm/files/words.rs`: which words of a changed line changed. Without its dependencies but `unicode-segmentation`, which is in the tree.
+similar = { version = "3", default-features = false, features = ["text", "unicode"] }
+# `vm/files/code.rs`: the colours of code (DECISIONS "Files and changes in a sidebar"). `regex-fancy` instead of the C library
+# Oniguruma: its engine is the `regex` that GPUI has in the tree. No themes, no HTML, no YAML.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true

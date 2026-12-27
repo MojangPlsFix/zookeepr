@@ -22,6 +22,7 @@ pub mod motion_sys;
 #[cfg(feature = "gui")]
 pub mod notify_sys;
 pub mod open_path;
+pub mod open_plan;
 pub mod os_name;
 pub mod reveal_plan;
 pub mod run_sys;
@@ -42,5 +43,6 @@ pub mod wake_sys;
 pub mod watch_sys;
 #[cfg(windows)]
 pub mod win_job;
+pub mod windows_setup;
 pub mod wsl;
 pub mod wsl_deploy;

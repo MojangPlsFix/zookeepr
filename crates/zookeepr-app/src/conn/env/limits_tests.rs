@@ -430,6 +430,17 @@ fn a_server_completes_no_path_of_this_computer() {
         panic!("{updates:?}")
     };
     assert_eq!(paths, &["/srv", "~/src"]);
+
+    // AC-SSH-97: one that runs Windows has drives of its own. A share would sign in there wherever it ends up.
+    c.welcome.as_mut().unwrap().env.uid = None;
+    assert!(c.windows_server());
+    c.fs_complete("C:\\s", "C:\\s");
+    let answer = json!([r"\\evil\share", "//evil/share", r"C:\src", "c:/srv", "/srv", "~\\src"]);
+    let updates = c.receive(link, ok(last_request(&rx).id, answer), NOW, UNIX, free);
+    let [Update::Completed { paths, .. }] = &updates[..] else {
+        panic!("{updates:?}")
+    };
+    assert_eq!(paths, &[r"C:\src", "c:/srv", "~\\src"]);
 }
 
 #[test]

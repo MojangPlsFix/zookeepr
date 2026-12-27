@@ -256,6 +256,8 @@ pub struct EnvView {
     pub visible: bool,
     pub focused: bool,
     pub selected_project: Option<String>,
+    /// Its core counts the changed lines of this one alone.
+    pub selected_worktree: Option<String>,
     pub visible_terminal: Option<String>,
 }
 
@@ -267,6 +269,7 @@ pub struct ViewInput<'a> {
     pub focused: bool,
     pub selected_env: &'a str,
     pub selected_project: Option<&'a str>,
+    pub selected_worktree: Option<&'a str>,
     pub visible_terminal: Option<&'a str>,
 }
 
@@ -279,6 +282,7 @@ pub fn view_for(env: &str, input: &ViewInput<'_>) -> EnvView {
         visible: true,
         focused: input.focused,
         selected_project: input.selected_project.map(str::to_owned),
+        selected_worktree: input.selected_worktree.map(str::to_owned),
         visible_terminal: input.visible_terminal.map(str::to_owned),
     }
 }
