@@ -263,3 +263,23 @@ fn a_comment_whose_lines_are_gone_is_outdated() {
     repo.refresh();
     repo.wait("outdated", |a| under(a) == Some(Err(Apart::Outdated)));
 }
+
+/// AC-FILES-20: a comment being written stays with its lines and words while the core restarts, and is saved after.
+#[test]
+fn a_comment_box_stays_over_a_core_restart() {
+    let mut repo = repo(Home::new());
+    let at = number(&mut repo, 5);
+    repo.app.driver.click_at(at);
+    repo.app.driver.type_text("half a");
+    let first = repo.app.read(|r, _| r.core_pid()).expect("a core");
+    repo.home.restart_core();
+    repo.app.wait("the new core", |a| {
+        a.read(|r, _| r.core_pid()).is_some_and(|pid| pid != first)
+    });
+    repo.home.pids.extend(repo.app.read(|r, _| r.core_pid()));
+    repo.wait("the diff again", |a| a.driver.layout().has_id("page.code"));
+    assert_eq!(open_box(&mut repo.app), Some(((5, 5), "half a".to_owned())));
+    repo.app.driver.type_text(" thought").keys("enter");
+    repo.wait("the comment", |a| comments(a) == 1 && open_box(a).is_none());
+    assert_eq!(kept(&repo), [users("draft", "half a thought")]);
+}
