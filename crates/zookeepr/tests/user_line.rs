@@ -119,6 +119,37 @@ fn a_restart_keeps_the_prompt_and_the_half_typed_line() {
     assert!(row.as_array().unwrap().iter().all(|r| r.get("held").is_none()), "{row}");
 }
 
+/// A wait under way is asked again of the next core.
+#[test]
+fn a_wait_outlasts_a_restart_of_the_core() {
+    let (inst, t) = shell();
+    let args = ["terminal", "wait", &t, "--for", "zk-77", "--timeout", "60"];
+    let call = waiting(&inst, &args, WATCHING);
+    ok(&inst, &["core", "restart"]);
+    ok(&inst, &["terminal", "send", &t, "echo zk-$((70+7))"]);
+    let out = call.join().unwrap().unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+}
+
+/// A core that crashed wrote nothing about the line: the text behind the rebuilt prompt holds the message too.
+#[test]
+fn a_crash_of_the_core_keeps_the_half_typed_line() {
+    let (inst, t) = shell();
+    let (mut app, stream) = user(&inst, &t);
+    app.input(stream, b"echo half");
+    shows(&inst, &t, "echo half");
+    drop(app);
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+
+    let call = waiting(&inst, &["terminal", "send", &t, "MSG"], HELD);
+    advance(&inst, 60_000);
+    let out = call.join().unwrap().unwrap();
+    assert_eq!(out["error"]["code"], "busy", "{out}");
+}
+
 /// The same command entered twice: the second wait is for its own output, not the first one's still on screen.
 #[test]
 fn wait_for_a_text_looks_below_the_line_that_was_just_entered() {

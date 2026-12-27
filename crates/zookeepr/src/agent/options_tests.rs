@@ -257,3 +257,37 @@ fn a_restriction_that_would_shrink_ends_the_resume() {
     let whole = ["--disallowedTools", "Bash(rm:*)", "--model", "opus"];
     assert_eq!(kept(Harness::Claude, &whole), s(&whole));
 }
+
+/// Every form a harness takes a restriction in comes back, or ends the resume.
+#[test]
+fn a_restriction_in_any_form_is_repeated_or_ends_the_resume() {
+    for (harness, typed) in [
+        (Harness::Codex, &["-c", "sandbox_mode=read-only"][..]),
+        (Harness::Codex, &["--config=approval_policy=\"on-request\""]),
+        (Harness::Codex, &["-csandbox_workspace_write.network_access=false"]),
+        (Harness::Codex, &["-sread-only", "-anever"]),
+        (Harness::Codex, &["--disable", "shell_tool"]),
+        (Harness::Claude, &["--settings", "locked.json", "--strict-mcp-config"]),
+        (
+            Harness::Claude,
+            &["--setting-sources", "project", "--permission-mode", "plan"],
+        ),
+        (Harness::Pi, &["-ne", "--no-mcp", "-e", "gate.ts"]),
+        (
+            Harness::Omp,
+            &["--config", "careful.yml", "--only-mcp", "docs", "--no-extensions"],
+        ),
+    ] {
+        assert_eq!(kept(harness, typed), s(typed), "{typed:?}");
+    }
+    let key_like = "abcdefghij0123456789xyz";
+    let secret = format!("mcp_servers.x.env.TOKEN={key_like}");
+    assert_eq!(kept(Harness::Codex, &["-c", &secret]), s(&[RESTRICTION_LOST]));
+    assert_eq!(kept(Harness::Codex, &["-c", "model_provider=x"]), s(&[]));
+    for switch in ["--restricted", "--strict-mcp-config"] {
+        let mut many = vec!["--verbose"; 0];
+        many.extend(["--effort", "high"].repeat(16));
+        many.push(switch);
+        assert_eq!(kept(Harness::Claude, &many), s(&[RESTRICTION_LOST]), "{switch}");
+    }
+}

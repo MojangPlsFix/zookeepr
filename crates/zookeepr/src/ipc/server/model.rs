@@ -59,7 +59,7 @@ impl Shared {
             .projects
             .lock()
             .as_mut()
-            .map(|model| model.set_terminal_states(|rec| final_state(kind, &rec.state, false)));
+            .map(|model| model.stop_terminals(|rec| final_state(kind, &rec.state, false)));
         if let StopKind::Stop {
             for_good: true,
             removed,

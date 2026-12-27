@@ -384,7 +384,25 @@ impl<I: FnMut() -> u32> Service<I> {
     /// record that stops running ends its agent's working or blocked turn as an exit (D38) at its last known time.
     pub fn set_terminal_states(
         &mut self,
+        next: impl FnMut(&TerminalRec) -> Option<TermState>,
+    ) -> Result<Vec<TermId>, ErrorBody> {
+        self.transition(next, false)
+    }
+
+    /// [`Service::set_terminal_states`] of a stop, restart or shutdown: what ends here was ended on purpose, so a resume
+    /// still in its early window is not taken for one that was lost in it, and the next start resumes it. The start
+    /// reconcile keeps the mark: ending in a crash is what the mark is for.
+    pub fn stop_terminals(
+        &mut self,
+        next: impl FnMut(&TerminalRec) -> Option<TermState>,
+    ) -> Result<Vec<TermId>, ErrorBody> {
+        self.transition(next, true)
+    }
+
+    fn transition(
+        &mut self,
         mut next: impl FnMut(&TerminalRec) -> Option<TermState>,
+        on_purpose: bool,
     ) -> Result<Vec<TermId>, ErrorBody> {
         self.update_terminals(|rec| {
             let Some(state) = next(rec).filter(|state| *state != rec.state) else {
@@ -393,8 +411,7 @@ impl<I: FnMut() -> u32> Service<I> {
             if rec.state == TermState::Running {
                 let at = rec.status.since_ms;
                 crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
-                // Ended on purpose, not lost in its early window: the next start resumes it.
-                if let Some(typed) = &mut rec.typed_agent {
+                if on_purpose && let Some(typed) = &mut rec.typed_agent {
                     typed.resumed = false;
                 }
             }

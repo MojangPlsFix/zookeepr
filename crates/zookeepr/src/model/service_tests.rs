@@ -461,9 +461,16 @@ fn random_ids_differ() {
     assert!(drawn.len() > 1);
 }
 
-/// A resume that the user's Quit ends within its early window is not taken for one that was lost in it.
+/// A resume that the user's Quit ends within its early window is not taken for one that was lost in it; one a crash
+/// ended is, so an agent that brings the computer down is not started again and again.
 #[test]
-fn a_stop_is_no_loss_of_a_resume_just_launched() {
+fn a_stop_is_no_loss_of_a_resume_just_launched_and_a_crash_is() {
+    for on_purpose in [true, false] {
+        relaunch_mark_after(on_purpose);
+    }
+}
+
+fn relaunch_mark_after(on_purpose: bool) {
     let fs = Arc::new(MapFs::default());
     let env = Env {
         fs: fs.clone(),
@@ -484,7 +491,12 @@ fn a_stop_is_no_loss_of_a_resume_just_launched() {
     ws.terminals = vec![shell];
     fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
     let mut service = Service::open_idle(env, file, || 7).unwrap().expect("there");
-    service.set_terminal_states(|_| Some(TermState::Lost)).unwrap();
+    let lost = |_: &TerminalRec| Some(TermState::Lost);
+    if on_purpose {
+        service.stop_terminals(lost).unwrap();
+    } else {
+        service.set_terminal_states(lost).unwrap();
+    }
     let typed = service.workspace().terminals[0].typed_agent.as_ref().expect("kept");
-    assert!(!typed.resumed);
+    assert_eq!(typed.resumed, !on_purpose, "{on_purpose}");
 }

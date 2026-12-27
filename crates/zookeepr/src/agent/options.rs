@@ -26,19 +26,64 @@ pub enum Arg {
     Skipped,
 }
 
-/// The options that take access away. One that cannot be repeated whole ([`keep`]) leaves no resume at all: the agent
-/// would come back with more access than the user gave it.
-const RESTRICTS: [&str; 10] = [
+/// The options that take access away, in every harness's spelling. One that cannot be repeated whole ([`keep`]) leaves
+/// no resume at all: the agent would come back with more access than the user gave it. Environment variables in front
+/// of the command are not seen; an alias is, as the program's own arguments.
+const RESTRICTS: [&str; 37] = [
     "--disallowedTools",
     "--disallowed-tools",
     "--tools",
     "-t",
     "-xt",
     "--exclude-tools",
+    "--no-tools",
+    "-nt",
+    "--no-builtin-tools",
+    "-nbt",
+    "--restricted",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "--settings",
+    "--setting-sources",
+    "--safe-mode",
+    "--bare",
+    "--agent",
     "--sandbox",
     "-s",
     "--ask-for-approval",
     "-a",
+    "--approval-mode",
+    "--disable",
+    "-p",
+    "--profile",
+    "--preset",
+    "--config",
+    "--only-mcp",
+    "--no-mcp",
+    "--no-extensions",
+    "-ne",
+    "--extension",
+    "-e",
+    "--trusted-extension",
+    "--hook",
+    "--no-approve",
+];
+/// Codex's `-c` settings that say what it may do: the first part of their key.
+const RESTRICTING_KEYS: [&str; 14] = [
+    "allow_login_shell",
+    "approval_policy",
+    "approvals_reviewer",
+    "default_permissions",
+    "features",
+    "mcp_servers",
+    "permissions",
+    "profile",
+    "projects",
+    "sandbox_mode",
+    "sandbox_permissions",
+    "sandbox_workspace_write",
+    "shell_environment_policy",
+    "tools",
 ];
 
 /// What [`keep`] returns in place of the options then: it says so again when filtered again.
@@ -157,17 +202,41 @@ fn word(value: &str) -> bool {
         && !looks_secret(value)
 }
 
+/// Whether the `key=value` setting says what the program may do.
+fn restricting(setting: &str) -> bool {
+    let key = setting.split(['=', '.']).next().unwrap_or_default().trim();
+    RESTRICTING_KEYS.contains(&key)
+}
+
+/// Whether dropping `value` of option `flag` would give the program more access.
+fn takes_access(flag: &str, arg: Arg, value: &str) -> bool {
+    match arg {
+        Arg::Config(_) => restricting(value),
+        _ => RESTRICTS.contains(&flag),
+    }
+}
+
 /// Whether `value` of an option of kind `arg` comes back.
 fn kept(arg: Arg, value: &str, is_dir: &dyn Fn(&str) -> bool) -> bool {
     match arg {
         Arg::Word => word(value),
         Arg::Name | Arg::Names => name(value),
         Arg::Folder | Arg::Folders => !value.is_empty() && clean(value) && is_dir(value),
-        Arg::Config(key) => value
-            .split_once('=')
-            .is_some_and(|(name, set)| name == key && word(set.trim_matches(['"', '\'']))),
+        Arg::Config(key) => value.split_once('=').is_some_and(|(of, set)| {
+            of == key && word(set.trim_matches(['"', '\''])) || restricting(value) && name(value)
+        }),
         Arg::Switch | Arg::Skipped => false,
     }
+}
+
+/// Codex's parser takes a short option's value in the same word (`-sread-only`, `-cKEY=VALUE`).
+fn short_value<'a>(harness: Harness, token: &'a str, kind: &dyn Fn(&str) -> Option<Arg>) -> Option<(&'a str, &'a str)> {
+    if harness != Harness::Codex || token.starts_with("--") {
+        return None;
+    }
+    let (flag, value) = (token.get(..2)?, token.get(2..)?);
+    let takes = !matches!(kind(flag)?, Arg::Switch);
+    (takes && !value.is_empty()).then(|| (flag, value.strip_prefix('=').unwrap_or(value)))
 }
 
 /// The arguments among `args` (without the program) that a resume of `harness` repeats, as they were typed. `is_dir`
@@ -190,9 +259,12 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
         if !token.starts_with('-') {
             continue;
         }
-        let (flag, attached) = match token.split_once('=') {
+        let (flag, attached) = match short_value(harness, token, &kind) {
             Some((flag, value)) => (flag, Some(value)),
-            None => (token.as_str(), None),
+            None => match token.split_once('=') {
+                Some((flag, value)) => (flag, Some(value)),
+                None => (token.as_str(), None),
+            },
         };
         // An option the table does not list is left out; a value of it is no option and falls away above.
         let Some(arg) = kind(flag) else {
@@ -203,6 +275,8 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
             (Arg::Switch, None) => {
                 if room(&out, 1) {
                     out.push(token.clone());
+                } else if RESTRICTS.contains(&flag) {
+                    return lost();
                 }
             }
             (Arg::Switch, Some(_)) => {}
@@ -211,7 +285,7 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
             (_, Some(value)) => {
                 if kept(arg, value, is_dir) && room(&out, 1) {
                     out.push(token.clone());
-                } else if RESTRICTS.contains(&flag) {
+                } else if takes_access(flag, arg, value) {
                     return lost();
                 }
             }
@@ -236,7 +310,7 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
                 at += 1;
                 if kept(arg, value, is_dir) && room(&out, 2) {
                     out.extend([token.clone(), value.clone()]);
-                } else if RESTRICTS.contains(&flag) {
+                } else if takes_access(flag, arg, value) {
                     return lost();
                 }
             }

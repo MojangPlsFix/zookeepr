@@ -3170,3 +3170,20 @@ From the review. Where a value of an option that takes access away (claude `--di
 `--tools`, `-t`, `-xt`, a codex sandbox or approval option) cannot be kept, because it reads like a key or there are too
 many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
 within ten seconds of a resume does not count as that resume being lost.
+
+## Which forms of a restriction count (agent, 2026-12-27)
+
+Second review. Besides the tool and sandbox flags: codex `-c`/`--config` of a permission key (`sandbox_mode`,
+`approval_policy`, `permissions.*`, `features.*`, `mcp_servers.*` and the like), its `--disable`, profiles, and short
+options with the value in the same word; claude `--settings`, `--setting-sources`, `--strict-mcp-config`, `--safe-mode`,
+`--bare`, `--permission-mode`; pi and omp `--no-tools`, `--no-mcp`, `--no-extensions`, extensions and hooks (one may be
+the gate), omp `--config` and `--only-mcp`. All are repeated as typed, or the agent is not resumed. Not seen, and so not
+repeated: environment variables set in front of the command (`OPENCODE_PERMISSION=…`, `CODEX_HOME=…`) and settings in
+files the program reads by itself. A shell alias is seen, as the program gets its arguments.
+
+## A restart or crash of the core, for lines and waits (agent, 2026-12-27)
+
+- After a crash the half-typed line is read from the restored screen (text in the shell's marked input area), so a
+  message still waits for it. Known and left: without shell integration and in an agent's own input nothing says it.
+- `terminal wait` and `agent wait` whose core went away ask the next one again for the time left, for up to 30 s of
+  looking; they start no core, so after `Quit zookeepr` they end with `unavailable`.
