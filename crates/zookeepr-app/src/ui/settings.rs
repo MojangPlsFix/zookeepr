@@ -658,11 +658,19 @@ impl SettingsView {
             self.shown.place(|row| row.id == id)
         } else if now.is_some() && now != self.focused && window.last_input_was_keyboard() {
             let focused = |cell: &Cell| Some(&cell.id) == now.as_ref();
-            let mut at_foot = focused(&self.page().foot.cell);
-            if at_foot && !self.narrow {
-                self.side_scroll.scroll_to_item(side::FOOT);
-                at_foot = false;
+            let at_foot = focused(&self.page().foot.cell);
+            if !self.narrow {
+                // A window too low for the column scrolls it.
+                let part = match now.as_deref() {
+                    Some(SEARCH_ID) => Some(side::SEARCH),
+                    _ if self.categories.is_focused(window) => Some(side::LIST),
+                    _ => at_foot.then_some(side::FOOT),
+                };
+                if let Some(part) = part {
+                    self.side_scroll.scroll_to_item(part);
+                }
             }
+            let at_foot = at_foot && self.narrow;
             let row = self.shown.place(|row| row.cells.iter().chain(&row.reset).any(focused));
             row.or(at_foot.then(|| self.shown.lines_in_view()))
         } else {

@@ -192,7 +192,7 @@ fn ac_config_19_the_version_stands_below_the_categories() {
                     .open();
                 let shot = d.capture();
                 let what = format!("{size:?} at {scale}");
-                let (version, page) = (shot.bounds_of(VERSION), shot.bounds_of("settings.page"));
+                let version = shot.bounds_of(VERSION);
                 let (list, body) = (shot.bounds_of("settings.categories"), shot.bounds_of("settings.body"));
                 assert!(
                     version.right() <= list.right() + 0.5 && list.right() <= body.x + 0.5,
@@ -204,7 +204,6 @@ fn ac_config_19_the_version_stands_below_the_categories() {
                     (version.y - list.bottom() - 25.0).abs() <= tol + 0.5,
                     "{what}: {version:?} {list:?}"
                 );
-                assert!(version.bottom() <= page.bottom(), "{what}: {version:?}");
                 assert!((version.x - list.x).abs() <= tol, "{what}: {version:?} {list:?}");
                 // Whole, in the narrow column too.
                 let text = d.text_dump();
@@ -216,6 +215,9 @@ fn ac_config_19_the_version_stands_below_the_categories() {
                 }
                 // `Copied` stands in for the first line and moves nothing.
                 tab_to_version(&mut d);
+                let shot = d.capture();
+                shot.assert_inside(VERSION, "settings.page");
+                let version = shot.bounds_of(VERSION);
                 d.keys("enter");
                 let text = "zookeepr 0.1.0-alpha.3 · build 583a4657 · Windows 11 26100";
                 assert_eq!(copied(&mut d).as_deref(), Some(text));
@@ -355,6 +357,48 @@ fn ac_config_14_golden_s_settings_update() {
             watch(&mut d, offer(), None, true);
             until(&mut d, "the release", |d| about(d).contains("is available"));
             d.capture().golden();
+        },
+    );
+}
+
+/// A bar above the page takes its height from it, on any system: in the lowest window the column then scrolls, says so, and
+/// follows the wheel and the keys, so that all of it can be reached.
+#[test]
+fn ac_config_13_a_bar_above_the_page_puts_nothing_out_of_reach() {
+    case(
+        "ac_config_13_a_bar_above_the_page_puts_nothing_out_of_reach",
+        Some("AC-CONFIG-13"),
+        "s-rail-settings",
+        "interact, layout",
+        || {
+            const THUMB: &str = "settings.side.scrollbar.thumb";
+            const LAST: &str = "settings.category:Keyboard shortcuts";
+            let mut d = Scenario::new("s-rail-settings")
+                .size(1029.0, 360.0)
+                .backend(Backend::NoGpu)
+                .open();
+            edit(&mut d, "[terminal]\nfont_size = \"big\"\n");
+            let shot = d.capture();
+            assert!(shot.has_id("term.banner:config"));
+            let bottom = shot.bounds_of("settings.page").bottom();
+            let below = shot.id(VERSION).expect("the version").bounds.bottom();
+            assert!(below > bottom && shot.has_id(THUMB), "{below} {bottom}");
+            d.wheel("settings.categories", -200.0);
+            d.capture().assert_inside(VERSION, "settings.page");
+            d.wheel("settings.categories", 200.0);
+            show(&mut d, "Log");
+            tab_to_version(&mut d);
+            d.capture().assert_inside(VERSION, "settings.page");
+            d.click(LAST);
+            for (keys, id) in [
+                ("home", "settings.category:General"),
+                ("shift-tab", "settings.search"),
+                ("tab end", LAST),
+            ] {
+                d.keys(keys);
+                assert!(on(&mut d, id), "{keys}");
+                d.capture().assert_inside(id, "settings.page");
+            }
         },
     );
 }

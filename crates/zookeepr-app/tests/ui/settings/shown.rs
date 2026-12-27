@@ -249,8 +249,12 @@ fn assert_apart(shot: &Shot, what: &str) {
             .filter(|b| b.visible && !parts[parts.len() - 1].bounds.contains(&b.bounds)),
     );
     let page = shot.bounds_of("settings.page");
+    // A bar above the page can make it too low for the list and the version, whose column scrolls then.
+    let scrolls = shot.has_id("settings.side.scrollbar.thumb");
+    let in_column = |id: &str| id.starts_with("settings.category:") || id == "settings.about";
     for (i, a) in parts.iter().enumerate() {
-        assert!(a.visible && page.contains(&a.bounds), "{what}: {a:?} in {page:?}");
+        let whole = a.visible && page.contains(&a.bounds);
+        assert!(whole || scrolls && in_column(&a.id), "{what}: {a:?} in {page:?}");
         for b in &parts[i + 1..] {
             let (a, b) = (a.bounds, b.bounds);
             let apart = a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y;
