@@ -54,6 +54,8 @@ mod scale;
 mod scroll;
 mod scrollbars;
 mod search;
+#[cfg(unix)]
+mod server_admin;
 mod server_files;
 mod server_state;
 mod servers;

@@ -91,7 +91,8 @@ fn a_folder_is_read_when_it_is_opened() {
 /// Folders that were open come back open, read one after another as their folder shows them.
 #[test]
 fn what_was_open_comes_back() {
-    let mut tree = FileTree::new(["src", "src/api", "gone"].map(str::to_owned));
+    let before = FileTree::new(["src", "src/api", "gone"].map(str::to_owned));
+    let mut tree = FileTree::new(before.open().map(str::to_owned));
     answer(&mut tree, "", &["src/"]);
     assert_eq!(tree.unread(), ["src"]);
     answer(&mut tree, "src", &["api/"]);
@@ -159,4 +160,39 @@ fn a_revealed_file_has_the_cursor_once_its_folders_are_read() {
     answer(&mut tree, "src", &["api/"]);
     answer(&mut tree, "src/api", &["client.ts"]);
     assert_eq!(tree.cursor_index(), Some(2));
+}
+
+/// The connection was lost and is back: what was read stays on the screen while it is read again.
+#[test]
+fn what_was_read_stays_when_the_connection_is_back() {
+    let mut tree = FileTree::new(["src".to_owned()]);
+    answer(&mut tree, "", &["src/", "a"]);
+    answer(&mut tree, "src", &["b"]);
+    let before = shown(&tree);
+    tree.dropped();
+    tree.retry();
+    assert_eq!(shown(&tree), before);
+}
+
+#[test]
+fn the_cursor_goes_up_and_names_its_row() {
+    let mut tree = FileTree::default();
+    answer(&mut tree, "", &["a", "b"]);
+    assert_eq!(tree.cursor_row(), None);
+    tree.set_cursor("b");
+    assert_eq!(tree.cursor_row().map(|row| row.name.as_str()), Some("b"));
+    assert_eq!((tree.key(ListKey::Up), tree.cursor()), (Outcome::Moved, Some("a")));
+}
+
+/// The pointer is over a row until it leaves it or the row is gone.
+#[test]
+fn a_row_is_hovered_while_it_is_there() {
+    let mut tree = FileTree::new(["src".to_owned()]);
+    answer(&mut tree, "", &["src/", "a"]);
+    answer(&mut tree, "src", &["b"]);
+    assert!(tree.hover("src/b", true) && !tree.hover("a", false));
+    answer(&mut tree, "", &["src/", "a", "c"]);
+    assert_eq!(tree.hovered(), Some("src/b"));
+    tree.toggle("src");
+    assert_eq!(tree.hovered(), None);
 }

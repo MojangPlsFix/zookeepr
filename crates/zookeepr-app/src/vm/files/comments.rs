@@ -121,7 +121,7 @@ pub struct Comments {
     /// The comment gone to.
     current: Option<Item>,
     last: u32,
-    /// Changes with everything that may change what is drawn.
+    /// Changes with everything that may change which comments stand where.
     revision: u64,
 }
 
@@ -153,10 +153,7 @@ impl Comments {
     }
 
     pub(super) fn go(&mut self, item: Option<Item>) {
-        if self.current != item {
-            self.current = item;
-            self.revision += 1;
-        }
+        self.current = item;
     }
 
     pub(super) fn revision(&self) -> u64 {
@@ -216,7 +213,6 @@ impl Comments {
             self.turned.insert(id.to_owned(), state);
         }
         self.current = Some(Item::Note(id.to_owned()));
-        self.revision += 1;
     }
 
     /// His that no agent has yet.
@@ -310,7 +306,6 @@ impl Comments {
     /// What was on its way is not answered any more.
     pub(super) fn dropped(&mut self) {
         self.writings.iter_mut().for_each(|writing| writing.saving = false);
-        self.revision += 1;
     }
 
     /// Whether what is written for `id` could be saved: something is in it, and it is not on its way.

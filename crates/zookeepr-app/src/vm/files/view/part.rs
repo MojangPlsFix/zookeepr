@@ -191,6 +191,16 @@ mod tests {
         assert_eq!(select((7, 0), (9, 2)), []);
     }
 
+    /// An empty line has no end to begin behind: selected, it is taken with the others.
+    #[test]
+    fn an_empty_line_that_is_selected_is_taken() {
+        let mut view = three(4);
+        arrive(&mut view, "a", &stamped("@@ 1 1\n one\n+\n+two\n three\n"));
+        view.press(view.pos(0, 1, Side::New, 0).expect("a place"));
+        view.extend(view.pos(0, 2, Side::New, 3).expect("a place"));
+        assert_eq!(blocks(&view.chosen(true, false)), [lines(None, Some((2, 3)))]);
+    }
+
     /// Without a selection it is the change he went to; the other way round, and where the core said nothing to know the
     /// lines by, there is nothing to take.
     #[test]
