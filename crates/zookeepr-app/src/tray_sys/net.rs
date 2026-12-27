@@ -35,9 +35,8 @@ impl Watch {
     pub(super) fn start(window: HWND) -> Option<Watch> {
         let mut handle = std::ptr::null_mut();
         // SAFETY: the callback uses its context as a window handle only, and `handle` is written before the call returns.
-        let failed = unsafe {
-            NotifyUnicastIpAddressChange(AF_UNSPEC, Some(address_changed), window.cast(), false, &mut handle)
-        };
+        let failed =
+            unsafe { NotifyUnicastIpAddressChange(AF_UNSPEC, Some(address_changed), window.cast(), 0, &mut handle) };
         if failed != 0 {
             tracing::warn!(error = failed, "a new network address is not noticed");
             return None;

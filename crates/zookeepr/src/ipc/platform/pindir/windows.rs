@@ -187,7 +187,7 @@ impl PinnedDir {
     /// Removes the directory if it is empty (an error otherwise): its own handle marks it for deletion, which the
     /// close of the handle carries out, so a directory swapped in under the name is never touched.
     pub fn remove_dir(self) -> io::Result<()> {
-        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
         // SAFETY: the handle is open for the lifetime of `self`, and `info` is a `FILE_DISPOSITION_INFO` of the
         // size passed.
         let done = unsafe {
