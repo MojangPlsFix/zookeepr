@@ -177,9 +177,11 @@ On Linux: `u=https://github.com/MojangPlsFix/zookeepr/releases/latest/download; 
 
 **From the zip.** Download `zookeepr-<version>-windows-x86_64.zip` and `SHA256SUMS` from the [Releases](../../releases) page, unzip, and run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It verifies the zip when the zip and `SHA256SUMS` sit beside the script or beside the unzipped folder; from a bare unzipped folder it installs without a check and says so. The unzipped folder also runs as it is: start `zookeepr-app.exe`, keeping the files of the zip together (`ghostty-vt.dll`, `conpty\`, `linux\`, `icons\` belong beside the executables).
 
-**Unsigned Windows builds.** Windows may warn when you open a browser-downloaded build. Check the zip against
-`SHA256SUMS`. The PowerShell installer does not guarantee that Windows security settings or workplace policies
-will allow an unsigned app to run.
+**Unsigned Windows builds.** zookeepr is not signed. Windows may warn when you open a browser-downloaded build; check the
+zip against `SHA256SUMS`. **Where Smart App Control is on, Windows usually blocks zookeepr**, also when you install it with the
+command above. It is on or off under Windows Security › App & browser control, and only on some PCs with Windows 11. It has no exception
+for a single app. The rules of a company can block zookeepr too. The installer tries the programs first: when Windows blocks one,
+it says so and installs nothing (from the release after 0.1.0-alpha.6).
 
 **Uninstall** from Settings › Apps › Installed apps › zookeepr › Uninstall. It stops zookeepr and the terminals it keeps running, removes the setup it added to your agents (session hooks and skills, also in WSL; a skill you edited stays), the shortcut, the `PATH` entry and the start-at-login entry, and then asks "Also delete settings and history?" (No keeps them). The same from a terminal: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall` (add `-Purge` to delete your settings and saved state without asking; a folder of yours that holds them keeps your other files).
 
