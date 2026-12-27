@@ -1,5 +1,4 @@
-// zookeepr landing page: install tabs, copy buttons and scroll reveals. The window is stage.js. The page is
-// complete without either.
+// zookeepr landing page: install tabs and copy buttons. The window is demo.js. The page is complete without either.
 (() => {
   "use strict";
   const $ = (s, el = document) => el.querySelector(s);
@@ -42,18 +41,4 @@
       }, 1600);
     });
   }
-
-  // Scroll reveals: once each.
-  const reveal = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) {
-        if (e.isIntersecting) {
-          e.target.classList.add("in");
-          reveal.unobserve(e.target);
-        }
-      }
-    },
-    { rootMargin: "0px 0px -8% 0px" },
-  );
-  for (const el of $$(".reveal")) reveal.observe(el);
 })();
