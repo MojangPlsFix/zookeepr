@@ -767,7 +767,7 @@ Software.
 ================================================================================
 Apache License 2.0 (Apache-2.0)
 Used by:
-- rangemap 1.9.0 <https://github.com/jeffparsons/rangemap>
+- rangemap 1.10.0 <https://github.com/jeffparsons/rangemap>
 
 
                                  Apache License
@@ -4984,7 +4984,7 @@ Used by:
 - async-channel 2.5.0 <https://github.com/smol-rs/async-channel>
 - async-executor 1.14.1 <https://github.com/smol-rs/async-executor>
 - async-fs 2.3.0 <https://github.com/smol-rs/async-fs>
-- async-io 2.6.0 <https://github.com/smol-rs/async-io>
+- async-io 2.7.0 <https://github.com/smol-rs/async-io>
 - async-lock 3.5.0 <https://github.com/smol-rs/async-lock>
 - async-net 2.0.0 <https://github.com/smol-rs/async-net>
 - async-process 2.6.0 <https://github.com/smol-rs/async-process>
@@ -5081,7 +5081,7 @@ Used by:
 - signal-hook 0.4.6 <https://github.com/vorner/signal-hook>
 - simd_cesu8 1.2.1 <https://github.com/seancroach/simd_cesu8>
 - simplecss 0.2.2 <https://github.com/linebender/simplecss>
-- smallvec 1.16.6 <https://github.com/smallvec/smallvec>
+- smallvec 1.16.7 <https://github.com/smallvec/smallvec>
 - smol 2.0.2 <https://github.com/smol-rs/smol>
 - smol_str 0.3.7 <https://github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str>
 - stable_deref_trait 1.2.1 <https://github.com/storyyeller/stable_deref_trait>
@@ -5528,7 +5528,7 @@ limitations under the License.
 ================================================================================
 Apache License 2.0 (Apache-2.0)
 Used by:
-- block-buffer 0.12.2 <https://github.com/RustCrypto/utils>
+- block-buffer 0.12.3 <https://github.com/RustCrypto/utils>
 - const-oid 0.10.3 <https://github.com/RustCrypto/formats>
 - cpufeatures 0.3.2 <https://github.com/RustCrypto/utils>
 - crypto-common 0.2.2 <https://github.com/RustCrypto/traits>
@@ -8499,7 +8499,7 @@ Used by:
 - jni-sys-macros 0.4.1 <https://github.com/jni-rs/jni-sys>
 - jni 0.22.5 <https://github.com/jni-rs/jni-rs>
 - khronos_api 3.1.0 <https://github.com/brendanzab/gl-rs/>
-- libc 0.2.191 <https://github.com/rust-lang/libc>
+- libc 0.2.192 <https://github.com/rust-lang/libc>
 - linebender_resource_handle 0.1.1 <https://github.com/linebender/raw_resource_handle>
 - litrs 1.1.0 <https://github.com/LukasKalbertodt/litrs>
 - lyon_geom 1.0.20 <https://github.com/nical/lyon>
