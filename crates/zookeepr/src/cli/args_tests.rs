@@ -421,7 +421,7 @@ fn agent_verbs_map() {
         )
     );
     assert_eq!(
-        wired(&["agent", "wait", "t_1", "--until", "turn-end", "--timeout", "3"]),
+        wired(&["agent", "wait", "t_1", "--timeout", "3"]),
         ("agent.wait", json!({"ids":["t_1"],"until":"turn-end","timeout_s":3}))
     );
     assert_eq!(
@@ -472,7 +472,6 @@ fn usage_errors_are_rejected_by_the_grammar() {
         &["terminal", "read", "t", "--lines", "2001"],
         &["terminal", "read", "t", "--lines", "0"],
         &["agent", "output", "t", "--lines", "2001"],
-        &["agent", "wait", "t_1"],
         &["agent", "wait", "--until", "turn-end"],
         &["agent", "wait", "t_1", "--until", "idle"],
         &["agent", "resume"],

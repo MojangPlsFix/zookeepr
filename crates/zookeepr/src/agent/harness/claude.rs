@@ -63,6 +63,8 @@ pub(super) const SPEC: Spec = Spec {
         ("--restricted", Arg::Switch),
         ("--strict-mcp-config", Arg::Switch),
         ("--safe-mode", Arg::Switch),
+        ("--disable-slash-commands", Arg::Switch),
+        ("--no-chrome", Arg::Switch),
         ("--bare", Arg::Switch),
         ("--add-dir", Arg::Folders),
         ("--disallowedTools", Arg::Names),

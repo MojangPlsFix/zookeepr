@@ -2705,6 +2705,15 @@ app needs of the core, research/refactor-2026-12.md W3.)
   numbers, nothing at their cost, and no thanks for what came from somewhere else (sources: `checklists/release-evidence.md`). The README speaks of them in the same way.
 - **[user]** (2026-12-27) "maybe mention that for orca we focus on simplicity but keeping the structure like the projects for multi
   project handling. so maybe tell the user what we take from them and what not": each has "Learned from it" and "Our way".
+- **[user]** (2026-12-27) "the page is too long, maybe we can show the features too in like a presentation style … more interactive, like
+  simulating it": **one window that can be used, with six points**, instead of a list of features. It plays by itself
+  once, an agent that asks, and then waits. It shows nothing the app cannot do, in the app's own words, icons and colours.
+- **[user]** (2026-12-27) After two versions side by side: "Maybe we can keep the plain style from my old page. But the interactive demo without
+  needing to click the key is pretty nice if we improve upon the clunkyness": **the calm look stays, and the window is a model, not a slide
+  show.** One state (`site/demo-model.js`) that every click changes, drawn without replacing what stands (`demo-view.js`); the points only bring
+  the window to the right place (`demo.js`). What has a pointer does something, and what is not built has none. The raw look (marker,
+  dots, loose windows) was tried and left: commit `754eabef`.
+- (agent, 2026-12-27) **An agent can install zookeepr**: one sentence to copy, and the README tells the agent what to run and to ask first.
 - **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
   this one address, and it and AC-COPY-06 no longer refuse `example.com`; `alex`, `user@` and the like stay refused.
 - **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
@@ -3185,6 +3194,8 @@ From the second review: what an agent brought to the front took the user's next 
 
 - **One rule**: keys are dropped only when something else changed the terminal in front while the user was typing. In doubt they go through: losing his words is as bad as sending them to the wrong place.
 - **What a command brings to the front waits** until he has not typed for a second, his Enter included. After 10 s it does not come any more; its tab has a mark. So a page of the files or a password field never gets half a sentence, and nothing needs to be dropped there.
+- **While something of his is open** (palette, search, a dialog or its password field, the settings, the find line, a comment, a filter) a command
+  takes nothing away and brings nothing: its tab has the mark. He may think for longer than a second in the middle of a name (third review).
 - **What cannot wait** (a tab that is closed, a worktree that is removed) takes no keys for a second and until he stops, and says so.
 - A click on a notification or in the tray, a second start of the app and going to its window are his doing like a click inside it.
 - **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.

@@ -81,6 +81,25 @@ Other ways to install, and what your system needs: [Install](#install).
 
 Screenshots come from the UI test harness at 2x, with its fixture data (`just site-assets`).
 
+## For an agent that installs it
+
+You are an agent and were asked to install zookeepr. It is a desktop app: it needs a person at a screen, and it is of no use in a container or on a server without one.
+
+1. **Ask your user first**: say what you are about to run, and wait for a yes. It installs for this user only and needs no administrator rights: do not use `sudo` or an elevated PowerShell.
+2. Run the one line for the system:
+   - **Windows**, in PowerShell: `irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex`. It starts the app at the end.
+   - **Linux** on a desktop: `curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash`
+   - **Inside WSL**: install it on Windows, not in the distro: `powershell.exe -NoProfile -Command "irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex"`. zookeepr brings what the distro needs by itself.
+   - **macOS** and ARM: there is no zookeepr yet. Say so and stop.
+3. If it ends with a sentence about what is missing, tell your user that sentence. Do not work around it, and install no packages without asking. On Linux it is installed even when only the window lacks something, and the guide below works.
+4. Read the guide for agents. It is a command of the program, which is on `PATH` only in zookeepr's own terminals:
+   - Windows: `& "$env:LOCALAPPDATA\Programs\zookeepr\zookeepr.exe" skill`
+   - Linux: `~/.local/share/zookeepr/bin/zookeepr skill`
+   - from inside WSL: `powershell.exe -NoProfile -Command '& "$env:LOCALAPPDATA\Programs\zookeepr\zookeepr.exe" skill'`
+
+   Where nothing can be installed, the same text is [`GUIDE.md`](crates/zookeepr/src/skill/GUIDE.md).
+5. Tell your user to open zookeepr from the Start menu or the launcher, to add a project there, and to start you in one of its terminals. From there you can open worktrees and start other agents, when they ask you to. Adding zookeepr's hook and skill to your own settings is their choice; the app asks them.
+
 ## Works with
 
 | | New tab | Comes back with |

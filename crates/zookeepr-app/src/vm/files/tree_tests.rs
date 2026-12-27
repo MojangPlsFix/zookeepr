@@ -29,8 +29,8 @@ fn answer(tree: &mut FileTree, dir: &str, names: &[&str]) {
 fn shown(tree: &FileTree) -> Vec<String> {
     let line = |row: &Row| {
         let mark = match &row.kind {
-            Kind::Dir { open: true } => "v ",
-            Kind::Dir { open: false } => "> ",
+            Kind::Dir { open: true, .. } => "v ",
+            Kind::Dir { open: false, .. } => "> ",
             Kind::File { mark: Some(_) } => "* ",
             Kind::File { mark: None } => "",
             Kind::Note { .. } => "# ",
@@ -73,6 +73,19 @@ fn a_folder_is_read_when_it_is_opened() {
     );
     tree.set_marks(HashMap::from([("src/main.rs".to_owned(), ChangeKind::Modified)]));
     assert_eq!(shown(&tree)[2], "  * main.rs");
+    let changed = |tree: &FileTree| {
+        let inside = |row: &&Row| matches!(row.kind, Kind::Dir { changed: true, .. });
+        tree.rows()
+            .iter()
+            .filter(inside)
+            .map(|row| row.path.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(changed(&tree), ["src"], "a dot on the folders above it alone");
+    tree.set_marks(HashMap::from([("src/api/deep/new.rs".to_owned(), ChangeKind::Added)]));
+    assert_eq!(changed(&tree), ["src", "src/api"], "however deep, and unread");
+    tree.set_marks(HashMap::new());
+    assert!(changed(&tree).is_empty());
 }
 
 /// Folders that were open come back open, read one after another as their folder shows them.

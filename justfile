@@ -854,6 +854,7 @@ ui-soft-gl *args:
 lint:
     cargo fmt --all -- --check
     {{ python }} ci/file-size-check.py
+    {{ python }} ci/owned-files-check.py
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo deny check
 
@@ -879,6 +880,7 @@ precheck:
     }
     step cargo fmt --all -- --check
     step {{ python }} ci/file-size-check.py
+    step {{ python }} ci/owned-files-check.py
     step just ac-ids
     step ci/merge-markers.sh
     step env CI_LINT_REQUIRE_ACTIONLINT=1 just ci-lint

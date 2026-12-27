@@ -270,3 +270,22 @@ fn ac_term_10_ctrl_c_copies_a_selection_else_interrupts() {
         },
     );
 }
+
+/// A path behind half a word stands apart from it, also where ConPTY takes keys as records (mode 9001).
+#[test]
+fn a_path_behind_a_word_has_a_space_before_it() {
+    for mode in ["", "\x1b[?9001h"] {
+        let mut t = open();
+        t.feed(&format!("\x1b[?2004h{mode}"));
+        let path = |t: &mut Term| {
+            t.update(|v, cx| v.paste_image_path("/a.png", cx));
+            t.take_sent().concat()
+        };
+        t.driver.keys("a t");
+        t.take_sent();
+        assert_eq!(path(&mut t), b"\x1b[200~ /a.png\x1b[201~", "{mode:?}");
+        t.driver.keys("space");
+        t.take_sent();
+        assert_eq!(path(&mut t), b"\x1b[200~/a.png\x1b[201~", "{mode:?}");
+    }
+}

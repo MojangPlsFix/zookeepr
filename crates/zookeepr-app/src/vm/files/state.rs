@@ -60,6 +60,11 @@ pub struct Status {
     pub comments: bool,
 }
 
+/// How long after rows moved a press may still be meant for what stood there.
+const MOVED_MS: u64 = 500;
+/// How far the pointer goes, in px, before it is on another place.
+const SAME_PLACE: f32 = 4.0;
+
 #[derive(Clone, Debug, Default)]
 pub struct Files {
     worktree: String,
@@ -105,6 +110,12 @@ pub struct Files {
     sending: Option<(u64, Message)>,
     /// Lines given to git, until the diff they are from was read again; whether git took them.
     parts: Vec<(Taken, bool)>,
+    /// Since git took a file or lines, the list and the page are still to be read anew.
+    unread: (bool, bool),
+    /// When rows moved for that.
+    moved: Option<u64>,
+    /// Where a stage button was pressed last.
+    pressed: Option<(f32, f32)>,
 }
 
 impl Files {
@@ -436,6 +447,9 @@ impl Files {
                     Ok(Reply::Changes(new)) => {
                         self.listed = Some(Ok(()));
                         self.list.set(new);
+                        if std::mem::take(&mut self.unread.0) {
+                            self.moved = Some(now);
+                        }
                         self.list_changed(now);
                         // Their lines may stand elsewhere now.
                         if !self.comments.is_empty() {
@@ -455,6 +469,9 @@ impl Files {
                     return None;
                 }
                 self.comparing = None;
+                if std::mem::take(&mut self.unread.1) {
+                    self.moved = Some(now);
+                }
                 self.parts.retain(|(_, taken)| !taken);
                 match reply {
                     Ok(Reply::Diff(docs)) => self.changes.compared(files, ask.serial, docs, None),
@@ -499,6 +516,8 @@ impl Files {
                 }
                 if reply.is_err() {
                     self.parts.retain(|(_, taken)| !taken);
+                } else {
+                    self.unread = (true, true);
                 }
                 self.want_list(now);
                 return reply.err().map(|why| reason(&paths.concat(), why));
@@ -665,6 +684,17 @@ impl Files {
         self.comparing = None;
         self.changes.outdate();
         self.want_list(now);
+    }
+
+    /// Whether the press on a stage button at `at` means what is under it `now`: just after a stage another row or change has
+    /// moved there, and a second press on the same place was meant for the first.
+    pub fn means(&mut self, at: (f32, f32), now: u64) -> bool {
+        let near = |(x, y): (f32, f32)| (x - at.0).abs() <= SAME_PLACE && (y - at.1).abs() <= SAME_PLACE;
+        if self.pressed.is_some_and(near) && self.moved.is_some_and(|moved| now < moved + MOVED_MS) {
+            return false;
+        }
+        self.pressed = Some(at);
+        true
     }
 
     /// Takes `paths` into the next commit, or out of it, but for those in conflict: git would take the marks in them for

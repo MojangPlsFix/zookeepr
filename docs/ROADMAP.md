@@ -764,6 +764,14 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - `send-key ctrl+m` has no encoding.
   - Split index together with sparse index: `git apply --cached` of git 2.98 leaves a tree entry, also without zookeepr.
   - A reopened agent tab has a new id and cannot edit its earlier notes.
+  - An agent's `done` reported while a crashed core is gone is lost: it stays `working` until its next report.
+  - A wait whose core was killed with no app running ends with `unavailable` after about 30 s: nothing starts a core.
+  - `worktree remove` of a worktree deleted on disk ends with git's own words; `--force` removes it.
+  - `project add` refuses the worktree of a bare repository.
+  - A usage error's JSON carries the first line only; the argument it names is on stderr.
+  - With `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, `status` still reports `~/.config` and `~/.local/share`.
+  - A frozen holder or core fails or delays calls until it runs again.
+  - On a disk that is full at start, the error names the socket, not the program copy that could not be written.
   - Each file with a note on its old side costs one `diff --raw` of the repository per `changes.notes`.
   - nushell and tcsh give no login `PATH`: each needs a probe of its own, and tcsh has no login run with a command.
   - A wrapped wide character after a gap leaves one cell without background, underline or link after a repaint.
@@ -775,6 +783,10 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A folder of more than 50,000 entries shows a part of them in the order the disk gives, and says that more are not shown.
   - The page of a worktree deleted on disk shows its last changes until the next look at it, about 45 s; staging there is refused.
   - After a crash of the core a half-typed line is forgotten, so a message can join it; a clean restart keeps it.
+  - The number in the strip can lag behind the list by up to 20 s after changes made outside, and the list shows a file as staged for some seconds
+    after a `git reset` elsewhere: nothing watches the files, both are looked at again.
+  - `Add server` shows the server in the rail before its checks have passed; Cancel takes it out again.
+  - A `SIGTERM` to the app reads as "did not close normally" at its next start.
   - The tab of the changes or of a file is not there again after a restart of the app.
   - A link in a repository that leads out of it shows what it leads to, as every editor does; the core reads it with the user's own rights.
   - Text of a comment that was not saved is gone after a restart of the app, and after nine other worktrees.

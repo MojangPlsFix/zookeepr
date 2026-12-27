@@ -420,3 +420,15 @@ fn the_same_lines_are_staged_once() {
     files.answer(stage, Reply::of(stage, Err("busy".to_owned())), 1);
     assert_eq!(press(&mut files).0, 1, "refused");
 }
+
+#[test]
+fn a_press_on_the_same_place_waits_after_rows_moved() {
+    let mut files = files(PAGE);
+    sent(&mut files);
+    assert!(files.means((10.0, 20.0), 5));
+    assert!(files.means((10.0, 20.0), 6), "nothing moved");
+    files.moved = Some(100);
+    assert!(!files.means((12.0, 17.0), 599));
+    assert!(files.means((10.0, 40.0), 200), "another place");
+    assert!(files.means((10.0, 40.0), 600));
+}

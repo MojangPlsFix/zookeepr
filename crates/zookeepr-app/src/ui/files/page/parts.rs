@@ -115,8 +115,11 @@ impl FilesPage {
             )
             .child(icon(glyph, look::ICON_SMALL, theme::FG_STRONG))
             .tooltip(move |_, cx| tooltip(&format!("{label}  {key}"), cx))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.hub.update(cx, |hub, cx| {
+                    if !hub.means(event, cx) {
+                        return;
+                    }
                     hub.act(cx, |files, _| {
                         let spacing = files.ignore_spacing();
                         if let Some(taken) = files.changes.take(at, rows.clone(), spacing) {

@@ -14,6 +14,8 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 enum Edit {
     /// Printable text of this many characters.
     Text(u32),
+    /// `\`: Enter right behind it goes on with the line in a shell and in an agent's composer.
+    Backslash,
     /// Enter: the line was sent.
     Submit,
     /// Ctrl+C, Ctrl+U: the line was thrown away.
@@ -21,7 +23,8 @@ enum Edit {
     /// Esc: twice in a row throws the line away, as agents do.
     Escape,
     Backspace,
-    /// History, yank, an image from the clipboard: the line holds text nobody here counts.
+    /// History, yank, completion, an accepted suggestion, an image from the clipboard: the line may hold text nobody
+    /// here counts.
     Recall,
     /// Down, towards newer history: an empty line has nothing newer and stays empty.
     Newer,
@@ -40,6 +43,8 @@ pub struct Line {
     blind: bool,
     /// The last key was Esc.
     escape: bool,
+    /// The last key was `\`.
+    backslash: bool,
     /// Inside a bracketed paste: how much of its end marker has arrived.
     paste: Option<u8>,
 }
@@ -80,13 +85,15 @@ impl Line {
                 0x03 | 0x15 => (Some(Edit::Clear), 1),
                 0x7f => (Some(Edit::Backspace), 1),
                 0x01 | 0x02 => (Some(Edit::Left), 1),
-                // Ctrl+P, Ctrl+R (history), Ctrl+V (an image), Ctrl+Y (yank).
-                0x10 | 0x12 | 0x16 | 0x19 => (Some(Edit::Recall), 1),
+                // Tab; Ctrl+E and Ctrl+F (accept a suggestion); Ctrl+O, Ctrl+P, Ctrl+R, Ctrl+S (history); Ctrl+V (an
+                // image); Ctrl+X (the start of longer keys); Ctrl+Y (yank); Ctrl+_ (undo).
+                0x05 | 0x06 | 0x09 | 0x0f | 0x10 | 0x12 | 0x13 | 0x16 | 0x18 | 0x19 | 0x1f => (Some(Edit::Recall), 1),
                 // Ctrl+N.
                 0x0e => (Some(Edit::Newer), 1),
                 0x00..0x20 => (Some(Edit::Other), 1),
                 // A character's later bytes add nothing.
                 0x80..0xc0 => (None, 1),
+                b'\\' => (Some(Edit::Backslash), 1),
                 _ => (Some(Edit::Text(1)), 1),
             };
             if let Some(edit) = edit {
@@ -99,8 +106,12 @@ impl Line {
 
     fn apply(&mut self, edit: Edit) -> bool {
         let escaped = std::mem::replace(&mut self.escape, edit == Edit::Escape);
+        let continued = std::mem::replace(&mut self.backslash, edit == Edit::Backslash);
         match edit {
             Edit::Text(chars) => self.chars = self.chars.saturating_add(chars),
+            Edit::Backslash => self.chars = self.chars.saturating_add(1),
+            // A line that goes on: what is in it is no longer what was counted.
+            Edit::Submit if continued => self.blind = true,
             Edit::Submit | Edit::Clear => {
                 self.clear();
                 return edit == Edit::Submit;
@@ -138,7 +149,7 @@ impl Line {
             Some(b'[') if bytes.len() > 2 => self.csi(bytes),
             Some(b'O') if bytes.len() > 2 => {
                 let edit = match bytes[2] {
-                    b'A' => Edit::Recall,
+                    b'A' | b'C' | b'F' => Edit::Recall,
                     b'B' => Edit::Newer,
                     b'D' | b'H' => Edit::Left,
                     b'M' => Edit::Submit,
@@ -153,8 +164,10 @@ impl Line {
             },
             // Alt+B moves a word back.
             Some(b'b') => (Some(Edit::Left), 2),
-            // Alt+Enter, Alt+Backspace and every other Alt key: none sends the line or empties it.
-            Some(_) => (Some(Edit::Other), 2),
+            // Alt+Enter is a new line; Alt+Backspace and Alt+D take out. None sends the line or empties it.
+            Some(b'\r' | b'\n' | b'd' | 0x7f | 0x08) => (Some(Edit::Other), 2),
+            // Every other Alt key may put text there: history, completion, expansion, a suggestion's next word.
+            Some(_) => (Some(Edit::Recall), 2),
         }
     }
 
@@ -192,9 +205,12 @@ impl Line {
                     return (None, used);
                 }
                 Some(1 | 7) => Edit::Left,
+                // End, and Page Up's search through the history.
+                Some(4 | 5 | 8) => Edit::Recall,
+                Some(6) => Edit::Newer,
                 _ => Edit::Other,
             },
-            b'A' => Edit::Recall,
+            b'A' | b'C' | b'F' => Edit::Recall,
             b'B' => Edit::Newer,
             b'D' | b'H' => Edit::Left,
             _ => Edit::Other,
@@ -236,9 +252,11 @@ fn key(code: u32, mods: u32) -> Edit {
         13 | 57414 if held == 0 => Edit::Submit,
         27 if held == 0 => Edit::Escape,
         127 if held == 0 => Edit::Backspace,
+        // Tab; Shift+Tab is an agent's mode key.
+        9 if held == 0 => Edit::Recall,
         _ if ctrl => match char::from_u32(code) {
             Some('c' | 'u') => Edit::Clear,
-            Some('p' | 'r' | 'v' | 'y') => Edit::Recall,
+            Some('e' | 'f' | 'o' | 'p' | 'r' | 's' | 'v' | 'x' | 'y' | '_' | '/') => Edit::Recall,
             Some('n') => Edit::Newer,
             Some('a' | 'b') => Edit::Left,
             _ => Edit::Other,
@@ -246,7 +264,11 @@ fn key(code: u32, mods: u32) -> Edit {
         // Keypad digits and signs.
         57399..=57413 | 57415 if held & !1 == 0 => Edit::Text(1),
         // Kitty's other functional keys and the modifiers themselves are in the private use area.
+        92 if held == 0 => Edit::Backslash,
         32..57344 | 63744.. if held & !1 == 0 => Edit::Text(1),
+        // Alt, as in the legacy bytes.
+        98 if held == 2 => Edit::Left,
+        32..57344 if held & 2 != 0 && code != 100 && code != 127 => Edit::Recall,
         _ => Edit::Other,
     }
 }
@@ -267,17 +289,25 @@ fn win32(params: &[u8]) -> Option<Edit> {
         (13, _) => Edit::Other,
         (27, _) => Edit::Escape,
         (8, _) if !(ctrl || alt) => Edit::Backspace,
+        // Tab (not Shift+Tab), Right, End and Page Up.
+        (9, _) if !(ctrl || alt || shift) => Edit::Recall,
+        (33 | 35 | 39, _) => Edit::Recall,
+        (34, _) => Edit::Newer,
         (36 | 37, _) => Edit::Left,
         (38, _) => Edit::Recall,
         (40, _) => Edit::Newer,
         (_, 3 | 21) => Edit::Clear,
-        (_, 16 | 18 | 22 | 25) => Edit::Recall,
+        (_, 5 | 6 | 15 | 16 | 18 | 19 | 22 | 24 | 25 | 31) => Edit::Recall,
         (_, 14) => Edit::Newer,
         (_, 1 | 2) => Edit::Left,
         // The second half of a surrogate pair adds nothing.
         (_, 0xdc00..=0xdfff) => return None,
         // AltGr is Ctrl+Alt and types; Alt alone does not.
+        (_, 92) if ctrl == alt => Edit::Backslash,
         (_, 32..) if unicode != 127 && (ctrl == alt || !alt) => Edit::Text(repeat.max(1)),
+        // Alt without Ctrl.
+        (_, 98) if alt => Edit::Left,
+        (_, 32..) if alt && !ctrl && unicode != 100 && unicode != 127 => Edit::Recall,
         _ => Edit::Other,
     })
 }
