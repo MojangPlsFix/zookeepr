@@ -159,13 +159,13 @@ fn the_lines_of_a_comment_are_chosen_without_a_drag() {
 }
 
 /// AC-FILES-21, AC-FILES-23, AC-FILES-24: an agent's comment stands beside the code by itself, and is folded away once it is done; his
-/// own go to the agent as one message, not while it asks something, and are out of the way then.
+/// own go to the agent as one message, not while it asks something, and are out of the way then. It is asked to explain.
 #[test]
 fn comments_go_to_an_agent_and_come_from_it() {
     let home = Home::new();
     home.fake_claude_launch(
         "print up\nemit 7501 state=blocked app=claude msg=Allow\nwait input go\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\n\
-         wait input my words\nprint taken\nwait ctl\n",
+         wait input my words\nprint taken\nwait input zookeepr changes note\nprint asked\nwait ctl\n",
     );
     let mut repo = Repo::start_in(home, true);
     let dir = repo.dir.to_str().expect("UTF-8").to_owned();
@@ -220,6 +220,13 @@ fn comments_go_to_an_agent_and_come_from_it() {
     repo.app.driver.click("tabs.page");
     repo.app.driver.keys("n d");
     repo.wait("done", |a| folded(a, "The number was wrong.") == Some(true));
+
+    // It is asked to say what it changed.
+    repo.app.driver.click("page.menu");
+    repo.app.driver.type_text("explain").keys("enter").keys("enter");
+    repo.app.wait("the question", |a| {
+        a.screen().is_some_and(|screen| screen.contains("asked"))
+    });
 }
 
 /// AC-FILES-22: once its lines are gone a comment says so and shows them; it stands under no other line.
