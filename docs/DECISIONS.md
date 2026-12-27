@@ -2705,6 +2705,15 @@ app needs of the core, research/refactor-2026-12.md W3.)
   numbers, nothing at their cost, and no thanks for what came from somewhere else (sources: `checklists/release-evidence.md`). The README speaks of them in the same way.
 - **[user]** (2026-12-27) "maybe mention that for orca we focus on simplicity but keeping the structure like the projects for multi
   project handling. so maybe tell the user what we take from them and what not": each has "Learned from it" and "Our way".
+- **[user]** (2026-12-27) "the page is too long, maybe we can show the features too in like a presentation style … more interactive, like
+  simulating it": **one window that can be used, with six points**, instead of a list of features. It plays by itself
+  once, an agent that asks, and then waits. It shows nothing the app cannot do, in the app's own words, icons and colours.
+- **[user]** (2026-12-27) After two versions side by side: "Maybe we can keep the plain style from my old page. But the interactive demo without
+  needing to click the key is pretty nice if we improve upon the clunkyness": **the calm look stays, and the window is a model, not a slide
+  show.** One state (`site/demo-model.js`) that every click changes, drawn without replacing what stands (`demo-view.js`); the points only bring
+  the window to the right place (`demo.js`). What has a pointer does something, and what is not built has none. The raw look (marker,
+  dots, loose windows) was tried and left: commit `754eabef`.
+- (agent, 2026-12-27) **An agent can install zookeepr**: one sentence to copy, and the README tells the agent what to run and to ask first.
 - **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
   this one address, and it and AC-COPY-06 no longer refuse `example.com`; `alex`, `user@` and the like stay refused.
 - **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
