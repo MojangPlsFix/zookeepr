@@ -117,7 +117,8 @@ fn ignored(view: &View<'_>, dir: &str, entries: &[FileEntry]) -> Result<HashSet<
 /// # Errors
 /// `bad_request` for a path out of the worktree, `path_not_found` for what is no folder.
 pub fn list(root: &str, dir: &str, view: Option<&View<'_>>) -> Result<FileEntries, ErrorBody> {
-    let dir = dir.strip_suffix('/').unwrap_or(dir);
+    // `src/` is `src`; `/` alone stays, and is refused.
+    let dir = dir.strip_suffix('/').filter(|dir| !dir.is_empty()).unwrap_or(dir);
     let full = if dir.is_empty() {
         PathBuf::from(root)
     } else {
