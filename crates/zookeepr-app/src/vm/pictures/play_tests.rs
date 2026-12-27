@@ -202,7 +202,7 @@ fn run(play: Play, stop: u64) -> Seen {
 fn plays() -> Vec<Play> {
     let mut plays = Vec::new();
     for (animations, stills) in [(1, 6), (2, 2), (4, 2)] {
-        for (trip, parts) in [(2, 1), (2, 9), (30, 3), (80, 9), (400, 1)] {
+        for (trip, parts) in [(2, 1), (2, 9), (30, 3), (60, 5), (400, 1)] {
             for making in [1, 17, 90] {
                 for every in [16, 150, 3000] {
                     plays.push(Play {
