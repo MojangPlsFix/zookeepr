@@ -122,6 +122,13 @@ impl RootView {
                 cx.notify();
             }
             Act::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
+            Act::RestartHere => self.ask_restart_here(cx),
+            Act::Read => {
+                if let Some(s) = self.session.as_mut() {
+                    s.envs[s.selected].read_network();
+                }
+                cx.notify();
+            }
         }
         // The press took the keys from the terminal.
         self.focus_shown(window, cx);

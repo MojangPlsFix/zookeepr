@@ -9,11 +9,13 @@ use std::thread;
 
 use crate::conn::{Before, Launch};
 use crate::ssh_deploy::{Config, random_id, version};
+use crate::ssh_errand::met;
 use crate::vm::server::End;
 use crate::vm::ssh_args;
 use crate::vm::ssh_deploy::command;
 use crate::vm::ssh_end::Said;
 use crate::vm::ssh_remove::{Kept, outcome, script};
+use crate::vm::ssh_windows::{self, System};
 use crate::wsl_deploy;
 
 const THREAD_STACK: usize = 128 << 10;
@@ -53,8 +55,20 @@ impl Removal {
         let version = version(&launch.program).map_err(|why| Kept::NoLink(End::Ssh(why)))?;
         let config = Config::of(ssh, &launch.program, version);
         let id = random_id();
-        let text = script(&id, &ssh.root, ssh.isolated);
-        let ours = ssh_args::args(version, &ssh.destination, ssh.asking, &command(&text));
+        // A server is connected when it is to go, so the app has met it.
+        let (text, command) = match met(&ssh.destination) {
+            System::Posix => {
+                let text = script(&id, &ssh.root, ssh.isolated);
+                let command = command(&text);
+                (text, command)
+            }
+            System::Windows => {
+                let text = ssh_windows::remove_script(&id, &ssh.root, ssh.isolated);
+                let command = ssh_windows::command(&text);
+                (text, command)
+            }
+        };
+        let ours = ssh_args::args(version, &ssh.destination, ssh.asking, &command);
         let args = ssh.options.iter().cloned().chain(ours.into_iter().map(OsString::from));
         let launch = Launch {
             args: args.collect(),

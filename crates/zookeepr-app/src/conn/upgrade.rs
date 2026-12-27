@@ -9,7 +9,9 @@ mod tests {
     use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
     use zookeepr_proto::frame::{Decoder, Kind, Origin};
     use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, PTY_HOLDER, Persistence, Refused, RefusedCode, Welcome};
-    use zookeepr_proto::msg::{ClientMsg, DaemonMsg, Reply, Request, Response, Settings, decode_client_msg};
+    use zookeepr_proto::msg::{
+        ClientMsg, DaemonMsg, Event, EventBody, Reply, Request, Response, Settings, decode_client_msg,
+    };
 
     use crate::conn::env::{EnvConn, EnvSpec, Update, display};
     use crate::conn::{Item, Launch, Wire};
@@ -221,6 +223,98 @@ mod tests {
         assert_eq!(c.state.phase(), Phase::Connected);
         let connect = requests(&rx);
         assert_eq!(names(&connect), ["core.settings", "display.set", "events.subscribe"]);
+    }
+
+    /// The welcome of a Windows core of `build`; `network`: a login over the network started it.
+    fn windows_welcome(build: &str, network: bool) -> Item {
+        let Item::Msg(DaemonMsg::Welcome(mut core)) = welcome(build, 0) else {
+            panic!("a welcome")
+        };
+        core.env.uid = None;
+        core.warnings = if network {
+            vec!["network_login".into()]
+        } else {
+            Vec::new()
+        };
+        Item::Msg(DaemonMsg::Welcome(core))
+    }
+
+    /// AC-SSH-99: the app at the desktop and one that comes over SSH, of whatever versions, never replace each other's core.
+    #[test]
+    fn two_apps_of_different_versions_do_not_fight_over_a_windows_core() {
+        const NEWER: &str = "99.0.0+00000000";
+        for (id, network, replaced) in [
+            ("native", false, true),
+            ("native", true, false),
+            ("ssh:pc", true, true),
+            ("ssh:pc", false, false),
+        ] {
+            for build in [OLD, NEWER] {
+                let (mut c, link, rx) = conn();
+                c.spec.id = id.into();
+                c.on_item(link, windows_welcome(build, network), 1);
+                // On a server a newer one stays in any case.
+                let replaced = replaced && (build == OLD || id == "native");
+                let sent = requests(&rx);
+                assert_eq!(
+                    restarts(&sent),
+                    vec![json!(true); usize::from(replaced)],
+                    "{id} {network} {build}"
+                );
+                assert_eq!(c.upgrade() == Upgrade::Current, !replaced, "{id} {network} {build}");
+            }
+        }
+    }
+
+    /// AC-SSH-100: the hint stays until it is read, and only the click moves the core: it stops with everything in it, and
+    /// this app starts the next one at once, though the stop is one that tells other apps to wait for a click.
+    #[test]
+    fn a_core_from_outside_starts_again_here_only_on_a_click() {
+        let hint = |c: &EnvConn| match c.banner(5) {
+            Some(Banner::Server(banner)) if banner.key == "network_login" => Some(banner.actions.len()),
+            None => None,
+            other => panic!("{other:?}"),
+        };
+        let (mut c, link, rx) = conn();
+        c.on_item(link, windows_welcome(CURRENT, true), 1);
+        assert_eq!(hint(&c), Some(2));
+        requests(&rx);
+        assert!(c.restart_here() && !c.restart_here(), "once");
+        let sent = requests(&rx);
+        assert_eq!(names(&sent), ["core.stop"]);
+        assert_eq!(sent[0].p, json!({"resume": true, "for_good": true}));
+        assert_eq!(hint(&c), None);
+        let stopped = EventBody::CoreStopped { removed: false };
+        c.on_item(link, Item::Msg(DaemonMsg::Event(Event { seq: 1, body: stopped })), 2);
+        c.on_item(link, reply(sent[0].id, Reply::Ok(json!({}))), 2);
+        c.on_item(link, Item::Ended("eof".into()), 3);
+        assert_eq!(c.state.retry_at(3), Some(3), "the next one at once");
+
+        // Refused, it stays as it was.
+        let (mut c, link, rx) = conn();
+        c.on_item(link, windows_welcome(CURRENT, true), 1);
+        requests(&rx);
+        assert!(c.restart_here());
+        let id = requests(&rx)[0].id;
+        c.on_item(link, reply(id, Reply::Err(err(ErrorCode::Internal, None))), 2);
+        assert_eq!(hint(&c), Some(2));
+        c.read_network();
+        assert_eq!(hint(&c), None);
+        c.on_item(link, Item::Ended("eof".into()), 3);
+        let (tx, _rx) = mpsc::channel();
+        let link = c.adopt(Wire::new(tx), 4);
+        c.on_item(link, windows_welcome(CURRENT, true), 5);
+        assert_eq!(hint(&c), None, "told once");
+
+        // Over SSH the core is where it belongs: nothing here can move it.
+        let (mut c, link, _rx) = conn();
+        c.spec.id = "ssh:pc".into();
+        c.on_item(link, windows_welcome(CURRENT, true), 1);
+        assert_eq!(hint(&c), Some(1));
+        assert!(!c.restart_here());
+        let (mut c, link, _rx) = conn();
+        c.on_item(link, windows_welcome(CURRENT, false), 1);
+        assert_eq!(hint(&c), None, "the desktop's own");
     }
 
     /// AC-UPG-16: a core that refuses the confirmed restart is as it was before the click: the banner is back, and it

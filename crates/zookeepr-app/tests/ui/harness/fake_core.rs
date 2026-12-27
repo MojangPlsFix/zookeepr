@@ -362,8 +362,41 @@ pub fn connect(driver: &mut Driver, base: &str) {
         _turn: turn,
     });
     settle(driver);
+    if counted.is_some() {
+        await_lines(driver);
+    }
     drop(counted);
     show_usage(driver);
+}
+
+/// Waits until the window has the changed lines of the fixture's current worktree: on a busy PC a refresh may have
+/// taken the count back, and the button in the strip is as wide as its numbers.
+fn await_lines(driver: &mut Driver) {
+    let Some(Connected { core, root, .. }) = &driver.core else {
+        return;
+    };
+    let (root, core) = (root.clone(), core.selected_core());
+    let Some(current) = core.expect.current.clone().filter(|id| core.dirty.contains(id)) else {
+        return;
+    };
+    let start = Instant::now();
+    loop {
+        let shown = driver.cx.update(|cx| {
+            let tree = root.read(cx).projects().read(cx).tree();
+            let status = tree.worktrees().iter().find(|w| w.id.as_str() == current);
+            status.is_some_and(|w| w.status.as_ref().is_some_and(|status| status.lines.is_some()))
+        });
+        if shown {
+            return;
+        }
+        assert!(
+            start.elapsed() < PATIENCE,
+            "{}: no changed lines of {current}",
+            driver.scenario
+        );
+        std::thread::sleep(POLL);
+        driver.frame();
+    }
 }
 
 /// The scenario's usage readings reach the app as the selected core's `usage.changed` would bring them (a core

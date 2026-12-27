@@ -128,7 +128,8 @@ impl EnvConn {
             self.limits.errors_again = false;
             self.read_errors();
         }
-        let mut updates: Vec<Update> = updates.drain(..).filter_map(own).collect();
+        let windows = self.windows_server();
+        let mut updates: Vec<Update> = updates.drain(..).filter_map(|update| own(update, windows)).collect();
         if updates
             .iter()
             .any(|u| matches!(u, Update::Terminals | Update::Projects | Update::TerminalCreated { .. }))
@@ -215,12 +216,12 @@ fn is_errors(item: &Item) -> bool {
 
 /// `update` as far as it is a server's to bring about: it neither shows the window as a second start of the app does nor
 /// empties the app's own list of errors.
-fn own(update: Update) -> Option<Update> {
+fn own(update: Update, windows: bool) -> Option<Update> {
     match update {
         Update::Activate(_) | Update::ErrorsCleared => None,
         Update::Errors(errors) => Some(Update::Errors(zookeepr_proto::errors::tidy(errors))),
         Update::Completed { prefix, mut paths } => {
-            paths.retain(|path| trust::own_path(path));
+            paths.retain(|path| trust::own_path(path, windows));
             Some(Update::Completed { prefix, paths })
         }
         update => Some(update),

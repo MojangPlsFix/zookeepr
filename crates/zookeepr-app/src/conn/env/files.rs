@@ -3,6 +3,7 @@
 use serde_json::Value;
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::files::FILES_LIST;
+use zookeepr_proto::notes::CHANGES_NOTES;
 
 use super::{EnvConn, Pending, Update};
 use crate::vm::files::ask::Ask;
@@ -17,6 +18,11 @@ impl EnvConn {
     /// Whether the core answers `files.*` and `changes.*`.
     pub fn shows_files(&self) -> bool {
         self.has_feature(FILES_LIST)
+    }
+
+    /// Whether the core keeps comments on the changes.
+    pub fn has_comments(&self) -> bool {
+        self.has_feature(CHANGES_NOTES)
     }
 
     /// Sends `ask`, answered as [`Update::Files`] unless the connection ends before. False (nothing sent) without a live one.

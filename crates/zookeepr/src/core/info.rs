@@ -69,6 +69,10 @@ pub const NO_INTEROP: &str = "no_interop";
 /// the app's connection.
 pub const LOGOUT_ENDS_TERMINALS: &str = "logout_ends_terminals";
 
+/// `warnings` code: a login over the network started this Windows core, so its programs cannot use the logins that Windows
+/// keeps for a user at the desktop (Credential Manager: git's credential manager, `gh`).
+pub const NETWORK_LOGIN: &str = "network_login";
+
 /// What a user can do about [`LOGOUT_ENDS_TERMINALS`]. The core and its terminals stay in the session they were started
 /// in, so linger helps those started after it.
 pub const LOGOUT_ENDS_TERMINALS_NOTE: &str = "Programs here end when you log out. To keep them running, run \
@@ -142,6 +146,13 @@ impl DaemonInfo {
         self.persistence = Persistence::Degraded;
         if !self.warnings.iter().any(|w| w == OUTER_KILL_JOB) {
             self.warnings.push(OUTER_KILL_JOB.to_owned());
+        }
+    }
+
+    /// Records that a login over the network started the daemon ([`NETWORK_LOGIN`]).
+    pub fn from_network(&mut self) {
+        if !self.warnings.iter().any(|w| w == NETWORK_LOGIN) {
+            self.warnings.push(NETWORK_LOGIN.to_owned());
         }
     }
 

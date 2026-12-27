@@ -45,6 +45,7 @@ pub(crate) fn diff(path: &str, text: &str) -> FileDiff {
         hunks,
         binary: false,
         more: false,
+        ended: false,
         stamp,
     }
 }
@@ -58,7 +59,7 @@ fn shown(doc: &Doc, split: bool) -> Vec<String> {
         }
         Row::Both(old, new) => format!("{} | {}", old.map_or("~".into(), line), new.map_or("~".into(), line)),
         Row::Gap(gap) => format!("... {:?}", doc.gaps[gap as usize].lines),
-        Row::Note(note) => panic!("note {note}"),
+        Row::Note(_) | Row::Remark(_) => panic!("no line of the file: {row:?}"),
     });
     rows.collect()
 }

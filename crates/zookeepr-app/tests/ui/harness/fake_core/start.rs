@@ -220,6 +220,7 @@ impl Seeding<'_> {
             std::fs::write(test.join(file), text).unwrap_or_else(|e| panic!("write {file}: {e}"));
         }
         setup::publish(&home, &own);
+        super::seed::publish_comments(&home, &worktrees, expand);
 
         let mut client = Client::open(&launch, home.join("state/core.log"));
         reap_at_exit(&launch, client.pid, &home);

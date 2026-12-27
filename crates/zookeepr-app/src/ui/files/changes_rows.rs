@@ -14,7 +14,7 @@ use zookeepr_proto::model::LineCount;
 use super::hub::HubEvent;
 use super::list::FilesList;
 use super::look;
-use super::rows::{chevron, counts, cursor, letter, name, note, plain, row};
+use super::rows::{chevron, comment_mark, counts, cursor, letter, name, note, plain, row};
 use crate::icons::Icon;
 use crate::ui::actions::is_menu_key;
 use crate::ui::fonts::ui_font;
@@ -37,6 +37,7 @@ pub const AGAINST: &str = "Against";
 const AGAINST_OTHER: &str = "Against…";
 pub const CHOOSE_BASE: &str = "changes.base";
 const STAGE: &str = "Stage";
+pub(super) const COMMENTED: &str = "has comments";
 const UNSTAGE: &str = "Unstage";
 const HEADING_WEIGHT: u16 = 500;
 
@@ -239,11 +240,14 @@ impl FilesList {
         let rows: Vec<Row> = list.rows().get(range).unwrap_or_default().to_vec();
         let (hovered, at) = (list.hovered().cloned(), list.cursor().cloned());
         let files = hub.read(cx).files();
+        let commented = files.comments.files();
+        let commented = |key: &Key| matches!(key, Key::File(id) if commented.contains(id.path.as_str()));
+        let rows: Vec<(bool, Row)> = rows.into_iter().map(|row| (commented(&row.key), row)).collect();
         let open = files.showing().page && files.page() == Some(&Page::Changes);
         let focused = self.focus.is_focused(window);
         let keys = focused && window.last_input_was_keyboard();
         rows.into_iter()
-            .map(|row| {
+            .map(|(commented, row)| {
                 let on = |of: &Option<Key>| of.as_ref() == Some(&row.key);
                 let state = RowState {
                     selected: open && on(&at) && matches!(row.key, Key::File(_)),
@@ -251,7 +255,7 @@ impl FilesList {
                     cursor: keys && on(&at),
                 };
                 let focused = focused && on(&at);
-                self.change_row(row, state, focused, window, cx)
+                self.change_row(row, commented, state, focused, window, cx)
             })
             .collect()
     }
@@ -259,6 +263,7 @@ impl FilesList {
     fn change_row(
         &self,
         of: Row,
+        commented: bool,
         state: RowState,
         focused: bool,
         window: &Window,
@@ -312,6 +317,7 @@ impl FilesList {
                     .endings
                     .map(|endings| changes::endings_note(endings, changes::only_endings(change)));
                 notes.extend(endings);
+                notes.extend(commented.then(|| COMMENTED.to_owned()));
                 let tip = Tooltip {
                     title: plain(&change.path).to_string(),
                     note: Some(notes.join(" · ")),
@@ -351,6 +357,7 @@ impl FilesList {
             .when_some(tip, |d, tip| d.tooltip(move |_, cx| note_tooltip(tip.clone(), cx)))
             .children(cells)
             .child(div().flex_1())
+            .children(commented.then(comment_mark))
             .children(end)
             .children(actions)
             .children(cursor(state, window))

@@ -139,6 +139,7 @@ impl RootView {
                     git: worktree.status.is_some(),
                     checked_at_ms: worktree.status.as_ref().map_or(0, |status| status.checked_at_ms),
                     lines: worktree.status.as_ref().and_then(|status| status.lines),
+                    comments: conn.has_comments(),
                     working: conn.terminals.iter().any(|t| works(&t)),
                 }
             });
@@ -398,6 +399,7 @@ impl RootView {
                 self.focus_shown(window, cx);
             }
             HubEvent::Menu(path) => self.open_file_menu(path, window, cx),
+            HubEvent::PageMenu => self.open_changes_menu(window, cx),
             HubEvent::Run(id) => {
                 self.run_action(id, window, cx);
             }
@@ -440,6 +442,17 @@ impl RootView {
         };
         self.files.hub.update(cx, |hub, cx| hub.answered(&env, ask, result, cx));
         self.files_counted(cx);
+    }
+
+    /// The core of environment `env` says that the comments of `worktree` changed.
+    pub(super) fn comments_changed(&mut self, env: usize, worktree: &str, cx: &mut Context<Self>) {
+        let id = self.session.as_ref().map(|s| s.envs[env].spec.id.as_str());
+        let here = self.files.hub.read(cx).place();
+        if here.is_some_and(|place| Some(place.env.as_str()) == id && place.worktree == worktree) {
+            self.files
+                .hub
+                .update(cx, |hub, cx| hub.act(cx, |files, now| files.comments_changed(now)));
+        }
     }
 
     /// The button's numbers and the tab's title may read otherwise now.

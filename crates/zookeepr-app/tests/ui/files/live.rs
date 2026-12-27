@@ -11,10 +11,10 @@ use zookeepr_proto::msg::Settings;
 use crate::conn::{App, Home};
 use crate::harness::{Backend, report::untimed, zookeepr_bin};
 
-struct Repo {
-    app: App,
-    home: Home,
-    dir: PathBuf,
+pub(super) struct Repo {
+    pub(super) app: App,
+    pub(super) home: Home,
+    pub(super) dir: PathBuf,
 }
 
 /// The changes of a repository with `files` files of `lines` lines each that all changed, in a window that `backend`
@@ -80,19 +80,19 @@ fn lines(range: std::ops::Range<u32>) -> String {
 
 impl Repo {
     /// `a.txt` and `src/b.txt` are committed, and in both one line is changed since. `git`: whether it is a repository.
-    fn start(repository: bool) -> Repo {
+    pub(super) fn start(repository: bool) -> Repo {
         Repo::start_in(Home::new(), repository)
     }
 
     /// [`Repo::start`] with `text` in `a.txt`.
-    fn start_with(text: &str) -> Repo {
+    pub(super) fn start_with(text: &str) -> Repo {
         let repo = Repo::start(true);
         std::fs::write(repo.dir.join("a.txt"), text).expect("a file");
         repo.refresh();
         repo
     }
 
-    fn start_in(mut home: Home, repository: bool) -> Repo {
+    pub(super) fn start_in(mut home: Home, repository: bool) -> Repo {
         let dir = home.root.join("fakehome").join("work");
         std::fs::create_dir_all(dir.join("src")).expect("the folder");
         let write = |name: &str, text: String| std::fs::write(dir.join(name), text).expect("a file");
@@ -126,13 +126,13 @@ impl Repo {
     }
 
     /// Until `done` is so, with nothing asked of the core any more.
-    fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+    pub(super) fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
         self.app.wait(what, |a| {
             a.read(|r, cx| r.files_open(cx) && r.files_hub().read(cx).files().at_rest()) && done(a)
         });
     }
 
-    fn changes(&mut self) {
+    pub(super) fn changes(&mut self) {
         self.wait("git's answer", |a| a.driver.layout().has_id("files.side.changes"));
         self.app.driver.click("files.side.changes");
         self.wait("the changes", |a| {
@@ -141,7 +141,7 @@ impl Repo {
     }
 
     /// The core looks at the repository again, as after a command in a terminal.
-    fn refresh(&self) {
+    pub(super) fn refresh(&self) {
         self.home.cli(&["worktree", "list", "--refresh"], &[]);
     }
 
@@ -149,7 +149,7 @@ impl Repo {
         git(&self.home, &self.dir, &["status", "--porcelain"])
     }
 
-    fn page(&mut self) -> Option<Page> {
+    pub(super) fn page(&mut self) -> Option<Page> {
         self.app.read(|r, cx| r.files_hub().read(cx).files().page().cloned())
     }
 
@@ -162,7 +162,7 @@ impl Repo {
     }
 
     /// `zookeepr <args>` in terminal `terminal` of this worktree, the window drawing until it answered.
-    fn run(&mut self, terminal: &str, args: &[&str]) -> Value {
+    pub(super) fn run(&mut self, terminal: &str, args: &[&str]) -> Value {
         let mut command = Command::new(zookeepr_bin());
         command
             .args(args)

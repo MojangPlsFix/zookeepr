@@ -255,6 +255,9 @@ pub struct FileDiff {
     /// Too large: the hunks are its beginning.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// The last hunk goes to the end of the file: nothing is left out behind it. An older core never says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
     /// What the file was on both sides, opaque: a [`Part`] of it is staged only while it is still that. Absent where
     /// lines of the file cannot be staged alone: against a branch, unmerged, binary, a link, a submodule.
     #[serde(default, skip_serializing_if = "Option::is_none")]

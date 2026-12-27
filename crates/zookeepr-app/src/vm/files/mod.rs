@@ -5,6 +5,7 @@ pub mod bar;
 pub mod block;
 pub mod changes;
 pub mod code;
+pub mod comments;
 pub mod doc;
 pub mod find;
 pub mod pace;

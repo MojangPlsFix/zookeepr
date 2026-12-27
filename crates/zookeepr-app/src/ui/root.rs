@@ -81,6 +81,7 @@ mod batch;
 /// Opening a closed tab again.
 mod closed;
 mod commands;
+mod comment_actions;
 /// The banner about problems in `config.toml` (AC-CONFIG-01).
 mod config;
 /// WSL distros installed or unregistered while the app runs (D37).
@@ -113,6 +114,7 @@ mod render;
 mod search;
 mod send;
 /// Linux servers over SSH: their dialog and what it does.
+mod server_remove;
 mod servers;
 mod session;
 /// The settings page (AC-CONFIG-07).
@@ -339,6 +341,8 @@ struct Session {
     activations: u64,
     /// `Quit zookeepr` was chosen and nothing is stopped yet.
     asking: Option<quit_stop::Asking>,
+    /// The environment whose core is to start again from this desktop (`vm/network_login.rs`), and whether it told what runs.
+    restarting: Option<(String, bool)>,
     /// The stop of `Quit zookeepr` runs: no reconnects; the app exits once every core answered.
     quit: Option<QuitStop>,
     /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.

@@ -41,8 +41,9 @@ pub enum HubEvent {
     Leave,
     /// The terminal comes back in front of the tab.
     Back,
-    /// The menu of a file.
+    /// The menu of a file, and of the changes.
     Menu(String),
+    PageMenu,
     /// An action of the registry.
     Run(&'static str),
 }
@@ -202,6 +203,10 @@ impl Hub {
         let now = self.now(cx);
         let here = self.place.as_ref();
         if !here.is_some_and(|place| place.env == env && place.worktree == ask.worktree) {
+            // He looks at another worktree by now; what he sent was refused all the same.
+            if let (Call::Send { .. }, Err(why)) = (&ask.call, reply) {
+                cx.emit(HubEvent::Say(why));
+            }
             return;
         }
         if let Some(say) = self.files.answer(ask, reply, now) {

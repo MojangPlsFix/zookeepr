@@ -91,10 +91,12 @@ pub struct Piece {
     pub selected: Option<Range<usize>>,
     /// Of the change the user went to.
     pub current: bool,
+    /// A comment is being written on it.
+    pub marked: bool,
 }
 
-/// The lines of `view` in sight.
-pub fn pieces(view: &CodeView) -> Vec<Piece> {
+/// The lines of `view` in sight; `marked` says which of a side of a row are being commented on.
+pub fn pieces(view: &CodeView, marked: impl Fn(usize, usize, Side) -> bool) -> Vec<Piece> {
     let (selected, current) = (view.selected(), view.current());
     let mut pieces = Vec::new();
     for seen in view.seen() {
@@ -113,6 +115,7 @@ pub fn pieces(view: &CodeView) -> Vec<Piece> {
                     current: current
                         .as_ref()
                         .is_some_and(|(at, rows)| *at == seen.block && rows.contains(&row)),
+                    marked: marked(seen.block, row, side),
                 });
             };
             match block.rows[row] {
@@ -121,7 +124,7 @@ pub fn pieces(view: &CodeView) -> Vec<Piece> {
                     old.into_iter().for_each(|line| push(line, Side::Old));
                     new.into_iter().for_each(|line| push(line, Side::New));
                 }
-                Row::Gap(_) | Row::Note(_) => {}
+                Row::Gap(_) | Row::Note(_) | Row::Remark(_) => {}
             }
         }
     }
@@ -198,12 +201,20 @@ pub fn paint(pieces: &[Piece], bounds: Bounds<Pixels>, left: f32, m: &Measure, w
         if let Some(back) = back {
             window.paint_quad(fill(whole, back));
         }
+        if piece.marked {
+            let numbers = Bounds::new(origin, size(px(m.code - look::CODE_PADDING), height));
+            window.paint_quad(fill(numbers, theme::LINE_STRONG));
+        }
         let figure = match piece.side {
             Side::Old => line.old,
             Side::New if line.new > 0 => line.new,
             Side::New => line.old,
         };
-        let number = if piece.current { theme::FG_STRONG } else { number };
+        let number = if piece.current || piece.marked {
+            theme::FG_STRONG
+        } else {
+            number
+        };
         let figure = shape_plain(figure.to_string(), number, m, window);
         let end = origin.x + px(m.numbers - look::NUMBER_PADDING);
         draw(&figure, point(end - figure.width, origin.y), height, window, cx);

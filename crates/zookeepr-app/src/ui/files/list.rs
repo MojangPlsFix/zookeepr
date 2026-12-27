@@ -12,8 +12,9 @@ use gpui::{
 };
 use zookeepr_proto::files::Against;
 
+use super::changes_rows::COMMENTED;
 use super::hub::{Hub, HubEvent};
-use super::rows::{chevron, counts, cursor, letter, name, note, plain, row};
+use super::rows::{chevron, comment_mark, counts, cursor, letter, name, note, plain, row};
 use super::{changes_rows, look};
 use crate::icons::Icon;
 use crate::ui::actions::{chord_from_keystroke, is_menu_key};
@@ -177,7 +178,7 @@ impl FilesList {
 
     fn head(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let files = self.hub.read(cx).files();
-        let changed = files.list.count();
+        let (changed, waiting) = (files.list.count(), files.comments.waiting());
         let title = |side| match side {
             Side::Files => ("files.side.files", "Files"),
             Side::Changes => ("files.side.changes", "Changes"),
@@ -206,7 +207,10 @@ impl FilesList {
                 });
                 let tab = keep_focus(div().id(id))
                     .role(Role::Tab)
-                    .aria_label(title)
+                    .aria_label(match (side, waiting) {
+                        (Side::Changes, 1..) => format!("{title}, {waiting} open comments"),
+                        _ => title.to_owned(),
+                    })
                     .aria_selected(on)
                     .track_focus(focus)
                     .relative()
@@ -220,6 +224,17 @@ impl FilesList {
                     .when(!on, |d| d.hover(|s| s.text_color(theme::FG)))
                     .child(title)
                     .children(count)
+                    .children((side == Side::Changes && waiting > 0).then(|| {
+                        let waiting = div()
+                            .flex()
+                            .items_center()
+                            .gap(px(look::LEAD_GAP))
+                            .text_color(theme::MUTED)
+                            .text_size(px(zoom.scaled(look::SMALL_TEXT)))
+                            .child(comment_mark())
+                            .child(waiting.to_string());
+                        ui_id(waiting, "files.comments")
+                    }))
                     .when(on, |d| d.hairlines(theme::Sides::BOTTOM, theme::FG_STRONG, window))
                     .when(focused && window.last_input_was_keyboard(), |d| {
                         d.child(theme::focus_ring(window))
@@ -407,23 +422,34 @@ impl FilesList {
             Some(Page::File(path)) if files.showing().page => Some(path.clone()),
             _ => None,
         };
+        let commented = files.comments.files();
+        let commented = |row: &Row| !row.is_note() && commented.contains(row.path.as_str());
+        let rows: Vec<(bool, Row)> = rows.into_iter().map(|row| (commented(&row), row)).collect();
         let focused = self.focus.is_focused(window);
         let keys = focused && window.last_input_was_keyboard();
         let on = |of: &Option<String>, row: &Row| !row.is_note() && of.as_deref() == Some(row.path.as_str());
         rows.into_iter()
-            .map(|row| {
+            .map(|(commented, row)| {
                 let state = RowState {
                     selected: on(&open, &row),
                     hovered: on(&hovered, &row),
                     cursor: keys && on(&at, &row),
                 };
                 let focused = focused && on(&at, &row);
-                self.tree_row(row, state, focused, window, cx)
+                self.tree_row(row, commented, state, focused, window, cx)
             })
             .collect()
     }
 
-    fn tree_row(&self, of: Row, state: RowState, focused: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn tree_row(
+        &self,
+        of: Row,
+        commented: bool,
+        state: RowState,
+        focused: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let zoom = UiZoom::get(cx);
         let shown = plain(&of.name);
         if let Kind::Note { error } = of.kind {
@@ -444,6 +470,10 @@ impl FilesList {
             Some(mark) => format!("{shown}, {}", changes::word(mark)),
             None => shown.to_string(),
         };
+        let label = match commented {
+            true => format!("{label}, {COMMENTED}"),
+            false => label,
+        };
         let lead = open.map_or_else(|| div().w(px(look::LEAD)).flex_none(), chevron);
         let (click, menu, hover) = (of.path.clone(), of.path.clone(), of.path.clone());
         let line = row(&id, of.level, state, zoom)
@@ -456,6 +486,7 @@ impl FilesList {
             .child(lead)
             .child(name(shown))
             .child(div().flex_1())
+            .children(commented.then(comment_mark))
             .children(mark.map(letter))
             .children(self.more(&id, &of.path, state, cx))
             .children(cursor(state, window))

@@ -159,7 +159,8 @@ impl RootView {
         if let Some(id) = &id {
             let env = &s.envs[s.selected];
             let open = env.state.accepts_input();
-            let console_host = CoreOs::of(&env.spec.id, native_host(cx)) == CoreOs::Windows;
+            let native = CoreOs::of(&env.spec.id, native_host(cx)) == CoreOs::Windows;
+            let console_host = native || env.windows_server();
             s.mirrors
                 .ensure(id, s.selected, &keymap, font, zoom, open, console_host, window, cx);
         }
@@ -346,6 +347,11 @@ impl RootView {
                 }
             }
             Action::Quit => self.stop_and_exit(cx),
+            Action::RestartHere => {
+                if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
+                    conn.restart_here();
+                }
+            }
             Action::Leave => {
                 // What did not stop is left alone, and nothing that did is started again.
                 s.quit = Some(QuitStop::start(&[], |_| true));

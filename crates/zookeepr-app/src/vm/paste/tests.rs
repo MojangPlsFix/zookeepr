@@ -3,6 +3,32 @@
 
 use super::*;
 
+/// AC-SSH-96: a Windows server's terminals are quoted for by its own shell, and never take a path of this computer.
+#[test]
+fn a_servers_system_and_shell_decide_the_quoting() {
+    let on = |shell: &str, windows| PasteTarget::new("ssh:pc", shell, windows, None, None, true);
+    for (shell, windows, path, text) in [
+        (
+            r"C:\Windows\System32\cmd.exe",
+            true,
+            r"C:\a b\c.txt",
+            "\"C:\\a b\\c.txt\" ",
+        ),
+        ("pwsh.exe", true, r"C:\a b\it's.txt", r"'C:\a b\it''s.txt' "),
+        ("", true, r"C:\Users\u\x.png", r"C:\Users\u\x.png "),
+        (r"C:\Program Files\Git\bin\bash.exe", true, r"C:\x.png", r"'C:\x.png' "),
+        ("/bin/bash", false, "/tmp/a b", "'/tmp/a b' "),
+        // Whatever it calls its shell, a Linux server's is a Unix one.
+        ("cmd.exe", false, "/tmp/%x%", "/tmp/%x% "),
+    ] {
+        let target = on(shell, windows);
+        assert_eq!(target.server.as_deref(), Some("pc"));
+        assert_eq!(paths_text(&[path.to_owned()], &target).as_deref(), Ok(text), "{shell}");
+    }
+    let refused = paths_text(&[r"C:\100%.txt".to_owned()], &on("cmd.exe", true));
+    assert!(matches!(refused, Err(Refusal::Cmd { .. })), "{refused:?}");
+}
+
 fn wsl_target() -> PasteTarget {
     PasteTarget::new("wsl:Ubuntu", "/bin/bash", true, Some("/mnt/"), None, true)
 }
@@ -64,7 +90,7 @@ fn the_target_follows_environment_and_shell() {
     let linux = PasteTarget::new("native", "/bin/bash", false, None, None, true);
     assert_eq!((linux.shell, linux.wsl, linux.server), (ShellKind::Posix, None, None));
     for shell in ["/bin/bash", "/bin/tcsh", "/usr/bin/pwsh"] {
-        let server = PasteTarget::new("ssh:build", shell, true, Some("/mnt/"), None, true);
+        let server = PasteTarget::new("ssh:build", shell, false, Some("/mnt/"), None, true);
         assert_eq!((server.shell, server.wsl), (ShellKind::Posix, None), "{shell}");
         assert_eq!(server.server.as_deref(), Some("build"));
     }

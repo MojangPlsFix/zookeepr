@@ -202,6 +202,7 @@ fn redraws_itself(update: &Update) -> bool {
             | Update::Closed { .. }
             | Update::Usage
             | Update::Files { .. }
+            | Update::Comments(_)
             | Update::Errors(_)
             | Update::ErrorsCleared
             | Update::Clipboard(_)

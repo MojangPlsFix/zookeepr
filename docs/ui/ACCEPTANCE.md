@@ -114,6 +114,9 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-changes-split` | `s-files` | M5 | The same, the old lines beside the new ones, at 1600×900. |
 | `s-file` | `s-files` | M5 | A file in the tab, found by its name. |
 | `s-files-narrow` | `s-files` | M5 | The changes at 860×700: the sidebar gave way. |
+| `s-comments` | `c3-main` | M5 | The changes of `s-files` with comments, his and an agent's, one of them outdated. |
+| `s-comments-box` | `s-comments` | M5 | The same while he writes one on a change. |
+| `s-comments-send` | `s-comments` | M5 | The choice of the agent they go to. |
 | `s-site` | `base-site` | M5 | The website's main picture: Windows, a WSL distro and a server over SSH, which is selected. |
 | `s-site-edit` | `s-site` | M5 | The server's edit window with an icon and a colour chosen. |
 | `s-site-picture` | `s-site` | M5 | A chart that omp shows between its lines. |
@@ -726,6 +729,14 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-FILES-17 | Golden: s-file matches its approved baseline. | `s-file` | golden | AC-FILES-04, 06 | M5 |
 | AC-FILES-18 | Golden: s-files-narrow matches its approved baseline. | `s-files-narrow` | golden | AC-FILES-01 | M5 |
 | AC-FILES-19 | On the change under the pointer, and on the one gone to with the keys, `page.change` at its right end stages it alone (`+`) or takes it back (`−`); so do the keys `+` and `-` on the page, which take the selected lines instead where there are some, and the palette. The next change is then the next below. Where lines cannot be staged alone (against a branch, a binary file) there is no button. A file that changed meanwhile is not staged: the core says so and the diff is read again. | `s-changes` | interact, unit | DECISIONS "Files and changes in a sidebar" (user, 2026-12-27) | M5 |
+| AC-FILES-20 | The numbers beside a line under the pointer show `page.comment_add` (`+`). A click there, a drag or `Shift`+click over several lines, or `c` on the page (the selected lines, else the change gone to, else the first line in sight) opens a box below them, in the changes and in a file read alone. `Enter` saves, `Shift+Enter` begins a new line, `Alt+Up` and `Alt+Down` move the end of the lines and with `Shift` their beginning. `Escape` closes the box and keeps what is written in a row that says `Not saved`; only its cross drops it. While he writes no key is the page's or a terminal's. What is not sent can be changed (`Enter`) and removed (`Delete`). | `s-comments` | interact, unit | DECISIONS "Files and changes in a sidebar" (user, 2026-12-27) | M5 |
+| AC-FILES-21 | A comment of an agent (`zookeepr changes note`) comes by itself, with its icon and name, below the lines it means. `Done` (`d`) folds it to one row, a click opens that again; there are no answers to it. | `s-comments` | interact, unit | DECISIONS "Files and changes in a sidebar" (user, 2026-12-27) | M5 |
+| AC-FILES-22 | A comment stands under its lines only while they read as they did. Else it is at the top of its file and says why: `Outdated` with the old code struck through, or the line that is not in sight, or that it belongs to another comparison. | `s-comments` | interact, unit | DECISIONS "Files and changes in a sidebar" (user, 2026-12-27) | M5 |
+| AC-FILES-23 | With comments of his that are not sent the bar has `Send 3 comments`: a choice of the agents of the worktree, one that works twice, `when it is done` and `now`, one that asks something last and grey: choosing it says why nothing is sent. They go as one message. Then they are folded and count no more. While they wait for the end of a turn the bar says so. `Explain changes` in the bar's menu asks an agent, chosen the same way, for comments. | `s-comments` | interact, unit | DECISIONS "Files and changes in a sidebar" (user, 2026-12-27) | M5 |
+| AC-FILES-24 | The side `Changes` has the number of open comments (`files.comments`): his not sent, an agent's not done; a file with some has the mark. `n` and `Shift+N` on the page go to the next and the one before, in file order, and open a file that is in no comparison. | `s-comments-box` | interact, unit | DECISIONS "Files and changes in a sidebar" (user, 2026-12-27) | M5 |
+| AC-FILES-25 | Golden: s-comments matches its approved baseline. | `s-comments` | golden | AC-FILES-21, 22 | M5 |
+| AC-FILES-26 | Golden: s-comments-box matches its approved baseline. | `s-comments-box` | golden | AC-FILES-20, 24 | M5 |
+| AC-FILES-27 | Golden: s-comments-send matches its approved baseline. | `s-comments-send` | golden | AC-FILES-23 | M5 |
 
 ### PERF · UI idle and animation cost
 
@@ -1007,7 +1018,7 @@ Orchestrator (2026-12-15), applying the scope review: AC-TREE-18 amended in plac
 ### Status class
 
 - **Can be `human-pending`** (manual primary or secondary; needs a recorded MAN-* result before the milestone's release gate): AC-TERM-11 (MAN-IME), AC-TRAY-20 (MAN-TRAY-WIN, MAN-TRAY-LINUX, MAN-TOAST-WIN, MAN-TOAST-LINUX), AC-A11Y-11 (MAN-SR).
-- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
+- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-FILES-25–27, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
 - `bench` parts (AC-FILES-13, AC-TOK-16, AC-TRAY-01 secondary; AC-PERF-05–07, 09, 10) are `pass`/`fail` from the release `just perf` record (`docs/perf.md`); without a record for the build under test they count as `fail` at the release gate.
 - Every other criterion is `pass`/`fail`.
 

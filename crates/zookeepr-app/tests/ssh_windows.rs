@@ -10,8 +10,12 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use zookeepr_app::conn::{Before, Inbox, Item, Launch, Link};
 use zookeepr_app::ssh_deploy::Ssh;
+use zookeepr_app::ssh_remove::Removal;
 use zookeepr_app::vm::server::{Destination, End, Server};
+use zookeepr_app::vm::ssh_remove::Kept;
+use zookeepr_app::vm::windows_setup::{public_key, text};
 use zookeepr_app::wsl_deploy;
+use zookeepr_proto::base64;
 use zookeepr_proto::handshake::Welcome;
 use zookeepr_proto::model::ServerKey;
 use zookeepr_proto::msg::{DaemonMsg, Reply};
@@ -212,6 +216,12 @@ fn a_windows_pc_gets_the_program_once_and_keeps_what_runs() {
     assert_eq!(pc.core_names(), [pc.key().as_str(), "newest"]);
     let terminal = app.run(&pc, &["ping", "-n", "900", "127.0.0.1"]);
     let pid = app.welcome.pid;
+    // AC-SSH-99.
+    assert!(
+        app.welcome.warnings.iter().any(|w| w == "network_login"),
+        "{:?}",
+        app.welcome
+    );
     drop(app);
 
     let mut again = pc.connect();
@@ -318,7 +328,125 @@ fn a_removed_program_stays_away_and_a_newer_one_stays() {
     assert_eq!(app.installing, [0; 0]);
     assert_eq!(pc.core_names(), [newer.as_str(), "newest"]);
     app.stop();
+
+    // One that the app at that computer put there, which writes no `newest`. Without it this older app would send its own.
+    std::fs::remove_file(core.join("newest")).expect("no note");
+    let theirs = "99.0.0-rc.1-0123abcd";
+    copy_program(&core.join(&newer), &core.join(theirs));
+    let mut app = pc.connect();
+    assert_eq!(app.installing, [0; 0]);
+    app.stop();
     let _ = std::fs::remove_dir_all(program);
+}
+
+/// AC-SSH-96, AC-SSH-97: files that are pasted, and folders that are typed, have the server's own paths.
+#[test]
+fn files_and_folders_are_its_own() {
+    let pc = pc!(PLAIN, "g");
+    let mut app = pc.connect();
+    let terminal = app.run(&pc, &["ping", "-n", "900", "127.0.0.1"]);
+    let part = json!({"id": terminal, "name": "a b.txt", "data": base64::encode(b"hello"), "total": 5, "last": true});
+    let put = app.ask("terminal.put_part", part);
+    let path = put["paths"][0].as_str().unwrap_or_else(|| panic!("{put}"));
+    assert!(
+        path.starts_with(r"C:\Users\zkplain\") && path.ends_with(".txt"),
+        "{path}"
+    );
+    // It is the user's alone, so a program of his reads it.
+    assert!(std::fs::read(path).is_err());
+    let reads = format!("type {path} & ping -n 900 127.0.0.1 >nul");
+    let reader = app.run(&pc, &["cmd", "/c", &reads]);
+    let mut text = String::new();
+    let start = Instant::now();
+    while !text.contains("hello") {
+        assert!(start.elapsed() < PATIENCE, "{text}");
+        text = app.ask("terminal.read", json!({"id": reader})).to_string();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let folder = pc.home().join("Straße").join("zookeepr app");
+    std::fs::create_dir_all(&folder).expect("a folder there");
+    let typed = pc.home().join("stra").display().to_string();
+    let answer = app.ask("fs.complete", json!({"prefix": typed}));
+    assert_eq!(answer, json!([pc.home().join("Straße").display().to_string()]));
+    let added = app.ask("project.add", json!({"path": folder, "folder": true}));
+    assert_eq!(added["root"], json!(folder));
+}
+
+/// AC-SSH-98: zookeepr leaves with all it brought, also for an administrator, and an installed one stays.
+#[test]
+fn zookeepr_leaves_a_windows_pc() {
+    for (login, case) in [(PLAIN, "h"), (ADMIN, "")] {
+        let mut pc = pc!(login, case);
+        if case.is_empty() {
+            pc.root = String::new();
+        }
+        let near = pc.home().with_file_name("theirs.txt");
+        let mut app = pc.connect();
+        std::fs::write(&near, "mine").expect("a file beside it");
+        app.run(&pc, &["ping", "-n", "900", "127.0.0.1"]);
+        assert_eq!(Removal::default().run(&pc.launch()), Ok(()), "{login}");
+        assert!(!pc.home().exists(), "{:?}", names(&pc.home()));
+        assert_eq!(std::fs::read_to_string(&near).expect("the file beside it"), "mine");
+        drop(app);
+        pc.known = true;
+        assert_eq!(App::connect(&pc.launch()).err(), Some(End::Gone));
+        assert_eq!(Removal::default().run(&pc.launch()), Ok(()), "nothing there is fine");
+        if case.is_empty() {
+            let installed = pc.home().with_file_name("Programs").join("zookeepr");
+            std::fs::create_dir_all(&installed).expect("an installation");
+            std::fs::write(installed.join("zookeepr-app.exe"), "").expect("its program");
+            assert_eq!(Removal::default().run(&pc.launch()), Err(Kept::Own));
+            assert!(installed.join("zookeepr-app.exe").exists());
+            std::fs::remove_dir_all(installed).expect("no installation");
+        }
+    }
+}
+
+/// AC-SSH-101: the text that the user pastes, run by Windows PowerShell as he would, twice. This machine has the server, and
+/// its users of the other tests have keys of their own.
+#[test]
+fn the_setup_lets_the_key_in_once() {
+    let Some(pc) = Pc::new(ADMIN, "i") else {
+        return skip_without("ssh-windows", "ZOOKEEPR_TEST_SSH_WINDOWS names no Windows server");
+    };
+    let file = std::fs::read_to_string(pc.config.with_file_name("key.pub")).expect("the public key");
+    let key = public_key(&file).expect("a key");
+    let keys = Path::new(r"C:\ProgramData\ssh\administrators_authorized_keys");
+    for _ in 0..2 {
+        let run = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn();
+        let mut run = run.expect("PowerShell");
+        let mut stdin = run.stdin.take().expect("its input");
+        std::io::Write::write_all(&mut stdin, format!("{}\n\n", text(Some(&key))).as_bytes()).expect("the text");
+        drop(stdin);
+        let done = run.wait_with_output().expect("its end");
+        let said = String::from_utf8_lossy(&done.stdout).into_owned();
+        assert!(
+            said.contains("Ready. Add this server"),
+            "{said} {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        let there = std::fs::read_to_string(keys).expect("the keys");
+        assert_eq!(there.matches(&key).count(), 1, "{there}");
+    }
+    let owner = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "(Get-Acl $env:ProgramData\\ssh\\administrators_authorized_keys).Sddl",
+        ])
+        .output()
+        .expect("the owner");
+    let owner = String::from_utf8_lossy(&owner.stdout).into_owned();
+    assert!(
+        owner.starts_with("O:BA") && owner.matches("(A;").count() == 2,
+        "{owner}"
+    );
 }
 
 /// AC-SSH-92: whatever shell `sshd` starts there. The setting is the machine's, so this is one test.
@@ -351,6 +479,11 @@ fn a_core_never_runs_with_administrator_rights() {
     let pc = pc!(ADMIN, "d");
     let mut app = pc.connect();
     let pid = app.welcome.pid;
+    assert!(
+        app.welcome.warnings.iter().any(|w| w == "network_login"),
+        "{:?}",
+        app.welcome
+    );
     // The integrity level: 8192 is any program's, 12288 an administrator's.
     let levels = "whoami /groups | findstr S-1-16- & ping -n 900 127.0.0.1 >nul";
     let terminal = app.run(&pc, &["cmd", "/c", levels]);

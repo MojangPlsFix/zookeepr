@@ -103,6 +103,17 @@ pub fn script(run: &Run<'_>) -> String {
     )
 }
 
+/// The script that takes zookeepr off (`assets/ssh-remove.ps1`).
+pub const REMOVE_SCRIPT: &str = include_str!("../../assets/ssh-remove.ps1");
+
+/// What goes to the server to take zookeepr off it, as [`super::ssh_remove::script`] for Linux.
+pub fn remove_script(id: &str, root: &str, isolated: bool) -> String {
+    format!(
+        "$id = '{id}'\n$root = '{root}'\n$isolated = {}\n{REMOVE_SCRIPT}",
+        u8::from(isolated)
+    )
+}
+
 /// The command `ssh` gives the default shell there, whichever that is: Windows PowerShell reads `script` from the connection
 /// and runs it when it arrived whole. The encoded form has nothing in it that any shell reads differently.
 pub fn command(script: &str) -> String {
@@ -151,6 +162,16 @@ mod tests {
             "",
         ] {
             assert_eq!(system(none), None, "{none}");
+        }
+    }
+
+    /// A test installation is removed as one, and the user's never.
+    #[test]
+    fn the_removal_knows_which_installation_goes() {
+        for (isolated, said) in [(true, "$isolated = 1\n"), (false, "$isolated = 0\n")] {
+            let script = remove_script("a1", ".zk/x", isolated);
+            let settings = script.strip_suffix(REMOVE_SCRIPT).expect("the script itself");
+            assert_eq!(settings, format!("$id = 'a1'\n$root = '.zk/x'\n{said}"));
         }
     }
 
