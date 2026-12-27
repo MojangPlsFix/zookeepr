@@ -17,6 +17,10 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/usage/**/*.rs",     # scheduler, merge/stale policy, backoff, provider mapping
   "crates/zookeepr/src/update/**/*.rs",    # the app's update: release choice, "In short", checksum check
   "crates/zookeepr/src/git/**/*.rs",       # porcelain parsers, command table
+  "crates/zookeepr/src/files/path.rs",     # which paths stay inside a worktree
+  "crates/zookeepr/src/files/rank.rs",     # the order of found files
+  "crates/zookeepr/src/changes/parse.rs",  # git's raw and numstat records
+  "crates/zookeepr/src/changes/patch.rs",  # hunks, moved lines, bounds and line endings of a patch
   "crates/zookeepr/src/worktree/**/*.rs",  # create/reuse/remove decisions
   "crates/zookeepr/src/ssh_ask/**/*.rs",   # who may ask, which question an answer belongs to
   "crates/zookeepr/src/cli/**/*.rs",       # envelope and error mapping

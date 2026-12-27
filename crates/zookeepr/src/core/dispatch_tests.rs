@@ -261,7 +261,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("errors.list"), Some(Method::ErrorsList));
     assert_eq!(Method::route("errors.clear"), Some(Method::ErrorsClear));
     assert_eq!(Method::route("errors.app"), Some(Method::ErrorsApp));
-    assert_eq!(METHODS.len(), 71);
+    assert_eq!(METHODS.len(), 78);
 }
 
 #[test]
@@ -614,8 +614,8 @@ fn status_reports_the_attached_apps_view() {
     h.app = Some(Some(AppView {
         visible: true,
         focused: true,
-        selected_project: None,
         visible_terminal: Some(t.clone()),
+        ..AppView::default()
     }));
     let v = status_of(&h.request(1, "status", json!({})), 1);
     assert_eq!(v["app"], json!({"focused":true,"visible_terminal":t.as_str()}));

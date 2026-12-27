@@ -610,6 +610,8 @@ fn serve() -> i32 {
     info.features.push(zookeepr_proto::msg::TERMINAL_JOBS.to_owned());
     info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
     info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
+    // All of `files.*` and `changes.*`.
+    info.features.push(zookeepr_proto::files::FILES_LIST.to_owned());
     info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());
     info.features
         .push(zookeepr_proto::update::AGENT_SESSION_UPDATE.to_owned());

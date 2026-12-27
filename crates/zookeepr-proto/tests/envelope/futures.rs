@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use zookeepr_proto::agent::{Agent, AgentList, AgentSpawned, AgentWait};
 use zookeepr_proto::app_ask::{AppAsk, EnvRow, UpdateChecked};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::files::{Changes, ChangesList, FileContent, FileDiff, FileEntries};
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Hello, Refused, Welcome};
 use zookeepr_proto::linger::LingerResult;
@@ -251,6 +252,29 @@ fn table() -> Vec<Message> {
             json!({"op":"start","harnesses":[{"harness":"x","round":1}]}),
             &[("SessionUpdateOp", "/op")],
         ),
+        message::<FileEntries>(
+            json!({"entries":[{"name":"a","kind":"file"}]}),
+            &[("EntryKind", "/entries/0/kind")],
+        ),
+        message::<FileContent>(json!({"kind":"binary","size":1}), &[("FileContent", "/kind")]),
+        message::<ChangesList>(
+            json!({"worktree":"w","against":{"branch":"main"}}),
+            &[("Against", "/against")],
+        ),
+        message::<Changes>(
+            json!({"files":[{"group":"staged","path":"a","kind":"added","endings":["lf","crlf"]}]}),
+            &[
+                ("ChangeGroup", "/files/0/group"),
+                ("ChangeKind", "/files/0/kind"),
+                ("LineEnding", "/files/0/endings/0"),
+                ("LineEnding", "/files/0/endings/1"),
+            ],
+        ),
+        message::<FileDiff>(
+            json!({"id":{"group":"staged","path":"a"},
+                "hunks":[{"old_start":1,"new_start":1,"lines":[{"kind":"same","text":"x"}]}]}),
+            &[("LineKind", "/hunks/0/lines/0/kind")],
+        ),
         message::<AppAsk>(json!({"op":{"do":"env_list"}}), &[("AppOp", "/op/do")]),
         event(
             json!({"ev":"app.asked","seq":1,"ask":1,"op":{"do":"env_list"}}),
@@ -286,7 +310,7 @@ fn a_future_value_in_every_enum_position_still_decodes() {
         for (name, pointer) in positions {
             // The variants that carry data may arrive as a map too.
             let mut futures = vec![json!("zz_future")];
-            if matches!(name, "Icon" | "WinKind") {
+            if matches!(name, "Icon" | "WinKind" | "Against") {
                 futures.push(json!({"zz_future": {"n": 1}}));
             }
             for future in futures {

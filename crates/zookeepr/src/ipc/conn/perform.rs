@@ -21,7 +21,7 @@ use crate::core::fs_complete;
 use crate::core::list_order::{List, RecordReply};
 use crate::ipc::hub::{ClientId, Work};
 use crate::ipc::server::Shared;
-use crate::ipc::{agent_ops, agent_update, agent_verbs, fs_list, term_ops, term_waits};
+use crate::ipc::{agent_ops, agent_update, agent_verbs, files_ops, fs_list, term_ops, term_waits};
 use crate::term::attach::Outlet;
 
 fn reply(queue: &ClientQueue, response: Response) -> bool {
@@ -153,11 +153,16 @@ pub(super) fn perform(
             reply(queue, activate_reply(request, shown))
         }
         // Off the reader: the app may connect a server first.
-        Action::Ask(request, AskOp::Ask { by, op, wait }) => {
+        Action::Ask(request, AskOp::Ask { by, op, wait, caller }) => {
             offload((id, request), queue, shared, work, move |shared| {
-                result(request, shared.hub.ask_app(id, by, &op, wait))
+                let answer =
+                    files_ops::for_the_app(shared, op, &caller).and_then(|op| shared.hub.ask_app(id, by, &op, wait));
+                result(request, answer)
             })
         }
+        Action::Files(request, op, caller) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, files_ops::perform(shared, *op, &caller))
+        }),
         Action::Ask(request, AskOp::Answer(answer)) => {
             shared.hub.app_answered(id, answer);
             reply(queue, done(request))

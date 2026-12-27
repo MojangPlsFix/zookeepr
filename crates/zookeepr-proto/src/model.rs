@@ -343,6 +343,16 @@ pub struct GitStatus {
     /// Unix ms of the scan.
     #[serde(default)]
     pub checked_at_ms: u64,
+    /// The lines of the files against the last commit, line endings not counted; absent where not counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<LineCount>,
+}
+
+/// Lines added and removed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineCount {
+    pub added: u32,
+    pub removed: u32,
 }
 
 /// A worktree on the wire (`worktree list`, `upsert {kind:"worktree"}`): the persisted metadata joined with the

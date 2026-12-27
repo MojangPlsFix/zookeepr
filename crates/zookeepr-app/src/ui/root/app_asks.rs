@@ -227,7 +227,7 @@ impl RootView {
                 let row = self.change_for_agent(&key, None, &who, cx)?;
                 value(&row).map(Done::Now)
             }
-            AppOp::Unknown => Err(app_asks::unknown()),
+            AppOp::FileOpen { .. } | AppOp::ChangesOpen { .. } | AppOp::Unknown => Err(app_asks::unknown()),
         }
     }
 

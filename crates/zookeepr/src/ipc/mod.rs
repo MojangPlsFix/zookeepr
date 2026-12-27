@@ -25,6 +25,7 @@ mod conn;
 pub mod core_file;
 pub mod daemon;
 pub(crate) mod ending;
+mod files_ops;
 pub mod fs_list;
 pub mod hold;
 pub mod holder;

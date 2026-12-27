@@ -58,6 +58,12 @@ More commands:
     zookeepr worktree rename W NAME  |  worktree move W --group G | --order PLACE
     zookeepr worktree remove W [--force] [--delete-branch]
     zookeepr group create|rename|remove ...      folders that group worktrees in the app
+    zookeepr files list [DIR]  |  files find TEXT     one folder of your worktree, or its files by a part of their name
+    zookeepr files open PATH [--line N]          show the user a file in the app
+    zookeepr changes list [--against BRANCH]     the changed files and their lines; `changes bases` lists the branches
+    zookeepr changes show [PATH…] [--against BRANCH]  the changed lines as hunks, of every changed file without a path
+    zookeepr changes stage|unstage PATH…         whole files or folders into the index or out; no file changes
+    zookeepr changes open [PATH] [--against BRANCH]   show the user what changed
     zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
     zookeepr project move P PLACE  |  project remove P [--force]
     zookeepr env add user@server [--name N]      add a Linux server and connect it; `user@server:2222` for a port
@@ -88,6 +94,12 @@ shell integration (bash, zsh, fish, PowerShell); without it only `exit` comes. L
 A message (`terminal send`, `agent send`, or `send-key … enter`) waits while the user has a half-typed line in that
 terminal, and goes in once he sends or clears it. After 60 seconds it fails with `busy` and nothing was sent: try
 later, or tell him. `--force` would glue it to his line: not yours to use unless he said so.
+
+`files` and `changes` take your worktree unless `--worktree W` names another. Their paths are from that worktree's root,
+as `files list` and `changes list` print them, not from your directory. Without `--against`, `changes` shows what is not
+committed, in the groups `staged` and `unstaged`; with it, what your branch adds since it left that one, committed or
+not. A `more` in an answer says that it holds only a part: ask for fewer paths. `changes` needs a git repository (else
+`not_a_repo`); `files` works in any folder. The two `open` verbs ask the app.
 
 The `env` commands ask the zookeepr app, so it has to run (else `not_available`), and they work only on the computer it
 runs on, not in a terminal on a server. `env add`, `env connect` and `env remove --uninstall` wait for the server, 110

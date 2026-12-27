@@ -251,9 +251,22 @@ impl TestApp {
         TestApp::connect_with(home, cmd, role)
     }
 
+    /// [`TestApp::connect`] as an app that says it answers what the core asks it (`app.asked`).
+    pub fn connect_answering(home: &TestHome) -> TestApp {
+        let mut cmd = home.command(home.zookeepr());
+        cmd.args(["core", "connect"]);
+        let mut said = hello("app");
+        said["hello"]["features"] = json!(["app.asked"]);
+        TestApp::start(home, cmd, &said)
+    }
+
     /// [`TestApp::connect_as`] over the bridge `cmd` starts: another environment's `core connect` (the perf rows'
     /// `wsl.exe -d <distro> --exec … core connect`). Its stdio is piped here.
-    pub fn connect_with(home: &TestHome, mut cmd: Command, role: &str) -> TestApp {
+    pub fn connect_with(home: &TestHome, cmd: Command, role: &str) -> TestApp {
+        TestApp::start(home, cmd, &hello(role))
+    }
+
+    fn start(home: &TestHome, mut cmd: Command, said: &Value) -> TestApp {
         let argv: Vec<String> = std::iter::once(cmd.get_program())
             .chain(cmd.get_args())
             .map(|a| a.to_string_lossy().into_owned())
@@ -309,7 +322,7 @@ impl TestApp {
             stray: Vec::new(),
             events: Vec::new(),
         };
-        app.send(&msg_frame(&hello(role)));
+        app.send(&msg_frame(said));
         let welcome = match app.next(PATIENCE).must("the welcome") {
             Inbound::Msg(DaemonMsg::Welcome(w)) => serde_json::to_value(w).must("welcome json"),
             Inbound::Msg(other) => panic!("expected welcome, got {other:?}"),
