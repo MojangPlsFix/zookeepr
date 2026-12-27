@@ -6,6 +6,8 @@
 //!   [`FIELD_INTERVAL`]; later changes inside the window only replace the pending value; once the window ends
 //!   the latest value is emitted, unless it equals the last emitted one. Emissions of one field are therefore at
 //!   least [`FIELD_INTERVAL`] apart and the last one always carries the final value.
+//! - A clipboard write after a quiet spell goes at once; further ones at most every [`FIELD_INTERVAL`], the latest
+//!   winning. The same text is sent again: the clipboard may hold something else by now.
 //! - `activity` is a pulse on the leading edge: the first output after [`ACTIVITY_INTERVAL`] of no pulse emits
 //!   one, the rest are dropped (the client already knows there is unseen output).
 
@@ -98,11 +100,56 @@ impl Pulse {
     }
 }
 
+/// What becomes of a clipboard write.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Copy {
+    Now(String),
+    /// Held until then; the caller flushes at that time.
+    Due(Instant),
+    /// Held in place of the one already waiting.
+    Held,
+}
+
+/// The clipboard writes of one terminal.
+#[derive(Debug, Default)]
+struct Copies {
+    sent: Option<Instant>,
+    pending: Option<(String, Instant)>,
+}
+
+impl Copies {
+    fn set(&mut self, text: String, now: Instant) -> Copy {
+        if let Some((pending, _)) = &mut self.pending {
+            *pending = text;
+            return Copy::Held;
+        }
+        match self.sent.map(|sent| sent + FIELD_INTERVAL).filter(|due| *due > now) {
+            Some(due) => {
+                self.pending = Some((text, due));
+                Copy::Due(due)
+            }
+            None => {
+                self.sent = Some(now);
+                Copy::Now(text)
+            }
+        }
+    }
+
+    fn flush(&mut self, now: Instant) -> Option<String> {
+        if self.pending.as_ref().is_none_or(|(_, due)| now < *due) {
+            return None;
+        }
+        self.sent = Some(now);
+        self.pending.take().map(|(text, _)| text)
+    }
+}
+
 /// A coalesced change of one terminal field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     Title(String),
     Cwd(String),
+    Clipboard(String),
 }
 
 /// Everything rate-limited about one terminal.
@@ -111,6 +158,7 @@ pub struct Coalescer {
     title: Field<String>,
     cwd: Field<String>,
     activity: Pulse,
+    copies: Copies,
 }
 
 impl Coalescer {
@@ -128,6 +176,11 @@ impl Coalescer {
         self.cwd.set(cwd.to_owned(), now)
     }
 
+    /// A clipboard write.
+    pub fn copy(&mut self, text: String, now: Instant) -> Copy {
+        self.copies.set(text, now)
+    }
+
     /// An output chunk: whether it emits an `activity` pulse.
     pub fn output(&mut self, now: Instant) -> bool {
         self.activity.hit(now)
@@ -137,15 +190,17 @@ impl Coalescer {
     pub fn flush(&mut self, now: Instant) -> impl Iterator<Item = Change> + use<> {
         let title = self.title.flush(now).map(Change::Title);
         let cwd = self.cwd.flush(now).map(Change::Cwd);
-        title.into_iter().chain(cwd)
+        let copy = self.copies.flush(now).map(Change::Clipboard);
+        title.into_iter().chain(cwd).chain(copy)
     }
 
     /// The earliest end of an open window, if any.
     pub fn deadline(&self) -> Option<Instant> {
-        match (self.title.deadline(), self.cwd.deadline()) {
-            (Some(title), Some(cwd)) => Some(title.min(cwd)),
-            (title, cwd) => title.or(cwd),
-        }
+        let copy = self.copies.pending.as_ref().map(|&(_, due)| due);
+        [self.title.deadline(), self.cwd.deadline(), copy]
+            .into_iter()
+            .flatten()
+            .min()
     }
 }
 
@@ -288,5 +343,27 @@ mod tests {
         assert!(is_local_host(Some("BOX"), "box"));
         assert!(!is_local_host(Some("other"), "box"));
         assert!(!is_local_host(Some("box2"), "box"));
+    }
+
+    #[test]
+    fn a_copy_goes_at_once_and_a_burst_of_them_ends_with_the_last() {
+        let t0 = Instant::now();
+        let mut c = Coalescer::new();
+        assert_eq!(c.copy("a".into(), t0), Copy::Now("a".into()));
+        assert_eq!(c.copy("b".into(), at(t0, 100)), Copy::Due(at(t0, 250)));
+        assert_eq!(c.copy("c".into(), at(t0, 249)), Copy::Held);
+        assert_eq!(c.deadline(), Some(at(t0, 250)));
+        assert_eq!(c.flush(at(t0, 249)).count(), 0);
+        assert_eq!(
+            c.flush(at(t0, 250)).collect::<Vec<_>>(),
+            [Change::Clipboard("c".into())]
+        );
+        // The same text later is sent again: something else may be on the clipboard by now.
+        assert_eq!(c.copy("c".into(), at(t0, 900)), Copy::Now("c".into()));
+        // A title that waits longer than a copy stays due after the copy went.
+        assert_eq!(c.title("t", at(t0, 1000)), Some(at(t0, 1250)));
+        assert_eq!(c.copy("d".into(), at(t0, 1100)), Copy::Due(at(t0, 1150)));
+        assert_eq!(c.flush(at(t0, 1150)).count(), 1);
+        assert_eq!(c.deadline(), Some(at(t0, 1250)));
     }
 }

@@ -602,6 +602,10 @@ pub struct TypedAgent {
     /// at the next start was lost again within it and is dropped (no relaunch loop).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumed: bool,
+    /// The options it was typed with that come back with it, as typed: those its harness lists as safe to repeat.
+    /// Filtered again before anything is launched.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
 }
 
 fn is_zero(n: &u64) -> bool {

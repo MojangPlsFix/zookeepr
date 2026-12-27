@@ -27,6 +27,8 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "tab.new_pi",
             "tab.new_opencode",
             "tab.close",
+            "tab.reopen",
+            "tab.closed",
             "tab.next",
             "tab.prev",
             "tab.rename",

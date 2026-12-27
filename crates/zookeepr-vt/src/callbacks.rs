@@ -10,7 +10,8 @@
 //! Panics never cross the C boundary: every trampoline runs inside `catch_unwind`. The first panic is parked in the
 //! state, later callbacks of the same call are skipped, and `Terminal` re-raises the panic once libghostty returns.
 //!
-//! OSC 52 (clipboard write and read) is denied by never registering `CLIPBOARD_WRITE` / `CLIPBOARD_READ` (D44).
+//! A program may write the clipboard (OSC 52, D44), never read it: `CLIPBOARD_READ` is never registered, so a query is
+//! not answered.
 
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
 #![allow(non_upper_case_globals)]
@@ -35,6 +36,10 @@ type TitleHook = Box<dyn FnMut(&str) + Send>;
 type SemanticPromptHook = Box<dyn for<'a> FnMut(SemanticPrompt<'a>) + Send>;
 type ProgramStatusHook = Box<dyn for<'a> FnMut(ProgramStatus<'a>) + Send>;
 type NotificationHook = Box<dyn for<'a> FnMut(Notification<'a>) + Send>;
+type ClipboardHook = Box<dyn FnMut(&str) + Send>;
+
+/// The longest text a program puts on the clipboard; a longer write is ignored.
+pub const CLIPBOARD_MAX: usize = 1 << 20;
 type UnknownOscHook = Box<dyn for<'a> FnMut(UnknownOsc<'a>) + Send>;
 
 /// The effects a terminal reports. A hook that is not set is not registered with libghostty at all, which matters:
@@ -50,6 +55,7 @@ pub struct Hooks {
     semantic_prompt: Option<SemanticPromptHook>,
     program_status: Option<ProgramStatusHook>,
     notification: Option<NotificationHook>,
+    clipboard: Option<ClipboardHook>,
     unknown_osc: Option<UnknownOscHook>,
     reset: Option<Box<dyn FnMut() + Send>>,
 }
@@ -96,6 +102,13 @@ impl Hooks {
         self
     }
 
+    /// Text a program puts on the clipboard (`OSC 52 ; c`, or the kitty protocol's write): UTF-8 of 1 to
+    /// [`CLIPBOARD_MAX`] bytes. Writes to another selection, empty and longer ones are ignored.
+    pub fn on_clipboard(mut self, f: impl FnMut(&str) + Send + 'static) -> Hooks {
+        self.clipboard = Some(Box::new(f));
+        self
+    }
+
     /// Complete OSC sequences libghostty does not implement (OSC 7577, the Program Resume Protocol), with a numeric
     /// code and a payload of at most [`UNKNOWN_OSC_MAX_PAYLOAD`] bytes.
     pub fn on_unknown_osc(mut self, f: impl for<'a> FnMut(UnknownOsc<'a>) + Send + 'static) -> Hooks {
@@ -117,6 +130,7 @@ impl Hooks {
             semantic_prompt: self.semantic_prompt.is_some(),
             program_status: self.program_status.is_some(),
             notification: self.notification.is_some(),
+            clipboard: self.clipboard.is_some(),
             unknown_osc: self.unknown_osc.is_some(),
             reset: self.reset.is_some(),
         }
@@ -132,6 +146,7 @@ struct Wanted {
     semantic_prompt: bool,
     program_status: bool,
     notification: bool,
+    clipboard: bool,
     unknown_osc: bool,
     reset: bool,
 }
@@ -243,7 +258,7 @@ impl HookState {
     }
 }
 
-/// Registers `state` as userdata and a trampoline for every set hook; denies OSC 52.
+/// Registers `state` as userdata and a trampoline for every set hook; clipboard reads stay unanswered.
 ///
 /// # Safety
 /// `raw` is a live terminal and `state` a live, uniquely owned `HookState` that outlives `raw`.
@@ -329,8 +344,10 @@ pub(crate) unsafe fn register(raw: GhosttyTerminal, state: *mut HookState) -> Re
             on_unknown_sequence
         ),
     )?;
-    // D44: OSC 52 is off in v1. NULL ignores clipboard writes and leaves clipboard reads unanswered.
-    set(GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, ptr::null())?;
+    set(
+        GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+        callback!(wanted.clipboard, GhosttyTerminalClipboardWriteFn, on_clipboard_write),
+    )?;
     set(GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ, ptr::null())
 }
 
@@ -546,6 +563,50 @@ unsafe extern "C" fn on_desktop_notification(
     };
     // SAFETY: as in `on_write_pty`.
     unsafe { with_hooks(userdata, run) }
+}
+
+unsafe extern "C" fn on_clipboard_write(
+    _terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    write: *const GhosttyClipboardWrite,
+) {
+    // SAFETY: libghostty passes a valid request whose contents are valid for the call.
+    let request = unsafe { &*write };
+    let mut result = GhosttyClipboardWriteResult_GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
+    let run = |hooks: &mut Hooks| {
+        let Some(f) = hooks.clipboard.as_mut() else { return };
+        if request.location != GhosttyClipboardLocation_GHOSTTY_CLIPBOARD_LOCATION_STANDARD
+            || request.contents.is_null()
+        {
+            return;
+        }
+        // SAFETY: `contents` holds `contents_len` representations.
+        let contents = unsafe { std::slice::from_raw_parts(request.contents, request.contents_len) };
+        // SAFETY: each string is valid for the call.
+        let plain = contents
+            .iter()
+            .find(|content| unsafe { bytes(&content.mime) } == b"text/plain");
+        // SAFETY: as above.
+        let data = plain.map_or(&[][..], |content| unsafe { bytes(&content.data) });
+        if data.is_empty() || data.len() > CLIPBOARD_MAX {
+            return;
+        }
+        if let Ok(text) = std::str::from_utf8(data) {
+            f(text);
+            result = GhosttyClipboardWriteResult_GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS;
+        }
+    };
+    // SAFETY: as in `on_write_pty`.
+    unsafe { with_hooks(userdata, run) }
+    if let Some(reply) = request.reply {
+        let answer = GhosttyClipboardWriteReply {
+            size: std::mem::size_of::<GhosttyClipboardWriteReply>(),
+            result,
+            remember: false,
+        };
+        // SAFETY: the request is answered once, during its callback, with a sized reply.
+        unsafe { reply(write, &answer) };
+    }
 }
 
 unsafe extern "C" fn on_unknown_sequence(

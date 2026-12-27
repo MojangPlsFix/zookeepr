@@ -83,11 +83,17 @@ pub fn reap_orphans() -> Vec<u32> {
     Vec::new()
 }
 
+/// `(pid, ppid, creation time)` of every live process.
+#[cfg(windows)]
+fn table() -> Vec<(u32, u32, Option<u64>)> {
+    let processes = sys::processes().into_iter();
+    processes.map(|(pid, ppid)| (pid, ppid, sys::start_time(pid))).collect()
+}
+
 /// Pid → ppid of every live process, by [`true_parents`].
 #[cfg(windows)]
 fn ppids() -> BTreeMap<u32, u32> {
-    let table = sys::processes();
-    true_parents(table.into_iter().map(|(pid, ppid)| (pid, ppid, sys::start_time(pid))))
+    true_parents(table())
 }
 
 /// Pid → ppid of the processes `(pid, ppid, creation time)`: 0 where that parent is gone. Windows never changes a ppid and
@@ -123,9 +129,14 @@ pub fn descendants(root: u32) -> Vec<u32> {
 /// ended ([`true_parents`]), which can be a program of Windows itself. Returns whether `root` was killed.
 #[cfg(windows)]
 pub fn kill_tree(root: u32) -> bool {
-    let tree: Vec<_> = std::iter::once(root)
-        .chain(descendants(root))
-        .filter_map(|pid| Some((pid, start_time(pid)?)))
+    // The creation times of the tree come from the table it was built from: read later, a number could be another
+    // process's by then.
+    let table = table();
+    let ppids = true_parents(table.iter().copied());
+    let tree: Vec<_> = table
+        .into_iter()
+        .filter(|&(pid, ..)| pid == root || descends(&ppids, pid, root))
+        .filter_map(|(pid, _, created)| Some((pid, created?)))
         .collect();
     let killed: Vec<u32> = tree
         .into_iter()

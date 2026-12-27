@@ -39,6 +39,7 @@ use crate::resume::sched::{Lane, Sched};
 use crate::term::registry::Resumed;
 use crate::term::{Records, Watch};
 
+mod reopen;
 mod returns;
 pub(crate) use returns::returning;
 mod rounds;

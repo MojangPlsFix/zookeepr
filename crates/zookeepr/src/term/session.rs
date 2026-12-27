@@ -49,7 +49,7 @@ use super::{flow, owner};
 use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
-use crate::pty::{self, Exit, Processes, Pty, Size, Spawn};
+use crate::pty::{self, Exit, Foreground, Processes, Pty, Size, Spawn};
 use input::{Input, Writer};
 use reporter::Reporter;
 
@@ -86,6 +86,8 @@ pub enum VtEvent {
     Activity,
     /// An OSC 7501 program-status report (only with a `program_status` hook, which also answers the probe).
     Status(ProgramStatus<'static>),
+    /// Text a program put on the clipboard (OSC 52). At once after a quiet spell, else ≤ 4 Hz.
+    Clipboard(String),
 }
 
 /// One OSC 133 shell-integration mark.
@@ -555,14 +557,23 @@ impl Session {
     /// Emits the coalesced changes due at `now` (title before cwd). Called at the times [`Sink::flush_at`] asked
     /// for; an early call emits nothing.
     pub fn flush(&self, now: Instant) {
-        let changes = self.reporter.lock().coalescer.flush(now);
+        let (changes, next) = {
+            let mut state = self.reporter.lock();
+            // A flush before anything is due asks for nothing again: the time asked for still stands.
+            let due = state.coalescer.deadline().is_some_and(|due| due <= now);
+            let changes = state.coalescer.flush(now);
+            (changes, state.coalescer.deadline().filter(|_| due))
+        };
         for change in changes {
             let event = match change {
                 Change::Title(title) => VtEvent::Title(title),
                 Change::Cwd(cwd) => VtEvent::Cwd(cwd),
+                Change::Clipboard(text) => VtEvent::Clipboard(text),
             };
             self.reporter.emit(event);
         }
+        // What waits for a later time than this one is asked for again: the sink keeps one time a terminal.
+        self.reporter.schedule(next);
     }
 
     /// The working directory: the last one the shell reported, else the foreground process's, read from
@@ -584,6 +595,16 @@ impl Session {
         }
         let front = self.program.foreground(proc, seen).ok()?;
         (front.pid != self.pid()).then_some(front.comm)
+    }
+
+    /// The program in front with its command line, read now: what a program typed into this shell runs as. `None` while
+    /// the terminal's own program is in front, after it exited, or when the process cannot be read.
+    pub fn front(&self, proc: &Path) -> Option<Foreground> {
+        if self.exit().is_some() {
+            return None;
+        }
+        let front = self.program.foreground(proc, &Processes::default()).ok()?;
+        (front.pid != self.pid()).then_some(front)
     }
 
     /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits. Its attach streams close

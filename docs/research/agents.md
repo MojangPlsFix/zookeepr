@@ -271,6 +271,23 @@ scripted model server. The plugin was tried on 1.15.0, 1.17.0, 1.18.0, 1.19.6, 2
   computer). It does not do so in the usual config folder.
 - **Seen without our plugin too:** 1 sometimes drops an Enter that comes within the first second.
 
+### 2c. Options a hand-typed agent comes back with (checked 2026-12-27)
+
+The table is `Spec::options` in `crates/zookeepr/src/agent/harness/<name>.rs`: model, effort, profile, added folders and
+permission settings (restrictions too, since leaving one out would give more access than was typed). Sources:
+
+| Program | Read from |
+|---|---|
+| Claude Code | `claude --help` of 2.1.358; `--add-dir`, `--disallowedTools` and `--tools` take every following word |
+| Codex | `codex --help` and `codex resume --help` of 0.180.0; effort is `-c model_reasoning_effort=…` |
+| omp | `omp --help` of 19.8.14 |
+| Pi | [`docs/cli.md`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/cli.md) and `src/cli/args.ts` |
+| OpenCode | 1: [CLI docs](https://opencode.ai/docs/cli/); 2: [`commands.ts`](https://github.com/anomalyco/opencode/blob/v2/packages/cli/src/commands/commands.ts), whose interface takes no `--model` |
+
+Seen on Linux: Claude Code's native program and omp under `bun` keep their arguments in `/proc/<pid>/cmdline`. omp
+(19.4.1), Pi (1.7.0) and Codex (0.176.0, not on Windows) also report how to resume themselves over OSC 7577, which
+takes precedence: those come back with what they chose to report.
+
 ### 3. Agent launch
 
 `HarnessSpec` is a static table in code, not user config in v1:

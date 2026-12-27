@@ -707,7 +707,8 @@ decision "Ctrl+V pastes in the terminal", AC-TERM-10 and PLAN §Keybindings.
   program's `^C`; it follows `edit.copy` (unbound, `Ctrl+C` is always `^C`). `Ctrl+Shift+C` and `Ctrl+Insert` keep
   copying without clearing. **OSC 52** stays
   off in both directions (D44), stricter than every audit point (write-only, capped, non-empty UTF-8, no queries,
-  coalesced, ignored during replay), so no setting is added. The decisions are `vm::paste`.
+  coalesced, ignored during replay), so no setting is added. (Writing is allowed since alpha 7: "Programs may write
+  the clipboard".) The decisions are `vm::paste`.
 - **Image paste per harness** (Main, user requirement "image paste works in every harness"): the route is chosen from
   the tab's harness (the agent tab's own, else its OSC 7501 `app`), and every supported harness takes the pasted path,
   so the path is the route wherever the core can hold the file (`vm::paste::image_route`):
@@ -2942,3 +2943,55 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
   while it shows and an agent works there, a slow poll.
 - (agent) **Parts of GPUI Component's diff view are taken over** (Apache-2.0), not the package: that was 5.1 MB in a trial, 6.4 with `syntect`.
   `similar` finds changed words, `syntect` colours code.
+
+## An agent typed by hand comes back with its options (agent, 2026-12-27)
+
+The user's choice 4 of "What we take from Rex, Pi roam and Herdr". The values are the agent's.
+
+- **What comes back** is what the harness table lists for each program: model, effort, profile, added folders that are
+  still there and permission settings, as typed. A permission bypass the user typed comes back too; zookeepr adds none
+  (AC-AGENT-28 stands for the table's own argv). A restriction of the tools is kept: without it the agent would have more
+  access than the user gave it.
+- **Never** a prompt, what picks a session or runs once, an option the table does not list, or a value that looks like a
+  key or password.
+- **Read from the process in front** of the shell when its hook reports the session, not from what was typed.
+- **A program that says how it is resumed** (OSC 7577) still comes back by its own words.
+
+## A server is back when the computer is (agent, 2026-12-27)
+
+The user's choice 9 of "What we take from Rex, Pi roam and Herdr".
+
+- **A wake-up or a new network address** tries every server that waits more than 5 s for its next attempt, once; the
+  backoff's steps then follow from the start, and the cap of 5 attempts a minute holds. A server that is connected is left
+  alone: `ssh`'s own keep-alive ends a dead link within seconds, and the first reconnect waits nothing.
+- **What the system says** is read, nothing is polled: Windows tells the tray's window; Linux cancels a timer on the wall
+  clock when it jumps and reports addresses over netlink.
+
+## Programs may write the clipboard (agent, 2026-12-27)
+
+The user's choice 11 of "What we take from Rex, Pi roam and Herdr": write, never read. Amends D44 and the audit point of
+2026-12-18 on OSC 52. The values are the agent's.
+
+- **Write only.** `OSC 52 ; c` (and the kitty protocol's write) with 1 byte to 1 MiB of UTF-8. A query is never answered;
+  the other selections, an empty write and a longer one are ignored. No notice.
+- **From every tab**, also a background one, to the app whose window had the focus last: the core sends it, not the view.
+  After a quiet spell it goes at once, further writes of that terminal at most 4 times a second, the last one winning. A
+  replay after a restart of the core writes nothing.
+- **A setting** `[terminal] clipboard_write`, default on; an agent cannot change it. The risk, that any output can
+  replace what is in the clipboard, is in `docs/security.md`.
+- **A server's text is not cut** to 4096 bytes as its other texts are: a shortened copy is worse than none.
+
+## A closed tab can be opened again (agent, 2026-12-27)
+
+Asked for with "What was chosen from Rex and Herdr". Decided while building:
+
+- **A note, not the program**: the core keeps the closed tab's record in `workspace.json`, written with the close
+  itself, so closing is not slower. A command line is kept only for an agent started without a prompt; status, message
+  and process are not kept.
+- **How many**: the last 20, for at most 7 days; `[terminal] closed_tabs` (0 to 100) and `closed_tab_days` (1 to 365).
+- **What comes back**: an agent resumes its conversation as after a restart; a shell, and a tab that ran a command,
+  opens a shell in its folder, else in its worktree's. The tab has a new id. A tab whose worktree is gone is not
+  offered, and removing a worktree notes nothing.
+- **A tab whose program ended by itself** and was closed for it is noted too.
+- **Keys**: `Ctrl+Shift+R` opens the last closed tab (a letter, so every layout has it); `Reopen closed tab…` in the
+  palette lists them. For agents: `zookeepr terminal closed` and `terminal reopen`.

@@ -9,7 +9,7 @@ use zookeepr_proto::notify::Notify;
 use zookeepr_vt::{Hooks, Notification, ReportedCwd, SemanticPrompt};
 
 use super::{Clock, Mark, Sink, VtEvent};
-use crate::term::coalesce::{self, Coalescer};
+use crate::term::coalesce::{self, Coalescer, Copy};
 use crate::term::signals::Signals;
 
 /// Turns VT reports into sink events. Owned by the VT's hooks and the session, never by [`Shared`] (whose VT owns
@@ -63,6 +63,8 @@ impl Reporter {
             }));
         };
         let this = Arc::clone(self);
+        let clipboard = move |text: &str| this.copied(text);
+        let this = Arc::clone(self);
         let reset = move || {
             let now = this.clock.now();
             let due = {
@@ -73,11 +75,27 @@ impl Reporter {
             this.schedule(due);
         };
         hooks
+            .on_clipboard(clipboard)
             .on_title(title)
             .on_cwd(cwd)
             .on_semantic_prompt(mark)
             .on_notification(notify)
             .on_reset(reset)
+    }
+
+    /// A program's write of the clipboard. None of a replay: its time is long past, and the clipboard holds what came
+    /// after.
+    fn copied(&self, text: &str) {
+        if self.quiet.load(Ordering::Acquire) {
+            return;
+        }
+        let now = self.clock.now();
+        let copy = self.lock().coalescer.copy(text.to_owned(), now);
+        match copy {
+            Copy::Now(text) => self.emit(VtEvent::Clipboard(text)),
+            Copy::Due(at) => self.schedule(Some(at)),
+            Copy::Held => {}
+        }
     }
 
     fn cwd(&self, cwd: ReportedCwd) {
@@ -101,7 +119,7 @@ impl Reporter {
         }
     }
 
-    fn schedule(&self, due: Option<Instant>) {
+    pub(super) fn schedule(&self, due: Option<Instant>) {
         if let Some(at) = due {
             self.sink.flush_at(&self.terminal, at);
         }

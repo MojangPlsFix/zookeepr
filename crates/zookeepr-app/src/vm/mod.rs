@@ -12,6 +12,7 @@ pub mod attention;
 pub mod autostart;
 pub mod boot;
 pub mod close;
+pub mod closed_tabs;
 pub mod config;
 pub mod conn_state;
 pub mod deploy;

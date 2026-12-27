@@ -13,6 +13,7 @@ use crate::vm::env_look::Look;
 use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::NativeOs;
 use crate::vm::wsl_id;
+use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
@@ -154,6 +155,20 @@ pub struct Terminal {
     pub scrollback_lines: u32,
     /// D23, 8 MiB.
     pub scrollback_max_bytes: u64,
+    /// Whether programs in terminals may put text on the clipboard (OSC 52); they never read it.
+    pub clipboard_write: bool,
+    /// How many closed tabs can be opened again, enforced in the daemon.
+    pub closed_tabs: u32,
+    /// For how many days.
+    pub closed_tab_days: u32,
+}
+
+impl Terminal {
+    /// Whether `text`, which a program wrote, goes to the clipboard. The length is checked here too: what a server
+    /// sends is not trusted to keep the limit.
+    pub fn takes_clipboard(&self, text: &str) -> bool {
+        self.clipboard_write && !text.is_empty() && text.len() <= zookeepr_vt::CLIPBOARD_MAX
+    }
 }
 
 impl Default for Terminal {
@@ -163,6 +178,9 @@ impl Default for Terminal {
             line_height: LineHeight::DEFAULT,
             scrollback_lines: 10_000,
             scrollback_max_bytes: 8 * 1024 * 1024,
+            clipboard_write: true,
+            closed_tabs: ClosedLimits::default().tabs,
+            closed_tab_days: ClosedLimits::default().days,
         }
     }
 }
@@ -544,6 +562,10 @@ impl Config {
                     UpdateFirst::Always => UpdateBeforeResume::Always,
                     UpdateFirst::Never => UpdateBeforeResume::Never,
                 }),
+            },
+            closed: ClosedLimits {
+                tabs: self.terminal.closed_tabs,
+                days: self.terminal.closed_tab_days,
             },
             usage: UsageSwitches {
                 claude: ClaudeUsage {

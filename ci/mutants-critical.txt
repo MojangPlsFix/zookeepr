@@ -28,6 +28,9 @@ crates/zookeepr/src/worktree/**/*.rs
 crates/zookeepr/src/term/files.rs
 crates/zookeepr/src/term/uploads.rs
 crates/zookeepr/src/term/control.rs
+
+# Resume: what of a typed command line is launched again.
+crates/zookeepr/src/agent/options.rs
 crates/zookeepr/src/term/pictures/handover.rs
 crates/zookeepr-app/src/vm/remove.rs
 crates/zookeepr-app/src/vm/close.rs

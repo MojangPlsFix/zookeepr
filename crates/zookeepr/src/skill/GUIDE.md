@@ -54,6 +54,8 @@ More commands:
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
     zookeepr terminal rename t_… NAME  |  terminal move t_… PLACE      "" brings the program's title back; 0 is the first tab
     zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
+    zookeepr terminal closed             closed tabs that can be opened again, the last first (the last 20, 7 days)
+    zookeepr terminal reopen [t_…] [--focus]     open one: an agent with its conversation, a shell in its folder
     zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
     zookeepr worktree rename W NAME  |  worktree move W --group G | --order PLACE
     zookeepr worktree remove W [--force] [--delete-branch]
@@ -80,6 +82,10 @@ More commands:
     zookeepr core status|stop|restart    the daemon itself; `restart` keeps the terminals running; `stop` ends every agent's
                                          run, though they come back at the next start, and with `--no-resume` for good,
                                          so only the user does that
+
+An agent the user typed into a shell tab comes back after a restart of the computer with its session and the options
+of its command line that are safe to repeat (model, effort, profile, added folders, permissions), never a prompt, a
+one-time flag or anything that looks like a key.
 
 `agent wait` returns when an agent ends its turn: `reason` is `done` or `error` (a result), `blocked` (it needs
 a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` counts results. It also returns after

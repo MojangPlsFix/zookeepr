@@ -1,7 +1,9 @@
 //! Unit tests of the adoption of held terminals: what a failed one leaves behind.
 
+use super::super::held::still_in_front;
 use super::*;
 use crate::ipc::holder::link::tests::{held_terminal, report_exit, welcomed_terminal, with_failing_start};
+use crate::pty::Foreground;
 
 /// An adoption that fails after the holder said how the program ended, in its welcome or in a frame right after it,
 /// records that end: nothing was lost, so nothing resumes a shell the user exited.
@@ -66,4 +68,35 @@ fn an_adoption_records_the_running_programs_identity() {
             "{stored:?} ended: {ended}"
         );
     }
+}
+
+/// An agent installed through npm runs as `node` (or `bun`): it is still the shell's agent after a restart of the
+/// core. A status that names no agent asks for no process.
+#[test]
+fn an_agent_behind_an_npm_shim_is_still_in_front() {
+    let status = |app: Option<&str>| AgentStatus {
+        app: app.map(str::to_owned),
+        ..AgentStatus::default()
+    };
+    let front = |comm: &str, args: &[&str]| {
+        let front = Foreground {
+            pid: 2,
+            comm: comm.to_owned(),
+            cmdline: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            cwd: std::path::PathBuf::new(),
+        };
+        move || Some(front)
+    };
+    let codex = status(Some("codex"));
+    let script = "/usr/lib/node_modules/@openai/codex/bin/codex.js";
+    assert_eq!(
+        still_in_front(&codex, front("node", &["node", script])).as_deref(),
+        Some("codex")
+    );
+    assert_eq!(
+        still_in_front(&codex, front("codex", &["codex"])).as_deref(),
+        Some("codex")
+    );
+    assert_eq!(still_in_front(&codex, front("node", &["node", "server.js"])), None);
+    assert_eq!(still_in_front(&status(None), || panic!("read for no agent")), None);
 }

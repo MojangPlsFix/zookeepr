@@ -14,8 +14,9 @@ use super::servers;
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH,
     PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SETTINGS_OPEN, SIDEBAR_FOCUS,
-    SIDEBAR_TOGGLE, SKILLS_OPEN, TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME,
-    WORKTREE_CREATE, WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
+    SIDEBAR_TOGGLE, SKILLS_OPEN, TAB_CLOSE, TAB_CLOSED, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV,
+    TAB_RENAME, TAB_REOPEN, WORKTREE_CREATE, WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV,
+    WORKTREE_REMOVE,
 };
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
@@ -149,6 +150,8 @@ impl RootView {
                     self.close_tab(&id, window, cx);
                 }
             }
+            TAB_REOPEN => self.reopen_tab(None, window, cx),
+            TAB_CLOSED => self.list_closed(),
             TAB_NEXT => self.cycle_tab(true, window, cx),
             TAB_PREV => self.cycle_tab(false, window, cx),
             TAB_RENAME => self.open_rename(window, cx),
@@ -200,8 +203,8 @@ impl RootView {
             id if servers::is_server(id) => self.server_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
             SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | SKILLS_OPEN
-            | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME
-            | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => self.session.is_some(),
+            | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_REOPEN | TAB_CLOSED | TAB_NEXT
+            | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => self.session.is_some(),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session

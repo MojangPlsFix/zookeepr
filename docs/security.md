@@ -30,7 +30,8 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 | Send without end, or thousands of notifications | What waits is limited and the server has to wait. Notifications are limited per server, and each names it | AC-SSH-35, AC-SSH-37, AC-SSH-38 |
 | Write a link or a title that looks like something else | As for every terminal: control characters are removed, only `http(s)` links open, on `Ctrl`+click, and a link that reads differently shows its address first | |
 | Lead you to a page on your own `localhost` | No defence, only against confusion: a link that says `localhost`, `127.*`, `0.0.0.0` or `[::1]` does not open, and the text says where the address is. Other spellings, names that lead there and pages that redirect do open, as in every browser | AC-SSH-59 |
-| Read your clipboard | Programs in a terminal cannot (see [Clipboard](#clipboard)) | |
+| Read your clipboard | Programs in a terminal cannot (see [Clipboard](#clipboard)) | AC-SEC-10 |
+| Replace your clipboard | It can, as any program in a terminal can: at most 1 MiB of text at a time, to the app in use, and `clipboard_write = false` stops it (see [Clipboard](#clipboard)) | AC-SEC-10 |
 | Ask the window about your other machines, or change its list or your settings (`zookeepr env`, `zookeepr config`) | Refused as a whole, by the connection it came over | AC-SSH-74 |
 | Speak to an agent on this computer | What `zookeepr env` tells an agent about a server holds no word that the server may have written | AC-CLI-48 |
 | Learn about this computer | It gets none of the app's kept errors and none of your `[shell]` paths | AC-ERR-07, AC-SSH-45 |
@@ -87,6 +88,7 @@ zookeepr keeps its own errors and crashes in `errors.json` and `app-errors.json`
 `workspace.json` is a **list of records**, written so that terminals can resume after a restart:
 
 - projects (folder, name, alias, groups) and worktrees (path, alias, tab order);
+- a note of each closed tab, so it can be opened again: the same record without status or process, and without a command line that held a prompt; by default the last 20, for at most 7 days (`[terminal] closed_tabs`, `closed_tab_days`; 0 tabs keeps none);
 - for each terminal: its kind (shell, agent or command) and, for an agent, the harness and the session id zookeepr generated for it; **the command line it was started with** (the program and its arguments, which include a prompt you gave an agent at start, so keep secrets out of prompts); start and last working directory; a title you set; size; state; the process id and start time used to check that an old process is gone; and the agent's status, including the one-line `msg` the agent reports (for example `approve Bash: cargo test`);
 - `core.json` holds start times, the boot id, crash counts and a few settings; `ui.json` holds window size, panel layout, selections and zoom.
 
@@ -104,7 +106,14 @@ Files are replaced atomically (temp file, sync, rename), with a `.bak` of the pr
 
 ## Clipboard
 
-A program in a terminal cannot read or write your clipboard: OSC 52 clipboard writes and reads are switched off in this version. Copy and paste go through `Ctrl+Shift+C` / `Ctrl+Shift+V` only.
+**A program in a terminal can put text on your clipboard** (OSC 52, so that "copy" in an agent, an editor or tmux works, over SSH too). **It can never read it:** a query is not answered.
+
+**The risk:** whatever prints to a terminal can replace what you copied, without a sign: a program you run, a server you connect to, and also text that only is shown, such as a `cat` of a file somebody made for this, a log line or a commit message. If you then paste into a shell, a form or a chat, you paste its text, not yours. So look at what you paste before you press Enter in a shell; zookeepr asks before an unbracketed paste of several lines, and a bracketed paste does not run until you press Enter.
+
+- Only text of 1 byte to 1 MiB, only to the system's clipboard: the other selections (`p`, `s`) are ignored, and so is an empty write.
+- It works from background tabs too. The text goes to one app: the one whose window had the focus last.
+- A replay after a restart of the core writes nothing.
+- **Settings**, `Programs may copy` (`[terminal] clipboard_write = false` in `config.toml`), switches it off. An agent cannot change this key with `zookeepr config`.
 
 ## Pictures in a terminal
 

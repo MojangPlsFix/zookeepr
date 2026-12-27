@@ -461,6 +461,8 @@ impl Host for Events {
         false
     }
 
+    fn to_current_app(&self, _: &EventBody) {}
+
     fn set_live(&self, _: &AtomicU32) {}
 
     fn flush_at(&self, _: u64, _: Instant) {}
@@ -505,6 +507,10 @@ impl Records for Book {
         self.edit(id, |_| {})?;
         self.0.lock().unwrap().retain(|rec| rec.id != *id);
         Ok(())
+    }
+
+    fn close(&self, id: &TermId, _: u64) -> Result<(), ErrorBody> {
+        self.remove(id)
     }
 
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {

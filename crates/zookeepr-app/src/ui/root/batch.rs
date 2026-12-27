@@ -204,6 +204,7 @@ fn redraws_itself(update: &Update) -> bool {
             | Update::Files { .. }
             | Update::Errors(_)
             | Update::ErrorsCleared
+            | Update::Clipboard(_)
             | Update::Notify(_)
             | Update::Attention(_)
     )

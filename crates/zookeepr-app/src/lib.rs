@@ -36,6 +36,8 @@ pub mod tray_sys;
 pub mod ui;
 pub mod update_sys;
 pub mod vm;
+#[cfg(all(feature = "gui", target_os = "linux"))]
+pub mod wake_sys;
 #[cfg(feature = "gui")]
 pub mod watch_sys;
 #[cfg(windows)]

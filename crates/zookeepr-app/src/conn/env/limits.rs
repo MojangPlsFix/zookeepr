@@ -262,6 +262,9 @@ impl Limits {
                         let outcome = OpOutcome::Ok(value);
                         EventBody::OpDone(OpDone { op, outcome })
                     }
+                    // Text for the clipboard is not cut to a shorter one: it goes there whole or not at all
+                    // (`vm::config::Terminal::takes_clipboard`), and nothing of it is kept.
+                    body @ EventBody::Clipboard(_) => body,
                     body => self.cut_typed(body),
                 };
                 DaemonMsg::Event(Event { seq, body })

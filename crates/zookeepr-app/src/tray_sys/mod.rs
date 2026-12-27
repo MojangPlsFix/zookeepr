@@ -19,6 +19,8 @@ mod dark_menu;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]
+mod net;
+#[cfg(windows)]
 pub mod windows;
 
 /// What the tray reports.
@@ -32,6 +34,8 @@ pub enum TrayEvent {
     Host(TrayHost),
     /// The user clicked the OS notification with this id (`notify_sys`, M3.U9).
     Toast(u64),
+    /// The computer woke up or got a network address: a server that waits for its next attempt is tried at once.
+    SystemBack,
 }
 
 /// Receives [`TrayEvent`]s on the tray's own thread.

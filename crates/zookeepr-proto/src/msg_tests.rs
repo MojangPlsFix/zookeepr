@@ -30,7 +30,8 @@ fn settings_default_to_the_config_defaults() {
                "resume":{"enabled":true,"max_parallel_agents":2,"harness_hooks":true},
                "agents":{"codex_no_daemon":"auto","check_updates":true},
                "usage":{"claude":{"enabled":true,"poll":true,"statusline":true},
-                        "codex":{"enabled":true},"copilot":{"enabled":true}}})
+                        "codex":{"enabled":true},"copilot":{"enabled":true}},
+               "closed":{"tabs":20,"days":7}})
     );
 }
 

@@ -723,6 +723,8 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
             None
         }
     };
+    #[cfg(target_os = "linux")]
+    crate::wake_sys::watch(mailbox.sink());
     let host = if icon.is_some() {
         TrayHost::Present
     } else {

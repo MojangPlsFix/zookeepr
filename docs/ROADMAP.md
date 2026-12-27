@@ -712,16 +712,13 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] Programs may write to the clipboard (OSC 52), never read it.
   - [ ] The history of quiet tabs is compressed, if a measurement shows that it pays.
 - [ ] **Loose ends of Quit and of pictures** (the review before alpha 6, 2026-12-26):
-  - [ ] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
-  - [ ] A unit whose processes cannot be read counts as one without any: nothing is named, and the holder leaves.
-  - [ ] What an agent's or a command's tab detached inside its own session is not named, nor a detached `codex` run.
-  - [ ] In a WSL distro without systemd, Quit does not name what was detached, though it ends when Windows stops the distro.
-  - [ ] `core stop` does not name agents that do not come back.
-  - [ ] Looking at a job's files can hang on a dead network mount, and with it `core stop`.
-  - [ ] A Windows program started from WSL with a name of over 15 characters is named although it stays open.
-  - [ ] A holder that drains looks for detached programs before the released terminal is hung up.
-  - [ ] A tmux started under a holder of alpha 5 still ends with the last tab there.
-  - [ ] On Windows, a program left by one that ended is not named below a PowerShell from the Store.
+  - [x] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
+  - [ ] A detached `codex` run is not named: telling it from Codex's own daemon needs that daemon's command line, recorded once.
+  - [x] `core stop` does not name agents that do not come back.
+  - [x] Looking at a job's files can hang on a dead network mount, and with it `core stop`.
+  - [x] A Windows program started from WSL with a name of over 15 characters is named although it stays open.
+  - [ ] A holder that drains looks for detached programs before the released terminal is hung up. Looking later is not enough: it has
+    to learn that the released program is gone, which a dropped PTY no longer reports.
   - [ ] A picture that cannot be made holds up the next large one for good (over 96 MiB of pixels in one view).
   - [ ] Of more than four pictures of the same size, cell and depth the lowest are lost.
 - [ ] **Typing into a restored Windows tab before its prompt.** What is typed lands inside the "Previous command … ended" line and
@@ -736,16 +733,31 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] A terminal that prints all the time comes back from its last 1 MiB of output, without the scrollback before it.
   - [ ] Developers only: a glibc holder grows 17 MB per restart, and the picture tests need nextest, for they share the store.
 - [ ] **What the seventh review left** (2026-12-27), all of it old or rare:
-  - [ ] A repository added with `--folder` through a linked path never becomes a git project, though adding it again answers ok.
-  - [ ] A submodule project of alpha 5 at `.git/modules/…` stays beside the one at its top, and a linked worktree is in both under one id.
-  - [ ] Worktrees of a submodule land inside the checkout around it, which then shows them as untracked.
-  - [ ] A folder that waits for git and has a `.git` logs a line at every focus of the window.
-  - [ ] nushell and tcsh give no login `PATH`, so the core finds only its own git there.
+  - [ ] Worktrees of a submodule land inside the checkout around it, which then shows them as untracked. Needs the user: D33 puts
+    them beside the project.
+  - [x] A folder that waits for git and has a `.git` logs a line at every focus of the window.
   - [ ] The thumb of the settings' category column lies 2 to 3 px over the chosen category's fill and focus ring.
-  - [ ] The core reads the foreground of every adopted shell before it looks whether its status names an agent; on Windows that is a
+  - [x] The core reads the foreground of every adopted shell before it looks whether its status names an agent; on Windows that is a
     snapshot of all processes per shell at each start.
-  - [ ] An agent typed by hand that runs as `node` (an npm shim) is not recognised after a restart of the core.
+  - [x] An agent typed by hand that runs as `node` (an npm shim) is not recognised after a restart of the core.
   - [ ] In a 349×360 window with a config error, the control that has the focus is cut at the bottom until one scrolls.
+  - [x] A link on the screen's last row could not be followed where that row carries a wrap mark.
+  - [ ] An elevated program in front on Windows (`Start-Process -Verb RunAs`) is not named at closing: it cannot be read. Needs
+    one native check whether closing the tab ends it; if it does, its name alone is enough.
+  - [x] Tests: the testkit's `kill_tree` takes the creation times from the table it builds the tree from, and the search for
+    harnesses has rows for a kept `/mnt/wsl` and `/mnt/data`.
+- **Known and left** (looked at 2026-12-27, not worth it):
+  - A unit whose processes cannot be read counts as empty: `cgroup.procs` is readable by all, and a failed read means the unit is gone.
+  - What an agent's tab detached inside its own session is not named: nothing tells it from the agent's own helpers.
+  - A WSL distro without systemd names nothing detached: without a unit, that would be every process of the distro.
+  - A tmux under a holder of alpha 5 ends with the last tab there: that holder's code runs on and cannot be changed.
+  - A program left below a PowerShell from the Store is not named: Windows starts it outside the terminal's job.
+  - `--folder` through a linked path stays a folder, as `--folder` says; `project remove` and add give the git project.
+  - A submodule project of alpha 5 at `.git/modules/…` stays beside the one at its top: removing it once clears it.
+  - nushell and tcsh give no login `PATH`: each needs a probe of its own, and tcsh has no login run with a command.
+  - A wrapped wide character after a gap leaves one cell without background, underline or link after a repaint.
+  - A clock set back makes a Windows shell's children look older than it: closing still names them, as jobs.
+  - No test feeds the holder's log time to `errors::prepare`: it hands it on to `Keeper::keep`, and the service is process-wide.
 
 ### Alpha 8
 

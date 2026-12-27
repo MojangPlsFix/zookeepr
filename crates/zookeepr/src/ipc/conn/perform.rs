@@ -363,6 +363,25 @@ fn terminal(
         TermOp::Resume(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, shared.resumer.resume_one(shared, &params.id))
         }),
+        TermOp::Closed => reply(queue, result(request, shared.resumer.closed(shared))),
+        // Off the reader: a resume may wait for the login shell's PATH.
+        TermOp::Reopen(params) => offload((id, request), queue, shared, work, move |shared| {
+            let reopened = shared.resumer.reopen(shared, &params).and_then(|info| {
+                // As `terminal.new`: `focused` says whether the app was asked to show the tab.
+                let focused = params.focus
+                    && shared.hub.ask_focus(&app::focus_requested(
+                        &shared.info.env.id,
+                        None,
+                        None,
+                        Some(info.id.clone()),
+                    ));
+                let mut value =
+                    serde_json::to_value(info).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
+                value["focused"] = Value::Bool(focused);
+                Ok(value)
+            });
+            result(request, reopened)
+        }),
         TermOp::ResumeAll => offload((id, request), queue, shared, work, move |shared| {
             result(
                 request,

@@ -574,6 +574,7 @@ fn waiting(inst: &Instance, args: &[&str], line: &str) -> std::thread::JoinHandl
     call
 }
 
+#[cfg(unix)]
 const HELD: &str = "message held for the user's line";
 const WATCHING: &str = "terminal wait watching";
 
