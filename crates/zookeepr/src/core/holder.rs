@@ -209,6 +209,8 @@ pub fn adopt(record: Option<&TermState>) -> Adopt {
 pub enum Replay {
     /// The handed-over screen, then the tail from `from` (output nobody parsed yet): exact, live.
     Exact { from: usize },
+    /// The handed-over screen, then the whole tail as in [`Replay::Inexact`]: more came between them than the holder keeps.
+    Gap,
     /// The whole tail, quietly (its replies and reports came long ago), then a nudge so full-screen programs
     /// repaint: inexact.
     Inexact,
@@ -218,7 +220,7 @@ pub enum Replay {
 
 /// The replay of a held terminal: exact when the previous core handed over, its screen is here and the tail still
 /// starts at or before where the screen ends (from there on), else the tail, unless in `safe_mode`. A tail that lost
-/// output after the screen (over [`TAIL_BYTES`] came since) cannot continue it: inexact.
+/// output after the screen (over [`TAIL_BYTES`] came since) cannot continue it, but the scrollback before it stays.
 pub fn replay(
     previous: Previous,
     screen: bool,
@@ -227,11 +229,16 @@ pub fn replay(
     tail: usize,
     safe_mode: bool,
 ) -> Replay {
-    if previous == Previous::Handover && screen && raw_offset <= saved_offset {
+    let screen = previous == Previous::Handover && screen;
+    if screen && raw_offset <= saved_offset {
         let from = usize::try_from(saved_offset.saturating_sub(raw_offset)).unwrap_or(usize::MAX);
         return Replay::Exact { from: from.min(tail) };
     }
-    if safe_mode { Replay::Blank } else { Replay::Inexact }
+    match (safe_mode, screen) {
+        (true, _) => Replay::Blank,
+        (false, true) => Replay::Gap,
+        (false, false) => Replay::Inexact,
+    }
 }
 
 /// A core's handover with one holder, step by step.
