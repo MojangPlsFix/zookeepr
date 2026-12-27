@@ -176,12 +176,13 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
     })
 }
 
-/// The hand-typed agent `rec` comes back with ([`crate::agent::typed::resume_argv`]): its harness and the table's
-/// resume argv; `None` when the record does not validate, names a session file that is gone, or was relaunched and
-/// lost again within the early window.
-fn typed(rec: &TerminalRec, world: &dyn World) -> Option<(Harness, Vec<String>)> {
+/// The hand-typed agent `rec` comes back with in `cwd` ([`crate::agent::typed::resume_argv`]): its harness and the
+/// table's resume argv with its options; `None` when the record does not validate, names a session file that is gone, or
+/// was relaunched and lost again within the early window.
+fn typed(rec: &TerminalRec, world: &dyn World, cwd: &str) -> Option<(Harness, Vec<String>)> {
     let typed = rec.typed_agent.as_ref().filter(|typed| !typed.resumed)?;
-    let (harness, argv, path) = typed::resume_argv(typed)?;
+    let is_dir = |folder: &str| world.is_dir(&typed::from_cwd(cwd, folder));
+    let (harness, argv, path) = typed::resume_argv(typed, &is_dir)?;
     let there = |path| world.transcript(harness, path) == Some(true);
     path.is_none_or(there).then_some((harness, argv))
 }
@@ -266,7 +267,7 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
     Decision::Respawn(match &rec.kind {
         TermKind::Shell => {
             let cwd = first_dir(world, &[last, start]);
-            match typed(rec, world) {
+            match typed(rec, world, &cwd) {
                 Some((harness, argv)) => Respawn::Typed { harness, argv, cwd },
                 None => Respawn::Shell { cwd },
             }

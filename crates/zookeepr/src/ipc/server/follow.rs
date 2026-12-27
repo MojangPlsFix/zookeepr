@@ -53,6 +53,7 @@ impl Shared {
     fn apply(&self, prefs: &Prefs) -> Result<(), String> {
         let settings = prefs.effective_settings();
         self.usage.switches(settings.usage);
+        self.projects.keep_closed(settings.closed);
         self.setup.sync(settings.resume.harness_hooks);
         match &self.core_file {
             Some(file) => file.update(|record| prefs.store(&mut record.rest)),

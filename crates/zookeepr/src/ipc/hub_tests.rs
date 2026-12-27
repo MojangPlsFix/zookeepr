@@ -546,6 +546,7 @@ fn a_tab_is_watched_while_any_app_shows_it() {
         visible: true,
         focused,
         selected_project: None,
+        selected_worktree: None,
         visible_terminal: Some(TerminalId::from_u32(terminal)),
     };
     hub.set_view(desk, view(1, true));
@@ -583,6 +584,7 @@ fn an_app_that_sleeps_looks_at_nothing() {
         visible: true,
         focused,
         selected_project: None,
+        selected_worktree: None,
         visible_terminal: Some(terminal.clone()),
     };
     hub.set_view(desk, view(&two, false));

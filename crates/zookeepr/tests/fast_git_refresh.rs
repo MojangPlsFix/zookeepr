@@ -33,6 +33,7 @@ fn out(code: i32, stdout: &[u8]) -> ExecOutput {
         stdout_truncated: false,
         stderr_truncated: false,
         elapsed: Duration::from_millis(5),
+        bytes: Vec::new(),
     }
 }
 

@@ -17,7 +17,11 @@ use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
 use crate::model::{StatusView, TermState};
-use crate::notify::{Attention, Notify};
+use crate::notify::{Attention, ClipboardWrite, Notify};
+pub use crate::settings::{
+    AgentSettings, DEFAULT_MAX_PARALLEL_AGENTS, DEFAULT_SCROLLBACK_LINES, DEFAULT_SCROLLBACK_MAX_BYTES, ResumeSettings,
+    Scrollback, Settings, UpdateBeforeResume,
+};
 use crate::update::SessionUpdate;
 
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
@@ -124,6 +128,9 @@ pub enum EventBody {
     /// An agent asks for the user (M3.A11); app-only, like `focus_requested`.
     #[serde(rename = "attention")]
     Attention(Attention),
+    /// A program wrote the clipboard (OSC 52); app-only, to the current app.
+    #[serde(rename = "clipboard")]
+    Clipboard(ClipboardWrite),
     /// Sent only to the current app connection; dropped when none is attached, never queued.
     #[serde(rename = "focus_requested")]
     FocusRequested(FocusRequested),
@@ -153,6 +160,8 @@ pub enum EventBody {
     /// The kept errors changed; app-only. The app reads them with `errors.list`.
     #[serde(rename = "errors")]
     Errors(ErrorsChanged),
+    #[serde(rename = "notes")]
+    Notes { worktree: WorktreeId },
     /// An event this build does not know (additive within a `proto`); receivers ignore it. Never sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -208,117 +217,9 @@ pub struct AppView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_project: Option<ProjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_worktree: Option<WorktreeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible_terminal: Option<TerminalId>,
-}
-
-/// `config.toml` `[terminal] scrollback_lines` default (D23).
-pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;
-/// `config.toml` `[terminal] scrollback_max_bytes` default: 8 MiB (D23).
-pub const DEFAULT_SCROLLBACK_MAX_BYTES: u64 = 8 << 20;
-/// `config.toml` `[resume] max_parallel_agents` default (D41).
-pub const DEFAULT_MAX_PARALLEL_AGENTS: u32 = 2;
-
-/// `core.settings` params: the daemon-relevant keys of `config.toml` (PLAN §`config.toml`, D9). A missing key
-/// takes its `config.toml` default, so every push is complete and replaces the previous one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Settings {
-    /// The `[shell]` entry for this daemon's OS: `"auto"` (D24) or a program path.
-    pub shell: String,
-    /// `[shell_integration] enabled` (D21).
-    pub shell_integration: bool,
-    pub scrollback: Scrollback,
-    pub resume: ResumeSettings,
-    pub agents: AgentSettings,
-    pub usage: UsageSwitches,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            shell: "auto".to_owned(),
-            shell_integration: true,
-            scrollback: Scrollback::default(),
-            resume: ResumeSettings::default(),
-            agents: AgentSettings::default(),
-            usage: UsageSwitches::default(),
-        }
-    }
-}
-
-/// `[terminal] scrollback_lines` / `scrollback_max_bytes` (D23, enforced in the daemon).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Scrollback {
-    pub lines: u32,
-    pub max_bytes: u64,
-}
-
-impl Default for Scrollback {
-    fn default() -> Self {
-        Self {
-            lines: DEFAULT_SCROLLBACK_LINES,
-            max_bytes: DEFAULT_SCROLLBACK_MAX_BYTES,
-        }
-    }
-}
-
-/// `[resume]` (D41).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ResumeSettings {
-    pub enabled: bool,
-    pub max_parallel_agents: u32,
-    /// `[resume] harness_hooks` (User decisions 2026-12-19): the daemon keeps the session hooks of the agents the user
-    /// set up; `false` removes them and lets none in.
-    pub harness_hooks: bool,
-}
-
-impl Default for ResumeSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            max_parallel_agents: DEFAULT_MAX_PARALLEL_AGENTS,
-            harness_hooks: true,
-        }
-    }
-}
-
-/// `[agents]` (D40).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AgentSettings {
-    pub codex_no_daemon: AutoBool,
-    /// `[agents] check_updates` (User decisions 2026-12-22): the daemon asks the harnesses' publishers, at most daily,
-    /// which version is the newest; `false` asks nothing.
-    pub check_updates: bool,
-    /// `[agents] update_before_resume` (User decisions 2026-12-22): whether an outdated agent is updated before its lost
-    /// sessions come back. Absent from an app that cannot ask: they come back at once.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub update_before_resume: Option<UpdateBeforeResume>,
-}
-
-impl Default for AgentSettings {
-    fn default() -> Self {
-        Self {
-            codex_no_daemon: AutoBool::Auto,
-            check_updates: true,
-            update_before_resume: None,
-        }
-    }
-}
-
-/// What happens to an outdated agent before its lost sessions come back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UpdateBeforeResume {
-    /// The app asks, once per start of the core.
-    Ask,
-    Always,
-    /// Also a word a newer build sends: nothing is updated or held back on a guess.
-    #[default]
-    #[serde(other)]
-    Never,
 }
 
 /// A switch that is `"auto"` (decided by a probe), `true` or `false` on the wire.

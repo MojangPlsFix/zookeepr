@@ -3,9 +3,10 @@
 //! the apps' `app.view`s, the 60 s fallback) on the daemon clock and timer thread. IO shell: the
 //! decisions live in `git::{resolve, list, refresh}`; folder projects never reach it (D37). Worktree create, remove
 //! and branch inspection (M2.P1, P6, P9) are in `worktree`, a machine without git and folders that become git projects in
-//! `folders`.
+//! `folders`, the line counts of a status in `lines`.
 
 mod folders;
+mod lines;
 pub(super) mod worktree;
 
 use std::collections::{HashMap, HashSet};
@@ -58,6 +59,8 @@ pub(crate) struct Git {
     adopted: Mutex<HashMap<String, u64>>,
     /// Roots whose last listing caught a `git worktree add` midway and that were asked to list again.
     relisting: Mutex<HashSet<String>>,
+    /// The line counts in flight and the projects too slow to count.
+    counting: Arc<Mutex<lines::Counting>>,
 }
 
 impl Git {
@@ -80,6 +83,7 @@ impl Git {
             mutations: Mutex::default(),
             adopted: Mutex::default(),
             relisting: Mutex::default(),
+            counting: Arc::default(),
         }
     }
 
@@ -93,9 +97,23 @@ impl Git {
         self.shared.get()?.upgrade()
     }
 
+    /// The git the core found, for what reads a worktree outside the refresh.
+    pub(crate) fn runner(&self) -> Runner {
+        Arc::clone(&self.run)
+    }
+
+    /// Refreshes one worktree of the project at `root` and returns once its status is applied, or after a while.
+    pub(crate) fn refresh_worktree(&self, root: &str, worktree: &str) {
+        let (done, applied) = mpsc::channel();
+        self.refresh(root, Scope::worktree(worktree), Some(done));
+        // A refresh that takes longer still applies; nobody waits for it any more.
+        let _ = applied.recv_timeout(script::STEP_TIMEOUT);
+    }
+
     /// The server drains: no git refresh runs from now on ([`Refresher::stop`]).
     pub(super) fn stop(&self) {
         self.refresher.stop();
+        lock(&self.counting).stop();
     }
 
     /// G3 at `root`, run now.
@@ -245,6 +263,9 @@ impl Git {
     /// dropped. Checked under the model lock, which that listing is applied under too.
     fn apply(&self, shared: &Shared, root: &str, outcome: &Outcome, asked: u64) {
         let facts = list::facts(outcome, shared.clock.wall_ms());
+        // A number on screen stays on screen; only a focused window has it counted.
+        let (shown, focused) = (shared.hub.visible_worktrees(), shared.hub.focused_worktrees());
+        let mut to_count = Vec::new();
         let mut guard = shared.projects.lock();
         let Some(model) = guard.as_mut() else { return };
         if self.adoptions(root) != asked {
@@ -281,9 +302,23 @@ impl Git {
                 false
             }
         };
-        for (path, status) in facts.statuses {
+        for (path, mut status) in facts.statuses {
             let Ok(path) = normalize(style, &path) else { continue };
-            let wt = worktree_id(&env, &EnvPath(path));
+            let wt = worktree_id(&env, &EnvPath(path.clone()));
+            if let Some(status) = &mut status
+                && shown.contains(&wt)
+                && lines::dirty(status)
+                && self.counts_lines(root)
+            {
+                // Until it is counted again the count stays as it was.
+                status.lines = model
+                    .workspace()
+                    .worktree_status(wt.as_str())
+                    .and_then(|before| before.lines);
+                if focused.contains(&wt) {
+                    to_count.push((wt.clone(), path));
+                }
+            }
             // A worktree the model does not know (listing failed or raced) keeps nothing.
             if let Ok(done) = model.set_worktree_status(wt.as_str(), status) {
                 events.extend(done.events);
@@ -292,6 +327,10 @@ impl Git {
         // Published under the model lock: a stale record never follows a newer one (`Model::publish`).
         shared.projects.publish(&events);
         drop(guard);
+        // After the status is out: counting never holds it up.
+        for (id, path) in to_count {
+            self.count_lines(root, id, path);
+        }
         shared.terminals.discard(&closed, ExitWait::real(Duration::ZERO));
         if listed {
             lock(&self.listed).insert(root.to_owned());
@@ -466,6 +505,7 @@ impl Git {
                 .collect();
             (focus, unlisted)
         };
+        self.count_selected(shared);
         let mut triggers = lock(&self.triggers);
         let loading = !focus.is_empty() && triggers.focus().is_empty();
         let mut due = triggers.view(shared.clock.mono_ms(), focus);

@@ -25,6 +25,7 @@ impl Action {
             Action::Long { .. } => Admission::Work,
             Action::Terminal { op, .. } if op.launches() => Admission::Work,
             Action::Project { op, .. } if op.mutates() => Admission::Work,
+            Action::Files(_, op, _) if op.writes() => Admission::Work,
             Action::Skill {
                 op: SkillOp::Install(_) | SkillOp::Remove(_),
                 ..

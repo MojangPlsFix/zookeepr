@@ -762,12 +762,20 @@ impl Host for Hub {
         self.to_apps_but(None, body)
     }
 
+    fn to_current_app(&self, body: &EventBody) {
+        self.to_app(body);
+    }
+
     fn set_live(&self, running: &AtomicU32) {
         Hub::set_live(self, running);
     }
 
     fn flush_at(&self, key: u64, at: Instant) {
         self.arm(Deadline::Flush(key), at);
+    }
+
+    fn wake(&self) {
+        self.pulse.bump();
     }
 
     fn wall_ms(&self) -> u64 {

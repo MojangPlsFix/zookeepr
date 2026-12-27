@@ -108,6 +108,65 @@ fn yes() -> bool {
     true
 }
 
+/// `terminal.send_key` [`TerminalSendKey`] → [`TerminalSent`]: keys, encoded by the terminal's own modes.
+pub const TERMINAL_SEND_KEY: &str = "terminal.send_key";
+
+/// `terminal.wait` [`TerminalWait`] → [`TerminalWaited`]: answered when the command running there ends, or a
+/// text appears.
+pub const TERMINAL_WAIT: &str = "terminal.wait";
+
+/// How long, in seconds, a message waits for the user to send or clear the line he is typing before it fails.
+pub const SEND_HOLD_S: u64 = 60;
+
+/// `terminal.send_key` params: key names (`ctrl+c`, `esc`, `up`); `force` sends to a blocked agent, and an Enter
+/// into the user's unfinished line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalSendKey {
+    pub id: TerminalId,
+    pub keys: Vec<String>,
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// `terminal.wait` params: with `text`, until that appears; `timeout_s` as `agent.wait`'s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalWait {
+    pub id: TerminalId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_s: Option<u64>,
+}
+
+/// Why `terminal.wait` returned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitedFor {
+    /// The command running there ended.
+    Command,
+    /// No command runs: the shell is at its prompt. `exit_code` is the last command's.
+    Idle,
+    /// The terminal's program ended.
+    Exit,
+    /// The text appeared.
+    Text,
+    #[serde(other)]
+    Unknown,
+}
+
+/// `terminal.wait` result: `reason` is absent when it timed out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalWaited {
+    pub terminal: TerminalId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<WaitedFor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+    pub timed_out: bool,
+}
+
 /// `terminal.send` params: `enter` (default on) presses Enter after the text; `force` sends to a blocked agent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalSend {

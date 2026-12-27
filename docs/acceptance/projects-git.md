@@ -590,10 +590,10 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M2
 
 #### AC-GIT-18 · Refresh never mutates the repository
-- **Statement:** Over the whole `git_status.rs` and `git_refresh_e2e.rs` suites, the git subcommands invoked by refresh and listing paths are only `--version`, `rev-parse`, `worktree list`, `for-each-ref`, and `status`. These never appear: `fetch`, `gc`, `prune`, `worktree add`, `worktree remove`, `worktree prune`, `branch`, `checkout`, `reset`, `clean`, `stash`, `rev-list --left-right` and `config`.
+- **Statement:** Over the whole `git_status.rs` and `git_refresh_e2e.rs` suites, the git subcommands invoked by refresh and listing paths are only `--version`, `rev-parse`, `worktree list`, `for-each-ref`, and `status`, and for the line count of the dirty worktree selected in a focused window (AC-GIT-28) `diff-index`, `diff-files` and `ls-files`, each with `--no-optional-locks` and `core.fsmonitor=false`, the two comparisons with `--no-ext-diff` and `--no-textconv`. These never appear: `fetch`, `gc`, `prune`, `worktree add`, `worktree remove`, `worktree prune`, `branch`, `checkout`, `reset`, `clean`, `stash`, `rev-list --left-right` and `config`.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/git_refresh_e2e.rs::refresh_runs_read_only_commands`
-- **Source:** D35 (nothing automatic), D34; PLAN §Git command table
+- **Source:** D35 (nothing automatic), D34; PLAN §Git command table; DECISIONS "Files and changes" (agent, 2026-12-27)
 - **Milestone:** M2
 
 #### AC-GIT-19 · Windows: `CREATE_NO_WINDOW` and long paths
@@ -615,6 +615,76 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Verify:** wsl (manual: M5.X3 matrix row "repo in WSL `/mnt/c`")
 - **Test:** `docs/checklists/release-evidence.md` M5.X3 "WSL `/mnt/c` repo"
 - **Source:** D32, D53; M5.X3
+- **Milestone:** M5
+
+#### AC-GIT-22 · What changed, in its groups or against a branch
+- **Statement:** `changes.list` gives staged and unstaged changes with their added and removed lines, new files with their lines, a deleted, renamed (with `old_path`) or binary file as such, a stopped merge as one `conflicted` file, and everything as new on a branch without a commit. Against a branch it compares from the merge base with the files, so that commits others added to that branch do not count; a tag and a branch without common history are compared with as they are, and a name that is no commit is `bad_request`. A changed submodule is one file.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{the_two_groups_with_new_deleted_renamed_and_binary_files, a_stopped_merge_is_one_conflicted_file, an_unborn_branch_has_everything_new, against_a_branch_that_moved_on, a_dirty_submodule_is_one_file, what_it_can_be_compared_with}`
+- **Source:** DECISIONS "Files and changes"
+- **Milestone:** M5
+
+#### AC-GIT-23 · Line endings and spacing
+- **Statement:** Counts and hunks leave out lines that differ in their ending alone. A file whose endings changed names them (`endings`), with 0 added and removed where nothing else changed. With `ignore_spacing` a file that differs in spacing alone is not listed.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{line_endings_are_named_and_never_counted, spacing_can_be_left_out}`
+- **Source:** DECISIONS "Files and changes" (user)
+- **Milestone:** M5
+
+#### AC-GIT-24 · A repository's configuration starts nothing and changes nothing in what is read
+- **Statement:** With a file monitor, an external diff, a text conversion, hooks and settings for prefixes, renames, colours, context and order set in the repository, `changes.list|diff|stage` run none of those programs and answer as without them. Comparing writes no index, also where a file was written again with the same content, which is no change. A `clean` filter applies, as in the status refresh. A name with a newline, one that is not UTF-8 and one that looks like a pathspec pattern stay one file each.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{a_repository_cannot_start_programs_or_change_the_output, a_clean_filter_still_applies, strange_names, comparing_writes_no_index}`
+- **Source:** DECISIONS "Files and changes" (agent)
+- **Milestone:** M5
+
+#### AC-GIT-25 · Hunks, moved lines and bounds
+- **Statement:** `changes.diff` gives hunks with line numbers, marks lines moved between the files asked for, says where a file ends without a line ending, shows a new file as all added, and reads escape sequences and lines that look like headers as text. It never leaves out fewer than four unchanged lines in a row, at any context: between hunks git joins them, at the ends of a file the lines come from its new side. A file or an answer too large is cut and says `more`; the other files keep their diff.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{a_repository_cannot_start_programs_or_change_the_output, the_two_groups_with_new_deleted_renamed_and_binary_files, a_huge_file_leaves_the_others_their_diff}`; `crates/zookeepr/src/changes/patch.rs::tests`; `crates/zookeepr/tests/git_parts.rs::no_gap_is_shorter_than_four_lines`; `crates/zookeepr/src/changes/ends.rs::tests`
+- **Source:** DECISIONS "Files and changes"
+- **Milestone:** M5
+
+#### AC-GIT-26 · Staging changes no file
+- **Statement:** `changes.stage` puts whole files and folders into the index and takes them out again, a renamed file with its old name, also on a branch without a commit; no file of the worktree changes. A path without a change or out of the worktree is `bad_request`.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{staging_moves_between_the_index_and_nothing_else, staging_and_unstaging_on_an_unborn_branch}`
+- **Source:** DECISIONS "Files and changes" (user)
+- **Milestone:** M5
+
+#### AC-GIT-27 · The files of a worktree
+- **Statement:** `files.list` gives one folder, folders first, without `.git`, with what git ignores marked. `files.read` gives text, a picture or says binary, cuts a large file with `more`, and refuses a FIFO, a device and a path out of the worktree without waiting. `files.find` gives at most 100 of the tracked and new files git does not ignore, a match in the name first, and walks a folder without git.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/git_files.rs`; `crates/zookeepr/src/files/path.rs::tests`; `crates/zookeepr/src/files/rank.rs::tests`
+- **Source:** DECISIONS "Files and changes"
+- **Milestone:** M5
+
+#### AC-GIT-28 · The line count of a status
+- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While that window is visible without the focus a refresh keeps the number and counts nothing. A clean worktree and one not selected have no `lines` and run no command for them. A project whose count took more than 1.5 s is not counted again while the core runs.
+- **Verify:** e2e; unit
+- **Test:** `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests`
+- **Source:** DECISIONS "Files and changes" (user; agent, 2026-12-27)
+- **Milestone:** M5
+
+#### AC-GIT-29 · Lines of a file into the index and out
+- **Statement:** `changes.stage` with a `part` moves the chosen changed lines of one file into the index, or out of it, by `git apply --cached` of a patch made from git's bytes of a fresh diff: CRLF, a missing final newline and bytes that are no UTF-8 stay as the file has them, a new, deleted or renamed file in part; no file on disk changes. A diff that no longer fits the file is `conflict` with `stale_diff`; lines beside a difference the view left out (spacing, line endings), and binary files, links and submodules, are refused. `FileDiff.stamp` is absent where nothing can be taken alone.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/git_parts.rs`; `crates/zookeepr/src/changes/part.rs::tests`
+- **Source:** DECISIONS "Files and changes" (user: `+` and `−`, in a second step one block)
+- **Milestone:** M5
+
+#### AC-GIT-30 · Notes on a change
+- **Statement:** The core keeps notes per worktree in `notes.json`: path, side, lines, their code, text and author. Listing finds the lines again by their text nearest to where they were, or says nothing (`at` absent) when they are gone. They survive a restart and go with their worktree; after each change the apps get the event `notes`. At most 200 per worktree (the oldest done gives way), text at most 4096 bytes, 50 lines of code of 500 characters.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/cli_notes.rs`; `crates/zookeepr/src/notes/`
+- **Source:** DECISIONS "Files and changes" (comments in both directions)
+- **Milestone:** M5
+
+#### AC-GIT-31 · The notes go into the agent
+- **Statement:** `changes.send_notes` types the user's draft notes into an agent as one message, by file and line, with the quoted code in a fence it cannot close and without escape or control characters; a note is `sent` only once delivered. An agent that asks something is refused (`target_blocked`); `when:"idle"` waits for the end of its turn, gives up after ten minutes and sends nothing then. `changes.explain` asks an agent the same way to leave notes with `zookeepr changes note`.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/cli_notes.rs::drafts_reach_the_agent_and_only_then_are_sent`; `crates/zookeepr/src/notes/message.rs::tests`
+- **Source:** DECISIONS "Files and changes" (sending, "explain your changes")
 - **Milestone:** M5
 
 ---
@@ -981,7 +1051,8 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 | Decision | AC IDs | Not testable here / notes |
 |---|---|---|
 | D31 | PROJ-05, 07, 09, 11–30, 33; GIT-07, 10; WTREE-13 | "Renaming happens in a small modal", the icon/colour picker, colour tinting and row contents are UI → `docs/ui/`. |
-| D32 | GIT-01–09, 11, 13, 17, 19–21; PROJ-32 | — |
+| D32 | GIT-01–09, 11, 13, 17, 19–21, 24; PROJ-32 | — |
+| "Files and changes in a sidebar" (core) | GIT-22–31 | The sidebar itself is UI → `docs/ui/`; the CLI is in `agents-cli.md`. |
 | D33 | WTREE-01–09, 30; GIT-10 | "same as VS Code's default" is informational and has no criterion. |
 | D33a | WTREE-01, 04, 10–14, 16 | Palette source chooser is UI → `docs/ui/`. |
 | D34 | WTREE-16, 17; GIT-18 | Git hooks enabled by the user's own git config run inside git. They are out of scope, as stated in WTREE-17. |
@@ -1013,6 +1084,10 @@ Every decision in scope has at least one automated criterion. None was left unte
 | `crates/zookeepr/src/git/{version,run,refresh}.rs` (unit `tests` modules) | GIT-06, 12, 13, 14, 15 | M2.G4, M2.G5 |
 | `crates/zookeepr/tests/git_porcelain.rs` + `tests/fixtures/git/` | GIT-07, 08, 09 | M2.G1 |
 | `crates/zookeepr/tests/git_status.rs` | GIT-02, 10, 11, 16 | M2.G4, M2.G6 |
+| `crates/zookeepr/tests/git_changes.rs`, `crates/zookeepr/tests/git_files.rs`, `crates/zookeepr/src/{changes,files}/` (unit `tests` modules) | GIT-22–27 | Alpha 7 |
+| `crates/zookeepr/tests/cli_changes.rs`, `crates/zookeepr/src/ipc/server/git/lines.rs` (unit) | GIT-28 | Alpha 7 |
+| `crates/zookeepr/tests/git_parts.rs`, `crates/zookeepr/src/changes/part.rs` (unit) | GIT-29 | Alpha 7 |
+| `crates/zookeepr/tests/cli_notes.rs`, `crates/zookeepr/src/notes/` (unit `tests` modules) | GIT-30, 31 | Alpha 7 |
 | `crates/zookeepr/tests/git_refresh_e2e.rs` | GIT-14, 15, 18 | M2.G5 |
 | `crates/zookeepr/tests/no_fs_watchers.rs` + `deny.toml` `[bans]` | GIT-17 | M2.G5; bans in M0.B7 |
 | `crates/zookeepr/tests/git_windows.rs` (windows-2025 only) | PROJ-06; GIT-11, 19, 20 | M2.G4, M2.P7 |

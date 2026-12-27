@@ -49,13 +49,30 @@ More commands:
     zookeepr terminal new --worktree W [--title T] [-- argv…]    a shell, or the command after --
     zookeepr terminal new --program NAME         one of the user's own programs (the [[programs]] of config.toml)
     zookeepr terminal send t_… "text" [--no-enter] [--force]
+    zookeepr terminal send-key t_… ctrl+c [esc up enter …] [--force]     press keys: interrupt, answer a menu, quit
+    zookeepr terminal wait t_… [--for TEXT] [--timeout S]     until the running command ends, or TEXT appears
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
     zookeepr terminal rename t_… NAME  |  terminal move t_… PLACE      "" brings the program's title back; 0 is the first tab
     zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
+    zookeepr terminal closed             closed tabs that can be opened again, the last first (the last 20, 7 days)
+    zookeepr terminal reopen [t_…] [--focus]     open one: an agent with its conversation, a shell in its folder
     zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
     zookeepr worktree rename W NAME  |  worktree move W --group G | --order PLACE
     zookeepr worktree remove W [--force] [--delete-branch]
     zookeepr group create|rename|remove ...      folders that group worktrees in the app
+    zookeepr files list [DIR]  |  files find TEXT     one folder of your worktree, or its files by a part of their name
+    zookeepr files open PATH [--line N]          show the user a file in the app
+    zookeepr changes list [--against BRANCH]     the changed files and their lines; `changes bases` lists the branches
+    zookeepr changes show [PATH…] [--against BRANCH]  the changed lines as hunks, of every changed file without a path
+    zookeepr changes stage|unstage PATH…         whole files or folders into the index or out; no file changes
+    zookeepr changes stage|unstage PATH --hunk N      only the Nth block (from 1) that `changes show PATH` lists
+    zookeepr changes open [PATH] [--against BRANCH]   show the user what changed
+    zookeepr changes note PATH:LINE[-LAST] TEXT  a short note on lines of a change, shown to the user beside the diff;
+                                          `--old` for lines as they were, `--staged` or `--against B` as in the list
+    zookeepr changes notes                the notes of your worktree with where their lines are now (`at` absent:
+                                          those lines are gone). The user's are what he wants from you
+    zookeepr changes note-done ID         mark a note of the user's done once you have dealt with it
+    zookeepr changes note-edit ID TEXT  |  changes note-remove ID      your own notes only
     zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
     zookeepr project move P PLACE  |  project remove P [--force]
     zookeepr env add user@server [--name N]      add a Linux server and connect it; `user@server:2222` for a port
@@ -73,9 +90,29 @@ More commands:
                                          run, though they come back at the next start, and with `--no-resume` for good,
                                          so only the user does that
 
+An agent the user typed into a shell tab comes back after a restart of the computer with its session and the options
+of its command line that are safe to repeat (model, effort, profile, added folders, permissions), never a prompt, a
+one-time flag or anything that looks like a key.
+
 `agent wait` returns when an agent ends its turn: `reason` is `done` or `error` (a result), `blocked` (it needs
 a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` counts results. It also returns after
 `--timeout` seconds (110 by default, at most 600) with `timed_out:true`: that is a check-in, wait again.
+
+`terminal wait` answers with `reason`: `command` (it ended; `exit_code` when the shell said it), `idle` (nothing was
+running; `exit_code` is the last command's), `exit` (the terminal's program ended) or `text`. Command ends need the
+shell integration (bash, zsh, fish, PowerShell); without it only `exit` comes. Like `agent wait` it returns
+`timed_out:true` after 110 seconds by default: wait again. So: `terminal send t "cargo test"`, `terminal wait t`,
+`terminal read t`.
+
+A message (`terminal send`, `agent send`, or `send-key … enter`) waits while the user has a half-typed line in that
+terminal, and goes in once he sends or clears it. After 60 seconds it fails with `busy` and nothing was sent: try
+later, or tell him. `--force` would glue it to his line: not yours to use unless he said so.
+
+`files` and `changes` take your worktree unless `--worktree W` names another. Their paths are from that worktree's root,
+as `files list` and `changes list` print them, not from your directory. Without `--against`, `changes` shows what is not
+committed, in the groups `staged` and `unstaged`; with it, what your branch adds since it left that one, committed or
+not. A `more` in an answer says that it holds only a part: ask for fewer paths. `changes` needs a git repository (else
+`not_a_repo`); `files` works in any folder. The two `open` verbs ask the app.
 
 The `env` commands ask the zookeepr app, so it has to run (else `not_available`), and they work only on the computer it
 runs on, not in a terminal on a server. `env add`, `env connect` and `env remove --uninstall` wait for the server, 110
@@ -87,8 +124,8 @@ work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in 
 
 - Never pass `--focus` unless the user asked you to show a tab; new tabs never take focus on their own.
 - Never answer another agent's permission prompt or question. A `blocked` agent is the user's to answer: tell the
-  user, and do not `agent send` into it (zookeepr refuses with `target_blocked` anyway; `--force` is not yours to use).
-- Use `agent wait`, never a sleep loop, to wait for an agent.
+  user, and do not `agent send` or `send-key` into it (zookeepr refuses with `target_blocked`; `--force` is not yours to use).
+- Use `agent wait` and `terminal wait`, never a sleep loop.
 - Spawn helpers you start and wait for yourself with `agent spawn --quiet`: the user gets no notification when they
   are done (blocked and failed still notify). Never for work the user asked to hear about.
 - Never run `agent update` with a name or `--all` unless the user asked: it changes programs the user relies on. When it
@@ -108,7 +145,7 @@ work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in 
 
 Exit 1 carries `error.code`: `bad_request`, `project_not_found`, `worktree_not_found`, `group_not_found`,
 `terminal_not_found`, `not_in_worktree`, `not_in_project` (hint `zookeepr project add <path>`), `ambiguous` (the hint lists the candidates), `conflict`, `busy` (an agent
-is working or blocked: needs `--force`), `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo` (add it
+is working or blocked: needs `--force`; or the user's line is unfinished), `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo` (add it
 with `--folder`; without git on the machine every directory is added as a folder), `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`,
 `locked_worktree`, `is_main_worktree`, `caller_inside` (you run inside the worktree you are removing),
 `git_missing`, `git_too_old`, `git_failed`, `harness_not_found`, `prompt_too_long`, `prompt_unencodable`,

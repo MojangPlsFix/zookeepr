@@ -39,7 +39,8 @@ impl Terminal {
             first -= 1;
         }
         let mut last = at.1;
-        while last - at.1 < rows && self.row_flag(last, WRAP)? {
+        // Below a scroll region a line wraps on the last row itself, and no row follows.
+        while last - at.1 < rows && self.row_flag(last, WRAP)? && self.cell_ref((0, last + 1)).is_some() {
             last += 1;
         }
         let mut line = Line {

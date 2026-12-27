@@ -327,6 +327,10 @@ Each is useful when the ones before it are there.
 1 and 2 can be built at the same time: one is the app, the other the core. **A release needs 1 to 4 and 6.** Without 4 two
 versions fight over one core.
 
+**Built so far** (2026-12-27): 1 and 2. Other than planned: the entry in `config.toml` holds no `system`. The app remembers it while it runs
+and `ssh` says it at every connection, so a computer that starts another system gets the right script. After the app's start
+the first connection to Windows takes one more `ssh`, which ends before the sign-in; only a jump host that asks for a password asks twice then.
+
 ### Tests
 
 - **Pull request**, `windows-2025`: `sshd` is there and running [run]. A script makes a plain user and an administrator with a

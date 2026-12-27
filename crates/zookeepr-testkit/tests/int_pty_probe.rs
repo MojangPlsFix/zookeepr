@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::msg::EventBody;
+use zookeepr_proto::notify::ClipboardWrite;
 use zookeepr_testkit::probe::{DA1_REPLY, field, hex};
 use zookeepr_testkit::{BlockHandle, Hold, Instance, PATIENCE, TestApp, sh_quote, wait_for};
 
@@ -220,9 +221,10 @@ fn probe_attached_still_exactly_one_reply_each() {
 }
 
 #[test]
-fn osc52_write_and_read_ignored() {
+fn osc52_write_reaches_the_app_and_read_is_ignored() {
     // AC-VT-18, AC-SEC-10: a clipboard write and a clipboard read, fenced by DA1: the only bytes back are the DA1
-    // reply, and no stream-0 event comes beyond the terminal's record and activity; detached, then attached.
+    // reply, and the only stream-0 event beyond the terminal's record and activity is the write; detached, then
+    // attached.
     let inst = Instance::builder().build();
     let mut app = TestApp::connect(&inst);
     app.subscribe();
@@ -252,6 +254,11 @@ fn osc52_write_and_read_ignored() {
             app.until("the probe's exit", |a| a.mirror(s).closed.is_some());
         }
         // `terminal.list` above orders every event of the run before its reply.
-        assert_eq!(foreign_events(&app), Vec::<String>::new(), "attached {attached}");
+        let written = EventBody::Clipboard(ClipboardWrite {
+            terminal: id.parse().expect("a terminal id"),
+            text: "hello".to_owned(),
+        });
+        assert_eq!(foreign_events(&app), [format!("{written:?}")], "attached {attached}");
+        app.events.clear();
     }
 }

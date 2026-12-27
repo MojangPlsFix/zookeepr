@@ -427,11 +427,11 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D8; PLAN §Events; ROADMAP M1.T8
 - **Milestone:** M1
 
-#### AC-VT-18 · OSC 52 is ignored in both directions
-- **Statement:** `ESC]52;c;aGVsbG8= BEL` produces no event of any kind on stream 0 and no bytes to the PTY. `ESC]52;c;? BEL` writes no reply to the PTY (checked with `zk-probe`, which expects 0 replies).
-- **Verify:** security
-- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_and_read_ignored`
-- **Source:** D44; PLAN §`zookeepr-vt` usage, §Security; ROADMAP M1.X1
+#### AC-VT-18 · OSC 52 writes the clipboard and is never read
+- **Statement:** `ESC]52;c;aGVsbG8= BEL` produces one `clipboard {terminal, text:"hello"}` event, to the current app, and no bytes to the PTY. `ESC]52;c;? BEL` writes no reply to the PTY (checked with `zk-probe`, which expects 0 replies). Writes to another selection, empty ones, ones that are not base64 or UTF-8 and ones over 1 MiB produce nothing. Several writes within 250 ms send the first at once and then the last; a replay after a restart of the core sends none.
+- **Verify:** unit; security
+- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc52_writes_the_clipboard_and_is_never_read`, `::a_clipboard_write_over_the_limit_is_ignored`; `crates/zookeepr/src/term/coalesce.rs::tests::a_copy_goes_at_once_and_a_burst_of_them_ends_with_the_last`; `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_reaches_the_app_and_read_is_ignored`; `crates/zookeepr/tests/int_pty_windows.rs::osc52_write_and_read_get_no_reply`
+- **Source:** D44 as amended (DECISIONS "Programs may write the clipboard"); ROADMAP M1.X1
 - **Milestone:** M1
 
 #### AC-VT-19 · The unknown-OSC hook is bounded
@@ -530,6 +530,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Verify:** unit
 - **Test:** `crates/zookeepr/src/term/pictures/tests.rs`; `crates/zookeepr/src/term/pictures/limits_tests.rs`; `crates/zookeepr/src/term/pictures/command_tests.rs`; `crates/zookeepr/src/term/pictures/store.rs`
 - **Source:** DECISIONS "Pictures in the terminals" (2026-12-25)
+- **Milestone:** M5
+
+#### AC-VT-33 · The history of a quiet terminal is compressed
+- **Statement:** The history of a terminal that did nothing between two looks of the core (30 s apart) is compressed. Reading it gives back exactly what was there, and it is compressed again afterwards. A core without terminals is not woken for it.
+- **Verify:** unit
+- **Test:** `crates/zookeepr-vt/tests/history.rs::compressed_history_takes_a_fraction_and_reads_back_as_it_was`
+- **Source:** DECISIONS "The history of quiet tabs is compressed"; ROADMAP Alpha 7
 - **Milestone:** M5
 
 ---

@@ -11,9 +11,10 @@ use std::path::Path;
 use clap::builder::PossibleValuesParser;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
+use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
 use zookeepr_proto::msg::TERMINAL_NEW;
-use zookeepr_proto::terminal::TERMINAL_UPDATE;
+use zookeepr_proto::terminal::{TERMINAL_SEND_KEY, TERMINAL_UPDATE, TERMINAL_WAIT};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, UpdateParams, VersionsParams};
 use zookeepr_proto::workspace::{
     PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, ProjectAdd, ProjectRemove, WORKTREE_UPDATE,
@@ -21,6 +22,7 @@ use zookeepr_proto::workspace::{
 
 use super::config::{self, ConfigCmd};
 use super::env::{self, EnvCmd};
+use super::files::{self, ChangesCmd, FilesCmd, Hunks, Show};
 use crate::agent::harness;
 use crate::core::info::VERSION;
 use crate::ipc::client::{CoreCmd, Then};
@@ -66,6 +68,12 @@ pub enum Noun {
     /// Coding agents running in terminals.
     #[command(subcommand)]
     Agent(AgentCmd),
+    /// The files of a worktree: list a folder, find a file, show one in the app.
+    #[command(subcommand)]
+    Files(FilesCmd),
+    /// What changed in a worktree: list it, read the lines, stage whole files, show it in the app.
+    #[command(subcommand)]
+    Changes(ChangesCmd),
     /// The environments of the app: this computer, WSL distros, and Linux servers over SSH.
     #[command(subcommand)]
     Env(EnvCmd),
@@ -259,7 +267,7 @@ pub struct SendArgs {
     /// Do not press Enter after the text.
     #[arg(long)]
     pub no_enter: bool,
-    /// Send even to a blocked agent.
+    /// Send at once: even to a blocked agent, or while the user has an unfinished line there.
     #[arg(long)]
     pub force: bool,
 }
@@ -287,6 +295,25 @@ pub enum TerminalCmd {
     },
     /// Type text into a terminal (bracketed paste), then Enter.
     Send(SendArgs),
+    /// Press keys in a terminal, as the program there reads them: ctrl+c, esc, up, enter, shift+tab, f5, y.
+    SendKey {
+        terminal: String,
+        #[arg(required = true)]
+        keys: Vec<String>,
+        /// Press them even in a blocked agent, or Enter into a line the user has not finished.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Wait until the command running in a terminal ends, or until a text appears in it.
+    Wait {
+        terminal: String,
+        /// Wait for this text: on the screen already, or in the output from now on.
+        #[arg(long = "for", value_name = "TEXT")]
+        text: Option<String>,
+        /// Seconds before returning `timed_out:true` (at most 600).
+        #[arg(long, default_value_t = WAIT_TIMEOUT_S)]
+        timeout: u64,
+    },
     /// Read a terminal's screen and recent scrollback.
     Read {
         terminal: String,
@@ -307,6 +334,15 @@ pub enum TerminalCmd {
         terminal: String,
         #[arg(long)]
         force: bool,
+    },
+    /// List the closed tabs that can be opened again, the last closed first.
+    Closed,
+    /// Open a closed tab again: an agent with its conversation, a shell in its folder.
+    Reopen {
+        /// The id `terminal closed` lists; without one, the last closed tab.
+        terminal: Option<String>,
+        #[arg(long)]
+        focus: bool,
     },
 }
 
@@ -460,6 +496,10 @@ pub enum Plan {
     Wire(Call),
     /// `terminal new --program`: `ask` for its command, then `new` with it.
     Program { ask: Call, new: Call },
+    /// `changes show`: `changes.list`, then `changes.diff` of what was asked for.
+    Show(Show),
+    /// `changes stage|unstage --hunk`: `changes.diff`, then `changes.stage` of those blocks of it.
+    Hunks(Hunks),
     /// A management-envelope command; never autostarts.
     Core(CoreCmd),
     /// `core stop`: the management command, refused without `force` inside a terminal of the core it stops.
@@ -533,6 +573,8 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Group(cmd) => group(cmd, cwd),
         Noun::Terminal(cmd) => terminal(cmd, cwd),
         Noun::Agent(cmd) => agent(cmd, cwd),
+        Noun::Files(cmd) => files::files(cmd),
+        Noun::Changes(cmd) => files::changes(cmd),
         Noun::Env(cmd) => env::plan(cmd, cwd),
         Noun::Config(cmd) => config::plan(cmd),
         Noun::Update(UpdateCmd::Check) => env::update_check(),
@@ -731,10 +773,30 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
         }
         TerminalCmd::List { scope: within } => wire("terminal.list", fields(scope(within))),
         TerminalCmd::Send(args) => send("terminal.send", args),
+        TerminalCmd::SendKey { terminal, keys, force } => {
+            wire(TERMINAL_SEND_KEY, json!({"id": terminal, "keys": keys, "force": force}))
+        }
+        TerminalCmd::Wait {
+            terminal,
+            text: wanted,
+            timeout,
+        } => wire(
+            TERMINAL_WAIT,
+            fields([
+                ("id", Some(Value::String(terminal))),
+                ("text", text(wanted)),
+                ("timeout_s", Some(Value::from(timeout))),
+            ]),
+        ),
         TerminalCmd::Read { terminal, lines } => read("terminal.read", terminal, lines),
         TerminalCmd::Rename { terminal, name } => wire(TERMINAL_UPDATE, json!({"id": terminal, "title": name})),
         TerminalCmd::Move { terminal, order } => wire(TERMINAL_UPDATE, json!({"id": terminal, "order": order})),
         TerminalCmd::Close { terminal, force } => wire("terminal.close", json!({"id": terminal, "force": force})),
+        TerminalCmd::Closed => wire(TERMINAL_CLOSED, json!({})),
+        TerminalCmd::Reopen { terminal, focus } => wire(
+            TERMINAL_REOPEN,
+            fields([("id", text(terminal)), ("focus", Some(Value::Bool(focus)))]),
+        ),
     }
 }
 

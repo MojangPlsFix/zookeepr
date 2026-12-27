@@ -8,6 +8,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
 use zookeepr_proto::notify::Attention;
+use zookeepr_proto::notify::ClipboardWrite;
 
 use super::super::session::{Mark, Sink, VtEvent};
 use super::super::{Facts, Host, Records, Watch};
@@ -265,6 +266,10 @@ pub(super) fn status_changed(id: &TerminalId, status: &AgentStatus, host: &dyn H
 }
 
 impl Sink for Report {
+    fn changed(&self) {
+        self.host.wake();
+    }
+
     fn input_rejected(&self, rejected: InputRejected) {
         self.host.publish(&EventBody::InputRejected(rejected));
     }
@@ -352,6 +357,10 @@ impl Sink for Report {
                 self.update(terminal, |info| info.cwd = cwd);
             }
             VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
+            VtEvent::Clipboard(text) => self.host.to_current_app(&EventBody::Clipboard(ClipboardWrite {
+                terminal: terminal.clone(),
+                text,
+            })),
             VtEvent::Activity => {
                 lock(&self.info).last_active_ms = self.host.wall_ms();
                 if let Some(watch) = &self.watch {

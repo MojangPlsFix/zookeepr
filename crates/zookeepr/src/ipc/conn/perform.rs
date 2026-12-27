@@ -21,7 +21,7 @@ use crate::core::fs_complete;
 use crate::core::list_order::{List, RecordReply};
 use crate::ipc::hub::{ClientId, Work};
 use crate::ipc::server::Shared;
-use crate::ipc::{agent_ops, agent_update, agent_verbs, fs_list, term_ops};
+use crate::ipc::{agent_ops, agent_update, agent_verbs, files_ops, fs_list, term_ops, term_waits};
 use crate::term::attach::Outlet;
 
 fn reply(queue: &ClientQueue, response: Response) -> bool {
@@ -153,11 +153,16 @@ pub(super) fn perform(
             reply(queue, activate_reply(request, shown))
         }
         // Off the reader: the app may connect a server first.
-        Action::Ask(request, AskOp::Ask { by, op, wait }) => {
+        Action::Ask(request, AskOp::Ask { by, op, wait, caller }) => {
             offload((id, request), queue, shared, work, move |shared| {
-                result(request, shared.hub.ask_app(id, by, &op, wait))
+                let answer =
+                    files_ops::for_the_app(shared, op, &caller).and_then(|op| shared.hub.ask_app(id, by, &op, wait));
+                result(request, answer)
             })
         }
+        Action::Files(request, op, caller) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, files_ops::perform(shared, id, *op, &caller))
+        }),
         Action::Ask(request, AskOp::Answer(answer)) => {
             shared.hub.app_answered(id, answer);
             reply(queue, done(request))
@@ -308,8 +313,20 @@ fn terminal(
             drop(work);
             shared.reply_record(id, RecordReply::SpawnedAgent, spawned, None);
         }),
+        // Off the reader: a message waits while the user has an unfinished line there.
         TermOp::Send(params) => offload((id, request), queue, shared, work, move |shared| {
-            result(request, term_ops::send(shared, &params))
+            let app = role == Some(Role::App);
+            let sent = term_waits::deliver(shared, id, &params.id, || term_ops::send(shared, &params, app));
+            result(request, sent)
+        }),
+        TermOp::SendKey(params) => offload((id, request), queue, shared, work, move |shared| {
+            let app = role == Some(Role::App);
+            let sent = term_waits::deliver(shared, id, &params.id, || term_ops::send_key(shared, &params, app));
+            result(request, sent)
+        }),
+        // Off the reader, as `agent wait`.
+        TermOp::Wait(params) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, term_waits::wait(shared, id, &params))
         }),
         // Off the reader: up to 8 MiB decoded and written.
         TermOp::PutFile(params) => offload((id, request), queue, shared, work, move |shared| {
@@ -332,7 +349,9 @@ fn terminal(
             })
         }
         TermOp::AgentSend(params) => offload((id, request), queue, shared, work, move |shared| {
-            result(request, agent_verbs::send(shared, &params))
+            let app = role == Some(Role::App);
+            let sent = term_waits::deliver(shared, id, &params.id, || agent_verbs::send(shared, &params, app));
+            result(request, sent)
         }),
         TermOp::AgentOutput(params) => reply(queue, result(request, agent_verbs::output(shared, &params))),
         // Off the reader: a waiter blocks until the turn ends, its timeout or its client leaves.
@@ -343,6 +362,25 @@ fn terminal(
         // round under way.
         TermOp::Resume(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, shared.resumer.resume_one(shared, &params.id))
+        }),
+        TermOp::Closed => reply(queue, result(request, shared.resumer.closed(shared))),
+        // Off the reader: a resume may wait for the login shell's PATH.
+        TermOp::Reopen(params) => offload((id, request), queue, shared, work, move |shared| {
+            let reopened = shared.resumer.reopen(shared, &params).and_then(|info| {
+                // As `terminal.new`: `focused` says whether the app was asked to show the tab.
+                let focused = params.focus
+                    && shared.hub.ask_focus(&app::focus_requested(
+                        &shared.info.env.id,
+                        None,
+                        None,
+                        Some(info.id.clone()),
+                    ));
+                let mut value =
+                    serde_json::to_value(info).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
+                value["focused"] = Value::Bool(focused);
+                Ok(value)
+            });
+            result(request, reopened)
         }),
         TermOp::ResumeAll => offload((id, request), queue, shared, work, move |shared| {
             result(

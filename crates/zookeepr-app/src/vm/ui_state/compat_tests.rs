@@ -88,7 +88,8 @@ fn every_app_state_file_is_written_back_whole() {
             | StateFile::Programs
             | StateFile::Hooks
             | StateFile::Setup
-            | StateFile::Holder => continue,
+            | StateFile::Holder
+            | StateFile::Notes => continue,
         };
         let old = fixture(file, file.version());
         assert_eq!(

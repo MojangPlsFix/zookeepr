@@ -78,6 +78,8 @@ mod apply;
 mod ask;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
+/// Opening a closed tab again.
+mod closed;
 mod commands;
 /// The banner about problems in `config.toml` (AC-CONFIG-01).
 mod config;
@@ -194,6 +196,8 @@ pub const PROJECT_REMOVE: &str = "project.remove";
 /// Tab and settings actions the root runs once connected.
 const TAB_NEW: &str = "tab.new";
 const TAB_CLOSE: &str = "tab.close";
+const TAB_REOPEN: &str = "tab.reopen";
+const TAB_CLOSED: &str = "tab.closed";
 const TAB_NEXT: &str = "tab.next";
 const TAB_PREV: &str = "tab.prev";
 const TAB_RENAME: &str = "tab.rename";

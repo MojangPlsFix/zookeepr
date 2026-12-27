@@ -1,5 +1,6 @@
 //! The connection to a server up to the protocol's first byte, and its end (DECISIONS "Linux servers over SSH"): one
-//! `ssh` process that runs `assets/ssh-connect.sh`, sends the program where it is missing, and is the bridge then.
+//! `ssh` process that runs `assets/ssh-connect.sh`, sends the program where it is missing, and is the bridge then. On a
+//! server that says it is Windows, another `ssh` runs `assets/ssh-connect.ps1` in its place (`vm/ssh_windows.rs`).
 //! What is sent, what an answer means and why a connection ended is decided in `vm/ssh_{args,deploy,end}.rs`.
 //!
 //! [`Session::connect`] runs on its link's own thread. Everything on this side of `ssh` is a blocking pipe, so one more
@@ -15,13 +16,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use zookeepr_proto::release::Version;
-
-use crate::vm::deploy::{self, Bundle};
+use crate::ssh_errand::{Errand, errand, met, remember};
+use crate::vm::deploy;
 use crate::vm::server::{Destination, End, Server};
 use crate::vm::ssh_args::{self, OLDEST, SshVersion};
-use crate::vm::ssh_deploy::{Answer, Cksum, Listener, Run, Step, command, next, patience, percent, rank, script};
+use crate::vm::ssh_deploy::{Answer, Listener, Step, next, patience, percent};
 use crate::vm::ssh_end::{self, Local, Said, Stage};
+use crate::vm::ssh_windows::{self, System};
 use crate::vm::status::sanitize_msg;
 use crate::wsl_deploy::{self, FileMemo};
 
@@ -67,6 +68,8 @@ pub struct Ssh {
     pub asking: bool,
     /// The bundled `linux/zookeepr`.
     pub bundle: PathBuf,
+    /// The `zookeepr.exe` for a server that runs Windows, with what it needs beside it. Only the app for Windows has it.
+    pub windows: Option<PathBuf>,
     /// The folder there, relative to the home ([`deploy::root`]).
     pub root: String,
     /// This app runs with a `ZOOKEEPR_HOME`: so does the core there, in `root`.
@@ -84,6 +87,7 @@ impl Ssh {
             destination: server.destination.clone(),
             asking,
             bundle,
+            windows: None,
             root: deploy::root(home),
             isolated: home.is_some(),
             known: false,
@@ -125,6 +129,19 @@ struct State {
     config: Option<(Config, bool)>,
     /// Whether stderr is still read.
     reading: bool,
+    /// Whether a thread ends `ssh` when nothing moves.
+    watched: bool,
+    /// What the server was taken for when `ssh` started.
+    taken_for: System,
+    /// What it is, once it said so.
+    is: Option<System>,
+}
+
+/// Why an attempt is over.
+enum Over {
+    /// The server is of this kind, and `ssh` was started for the other. Nobody signed in yet.
+    Other(System),
+    End(End),
 }
 
 /// What `ssh` makes of the user's config for one server (`ssh -G`): a run without the network.
@@ -179,6 +196,9 @@ impl Session {
                 said: Said::default(),
                 config: None,
                 reading: false,
+                watched: false,
+                taken_for: System::default(),
+                is: None,
             }),
             changed: Condvar::new(),
         })
@@ -223,52 +243,69 @@ impl Session {
         self: &Arc<Self>,
         ssh: &Ssh,
         program: &Path,
-        launch: impl FnOnce(Vec<OsString>) -> Command,
+        launch: impl Fn(Vec<OsString>) -> Command,
         mut installing: impl FnMut(u8),
     ) -> Result<Bridge, End> {
         let version = version(program).map_err(End::Ssh)?;
-        let (bundle, crc) = bundle(&ssh.bundle).map_err(|e| no_bundle(&ssh.bundle, &e))?;
         self.state().config = Some((Config::of(ssh, program, version), ssh.asking));
         let id = random_id();
-        let flags = if ssh.isolated {
-            wsl_deploy::allowed_flags()
-        } else {
-            Vec::new()
-        };
-        let text = script(&Run {
-            id: &id,
-            root: &ssh.root,
-            bundle: &bundle,
-            crc,
-            rank: Version::parse(env!("CARGO_PKG_VERSION")).as_ref().map_or(0, rank),
-            isolated: ssh.isolated,
-            known: ssh.known,
-            flags: &flags,
-        });
-        let ours = ssh_args::args(version, &ssh.destination, ssh.asking, &command(&text));
-        let args = ssh.options.iter().cloned().chain(ours.into_iter().map(OsString::from));
-        let (mut stdin, mut stdout) = self
-            .start(launch(args.collect()), ssh.asking)
-            .map_err(|e| End::Ssh(format!("cannot start {}: {e}", program.display())))?;
+        let mut system = met(&ssh.destination);
+        // One that is something else each time is no server to go on with.
+        for _ in 0..2 {
+            let errand = errand(ssh, system, &id)?;
+            let ours = ssh_args::connect_args(version, &ssh.destination, ssh.asking, &errand.command);
+            let args = ssh.options.iter().cloned().chain(ours.into_iter().map(OsString::from));
+            let pipes = self
+                .start(launch(args.collect()), system, ssh.asking)
+                .map_err(|e| End::Ssh(format!("cannot start {}: {e}", program.display())))?;
+            match self.run(&errand, &id, pipes, &mut installing) {
+                Ok((stdin, stdout)) => {
+                    return Ok(Bridge {
+                        stdin,
+                        stdout,
+                        build: errand.build,
+                    });
+                }
+                Err(Over::End(end)) => return Err(end),
+                Err(Over::Other(is)) => {
+                    remember(&ssh.destination, is);
+                    system = is;
+                }
+            }
+        }
+        Err(End::Lost)
+    }
 
+    /// Does `errand` over an `ssh` that was just started: its pipes, where the next byte each way is the protocol's.
+    fn run(
+        &self,
+        errand: &Errand,
+        id: &str,
+        (mut stdin, mut stdout): (ChildStdin, ChildStdout),
+        installing: &mut impl FnMut(u8),
+    ) -> Result<(ChildStdin, ChildStdout), Over> {
+        let len = errand.files.iter().map(|(_, len)| len).sum();
         // A write fails when the other side is gone; why it is gone, its output and its end tell.
-        let _ = stdin.write_all(text.as_bytes());
-        let mut listener = Listener::new(&id);
+        let _ = stdin.write_all(errand.script.as_bytes());
+        let mut listener = Listener::new(id);
         let mut sent = false;
         loop {
             let step = match self.answer(&mut listener, &mut stdout) {
-                Some(answer) => next(sent, answer, bundle.len),
+                Some(answer) => next(sent, answer, len),
                 None => {
-                    self.state().said.printed = listener.printed();
                     drop(stdin);
+                    if let Some(is) = self.mistaken() {
+                        return Err(Over::Other(is));
+                    }
+                    self.state().said.printed = listener.printed();
                     let end = self.end();
-                    return Err(if listener.flooded() { no_script(&listener) } else { end });
+                    return Err(Over::End(if listener.flooded() { no_script(&listener) } else { end }));
                 }
             };
             match step {
                 Step::Send => {
                     self.reached(Stage::Installing);
-                    let _ = self.send(&ssh.bundle, bundle.len, &mut stdin, &mut installing);
+                    let _ = self.send(&errand.files, len, &mut stdin, installing);
                     self.reached(Stage::Checking);
                     sent = true;
                 }
@@ -276,23 +313,38 @@ impl Session {
                     self.reached(Stage::Starting);
                     let what = if sent { "installed" } else { "runs" };
                     tracing::info!(target: "deploy", "deploy[{}] {what} {} in {}", self.label, sanitize_msg(&key), sanitize_msg(&root));
-                    return Ok(Bridge {
-                        stdin,
-                        stdout,
-                        build: bundle.build,
-                    });
+                    return Ok((stdin, stdout));
                 }
                 Step::End(end) => {
                     drop(stdin);
                     self.end();
-                    return Err(end);
+                    return Err(Over::End(end));
                 }
             }
         }
     }
 
+    /// What the server is, when `ssh` was ended because it was taken for something else; then everything is ready for
+    /// another `ssh`.
+    fn mistaken(&self) -> Option<System> {
+        let mut state = self.state();
+        let is = state.is.filter(|&is| is != state.taken_for)?;
+        if let Some(mut child) = state.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        state.said = Said::default();
+        state.moved = Instant::now();
+        Some(is)
+    }
+
     /// Starts `ssh` with the threads that read its stderr and end it when nothing moves.
-    fn start(self: &Arc<Self>, mut command: Command, asking: bool) -> io::Result<(ChildStdin, ChildStdout)> {
+    fn start(
+        self: &Arc<Self>,
+        mut command: Command,
+        system: System,
+        asking: bool,
+    ) -> io::Result<(ChildStdin, ChildStdout)> {
         let mut state = self.state();
         if state.closed {
             return Err(io::Error::other("not wanted any more"));
@@ -306,6 +358,7 @@ impl Session {
         let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         state.child = Some(child);
         state.moved = Instant::now();
+        (state.taken_for, state.is) = (system, None);
         let started = (|| {
             let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
                 return Err(io::Error::other("no stdio pipes"));
@@ -314,8 +367,11 @@ impl Session {
             let session = Arc::clone(self);
             thread("zk-ssh-err").spawn(move || session.read_errors(stderr))?;
             state.reading = true;
-            let session = Arc::clone(self);
-            thread("zk-ssh-quiet").spawn(move || session.watch(asking))?;
+            if !state.watched {
+                let session = Arc::clone(self);
+                thread("zk-ssh-quiet").spawn(move || session.watch(asking))?;
+                state.watched = true;
+            }
             Ok((stdin, stdout))
         })();
         drop(state);
@@ -365,26 +421,35 @@ impl Session {
         None
     }
 
-    /// Sends the `len` bytes of the program at `path`.
-    fn send(&self, path: &Path, len: u64, stdin: &mut ChildStdin, installing: &mut impl FnMut(u8)) -> io::Result<()> {
-        let mut file = File::open(path)?.take(len);
+    /// Sends `files`, which are `len` bytes together.
+    fn send(
+        &self,
+        files: &[(PathBuf, u64)],
+        len: u64,
+        stdin: &mut ChildStdin,
+        installing: &mut impl FnMut(u8),
+    ) -> io::Result<()> {
         let mut buf = vec![0; CHUNK];
         let (mut sent, mut told) = (0, 0);
         installing(0);
-        loop {
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                return stdin.flush();
-            }
-            stdin.write_all(&buf[..n])?;
-            self.state().moved = Instant::now();
-            sent += n as u64;
-            let now = percent(sent, len);
-            if now != told {
-                told = now;
-                installing(now);
+        for (path, len_of) in files {
+            let mut file = File::open(path)?.take(*len_of);
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                stdin.write_all(&buf[..n])?;
+                self.state().moved = Instant::now();
+                sent += n as u64;
+                let now = percent(sent, len);
+                if now != told {
+                    told = now;
+                    installing(now);
+                }
             }
         }
+        stdin.flush()
     }
 
     /// Logs `ssh`'s stderr and keeps its first lines, which say why it failed.
@@ -392,6 +457,15 @@ impl Session {
         let mut reader = BufReader::new(stderr);
         let mut lines = 0;
         while let Some(line) = bounded_line(&mut reader, LINE_MAX) {
+            let line = String::from_utf8_lossy(&line).into_owned();
+            if ssh_windows::is_debug(&line) {
+                if let Some(is) = ssh_windows::system(&line)
+                    && self.is(is)
+                {
+                    return;
+                }
+                continue;
+            }
             lines += 1;
             if lines == LINES_MAX {
                 tracing::warn!(target: "bridge", "bridge[{}] more is left out", self.label);
@@ -399,7 +473,6 @@ impl Session {
             if lines >= LINES_MAX {
                 continue;
             }
-            let line = String::from_utf8_lossy(&line).into_owned();
             if let Some(text) = crate::applog::bridge_line(&self.label, &sanitize_msg(&line)) {
                 tracing::warn!(target: "bridge", "{text}");
             }
@@ -407,6 +480,24 @@ impl Session {
         }
         self.state().reading = false;
         self.changed.notify_all();
+    }
+
+    /// The server says that it `is` this; true when `ssh` was ended for it, before it signed in. Only the first word on it
+    /// counts: what comes later the server's programs can write too.
+    fn is(&self, is: System) -> bool {
+        let mut state = self.state();
+        if state.is.is_some() {
+            return false;
+        }
+        state.is = Some(is);
+        if is == state.taken_for {
+            return false;
+        }
+        if let Some(child) = state.child.as_mut() {
+            let _ = child.kill();
+        }
+        state.reading = false;
+        true
     }
 
     /// Reaps `ssh`, whose output ended or which is not wanted any more, and says why it ended.
@@ -456,14 +547,6 @@ impl Session {
             config.map_or(Local::Unknown, |(config, _)| config.read())
         })
     }
-}
-
-/// Why there is nothing to send.
-fn no_bundle(path: &Path, error: &io::Error) -> End {
-    End::Bundle(match error.kind() {
-        io::ErrorKind::NotFound => format!("{} is missing. Install zookeepr again.", path.display()),
-        _ => error.to_string(),
-    })
 }
 
 /// The end of a connection to something that talks without running the script.
@@ -518,24 +601,6 @@ pub(crate) fn version(program: &Path) -> Result<SshVersion, String> {
         }
         Err(e) => Err(format!("{}: {e}", program.display())),
     }
-}
-
-/// The program at `path` and its `cksum`, read once per file version.
-fn bundle(path: &Path) -> io::Result<(Bundle, u32)> {
-    static CRC: FileMemo<u32> = FileMemo::new();
-    let bundle = wsl_deploy::bundle(path)?;
-    let crc = CRC.get(path, |path| {
-        let mut file = File::open(path)?;
-        let mut buf = vec![0; 256 << 10];
-        let mut sum = Cksum::default();
-        loop {
-            match file.read(&mut buf)? {
-                0 => return Ok(sum.finish(bundle.len)),
-                n => sum.update(&buf[..n]),
-            }
-        }
-    })?;
-    Ok((bundle, crc))
 }
 
 /// Letters and digits that no other connection to the server has: they name its upload, and nothing a login shell prints
@@ -619,6 +684,7 @@ mod tests {
             destination: Destination::new("dev@box").unwrap(),
             asking: false,
             bundle: PathBuf::new(),
+            windows: None,
             root: String::new(),
             isolated: false,
             known: false,

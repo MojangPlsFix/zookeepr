@@ -15,9 +15,10 @@ use zookeepr_proto::msg::{Settings, TerminalKind};
 use super::super::spawn::{self, EnvFacts, Launch, Os, Program, ShellFacts};
 use super::super::{Facts, Relaunch};
 use super::records::{record, upsert};
-use super::{Files, Origin, Terminals, lock, passwd_shell, settings};
+use super::{Files, Origin, PROC, Session, Terminals, lock, passwd_shell, settings};
+use crate::agent::harness::Harness;
 use crate::agent::relaunch::{self, LaunchFile, Wrapped};
-use crate::agent::{relaunch_sys, typed};
+use crate::agent::{options, relaunch_sys, typed};
 
 /// What a starting terminal knows of a hand-typed agent.
 pub(super) struct Start {
@@ -127,6 +128,17 @@ fn wrap(
     })
 }
 
+/// The options of the process in front of `session`, when it runs the harness `typed` names: those its resume repeats
+/// ([`options`]). Read once, when its hook reports.
+fn typed_options(session: &Session, typed: &TypedAgent) -> Option<Vec<String>> {
+    let harness = Harness::from_key(&typed.harness)?;
+    let front = session.front(Path::new(PROC))?;
+    let args = options::arguments(harness, &front.cmdline)?;
+    let cwd = front.cwd.to_string_lossy();
+    let is_dir = |folder: &str| Path::new(&typed::from_cwd(&cwd, folder)).is_dir();
+    Some(options::keep(harness, args, &is_dir))
+}
+
 /// How a terminal's program starts: its argv and environment, shell integration applied, and the environment before that.
 pub(super) struct Launched {
     pub(super) launch: Launch,
@@ -217,6 +229,10 @@ impl Terminals {
     pub fn typed_report(&self, report: &SessionReport) -> Result<(), ErrorBody> {
         let new = typed::validate(report).map_err(|why| ErrorBody::bad_request(why.message()))?;
         let entry = self.find(&report.terminal)?;
+        // An agent tab comes back with the arguments it was spawned with; a typed agent with those of its process.
+        let found = (lock(&entry.info).kind == TerminalKind::Shell)
+            .then(|| typed_options(&entry.session, &new))
+            .flatten();
         let mut info = lock(&entry.info);
         let own = self.rec(&report.terminal).and_then(|rec| match rec.kind {
             TermKind::Agent { harness, session_id } if harness == new.harness => Some(session_id),
@@ -238,7 +254,8 @@ impl Terminals {
                 return Ok(());
             }
         }
-        let kept = typed::accept(info.typed.as_ref(), new).map_err(|why| ErrorBody::bad_request(why.message()))?;
+        let kept =
+            typed::accept(info.typed.as_ref(), new, found).map_err(|why| ErrorBody::bad_request(why.message()))?;
         self.records
             .update(&report.terminal, &mut |rec| typed::show(rec, &kept))?;
         let session = |typed: &TypedAgent| (typed.harness.clone(), typed.session_id.clone(), typed.path.clone());

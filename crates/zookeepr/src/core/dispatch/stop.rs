@@ -3,9 +3,28 @@
 use zookeepr_proto::mgmt::{CoreRestartParams, CoreStopParams, CoreStopResult};
 use zookeepr_proto::msg::Request;
 
-use super::{Action, StopKind, send, stop, to_value};
+use super::{Action, send, stop, to_value};
 use crate::core::info::Live;
 use crate::core::restart;
+
+/// Why the daemon ends (PLAN §Autostart 5); see `core::lifecycle` for what each does to the records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopKind {
+    /// `core.stop`: every program ends; terminals become `Stopped{user}`, or `Lost` to `resume` with the next daemon.
+    /// `for_good`: the other apps are told, so that none starts the next one by itself; `removed`: and that zookeepr
+    /// leaves this computer.
+    Stop {
+        resume: bool,
+        for_good: bool,
+        removed: bool,
+    },
+    /// `core.restart` (also an accepted `if_idle`): terminals become `Lost` and are resumed by the next daemon.
+    Restart,
+    /// SIGTERM: a planned resumable shutdown, like a restart; not `core.stop`.
+    Signal,
+    /// 60 s idle: nothing is live.
+    Idle,
+}
 
 /// `core.stop`.
 pub(super) fn on_stop(req: &Request, live: Live) -> Action {

@@ -27,6 +27,7 @@ pub mod reveal_plan;
 pub mod run_sys;
 pub mod signal;
 pub mod ssh_deploy;
+mod ssh_errand;
 pub mod ssh_hosts;
 pub mod ssh_remove;
 #[cfg(feature = "gui")]
@@ -35,6 +36,8 @@ pub mod tray_sys;
 pub mod ui;
 pub mod update_sys;
 pub mod vm;
+#[cfg(all(feature = "gui", target_os = "linux"))]
+pub mod wake_sys;
 #[cfg(feature = "gui")]
 pub mod watch_sys;
 #[cfg(windows)]

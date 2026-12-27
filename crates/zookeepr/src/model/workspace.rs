@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use zookeepr_proto::closed::{ClosedLimits, ClosedRec};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::ProjectId;
 use zookeepr_proto::model::{
@@ -12,6 +13,7 @@ use zookeepr_proto::model::{
 };
 use zookeepr_proto::statefile::StateFile;
 
+use super::closed;
 use super::names::{unique_name, validate_name};
 use super::path::{PathStyle, base_name, dedupe_key, normalize, resolve};
 use super::worktrees::{Facts, GitRoot};
@@ -29,6 +31,9 @@ pub struct Workspace {
     pub projects: Vec<Project>,
     #[serde(default)]
     pub terminals: Vec<TerminalRec>,
+    /// The tabs closed lately, the last closed last ([`super::closed`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<ClosedRec>,
     /// Whether paths are Windows syntax; a property of the host, never persisted.
     #[serde(skip, default)]
     windows_host: bool,
@@ -89,6 +94,7 @@ impl Workspace {
             env,
             projects: Vec::new(),
             terminals: Vec::new(),
+            closed: Vec::new(),
             windows_host,
             home: String::new(),
             facts: BTreeMap::new(),
@@ -115,7 +121,7 @@ impl Workspace {
 
     /// Whether `other` persists to the same document (runtime git facts aside).
     pub fn same_document(&self, other: &Workspace) -> bool {
-        self.projects == other.projects && self.terminals == other.terminals
+        self.projects == other.projects && self.terminals == other.terminals && self.closed == other.closed
     }
 
     pub fn style(&self) -> PathStyle {
@@ -427,6 +433,20 @@ impl Workspace {
         }
         self.terminals.push(rec);
         Ok(vec![self.upsert(&self.projects[owner])])
+    }
+
+    /// [`Workspace::remove_terminal`] of a tab that is closed at `now_ms`: a note of it is kept within `limits`.
+    pub fn close_terminal(
+        &mut self,
+        id: &TermId,
+        now_ms: u64,
+        limits: ClosedLimits,
+    ) -> Result<Vec<ProjectEvent>, ErrorBody> {
+        let note = closed::note(&self.terminals[self.terminal_index(id)?], now_ms);
+        let events = self.remove_terminal(id)?;
+        self.closed.extend(note);
+        closed::prune(&mut self.closed, now_ms, limits);
+        Ok(events)
     }
 
     /// Drops a terminal record and its place in the tab order; the other tabs keep theirs.

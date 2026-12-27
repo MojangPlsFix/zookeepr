@@ -44,6 +44,7 @@ fn lost_shell() -> TerminalRec {
         ..AgentStatus::default()
     };
     rec.typed_agent = Some(TypedAgent {
+        options: Vec::new(),
         harness: "codex".to_owned(),
         session_id: "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c".to_owned(),
         path: None,

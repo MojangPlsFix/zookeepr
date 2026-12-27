@@ -34,12 +34,13 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, HICON, HMENU, ICONINFO, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
-    SetForegroundWindow, SetMenuDefaultItem, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-    TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_NULL,
-    WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    MF_STRING, MSG, PBT_APMRESUMEAUTOMATIC, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenuEx, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
+use super::net::{self, WM_NETWORK};
 use super::{Icon, Sink, TrayEvent, dark_menu};
 use crate::vm::autostart::{RUN_KEY, RUN_VALUE};
 use crate::vm::close::TrayCommand;
@@ -372,6 +373,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             refresh(hwnd, Why::News);
             0
         }
+        // Every top-level window hears of a resume; `TRUE` answers it.
+        WM_POWERBROADCAST => {
+            if wparam == PBT_APMRESUMEAUTOMATIC as usize {
+                emit(TrayEvent::SystemBack);
+            }
+            1
+        }
+        WM_NETWORK => {
+            emit(TrayEvent::SystemBack);
+            0
+        }
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
             if msg == WM_SETTINGCHANGE {
                 dark_menu::follow();
@@ -471,6 +483,8 @@ pub fn start(mark: DevMark, sink: Sink) -> Result<Tray, String> {
                     return;
                 }
                 let _ = ready_tx.send(Ok(hwnd as usize));
+                // Dropped, and so cancelled, when the loop below ends.
+                let _network = net::Watch::start(hwnd);
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                     TranslateMessage(&msg);

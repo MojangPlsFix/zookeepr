@@ -5,11 +5,11 @@
 use std::time::Duration;
 
 use serde::Deserialize;
-use zookeepr_proto::agent::{Agent, AgentList, AgentWait, AgentWaited};
+use zookeepr_proto::agent::{Agent, AgentList, AgentWait, AgentWaited, WAIT_TIMEOUT_MAX_S};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, Reason, TermKind, TermState};
+use zookeepr_proto::model::{AgentStatus, Reason, TermKind, TermState, Word};
 use zookeepr_proto::msg::{EventBody, RecordKind, TerminalRead, TerminalText};
 use zookeepr_proto::terminal::{TerminalScope, TerminalSend};
 
@@ -63,9 +63,61 @@ pub fn list(shared: &Shared, list: &AgentList, caller: &Caller) -> Result<Vec<Ag
 }
 
 /// `agent.send`: `terminal.send` to an agent.
-pub fn send(shared: &Shared, params: &TerminalSend) -> Result<serde_json::Value, ErrorBody> {
+pub fn send(shared: &Shared, params: &TerminalSend, app: bool) -> Result<serde_json::Value, ErrorBody> {
     shared.terminals.agent_state(&params.id)?;
-    term_ops::send(shared, params)
+    term_ops::send(shared, params, app)
+}
+
+/// Waits until agent `id` is in no turn, for a message that must not reach it in one: at most
+/// [`WAIT_TIMEOUT_MAX_S`] on the daemon clock, and only while client `client` is there.
+///
+/// # Errors
+/// `target_blocked` when it asks something, `not_running`, `timeout`.
+pub fn turn_over(shared: &Shared, client: ClientId, id: &TerminalId) -> Result<(), ErrorBody> {
+    let clock = &shared.clock;
+    let deadline = clock.mono_ms().saturating_add(WAIT_TIMEOUT_MAX_S * 1000);
+    let waiter = Waiter::new(client, vec![id.clone()], deadline);
+    let waiter = shared.hub.wait_begin(waiter).ok_or_else(client_left)?;
+    tracing::debug!(terminal = %id, deadline = waiter.deadline(), "{WATCHING}");
+    shared.holds.before_agent_wait();
+    let over = loop {
+        // Before the state is read: a change after it ends the sleep.
+        let seen = shared.hub.pulse.now();
+        let (_, cancelled) = waiter.take();
+        if cancelled {
+            break Err(client_left());
+        }
+        match shared.terminals.agent_state(id) {
+            Err(err) => break Err(err),
+            Ok(state) if !state.running => {
+                break Err(ErrorBody::new(
+                    ErrorCode::NotRunning,
+                    "the agent ended before its turn did",
+                ));
+            }
+            Ok(state) => match state.status.word {
+                Some(Word::Working) => {}
+                Some(Word::Blocked) => {
+                    break Err(ErrorBody::new(
+                        ErrorCode::TargetBlocked,
+                        "the agent asks something: answer it first",
+                    ));
+                }
+                _ => break Ok(()),
+            },
+        }
+        let now = clock.mono_ms();
+        if now >= waiter.deadline() {
+            break Err(ErrorBody::new(
+                ErrorCode::Timeout,
+                "the agent's turn did not end: nothing was sent",
+            ));
+        }
+        let limit = (!clock.is_virtual()).then(|| Duration::from_millis(waiter.deadline() - now));
+        shared.hub.pulse.wait_past(seen, limit);
+    };
+    shared.hub.wait_end(&waiter);
+    over
 }
 
 /// `agent.output`: `terminal.read` of an agent.

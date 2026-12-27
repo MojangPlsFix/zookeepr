@@ -8,6 +8,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{
     AgentStatus, EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermKind, TermState, TerminalRec,
@@ -331,6 +332,14 @@ impl<I: FnMut() -> u32> Service<I> {
         self.apply(Durability::Sync, |ws, _| Ok(((), ws.remove_terminal(id)?)))
     }
 
+    /// Drops the note of the closed tab `id` that was opened again.
+    pub fn forget_closed(&mut self, id: &TermId) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| {
+            ws.closed.retain(|note| note.terminal.id != *id);
+            Ok(((), Vec::new()))
+        })
+    }
+
     /// Lifecycle transitions (start reconcile, stop, restart, shutdown): every record for which `next` returns a
     /// new state takes it. State changes decide resume eligibility, so they are durable before this returns; on
     /// a failed write neither the file nor the records change. Returns the ids that changed, in record order. A
@@ -527,6 +536,15 @@ impl<I: FnMut() -> u32> Service<I> {
     pub fn forget_terminal(&mut self, id: &TermId) -> Result<Outcome<()>, ErrorBody> {
         let mut next = self.ws.clone();
         let events = next.remove_terminal(id)?;
+        self.swap_in(Durability::Sync, next)?;
+        Ok(Outcome { value: (), events })
+    }
+
+    /// [`Service::forget_terminal`] of a tab that is closed at `now_ms`: the same one write keeps a note of it
+    /// ([`Workspace::close_terminal`]).
+    pub fn close_terminal(&mut self, id: &TermId, now_ms: u64, limits: ClosedLimits) -> Result<Outcome<()>, ErrorBody> {
+        let mut next = self.ws.clone();
+        let events = next.close_terminal(id, now_ms, limits)?;
         self.swap_in(Durability::Sync, next)?;
         Ok(Outcome { value: (), events })
     }

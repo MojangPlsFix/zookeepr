@@ -518,6 +518,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
 | `notify` | `{title?, body}` → `{shown}`; routed to every attached app as a `notify` event tagged with the caller's terminal; `shown:false` (dropped) with no app | CLI |
+| `changes.send_notes` / `changes.explain` | `{worktree, terminal, when:"now"\|"idle"}` → `{notes:[ids]}` / `{}` (`explain` also `against`): the user's draft notes as one message, or the request to leave notes, typed into the agent; `idle` waits for the end of its turn, at most 600 s. Notes become `sent` once delivered. `target_blocked`, `not_an_agent`, `not_running`, `timeout` | app |
 | `usage.show` / `usage.refresh` | `show` = cached readings; `refresh` = long operation, throttled | app (↻, palette), no CLI verb |
 | `usage.claude_statusline` | `{terminal, config_dir?, five_hour?, seven_day?}` → ok | reporter (D48) |
 
@@ -542,6 +543,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
 | `op.done` | `{op, ok\|err}` | final result of a long operation |
 | `usage.changed` | `{env, readings}` | only on change (1 % rounding) |
+| `notes` | `{worktree}`: its notes changed; read them with `changes.notes` | to apps |
 | `core` | `{safe_mode, resuming:[ids], persistence, warnings, updates?:[{harness, name, round, phase:"checking"\|"asking"\|"waiting"\|"updating"\|"failed", from?, to?, sessions?, waiting_for?:[{terminal, title, busy?, returns?, empty?, in_shell?}], error?}]}`; `updates`: the harnesses updated together with their sessions | banners; `Update agents before they resume?`; Agents page |
 
 ### Errors and backpressure
@@ -662,6 +664,7 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `tab.new_opencode` | — | the same for OpenCode; `Ctrl+Shift+6` stays the program's (`Ctrl+^` in Vim) |
 | `program.<name>` | none | a tab of the `[[programs]]` entry of that name (AC-TABS-29) |
 | `tab.close` | `Ctrl+Shift+W` | D12 confirmation rule |
+| `tab.reopen` | `Ctrl+Shift+R` | opens the last closed tab again; `tab.closed` (palette) lists them |
 | `tab.next` / `tab.prev` | `Ctrl+Tab` / `Ctrl+Shift+Tab` | positional, left to right within the worktree, like a browser (D29); no MRU, no second scheme |
 | `tab.move_left` / `tab.move_right` | palette; drag in the strip | persisted tab order (daemon) |
 | `worktree.next` / `worktree.prev` | `Ctrl+Shift+]` / `Ctrl+Shift+[` | visible tree order; German `Ctrl+Shift++` / `Ctrl+Shift+Ü` |
@@ -919,7 +922,7 @@ Agents resume through the harness resume argv with the id of the conversation th
 - Exit codes: 0 ok · 1 command error (including a method deadline, `timeout`) · 2 usage error (clap) · 3 transport error (no socket, refused, **connect timeout**, `sandbox_denied`).
 - IDs opaque `p_…`, `w_…`, `t_…`. Selectors: `<project>` = id \| name; `<worktree>` = id \| `<project>/<branch-or-slug>` \| path \| `current`; `<terminal>` = id \| `current`. Omitted project/worktree default from `ZOOKEEPR_TERMINAL_ID`. Paths are in the caller's environment syntax, relative to its cwd.
 - CLI-created tabs never take focus unless `--focus` (D44); `--focus` sends `focus_requested` to the attached app, and is a no-op (`focused:false`) with no app attached.
-- Deadlines are **per method** and cover the daemon's full bounded execution: 10 s default; 120 s for what may wait for the login shell (20 s) and then for git: `project add`, `worktree list|rename|move`, `terminal new|list`, `agent spawn|list`; `worktree create` 900 s (fetch 10 s + add 600 s and margin); `worktree remove` 760 s (dirty check 30 s + terminal exit 10 s + remove 600 s + branch 10 s, plus margin); `core restart` 30 s; `agent wait` = `--timeout` + 5 s. Long operations return an op id first (see [Protocol › Requests](#requests-stream-0)); if the CLI deadline passes, it exits 1 with `timeout` and `hint:"op op_…: zookeepr status shows the result"` while the daemon finishes the operation.
+- Deadlines are **per method** and cover the daemon's full bounded execution: 10 s default; 120 s for what may wait for the login shell (20 s) and then for git: `project add`, `worktree list|rename|move`, `terminal new|list`, `agent spawn|list`, `files` and `changes`; `worktree create` 900 s (fetch 10 s + add 600 s and margin); `worktree remove` 760 s (dirty check 30 s + terminal exit 10 s + remove 600 s + branch 10 s, plus margin); `core restart` 30 s; `agent wait` and `terminal wait` = `--timeout` + 5 s; `terminal send|send-key` and `agent send` 70 s (60 s of waiting for the user's line). Long operations return an op id first (see [Protocol › Requests](#requests-stream-0)); if the CLI deadline passes, it exits 1 with `timeout` and `hint:"op op_…: zookeepr status shows the result"` while the daemon finishes the operation.
 
 ### Command table
 
@@ -951,9 +954,22 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `env connect <env>` | `[--timeout S=110]` | the `Env`, once connected | as `env add`; `conflict` (hidden) |
 | `env disconnect <env>` / `env hide <env>` | `[--force]` | the `Env` | `busy` (its terminals would end with the connection), `caller_inside` (hiding the caller's own) |
 | `env show <env>` / `env move <env> <order>` | — | the `Env` | `env_not_found` |
+| `files list [<dir>]` | `[--worktree W]` (the caller's when omitted, for every `files` and `changes` verb; paths are from its root) | `files.list` → `{entries:[{name, kind:"dir"\|"file"\|"other", ignored?}], more?}`: one folder, folders first, without `.git` | `path_not_found`, `bad_request` (out of the worktree) |
+| `files find <text>` | `[--worktree W]` | `files.find` → `{paths, partial?}`, at most 100, the best first: tracked and new files by git, a bounded walk without it | — |
+| `files open <path>` | `[--line N] [--focus] [--worktree W]` | `{}` from the app (`app.ask`), which shows the file | `path_not_found`, `not_available` |
+| `changes list` | `[--against BRANCH] [--ignore-spacing] [--worktree W]` | `changes.list` → `{files:[{group:"staged"\|"unstaged"\|"branch", path, old_path?, kind, added?, removed?, endings?}], more?}` | `not_a_repo`, `bad_request` (no such branch) |
+| `changes show [<path>…]` | `[--against BRANCH] [--ignore-spacing] [--context N] [--worktree W]` | `changes.list`, then `changes.diff` of what the paths name → `[{id:{group, path}, hunks, binary?, more?}]` | `bad_request` (nothing changed at a path), `not_a_repo` |
+| `changes bases` | `[--worktree W]` | `changes.bases` → `{usual?, branches}` | `not_a_repo` |
+| `changes stage <path>…` / `changes unstage <path>…` | `[--hunk N]… [--worktree W]` | `changes.stage` → `{}`; whole files or folders, `git add -A` / `git reset`; with `--hunk` blocks of one file (`changes.diff`, then `git apply --cached` of those lines); no file on disk changes; the status is refreshed first | `bad_request` (nothing changed at a path, or lines that cannot be taken alone), `conflict` (`stale_diff`: the file changed), `not_a_repo`, `git_failed` |
+| `changes open [<path>]` | `[--against BRANCH] [--focus] [--worktree W]` | `{}` from the app (`app.ask`), which shows the changes | `not_a_repo`, `bad_request`, `not_available` |
+| `changes note <path>:<line>[-<last>] <text>…` | `[--old] [--staged \| --against BRANCH] [--worktree W]` | `changes.note_add` → the note `{id, path, group, side, first, last, code, text, author, state, at}`; the core reads the lines. From an agent's terminal it is the agent's (`sent`), else the user's `draft` | `bad_request` (no such lines, empty or too long text, 200 notes), `path_not_found`, `not_a_repo` |
+| `changes notes` | `[--worktree W]` | `changes.notes` → `{notes:[…]}` by file and line, `at` where the lines are now, absent when gone | `not_a_repo` |
+| `changes note-edit <id> <text>…` / `changes note-remove <id>` / `changes note-done <id>` | `[--worktree W]` | `changes.note_edit` / `changes.note_remove` / `changes.note_mark` → `{}`; an agent edits and removes its own only, and marks the user's `done` | `bad_request` (no such note), `conflict` (not the agent's) |
 | `terminal new` | `[--worktree W \| --cwd DIR] [--title T] [--focus] [--program NAME \| -- argv…]` | `Terminal {id, title, env, project?, worktree?, cwd, kind, harness?, running, exit_code?, persistence, focused}` (no argv = shell) | `worktree_not_found`, `spawn_failed` |
 | `terminal list` | `[--project P \| --worktree W]` | `[Terminal]` in tab order | — |
-| `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter 100 ms after the text reached the PTY (≥ 50 ms as the program sees it; 50 ms for delivery and scheduler jitter under load) | `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
+| `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter 100 ms after the text reached the PTY (≥ 50 ms as the program sees it; 50 ms for delivery and scheduler jitter under load) . With Enter it waits while the user has an unfinished line in that terminal (at most 60 s; the app's own sends never wait) | `busy` (his line stayed unfinished; `--force` sends at once), `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
+| `terminal send-key <t> <key>…` | `[--force]` | `{sent:bytes}`; `ctrl+c`, `esc`, arrows, `enter`, `tab`, `backspace`, `pageup`/`pagedown`, `home`/`end`, `f1`…`f24`, one character, each with `ctrl+`/`alt+`/`shift+`; encoded by the terminal's modes (DECCKM, kitty, `modifyOtherKeys`, win32-input). An `enter` waits for the user's line as `terminal send` does | `terminal_not_found`, `bad_request` (no such key), `target_blocked`, `not_running`, `busy` |
+| `terminal wait <t>` | `[--for TEXT] [--timeout S=110]` (at most 600) | `{terminal, reason?:"command"\|"idle"\|"exit"\|"text", exit_code?, signal?, timed_out}`; without `--for`: the end of the running command (shell integration: OSC 133) with its code, `idle` with the last code at an empty prompt, else the program's end; with `--for`: the text on the screen already or in later output, or the program's end | `terminal_not_found`, `not_running`, `bad_request` |
 | `terminal read <t>` | `[--lines N=60, max 2000]` | `{terminal, cols, rows, alt_screen, cursor:[x,y], text}` from the daemon VT | `terminal_not_found` |
 | `terminal rename <t> <name>` / `terminal move <t> <order>` | — | `{}`; an empty name brings the program's title back; the order counts within the worktree | `terminal_not_found` |
 | `terminal close <t>` | `[--force]` | `{closed}` (kills the process tree, removes the tab) | `busy` (agent working/blocked, needs `--force`) |
@@ -1094,7 +1110,7 @@ pub struct Reading {
 |---|---|---|---|---|
 | `config.toml` (app) | `$XDG_CONFIG_HOME/zookeepr/` | — | `%APPDATA%\zookeepr\` | `<h>/config/` |
 | `ui.json`, `app-errors.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
-| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `notes.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
 | `core.sock`, reporter stamps `sl-<terminal>` | `$ZOOKEEPR_SOCKET` › `$XDG_RUNTIME_DIR/zookeepr/` (owned by us, 0700, **not under `/mnt/wslg`**) › `$XDG_STATE_HOME/zookeepr/run/` (owner-checked 0700); a running core or PTY holder keeps the instance in the run dir it was started with (`core.json.run_dir`) | same rule; anything under `/mnt/wslg` is rejected even if owner/mode checks pass (D45) | `%LOCALAPPDATA%\zookeepr\run\` | `<h>/run/` |
 | versioned core | `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/` | `~/.local/share/zookeepr/core/<ver>-<hash8>/` + `bin/zookeepr` link (D54) | `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\` | `<h>/core/` (WSL: `$HOME/.zookeepr-home/<hash8 of full Windows path>/core/`) |
 | skill stubs (D47) | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | same, distro home | `%USERPROFILE%\.claude\…`, `%USERPROFILE%\.agents\…` | `<h>/skills/{claude,agents}/` |
@@ -1230,6 +1246,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `<run>/h-<key>.json` | 1 (none: 1) | the core that starts a holder → the holder and every later core | reads `token`, which never changes, and ignores the rest; never rewrites | the same |
 | `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
 | `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
+| `notes.json` (+`.bak`) | 1 | core → next core | starts without notes, keeps new ones in memory and never writes the file | ladder |
 | `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 

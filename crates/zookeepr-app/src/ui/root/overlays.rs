@@ -8,6 +8,7 @@ use super::{RootEvent, RootView, not_connected};
 use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
 use crate::ui::skills::SkillsEvent;
+use crate::vm::closed_tabs;
 use crate::vm::errors::Command as ErrorsCommand;
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
@@ -112,6 +113,10 @@ impl RootView {
 
     /// A chosen palette row that is not an action: a worktree jump or a program for a new tab.
     pub(super) fn pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(tab) = closed_tabs::of_row(key) {
+            self.reopen_tab(Some(tab), window, cx);
+            return true;
+        }
         if let Some(worktree) = jump::worktree_of(key) {
             self.open_worktree(worktree, window, cx);
             return true;

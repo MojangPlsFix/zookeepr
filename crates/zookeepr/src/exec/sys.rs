@@ -295,10 +295,15 @@ fn execute(req: &ExecRequest) -> Result<ExecOutput, ExecError> {
     };
     let (stdout, stdout_truncated) = snapshot(&out);
     let (stderr, stderr_truncated) = snapshot(&err);
+    let bytes = match &out {
+        Some((kept, _)) if req.keep_bytes => lock(kept).kept().to_vec(),
+        _ => Vec::new(),
+    };
     Ok(ExecOutput {
         code: status.code(),
         stdout,
         stderr,
+        bytes,
         stdout_truncated,
         stderr_truncated,
         elapsed,
