@@ -31,7 +31,7 @@ mod upgrade;
 use std::hash::{BuildHasher as _, RandomState};
 use std::io::{BufReader, BufWriter, Write as _};
 use std::process::{ChildStdin, ChildStdout};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, LazyLock};
 use std::thread;
@@ -137,6 +137,7 @@ pub struct Incoming {
 pub struct Wire {
     tx: Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
+    wheel: Arc<AtomicBool>,
 }
 
 impl Wire {
@@ -144,6 +145,7 @@ impl Wire {
         Wire {
             tx,
             queued: Arc::default(),
+            wheel: Arc::default(),
         }
     }
 
@@ -207,9 +209,19 @@ impl Wire {
         self.input(stream, Kind::Data, bytes);
     }
 
-    /// As [`Self::data`], for input the user did not type.
+    /// As [`Self::data`], for input the user did not type; typed, as far as a core knows that has no frame for it.
     pub fn wheel(&self, stream: u32, bytes: &[u8]) {
-        self.input(stream, Kind::Wheel, bytes);
+        let kind = if self.wheel.load(Ordering::Relaxed) {
+            Kind::Wheel
+        } else {
+            Kind::Data
+        };
+        self.input(stream, kind, bytes);
+    }
+
+    /// Whether the core of this link knows [`Kind::Wheel`] (`welcome.features`).
+    pub fn takes_wheel(&self, takes: bool) {
+        self.wheel.store(takes, Ordering::Relaxed);
     }
 
     fn input(&self, stream: u32, kind: Kind, bytes: &[u8]) {

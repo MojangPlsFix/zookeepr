@@ -3132,3 +3132,13 @@ From the review of this wave.
 - **`terminal wait`** for a command still ends with the first command that ends. Telling a second command sent ahead
   from an answer to a running program is not possible from shell marks, and a guess could hang.
 - **`send-key ctrl+j`** counts as Enter.
+
+## A new app on the core of the release before (agent, 2026-12-27)
+
+After an update the core runs on until it is restarted. A wheel frame it did not know ended the connection.
+
+- **What the app sends that alpha 6 does not have** is listed in `zookeepr_proto::since` with the feature of
+  `welcome.features` it needs: files and changes, comments, closed tabs, the wheel frame. Without the feature it is not
+  sent and not offered; the wheel goes as plain input, as alpha 6's app sent it.
+- **Checked nightly** against the released binary: every method it does not know must be in that list or be the
+  command line's alone, a new frame kind fails a test, and the app's connection is run on the released core.
