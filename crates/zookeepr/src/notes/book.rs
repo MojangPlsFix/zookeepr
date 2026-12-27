@@ -243,6 +243,7 @@ mod tests {
     fn text_is_cleaned_and_bounded() {
         assert_eq!(text(" a\x1b[31mb\x07\n").unwrap(), "ab");
         assert!(text(" \n ").is_err());
+        assert!(text(&"x".repeat(MAX_NOTE_TEXT)).is_ok());
         assert!(text(&"x".repeat(MAX_NOTE_TEXT + 1)).is_err());
     }
 }

@@ -406,6 +406,16 @@ mod tests {
             built(TWO, &[block(Some((2, 2)), None)], Way::Unstage).unwrap(),
             format!("{head}@@ -1,4 +1,3 @@\n a\n-b\n B\n c\n")
         );
+        // The index has the new side: the later hunk's old place follows what the earlier one takes out.
+        assert_eq!(
+            built(
+                TWO,
+                &[block(None, Some((2, 2))), block(None, Some((11, 11)))],
+                Way::Unstage
+            )
+            .unwrap(),
+            format!("{head}@@ -1,2 +1,3 @@\n a\n+B\n c\n@@ -9,2 +10,3 @@\n j\n+k\n l\n")
+        );
         assert_eq!(
             built(TWO, &[block(None, Some((1, 1)))], Way::Stage),
             Err(Refused::Nothing)
@@ -426,6 +436,79 @@ mod tests {
             built(gone, &[block(Some((2, 2)), None)], Way::Stage)
                 .unwrap()
                 .ends_with("@@ -1,2 +1,1 @@\n x\n-y\n")
+        );
+    }
+
+    #[test]
+    fn the_newline_a_view_does_not_show_hides_nothing() {
+        let truth = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,3 @@\n\
+                     -a\n-b\n\\ No newline at end of file\n+z\n+b\n+c\n";
+        let shown = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,3 @@\n-a\n+z\n b\n+c\n";
+        let patch = build(
+            truth.as_bytes(),
+            shown.as_bytes(),
+            &[block(None, Some((3, 3)))],
+            Way::Stage,
+        )
+        .unwrap();
+        assert!(
+            String::from_utf8(patch)
+                .unwrap()
+                .ends_with("@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n")
+        );
+    }
+
+    #[test]
+    fn a_line_left_out_on_either_side_alone_refuses() {
+        let head = "diff --git a/f b/f\n--- a/f\n+++ b/f\n";
+        for (truth, shown, wanted) in [
+            (
+                "@@ -1,2 +1 @@\n-a\n-b\n+B\n",
+                "@@ -2 +1 @@\n-b\n+B\n",
+                block(Some((2, 2)), None),
+            ),
+            (
+                "@@ -1 +1,2 @@\n-b\n+B\n+x\n",
+                "@@ -1 +1 @@\n-b\n+B\n",
+                block(None, Some((1, 1))),
+            ),
+        ] {
+            let (truth, shown) = (format!("{head}{truth}"), format!("{head}{shown}"));
+            let built = build(truth.as_bytes(), shown.as_bytes(), &[wanted], Way::Stage);
+            assert_eq!(built, Err(Refused::Hidden), "{truth}");
+        }
+    }
+
+    #[test]
+    fn only_the_last_line_of_a_side_lacks_its_newline() {
+        let lines = |spec: &[(u8, bool)]| -> Vec<Line<'static>> {
+            let texts: [&[u8]; 3] = [b"a", b"b", b"c"];
+            spec.iter()
+                .zip(texts)
+                .map(|(&(tag, bare), text)| Line { tag, text, bare })
+                .collect()
+        };
+        let settled = |spec: &[(u8, bool)]| -> Vec<(u8, bool)> {
+            settle_ends(lines(spec))
+                .iter()
+                .map(|line| (line.tag, line.bare))
+                .collect()
+        };
+        // Last of both sides, or of its own: it stays as it is.
+        assert_eq!(settled(&[(b' ', true)]), [(b' ', true)]);
+        assert_eq!(settled(&[(b'-', true), (b'+', true)]), [(b'-', true), (b'+', true)]);
+        assert_eq!(settled(&[(b'+', true), (b'-', false)]), [(b'+', true), (b'-', false)]);
+        // No longer the last: it gets its newline.
+        assert_eq!(settled(&[(b'-', true), (b'-', false)]), [(b'-', false), (b'-', false)]);
+        assert_eq!(settled(&[(b'+', true), (b'+', false)]), [(b'+', false), (b'+', false)]);
+        // Unchanged, but the last of one side alone.
+        assert_eq!(
+            settled(&[(b' ', true), (b'+', false)]),
+            [(b'-', true), (b'+', false), (b'+', false)]
+        );
+        assert_eq!(
+            settled(&[(b' ', true), (b'-', false)]),
+            [(b'-', false), (b'+', true), (b'-', false)]
         );
     }
 

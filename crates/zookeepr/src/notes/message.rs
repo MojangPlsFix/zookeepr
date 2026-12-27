@@ -180,6 +180,26 @@ mod tests {
     }
 
     #[test]
+    fn a_message_is_filled_to_its_bound_and_no_further() {
+        let long = |n: usize| "w".repeat(n);
+        let first = placed("a", 1, "x", &long(70_000));
+        let used = compose(&mut [first.clone()]).0.len();
+        let empty = compose(&mut [placed("a", 2, "x", "")]).0.len() - HEADER.len();
+        for (over, fit) in [(0, 2), (1, 1)] {
+            let second = placed("a", 2, "x", &long(MAX_MESSAGE - used - empty + over));
+            assert_eq!(compose(&mut [first.clone(), second]).1.len(), fit, "{over} over");
+        }
+        assert_eq!(MAX_MESSAGE, 131_072);
+    }
+
+    #[test]
+    fn a_string_sequence_ends_at_its_terminator_only() {
+        for sequence in ["\x1b]0;a\\b\x07", "\x1b]8;;u\x1b\\", "\x1bP1;2\\q\x1b\\"] {
+            assert_eq!(clean(&format!("1{sequence}2")), "12", "{sequence:?}");
+        }
+    }
+
+    #[test]
     fn lines_gone_and_old_lines_say_so() {
         let mut note = placed("new", 3, "gone", "t");
         note.note.side = Side::Old;
