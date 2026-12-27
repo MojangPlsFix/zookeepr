@@ -1,9 +1,9 @@
 //! The line count of a worktree's status (`+13 −6`, [`GitStatus::lines`]): counted only for the dirty worktree the user
 //! has selected in a focused window and kept while that window is visible, the number `changes.list` against the last commit adds up to. The status is published
 //! first; the count follows on a thread of its own, one per worktree at a time. A project whose count took too long is
-//! not counted again while this daemon runs, as a slow status scan stops listing untracked files.
+//! left alone for a pause ([`retry_after`]), as a slow status scan stops listing untracked files for one.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ use zookeepr_proto::model::{GitStatus, LineCount, ProjectKind};
 
 use super::{Git, Shared, lock};
 use crate::changes;
-use crate::git::refresh::SLOW_STATUS;
+use crate::git::refresh::{SLOW_STATUS, retry_after};
 use crate::git::view::View;
 
 /// No git of a count runs past this.
@@ -24,8 +24,8 @@ const LIMIT: Duration = Duration::from_secs(4);
 pub(super) struct Counting {
     /// Worktree paths being counted; `true` once asked again meanwhile.
     running: HashMap<String, bool>,
-    /// Roots of the projects a count was too slow for.
-    slow: HashSet<String>,
+    /// By project root: until when it is not counted, after a count of it took too long.
+    slow: HashMap<String, Instant>,
     stopped: bool,
 }
 
@@ -34,9 +34,13 @@ impl Counting {
         self.stopped = true;
     }
 
+    fn paused(&self, root: &str, now: Instant) -> bool {
+        self.slow.get(root).is_some_and(|&until| now < until)
+    }
+
     /// Whether a count of the worktree at `path` of the project at `root` is to be started now.
-    fn begin(&mut self, root: &str, path: &str) -> bool {
-        if self.stopped || self.slow.contains(root) {
+    fn begin(&mut self, root: &str, path: &str, now: Instant) -> bool {
+        if self.stopped || self.paused(root, now) {
             return false;
         }
         if let Some(again) = self.running.get_mut(path) {
@@ -48,17 +52,19 @@ impl Counting {
     }
 
     /// A count that took `took` ended: whether its number is good.
-    fn ended(&mut self, root: &str, took: Duration) -> bool {
+    fn ended(&mut self, root: &str, took: Duration, now: Instant) -> bool {
         let good = took <= SLOW_STATUS;
-        if !good {
-            self.slow.insert(root.to_owned());
+        if good {
+            self.slow.remove(root);
+        } else {
+            self.slow.insert(root.to_owned(), now + retry_after(took));
         }
         good
     }
 
     /// Whether the worktree at `path` is counted once more, for what was asked meanwhile.
-    fn again(&mut self, root: &str, path: &str) -> bool {
-        let again = !self.stopped && !self.slow.contains(root) && self.running.get(path) == Some(&true);
+    fn again(&mut self, root: &str, path: &str, now: Instant) -> bool {
+        let again = !self.stopped && !self.paused(root, now) && self.running.get(path) == Some(&true);
         if again {
             self.running.insert(path.to_owned(), false);
         } else {
@@ -76,15 +82,15 @@ pub(super) fn dirty(status: &GitStatus) -> bool {
 }
 
 impl Git {
-    /// Whether the project at `root` is still counted.
+    /// Whether the project at `root` is counted now.
     pub(super) fn counts_lines(&self, root: &str) -> bool {
-        !lock(&self.counting).slow.contains(root)
+        !lock(&self.counting).paused(root, Instant::now())
     }
 
     /// Counts the worktree `id` at `path` of the project at `root` in the background and puts the number into its status.
     pub(super) fn count_lines(&self, root: &str, id: WorktreeId, path: String) {
         let Some(weak) = self.shared.get().cloned() else { return };
-        if !lock(&self.counting).begin(root, &path) {
+        if !lock(&self.counting).begin(root, &path, Instant::now()) {
             return;
         }
         let (run, counting, root) = (Arc::clone(&self.run), Arc::clone(&self.counting), root.to_owned());
@@ -101,11 +107,11 @@ impl Git {
                     .inspect_err(|err| tracing::debug!(worktree = %at, error = %err.message, "cannot count lines"))
                     .ok();
                 // One that took too long shows no number: the next would be as slow.
-                let good = lock(&counting).ended(&root, started.elapsed());
+                let good = lock(&counting).ended(&root, started.elapsed(), Instant::now());
                 if let Some(shared) = weak.upgrade() {
                     shared.git.set_lines(&shared, &id, lines.filter(|_| good));
                 }
-                if !lock(&counting).again(&root, &at) {
+                if !lock(&counting).again(&root, &at, Instant::now()) {
                     return;
                 }
             }
@@ -165,22 +171,28 @@ impl Git {
 mod tests {
     use super::*;
 
-    /// One count of a worktree at a time, once more for what came meanwhile, and none after a slow one.
+    /// One count of a worktree at a time, once more for what came meanwhile, and none for a while after a slow one.
     #[test]
-    fn a_slow_project_is_counted_no_more() {
+    fn a_slow_project_is_left_alone_for_a_pause() {
         let mut counting = Counting::default();
-        assert!(counting.begin("/p", "/p/w"));
-        assert!(!counting.begin("/p", "/p/w"), "already at it");
-        assert!(counting.again("/p", "/p/w"));
-        assert!(!counting.again("/p", "/p/w"), "nothing came meanwhile");
-        assert!(counting.begin("/p", "/p/w"));
-        assert!(!counting.begin("/p", "/p/w"));
-        assert!(!counting.ended("/p", SLOW_STATUS + Duration::from_millis(1)));
-        assert!(!counting.again("/p", "/p/w"), "also not for what came meanwhile");
-        assert!(!counting.begin("/p", "/p/other"));
-        assert!(counting.begin("/q", "/q"));
-        assert!(counting.ended("/q", SLOW_STATUS));
+        let now = Instant::now();
+        assert!(counting.begin("/p", "/p/w", now));
+        assert!(!counting.begin("/p", "/p/w", now), "already at it");
+        assert!(counting.again("/p", "/p/w", now));
+        assert!(!counting.again("/p", "/p/w", now), "nothing came meanwhile");
+        assert!(counting.begin("/p", "/p/w", now));
+        assert!(!counting.begin("/p", "/p/w", now));
+        let took = SLOW_STATUS + Duration::from_millis(100);
+        assert!(!counting.ended("/p", took, now));
+        assert!(!counting.again("/p", "/p/w", now), "also not for what came meanwhile");
+        let later = now + retry_after(took);
+        assert!(!counting.begin("/p", "/p/other", later - Duration::from_millis(1)));
+        assert!(counting.begin("/q", "/q", now));
+        assert!(counting.ended("/q", SLOW_STATUS, now));
+        assert!(counting.begin("/p", "/p/w", later), "tried again");
+        assert!(counting.ended("/p", SLOW_STATUS, later));
+        assert!(!counting.paused("/p", now), "one quick count ends the pause");
         counting.stop();
-        assert!(!counting.begin("/r", "/r"));
+        assert!(!counting.begin("/r", "/r", now));
     }
 }
