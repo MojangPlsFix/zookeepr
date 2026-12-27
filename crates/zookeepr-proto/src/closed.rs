@@ -25,7 +25,7 @@ impl Default for ClosedLimits {
     }
 }
 
-/// The note `workspace.json` keeps of a closed tab: its record without its program, status and prompt.
+/// The note `tabs.json` keeps of a closed tab: its record without its program, status and prompt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClosedRec {
     pub closed_ms: u64,

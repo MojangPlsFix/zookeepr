@@ -1258,6 +1258,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
 | `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
 | `notes.json` (+`.bak`) | 1 | core → next core | starts without notes, keeps new ones in memory and never writes the file | ladder |
+| `tabs.json` (+`.bak`) | 1 | core → next core | starts without closed tabs and typed options and never writes the file | ladder |
 | `ui.json` (+`.bak`) | 3 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 

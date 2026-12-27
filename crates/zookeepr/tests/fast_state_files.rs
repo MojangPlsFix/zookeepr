@@ -13,6 +13,7 @@ use zookeepr::agent::update::store::{self as answers, VersionsFile};
 use zookeepr::core::startup::{CORE_VERSION, CoreRecord};
 use zookeepr::errors::Files;
 use zookeepr::ipc::holder;
+use zookeepr::model::tabs_file::{self, Tabs};
 use zookeepr::model::{OpenError, Service, random_ids};
 use zookeepr::notes;
 use zookeepr::resume::program;
@@ -150,6 +151,14 @@ fn next_write(file: StateFile, old: &[u8]) -> Vec<u8> {
             shelf.open(&Env::system(), &path);
             shelf.change(|_| Ok(())).unwrap();
             fs::read(path).unwrap()
+        }
+        StateFile::Tabs => {
+            // It is read beside the records it belongs to.
+            let records = fixture(StateFile::Workspace, StateFile::Workspace.version());
+            let path = dir.put("workspace.json", &records);
+            dir.put(tabs_file::FILE, old);
+            let service = open_workspace(path).expect("opens");
+            to_bytes(&Tabs::of(service.workspace())).unwrap()
         }
         StateFile::Ui | StateFile::EnvSnapshot => unreachable!("the app's"),
     }

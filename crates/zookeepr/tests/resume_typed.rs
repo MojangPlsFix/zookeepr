@@ -28,6 +28,15 @@ fn record(inst: &Instance, t: &str) -> Value {
         .unwrap_or_else(|| panic!("no record {t}"))
 }
 
+/// The options kept for the agent typed into `t`, which `workspace.json` does not hold.
+fn kept_options(inst: &Instance, t: &str) -> Value {
+    let tabs = inst.tabs_json().unwrap_or_default();
+    let kept = tabs["options"]
+        .as_array()
+        .and_then(|all| all.iter().find(|held| held["id"] == t));
+    kept.map(|held| held["options"].clone()).unwrap_or_default()
+}
+
 fn listed(inst: &Instance, t: &str) -> Value {
     ok(inst, &["terminal", "list"])
         .as_array()
@@ -190,8 +199,11 @@ fn a_hand_typed_agent_comes_back_with_its_options() {
     ]);
     let first = wait_for("the options on the record", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
-        (typed["options"] == options).then_some(typed)
+        // `tabs.json` is written first: the record may still be on its way.
+        (typed["session_id"] == U && kept_options(&inst, &t) == options).then_some(typed)
     });
+    // The released build reads `workspace.json`: it must not hold what that one does not know.
+    assert_eq!(record(&inst, &t)["typed_agent"].get("options"), None);
 
     lose(&inst);
     let launch = wait_for("the resume inside the shell", PATIENCE, || {
@@ -211,7 +223,7 @@ fn a_hand_typed_agent_comes_back_with_its_options() {
         .send(&format!("session hook {U}"));
     wait_for("its report again, with the same options", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
-        (typed["seq"].as_u64() > first["seq"].as_u64() && typed["options"] == options).then_some(())
+        (typed["seq"].as_u64() > first["seq"].as_u64() && kept_options(&inst, &t) == options).then_some(())
     });
 }
 

@@ -3037,3 +3037,18 @@ The roadmap asked for a measurement first. Built, because it pays for the core a
 - **Windows** (native, 10 tabs): the core's physical memory (private working set) goes from 73 MB to 16 MB, its
   working set from 98 MB to 41 MB. Its committed memory (private bytes) does not shrink: 76 MB full, 85 MB quiet. The
   pages are handed back as unused, not decommitted, and the compressed copy is new.
+
+## Going back to the release before keeps working (agent, 2026-12-27)
+
+The review found that alpha 6 did not start on alpha 7's state once a tab had been closed: `workspace.json` held fields
+it does not know, at an unchanged version, and it refuses such a file.
+
+- **`workspace.json` stays version 3 as alpha 6 writes it.** Closed tabs and the options of agents typed by hand are in
+  `tabs.json` beside it, as the notes are in `notes.json`. Alpha 6 leaves both alone; going forward again they are
+  there. Options count only while the record still holds the session they belong to.
+- **`ui.json` is version 3** (the files sidebar). Alpha 6's app starts with its default view, says that the file is
+  newer and does not write over it (read in its code, not run).
+- **Checked nightly**: `tests/going_back.rs` runs the released core on a home this build filled. A later field that
+  alpha 6, or whatever was released last, cannot read fails there.
+- A home written by an unreleased build of 2026-12-27 that has closed tabs inside `workspace.json` is refused; it was
+  never released.
