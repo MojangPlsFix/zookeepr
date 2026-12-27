@@ -36,8 +36,12 @@ The second run's own `report` and `mutants-canary` jobs failed on an expression 
 the repaired report passes the twelve shards with 99.6 %. The longest shard held `usage/http.rs` (157 mutants of about 98 s: only
 `fast_usage_http` catches them). `ci/mutants-plan.py` now counts such files at their weight, and `ci/mutants-cargo.sh` builds the target
 with the module's name before the others: 11 % less CPU time for a sample of the core's files, 25 % for the app's. Since then
-`ci/mutants-weekly.txt` adds 1 307 mutants. A replay with the measured times gives 57 to 79 minutes per shard, not run yet. The Saturday run keeps
-to six shards at a time and so takes twice that.
+`ci/mutants-weekly.txt` adds 1 307 mutants. The Saturday run keeps to six shards at a time and so takes three rounds.
+
+The first full run on `main` ([52146992706](https://github.com/MojangPlsFix/zookeepr/actions/runs/52146992706), 9 883 mutants of alpha 7): 96.2 %
+caught, 256 missed, shards of 54 to 116 minutes. The longest had a runner 1.45 times slower than the median (its baseline took 239 s, not
+165), which no plan can know; the next (96) had the files whose mutants were missed or caught late. With the weights of that run and
+fourteen shards a replay gives 52 to 76 minutes on the median runner and at most 109 on that slow one; not run yet.
 
 ## Test memory cap
 

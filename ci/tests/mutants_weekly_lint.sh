@@ -40,10 +40,10 @@ grep -qE 'mutants-weekly-shape|scheduled-run|concurrency' <<<"$out" && check "th
 
 break_it "push trigger" "triggers must be exactly" 's = s.replace("on:\n", "on:\n  push:\n    branches: [main]\n", 1)'
 break_it "no schedule" "triggers must be exactly" 's = s.replace("  schedule:\n    - cron: \"7 7 * * 6\"\n", "")'
-break_it "denominator" "shard must run exactly" 's = s.replace("}}/12", "}}/11")'
+break_it "denominator" "shard must run exactly" 's = s.replace("}}/14", "}}/13")'
 break_it "arguments differ" "shard must run exactly" 's = s.replace(" --part \"$PART\"", "")'
 break_it "a part of its own" "PART from the one output" 's = s.replace("PART: ${{ needs.plan.outputs.part }}", "PART: 0/3")'
-break_it "matrix gap" "matrix .k. must be 0..N-1" 's = s.replace("k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]", "k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11]")'
+break_it "matrix gap" "matrix .k. must be 0..N-1" 's = s.replace("k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]", "k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13]")'
 break_it "fail-fast" "fail-fast: false" 's = s.replace("fail-fast: false", "fail-fast: true")'
 break_it "upload name" "shard must upload" 's = s.replace("name: mutants-shard-${{ matrix.k }}", "name: shard-${{ matrix.k }}")'
 break_it "shard upload only on success" "needs .if: always" 's = s.replace("      - name: upload mutants.out\n        if: always()\n", "      - name: upload mutants.out\n", 1)'

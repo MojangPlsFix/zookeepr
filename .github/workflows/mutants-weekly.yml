@@ -2,7 +2,7 @@
 # "Development speed", a part of the tree since 2026-12-27 "A shorter mutation run"). A release uses the last good one
 # (ci/release-gate.py); dispatch it by hand when that is too old.
 # Every mutant of the modules in ci/mutants-critical.txt and ci/mutants-weekly.txt and a third of the others, the next third each
-# week, in 12 shards of about equal time (ci/mutants-plan.py; `part` comes from the week, so all shards and a repeated one agree). Each shard uploads its
+# week, in 14 shards of about equal time (ci/mutants-plan.py; `part` comes from the week, so all shards and a repeated one agree). Each shard uploads its
 # `mutants.out` as `mutants-shard-k`, with the plan it had, and `report` merges them with ci/mutants-report.sh: report.md +
 # report.html (job summary and the `mutants-report` artifact), red below 90 % or when a planned mutant has no result.
 # The shards share their rust cache with ci.yml's mutants-pr* jobs (one `shared-key`), saved from `main` only.
@@ -66,9 +66,9 @@ jobs:
     strategy:
       fail-fast: false
       # On schedule most of the account's 20 runners stay free for pull requests.
-      max-parallel: ${{ github.event_name == 'schedule' && 6 || 12 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 6 || 14 }}
       matrix:
-        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        k: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     env:
       ZOOKEEPR_TEST_CAPS: unprivileged,dbus,node
     steps:
@@ -100,14 +100,14 @@ jobs:
         run: just fetch
       # A worker for each CPU: building a mutant's unit tests keeps one busy. The cache of this job alone gives workers 2 to 4
       # the dependencies that the first compiled for the baseline.
-      - name: mutants shard ${{ matrix.k }}/12
+      - name: mutants shard ${{ matrix.k }}/14
         env:
           PART: ${{ needs.plan.outputs.part }}
           MUTANTS_JOBS: "4"
           RUSTC_WRAPPER: sccache
           SCCACHE_DIR: ${{ runner.temp }}/sccache
           SCCACHE_ALLOW_INCREMENTAL: "1"
-        run: ci/mutants-gate.sh shard --shard ${{ matrix.k }}/12 --part "$PART"
+        run: ci/mutants-gate.sh shard --shard ${{ matrix.k }}/14 --part "$PART"
       - name: upload mutants.out
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -136,13 +136,13 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           dirs=(shards/mutants-shard-*)
-          if [[ ${#dirs[@]} -ne 12 ]]; then
-            echo "mutants-weekly: ${#dirs[@]} of 12 shard artifacts downloaded (shard job: $SHARD_RESULT)" >&2
+          if [[ ${#dirs[@]} -ne 14 ]]; then
+            echo "mutants-weekly: ${#dirs[@]} of 14 shard artifacts downloaded (shard job: $SHARD_RESULT)" >&2
             mkdir -p report
-            echo "**FAIL**: ${#dirs[@]} of 12 shard artifacts, the ratio would not cover the whole tree." >report/report.md
+            echo "**FAIL**: ${#dirs[@]} of 14 shard artifacts, the ratio would not cover the whole tree." >report/report.md
             exit 1
           fi
-          ci/mutants-report.sh --full-tree 12 "${dirs[@]}"
+          ci/mutants-report.sh --full-tree 14 "${dirs[@]}"
       - name: job summary
         if: always()
         run: |

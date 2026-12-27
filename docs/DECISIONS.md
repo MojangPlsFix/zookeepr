@@ -3083,7 +3083,7 @@ speed", AC-BUILD-25.)
 - **The unit tests of the changed module run first**, before anything else is compiled, then the crate's other unit tests, then the `fast_*`
   target with the module's name, and only then the rest is built and run (`ci/mutants-cargo.sh`). Of 13,963 caught mutants of the last full run a unit test of the crate caught 88 %, one of the same module 68 %. The verdict is
   the same: all 7,639 mutants of run 52108335417 came out as in the full run before it, one of them as a timeout instead of a failed test.
-- **Shards of equal time, not of equal number**: twelve instead of sixteen, neighbours together, nearly always one crate per shard, a worker per
+- **Shards of equal time, not of equal number**: fourteen (twelve until the first full run) instead of sixteen, neighbours together, nearly always one crate per shard, a worker per
   CPU. The first compile of the dependencies is shared within a shard (sccache).
 - **The gate says no less than before.** At least 90 % must be caught, a run counts for 10 days, every shard needs a green baseline. New: the
   critical modules and the others are judged apart, so neither covers for the other; the sampled part must beat 90 % by three standard
@@ -3093,7 +3093,9 @@ speed", AC-BUILD-25.)
 - **Measured** on the same code: 1 h 55 instead of 3 h 35 from start to end, 12 hours of runner time instead of about 45. Eleven of the twelve shards took
   40 to 74 minutes, one 114, because it held `usage/http.rs`, which no unit test covers. Since then such files weigh more in the cut and
   the target named after them is built first. Replayed with the measured times, and with the modules added since, the shards take 57 to 79 minutes on
-  an average runner; that was not run again. Runners differ by half.
+  an average runner; the first full run on `main`
+  (52146992706) took 54 to 116, the longest on a runner 1.45 times slower than the median. Weighed with its times and cut in fourteen, the same mutants would take 52 to
+  76 on the median runner, 109 at most on that slow one. The limit stays at 120.
 - **What would change this**: a missed mutant in the two thirds of a week that let a real bug through.
 
 ## Majors that stay out (agent, 2026-12-27)
