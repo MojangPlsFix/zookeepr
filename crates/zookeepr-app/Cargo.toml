@@ -52,8 +52,8 @@ toml_edit = "0.25"
 unicode-segmentation = "1"
 
 # vm/edit.rs (M2.U5, AC-MODAL-15): inflates the embedded Symbols Nerd Font glyph-name table on the first Custom icon
-# search. Already in the tree through GPUI's `png`/`image` (same 0.8 line), so nothing new is vendored.
-miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+# search, and the pictures of programs. Already in the tree through `flate2` (same 0.9 line), so nothing new is vendored.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 # The app state dir (`ui.json`, M1.U3) from the shared instance layout (D52); pure, no I/O (D14). Read by `ui/window.rs`.
 # Also `vm/config.rs` (`Config::core_settings` → the `core.settings` wire type), so it is not behind `gui`.
