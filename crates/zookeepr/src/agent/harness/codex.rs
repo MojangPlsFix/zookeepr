@@ -47,7 +47,7 @@ pub(super) const SPEC: Spec = Spec {
         ("-c", Arg::Config("model_reasoning_effort")),
         ("--config", Arg::Config("model_reasoning_effort")),
         ("--enable", Arg::Skipped),
-        ("--disable", Arg::Skipped),
+        ("--disable", Arg::Name),
         ("--remote", Arg::Skipped),
         ("--remote-auth-token-env", Arg::Skipped),
         ("--env", Arg::Skipped),

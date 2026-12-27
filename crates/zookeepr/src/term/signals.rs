@@ -105,12 +105,14 @@ impl Signals {
     }
 
     /// A terminal taken over from an earlier core: `unfinished` as that one left the line; the screen's `vt`, whose rows
-    /// keep their prompt marks, tells a shell at its prompt from one that runs a command.
+    /// keep their prompt marks, tells a shell at its prompt from one that runs a command. A core that crashed left no
+    /// word: text in the marked input area says the same.
     pub(crate) fn restore(&self, vt: &Terminal, unfinished: bool) {
-        let at_prompt = vt.prompt_input_empty().ok().flatten().is_some();
+        let empty = vt.prompt_input_empty().ok().flatten();
+        let at_prompt = empty.is_some();
         let marked = at_prompt || vt.has_prompts().unwrap_or(false);
         let mut state = self.lock();
-        if unfinished {
+        if unfinished || empty == Some(false) {
             state.line.unknown();
         }
         if marked {
