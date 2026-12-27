@@ -199,7 +199,7 @@ pub fn remove(
         clean(io, &w.path)?;
     }
     let branch = branch_of(&w).map(str::to_owned);
-    let warnings: Vec<String> = unpushed(io, &w.path, branch.as_deref()).into_iter().collect();
+    let mut warnings: Vec<String> = unpushed(io, &w.path, branch.as_deref()).into_iter().collect();
     if !close(EXIT_WAIT)? {
         return Err(ErrorBody::new(
             ErrorCode::Timeout,
@@ -230,6 +230,10 @@ pub fn remove(
         Some(b) if ask.delete_branch => delete_branch(io, &target, b),
         _ => (false, None),
     };
+    // Git deletes only a merged branch, so nothing of it is lost and nothing was kept.
+    if branch_deleted {
+        warnings.clear();
+    }
     Ok(Removed {
         branch,
         branch_deleted,
