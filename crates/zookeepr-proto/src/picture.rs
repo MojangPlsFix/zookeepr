@@ -276,13 +276,16 @@ impl From<(u64, Option<Read>)> for Layer {
 /// viewer's word for it arrives, there is one that waits. The viewer's half is at the app's `vm::pictures`.
 pub fn layers_gone(layers: &[Layer], order: u64) -> Vec<usize> {
     let old = layers.len().saturating_sub(LAYERS_MAX - 1);
-    let read = |read: Read| (0..layers.len()).rev().filter(move |&n| layers[n].read == Some(read));
-    let done: Vec<usize> = read(Read::Done).take(2).collect();
-    let begun = read(Read::Begun).next().filter(|begun| Some(begun) > done.first());
-    let last = begun.or(done.first().copied());
+    let newest = || (0..layers.len()).rev();
+    let done: Vec<usize> = newest()
+        .filter(|&n| layers[n].read == Some(Read::Done))
+        .take(2)
+        .collect();
+    // The one being read, if it is newer than those.
+    let last = newest().find(|&n| layers[n].read.is_some());
     let newer = last.map_or(0, |last| last + 1);
     let offer = (newer..old).find(|&n| order - layers[n].order <= OFFER_MAX);
-    let stays = |n: &usize| done.contains(n) || [begun, offer].contains(&Some(*n));
+    let stays = |n: &usize| done.contains(n) || [last, offer].contains(&Some(*n));
     (0..old).filter(|n| !stays(n)).collect()
 }
 

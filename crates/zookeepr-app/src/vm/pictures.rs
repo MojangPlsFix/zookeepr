@@ -463,15 +463,13 @@ impl<I: Clone> Pictures<I> {
     }
 
     /// Lets go of the files used longest ago until they fit, but not of `new`, of which something came, nor of one on its way.
-    /// What the last paint waits for goes only when that alone is far too much, the last it would ask for first: it would be
-    /// asked for again.
+    /// What the last paint waits for goes only when that alone is far too much: it would be asked for again.
     fn trim_files(&mut self, new: Id) {
         let mut all = 0;
         let mut old: Vec<(bool, u64, usize, Id)> = Vec::new();
         let waits = |id: &Id| {
-            let place = self.wanted.iter().position(|w| w.id == *id)?;
-            let made = (self.wanted.iter()).all(|w| w.id != *id || self.pixels.contains_key(&(*id, w.size)));
-            (!made).then_some((self.wanted.len() - place) as u64)
+            let made = |w: &Wanted| self.pixels.contains_key(&(w.id, w.size));
+            self.wanted.iter().any(|w| w.id == *id && !made(w))
         };
         for (id, file) in &self.files {
             let (bytes, used) = match file {
@@ -482,11 +480,10 @@ impl<I: Clone> Pictures<I> {
             let bytes = bytes.max(FILE_MIN);
             all += bytes;
             if *id != new && self.asked.get(&id.env).is_none_or(|(key, _)| *key != id.key) {
-                let waits = waits(id);
-                old.push((waits.is_some(), waits.unwrap_or(used), bytes, *id));
+                old.push((waits(id), used, bytes, *id));
             }
         }
-        old.sort_unstable_by_key(|(waits, order, ..)| (*waits, *order));
+        old.sort_unstable_by_key(|(waits, used, ..)| (*waits, *used));
         for (waits, _, bytes, id) in old {
             if all <= if waits { self.limits.needed } else { self.limits.files } {
                 break;

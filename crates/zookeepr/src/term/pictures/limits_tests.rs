@@ -210,7 +210,12 @@ fn a_frame_that_is_read_stays() {
         rig.pictures.part(one, 0).expect("the first part");
         for later in 1..20 {
             frame(&mut rig, first + later);
-            assert!(rig.widths().contains(&first), "{first} after {later}");
+            let widths = rig.widths();
+            let shown = &read[read.len().saturating_sub(2)..];
+            assert!(
+                shown.iter().chain([&first]).all(|n| widths.contains(n)),
+                "{first} after {later}"
+            );
         }
         rig.pictures.part(one, PICTURE_PART_MAX as u32).expect("the rest");
         read.push(first);
