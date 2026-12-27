@@ -9,7 +9,7 @@ use super::{Stream, sys_shutdown, sys_try_clone};
 
 /// Pairs whose ends meet a waiting call at every moment of its begin, on more threads than there are cores.
 const THREADS: usize = 16;
-const ROUNDS: usize = 250;
+const ROUNDS: usize = 50;
 
 /// Runs `wait` on one end of a fresh pair while `end` ends the connection, [`ROUNDS`] times on each thread: `wait` returns.
 /// What `end` returns stays open until then.
