@@ -531,7 +531,7 @@ impl RootView {
     pub(super) fn files_keymap(&mut self, cx: &mut Context<Self>) {
         let keymap = self.keymap.clone();
         let chord = |id: &str| keymap.chord_for(id);
-        let chords = [chord(page::PREV), chord(page::NEXT)];
+        let chords = [page::PREV, page::NEXT, page::SPACING, page::SPLIT].map(chord);
         self.files.page.update(cx, |page, _| page.set_chords(chords));
         self.files.list.update(cx, |list, _| list.set_keymap(keymap));
     }

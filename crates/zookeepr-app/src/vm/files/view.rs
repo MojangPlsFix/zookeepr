@@ -8,12 +8,12 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use zookeepr_proto::files::{ChangeId, LineKind};
+use zookeepr_proto::files::ChangeId;
 
 use super::block::{Block, CONTEXT, Key, Metrics, NO_LINES};
 use super::changes::{self, ChangeList, Part};
 use super::code::Dress;
-use super::doc::{Doc, Row, Side};
+use super::doc::{Doc, Side};
 
 /// Up to so many files and lines the whole comparison is asked for in one question.
 const FEW_FILES: usize = 100;
@@ -411,6 +411,19 @@ impl CodeView {
         seen
     }
 
+    /// Whether a line that only moved is among those in sight.
+    pub fn moved_in_sight(&self) -> bool {
+        self.seen().into_iter().any(|seen| {
+            let block = &self.blocks[seen.block];
+            let moved = |line: Option<u32>| {
+                let doc = block.doc.as_ref();
+                line.zip(doc).is_some_and(|(line, doc)| doc.lines[line as usize].moved)
+            };
+            let mut rows = block.rows[seen.rows].iter();
+            rows.any(|row| moved(Doc::line_of(*row, Side::Old)) || moved(Doc::line_of(*row, Side::New)))
+        })
+    }
+
     /// The block whose header stands at the top, and how far the next one pushes it up.
     pub fn sticky(&self) -> Option<(usize, f32)> {
         let block = self.blocks.get(self.at)?;
@@ -774,12 +787,6 @@ impl CodeView {
             }
         }
         Some(lines.join("\n"))
-    }
-
-    /// The kind of the line on `side` of `row`, for its colours.
-    pub fn kind(doc: &Doc, row: Row, side: Side) -> Option<(LineKind, bool)> {
-        let line = &doc.lines[Doc::line_of(row, side)? as usize];
-        Some((line.kind, line.moved))
     }
 }
 

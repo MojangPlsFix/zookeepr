@@ -25,6 +25,7 @@ use crate::ui::fonts::ui_font;
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
 use crate::ui::scrollbar::{Scrolled, scrollbar};
+use crate::ui::tabs::tooltip;
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, Hairlines as _};
 use crate::vm::a11y;
@@ -43,6 +44,10 @@ pub const SPACING: &str = "changes.spacing";
 const TIP_SPLIT: &str = "Side by side";
 const TIP_NO_ROOM: &str = "Side by side needs a wider window";
 const TIP_SPACING: &str = "Hide spacing changes";
+const TIP_SPACING_ON: &str = "Show spacing changes";
+const SPACING_HIDDEN: &str = "Spacing hidden";
+const MOVED: &str = "Moved";
+const TIP_MOVED: &str = "Lines on blue only moved: they stand unchanged at another place";
 const TITLE_WEIGHT: u16 = 500;
 /// Lines of an arrow key, and what of a view one page leaves in sight.
 const STEP_LINES: f32 = 3.0;
@@ -100,8 +105,8 @@ pub struct FilesPage {
     measure: Option<Measure>,
     /// The button is down on the code: the selection follows the pointer.
     selecting: bool,
-    /// The chords in the tooltips of the arrows.
-    chords: [Option<Chord>; 2],
+    /// The chords in the tooltips of the tools.
+    chords: [Option<Chord>; 4],
 }
 
 impl Focusable for FilesPage {
@@ -125,7 +130,7 @@ impl FilesPage {
             scroll: Scroll::default(),
             measure: None,
             selecting: false,
-            chords: [None, None],
+            chords: [None; 4],
         }
     }
 
@@ -137,7 +142,7 @@ impl FilesPage {
         }
     }
 
-    pub fn set_chords(&mut self, chords: [Option<Chord>; 2]) {
+    pub fn set_chords(&mut self, chords: [Option<Chord>; 4]) {
         self.chords = chords;
     }
 
@@ -363,25 +368,41 @@ impl FilesPage {
                     };
                     tool(look, focus, window, run(action))
                 };
+                let spaced = !files.ignore_spacing();
                 let spacing = Tool {
                     id: "page.spacing",
-                    tip: TIP_SPACING.into(),
+                    tip: a11y::tooltip(if spaced { TIP_SPACING } else { TIP_SPACING_ON }, self.chords[2]).into(),
                     icon: Icon::Whitespace,
-                    on: files.ignore_spacing(),
+                    on: !spaced,
                     off: false,
                 };
                 let split = Tool {
                     id: "page.split",
-                    tip: if self.fits { TIP_SPLIT } else { TIP_NO_ROOM }.into(),
+                    tip: a11y::tooltip(if self.fits { TIP_SPLIT } else { TIP_NO_ROOM }, self.chords[3]).into(),
                     icon: Icon::SplitView,
                     on: self.split && self.fits,
                     off: !self.fits,
                 };
+                // Said only while one is in sight.
+                let moved = files.view().is_some_and(CodeView::moved_in_sight).then(|| {
+                    let swatch = div().size(px(look::ICON_SMALL)).flex_none().bg(look::MOVED_NUMBER);
+                    let legend = div()
+                        .id("page.moved")
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(look::LEAD_GAP))
+                        .child(swatch)
+                        .child(muted(MOVED.into()))
+                        .tooltip(|_, cx| tooltip(TIP_MOVED, cx));
+                    ui_id(legend, "page.moved")
+                });
                 let title = FilesList::scope(hub);
                 let bar = bar
                     .child(ui_id(div().min_w_0().truncate().child(title), "page.title"))
                     .children((count > 0).then(|| muted(told.into()).flex_none()))
                     .children(counts(files.list.lines(), zoom))
+                    .children(moved)
                     .child(div().flex_1())
                     .child(step(
                         "page.prev",
@@ -399,6 +420,7 @@ impl FilesPage {
                         Icon::ChevronDown,
                         &self.tools[1],
                     ))
+                    .children((!spaced).then(|| muted(SPACING_HIDDEN.into()).flex_none()))
                     .child(tool(spacing, &self.tools[2], window, run(SPACING)))
                     .child(tool(split, &self.tools[3], window, run(SPLIT)));
                 Some(ui_id(bar, "page.bar").into_any_element())
@@ -450,7 +472,7 @@ impl FilesPage {
                 .justify_center()
                 .hover(|s| s.bg(theme::FILL_SELECTED))
                 .child(icon(glyph, look::ICON_SMALL, theme::MUTED))
-                .tooltip(move |_, cx| crate::ui::tabs::tooltip(label, cx))
+                .tooltip(move |_, cx| tooltip(label, cx))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     let paths = vec![path.clone()];
                     this.hub
