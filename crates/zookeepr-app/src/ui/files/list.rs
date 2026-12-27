@@ -14,7 +14,7 @@ use zookeepr_proto::files::Against;
 
 use super::changes_rows::COMMENTED;
 use super::hub::{Hub, HubEvent};
-use super::rows::{chevron, comment_mark, counts, cursor, letter, name, note, plain, row};
+use super::rows::{chevron, comment_mark, counts, cursor, dot, letter, name, note, plain, row};
 use super::{changes_rows, look};
 use crate::icons::Icon;
 use crate::ui::actions::{chord_from_keystroke, is_menu_key};
@@ -34,6 +34,8 @@ use crate::vm::files::{changes, tree};
 use crate::vm::keymap::{self, Focus, Keymap, ListKey, Route};
 use crate::vm::metrics::ZoomStep;
 use crate::vm::tabs::Chrome;
+
+const CHANGES_INSIDE: &str = "changes inside";
 
 pub const FIND: &str = "Find a file";
 /// The least a head may show of its counts: under it only the two sides stand there.
@@ -141,6 +143,11 @@ impl FilesList {
     pub fn focus_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.find.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Whether he writes in the field that finds a file.
+    pub fn is_finding(&self, window: &Window, cx: &App) -> bool {
+        self.find.focus_handle(cx).is_focused(window)
     }
 
     /// Whether the keyboard is anywhere in it.
@@ -467,12 +474,14 @@ impl FilesList {
         }
         let id = format!("files.tree.row:{}", of.path);
         let (open, mark) = match of.kind {
-            Kind::Dir { open } => (Some(open), None),
+            Kind::Dir { open, .. } => (Some(open), None),
             Kind::File { mark } => (None, mark),
             Kind::Note { .. } => (None, None),
         };
+        let changed = matches!(of.kind, Kind::Dir { changed: true, .. });
         let label = match mark {
             Some(mark) => format!("{shown}, {}", changes::word(mark)),
+            None if changed => format!("{shown}, {CHANGES_INSIDE}"),
             None => shown.to_string(),
         };
         let label = match commented {
@@ -493,6 +502,7 @@ impl FilesList {
             .child(div().flex_1())
             .children(commented.then(comment_mark))
             .children(mark.map(letter))
+            .children(changed.then(dot))
             .children(self.more(&id, &of.path, state, cx))
             .children(cursor(state, window))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {

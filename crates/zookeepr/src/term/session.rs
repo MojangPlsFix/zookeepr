@@ -243,9 +243,19 @@ impl Session {
         safe_mode: bool,
     ) -> io::Result<Session> {
         let replay = held.replay(safe_mode);
+        let screen = (held.screen.as_ref()).filter(|_| matches!(replay, Replay::Exact { .. } | Replay::Gap));
+        // A screen is painted at the size it had. The core that handed it over may have resized the program since
+        // (alpha 6 does): painted at another size it would overwrite history, so the resize comes after.
+        let painted = screen
+            .filter(|screen| screen.cols > 0 && screen.rows > 0)
+            .map_or(held.size, |screen| Size {
+                cols: screen.cols,
+                rows: screen.rows,
+                ..held.size
+            });
         let parts = Parts::new(
             terminal,
-            held.size,
+            painted,
             scrollback,
             hooks,
             sink,
@@ -254,11 +264,14 @@ impl Session {
         )?;
         let (mut output, exited, writer) = parts.callbacks();
         quiet.store(true, Ordering::Release);
-        if matches!(replay, Replay::Exact { .. } | Replay::Gap)
-            && let Some(screen) = &held.screen
-        {
+        if let Some(screen) = screen {
             let mut vt = parts.shared.vt();
             parts.shared.pictures().take_over(&mut vt, &screen.paint);
+            let Size { cols, rows, cell } = held.size;
+            if painted != held.size {
+                vt.resize(cols, rows, cell.0.into(), cell.1.into())
+                    .map_err(io::Error::other)?;
+            }
         }
         match replay {
             Replay::Exact { from } => {
@@ -543,10 +556,12 @@ impl Session {
         if admitted.is_ok() {
             if line != state.line {
                 signals.typed();
+                state.touched = true;
             }
             emptied = state.line.unfinished() && !line.unfinished();
             state.line = line;
             if submitted {
+                state.touched = false;
                 state.commands.submitted();
             }
         }

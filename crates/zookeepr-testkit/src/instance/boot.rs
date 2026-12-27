@@ -85,30 +85,35 @@ impl Instance {
         next
     }
 
-    /// Kills every process of `<h>` until none is left.
+    /// Kills every process of `<h>` until none is left. A killed one is waited for by itself: once its main thread is
+    /// gone nothing under `/proc` ties it to `<h>` any more, yet until its last thread has exited it holds its files,
+    /// `core.lock` among them, and the next boot's core would take that for a core that serves and end at once.
     #[track_caller]
     fn power_off(&self) {
         let deadline = Instant::now() + PATIENCE;
+        let mut dying: Vec<ProcInfo> = Vec::new();
         loop {
             procs::reap_orphans();
             let mut left: Vec<ProcInfo> = procs::scan(self.base(), false)
                 .into_iter()
                 .filter(|p| procs::alive(p.pid, p.stat.start))
                 .collect();
-            if left.is_empty() {
+            dying.retain(|p| procs::alive(p.pid, p.stat.start));
+            if left.is_empty() && dying.is_empty() {
                 return;
             }
             assert!(
                 Instant::now() < deadline,
                 "power off: still alive after {} s:\n{}",
                 PATIENCE.as_secs(),
-                procs::render(&left)
+                procs::render(if left.is_empty() { &dying } else { &left })
             );
             left.sort_by_key(|p| !is_app(p));
             for p in &left {
                 journey::record("kill", json!({"pid": p.pid, "why": "power off", "cmdline": p.cmdline}));
                 procs::kill9(p.pid, p.stat.start);
             }
+            dying.extend(left);
             std::thread::sleep(POLL);
         }
     }

@@ -34,7 +34,7 @@ impl RootView {
     }
 
     /// Whether the find line over the visible terminal has the focus.
-    fn finding(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(super) fn finding(&self, window: &Window, cx: &gpui::App) -> bool {
         self.active_tab()
             .and_then(|tab| self.terminal_view(tab))
             .is_some_and(|view| view.read(cx).find_focused(window, cx))

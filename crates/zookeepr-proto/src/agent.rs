@@ -62,9 +62,11 @@ pub struct AgentSpawned {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     pub prompt: PromptDelivery,
-    /// Whether the attached app was asked to show the tab (only with `focus`).
+    /// Whether the tab is in front (only with `focus`): as `focus` says, or else that the app was asked.
     #[serde(default)]
     pub focused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<crate::msg::FocusOutcome>,
     pub persistence: Persistence,
 }
 

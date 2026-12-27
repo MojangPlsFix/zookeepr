@@ -2,6 +2,7 @@
 //! functions as the user's clicks, with a window or in the tray, but never with a question of `ssh`. What is refused, and
 //! every word of an answer, is `vm/app_asks.rs`'s.
 
+use super::focus::Focus;
 use gpui::{Context, Window};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -208,6 +209,10 @@ impl RootView {
                     self.tell_change(text);
                 }
                 self.row_of(&row.id, cx).map(Done::Now)
+            }
+            AppOp::Show(target) => {
+                let focus = self.focus_asked(Focus::activate(from, target), window, cx);
+                Ok(Done::Now(json!({ "focus": focus })))
             }
             AppOp::UpdateCheck => {
                 self.check_updates_for_agent(cx);

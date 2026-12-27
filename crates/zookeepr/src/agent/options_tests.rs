@@ -291,3 +291,23 @@ fn a_restriction_in_any_form_is_repeated_or_ends_the_resume() {
         assert_eq!(kept(Harness::Claude, &many), s(&[RESTRICTION_LOST]), "{switch}");
     }
 }
+
+#[test]
+fn what_takes_services_or_spending_away_comes_back() {
+    let typed = [
+        "--offline",
+        "--no-judge",
+        "--no-spotlight",
+        "--no-pty",
+        "--no-lsp",
+        "--no-skills",
+        "--no-rules",
+        "--no-context-files",
+        "--max-cost=2.50",
+        "--warn-cost",
+        "1",
+    ];
+    assert_eq!(kept(Harness::Omp, &typed), s(&typed));
+    let typed = ["--disable-slash-commands", "--no-chrome"];
+    assert_eq!(kept(Harness::Claude, &typed), s(&typed));
+}

@@ -11,9 +11,7 @@ use std::time::{Duration, Instant};
 const LEAST: Duration = Duration::from_millis(1_000);
 /// Nor before he stopped typing for this long.
 const QUIET: Duration = Duration::from_millis(700);
-/// He is typing until this long after his last key.
-const WHILE: Duration = Duration::from_millis(1_500);
-/// What a command brings to the front comes this long after his last key.
+/// He is typing until this long after his last key: then what a command brings to the front may come, and is heard.
 const PAUSE: Duration = Duration::from_millis(1_000);
 /// And waits no longer than this for it.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -33,23 +31,28 @@ pub struct Hands {
     typed: Option<Instant>,
     /// What he is in the middle of: since when, and the terminal, or none for a text outside them. Whatever he does ends it.
     amid: Option<(Instant, Option<String>)>,
+    /// He pressed or chose something since.
+    acted: bool,
 }
 
 impl Hands {
     /// He wrote in the terminal of `tab`, or outside the terminals.
     pub fn wrote(&mut self, now: Instant, tab: Option<&str>) {
         self.typed = Some(now);
+        self.acted = false;
         self.amid = Some((now, tab.map(str::to_owned)));
     }
 
     /// He ended a line, or gave a terminal a chord: more of that kind may follow, but whatever comes now comes of it.
     pub fn entered(&mut self, now: Instant) {
         self.typed = Some(now);
+        self.acted = false;
         self.amid = None;
     }
 
     /// He pressed or chose something.
     pub fn acted(&mut self) {
+        self.acted = true;
         self.amid = None;
     }
 
@@ -60,8 +63,13 @@ impl Hands {
 
     /// Whether the terminal of `tab` gets the keyboard `now` in the middle of what he types elsewhere.
     pub fn missed(&self, tab: &str, now: Instant) -> bool {
-        let amid = self.amid.as_ref().filter(|(at, _)| now < *at + WHILE);
+        let amid = self.amid.as_ref().filter(|(at, _)| now < *at + PAUSE);
         amid.is_some_and(|(_, own)| own.as_deref() != Some(tab))
+    }
+
+    /// How long a question that opens by itself waits: not once he pressed something, which may have asked for it.
+    pub fn busy(&self, now: Instant) -> Option<Duration> {
+        self.rest(now).filter(|_| !self.acted)
     }
 
     /// How long until he has stopped, if he types no more.
@@ -136,6 +144,9 @@ mod tests {
         assert_eq!((hands.turn(at(0), at(0)), hands.rest(at(0))), (Turn::Now, None));
         hands.entered(at(100));
         assert_eq!(hands.turn(at(200), at(200)), Turn::Wait);
+        assert!(hands.busy(at(200)).is_some());
+        hands.acted();
+        assert_eq!((hands.turn(at(200), at(200)), hands.busy(at(200))), (Turn::Wait, None));
         assert_eq!(hands.rest(at(200)), Some(Duration::from_millis(900)));
         assert_eq!(hands.turn(at(200), at(1_100)), Turn::Now);
         hands.wrote(at(10_100), None);
@@ -152,8 +163,8 @@ mod tests {
         let mut hands = Hands::default();
         assert!(!hands.missed("t_1", at(0)), "he did nothing yet");
         hands.wrote(at(0), None);
-        assert!(hands.missed("t_1", at(1_499)), "amid a comment");
-        assert!(!hands.missed("t_1", at(1_500)), "he had stopped");
+        assert!(hands.missed("t_1", at(999)), "amid a comment");
+        assert!(!hands.missed("t_1", at(1_000)), "he had stopped");
         hands.wrote(at(0), Some("t_2"));
         assert!(hands.missed("t_1", at(10)), "amid another terminal's line");
         assert!(!hands.missed("t_2", at(10)), "the same one again");

@@ -29,7 +29,8 @@ pub(super) fn on_request(method: Method, conn: &Conn, req: &Request) -> Action {
         req.params::<AppAsk>().and_then(|ask| {
             let wait = Duration::from_secs(ask.wait_s());
             match ask.op {
-                AppOp::Unknown => Err(ErrorBody::bad_request("unknown op")),
+                // `Show` is what the core asks for a `--focus`: no terminal asks it for itself.
+                AppOp::Unknown | AppOp::Show(_) => Err(ErrorBody::bad_request("unknown op")),
                 op => {
                     let caller = caller(conn);
                     Ok(AskOp::Ask {

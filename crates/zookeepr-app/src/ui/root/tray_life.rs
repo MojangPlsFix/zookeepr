@@ -5,6 +5,7 @@
 //! root: no reconnect, no new `events.subscribe`, the previous selection.
 
 use gpui::{AppContext as _, Context, Task, Window};
+use zookeepr_proto::msg::FocusOutcome;
 
 use super::batch::{Batch, Changes};
 use super::focus::Focus;
@@ -206,11 +207,16 @@ impl RootView {
     }
 
     /// The window shows `focus`. Without one it is asked for, unless only the tab gets a mark ([`RootView::heed`]).
-    pub(super) fn focus_asked(&mut self, focus: Focus, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(super) fn focus_asked(
+        &mut self,
+        focus: Focus,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> FocusOutcome {
         if let Some(window) = window {
             let conn = self.session.as_ref().and_then(|s| s.envs.get(focus.env()));
             let Some(id) = conn.map(|conn| conn.spec.id.clone()) else {
-                return;
+                return FocusOutcome::Marked;
             };
             let come = move |this: &mut Self, front: bool, window: &mut Window, cx: &mut Context<Self>| {
                 // The others may have moved up meanwhile.
@@ -224,13 +230,20 @@ impl RootView {
                     this.refresh_tabs(window, cx);
                 }
             };
+            self.front.came_as = None;
             self.bring(Box::new(come), window, cx);
-            return;
+            return match self.front.came_as {
+                _ if self.front.is_waiting() => FocusOutcome::Waits,
+                Some(Asked::Show) => FocusOutcome::Shown,
+                _ => FocusOutcome::Marked,
+            };
         }
-        if self.heed(&focus, false, cx) == Asked::Show {
-            self.lists.focus_jump = Some(focus);
-            cx.emit(RootEvent::ShowWindow);
+        if self.heed(&focus, false, cx) != Asked::Show {
+            return FocusOutcome::Marked;
         }
+        self.lists.focus_jump = Some(focus);
+        cx.emit(RootEvent::ShowWindow);
+        FocusOutcome::Shown
     }
 
     /// The changed lists without a window: the rail, which the toasts and the title count read, the tree and the

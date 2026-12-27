@@ -44,6 +44,8 @@ pub struct Wait {
     base: u64,
     /// It waits for a text.
     text: bool,
+    /// The shell was still starting when it began.
+    starting: bool,
 }
 
 impl Wait {
@@ -61,6 +63,7 @@ impl Wait {
             state.exit.map(Over::Exit)
         } else {
             waiting::command_over(&state.commands, self.base, state.exit)
+                .or_else(|| waiting::idle(&state.commands).filter(|_| self.starting))
         }
     }
 }
@@ -146,6 +149,7 @@ impl Terminals {
         if sent.is_ok() {
             if params.enter {
                 state.line.clear();
+                state.touched = false;
                 state.commands.submitted();
                 state.sent.clone_from(&params.text);
             } else if app && has_line {
@@ -183,6 +187,7 @@ impl Terminals {
         if sent.is_ok() {
             if effect.submits || effect.clears {
                 state.line.clear();
+                state.touched = false;
             }
             if effect.submits {
                 state.commands.submitted();
@@ -252,6 +257,7 @@ impl Terminals {
                         watching: None,
                         base: 0,
                         text: false,
+                        starting: false,
                     }),
                     Some(_) => Err(not_running(&params.id)),
                     None => Err(err),
@@ -264,6 +270,7 @@ impl Terminals {
         drop(vt);
         let state = signals.lock();
         let base = state.commands.ended();
+        let starting = state.commands.starting();
         let over = match text {
             Some(_) => None,
             None => state.exit.map(Over::Exit).or_else(|| waiting::idle(&state.commands)),
@@ -274,6 +281,7 @@ impl Terminals {
             watching: Some(watching),
             base,
             text: text.is_some(),
+            starting,
         })
     }
 

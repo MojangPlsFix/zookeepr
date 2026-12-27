@@ -14,11 +14,15 @@ pub const MIN_BATCH_WORKTREES: usize = 4;
 /// Output kept per refresh call (8 MiB, above the runner's default): a large dirty tree's status fits, a runaway
 /// one loses its tail section only.
 pub const MAX_OUTPUT: usize = 8_388_608;
-/// Environment of every git process (PLAN "Git command table" preamble).
-pub const GIT_ENV: [(&str, &str); 3] = [
+/// Environment of every git process (PLAN "Git command table" preamble). The last three are `-c core.fsmonitor=false`:
+/// a program a repository's configuration names must not run because its status is read.
+pub const GIT_ENV: [(&str, &str); 6] = [
     ("LC_ALL", "C"),
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_OPTIONAL_LOCKS", "0"),
+    ("GIT_CONFIG_COUNT", "1"),
+    ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
+    ("GIT_CONFIG_VALUE_0", "false"),
 ];
 /// G4 format: `%(refname) NUL %(upstream:short) NUL %(upstream:track,nobracket) NUL %(committerdate:unix)`.
 pub const REFS_FORMAT: &str =

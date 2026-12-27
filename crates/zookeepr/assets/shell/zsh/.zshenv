@@ -52,6 +52,10 @@ if [[ -o interactive ]]; then
         if [[ $PS1 != $'%{\e]133;A\a%}'* ]]; then
             PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'
         fi
+        # A right prompt is part of the prompt, not of what is typed at it.
+        if [[ -n $RPROMPT && $RPROMPT != $'%{\e]133;P;k=r\a%}'* ]]; then
+            RPROMPT=$'%{\e]133;P;k=r\a%}'$RPROMPT$'%{\e]133;B\a%}'
+        fi
         return $code
     }
 

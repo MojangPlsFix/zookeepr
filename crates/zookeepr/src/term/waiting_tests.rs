@@ -50,6 +50,28 @@ fn a_prompt_without_a_command_ends_an_entered_line_but_not_the_first_one() {
     assert_eq!(command_over(&shell, base, None), Some(Over::Command(None)));
 }
 
+/// zsh marks its first prompt twice before it takes input: a command typed ahead of it has not run by the second.
+#[test]
+fn a_first_prompt_marked_twice_ends_nothing() {
+    let mut shell = Commands::default();
+    assert!(shell.starting());
+    shell.submitted();
+    let base = shell.ended();
+    marks(&mut shell, &[Mark::PromptStart]);
+    // Entered between the two marks of the one prompt.
+    shell.submitted();
+    marks(&mut shell, &[Mark::PromptStart, Mark::InputStart]);
+    assert_eq!(command_over(&shell, base, None), None);
+    marks(&mut shell, &[Mark::OutputStart, end(0)]);
+    assert_eq!(command_over(&shell, base, None), Some(Over::Command(Some(0))));
+    // Nothing entered: the prompt is not ready before it takes input.
+    let mut quiet = Commands::default();
+    marks(&mut quiet, &[Mark::PromptStart]);
+    assert_eq!(idle(&quiet), None);
+    marks(&mut quiet, &[Mark::PromptStart, Mark::InputStart]);
+    assert_eq!(idle(&quiet), Some(Over::Idle(None)));
+}
+
 #[test]
 fn without_marks_only_the_programs_end_counts() {
     let mut program = Commands::default();

@@ -418,13 +418,19 @@ pub mod uploads;
 pub fn in_word(typed: &[u8], before: bool) -> bool {
     const PASTED: &[u8] = b"\x1b[201~";
     let typed = typed.strip_suffix(PASTED).unwrap_or(typed);
-    let coded = typed.strip_prefix(b"\x1b[").and_then(|rest| rest.strip_suffix(b"u"));
-    if let Some(key) = coded {
-        let code = key.split(|b| matches!(b, b';' | b':')).next().unwrap_or_default();
+    // The key a protocol names by its code: `ESC [ code … u`, and ConPTY's records, `ESC [ key ; scan ; code ; … _`.
+    let mut keys = typed.rsplit(|b| *b == 0x1b).next().unwrap_or_default();
+    let code = match (typed, keys.split_off_last().copied()) {
+        ([0x1b, b'[', ..], Some(b'u')) => Some(0),
+        ([0x1b, b'[', ..], Some(b'_')) => Some(2),
+        _ => None,
+    };
+    if let Some(at) = code {
+        let code = keys.strip_prefix(b"[").unwrap_or(keys);
+        let code = code.split(|b| matches!(b, b';' | b':')).nth(at).unwrap_or_default();
         return match std::str::from_utf8(code).ok().and_then(|code| code.parse::<u32>().ok()) {
-            Some(9 | 13 | 32) => false,
-            Some(code) if code > 32 && code != 127 && code < 57_344 => true,
-            _ => before,
+            Some(0 | 8 | 127 | 57_344..) | None => before,
+            Some(code) => code > 32,
         };
     }
     match typed {
