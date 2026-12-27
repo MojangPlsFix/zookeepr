@@ -32,6 +32,17 @@ pub enum Key {
     Endings(ChangeGroup),
 }
 
+impl Key {
+    /// The file's path; empty for a row that stands for several.
+    pub fn path(&self) -> &str {
+        match self {
+            Key::Plain(path) => path,
+            Key::File(id) => &id.path,
+            Key::Endings(_) => "",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     pub key: Key,
@@ -91,11 +102,7 @@ impl Block {
     }
 
     pub fn path(&self) -> &str {
-        match &self.key {
-            Key::Plain(path) => path,
-            Key::File(id) => &id.path,
-            Key::Endings(_) => "",
-        }
+        self.key.path()
     }
 
     /// The distance of row `row` from the block's top.

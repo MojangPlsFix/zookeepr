@@ -131,7 +131,7 @@ impl RootView {
             }
             return self.start_program(name, window, cx);
         }
-        false
+        self.file_pick(key, window, cx)
     }
 
     /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.
@@ -157,6 +157,7 @@ impl RootView {
         self.chooser = None;
         self.menu_env = None;
         self.menu_project = None;
+        self.files.set_menu(None);
         self.start_prompt = None;
         self.search = None;
         // Over nothing it slides in; a step replacing an open palette stays put.
@@ -221,6 +222,7 @@ impl RootView {
         self.chooser = None;
         self.menu_env = None;
         self.menu_project = None;
+        self.files.set_menu(None);
         self.start_prompt = None;
         self.search = None;
         self.lists.jump.dismiss();

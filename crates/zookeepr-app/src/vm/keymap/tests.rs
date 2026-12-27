@@ -101,7 +101,8 @@ fn defaults_are_the_plan_table() {
     assert_eq!(map.action_for(c("Ctrl+Shift+5")), Some("tab.new_pi"));
     assert_eq!(map.action_for(c("Ctrl+Shift+F")), Some("edit.find"));
     assert_eq!(map.action_for(c("Ctrl+Shift+S")), Some("panel.search"));
-    assert_eq!(map.bindings().count(), 30);
+    assert_eq!(map.action_for(c("Ctrl+Shift+G")), Some("files.toggle"));
+    assert_eq!(map.bindings().count(), 33);
     // Ctrl+V pastes beside Ctrl+Shift+V (D29 exception); the palette row shows Ctrl+Shift+V.
     assert_eq!(map.action_for(c("Ctrl+V")), Some("edit.paste"));
     assert_eq!(map.chord_for("edit.paste"), Some(c("Ctrl+Shift+V")));

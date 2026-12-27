@@ -68,6 +68,25 @@ default_fg = "#d0d0d0"      # tok:61 .term color var(--fg)
 default_bg = "#000000"      # D27
 
 # ---------------------------------------------------------------------------------------------------------------
+[colors.code]
+# "Files and changes" (user 2026-12-27; the draft's values): lines, words and code. Only in the code view and the letters
+# and counts of its lists.
+added = "#0d2417"           # behind an added line
+removed = "#2b1013"         # behind a removed line
+added_word = "#1b4a2f"      # agent: the words in it that changed
+removed_word = "#5a2027"
+moved = "#141a2c"           # agent: a line that stands elsewhere now
+moved_number = "#8696bb"
+plus = "#65de9a"            # numbers and signs beside added lines, A, +n
+minus = "#ff727c"           # the same of removed ones, D, −n
+changed = "#ffc044"         # M, R
+keyword = "#c89aff"
+string = "#65de9a"
+comment = "#8a8a8a"
+constant = "#ffc044"
+type = "#55c7ff"
+name = "#f0f0f0"            # functions
+
 [status]
 # D27 Signal palette [user]; R10; PLAN §Theme tokens. Glyphs are codicons from Symbols Nerd Font Mono (set 01,
 # archive/round-2/status-v2.html:83), except blocked, which is a Geist "!" at regular weight (R10).
@@ -197,6 +216,26 @@ section_header_gap = 4      # c3:65 (title to count)
 section_gap = 12            # R12 "separated by 12 px of space"; c3:66
 agents_padding_top = 4      # c3:89
 agents_padding_bottom = 8   # c3:89
+
+[metrics.files]
+# The sidebar "Files and changes" and the page of its tab (user 2026-12-27; the draft's lengths, sizes set by the agent).
+width = 320                 # default, with the left hairline
+width_min = 300             # the two sides beside the caption buttons
+width_max = 640
+work_min = 304              # what the terminal keeps beside it; under that the sidebar goes
+row = 24
+bar = 32                    # the find field
+lead = 16                   # chevron, letter
+lead_gap = 4
+padding = 12
+indent = 16
+tool = 24                   # a button of the page's bar
+header = 32                 # the page's bar, a file's header
+leading = 3                 # a line of code is higher than a terminal's row by this
+note = 28                   # a gap, a line about the file
+number_padding = 12         # beside the line numbers
+code_padding = 8            # before the code
+split_min = 720             # the narrowest page with two columns
 
 [metrics.attention]
 padding_y = 4               # c3:68
@@ -507,6 +546,9 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "sidebar.focus" = "Ctrl+Shift+E"
 "agents.focus" = "Ctrl+Shift+A"
 "sidebar.toggle" = "Ctrl+Shift+B"
+"files.toggle" = "Ctrl+Shift+G"      # user 2026-12-27: the sidebar "Files and changes"
+"change.next" = "Ctrl+Shift+."       # agent 2026-12-27: `>` and `<` on a US keyboard, free on every layout
+"change.prev" = "Ctrl+Shift+,"
 "edit.copy" = "Ctrl+Shift+C"
 "edit.paste" = ["Ctrl+Shift+V", "Ctrl+V"]   # Ctrl+V: D29 exception (user decision 2026-12-18), like Windows Terminal; "none" or one chord gives ^V back to programs
 "edit.find" = "Ctrl+Shift+F"         # user 2026-12-24, as in Windows Terminal: the line that finds in the terminal
@@ -670,6 +712,12 @@ search = "ea6d"          # the search (panel row, rail); c3:303; f3:162; custom 
 filter = "eaf1"          # project filter (Projects header); c3:317 (CONFLICT: f3:177 uses ea6d)
 config = "eb51"          # rail settings button (opens the settings page, AC-RAIL-15); c3:309
 panel_toggle = "ebf3"    # Hide/Show panel; c3:321, c3:395
+files_toggle = "ebf4"    # codicon layout-sidebar-right: opens "Files and changes" (user 2026-12-27)
+file = "ea7b"            # codicon file: the tab of a file
+diff = "eae1"            # codicon diff: the tab of the changes
+remove = "eb3b"          # codicon remove: out of the next commit
+split_view = "eb56"      # codicon split-horizontal: old lines beside the new ones
+whitespace = "eb7d"      # codicon whitespace: hide spacing changes
 chevron_down = "eab4"    # R8; c3:283; the newer match (find line)
 chevron_up = "eab7"      # the older match (find line; user 2026-12-24)
 chevron_right = "eab6"   # R8; c3:283

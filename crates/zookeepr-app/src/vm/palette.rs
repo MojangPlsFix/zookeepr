@@ -73,6 +73,8 @@ pub enum Mode {
     NewTab,
     /// `Move worktree to group…`: the project's groups and `No group` (`vm/groups.rs`).
     MoveToGroup,
+    /// A choice among the rows, with what it is for as the placeholder.
+    Pick(&'static str),
     Text(Step),
 }
 
@@ -96,6 +98,7 @@ impl Mode {
             Mode::Search => Cow::Borrowed(SEARCH_PLACEHOLDER),
             Mode::NewTab => Cow::Borrowed(NEW_TAB_PLACEHOLDER),
             Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
+            Mode::Pick(what) => Cow::Borrowed(what),
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
             Mode::Text(_) => Cow::Borrowed(""),
         }

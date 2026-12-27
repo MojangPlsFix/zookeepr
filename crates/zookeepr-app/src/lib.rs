@@ -22,6 +22,7 @@ pub mod motion_sys;
 #[cfg(feature = "gui")]
 pub mod notify_sys;
 pub mod open_path;
+pub mod open_plan;
 pub mod os_name;
 pub mod reveal_plan;
 pub mod run_sys;

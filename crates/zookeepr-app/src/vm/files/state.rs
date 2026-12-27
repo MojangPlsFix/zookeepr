@@ -150,7 +150,7 @@ impl Files {
     pub fn listed(&self) -> Option<Result<(), &str>> {
         self.listed
             .as_ref()
-            .map(|listed| listed.as_ref().map(|()| ()).map_err(String::as_str))
+            .map(|listed| listed.as_ref().copied().map_err(String::as_str))
     }
 
     /// Lines since the last commit, for the button in the tab strip.
@@ -176,6 +176,15 @@ impl Files {
             Page::File(_) => Some(&mut self.file),
             Page::Changes => Some(&mut self.changes),
         }
+    }
+
+    /// Everything on the screen is there: no question is on its way, and no colours are being made.
+    #[cfg(feature = "ui-test")]
+    pub fn at_rest(&self) -> bool {
+        let asked = [&self.listing, &self.basing, &self.reading]
+            .iter()
+            .any(|topic| topic.waits());
+        !asked && self.comparing.is_none() && !self.dressing && !self.tree.waits() && !self.find.waits()
     }
 
     // What happens to it.

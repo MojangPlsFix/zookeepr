@@ -6,6 +6,7 @@ use zookeepr_proto::usage::USAGE_REFRESH;
 
 use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS};
 use super::editing;
+use super::file_actions::{self, EDIT_COPY};
 use super::flows;
 use super::programs::own;
 use super::search::SESSION_GOTO;
@@ -57,6 +58,9 @@ impl RootView {
         }
         if let Some(pick) = ZoomPick::from_id(id) {
             self.change_zoom(cx, |zoom| zoom.set(pick.target, pick.step));
+            return true;
+        }
+        if self.files_page_shown() && self.page_action(id, window, cx) {
             return true;
         }
         if let Some(step) = ScrollStep::from_action(id) {
@@ -150,6 +154,7 @@ impl RootView {
             TAB_RENAME => self.open_rename(window, cx),
             TAB_MOVE_LEFT => self.move_tab(Move::Left, cx),
             TAB_MOVE_RIGHT => self.move_tab(Move::Right, cx),
+            id if file_actions::is_file(id) => self.run_file(id, window, cx),
             id if editing::is_edit(id) => return self.run_edit(id, window, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => return self.run_flow(id, window, cx),
             id if servers::is_server(id) => self.run_server(id, window, cx),
@@ -189,6 +194,8 @@ impl RootView {
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             update::CHECK => self.updates.is_some(),
             SETTINGS_OPEN => cx.has_global::<AppConfig>() && self.session.is_some(),
+            EDIT_COPY => self.files_page_shown() && self.files.page.read(cx).selection(cx).is_some(),
+            id if file_actions::is_file(id) => self.file_handles(id, cx),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             id if servers::is_server(id) => self.server_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
@@ -215,6 +222,7 @@ impl RootView {
             self.lists.jump.confirm(env);
         }
         let (env, project) = (self.menu_env.take(), self.menu_project.take());
+        let file = self.files.take_menu();
         self.close_palette(window, cx);
         if let Some(request) = moved {
             self.send_request(request, cx);
@@ -232,8 +240,13 @@ impl RootView {
             None => {
                 // A row of an environment's or a project's menu is about that one.
                 (self.menu_env, self.menu_project) = (env, project);
+                self.files.set_menu(file);
                 let ran = self.pick(id, window, cx) || self.run_action(id, window, cx);
                 (self.menu_env, self.menu_project) = (None, None);
+                // The list of agents for that file may be open now.
+                if self.palette.is_none() {
+                    self.files.set_menu(None);
+                }
                 ran
             }
         }

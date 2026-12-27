@@ -74,6 +74,31 @@ fn scaled_down(mut pixels: RgbaImage, size: u32) -> RgbaImage {
     small
 }
 
+/// The widest and highest a picture's file may be, in px, and what reading one may take of the memory.
+const SIDE_MAX: u32 = 16_384;
+const ALLOC_MAX: u64 = 512 << 20;
+/// A bigger one is shown scaled down to this.
+const SHOWN_MAX: u32 = 2_048;
+
+/// The first picture of a picture file, whoever wrote it; `None` when it is none or beyond the limits. It takes its time.
+pub fn decode(file: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(file))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(SIDE_MAX);
+    limits.max_image_height = Some(SIDE_MAX);
+    limits.max_alloc = Some(ALLOC_MAX);
+    reader.limits(limits);
+    let mut pixels = reader.decode().ok()?.into_rgba8();
+    if pixels.width().max(pixels.height()) > SHOWN_MAX {
+        pixels = scaled_down(pixels, SHOWN_MAX);
+    }
+    // GPUI's are BGRA.
+    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
+}
+
 #[cfg(test)]
 mod tests {
     use image::Rgba;
@@ -98,6 +123,21 @@ mod tests {
         // As thin as it is, something of it stays.
         let line = scaled_down(RgbaImage::from_pixel(1000, 2, Rgba([9, 9, 9, 255])), 24);
         assert_eq!(line.dimensions(), (24, 1));
+    }
+
+    #[test]
+    fn a_picture_of_a_file_is_decoded_and_a_huge_one_scaled_down() {
+        let file = |width, height| {
+            let mut file = std::io::Cursor::new(Vec::new());
+            let pixels = RgbaImage::from_pixel(width, height, Rgba([200, 100, 50, 255]));
+            pixels.write_to(&mut file, image::ImageFormat::Png).expect("png");
+            file.into_inner()
+        };
+        let shown = decode(&file(3, 2)).expect("decoded");
+        assert_eq!(shown.as_bytes(0).expect("pixels")[..4], [50, 100, 200, 255]);
+        assert_eq!(decode(&file(4_096, 8)).expect("decoded").size(0).width.0, 2_048);
+        assert!(decode(&file(20_000, 1)).is_none());
+        assert!(decode(b"no picture").is_none());
     }
 
     fn whole(width: u32, height: u32) -> RenderImage {

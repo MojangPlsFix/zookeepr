@@ -114,8 +114,9 @@ impl RootView {
         self.refocus(open.invoker, window, cx);
     }
 
-    /// A terminal is shown in the page's place; the focus is the caller's.
+    /// A terminal is shown in the page's place, and in that of the files under it; the focus is the caller's.
     pub(super) fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_files_page(window, cx);
         if self.take_settings(cx).is_some() {
             self.settings_shown(window, cx);
         }

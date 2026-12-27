@@ -44,10 +44,9 @@ use crate::{
         rail::Tone,
         status as status_vm,
         tabs::{
-            ADD_BUTTON, CAPTION_NAMES, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT,
-            COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL,
-            Move, RenamePrompt, Scroll, Span, StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE,
-            TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL, TabRequests, TabStrip, label_width,
+            ADD_BUTTON, CAPTION_NAMES, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL, Move, RenamePrompt, Scroll, Span,
+            StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
+            TabRequests, TabStrip, label_width,
         },
         zoom_indicator,
     },
@@ -55,9 +54,12 @@ use crate::{
 
 use crate::vm::tabs::DragEnd;
 pub use crate::vm::tabs::TabsEvent;
+pub use files::FilesStrip;
 use tooltip::tab_tooltip;
 pub(crate) use tooltip::{link_tooltip, note_tooltip, tooltip};
 
+mod files;
+mod label;
 mod tooltip;
 mod zoom_label;
 
@@ -168,6 +170,10 @@ pub struct Tabs {
     /// The terminal zoom level; the label shows while it is not 100 % (`vm::zoom_indicator`).
     zoom: ZoomStep,
     zoom_focus: FocusHandle,
+    /// "Files and changes": its tab and its button, with their keyboard focus.
+    files: FilesStrip,
+    page_focus: FocusHandle,
+    files_focus: FocusHandle,
     /// The pointer is on a status glyph or a close button: the tab's own tooltip stays away from theirs.
     over_control: bool,
 }
@@ -188,6 +194,9 @@ impl Tabs {
             caption_focus: [after(cx), after(cx), after(cx)],
             zoom: ZoomStep::DEFAULT,
             zoom_focus: after(cx),
+            files: FilesStrip::default(),
+            page_focus: cx.focus_handle().tab_stop(true),
+            files_focus: after(cx),
             over_control: false,
         }
     }
@@ -196,6 +205,14 @@ impl Tabs {
     pub fn set_zoom(&mut self, zoom: ZoomStep, cx: &mut Context<Self>) {
         if self.zoom != zoom {
             self.zoom = zoom;
+            cx.notify();
+        }
+    }
+
+    /// What the strip shows of the files.
+    pub fn set_files(&mut self, files: FilesStrip, cx: &mut Context<Self>) {
+        if self.files != files {
+            self.files = files;
             cx.notify();
         }
     }
@@ -522,62 +539,6 @@ impl Tabs {
             }));
         ui_focus_id(keep_focus(el), id, focused).into_any_element()
     }
-
-    /// `tabs.worktree`: the show-panel tool (`tabs.show_panel`) and the worktree name, while the panel is collapsed
-    /// (AC-TABS-17); it ends above the strip's bottom hairline, as the disconnected root draws it. Without room for
-    /// the panel there is no tool (AC-TABS-27), and in a narrow strip the name is cut at its span.
-    fn label(&self, text: &str, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let toggle = glyph(Icon::PanelToggle, HARNESS_ICON, theme::MUTED);
-        let show_panel = self.model.panel_toggle().then(|| {
-            Self::button(
-                div()
-                    .id("tabs.show_panel")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .w(px(COLLAPSED_TOGGLE_WIDTH))
-                    .h_full()
-                    .hover(|s| s.bg(theme::FILL_HOVER))
-                    .child(toggle)
-                    .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
-                "tabs.show_panel",
-                Name::of(TOOLTIP_SHOW_PANEL),
-                &self.show_panel_focus,
-                // The label already ends above the hairline.
-                theme::focus_ring,
-                window,
-                |_, _, cx| cx.emit(TabsEvent::ShowPanel),
-                cx,
-            )
-        });
-        ui_id(
-            div()
-                .relative()
-                .w_full()
-                .h(px(zoom.scaled(HEIGHT) - HAIRLINE))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(COLLAPSED_LABEL_GAP))
-                .pl(px(COLLAPSED_LABEL_PADDING_LEFT))
-                .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
-                .overflow_hidden()
-                .children(show_panel)
-                .children((!text.is_empty()).then(|| {
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .font(ui_font(400))
-                        .text_size(px(zoom.scaled(TITLE_SIZE)))
-                        .text_color(theme::MUTED)
-                        .child(text.to_string())
-                }))
-                .hairlines(theme::Sides::RIGHT, theme::LINE, window),
-            "tabs.worktree",
-        )
-        .into_any_element()
-    }
 }
 
 impl Render for Tabs {
@@ -611,6 +572,7 @@ impl Render for Tabs {
             None => self.model.layout_input(label_w),
         };
         input.zoom_width = zoom_w;
+        input.files = self.files.widths(zoom, window);
         let chrome = self.model.chrome();
         let ids = self.drawn_ids();
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -646,6 +608,12 @@ impl Render for Tabs {
                 |this, _, cx| this.new_tab(cx),
                 cx,
             )
+        });
+        let page = self.files.page.clone();
+        let page = page.map(|page| self.page_tab(&page, &self.page_focus, zoom, window, cx));
+        // With its numbers and without: which of them has room only the layout says.
+        let files_button = self.files.button.map(|button| {
+            [false, true].map(|numbers| self.files_button(&button, numbers, &self.files_focus, zoom, window, cx))
         });
         let zoom_label = zoom_text.map(|text| self.zoom_label(&text, height, title_size, window, cx));
         let drag = ui_id(self.caption.region(div().size_full(), chrome), "tabs.drag").into_any_element();
@@ -739,6 +707,12 @@ impl Render for Tabs {
                 .size_full()
                 .child(place(layout.drag, drag))
                 .children(add.map(|add| place(layout.add, add)))
+                .children(
+                    layout
+                        .button
+                        .zip(files_button)
+                        .map(|((span, numbers), [icon, full])| place(span, if numbers { full } else { icon })),
+                )
                 .children(layout.zoom.zip(zoom_label).map(|(span, el)| place(span, el)))
                 .children(
                     layout
@@ -760,7 +734,8 @@ impl Render for Tabs {
                 // The label (left of the tabs, clear of the hairline) before the tabs: Tab reaches its button
                 // first.
                 .children(layout.label.zip(label).map(|(span, el)| place(span, el)))
-                .child(viewport);
+                .child(viewport)
+                .children(layout.page.zip(page).map(|(span, el)| place(span, el)));
             frame.layout = Some(layout);
             root
         });

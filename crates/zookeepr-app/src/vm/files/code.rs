@@ -294,6 +294,8 @@ mod tests {
     fn code_in_a_template_string_is_code() {
         let got = colours("a.ts", "`a ${b ? 1 : 'c'} d`");
         assert_eq!(got, ["`a =Text", "1=Constant", "'c'=Text", " d`=Text"]);
+        let got = colours("a.tsx", "return <p>Your cart is {empty('x')}</p>;");
+        assert_eq!(got, ["return=Keyword", "empty=Name", "'x'=Text"]);
     }
 
     /// A comment that is open at the end of the removed lines or of a hunk does not reach the lines after it.

@@ -33,6 +33,52 @@ pub struct Checkout {
     pub path: PathBuf,
     pub branch: String,
     pub state: State,
+    /// A folder with the trees `main` (in the first commit, which every branch has), `branch` (a commit of this one),
+    /// `staged` and `work` (in the index, and in the files alone), each over the one before. `gitignore` is the file
+    /// with the dot; an empty `<file>.deleted` deletes the file.
+    pub files: Option<PathBuf>,
+}
+
+/// Every file below `dir` with its path in it, in order.
+fn tree(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut files = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries {
+        let path = entry.unwrap_or_else(|e| panic!("read {}: {e}", dir.display())).path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if path.is_dir() {
+            files.extend(
+                tree(&path)
+                    .into_iter()
+                    .map(|(below, file)| (format!("{name}/{below}"), file)),
+            );
+        } else {
+            files.push((name.replace("gitignore", ".gitignore"), path));
+        }
+    }
+    files.sort();
+    files
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    let dir = path.parent().unwrap_or(path);
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
+    std::fs::write(path, bytes).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+}
+
+/// Puts the tree `from` over the checkout `to`.
+fn lay_over(from: &Path, to: &Path) {
+    for (name, file) in tree(from) {
+        match name.strip_suffix(".deleted") {
+            Some(gone) => std::fs::remove_file(to.join(gone)).unwrap_or_else(|e| panic!("delete {gone}: {e}")),
+            None => write(
+                &to.join(name),
+                &std::fs::read(&file).unwrap_or_else(|e| panic!("read {}: {e}", file.display())),
+            ),
+        }
+    }
 }
 
 /// A fixture `[[branch]]` ref no checkout made: `name` is `origin/<b>` for a remote, else a local branch `behind`
@@ -158,6 +204,13 @@ impl Git {
         data(&mut stream, "fixture");
         stream.push_str("M 644 inline README.md\n");
         data(&mut stream, "fixture\n");
+        for files in std::iter::once(main).chain(linked).filter_map(|c| c.files.as_ref()) {
+            for (name, file) in tree(&files.join("main")) {
+                let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+                let _ = writeln!(stream, "M 644 inline {name}");
+                data(&mut stream, &text.replace("\r\n", "\n"));
+            }
+        }
         // A config value escapes `\`: a Windows path is written with `/`, which git takes as well.
         let mut config = format!(
             "[remote \"origin\"]\n\turl = {}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n",
@@ -227,6 +280,19 @@ impl Git {
                 let readme = checkout.path.join("README.md");
                 std::fs::write(&readme, "fixture\nwork in progress\n")
                     .unwrap_or_else(|e| panic!("write {}: {e}", readme.display()));
+            }
+            if let Some(files) = &checkout.files {
+                let dir = checkout.path.as_path();
+                let of = ["-c", "user.name=Nia Okafor", "-c", "user.email=n.okafor@fastmail.com"];
+                lay_over(&files.join("branch"), dir);
+                self.run(dir, &["add", "-A"]);
+                self.run(dir, &[&of[..], &["commit", "-q", "-m", "Promo codes"]].concat());
+                lay_over(&files.join("staged"), dir);
+                self.run(dir, &["add", "-A"]);
+                lay_over(&files.join("work"), dir);
+                // What git ignores.
+                write(&dir.join("node_modules/react/index.js"), b"");
+                write(&dir.join(".env"), b"PORT=3000\n");
             }
         }
     }

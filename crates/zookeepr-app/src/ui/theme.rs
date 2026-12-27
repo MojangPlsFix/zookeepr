@@ -180,6 +180,12 @@ impl Sides {
         bottom: true,
         left: false,
     };
+    pub const LEFT: Sides = Sides {
+        top: false,
+        right: false,
+        bottom: false,
+        left: true,
+    };
 }
 
 /// The hairlines of an in-flow box (a panel, the strip, a field, a dialog): its 1 px border on `sides` stays in the

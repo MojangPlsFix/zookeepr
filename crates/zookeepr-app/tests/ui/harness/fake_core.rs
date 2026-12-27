@@ -471,6 +471,7 @@ pub fn settle(driver: &mut Driver) {
             // Windows than the steps that open it).
             // A `tab.close` step is decided once its `terminal.list` read answered (slower on Windows).
             let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending()) || r.close_checking();
+            let files = r.files_hub().read(cx).files().at_rest();
             let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
             // An open Agents page has its answers: no section reading, no action in flight, the versions known.
             let skills = r.skills_page(cx).is_none_or(|page| {
@@ -496,7 +497,7 @@ pub fn settle(driver: &mut Driver) {
                 (tree.projects().len(), worktrees.len(), with_status),
                 (r.tab_ids(cx).len(), want_tabs, agents),
                 (active, screen),
-                (branches, skills && drawn >= pictures),
+                (branches, skills && files && drawn >= pictures),
             )
         });
         let (

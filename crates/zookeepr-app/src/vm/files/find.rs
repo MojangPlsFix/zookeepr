@@ -48,6 +48,11 @@ impl Find {
         self.topic.sent(serial, now);
     }
 
+    #[cfg(feature = "ui-test")]
+    pub fn waits(&self) -> bool {
+        self.topic.waits()
+    }
+
     /// The connection is gone, and with it the question.
     pub fn dropped(&mut self) {
         self.topic.replace();

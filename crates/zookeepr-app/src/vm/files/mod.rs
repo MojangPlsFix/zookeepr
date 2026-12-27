@@ -1,6 +1,7 @@
 //! The sidebar "Files and changes" and the tab it opens (DECISIONS "Files and changes in a sidebar").
 
 pub mod ask;
+pub mod bar;
 pub mod block;
 pub mod changes;
 pub mod code;

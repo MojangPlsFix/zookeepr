@@ -154,7 +154,7 @@ impl RootView {
             .active
             .as_deref()
             .and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
-        if let Some(info) = visible.filter(|_| self.settings.is_none())
+        if let Some(info) = visible.filter(|_| self.settings.is_none() && !self.files_page_shown())
             && let Some(tab_bar) = resume::bar(info)
         {
             term = term.child(self.tab_bar(info.id.as_str(), tab_bar, window, cx));
@@ -179,6 +179,11 @@ impl RootView {
         // The settings page takes the terminal's place; the area stays measured, so a new tab still fits it.
         if let Some(page) = self.settings() {
             return ui_id(term.child(body.child(page.clone())), "term");
+        }
+        // So does the page of a file or the changes.
+        if self.files_page_shown() {
+            let body = body.child(self.files.page.clone()).children(self.zoom_pill(window, cx));
+            return ui_id(term.child(body), "term");
         }
         let body = match s.active.as_deref().and_then(|id| s.mirrors.element(id)) {
             Some(view) => body.child(view),
@@ -501,6 +506,7 @@ impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_spinner(window, cx);
         self.fit_panel(window, cx);
+        self.sync_files(window, cx);
         self.time_notice(cx);
         self.fit_settings(window, cx);
         self.sync_cell(window.scale_factor());
@@ -657,17 +663,20 @@ impl RootView {
             .flex_1()
             .min_h_0()
             .w_full()
+            .pr(px(self.files_width(cx) as f32))
             .flex()
             .flex_col()
             .child(self.connected_term(s, banner, window, cx));
         let work = div()
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
             .flex_col()
             .child(s.tabs.clone())
-            .child(term);
+            .child(term)
+            .children(self.files_sidebar(s, cx));
         let closing_over = closing.is_some();
         row = row.child(work).children(closing);
         if self.panel_shown() {

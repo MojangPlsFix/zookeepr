@@ -1,0 +1,259 @@
+//! Paints the lines of code of a [`CodeView`] that are in sight, with their numbers. Shaped anew each frame, which GPUI
+//! answers from the last one for every line that stayed.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use gpui::{
+    App, Bounds, ContentMask, Font, Hsla, Pixels, Point, ShapedLine, SharedString, TextAlign, TextRun, Window, fill,
+    point, px, size,
+};
+use zookeepr_proto::files::LineKind;
+
+use super::look;
+use crate::ui::fonts::{mono_text_font, ui_font};
+use crate::ui::theme;
+use crate::vm::files::code::Dress;
+use crate::vm::files::doc::{Doc, Drawn, Row, Side};
+use crate::vm::files::view::CodeView;
+use crate::vm::metrics::CellMetrics;
+
+/// Behind the last line of a file that ends without a line ending.
+const NO_NEWLINE: &str = "no line ending";
+
+/// The lengths of a column of code, in logical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measure {
+    pub font: f32,
+    /// A character and a line.
+    pub advance: f32,
+    pub line: f32,
+    /// The numbers with their padding.
+    numbers: f32,
+    /// Where the code begins.
+    pub code: f32,
+    /// The width of a column: the whole view, or half of it.
+    pub column: f32,
+    pub split: bool,
+}
+
+impl Measure {
+    /// For a view `width` px wide of `digits` figures; `signs` when it compares.
+    pub fn new(cell: &CellMetrics, width: f32, digits: usize, split: bool, signs: bool) -> Measure {
+        let advance = cell.cell_width();
+        let leading = (look::LEADING * cell.size_px / crate::vm::metrics::TERMINAL_FONT_PX * cell.scale).round();
+        let numbers = digits as f32 * advance + 2.0 * look::NUMBER_PADDING;
+        let sign = if signs { advance } else { 0.0 };
+        Measure {
+            font: cell.size_px,
+            advance,
+            line: (cell.height as f32 + leading) / cell.scale,
+            numbers,
+            code: numbers + sign + look::CODE_PADDING,
+            column: if split { (width / 2.0).floor() } else { width },
+            split,
+        }
+    }
+
+    /// Where the column of `side` begins.
+    fn left(&self, side: Side) -> f32 {
+        if self.split && side == Side::New {
+            self.column
+        } else {
+            0.0
+        }
+    }
+
+    /// The columns of code in sight.
+    pub fn room(&self) -> f32 {
+        ((self.column - self.code) / self.advance).max(1.0)
+    }
+
+    /// The side at `x`.
+    pub fn side(&self, x: f32) -> Side {
+        if self.split && x < self.column {
+            Side::Old
+        } else {
+            Side::New
+        }
+    }
+}
+
+/// One line of code to paint.
+pub struct Piece {
+    /// From the view's top.
+    pub y: f32,
+    pub side: Side,
+    pub doc: Arc<Doc>,
+    pub dress: Option<Arc<Dress>>,
+    pub line: u32,
+    /// The bytes that are selected.
+    pub selected: Option<Range<usize>>,
+    /// Of the change the user went to.
+    pub current: bool,
+}
+
+/// The lines of `view` in sight.
+pub fn pieces(view: &CodeView) -> Vec<Piece> {
+    let (selected, current) = (view.selected(), view.current());
+    let mut pieces = Vec::new();
+    for seen in view.seen() {
+        let block = &view.blocks[seen.block];
+        let Some(doc) = &block.doc else { continue };
+        for row in seen.rows {
+            let y = seen.y + block.top(row, view.metrics());
+            let mut push = |line: u32, side: Side| {
+                pieces.push(Piece {
+                    y,
+                    side,
+                    doc: Arc::clone(doc),
+                    dress: block.dress.clone(),
+                    line,
+                    selected: selected.and_then(|selected| view.covers(&selected, seen.block, row, side)),
+                    current: current
+                        .as_ref()
+                        .is_some_and(|(at, rows)| *at == seen.block && rows.contains(&row)),
+                });
+            };
+            match block.rows[row] {
+                Row::Line(line) => push(line, Side::New),
+                Row::Both(old, new) => {
+                    old.into_iter().for_each(|line| push(line, Side::Old));
+                    new.into_iter().for_each(|line| push(line, Side::New));
+                }
+                Row::Gap(_) | Row::Note(_) => {}
+            }
+        }
+    }
+    pieces
+}
+
+fn run(len: usize, font: &Font, color: impl Into<Hsla>) -> TextRun {
+    TextRun {
+        len,
+        font: font.clone(),
+        color: color.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    }
+}
+
+fn shape(text: String, runs: &[TextRun], size: f32, window: &Window) -> ShapedLine {
+    window
+        .text_system()
+        .shape_line(SharedString::from(text), px(size), runs, None)
+}
+
+fn shape_plain(text: impl Into<String>, color: impl Into<Hsla>, m: &Measure, window: &Window) -> ShapedLine {
+    let text = text.into();
+    let runs = [run(text.len(), &mono_text_font(false), color)];
+    shape(text, &runs, m.font, window)
+}
+
+/// The runs of `drawn` in the colours of `piece`.
+fn runs(piece: &Piece, drawn: &Drawn) -> Vec<TextRun> {
+    let font = mono_text_font(false);
+    let mut runs = Vec::new();
+    let mut at = 0;
+    let inks = piece.dress.as_deref().map_or(&[][..], |dress| dress.inks(piece.line));
+    for (range, ink) in inks {
+        let (from, to) = (drawn.place(range.start as usize), drawn.place(range.end as usize));
+        if from < at || to <= from {
+            continue;
+        }
+        if from > at {
+            runs.push(run(from - at, &font, theme::FG));
+        }
+        runs.push(run(to - from, &font, look::ink(*ink)));
+        at = to;
+    }
+    if at < drawn.text.len() {
+        runs.push(run(drawn.text.len() - at, &font, theme::FG));
+    }
+    runs
+}
+
+/// The byte of line `line` of `doc` at `x` px into its code.
+pub fn byte_at(doc: &Doc, line: u32, x: f32, m: &Measure, window: &Window) -> usize {
+    let drawn = Drawn::of(doc.text(line));
+    let shaped = shape_plain(drawn.text.clone(), theme::FG, m, window);
+    drawn.byte(shaped.closest_index_for_x(px(x)))
+}
+
+/// Paints `pieces` in `bounds`, the code scrolled `left` columns to the right.
+pub fn paint(pieces: &[Piece], bounds: Bounds<Pixels>, left: f32, m: &Measure, window: &mut Window, cx: &mut App) {
+    let height = px(m.line);
+    for piece in pieces {
+        let line = &piece.doc.lines[piece.line as usize];
+        let origin = bounds.origin + point(px(m.left(piece.side)), px(piece.y));
+        let whole = Bounds::new(origin, size(px(m.column), height));
+        let (back, word, number, sign) = match (line.kind, line.moved) {
+            (LineKind::Same, _) => (None, theme::BG, theme::FAINT, ""),
+            (LineKind::Added, false) => (Some(look::ADDED), look::ADDED_WORD, look::PLUS, "+"),
+            (LineKind::Removed, false) => (Some(look::REMOVED), look::REMOVED_WORD, look::MINUS, "−"),
+            (LineKind::Added, true) => (Some(look::MOVED), look::MOVED, look::MOVED_NUMBER, "+"),
+            (LineKind::Removed, true) => (Some(look::MOVED), look::MOVED, look::MOVED_NUMBER, "−"),
+        };
+        if let Some(back) = back {
+            window.paint_quad(fill(whole, back));
+        }
+        let figure = match piece.side {
+            Side::Old => line.old,
+            Side::New if line.new > 0 => line.new,
+            Side::New => line.old,
+        };
+        let number = if piece.current { theme::FG_STRONG } else { number };
+        let figure = shape_plain(figure.to_string(), number, m, window);
+        let end = origin.x + px(m.numbers - look::NUMBER_PADDING);
+        draw(&figure, point(end - figure.width, origin.y), height, window, cx);
+        if !sign.is_empty() {
+            let sign = shape_plain(sign, number, m, window);
+            draw(&sign, point(origin.x + px(m.numbers), origin.y), height, window, cx);
+        }
+
+        let drawn = Drawn::of(piece.doc.text(piece.line));
+        let runs = runs(piece, &drawn);
+        let code = shape(drawn.text.clone(), &runs, m.font, window);
+        let start = point(origin.x + px(m.code - left * m.advance), origin.y);
+        let mask = Bounds::from_corners(point(origin.x + px(m.code), origin.y), whole.bottom_right());
+        window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+            let stretch = |range: Range<usize>| {
+                let x = |byte: usize| code.x_for_index(drawn.place(byte));
+                Bounds::from_corners(
+                    point(start.x + x(range.start), origin.y),
+                    point(start.x + x(range.end), origin.y + height),
+                )
+            };
+            for words in piece.dress.iter().flat_map(|dress| dress.words(piece.line)) {
+                window.paint_quad(fill(stretch(words.start as usize..words.end as usize), word));
+            }
+            if let Some(selected) = piece.selected.clone() {
+                let mut quad = stretch(selected.clone());
+                // An empty line in the middle of a selection shows that it is in it.
+                if selected.is_empty() && code.text.is_empty() {
+                    quad.size.width = px(m.advance);
+                }
+                window.paint_quad(fill(quad, theme::INPUT_SELECTION));
+            }
+            draw(&code, start, height, window, cx);
+            if line.no_newline && line.kind != LineKind::Same {
+                let runs = [run(NO_NEWLINE.len(), &ui_font(400), theme::MUTED)];
+                let told = shape(NO_NEWLINE.to_owned(), &runs, look::SMALL_TEXT, window);
+                draw(
+                    &told,
+                    point(start.x + code.width + px(m.advance), origin.y),
+                    height,
+                    window,
+                    cx,
+                );
+            }
+        });
+    }
+}
+
+fn draw(line: &ShapedLine, at: Point<Pixels>, height: Pixels, window: &mut Window, cx: &mut App) {
+    if let Err(err) = line.paint(at, height, TextAlign::Left, None, window, cx) {
+        tracing::debug!("a line of code was not painted: {err:#}");
+    }
+}

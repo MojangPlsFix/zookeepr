@@ -176,6 +176,11 @@ impl FileTree {
         &self.marks
     }
 
+    #[cfg(feature = "ui-test")]
+    pub fn waits(&self) -> bool {
+        self.dirs.values().any(|dir| dir.topic.waits())
+    }
+
     /// The connection is gone, and with it every question.
     pub fn dropped(&mut self) {
         self.dirs.values_mut().for_each(|dir| dir.topic.replace());

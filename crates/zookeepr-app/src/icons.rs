@@ -97,6 +97,16 @@ icons! {
     Config = "config", '\u{eb51}';
     /// Hide/Show panel.
     PanelToggle = "panel_toggle", '\u{ebf3}';
+    /// Opens and closes the sidebar "Files and changes".
+    FilesToggle = "files_toggle", '\u{ebf4}';
+    /// The tab of a file, and of the changes.
+    File = "file", '\u{ea7b}';
+    Diff = "diff", '\u{eae1}';
+    /// Out of the next commit.
+    Remove = "remove", '\u{eb3b}';
+    /// The old lines beside the new ones; spacing changes hidden.
+    SplitView = "split_view", '\u{eb56}';
+    Whitespace = "whitespace", '\u{eb7d}';
     ChevronDown = "chevron_down", '\u{eab4}';
     /// The older match of the find line.
     ChevronUp = "chevron_up", '\u{eab7}';

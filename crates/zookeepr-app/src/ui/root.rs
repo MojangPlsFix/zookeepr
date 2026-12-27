@@ -92,6 +92,9 @@ mod env_edit;
 mod envs;
 /// The kept errors: the count at the gear and the list.
 mod errors;
+mod file_actions;
+/// "Files and changes": the sidebar and the page of its tab.
+mod files;
 mod flows;
 mod focus;
 mod keyboard;
@@ -447,6 +450,8 @@ pub struct RootView {
     servers: servers::Servers,
     /// What terminals asked of the app and wait for.
     app_asks: app_asks::AppAsks,
+    /// The sidebar "Files and changes" and its tab.
+    files: files::FilesUi,
     /// The open settings page, in the terminal's place.
     settings: Option<settings::OpenSettings>,
     /// The category the settings page last showed.

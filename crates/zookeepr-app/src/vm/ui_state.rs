@@ -28,6 +28,8 @@ use zookeepr_proto::errors::ErrorsFile;
 use zookeepr_proto::statefile::{self, Migration, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
+use crate::vm::files::bar;
+use crate::vm::files::state::Side;
 use crate::vm::metrics::{ZoomState, ZoomStep};
 use crate::vm::programs;
 use crate::vm::tabs::Harness;
@@ -56,6 +58,7 @@ pub struct UiState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowGeometry>,
     pub panel: PanelState,
+    pub files: FilesState,
     pub collapsed_projects: Vec<String>,
     /// The chrome's zoom step from 100 % ([`ZoomState::ui`]); read through [`UiState::zoom_state`], which clamps.
     pub zoom: i32,
@@ -82,6 +85,7 @@ impl Default for UiState {
             version: VERSION,
             window: None,
             panel: PanelState::default(),
+            files: FilesState::default(),
             collapsed_projects: Vec::new(),
             zoom: 0,
             terminal_zoom: 0,
@@ -115,6 +119,7 @@ impl UiState {
     pub fn forget_env(&mut self, env: &str) {
         self.env_order.retain(|other| other != env);
         self.selection.remove(env);
+        self.files.open.remove(env);
         self.selected_env.take_if(|selected| selected == env);
     }
 
@@ -225,6 +230,61 @@ impl Default for PanelState {
     }
 }
 
+/// The sidebar "Files and changes".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesState {
+    pub width: u32,
+    pub visible: bool,
+    pub side: Side,
+    /// A change shows its old lines beside the new ones where there is room.
+    pub split: bool,
+    /// Per environment id and worktree id: the open folders.
+    pub open: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+}
+
+impl Default for FilesState {
+    fn default() -> Self {
+        Self {
+            width: bar::DEFAULT_WIDTH,
+            visible: false,
+            side: Side::default(),
+            split: false,
+            open: BTreeMap::new(),
+        }
+    }
+}
+
+impl FilesState {
+    /// The folders left open in `worktree` of environment `env`.
+    pub fn open_in(&self, env: &str, worktree: &str) -> Vec<String> {
+        let open = self.open.get(env).and_then(|env| env.get(worktree));
+        open.cloned().unwrap_or_default()
+    }
+
+    /// `open` are the open folders of `worktree` now; true when that is new. One without any takes no place.
+    pub fn record_open(&mut self, env: &str, worktree: &str, open: Vec<String>) -> bool {
+        if self.open_in(env, worktree) == open {
+            return false;
+        }
+        let worktrees = self.open.entry(env.to_owned()).or_default();
+        if open.is_empty() {
+            worktrees.remove(worktree);
+        } else {
+            worktrees.insert(worktree.to_owned(), open);
+        }
+        self.open.retain(|_, worktrees| !worktrees.is_empty());
+        true
+    }
+
+    /// Of environment `env` only the worktrees `listed` are remembered.
+    pub fn keep(&mut self, env: &str, listed: impl Fn(&str) -> bool) {
+        if let Some(worktrees) = self.open.get_mut(env) {
+            worktrees.retain(|worktree, _| listed(worktree));
+        }
+    }
+}
+
 /// A logical-px rectangle (a display's visible bounds, a window's bounds).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -305,16 +365,23 @@ pub trait Document: Clone + Default + Serialize + DeserializeOwned {
 impl Document for UiState {
     const SCHEMA: Schema = Schema {
         current: VERSION,
-        ladder: &[Migration {
-            from: 1,
-            // Up to alpha 5 it held which release a notification had told about.
-            apply: |mut doc| {
-                if let Some(updates) = doc.get_mut("updates").and_then(serde_json::Value::as_object_mut) {
-                    updates.remove("notified");
-                }
-                Ok(doc)
+        ladder: &[
+            Migration {
+                from: 1,
+                // Up to alpha 5 it held which release a notification had told about.
+                apply: |mut doc| {
+                    if let Some(updates) = doc.get_mut("updates").and_then(serde_json::Value::as_object_mut) {
+                        updates.remove("notified");
+                    }
+                    Ok(doc)
+                },
             },
-        }],
+            Migration {
+                from: 2,
+                // Up to alpha 6 there was no sidebar for the files, whose defaults are its first state.
+                apply: Ok,
+            },
+        ],
     };
 
     fn version_mut(&mut self) -> &mut u32 {

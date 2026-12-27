@@ -76,7 +76,7 @@ impl RootView {
     /// frame has not drawn yet (a new or just selected one) still gets them, and no other tab's input handler
     /// does. A pending tab takes text keys too, since no input handler of its own exists yet.
     fn terminal_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.settings.is_some() {
+        if self.settings.is_some() || self.files_page_shown() {
             return false;
         }
         let Some(s) = self.session.as_ref() else { return false };
@@ -131,7 +131,7 @@ impl RootView {
         }
         // Enter on a tab whose resume failed starts it fresh (AC-STATE-15); every other key is the terminal's.
         if self.palette.is_none()
-            && self.settings.is_none()
+            && !self.terminal_covered()
             && chord.is_some_and(|c| c == Chord::bare(Key::Enter))
             && !self.finding(window, cx)
             && self.start_fresh_key(window, cx)

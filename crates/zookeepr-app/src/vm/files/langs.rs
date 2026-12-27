@@ -73,10 +73,14 @@ const LANGS: &[Lang] = &[
                    keyof let namespace new of override private protected public readonly return satisfies set static super \
                    switch throw try type typeof var void while with yield",
         constants: "true false null undefined NaN Infinity this",
-        more: &[(
-            r"\b(string|number|boolean|any|unknown|never|object|symbol|bigint)\b",
-            "support.type",
-        )],
+        more: &[
+            // What stands between the tags of JSX is text.
+            (r">[^<>{}=;()]*(?=[<{])", "text"),
+            (
+                r"\b(string|number|boolean|any|unknown|never|object|symbol|bigint)\b",
+                "support.type",
+            ),
+        ],
         ..PLAIN
     },
     Lang {

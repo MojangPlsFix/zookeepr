@@ -7,10 +7,10 @@ use super::RootView;
 use crate::vm::conn_state::{ViewInput, view_for};
 
 impl RootView {
-    /// Whether something stands in the terminal's place or over most of it: the settings page, the Agents page or the
-    /// error list. Dialogs, the palette and the popovers are small and leave it readable around them.
+    /// Whether something stands in the terminal's place or over most of it: the settings page, the page of the
+    /// files, the Agents page or the error list. Dialogs, the palette and the popovers are small and leave it readable around them.
     pub(super) fn terminal_covered(&self) -> bool {
-        self.settings.is_some() || self.page_open()
+        self.settings.is_some() || self.files_page_shown() || self.page_open()
     }
 
     /// The terminal the user has in front of them while the window has the focus, and its environment (index into
