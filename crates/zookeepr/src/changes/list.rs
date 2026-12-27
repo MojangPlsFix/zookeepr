@@ -10,7 +10,7 @@ use zookeepr_proto::files::{Against, Change, ChangeGroup, ChangeKind, Changes, E
 use zookeepr_proto::model::LineCount;
 
 use super::parse::{self, Num, Raw, Records, UNMERGED};
-use super::{MAX_CHANGES, Range, new_lines, patch, runs, untracked};
+use super::{MAX_CHANGES, Range, content_ids, new_lines, patch, runs, untracked};
 use crate::git::view::View;
 
 /// The largest new file whose lines are counted, and what is read of all of them together.
@@ -68,6 +68,7 @@ fn counted(change: &mut Change, lines: Option<(u32, u32)>) {
 fn assemble(
     group: ChangeGroup,
     raw: &[Raw<'_>],
+    unchanged: &HashSet<&str>,
     plain: &Counts<'_>,
     eol: &Records<'_>,
     shown: Option<&Counts<'_>>,
@@ -89,7 +90,7 @@ fn assemble(
         let lines = without.and(shown.map_or(without, of));
         let endings = with_endings != without;
         // Written again with the same content: not a change.
-        if record.status == b'M' && !endings && !differ.contains(record.path) {
+        if record.status == b'M' && !endings && (!differ.contains(record.path) || unchanged.contains(record.path)) {
             continue;
         }
         // Spacing left out, and nothing else differs: not a change. A new mode is one.
@@ -139,11 +140,14 @@ fn compare(
     let ((plain, cut), (eol, _)) = (plain?, eol?);
     let shown = shown.transpose()?;
     let records = parse::records(&plain);
+    let (counts, eol) = (by_path(&records.num), parse::records(&eol));
+    let unchanged = unchanged(view, &records.raw, &counts, &eol.raw)?;
     assemble(
         range.group,
         &records.raw,
-        &by_path(&records.num),
-        &parse::records(&eol),
+        &unchanged,
+        &counts,
+        &eol,
         shown
             .as_ref()
             .map(|(out, _)| by_path(&parse::records(out).num))
@@ -151,6 +155,34 @@ fn compare(
         into,
     );
     Ok(cut)
+}
+
+/// The files that only look changed to the index among those a git that does not read them (before 2.35) still names
+/// after `eol`'s comparison: their content has the id the old side has.
+fn unchanged<'a>(
+    view: &View<'_>,
+    raw: &[Raw<'a>],
+    plain: &Counts<'_>,
+    eol: &[Raw<'_>],
+) -> Result<HashSet<&'a str>, ErrorBody> {
+    let differ: HashSet<&str> = eol.iter().map(|record| record.path).collect();
+    let looks: Vec<&Raw<'a>> = raw
+        .iter()
+        .filter(|record| {
+            record.status == b'M'
+                && record.old_mode == record.new_mode
+                && record.new_id.bytes().all(|digit| digit == b'0')
+                && differ.contains(record.path)
+                && matches!(plain.get(record.path), None | Some(None | Some((0, 0))))
+        })
+        .collect();
+    let paths: Vec<&str> = looks.iter().map(|record| record.path).collect();
+    let ids = content_ids(view, &paths)?;
+    Ok(looks
+        .iter()
+        .filter(|record| ids.get(record.path).is_some_and(|id| id == record.old_id))
+        .map(|record| record.path)
+        .collect())
 }
 
 /// The lines of the unmerged files against the last commit, markers included.

@@ -11,6 +11,7 @@ pub mod patch;
 mod side;
 mod stage;
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -44,11 +45,48 @@ fn empty_tree(view: &View<'_>) -> Result<&'static str, ErrorBody> {
 }
 
 /// [`FileDiff::stamp`](zookeepr_proto::files::FileDiff::stamp) of a file git compared: none where lines of it cannot be
-/// moved alone (unmerged, a link, a submodule).
-fn stamp(record: &Raw<'_>) -> Option<String> {
+/// moved alone (unmerged, a link, a submodule). `content` is the id of the worktree's file where that is the new side
+/// ([`content_ids`]): git has not read every such file, and an older one none.
+fn stamp(record: &Raw<'_>, content: Option<&str>) -> Option<String> {
     let text = |mode: &str| matches!(mode, "000000" | "100644" | "100755");
-    (record.status != UNMERGED && text(record.old_mode) && text(record.new_mode))
-        .then(|| format!("{}.{}", record.old_id, record.new_id))
+    let new_id = content.unwrap_or(record.new_id);
+    let read = new_id.bytes().any(|digit| digit != b'0') || record.new_mode == "000000";
+    (record.status != UNMERGED && text(record.old_mode) && text(record.new_mode) && read)
+        .then(|| format!("{}.{new_id}", record.old_id))
+}
+
+/// The ids git would give the content of the worktree's files and links among `paths`, its filters applied; none for a
+/// name git cannot be handed on a line.
+fn content_ids<'a>(view: &View<'_>, paths: &[&'a str]) -> Result<HashMap<&'a str, String>, ErrorBody> {
+    let mut ids = HashMap::new();
+    let mut files = Vec::new();
+    for &path in paths {
+        let full = Path::new(view.root).join(path);
+        let Ok(meta) = fs::symlink_metadata(&full) else {
+            continue;
+        };
+        if meta.is_file() && !path.contains('\n') {
+            files.push(path);
+        } else if meta.is_symlink()
+            && let Ok(target) = fs::read_link(&full)
+        {
+            let args = ["hash-object", "--stdin", "--no-filters"];
+            let request = view
+                .request(view.root, &[], &args)?
+                .stdin(target.into_os_string().into_encoded_bytes());
+            let (id, _) = succeeded("hash-object", view.call("hash-object", request)?)?;
+            ids.insert(path, id.trim().to_owned());
+        }
+    }
+    if !files.is_empty() {
+        let names: String = files.iter().flat_map(|path| [path, "\n"]).collect();
+        let request = view
+            .request(view.root, &[], &["hash-object", "--stdin-paths"])?
+            .stdin(names);
+        let (found, _) = succeeded("hash-object", view.call("hash-object", request)?)?;
+        ids.extend(files.into_iter().zip(found.lines().map(str::to_owned)));
+    }
+    Ok(ids)
 }
 
 /// [`stamp`] of the new file git does not know whose content has the id `id`.
