@@ -375,6 +375,20 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** D9; RS-F3, RA-F22; M2.D2; M2 exit (two distros)
 - **Milestone:** M2
 
+#### AC-PROJ-36 · Git is no prerequisite
+- **Statement:** On a core whose PATH has no git:
+  - `project add <dir>` outside every repository, the home folder included, adds a folder project with `waits_for: "repository"`. Only the `.git` entries of the directory and of those above it are read.
+  - `project add <repo>`, or a path in it or in a linked worktree of it, adds the main checkout as a folder project with `waits_for: "git"`; with a git older than 2.31 it is `"newer_git"`.
+  - `worktree create` there is refused with `not_a_repo`, `git_missing` or `git_too_old`; no message names an OS error.
+  - Once git is there, or `git init` was run in the folder, it is a git project under the same id with its terminals: at `worktree create` or `worktree list --refresh`, when a window gets the focus, or after a command in one of its terminals while a window has the focus.
+  - A repository added with `--folder` stays a folder. A git project whose git was removed keeps its worktrees in the list.
+
+  With or without git, a folder in a home folder that is itself a repository is not taken for that repository.
+- **Verify:** integration · unit
+- **Test:** `crates/zookeepr/tests/projects_no_git.rs`; `crates/zookeepr/src/git/find.rs`
+- **Source:** user 2026-12-27; D37
+- **Milestone:** M5
+
 ---
 
 ## GIT — git CLI, parsing, refresh
@@ -415,19 +429,15 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M2
 
 #### AC-GIT-05 · Missing git, and never `git.exe` from Linux
-- **Statement:** With no `git` on the daemon's PATH:
-  - `project add <repo>` returns `git_missing` with a `hint` that names git;
-  - `project add --folder <dir>` still succeeds.
-
-  A Linux daemon whose PATH contains only a fake `git.exe` (which records any execution) also returns `git_missing`, and the fake `git.exe` is never executed. This proves a Linux or WSL daemon never uses Windows git through interop.
+- **Statement:** With no `git` on the daemon's PATH, what needs git returns `git_missing` with a `hint` that names git, and projects are added as AC-PROJ-36 says. A Linux daemon whose PATH contains only a fake `git.exe` does the same and never executes it. This proves a Linux or WSL daemon never uses Windows git through interop.
 - **Verify:** integration · secondary wsl (automatable: WSL distro with `appendWindowsPath=true` and no Linux git)
-- **Test:** `crates/zookeepr/src/git/resolve.rs::spawn_failures_are_git_missing_others_git_failed` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `crates/zookeepr/tests/projects_no_git.rs::a_repository_without_git_is_a_folder_until_git_is_installed`; `crates/zookeepr/src/git/resolve.rs::spawn_failures_are_git_missing_others_git_failed`
 - **Source:** D32 ("`git` in Linux/WSL", never Windows git on WSL paths); PLAN §Error codes
 - **Milestone:** M2
 
 #### AC-GIT-06 · Version gate and porcelain form
 - **Statement:**
-  - `SHIM_VERSION="git version 2.30.9"` makes `project add` return `git_too_old`, with a message naming 2.31.
+  - `SHIM_VERSION="git version 2.30.9"` makes `worktree create` return `git_too_old`, with a message naming 2.31 (`project add` adds a folder, AC-PROJ-36).
   - With `2.31.0`, G3 runs without `-z`.
   - With `2.36.0`, G3 runs with `-z`.
   - Version parsing gives `(2,45,1)` for `git version 2.45.1.windows.1`, `(2,39,5)` for `git version 2.39.5 (Apple Git-154)` and `(2,43,0)` for `git version 2.43.0`.

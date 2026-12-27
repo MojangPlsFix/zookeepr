@@ -468,6 +468,11 @@ fn a_shell_runs_what_is_in_front_or_in_its_background() {
     let front = shell(serde_json::json!({"foreground": "node"}));
     assert_eq!(running_program(&front, Harness::Pi), None);
     assert_eq!(running_program(&both, Harness::Claude), Some("npm run dev"));
+    // What runs in tmux outlives the tab.
+    for client in ["tmux: client", "screen"] {
+        let tab = shell(serde_json::json!({"foreground": client, "jobs": ["sleep"]}));
+        assert_eq!(running_program(&tab, Harness::Shell), Some("sleep"), "{client}");
+    }
     let nameless = shell(serde_json::json!({"foreground": ""}));
     assert_eq!(running_program(&nameless, Harness::Shell), None);
 }

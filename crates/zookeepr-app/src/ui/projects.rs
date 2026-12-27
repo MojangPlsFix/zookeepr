@@ -505,7 +505,7 @@ impl ProjectsView {
     /// They have no hover state of their own: moving within a row repaints nothing (AC-PERF-08). The targets are laid
     /// out on every row, drawn or not, so a click there acts by where it lands, not by a hover an earlier pointer move
     /// left: a first click with no move before it (the window just activated, a menu just closed over the row) opens
-    /// the menu too.
+    /// the menu too. A folder project has no `+`: there are no worktrees to make.
     fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> AnyElement {
         let shown = state.hovered || state.cursor;
         let half = LEAD_MARGIN / 2.0;
@@ -540,7 +540,8 @@ impl ProjectsView {
                 target.into_any_element()
             }
         };
-        let add = button("add", Icon::Add, false, cx);
+        let worktrees = self.tree.has_worktrees(key);
+        let add = worktrees.then(|| button("add", Icon::Add, false, cx));
         let more = button("more", Icon::More, true, cx);
         let strip = div()
             .absolute()
@@ -549,7 +550,7 @@ impl ProjectsView {
             .h_full()
             .flex()
             .when(shown, |d| d.bg(state.fill().unwrap_or(theme::BG)))
-            .child(add)
+            .children(add)
             .child(more);
         if shown {
             ui_id(strip, format!("panel.tree.row.actions:{ui_key}")).into_any_element()

@@ -44,11 +44,29 @@ fn project_of_every_row() {
     assert_eq!(tree.project_of(&wt(W_NOPE)), None);
 }
 
+/// AC-TREE-12: a folder project offers no worktrees, on any of its rows.
+#[test]
+fn a_folder_project_offers_no_worktrees() {
+    let (mut projects, worktrees) = c3();
+    let mut tree = c3_tree();
+    let rows = [proj(P_ZK), group(), wt(W_FIX)];
+    assert!(rows.iter().all(|key| tree.has_worktrees(key)));
+    let zk = projects.iter_mut().find(|p| p.project.id.as_str() == P_ZK);
+    zk.expect("the project").project.kind = zookeepr_proto::model::ProjectKind::Folder;
+    tree.refresh(&projects, &worktrees);
+    for key in &rows {
+        assert!(!tree.has_worktrees(key));
+        assert!(!row_actions(key, false).contains(&"worktree.create"));
+        assert_eq!(row_actions(key, false).len() + 1, row_actions(key, true).len());
+    }
+    assert!(tree.has_worktrees(&proj(P_HERDR)));
+}
+
 /// AC-TREE-12: `⋯` lists the actions of the row's kind.
 #[test]
 fn row_actions_by_kind() {
     assert_eq!(
-        row_actions(&proj(P_ZK)),
+        row_actions(&proj(P_ZK), true),
         [
             "worktree.create",
             "project.rename",
@@ -59,11 +77,11 @@ fn row_actions_by_kind() {
         ]
     );
     assert_eq!(
-        row_actions(&group()),
+        row_actions(&group(), true),
         ["worktree.create", "group.rename", "group.remove"]
     );
     assert_eq!(
-        row_actions(&wt(W_FIX)),
+        row_actions(&wt(W_FIX), true),
         [
             "worktree.create",
             "worktree.rename",

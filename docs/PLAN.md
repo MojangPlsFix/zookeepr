@@ -746,6 +746,7 @@ pub struct Project {
     pub groups: Vec<Group>,                                // manual folders, one level
     pub root: EnvPath,                                     // main checkout or folder
     pub kind: ProjectKind,                                 // Git | Folder (D37)
+    pub waits_for: Option<WaitsFor>,                       // a folder's: Repository | Git | NewerGit
     pub order: u32,
     pub worktrees: Vec<WorktreeMeta>,                      // metadata only, keyed by path
 }
@@ -928,7 +929,7 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | Command | Args | Result (`result`) | Errors |
 |---|---|---|---|
 | `status` | — | `{core:{running, build, proto, pid, env, started_ms, start_class, safe_mode, live_terminals, persistence, app_attached, warnings}, caller:{terminal?, worktree?, project?}, app:{visible_terminal?, focused}?, ops:[{op, method, state, result?}]}` (`app` from the attached app's `app.view`; `ops` = long operations of the last 10 min) | — |
-| `project add <path>` | `[--name N] [--folder] [--focus]`; the CLI sends an absolute path (relative to its cwd), the app sends the Add project text as typed and the daemon reads it as a shell would: `~`, `~/…`, a relative path and an empty text start at the environment's home, a Windows daemon also takes `C:\…` and `/`, a Linux or WSL daemon only Linux paths | `Project {id, name, env, root, kind, default_branch?}`; idempotent on root; path inside a linked worktree resolves to main | `not_a_repo` (hint `--folder`), `path_not_found`, `git_missing`, `git_too_old` |
+| `project add <path>` | `[--name N] [--folder] [--focus]`; the CLI sends an absolute path (relative to its cwd), the app sends the Add project text as typed and the daemon reads it as a shell would: `~`, `~/…`, a relative path and an empty text start at the environment's home, a Windows daemon also takes `C:\…` and `/`, a Linux or WSL daemon only Linux paths | `Project {id, name, env, root, kind, default_branch?}`; idempotent on root; path inside a linked worktree resolves to main; without a usable git a folder project with `waits_for` | `not_a_repo` (hint `--folder`), `path_not_found` |
 | `project list` | — | `[Project]` in user order | — |
 | `project remove <project>` | `[--force]` | `{removed, terminals_closed:[t]}`; forgets only, no disk changes | `project_not_found`, `busy` (agents working, needs `--force`) |
 | `project rename <project> [<name>]` | `[--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated project alias and/or icon and colour | `project_not_found`, `invalid_name` |

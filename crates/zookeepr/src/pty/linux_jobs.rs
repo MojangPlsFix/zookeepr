@@ -6,6 +6,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use zookeepr_proto::msg::MULTIPLEXER_CLIENTS;
+
 use super::Shell;
 use super::os::tpgid;
 use crate::agent::harness::is_shared_daemon;
@@ -142,7 +144,8 @@ fn groups(shell: Shell, proc: &Path, seen: &Processes) -> Vec<(String, bool)> {
         if id == shell.pid || Some(id) == front || of.iter().any(|member| Some(member.pid) == shell.known) {
             return None;
         }
-        let ignores = || of.iter().any(|member| ignores_hangup(proc, member.pid));
+        // One that hears it ends, also below a script that does not (Node takes the signal back from `nohup`).
+        let ignores = || of.iter().all(|member| ignores_hangup(proc, member.pid));
         let lasts = match streams(proc, &of) {
             Streams::Private => return None,
             Streams::Terminal => ignores(),
@@ -150,6 +153,10 @@ fn groups(shell: Shell, proc: &Path, seen: &Processes) -> Vec<(String, bool)> {
             Streams::Files => ignores() || !of.iter().any(|member| member.parent == shell.pid),
         };
         let named = of.iter().find(|member| member.pid == id).or_else(|| of.first())?;
+        // Suspended: its server is not of this session.
+        if MULTIPLEXER_CLIENTS.contains(&named.name.as_str()) {
+            return None;
+        }
         let command = Command::of(proc, named);
         (!command.passed_over()).then_some((command.name, lasts))
     };
@@ -204,9 +211,7 @@ impl Command {
         let mut args = line.split(' ');
         let program = args.next().map(base).unwrap_or_default();
         // A program that gave itself a name is called by that.
-        let runtime = ["node", "bun", "deno", "python", "ruby", "perl"]
-            .iter()
-            .any(|name| program.starts_with(name) && member.name.starts_with(name));
+        let runtime = runtime(&program).is_some_and(|name| member.name.starts_with(name));
         let script = args
             .next()
             .filter(|arg| !arg.starts_with('-') && arg.contains(['.', '/']));
@@ -221,6 +226,15 @@ impl Command {
     fn passed_over(&self) -> bool {
         PASSED_OVER_COMMANDS.iter().any(|part| self.line.contains(part))
     }
+}
+
+/// The runtime that `program` is, whose first argument is what the user started: its name alone or with a version
+/// (`python3.12`).
+fn runtime(program: &str) -> Option<&'static str> {
+    let version = |rest: &str| rest.chars().all(|c| c.is_ascii_digit() || c == '.');
+    ["node", "bun", "deno", "python", "ruby", "perl"]
+        .into_iter()
+        .find(|name| program.strip_prefix(name).is_some_and(version))
 }
 
 fn members(proc: &Path) -> Vec<Member> {

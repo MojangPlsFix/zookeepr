@@ -142,6 +142,21 @@ pub enum ProjectKind {
     Unknown,
 }
 
+/// What a folder project lacks to be a git project. It becomes one by itself when it is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitsFor {
+    /// It is in no repository.
+    Repository,
+    /// It is a repository, on a machine without git.
+    Git,
+    /// It is a repository, and the git there is too old.
+    NewerGit,
+    /// What a newer build sends.
+    #[serde(other)]
+    Unknown,
+}
+
 /// `{"nf": "<name or U+XXXX>"}` or `{"image": "<path>"}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -291,6 +306,9 @@ pub struct Project {
     /// The branch `origin/HEAD` names, for git projects whose origin has one; folder projects have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_branch: Option<String>,
+    /// Only for a folder project; absent for one that stays a folder (a repository added with `--folder`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<WaitsFor>,
     pub order: u32,
     /// The worktrees' metadata in user order; the main checkout (at `root`) is always first.
     #[serde(default)]

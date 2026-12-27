@@ -58,11 +58,16 @@ pub use windows_hand::*;
 #[cfg(windows)]
 mod windows_file;
 #[cfg(windows)]
+mod windows_socket;
+#[cfg(windows)]
 pub use windows_file::*;
 #[cfg(windows)]
 mod tree_windows;
 #[cfg(windows)]
 pub use tree_windows::*;
+
+#[cfg(test)]
+mod socket_tests;
 
 /// Whether a Windows security descriptor in SDDL (owner and DACL) keeps an object to the user `user` (a SID
 /// string): the owner is that user, and every ACE that is not a deny allows that user, `SYSTEM` or the

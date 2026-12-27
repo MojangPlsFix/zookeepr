@@ -859,6 +859,10 @@ notice_locked_refused = "{worktree} is locked and stays."            # PROPOSED:
 notice_leftover = "{path} was left behind."            # PROPOSED: leftover_path, with the reveal action
 notice_branch_not_merged = "{branch} is not merged and is kept."     # PROPOSED: branch_kept_reason not_merged
 notice_branch_default = "{branch} is the default branch and is kept."   # PROPOSED: branch_kept_reason default_branch
+notice_no_git = "{name} was added as a folder: git is not installed there. Worktrees need it."   # user 2026-12-27; or "the git there is older than 2.31"
+notice_no_worktrees = "{name} is a folder without a git repository. Run git init there to use worktrees."   # AC-STATE-29
+notice_no_worktrees_yet = "No worktrees in {name} yet: git is not installed there."
+notice_plain_folder = "{name} is a plain folder. To use worktrees, add its git repository as a project."
 notice_drvfs = "{name} is on a Windows drive, which is slow in WSL. Prefer the Windows environment."   # DECISIONS 2026-12-18 (M5.X3): a git project added in a WSL environment under /mnt/<drive>
 sending = ["Sending {what} to {server}", "Sending {what} to {server}, {n} of {total}"]   # agent, 2026-12-27 (AC-SSH-87): the line over a terminal on a server, with "{percent} %" and Cancel; {what} = the file's name | "the picture"; one, several
 sending_waits = "{what} waits to be sent to {server}"   # agent, 2026-12-27: another paste to that server comes first; {what} = a file's name | "{n} files" | "the picture"

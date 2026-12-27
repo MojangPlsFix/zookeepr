@@ -461,7 +461,9 @@ impl EnvConn {
                     });
                     self.request(WORKTREE_LIST, list, Pending::WorktreeList { project });
                     updates.push(Update::ProjectAdded(id));
-                    updates.extend(crate::vm::drvfs::warning(&view.env, &view.project).map(Update::ProjectNotice));
+                    let notice = crate::vm::drvfs::warning(&view.env, &view.project);
+                    let notice = notice.or_else(|| crate::vm::folder::added(&view.project));
+                    updates.extend(notice.map(Update::ProjectNotice));
                     self.upsert_project(view);
                 }
                 updates

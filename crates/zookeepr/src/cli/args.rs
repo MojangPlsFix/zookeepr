@@ -103,7 +103,8 @@ pub enum Noun {
 #[derive(Debug, Subcommand)]
 pub enum ProjectCmd {
     /// Add a git repository (a path inside it, or inside a linked worktree, adds its main checkout) or, with
-    /// --folder, a plain folder.
+    /// --folder, a plain folder. Where git is missing or too old, every directory is added as a folder: `waits_for` in the
+    /// answer says what it needs to become a git project by itself.
     Add {
         path: String,
         #[arg(long)]
@@ -300,7 +301,8 @@ pub enum TerminalCmd {
         /// The place from the left, 0 first.
         order: u32,
     },
-    /// Close a terminal and kill its process tree.
+    /// Close a terminal and end what runs in it. What was started there with nohup, setsid or tmux goes on, except on
+    /// Windows.
     Close {
         terminal: String,
         #[arg(long)]
@@ -422,8 +424,9 @@ pub enum SkillCmd {
 pub enum CoreVerb {
     /// The daemon's status; `{"running":false}` when none runs (never starts one).
     Status,
-    /// Stop the daemon, every terminal and what was started there, also with nohup, setsid or tmux. The next start brings the
-    /// terminals back as after a reboot; the answer names the programs that do not come back.
+    /// Stop the daemon and every terminal; the next start brings them back as after a reboot. Where systemd runs for the user,
+    /// what was started there with nohup, setsid or tmux ends too. The answer names the programs that ended and do not come
+    /// back.
     Stop {
         /// Stop it also from inside one of its own terminals, which ends with it.
         #[arg(long)]
@@ -435,7 +438,7 @@ pub enum CoreVerb {
         #[arg(long, hide = true)]
         removed: bool,
     },
-    /// Restart the daemon with this build; its terminals resume.
+    /// Restart the daemon with this build; its terminals keep running.
     Restart {
         /// Refuse with `busy` while terminals or work are live.
         #[arg(long)]
