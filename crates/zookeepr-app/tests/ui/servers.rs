@@ -813,6 +813,16 @@ fn a_windows_pc_is_prepared_from_the_dialog() {
                 .cx
                 .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
             assert_eq!(copied.as_deref(), Some("the setup"));
+            // What an administrator pastes next is not replaced by a program.
+            app.welcome(0, 1000);
+            let event = json!({"seq": 1, "ev": "clipboard", "terminal": "t_00000001", "text": "planted"});
+            let event = serde_json::from_value(event).expect("an event");
+            app.deliver(0, Item::Msg(DaemonMsg::Event(event)));
+            let kept = app
+                .d
+                .cx
+                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+            assert_eq!(kept.as_deref(), Some("the setup"));
             let line = |app: &mut App| {
                 app.read(|root, cx| {
                     root.server_dialog()

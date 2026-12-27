@@ -766,6 +766,12 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - Of more than four pictures without a name on one place the lowest go: nothing tells them from the frames of an animation.
   - A clock set back makes a Windows shell's children look older than it: closing still names them, as jobs.
   - No test feeds the holder's log time to `errors::prepare`: it hands it on to `Keeper::keep`, and the service is process-wide.
+  - Windows PCs as servers (security review, 2026-12-27): an older app at that PC's desktop starts its own core where none runs, also when a
+    newer one from outside ran before. It refuses the newer state and touches nothing.
+  - Removing zookeepr from a PC takes one that runs from an unzipped folder along: nothing there tells it from what an app brought.
+  - The setup for a Windows PC, confirmed with another person's password, prepares that administrator's account, and names it at its end.
+  - A Windows server that says it is Linux between a completion and Enter gets a typed drive path sent to this computer's core: a local folder,
+    never a share.
 
 ### Alpha 8
 

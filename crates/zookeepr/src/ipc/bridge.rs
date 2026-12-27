@@ -34,13 +34,15 @@ use super::platform::{self, Stream};
 /// Relay buffer of each direction; one frame's DATA chunk (`DATA_CHUNK`).
 const BUF: usize = 64 << 10;
 
-/// Runs `zookeepr core connect`; `args` are the arguments after `connect` (there are none). Returns the exit
+/// Runs `zookeepr core connect`; `args` are the arguments after `connect`: none, or
+/// `--program <folder>`, the versioned copy to start where no core runs. Returns the exit
 /// code: 0 when an end closed, 3 when the daemon cannot be reached or autostarted or the connection broke
 /// (one JSON line on stderr), 2 on a usage error.
 pub fn run(args: &[String]) -> ExitCode {
-    if let Err(body) = bridge_plan::check_args(args) {
-        return fail(&body, EXIT_USAGE);
-    }
+    let newer = match bridge_plan::check_args(args) {
+        Ok(newer) => newer,
+        Err(body) => return fail(&body, EXIT_USAGE),
+    };
     let layout = match crate::layout::resolve_current() {
         Ok(layout) => layout,
         Err(err) => {
@@ -55,6 +57,9 @@ pub fn run(args: &[String]) -> ExitCode {
             return fail(&body, EXIT_TRANSPORT);
         }
     };
+    // An SSH login with administrator rights starts nothing of a newer version itself: only its core, without them.
+    let newer = newer.map(|folder| layout.core.join(folder).join(launch::copy::exe_name()));
+    let exe = newer.filter(|program| program.is_file()).unwrap_or(exe);
     let env = launch::caller_env();
     let first = Instant::now();
     let sock = match launch::connect(&layout, &env, &exe) {

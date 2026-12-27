@@ -239,7 +239,7 @@ pub struct Link {
     /// The bridge's pid; 0 until it started (a WSL link starts it after the deploy, on its starter thread).
     pid: Arc<AtomicU32>,
     /// A server's `ssh`.
-    _ssh: Option<CloseOnDrop>,
+    ssh: Option<CloseOnDrop>,
 }
 
 /// Ends a server's `ssh` that is still signing in or installing when its link is dropped.
@@ -258,8 +258,13 @@ impl Link {
         Link {
             wire,
             pid: Arc::default(),
-            _ssh: None,
+            ssh: None,
         }
+    }
+
+    /// [`Session::administrator`].
+    pub fn administrator(&self) -> bool {
+        self.ssh.as_ref().is_some_and(|ssh| ssh.0.administrator())
     }
 
     /// The bridge's pid once it runs; `None` while a WSL link still deploys (or for an adopted wire).
@@ -285,7 +290,7 @@ impl Link {
             pump((stdin, stdout, process), queued, inbox, env, link, move || {
                 zookeepr.as_deref().and_then(native_build)
             })?;
-            return Ok(Link { wire, pid, _ssh: None });
+            return Ok(Link { wire, pid, ssh: None });
         };
         let session = Session::new(&launch.label);
         let ssh = matches!(before, Before::Server(_)).then(|| CloseOnDrop(Arc::clone(&session)));
@@ -320,7 +325,7 @@ impl Link {
                     push(Item::Ended(failed.text));
                 }
             })?;
-        Ok(Link { wire, pid, _ssh: ssh })
+        Ok(Link { wire, pid, ssh })
     }
 }
 

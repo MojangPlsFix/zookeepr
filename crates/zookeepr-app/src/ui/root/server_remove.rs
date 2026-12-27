@@ -18,6 +18,7 @@ impl RootView {
     pub(super) fn copy_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (text, with_key) = (AppConfig::get(cx).setup.text)();
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.servers.setup_copied = Some(std::time::Instant::now());
         self.note_setup(SETUP_TOLD[usize::from(!with_key)].to_owned(), window, cx);
     }
 

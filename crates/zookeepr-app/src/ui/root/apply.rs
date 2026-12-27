@@ -28,7 +28,7 @@ impl RootView {
             }
             // With no notice: a program that copies does so all the time.
             Update::Clipboard(text) => {
-                if AppConfig::get(cx).config().terminal.takes_clipboard(&text) {
+                if AppConfig::get(cx).config().terminal.takes_clipboard(&text) && !self.servers.holds_clipboard() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }

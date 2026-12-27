@@ -11,6 +11,8 @@ pub const CHECKING: &str = "Checking {name}…";
 pub const INSTALLING: &str = "Installing zookeepr on {name}, {percent} %…";
 pub const STARTING: &str = "Starting zookeepr on {name}…";
 pub const ROOT: &str = "Connected. You sign in as root: agents there can change everything on this server.";
+/// To a server that runs Windows ([`super::ssh_deploy::Answer::Administrator`]).
+pub const ADMINISTRATOR: &str = "Connected. You sign in as an administrator: programs on that PC can use this to get all rights there. A normal account is safer.";
 
 /// How far a connection that comes about is; `installing`: how much of the program was sent, where it had to be.
 pub fn progress(name: &str, installing: Option<u8>) -> String {
