@@ -3203,6 +3203,12 @@ From the second review: what an agent brought to the front took the user's next 
 - A click on a notification or in the tray, a second start of the app and going to its window are his doing like a click inside it.
 - **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.
 - A list of more than 5,000 changed files has no line count anywhere: a part of it was shown as the whole.
+
+## Pi and omp have their own marks (user, 2026-12-27)
+
+Both stood under the icon font's general π (`md-pi`, `md-pi_box`), which neither uses. Their assets are now drawn after the marks on
+https://pi.dev and https://omp.sh, in one colour like every chrome icon, as OpenCode's is; amends D28. The website uses the same outlines.
+
 ## Which forms of a restriction count (agent, 2026-12-27)
 
 Second review. Besides the tool and sandbox flags: codex `-c`/`--config` of a permission key (`sandbox_mode`,

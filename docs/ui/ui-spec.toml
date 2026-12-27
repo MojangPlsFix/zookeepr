@@ -703,9 +703,9 @@ rose = { bg = 7.13, fill_selected = 5.91 }
 # Harness: c3:206, f3:156. Chrome: c3, f3 as noted.
 claude = "ec82"          # cod-claude; PLAN §Fonts
 codex = "ec81"           # cod-openai; PLAN §Fonts
-pi = "f03ff"             # c3:206
-omp = "f0400"            # c3:206
-opencode = false         # agent 2026-12-25: OpenCode's mark, in no font; the asset is its own source
+pi = false               # user 2026-12-27: Pi's own mark, in no font; the asset is its own source
+omp = false              # user 2026-12-27: omp's own mark, the same
+opencode = false         # agent 2026-12-25: OpenCode's mark, the same
 shell = "ea85"           # codicon terminal; c3:206
 copilot = "ec1e"         # c3:206
 env_windows = "e70f"     # c3:299; f3:159
