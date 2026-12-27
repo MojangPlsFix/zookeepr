@@ -856,7 +856,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Statement:** The `x86_64-unknown-linux-musl` release `zookeepr`:
   - is reported by `ldd` as "not a dynamic executable";
   - is reported by `file` as statically linked;
-  - is at most 10 MB;
+  - is at most 11 MB;
   - runs `--version` and the S1 parse test in a clean `ubuntu:22.04` container and in `alpine:3` (no glibc), exiting 0.
 - **Verify:** integration (CI); wsl (manual: run in a freshly installed WSL Ubuntu, M0 S1)
 - **Test:** `ci/smoke-2204.sh`; `.github/workflows/ci.yml::smoke-2204/cli-needs-no-packages` (partly: see ci/test-pointer-allow.txt)
@@ -1565,7 +1565,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M0, M5
 
 #### AC-BUD-16 — Binary sizes
-- **Statement:** The release `zookeepr` (musl) is ≤ 10 MB. `zookeepr-app` is ≤ 25 MB on Windows and ≤ 40 MB on Linux, including fonts (DECISIONS 2026-12-18: GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). `ci/size-check.py` fails when a limit is exceeded, on the binaries a release packs and once a week on a build with the same profile. A program that is over its budget for now is held at the size it had when that was recorded there, and the check names the budget and what is missing each time.
+- **Statement:** The release `zookeepr` (musl) is ≤ 11 MB. `zookeepr-app` is ≤ 32 MB on Windows and ≤ 42 MB on Linux, including fonts (DECISIONS 2026-12-27, "The programs back under their size budget"; GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). `ci/size-check.py` fails when a limit is exceeded, on the binaries a release packs and once a week on a build with the same profile. A program that is over its budget for now is held at the size it had when that was recorded there, and the check names the budget and what is missing each time.
 - **Verify:** integration (CI artifact check)
 - **Test:** `.github/workflows/release.yml::linux/binary-size`; `.github/workflows/release.yml::windows/binary-size`; `.github/workflows/test-weekly.yml::binary-size/binary-size`
 - **Source:** D13, D28; PLAN §Performance budgets

@@ -1587,7 +1587,7 @@ This is the **one canonical budget matrix**; M0 measures the GPUI-dependent rows
 | Keypress → photon | p50 ≤ 1 frame, p95 ≤ 2 frames at 60 Hz | high-speed capture, 30 presses (manual) |
 | CLI round trip `zookeepr status` | p95 ≤ 5 ms Linux/WSL, ≤ 10 ms Windows | `hyperfine -N --runs 50` |
 | Full redraw 200×60 on P2 (WARP, llvmpipe) | **≥ 30 fps** p5 frame rate — a gate, not a record | spike benchmark |
-| Binaries | `zookeepr` musl ≤ 10 MB; `zookeepr-app` ≤ 25 MB on Windows, ≤ 40 MB on Linux, incl. fonts (DECISIONS 2026-12-18) | `ci/size-check.py` in `release.yml` and `test-weekly.yml` |
+| Binaries | `zookeepr` musl ≤ 11 MB; `zookeepr-app` ≤ 32 MB on Windows, ≤ 42 MB on Linux, incl. fonts (DECISIONS 2026-12-27) | `ci/size-check.py` in `release.yml` and `test-weekly.yml` |
 | Auto-resume of 6 agents on P1 | no UI frame > 100 ms; ≤ 2 agent spawns concurrent | trace |
 
 ---

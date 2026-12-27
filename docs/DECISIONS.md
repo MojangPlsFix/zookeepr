@@ -614,7 +614,7 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   Claude Code takes that as an image paste only on macOS and in WSL (anthropics/claude-code#101869), whereas `^V` also
   reaches its image paste on native Linux, so zookeepr sends the key. The cost: a shell gets `^V` (readline's quoted
   insert) where Windows Terminal sends nothing. The decision is `vm::terminal_input::clipboard_text`.
-- **`zookeepr-app` size budget: 25 MB on Windows, 40 MB on Linux** (Main, user delegated: "do what is best";
+- **`zookeepr-app` size budget: 25 MB on Windows, 40 MB on Linux** (raised on 2026-12-27; Main, user delegated: "do what is best";
   amends PLAN §Performance budgets "Binaries" and AC-BUD-16): the Linux release binary measured 36.3 MB with fat LTO,
   one codegen unit, strip and no debug info; Windows measured 21.5 MB. No single crate dominates (`std` 2.9 MiB, `zbus`
   2.1, `gpui` 1.5, `naga` 1.3, fonts 3.8 MB); GPUI's Linux platform hard-links zbus, accesskit_unix, ashpd and both
@@ -2965,10 +2965,9 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - **A check holds the budgets** (`ci/size-check.py`): in `release.yml` on what it packs, and on Mondays in `test-weekly.yml` on a build
   with the same profile, for a pull request builds without it. With the files and changes of alpha 7 in them the Linux core has
   0.04 MB left, the Linux app 0.05.
-- **The Windows app is 5.0 MB over its 25 MB**, 3.0 of it the sidebar (alpha 6: 2.8 over; nobody had measured it since alpha 1). It is held at today's
-  size: the check fails when it grows and says each time what is missing. Building the app's own crate for size too takes 3.3 MB off
-  it and off the Linux app, for 4 % more work per full redraw of a terminal, and would not be enough alone. That is the user's to weigh
-  against a higher budget.
+- **New budgets (user, 2026-12-27, "yes"):** the musl core 11 MB (was 10), the Linux app 42 (was 40), the Windows app 32 (was 25). Amends
+  2026-12-18. With the sidebar and its comments in them the three have 9.98, 39.97 and 29.98 MB. Building the app's own crate for size too
+  takes 3.3 MB off it, for 4 % more work per full redraw of a terminal: not done, speed comes first.
 
 ## An agent typed by hand comes back with its options (agent, 2026-12-27)
 

@@ -4,7 +4,7 @@
   python3 ci/size-check.py FILE…       fails on a program over its limit, and on a file it knows no budget for
   python3 ci/size-check.py --selftest
 
-A budget is the user's: only he raises one (DECISIONS 2026-12-18, "The programs back under their size budget"). A program
+A budget is the user's: only he raises one (DECISIONS 2026-12-27, "The programs back under their size budget"). A program
 that is over it for now gets a `held` size: the check then fails when it grows past that, says what is missing to the
 budget each time, and fails again once it is back under the budget, so that the entry goes. Measure with the release
 profile (fat LTO): the builds of a pull request are larger.
@@ -27,9 +27,9 @@ class Budget(NamedTuple):
 
 # By file name and format: the Windows core has no budget of its own.
 BUDGETS = {
-    ("zookeepr", "ELF"): Budget("zookeepr (static musl)", 10 * MB),
-    ("zookeepr-app", "ELF"): Budget("zookeepr-app (Linux)", 40 * MB),
-    ("zookeepr-app.exe", "PE"): Budget("zookeepr-app.exe (Windows)", 25 * MB, held=30_100_000),
+    ("zookeepr", "ELF"): Budget("zookeepr (static musl)", 11 * MB),
+    ("zookeepr-app", "ELF"): Budget("zookeepr-app (Linux)", 42 * MB),
+    ("zookeepr-app.exe", "PE"): Budget("zookeepr-app.exe (Windows)", 32 * MB),
 }
 
 
