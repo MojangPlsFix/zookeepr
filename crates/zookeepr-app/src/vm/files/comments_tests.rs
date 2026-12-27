@@ -16,6 +16,8 @@ pub(crate) fn note(id: &str, group: ChangeGroup, first: u32, code: &str) -> Plac
             first,
             last: first,
             code: vec![code.to_owned()],
+            before: Vec::new(),
+            after: Vec::new(),
             text: format!("about {id}"),
             author: Author::User,
             created_ms: 0,

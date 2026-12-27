@@ -22,6 +22,7 @@ pub mod msg;
 pub mod notes;
 pub mod notify;
 pub mod picture;
+pub mod quote;
 pub mod release;
 pub mod settings;
 pub mod setup;

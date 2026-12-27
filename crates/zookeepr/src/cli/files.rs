@@ -435,6 +435,8 @@ pub(super) fn changes(cmd: ChangesCmd) -> Plan {
                     first: at.first,
                     last: at.last,
                     text: text.join(" "),
+                    // Whoever types the number says no more; the answer has the code it is on.
+                    quote: None,
                 },
             )
         }
