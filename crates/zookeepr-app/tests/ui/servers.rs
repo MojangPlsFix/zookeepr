@@ -561,6 +561,38 @@ fn a_disconnected_server_stays_away_until_it_is_connected() {
     );
 }
 
+/// AC-SSH-92: a server that waits long for its next attempt is tried as soon as the computer woke up or has a network
+/// again, not when its wait is over.
+#[test]
+fn a_waiting_server_is_tried_at_once_when_the_computer_is_back() {
+    case(
+        "a_waiting_server_is_tried_at_once_when_the_computer_is_back",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let mut app = two_with_b_connected();
+            let trying = |app: &mut App| app.read(|root, _| root.bridge_pids().iter().any(|(id, _)| id == "ssh:b"));
+            app.fail(2, End::Lost);
+            // Away for over ten minutes: every attempt fails, and the next is five minutes off.
+            for _ in 0..2 {
+                assert!(trying(&mut app));
+                app.fail(2, End::Lost);
+                app.d.advance(Duration::from_secs(700));
+            }
+            assert!(trying(&mut app));
+            app.fail(2, End::Lost);
+            app.d.advance(Duration::from_secs(90));
+            assert!(!trying(&mut app), "it waits");
+
+            let root = app.root.clone();
+            app.d.cx.update(|cx| root.update(cx, |root, cx| root.hurry_servers(cx)));
+            app.d.capture();
+            assert!(trying(&mut app), "tried at once");
+        },
+    );
+}
+
 #[test]
 fn servers_follow_a_file_edited_by_hand() {
     case(

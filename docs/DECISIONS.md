@@ -2954,3 +2954,13 @@ The user's choice 4 of "What we take from Rex, Pi roam and Herdr". The values ar
   key or password.
 - **Read from the process in front** of the shell when its hook reports the session, not from what was typed.
 - **A program that says how it is resumed** (OSC 7577) still comes back by its own words.
+
+## A server is back when the computer is (agent, 2026-12-27)
+
+The user's choice 9 of "What we take from Rex, Pi roam and Herdr".
+
+- **A wake-up or a new network address** tries every server that waits more than 5 s for its next attempt, once; the
+  backoff's steps then follow from the start, and the cap of 5 attempts a minute holds. A server that is connected is left
+  alone: `ssh`'s own keep-alive ends a dead link within seconds, and the first reconnect waits nothing.
+- **What the system says** is read, nothing is polled: Windows tells the tray's window; Linux cancels a timer on the wall
+  clock when it jumps and reports addresses over netlink.
