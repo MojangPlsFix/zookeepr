@@ -281,6 +281,7 @@ fn what_does_not_come_back_is_lost() {
             None => String::new(),
         }
     };
+    let done = json!({"state": "done", "seq": 1, "at_ms": 1, "harness": "claude", "seen": false});
     for (fields, resumed, not) in [
         (json!({}), "", ""),
         (json!({"foreground": "vim"}), "vim", "vim"),
@@ -291,6 +292,13 @@ fn what_does_not_come_back_is_lost() {
             "agent claude",
         ),
         (json!({"harness": "claude", "sessions": 1}), "", "agent claude"),
+        // The result of an agent that ended in a shell stays until it is seen; a command's program may still report.
+        (json!({"status": done}), "", ""),
+        (
+            json!({"kind": "command", "status": done}),
+            "agent claude",
+            "agent claude",
+        ),
         (json!({"kind": "command"}), "tab", "tab"),
         (json!({"kind": "command", "foreground": "make"}), "make", "make"),
         (json!({"kind": "command", "running": false}), "", ""),
