@@ -72,7 +72,7 @@ fn this_app_works_on_the_released_core() {
         .to_owned();
 
     let program = inst.zookeepr();
-    let mut launch = Launch::native(program.into());
+    let mut launch = Launch::native(program);
     launch.env = inst
         .command("true")
         .get_envs()
