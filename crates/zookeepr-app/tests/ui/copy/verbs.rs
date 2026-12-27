@@ -8,7 +8,7 @@ const VERBS: [&str; 42] = [
     "Close", "Open", "New", "Create", "Edit", "Rename", "Move", "Remove", "Next", "Previous", "Add", "Search",
     "Reload", "Restart", "Resume", "Start", "Quit", "Save", "Cancel", "Choose", "Hide", "Show", "Reset", "Set up",
     "Update", "Manage", "Filter", "Focus", "Toggle", "Zoom", "Scroll", "Find", "Check", "Compare", "Stage", "Unstage",
-    "Give", "Copy", "Comment", "Mark", "Explain", "Reopen",
+    "Give", "Copy", "Comment", "Mark", "Ask", "Reopen",
 ];
 
 fn starts_with_verb(label: &str) -> bool {

@@ -24,7 +24,7 @@ use crate::ui::tabs::{keep_focus, note_tooltip, tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, RowState};
 use crate::vm::a11y::activates;
-use crate::vm::files::changes::{self, Key, Kind, MORE, NOTHING, Row};
+use crate::vm::files::changes::{self, Key, Kind, MORE, Row};
 use crate::vm::files::state::Page;
 use crate::vm::files::tree;
 use crate::vm::keymap::ListKey;
@@ -47,7 +47,7 @@ impl FilesList {
         let files = self.hub.read(cx).files();
         let (committed, base) = match files.against() {
             Against::Branch(base) => (false, Some(base.clone())),
-            _ => (true, files.bases().and_then(|bases| bases.usual.clone())),
+            _ => (true, files.base().map(str::to_owned)),
         };
         let against = match &base {
             Some(base) => format!("{AGAINST} {}", plain(base)),
@@ -128,9 +128,8 @@ impl FilesList {
         let side = div().size_full().flex().flex_col().child(scope);
         let count = files.list.rows().len();
         let told = match files.listed() {
-            None if count == 0 => Some((tree::LOADING.to_owned(), false)),
             Some(Err(why)) => Some((why.to_owned(), true)),
-            Some(Ok(())) if count == 0 => Some((NOTHING.to_owned(), false)),
+            _ if count == 0 => files.no_changes(),
             _ if files.list.more() => Some((MORE.to_owned(), false)),
             _ => None,
         };
@@ -139,15 +138,11 @@ impl FilesList {
             .track_scroll(&self.change_scroll)
             .flex_1()
             .min_h_0();
+        let (above, below) = if count == 0 { (told, None) } else { (None, told) };
         // Empty, it keeps the keyboard, so that Escape leads back.
-        side.child(self.rows_frame("changes.list", list.into_any_element(), &self.change_scroll, cx))
-            .children(told.map(|told| {
-                if count == 0 {
-                    div().flex_1().child(told)
-                } else {
-                    div().child(told)
-                }
-            }))
+        side.children(above)
+            .child(self.rows_frame("changes.list", list.into_any_element(), &self.change_scroll, cx))
+            .children(below)
             .into_any_element()
     }
 

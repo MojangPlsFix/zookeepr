@@ -291,10 +291,29 @@ impl RootView {
 
     pub(super) fn open_file_menu(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.files.menu = Some(path.clone());
-        let items = crate::ui::actions::listed_items(MENU, &self.keymap, &|id| self.handles(id, cx));
+        let items = self.menu_items(MENU, cx);
         // Opening it forgets the file of the one before.
         self.open_palette(Palette::open(Mode::Commands, items), window, cx);
         self.files.menu = Some(path);
+    }
+
+    /// The rows of the actions `ids` that run now, each switch named by what it will do.
+    pub(super) fn menu_items(&self, ids: &[&str], cx: &gpui::App) -> Vec<PaletteItem> {
+        let mut items = crate::ui::actions::listed_items(ids, &self.keymap, &|id| self.handles(id, cx));
+        self.name_switches(&mut items, cx);
+        items
+    }
+
+    pub(super) fn name_switches(&self, items: &mut [PaletteItem], cx: &gpui::App) {
+        let files = self.files.hub.read(cx).files();
+        crate::ui::actions::name_switches(items, &|id| match id {
+            super::SIDEBAR_TOGGLE => self.panel_shown(),
+            TOGGLE => self.files_open(cx),
+            page::SPLIT => self.ui.files.split,
+            page::SPACING => files.ignore_spacing(),
+            super::comment_actions::DONE => self.comment_is_done(cx),
+            _ => false,
+        });
     }
 
     /// `Compare with`: the usual base first, then the other branches.
@@ -306,8 +325,14 @@ impl RootView {
             return;
         };
         let row = |name: &String| {
-            PaletteItem::new(format!("{BASE_ROW}{name}"), crate::ui::files::plain(name).to_string())
-                .group(Group::Choices)
+            let mut item = PaletteItem::new(format!("{BASE_ROW}{name}"), crate::ui::files::plain(name).to_string())
+                .group(Group::Choices);
+            let behind = bases.behind.as_ref().filter(|behind| behind.branch == *name);
+            item.end = (*files.against() == Against::Branch(name.clone())).then(|| "Compared now".into());
+            let told =
+                behind.map(|behind| format!("{} behind {}", behind.count, crate::ui::files::plain(&behind.of)).into());
+            item.end = item.end.or(told);
+            item
         };
         let others = bases.branches.iter().filter(|name| Some(*name) != bases.usual.as_ref());
         let items: Vec<PaletteItem> = bases.usual.iter().chain(others).map(row).collect();
@@ -316,6 +341,9 @@ impl RootView {
             return;
         }
         self.open_palette(Palette::open(Mode::Pick(PICK_BASE), items), window, cx);
+        self.files
+            .hub
+            .update(cx, |hub, cx| hub.act(cx, |files, now| files.want_bases(now)));
     }
 
     /// A row of one of the pickers here was chosen; false for any other.

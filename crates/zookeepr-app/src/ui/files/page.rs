@@ -28,7 +28,7 @@ use crate::ui::tabs::tooltip;
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::text_input::{TextInput, TextInputEvent, TextInputStyle};
 use crate::ui::theme::{self, Hairlines as _};
-use crate::vm::files::block::{Key, LOADING, Metrics};
+use crate::vm::files::block::{Key, Metrics};
 use crate::vm::files::doc::{Row, Side};
 use crate::vm::files::state::Page;
 use crate::vm::files::view::{CodeView, Hit};
@@ -525,6 +525,21 @@ impl FilesPage {
             header: zoom.scaled(look::HEADER),
         };
         self.measure = Some(m);
+        if let Some(text) = self.said(cx) {
+            // Where a note about a file stands, as a whole sentence of git's may be longer than one line.
+            let line = div()
+                .absolute()
+                .top_0()
+                .left(px(m.code))
+                .right(px(look::PADDING))
+                .min_h(px(metrics.note))
+                .flex()
+                .items_center()
+                .text_size(px(zoom.scaled(look::SMALL_TEXT)))
+                .text_color(theme::MUTED)
+                .child(div().min_w_0().child(text));
+            return ui_id(line, "page.said").into_any_element();
+        }
         // The size decides which diffs are near: they are asked for right after.
         self.hub.update(cx, |hub, cx| {
             hub.lay_out(cx, |view| {
@@ -636,26 +651,24 @@ impl FilesPage {
         ui_id(area, "page.code")
     }
 
-    /// What stands in the code's place: a picture, or a line about the comparison.
+    /// The line that stands where the code would begin when there is none.
+    fn said(&self, cx: &App) -> Option<String> {
+        let hub = self.hub.read(cx);
+        match hub.files().page()? {
+            Page::File(_) => hub.picture_failed().then(|| CANNOT_SHOW.to_owned()),
+            Page::Changes => hub.files().no_changes().map(|(text, _)| plain(&text).to_string()),
+        }
+    }
+
+    /// The picture that stands in the code's place.
     fn instead(&self, cx: &App) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         let files = hub.files();
-        let said = |text: String| {
-            let line = div().text_color(theme::MUTED).child(text);
-            let line = div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(look::PADDING))
-                .child(line);
-            Some(ui_id(line, "page.said").into_any_element())
-        };
         match files.page()? {
             Page::File(_) => {
                 let picture = hub.picture()?;
                 if hub.picture_failed() {
-                    return said(CANNOT_SHOW.to_owned());
+                    return None;
                 }
                 let shown = picture.map(|picture| {
                     let picture = img(picture.clone())
@@ -672,11 +685,6 @@ impl FilesPage {
                     .justify_center();
                 Some(frame.children(shown).into_any_element())
             }
-            Page::Changes if files.list.files().is_empty() => match files.listed() {
-                None => said(LOADING.to_owned()),
-                Some(Err(why)) => said(why.to_owned()),
-                Some(Ok(())) => said(changes::NOTHING.to_owned()),
-            },
             Page::Changes => None,
         }
     }

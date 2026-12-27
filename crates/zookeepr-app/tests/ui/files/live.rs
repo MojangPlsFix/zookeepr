@@ -379,3 +379,82 @@ fn a_file_is_given_to_the_agent() {
     repo.app
         .wait("his Enter", |a| a.screen().is_some_and(|s| s.contains("sent")));
 }
+
+/// AC-FILES-28: a branch wholly in `origin/main` adds nothing to it, and the page says that; the local `main` that nobody
+/// pulled is another base, however it is chosen.
+#[test]
+fn another_base_is_compared_with_however_it_is_chosen() {
+    let mut repo = Repo::start(true);
+    let run = |args: &[&str]| git(&repo.home, &repo.dir, args);
+    for at in 0..60 {
+        run(&["branch", &format!("topic/main-{at}")]);
+    }
+    run(&["checkout", "-q", "-b", "release/1"]);
+    for at in 0..700 {
+        std::fs::write(repo.dir.join(format!("new-{at}.txt")), "one\n").expect("a file");
+    }
+    run(&["add", "-A"]);
+    run(&["commit", "-qm", "many"]);
+    run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    run(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    repo.refresh();
+    repo.app.driver.click("files.side.changes");
+    repo.wait("the bases", |a| {
+        a.read(|r, cx| r.files_hub().read(cx).files().bases().is_some())
+    });
+    let shown = |a: &mut App| {
+        a.read(|r, cx| {
+            let files = r.files_hub().read(cx).files();
+            (format!("{:?}", files.against()), files.list.files().len())
+        })
+    };
+    type Way = (&'static str, fn(&mut App));
+    let ways: [Way; 4] = [
+        ("typed", |a| {
+            a.driver.click("changes.against").type_text("main").keys("enter");
+        }),
+        ("arrows", |a| {
+            let at = a.read(|r, cx| {
+                let bases = r.files_hub().read(cx).files().bases().expect("bases").clone();
+                let mut others = bases.branches.into_iter().filter(|name| *name != "origin/main");
+                1 + others.position(|name| name == "main").expect("main")
+            });
+            a.driver.click("changes.against");
+            for _ in 0..at {
+                a.driver.keys("down");
+            }
+            a.driver.keys("enter");
+        }),
+        ("click", |a| {
+            a.driver
+                .click("changes.against")
+                .type_text("main")
+                .click("palette.row:base:main");
+        }),
+        ("the button again", |a| {
+            a.driver.click("changes.against").type_text("main").keys("enter");
+        }),
+    ];
+    repo.app.driver.click("changes.against");
+    repo.wait("the usual base", |a| {
+        shown(a) == ("Branch(\"origin/main\")".to_owned(), 0)
+    });
+    for (way, choose) in ways {
+        repo.app
+            .driver
+            .click("changes.against")
+            .type_text("origin/main")
+            .keys("enter");
+        repo.wait("nothing against origin/main", |a| {
+            shown(a) == ("Branch(\"origin/main\")".to_owned(), 0)
+        });
+        choose(&mut repo.app);
+        repo.wait(way, |a| shown(a).0 == "Branch(\"main\")");
+        assert_eq!(shown(&mut repo.app).1, 702, "{way}");
+    }
+    // Back from what is not committed it is the one he chose, not the usual one.
+    repo.app.driver.click("changes.not_committed");
+    repo.wait("nothing is uncommitted", |a| shown(a) == ("Commit".to_owned(), 0));
+    repo.app.driver.click("changes.against");
+    repo.wait("his base", |a| shown(a) == ("Branch(\"main\")".to_owned(), 702));
+}

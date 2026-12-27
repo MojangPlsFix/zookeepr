@@ -382,7 +382,7 @@ fn ac_pal_07_keys_bind_and_reload_through_the_root() {
             fs.put("[keys]\n\"sidebar.toggle\" = \"Ctrl+Shift+Y\"\n\"worktree.next\" = \"none\"\n");
             let (mut driver, root) = open_root("s-palette-empty", config(&fs, Vec::new()));
             driver.keys("ctrl-shift-p");
-            assert_eq!(chord_of(&mut driver, &root, "Toggle panel"), Some(Some(chord("y"))));
+            assert_eq!(chord_of(&mut driver, &root, "Hide panel"), Some(Some(chord("y"))));
             assert_eq!(chord_of(&mut driver, &root, "Next worktree"), Some(None));
             driver.keys("escape");
             let shown = panel_visible(&mut driver, &root);
@@ -400,7 +400,7 @@ fn ac_pal_07_keys_bind_and_reload_through_the_root() {
             driver.keys("ctrl-shift-u");
             assert_eq!(panel_visible(&mut driver, &root), shown, "the reloaded chord runs it");
             driver.keys("ctrl-shift-p");
-            assert_eq!(chord_of(&mut driver, &root, "Toggle panel"), Some(Some(chord("u"))));
+            assert_eq!(chord_of(&mut driver, &root, "Hide panel"), Some(Some(chord("u"))));
             assert!(
                 chord_of(&mut driver, &root, "Next worktree").is_some_and(|c| c.is_some()),
                 "default again"

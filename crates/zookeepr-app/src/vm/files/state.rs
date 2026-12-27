@@ -77,6 +77,8 @@ pub struct Files {
     listing: Topic,
     of: Comparison,
     bases: Option<Bases>,
+    /// The branch compared with last.
+    base: Option<String>,
     basing: Topic,
 
     page: Option<Page>,
@@ -150,8 +152,26 @@ impl Files {
         &self.of.against
     }
 
+    /// Why there is nothing among the changes; whether it is a failure.
+    pub fn no_changes(&self) -> Option<(String, bool)> {
+        if !self.list.files().is_empty() {
+            return None;
+        }
+        Some(match self.listed() {
+            None => (super::changes::comparing(&self.of.against), false),
+            Some(Err(why)) => (why.to_owned(), true),
+            Some(Ok(())) => (super::changes::nothing(&self.of), false),
+        })
+    }
+
     pub fn ignore_spacing(&self) -> bool {
         self.of.ignore_spacing
+    }
+
+    /// The branch to compare with again: the one chosen last, else the usual one.
+    pub fn base(&self) -> Option<&str> {
+        let usual = || self.bases.as_ref()?.usual.as_deref();
+        self.base.as_deref().or_else(usual)
     }
 
     pub fn bases(&self) -> Option<&Bases> {
@@ -267,7 +287,7 @@ impl Files {
             self.want_dirs(self.tree.read(), now);
             self.want_unread(now);
         }
-        if self.showing.list == Some(Side::Changes) && self.bases.is_none() {
+        if self.showing.list == Some(Side::Changes) {
             self.want_bases(now);
         }
         if self.showing.page && matches!(self.page, Some(Page::File(_))) {
@@ -320,7 +340,8 @@ impl Files {
         }
     }
 
-    fn want_bases(&mut self, now: u64) {
+    /// The branches may be others by now: asked again whenever they are looked at.
+    pub fn want_bases(&mut self, now: u64) {
         if self.live && self.status.git && self.basing.want() {
             let serial = self.ask(Call::Bases);
             self.basing.sent(serial, now);
@@ -590,6 +611,9 @@ impl Files {
     pub fn compare_with(&mut self, against: Against, now: u64) {
         if self.of.against == against {
             return;
+        }
+        if let Against::Branch(base) = &against {
+            self.base = Some(base.clone());
         }
         self.of.against = against;
         self.listing.replace();
