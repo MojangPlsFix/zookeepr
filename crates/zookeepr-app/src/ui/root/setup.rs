@@ -140,15 +140,16 @@ impl RootView {
 
     /// Whether something that opens on its own has to wait: there is no window, or something else is open in it.
     pub(super) fn covered(&self) -> bool {
-        self.ask_view().is_some() || self.covered_for_question()
+        self.ask_view().is_some() || self.settings.is_some() || self.covered_for_question()
     }
 
-    /// Whether a question of `ssh` has to wait: it comes before everything else that opens on its own.
+    /// Whether a question of `ssh` has to wait: it comes before everything else that opens on its own,
+    /// and shows over the settings page.
     pub(super) fn covered_for_question(&self) -> bool {
         self.window.is_none()
             || self.palette.is_some()
             || self.dialog.is_some()
-            || self.terminal_covered()
+            || self.page_open()
             || self.edit_modal().is_some()
             || self.typing_server()
             || self.usage.is_some()

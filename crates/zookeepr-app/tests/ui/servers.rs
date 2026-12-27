@@ -112,7 +112,7 @@ impl App {
     }
 
     /// Waits until the connection of the server `id` the user asked for runs.
-    fn asking(&mut self, id: &str) {
+    pub(crate) fn asking(&mut self, id: &str) {
         let start = Instant::now();
         while !self.read(|root, _| root.bridge_pids().iter().any(|(env, _)| env == id)) {
             assert!(start.elapsed() < Duration::from_secs(20), "{id} is never connected");
@@ -142,7 +142,7 @@ impl App {
     }
 
     /// What the open dialog says: its error, else its line.
-    fn told(&mut self) -> Option<(bool, String)> {
+    pub(crate) fn told(&mut self) -> Option<(bool, String)> {
         self.read(|root, cx| {
             let dialog = root.server_dialog()?.read(cx).dialog();
             Some(match dialog.error() {
@@ -456,7 +456,8 @@ fn a_server_that_cannot_be_saved_is_not_added() {
     );
 }
 
-const TWO: &str = "[servers.a]\ndestination = \"dev@a\"\n\n[servers.b]\ndestination = \"dev@b\"\nname = \"Bee\"\n";
+pub(crate) const TWO: &str =
+    "[servers.a]\ndestination = \"dev@a\"\n\n[servers.b]\ndestination = \"dev@b\"\nname = \"Bee\"\n";
 
 /// The two servers of `TWO` with `ssh:b`, the last of the rail, selected and connected.
 fn two_with_b_connected() -> App {

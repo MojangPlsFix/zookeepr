@@ -168,7 +168,7 @@ fn a_shortcut_is_checked_against_the_file_it_goes_into() {
     let before = "[keys]\n\"tab.new\" = \"Ctrl+Shift+J\"\n";
     let taken = |chord: &str| format!("{before}\"palette.open\" = \"{chord}\"\n");
     for (outcome, text) in raced((before, &taken("Ctrl+Shift+Y")), "keys.tab.new", press) {
-        let why = "Ctrl+Shift+Y is the shortcut of Command palette. Press another one, or set that one to None first";
+        let why = "Ctrl+Shift+Y is the shortcut of Command palette. Press another one, or remove that one first";
         assert_eq!(outcome, Err(ChangeError::Refused(why.to_owned())));
         assert_eq!(text, taken("Ctrl+Shift+Y"));
     }

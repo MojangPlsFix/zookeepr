@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::catalog::CONFIG_OPEN;
+use super::catalog::{CONFIG_OPEN, SERVER_ADD};
 use super::{Act, Cell, Look, Page, Row, Section, Step};
 use crate::vm::filter;
 
@@ -120,8 +120,8 @@ impl Shown {
         true
     }
 
-    /// Adds the rows the query finds, as the project filter does, by title, explanation, category, shortcut and what an
-    /// action's button says.
+    /// Adds the rows the query finds, as the project filter does, by title, explanation, category, group, shortcut and what
+    /// an action's button says.
     fn find(&mut self) {
         let query = self.query.trim();
         let hit = |text: &str| filter::find(text, query).is_some();
@@ -131,7 +131,7 @@ impl Shown {
                 .into_iter()
                 .flatten()
                 .chain(buttons.map(|cell| &cell.label));
-            hit(&row.title) || texts.any(|text| hit(text))
+            hit(&row.title) || row.group.is_some_and(hit) || texts.any(|text| hit(text))
         };
         for section in &self.page.sections {
             let whole = hit(section.title);
@@ -210,11 +210,19 @@ impl Shown {
     }
 
     /// The stop that takes the focus of the vanished `stop` (a pressed Reset): the first of its row, or of the next
-    /// row that has one.
+    /// row that has one. For a server that is gone it is the row that adds one.
     pub fn stand_in(&self, stop: &str) -> Option<&str> {
-        let gone = |row: &&Row| stop.split_once(':').is_none_or(|(_, id)| id != row.id);
-        let cell = self.rows().skip_while(gone).find_map(|row| row.stops().next());
-        cell.map(|cell| cell.id.as_str()).or_else(|| self.first_control())
+        let id = stop.split_once(':').map_or("", |(_, id)| id);
+        // A server's row is an entry of the list of servers.
+        let server = |row: &Row| row.id.strip_prefix(SERVER_ADD).and_then(|rest| rest.strip_prefix(':')) == Some(id);
+        let from = |own: &dyn Fn(&Row) -> bool| {
+            let mut rows = self.rows().skip_while(|row| !own(row));
+            rows.find_map(|row| row.stops().next())
+        };
+        from(&|row| row.id == id || server(row))
+            .or_else(|| from(&|row| stop.starts_with("settings.server.") && row.id == SERVER_ADD))
+            .map(|cell| cell.id.as_str())
+            .or_else(|| self.first_control())
     }
 
     /// Where `key` moves the focus from `stop` among the rows: up and down by line, left and right within one.

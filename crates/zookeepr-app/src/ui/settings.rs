@@ -37,37 +37,71 @@ use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_
 use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Row, Section, ServerAct, Step, TITLE, entered};
 use crate::vm::update;
 
-// The Agents page's sizes (`ui/skills.rs`), without its box.
-const WIDTH: f32 = 736.0;
+// The grid (DECISIONS "The settings page has a grid"): the list and the content beside each other, centred together. What
+// has a fill or a line starts `FILL_INSET` before its text; what takes a value away hangs in the margin behind the content.
+const SIDE_WIDTH: f32 = 176.0;
+const GRID_GAP: f32 = 32.0;
+const CONTENT_WIDTH: f32 = 600.0;
+/// The content gets narrower down to this; then the list goes above it.
+const CONTENT_MIN: f32 = 440.0;
+/// The least room around the page.
 const PADDING: f32 = 16.0;
+const FILL_INSET: f32 = 8.0;
+const MARGIN: f32 = COLUMN_GAP + TRAIL_WIDTH;
+const BESIDE: f32 = 2.0 * PADDING + SIDE_WIDTH + GRID_GAP + CONTENT_MIN + MARGIN;
+
 const TITLE_SIZE: f32 = 15.0;
 const TITLE_WEIGHT: u16 = 600;
 const BODY_SIZE: f32 = 13.0;
 const SMALL_SIZE: f32 = 12.0;
 const LINE_HEIGHT: f32 = 20.0;
 const SMALL_LINE_HEIGHT: f32 = 16.0;
-const SECTION_GAP: f32 = 16.0;
+/// Below the title, before a heading, and between a sentence and what it is about.
+const SPACE: f32 = 16.0;
 const HEADER_HEIGHT: f32 = 24.0;
 const ROW_PADDING: f32 = 4.0;
+/// Of a row with an explanation, which belongs to its own title.
+const TALL_ROW_PADDING: f32 = 8.0;
 const COLUMN_GAP: f32 = 8.0;
-/// The names never get less: the controls go below them first.
-const NAMES_WIDTH: f32 = 240.0;
-const CELLS_WIDTH: f32 = 264.0;
-const RESET_WIDTH: f32 = 56.0;
+/// Less room than this for a row's names, and its controls go below them.
+const NAMES_WIDTH: f32 = 200.0;
+/// A name without an explanation is short.
+const SHORT_WIDTH: f32 = 120.0;
+/// An explanation gets no longer lines.
+const NAMES_MAX: f32 = 440.0;
 const CELL_HEIGHT: f32 = 24.0;
 const FIELD_WIDTH: f32 = 72.0;
 const EDIT_WIDTH: f32 = 176.0;
-/// The search field and the categories beside the rows, from the title's left edge to the rows'.
-const SIDE_WIDTH: f32 = 144.0;
-/// Below this width a row's widest control would lose its left end beside the room for `Reset`.
-const TIGHT: f32 = 2.0 * PADDING + EDIT_WIDTH + COLUMN_GAP + RESET_WIDTH;
-/// Below this width a row's controls would go under its names: the categories go above the rows first.
-const BESIDE: f32 = 2.0 * PADDING + SIDE_WIDTH + NAMES_WIDTH + CELLS_WIDTH + RESET_WIDTH + 2.0 * COLUMN_GAP;
+/// Behind the values: the cross of a shortcut, then `Reset`. The values end on one line whether something is there or not.
+const TRAIL_WIDTH: f32 = CELL_HEIGHT + 52.0;
+/// Below this width a row's widest control would lose its left end beside that.
+const TIGHT: f32 = 2.0 * PADDING + EDIT_WIDTH + COLUMN_GAP + TRAIL_WIDTH;
+/// The entries of a list start this much further in than the row they belong to.
+const INDENT: f32 = 16.0;
 const CLOSE_SIZE: f32 = 24.0;
 const CLOSE_ICON: f32 = 12.0;
 // The switch: a frame with a square knob, as angular as everything else.
 const SWITCH: (f32, f32) = (26.0, 14.0);
 const KNOB: f32 = 8.0;
+
+/// Where the grid stands in a page that has the list beside the content.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Grid {
+    /// The room before the list.
+    left: f32,
+    /// The content's width.
+    content: f32,
+}
+
+impl Grid {
+    fn of(width: f32) -> Grid {
+        let content = (width - (BESIDE - CONTENT_MIN)).clamp(CONTENT_MIN, CONTENT_WIDTH);
+        let spare = width - SIDE_WIDTH - GRID_GAP - content;
+        // In the middle, as soon as the margin behind the content has its room.
+        let left = (spare / 2.0).min(spare - MARGIN - PADDING).max(PADDING).floor();
+        Grid { left, content }
+    }
+}
 
 /// What the page tells the root.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +143,7 @@ pub struct SettingsView {
     narrow: bool,
     /// Not even a row's widest control and its `Reset` fit beside each other: `Reset` goes below.
     tight: bool,
+    grid: Grid,
     search: Entity<TextInput>,
     /// The list of categories is one focus stop.
     categories: FocusHandle,
@@ -149,6 +184,7 @@ impl SettingsView {
             shown: Shown::new(page, last),
             narrow: false,
             tight: false,
+            grid: Grid::default(),
             search,
             categories: cx.focus_handle().tab_stop(true),
             stops: BTreeMap::new(),
@@ -178,9 +214,9 @@ impl SettingsView {
 
     /// The page gets `width` px: too few, and the categories go above the rows.
     pub fn fit(&mut self, width: f32, cx: &mut Context<Self>) {
-        let (narrow, tight) = (width < BESIDE, width < TIGHT);
-        if (self.narrow, self.tight) != (narrow, tight) {
-            (self.narrow, self.tight) = (narrow, tight);
+        let now = (width < BESIDE, width < TIGHT, Grid::of(width));
+        if (self.narrow, self.tight, self.grid) != now {
+            (self.narrow, self.tight, self.grid) = now;
             cx.notify();
         }
     }
@@ -251,9 +287,14 @@ impl SettingsView {
         window.focus(first.unwrap_or(&self.categories), cx);
     }
 
-    /// The focus back on the page: the control it was last on, else the first.
+    /// The focus back on the page: the control it was last on or what took its place,
+    /// else the first.
     pub fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.focused.as_ref().and_then(|id| self.handle(id, cx)) {
+        let last = self.focused.as_ref().and_then(|id| {
+            let instead = || self.handle(self.shown.stand_in(id)?, cx);
+            self.handle(id, cx).or_else(instead)
+        });
+        match last {
             Some(handle) => window.focus(&handle, cx),
             None => self.focus_first(window, cx),
         }
@@ -475,12 +516,11 @@ impl SettingsView {
             .flex()
             .items_center()
             .font(ui_font(500))
-            .text_size(px(SMALL_SIZE))
-            .text_color(theme::MUTED)
+            .text_color(theme::FG_STRONG)
             .child(title);
         div()
             .w_full()
-            .when(!first, |d| d.pt(px(SECTION_GAP)))
+            .when(!first, |d| d.pt(px(SPACE)))
             .child(ui_id(head, format!("settings.section:{title}")))
             .children(section.about.map(|about| {
                 div()
@@ -490,6 +530,23 @@ impl SettingsView {
                     .child(about)
             }))
             .into_any_element()
+    }
+
+    /// The quiet heading above the first row of a group.
+    fn group_head(title: &'static str) -> AnyElement {
+        let head = div()
+            .id(SharedString::from(format!("settings.group:{title}")))
+            .role(Role::Heading)
+            .aria_label(title)
+            .h(px(HEADER_HEIGHT))
+            .mt(px(SPACE))
+            .flex()
+            .items_center()
+            .font(ui_font(500))
+            .text_size(px(SMALL_SIZE))
+            .text_color(theme::MUTED)
+            .child(title);
+        ui_id(head, format!("settings.group:{title}")).into_any_element()
     }
 
     fn head(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -512,28 +569,48 @@ impl SettingsView {
             .line_height(px(LINE_HEIGHT))
             .text_color(theme::FG_STRONG)
             .child(TITLE);
-        div()
-            .flex_none()
+        let place = div().flex_none().w_full();
+        let place = if self.narrow {
+            place.px(px(PADDING)).pt(px(PADDING)).pb(px(COLUMN_GAP))
+        } else {
+            place
+                .flex()
+                .child(div().flex_none().w(px(self.grid.left + FILL_INSET)))
+                .pt(px(PADDING))
+                .pb(px(SPACE))
+        };
+        let inside = div()
             .w_full()
-            .max_w(px(SIDE_WIDTH + WIDTH + 2.0 * PADDING))
-            .mx_auto()
-            .px(px(PADDING))
-            .pt(px(PADDING))
-            .pb(px(COLUMN_GAP))
+            // The categories' texts stand below the title, the values end below the button.
+            .map(|d| {
+                if self.narrow {
+                    d.max_w(px(CONTENT_WIDTH)).mx_auto()
+                } else {
+                    d.max_w(px(SIDE_WIDTH - FILL_INSET + GRID_GAP + self.grid.content))
+                }
+            })
             .flex()
             .flex_col()
-            .gap(px(COLUMN_GAP / 2.0))
+            .gap(px(COLUMN_GAP))
             .child(
                 div()
+                    .h(px(HEADER_HEIGHT))
                     .flex()
                     .items_center()
                     .justify_between()
                     .child(ui_id(title, "settings.title"))
-                    // The glyph last: the button's hover fill is under it.
-                    .child(div().relative().size(px(CLOSE_SIZE)).child(close).child(glyph)),
+                    // The glyph last: the button's hover fill is under it. It ends where the values do.
+                    .child(
+                        div()
+                            .relative()
+                            .size(px(CLOSE_SIZE))
+                            .left(px((CLOSE_SIZE - CLOSE_ICON) / 2.0))
+                            .child(close)
+                            .child(glyph),
+                    ),
             )
-            .children(self.broken().filter(|_| !self.narrow))
-            .into_any_element()
+            .children(self.broken().filter(|_| !self.narrow));
+        place.child(inside).into_any_element()
     }
 
     /// The mistake that makes the file unusable: below the title, in a narrow page the first line of the rows, whose
@@ -609,7 +686,20 @@ impl Render for SettingsView {
         let above = children.len();
         for (section, rows) in self.shown.sections() {
             children.push(self.section_head(section, children.len() == above));
-            children.extend(rows.into_iter().map(|row| self.row(row, window, cx)));
+            let mut group = None;
+            let mut entry = false;
+            for row in rows {
+                // After the entries of a list something else begins.
+                let apart = std::mem::replace(&mut entry, row.entry()) && !entry;
+                // One child with its first row, so that the rows are counted as before and it comes into view with it.
+                let head = row.group.filter(|title| group.replace(*title) != Some(*title));
+                let row = self.row(row, window, cx);
+                children.push(match head {
+                    Some(title) => div().child(Self::group_head(title)).child(row).into_any_element(),
+                    None if apart => div().pt(px(SPACE)).child(row).into_any_element(),
+                    None => row,
+                });
+            }
         }
         if children.len() == above {
             children.push(Self::nothing_found());
@@ -626,12 +716,16 @@ impl Render for SettingsView {
             .flex_col()
             .pb(px(PADDING))
             .children(children.into_iter().map(|child| {
-                div()
-                    .flex_none()
-                    .w_full()
-                    .max_w(px(WIDTH + 2.0 * PADDING))
-                    .px(px(PADDING))
-                    .child(child)
+                let place = div().flex_none().w_full().pr(px(PADDING));
+                if self.narrow {
+                    place.max_w(px(CONTENT_WIDTH + 2.0 * PADDING)).mx_auto().pl(px(PADDING))
+                } else {
+                    place
+                        .w(px(GRID_GAP + self.grid.content + MARGIN))
+                        .pl(px(GRID_GAP))
+                        .pr_0()
+                }
+                .child(child)
             }));
         let body = div()
             .relative()
@@ -643,12 +737,11 @@ impl Render for SettingsView {
         let below = if self.narrow {
             below.flex_col().child(side).child(body.flex_1())
         } else {
-            // The room left over goes half before the categories and half behind the rows, whose scrollbar stays at the
-            // page's edge.
+            // The rows' scrollbar stays at the page's edge.
             below
-                .child(div().flex_1())
+                .child(div().flex_none().w(px(self.grid.left)))
                 .child(side)
-                .child(body.flex_grow_1().flex_shrink_1().flex_basis(px(WIDTH + 2.0 * PADDING)))
+                .child(body.flex_1())
         };
         let page = div()
             .id("settings.page")
