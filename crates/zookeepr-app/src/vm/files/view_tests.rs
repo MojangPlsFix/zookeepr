@@ -56,6 +56,25 @@ fn top_line(view: &CodeView) -> String {
     view.text_of(block, row, Side::New).unwrap_or("note").to_owned()
 }
 
+/// A file jumped to before the diffs are here comes to the top once there is room below it, unless he scrolled since.
+#[test]
+fn a_jump_arrives_once_the_files_have_their_length() {
+    for scrolled in [false, true] {
+        let mut view = three(1);
+        view.set_size(M, 500.0);
+        assert!(view.jump(&Key::File(id("c")), None));
+        assert_eq!(view.position(), 0.0, "all fit so far");
+        if scrolled {
+            view.scroll_by(0.0);
+        }
+        for path in ["a", "b", "c"] {
+            arrive(&mut view, path, &text(30));
+        }
+        let top = view.sticky().map(|(at, _)| view.blocks[at].path().to_owned());
+        assert_eq!(top.as_deref(), Some(if scrolled { "a" } else { "c" }));
+    }
+}
+
 /// After a change was staged its lines are gone, and the next one is the next below it, not the first in sight.
 #[test]
 fn the_next_change_is_found_from_where_one_was() {

@@ -6,20 +6,19 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas, container_query, div, img,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
+    container_query, div, img, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::files::ChangeGroup;
 use zookeepr_proto::model::LineCount;
 
 use super::code::{self, Measure, Piece};
 use super::hub::{Hub, HubEvent};
-use super::list::FilesList;
 use super::look;
-use super::rows::{Tool, counts, letter, name, plain, tool};
+use super::rows::{counts, letter, name, plain};
 use crate::icons::Icon;
 use crate::ui::fonts::ui_font;
 use crate::ui::icons::icon;
@@ -27,8 +26,8 @@ use crate::ui::root::UiZoom;
 use crate::ui::scrollbar::{Scrolled, scrollbar};
 use crate::ui::tabs::tooltip;
 use crate::ui::test_ids::{ui_focus_id, ui_id};
+use crate::ui::text_input::{TextInput, TextInputEvent, TextInputStyle};
 use crate::ui::theme::{self, Hairlines as _};
-use crate::vm::a11y;
 use crate::vm::files::block::{Key, LOADING, Metrics};
 use crate::vm::files::doc::{Row, Side};
 use crate::vm::files::state::Page;
@@ -37,25 +36,24 @@ use crate::vm::files::{changes, tree};
 use crate::vm::keymap::Chord;
 use crate::vm::metrics::{CellMetrics, TerminalFont, ZoomStep};
 
+mod bar;
 mod parts;
+mod talk;
+
+use talk::Lining;
 
 pub const NEXT: &str = "change.next";
 pub const PREV: &str = "change.prev";
 pub const SPLIT: &str = "changes.split";
 pub const SPACING: &str = "changes.spacing";
-const TIP_SPLIT: &str = "Side by side";
-const TIP_NO_ROOM: &str = "Side by side needs a wider window";
-const TIP_SPACING: &str = "Hide spacing changes";
-const TIP_SPACING_ON: &str = "Show spacing changes";
-const SPACING_HIDDEN: &str = "Spacing hidden";
-const MOVED: &str = "Moved";
-const TIP_MOVED: &str = "Lines on blue only moved: they stand unchanged at another place";
+pub const SEND: &str = "comments.send";
 const TITLE_WEIGHT: u16 = 500;
 /// Lines of an arrow key, and what of a view one page leaves in sight.
 const STEP_LINES: f32 = 3.0;
 const KEEP_LINES: f32 = 2.0;
 /// Columns of an arrow key.
 const STEP_COLUMNS: f32 = 4.0;
+const WRITE: &str = "Comment for the agent";
 const CANNOT_SHOW: &str = "This picture cannot be shown";
 
 /// Where the code is and how far it is scrolled, for its scrollbar.
@@ -97,7 +95,7 @@ impl Scrolled for Scroll {
 pub struct FilesPage {
     hub: Entity<Hub>,
     focus: FocusHandle,
-    tools: [FocusHandle; 4],
+    tools: [FocusHandle; 6],
     font: TerminalFont,
     zoom: ZoomStep,
     /// The user wants the old lines beside the new ones; it is so while there is room.
@@ -107,6 +105,11 @@ pub struct FilesPage {
     measure: Option<Measure>,
     /// Where the pointer is on the code.
     pointer: Option<Point<Pixels>>,
+    /// The lines a comment is to be on, while the pointer chooses them.
+    lining: Option<Lining>,
+    /// Where comments are written, and for which box.
+    field: Entity<TextInput>,
+    boxed: Option<u32>,
     /// The button is down on the code: the selection follows the pointer.
     selecting: bool,
     /// The chords in the tooltips of the tools.
@@ -132,10 +135,21 @@ impl FilesPage {
     pub fn new(hub: Entity<Hub>, split: bool, cx: &mut Context<Self>) -> FilesPage {
         cx.observe(&hub, |_, _, cx| cx.notify()).detach();
         let stop = |cx: &mut Context<Self>| cx.focus_handle().tab_stop(true);
+        let field = cx.new(|cx| {
+            TextInput::new(WRITE, TextInputStyle::field(), cx)
+                .named(WRITE)
+                .with_lines()
+        });
+        cx.subscribe(&field, |this, field, TextInputEvent::Changed, cx| {
+            let text = field.read(cx).text().to_owned();
+            this.hub
+                .update(cx, |hub, cx| hub.act(cx, |files, _| files.write(&text)));
+        })
+        .detach();
         FilesPage {
             hub,
             focus: stop(cx),
-            tools: [stop(cx), stop(cx), stop(cx), stop(cx)],
+            tools: [stop(cx), stop(cx), stop(cx), stop(cx), stop(cx), stop(cx)],
             font: TerminalFont::DEFAULT,
             zoom: ZoomStep::DEFAULT,
             split,
@@ -143,6 +157,9 @@ impl FilesPage {
             scroll: Scroll::default(),
             measure: None,
             pointer: None,
+            lining: None,
+            field,
+            boxed: None,
             selecting: false,
             chords: [None; 4],
         }
@@ -207,7 +224,10 @@ impl FilesPage {
         self.view(cx, |view| view.step(forward));
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.field.focus_handle(cx).is_focused(window) {
+            return self.box_key(event, window, cx);
+        }
         let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
         let line = |lines: f32, this: &Self, cx: &mut Context<Self>| {
             this.view(cx, |view| view.scroll_by(f64::from(lines * view.metrics().line)));
@@ -241,6 +261,10 @@ impl FilesPage {
         };
         if let Some(stage) = stage {
             self.stage_chosen(stage, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.comment_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -295,6 +319,9 @@ impl FilesPage {
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        if self.begin_lining(event.position, event.modifiers.shift, window, cx) {
+            return;
+        }
         let pos = self.pos_at(event.position, window, cx);
         let clicks = event.click_count;
         self.selecting = pos.is_some() && clicks == 1;
@@ -309,8 +336,11 @@ impl FilesPage {
 
     fn drag(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
-            self.selecting = false;
+            (self.selecting, self.lining) = (false, None);
             return;
+        }
+        if self.lining.is_some() {
+            return self.go_on_lining(event, cx);
         }
         let bounds = self.scroll.viewport();
         // Beyond an end the code comes after the pointer.
@@ -326,133 +356,6 @@ impl FilesPage {
             .clamp(bounds.top(), (bounds.bottom() - px(1.0)).max(bounds.top()));
         if let Some(pos) = self.pos_at(Point::new(event.position.x, inside), window, cx) {
             self.view(cx, |view| view.extend(pos));
-        }
-    }
-
-    // The bar.
-
-    fn bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let hub = self.hub.read(cx);
-        let files = hub.files();
-        let zoom = UiZoom::get(cx);
-        let bar = div()
-            .relative()
-            .w_full()
-            .h(px(zoom.scaled(look::HEADER)))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(look::CODE_PADDING))
-            .pl(px(look::PADDING))
-            .pr(px(look::LEAD_GAP))
-            .text_size(px(zoom.scaled(look::ROW_TEXT)))
-            .font(ui_font(TITLE_WEIGHT))
-            .text_color(theme::FG_STRONG)
-            .hairlines(theme::Sides::BOTTOM, theme::LINE, window);
-        let muted = |text: SharedString| name(text).font(ui_font(400)).text_color(theme::MUTED);
-        let run = |id: &'static str| {
-            let hub = self.hub.clone();
-            move |_: &mut Window, cx: &mut App| hub.update(cx, |_, cx| cx.emit(HubEvent::Run(id)))
-        };
-        match files.page()? {
-            Page::File(path) => {
-                let hub = self.hub.clone();
-                let of = path.clone();
-                let menu = move |_: &mut Window, cx: &mut App| {
-                    hub.update(cx, |_, cx| cx.emit(HubEvent::Menu(of.clone())));
-                };
-                let more = Tool {
-                    id: "page.more",
-                    tip: "More actions".into(),
-                    icon: Icon::More,
-                    on: false,
-                    off: false,
-                };
-                let bar = bar
-                    .child(ui_id(div().flex_none().child(plain(tree::name(path))), "page.title"))
-                    .child(muted(plain(tree::parent(path))))
-                    .child(div().flex_1())
-                    .child(tool(more, &self.tools[0], window, menu));
-                Some(ui_id(bar, "page.bar").into_any_element())
-            }
-            Page::Changes => {
-                let count = files.list.count();
-                let told = if count == 1 {
-                    "1 file".to_owned()
-                } else {
-                    format!("{count} files")
-                };
-                let step = |id, action, label: &str, chord: Option<Chord>, icon, focus: &FocusHandle| {
-                    let look = Tool {
-                        id,
-                        tip: a11y::tooltip(label, chord).into(),
-                        icon,
-                        on: false,
-                        off: count == 0,
-                    };
-                    tool(look, focus, window, run(action))
-                };
-                let spaced = !files.ignore_spacing();
-                let spacing = Tool {
-                    id: "page.spacing",
-                    tip: a11y::tooltip(if spaced { TIP_SPACING } else { TIP_SPACING_ON }, self.chords[2]).into(),
-                    icon: Icon::Whitespace,
-                    on: !spaced,
-                    off: false,
-                };
-                let split = Tool {
-                    id: "page.split",
-                    tip: a11y::tooltip(if self.fits { TIP_SPLIT } else { TIP_NO_ROOM }, self.chords[3]).into(),
-                    icon: Icon::SplitView,
-                    on: self.split && self.fits,
-                    off: !self.fits,
-                };
-                // Said only while one is in sight.
-                let moved = files.view().is_some_and(CodeView::moved_in_sight).then(|| {
-                    let swatch = div().size(px(look::ICON_SMALL)).flex_none().bg(look::MOVED).hairlines(
-                        theme::Sides::ALL,
-                        look::MOVED_NUMBER,
-                        window,
-                    );
-                    let legend = div()
-                        .id("page.moved")
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(look::LEAD_GAP))
-                        .child(swatch)
-                        .child(muted(MOVED.into()))
-                        .tooltip(|_, cx| tooltip(TIP_MOVED, cx));
-                    ui_id(legend, "page.moved")
-                });
-                let title = FilesList::scope(hub);
-                let bar = bar
-                    .child(ui_id(div().min_w_0().truncate().child(title), "page.title"))
-                    .children((count > 0).then(|| muted(told.into()).flex_none()))
-                    .children(counts(files.list.lines(), zoom))
-                    .children(moved)
-                    .child(div().flex_1())
-                    .child(step(
-                        "page.prev",
-                        PREV,
-                        "Previous change",
-                        self.chords[0],
-                        Icon::ChevronUp,
-                        &self.tools[0],
-                    ))
-                    .child(step(
-                        "page.next",
-                        NEXT,
-                        "Next change",
-                        self.chords[1],
-                        Icon::ChevronDown,
-                        &self.tools[1],
-                    ))
-                    .children((!spaced).then(|| muted(SPACING_HIDDEN.into()).flex_none()))
-                    .child(tool(spacing, &self.tools[2], window, run(SPACING)))
-                    .child(tool(split, &self.tools[3], window, run(SPLIT)));
-                Some(ui_id(bar, "page.bar").into_any_element())
-            }
         }
     }
 
@@ -544,7 +447,8 @@ impl FilesPage {
     }
 
     /// The lines about the code that are in sight: gaps, which open, and notes.
-    fn notes(&self, view: &CodeView, m: &Measure, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn notes(&self, view: &CodeView, m: &Measure, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
+        let files = self.hub.read(cx).files();
         let zoom = UiZoom::get(cx);
         let mut notes = Vec::new();
         for seen in view.seen() {
@@ -590,6 +494,10 @@ impl FilesPage {
                         let id = format!("page.note:{}:{note}", ui_key(&block.key));
                         notes.push(ui_id(line(text.into()), id).into_any_element());
                     }
+                    Row::Remark(of) => {
+                        let remark = &block.remarks[of as usize];
+                        notes.extend(self.comment(files, remark, y, m, window, cx));
+                    }
                     Row::Line(_) | Row::Both(..) => {}
                 }
             }
@@ -627,8 +535,10 @@ impl FilesPage {
                 view.scroll_left(view.left, m.room());
             });
         });
+        self.measure_comments(&m, window, cx);
         let cx = &*cx;
-        let Some(view) = self.hub.read(cx).files().view() else {
+        let files = self.hub.read(cx).files();
+        let Some(view) = files.view() else {
             return div().into_any_element();
         };
         self.scroll.0.set(Scrolling {
@@ -637,7 +547,7 @@ impl FilesPage {
             offset: view.position() as f32,
             to: None,
         });
-        let pieces = code::pieces(view);
+        let pieces = code::pieces(view, |at, row, side| self.marked(files, view, at, row, side));
         let mut headers: Vec<AnyElement> = Vec::new();
         let sticky = view.sticky();
         if changes {
@@ -648,7 +558,8 @@ impl FilesPage {
             }
             headers.extend(sticky.and_then(|(at, up)| self.header(view, at, up, window, cx)));
         }
-        let mut notes = self.notes(view, &m, cx);
+        let mut notes = self.notes(view, &m, window, cx);
+        notes.extend(self.comment_button(files, &m, cx));
         if changes {
             notes.extend(self.part_buttons(view, &m, cx));
         }
@@ -657,7 +568,6 @@ impl FilesPage {
             .size_full()
             .overflow_hidden()
             .child(self.canvas(pieces, view.left, m, cx))
-            .children(notes)
             .when(split, |d| {
                 let line = div()
                     .absolute()
@@ -668,13 +578,15 @@ impl FilesPage {
                     .bg(theme::LINE);
                 d.child(line)
             })
+            // A comment goes over both columns.
+            .children(notes)
             .children(headers)
             .into_any_element()
     }
 
     fn canvas(&self, pieces: Vec<Piece>, left: f32, m: Measure, cx: &Context<Self>) -> impl IntoElement + use<> {
         let scroll = self.scroll.clone();
-        let selecting = self.selecting;
+        let selecting = self.selecting || self.lining.is_some();
         let page = cx.entity();
         let code = canvas(
             move |bounds, _, _| {
@@ -696,10 +608,11 @@ impl FilesPage {
                         moved.update(cx, |page, cx| page.drag(event, window, cx));
                     }
                 });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                         up.update(cx, |page, cx| {
                             page.selecting = false;
+                            page.end_lining(window, cx);
                             cx.notify();
                         });
                     }
@@ -770,6 +683,9 @@ impl FilesPage {
 
 impl Render for FilesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.box_open(cx) {
+            cx.defer_in(window, |this, window, cx| this.follow_box(window, cx));
+        }
         let focused = self.focus.is_focused(window);
         let label = match self.hub.read(cx).files().page() {
             Some(Page::File(path)) => plain(tree::name(path)),

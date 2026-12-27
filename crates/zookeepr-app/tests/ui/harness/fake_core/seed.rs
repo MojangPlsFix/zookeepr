@@ -7,7 +7,8 @@ use std::{
 };
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
+use zookeepr_proto::model::{EnvId, EnvPath, worktree_id};
 
 use super::Client;
 use crate::harness::git_fixture::{self, Checkout, Git};
@@ -119,6 +120,57 @@ pub(super) struct FixtureWorktree {
     /// The files of `fixtures/files/<name>` and what changed in them ([`git_fixture::Checkout::files`]).
     #[serde(default)]
     pub(super) files: Option<String>,
+    #[serde(default)]
+    pub(super) comments: Vec<Comment>,
+}
+
+/// A comment on the changes of a worktree. An agent's is one of a terminal that ran before.
+#[derive(Debug, Deserialize)]
+pub(super) struct Comment {
+    path: String,
+    first: u32,
+    /// The lines from there on as they were read then: what the file does not have any more is outdated.
+    code: Vec<String>,
+    text: String,
+    /// The harness of the agent that left it; else it is the user's draft.
+    #[serde(default)]
+    by: Option<String>,
+    #[serde(default)]
+    staged: bool,
+}
+
+/// Leaves the comments of `worktrees` where the core of `home` finds them when it starts: no command can leave one for an
+/// agent that is none.
+pub(super) fn publish_comments(home: &Path, worktrees: &[&FixtureWorktree], root: impl Fn(&str) -> PathBuf) {
+    let mut last = 0;
+    let mut of = |comment: &Comment| {
+        last += 1;
+        json!({
+            "id": format!("n{last}"), "path": comment.path, "group": if comment.staged { "staged" } else { "unstaged" },
+            "against": "commit", "side": "new", "first": comment.first,
+            "last": comment.first + comment.code.len() as u32 - 1, "code": comment.code, "text": comment.text,
+            "author": match &comment.by {
+                Some(harness) => json!({ "by": "agent", "terminal": "t_0000c0de", "harness": harness }),
+                None => json!({ "by": "user" }),
+            },
+            "created_ms": 0, "state": if comment.by.is_some() { "sent" } else { "draft" },
+        })
+    };
+    let own = worktrees.iter().filter(|worktree| !worktree.comments.is_empty());
+    let own: serde_json::Map<String, Value> = own
+        .map(|worktree| {
+            let path = root(&worktree.path).to_string_lossy().into_owned();
+            let id = worktree_id(&EnvId::Native, &EnvPath(path));
+            (id.as_str().to_owned(), worktree.comments.iter().map(&mut of).collect())
+        })
+        .collect();
+    if own.is_empty() {
+        return;
+    }
+    let state = home.join("state");
+    std::fs::create_dir_all(&state).unwrap_or_else(|e| panic!("create {}: {e}", state.display()));
+    let book = json!({ "version": 1, "last": last, "worktrees": own });
+    std::fs::write(state.join("notes.json"), book.to_string()).unwrap_or_else(|e| panic!("write notes.json: {e}"));
 }
 
 #[derive(Debug, Deserialize)]

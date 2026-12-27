@@ -350,6 +350,8 @@ pub enum Update {
         key: PictureKey,
         part: Option<PicturePart>,
     },
+    /// The comments on the changes of a worktree are others now.
+    Comments(String),
     /// The core's answer to what the sidebar asked, or why there is none.
     Files {
         ask: Ask,

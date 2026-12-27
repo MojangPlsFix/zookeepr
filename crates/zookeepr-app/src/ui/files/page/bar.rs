@@ -1,0 +1,228 @@
+//! The bar of the page: what is shown, and the buttons for it.
+
+use gpui::{
+    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
+
+use super::super::hub::HubEvent;
+use super::super::list::FilesList;
+use super::super::look;
+use super::super::rows::{Tool, counts, name, plain, tool};
+use super::{FilesPage, NEXT, PREV, SEND, SPACING, SPLIT, TITLE_WEIGHT};
+use crate::icons::Icon;
+use crate::ui::fonts::ui_font;
+use crate::ui::root::UiZoom;
+use crate::ui::tabs::{keep_focus, tooltip};
+use crate::ui::test_ids::{ui_focus_id, ui_id};
+use crate::ui::theme::{self, Hairlines as _};
+use crate::vm::a11y::{self, activates};
+use crate::vm::files::comments::send_label;
+use crate::vm::files::state::{Files, Page};
+use crate::vm::files::tree;
+use crate::vm::files::view::CodeView;
+use crate::vm::keymap::Chord;
+use crate::vm::metrics::ZoomStep;
+
+const TIP_SPLIT: &str = "Side by side";
+const TIP_NO_ROOM: &str = "Side by side needs a wider window";
+const TIP_SPACING: &str = "Hide spacing changes";
+const TIP_SPACING_ON: &str = "Show spacing changes";
+const SPACING_HIDDEN: &str = "Spacing hidden";
+const MOVED: &str = "Moved";
+const TIP_MOVED: &str = "Lines on blue only moved: they stand unchanged at another place";
+const TIP_SEND: &str = "Send your comments to an agent of this worktree";
+const TIP_MENU: &str = "More actions";
+const SENDING: &str = "Goes when the agent is done";
+
+impl FilesPage {
+    pub(super) fn bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hub = self.hub.read(cx);
+        let files = hub.files();
+        let zoom = UiZoom::get(cx);
+        let bar = div()
+            .relative()
+            .w_full()
+            .h(px(zoom.scaled(look::HEADER)))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(look::CODE_PADDING))
+            .pl(px(look::PADDING))
+            .pr(px(look::LEAD_GAP))
+            .text_size(px(zoom.scaled(look::ROW_TEXT)))
+            .font(ui_font(TITLE_WEIGHT))
+            .text_color(theme::FG_STRONG)
+            .hairlines(theme::Sides::BOTTOM, theme::LINE, window);
+        let muted = |text: SharedString| name(text).font(ui_font(400)).text_color(theme::MUTED);
+        let run = |id: &'static str| {
+            let hub = self.hub.clone();
+            move |_: &mut Window, cx: &mut App| hub.update(cx, |_, cx| cx.emit(HubEvent::Run(id)))
+        };
+        let send = self.send_button(files, zoom, window, cx);
+        match files.page()? {
+            Page::File(path) => {
+                let hub = self.hub.clone();
+                let of = path.clone();
+                let menu = move |_: &mut Window, cx: &mut App| {
+                    hub.update(cx, |_, cx| cx.emit(HubEvent::Menu(of.clone())));
+                };
+                let more = Tool {
+                    id: "page.more",
+                    tip: "More actions".into(),
+                    icon: Icon::More,
+                    on: false,
+                    off: false,
+                };
+                let bar = bar
+                    .child(ui_id(div().flex_none().child(plain(tree::name(path))), "page.title"))
+                    .child(muted(plain(tree::parent(path))))
+                    .child(div().flex_1())
+                    .children(send)
+                    .child(tool(more, &self.tools[0], window, menu));
+                Some(ui_id(bar, "page.bar").into_any_element())
+            }
+            Page::Changes => {
+                let count = files.list.count();
+                let told = if count == 1 {
+                    "1 file".to_owned()
+                } else {
+                    format!("{count} files")
+                };
+                let step = |id, action, label: &str, chord: Option<Chord>, icon, focus: &FocusHandle| {
+                    let look = Tool {
+                        id,
+                        tip: a11y::tooltip(label, chord).into(),
+                        icon,
+                        on: false,
+                        off: count == 0,
+                    };
+                    tool(look, focus, window, run(action))
+                };
+                let spaced = !files.ignore_spacing();
+                let spacing = Tool {
+                    id: "page.spacing",
+                    tip: a11y::tooltip(if spaced { TIP_SPACING } else { TIP_SPACING_ON }, self.chords[2]).into(),
+                    icon: Icon::Whitespace,
+                    on: !spaced,
+                    off: false,
+                };
+                let split = Tool {
+                    id: "page.split",
+                    tip: a11y::tooltip(if self.fits { TIP_SPLIT } else { TIP_NO_ROOM }, self.chords[3]).into(),
+                    icon: Icon::SplitView,
+                    on: self.split && self.fits,
+                    off: !self.fits,
+                };
+                let of = self.hub.clone();
+                let open_menu = move |_: &mut Window, cx: &mut App| {
+                    of.update(cx, |_, cx| cx.emit(HubEvent::PageMenu));
+                };
+                let menu = Tool {
+                    id: "page.menu",
+                    tip: TIP_MENU.into(),
+                    icon: Icon::More,
+                    on: false,
+                    off: false,
+                };
+                // Said only while one is in sight.
+                let moved = files.view().is_some_and(CodeView::moved_in_sight).then(|| {
+                    let swatch = div().size(px(look::ICON_SMALL)).flex_none().bg(look::MOVED).hairlines(
+                        theme::Sides::ALL,
+                        look::MOVED_NUMBER,
+                        window,
+                    );
+                    let legend = div()
+                        .id("page.moved")
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(look::LEAD_GAP))
+                        .child(swatch)
+                        .child(muted(MOVED.into()))
+                        .tooltip(|_, cx| tooltip(TIP_MOVED, cx));
+                    ui_id(legend, "page.moved")
+                });
+                let title = FilesList::scope(hub);
+                let bar = bar
+                    .child(ui_id(div().min_w_0().truncate().child(title), "page.title"))
+                    .children((count > 0).then(|| muted(told.into()).flex_none()))
+                    .children(counts(files.list.lines(), zoom))
+                    .children(moved)
+                    .child(div().flex_1())
+                    .children(send)
+                    .child(step(
+                        "page.prev",
+                        PREV,
+                        "Previous change",
+                        self.chords[0],
+                        Icon::ChevronUp,
+                        &self.tools[0],
+                    ))
+                    .child(step(
+                        "page.next",
+                        NEXT,
+                        "Next change",
+                        self.chords[1],
+                        Icon::ChevronDown,
+                        &self.tools[1],
+                    ))
+                    .children((!spaced).then(|| muted(SPACING_HIDDEN.into()).flex_none()))
+                    .child(tool(spacing, &self.tools[2], window, run(SPACING)))
+                    .child(tool(split, &self.tools[3], window, run(SPLIT)))
+                    .child(tool(menu, &self.tools[5], window, open_menu));
+                Some(ui_id(bar, "page.bar").into_any_element())
+            }
+        }
+    }
+
+    /// `Send 3 comments`; while they are on their way, what they wait for.
+    fn send_button(&self, files: &Files, zoom: ZoomStep, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        if files.sending().is_some() {
+            let told = div()
+                .flex_none()
+                .font(ui_font(400))
+                .text_color(theme::MUTED)
+                .child(SENDING);
+            return Some(ui_id(told, "page.sending").into_any_element());
+        }
+        let drafts = files.comments.drafts();
+        if drafts == 0 {
+            return None;
+        }
+        let label = send_label(drafts);
+        let focus = &self.tools[4];
+        let focused = focus.is_focused(window);
+        let button = keep_focus(div().id("page.send"))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .track_focus(focus)
+            .relative()
+            .flex_none()
+            .h(px(look::TOOL))
+            .px(px(look::CODE_PADDING))
+            .flex()
+            .items_center()
+            .font(ui_font(400))
+            .text_size(px(zoom.scaled(look::SMALL_TEXT)))
+            .bg(theme::FILL_SELECTED)
+            .hover(|s| s.bg(theme::FILL_HOVER))
+            .child(label)
+            .when(focused && window.last_input_was_keyboard(), |d| {
+                d.child(theme::focus_ring(window))
+            })
+            .tooltip(|_, cx| tooltip(TIP_SEND, cx))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
+                    cx.stop_propagation();
+                    this.hub.update(cx, |_, cx| cx.emit(HubEvent::Run(SEND)));
+                }
+            }))
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                if !event.is_keyboard() {
+                    this.hub.update(cx, |_, cx| cx.emit(HubEvent::Run(SEND)));
+                }
+            }));
+        Some(ui_focus_id(button, "page.send", focused).into_any_element())
+    }
+}

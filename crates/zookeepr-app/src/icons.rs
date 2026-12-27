@@ -104,6 +104,9 @@ icons! {
     Diff = "diff", '\u{eae1}';
     /// Out of the next commit.
     Remove = "remove", '\u{eb3b}';
+    /// Comments on the changes; the text of one is changed.
+    Comment = "comment", '\u{ea6b}';
+    Edit = "edit", '\u{ea73}';
     /// The old lines beside the new ones; spacing changes hidden.
     SplitView = "split_view", '\u{eb56}';
     Whitespace = "whitespace", '\u{eb7d}';

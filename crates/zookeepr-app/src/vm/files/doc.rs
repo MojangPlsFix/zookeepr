@@ -56,6 +56,8 @@ pub enum Row {
     Gap(u32),
     /// A line about the file, by its place among its notes.
     Note(u32),
+    /// A comment, by its place among the file's.
+    Remark(u32),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -136,7 +138,7 @@ impl Doc {
             .rev()
             .take_while(|line| line.kind == LineKind::Same)
             .count();
-        let ended = doc.lines.last().is_some_and(|line| line.no_newline);
+        let ended = diff.ended || doc.lines.last().is_some_and(|line| line.no_newline);
         // More of them than asked for are all there are: the core shows a few lines rather than to leave them out.
         if tail > 0 && tail as u32 == context && !ended && !doc.more {
             doc.gaps.push(Gap {
@@ -194,6 +196,12 @@ impl Doc {
         };
         let found = self.lines.iter().rposition(|line| (1..=number).contains(&of(line)));
         found.map(|at| at as u32)
+    }
+
+    /// Whether line `number` of `side` is among the lines here.
+    pub fn shows(&self, side: Side, number: u32) -> bool {
+        let line = self.at(side, number).map(|line| &self.lines[line as usize]);
+        line.is_some_and(|line| number == if side == Side::Old { line.old } else { line.new })
     }
 
     /// Where line `number` of `side` in `old` is now: after what was put in or taken out before it, its number is another.
@@ -369,7 +377,7 @@ impl Doc {
         match row {
             Row::Line(line) => of(line),
             Row::Both(old, new) => old.is_some_and(of) || new.is_some_and(of),
-            Row::Gap(_) | Row::Note(_) => false,
+            Row::Gap(_) | Row::Note(_) | Row::Remark(_) => false,
         }
     }
 
@@ -381,7 +389,7 @@ impl Doc {
                 Side::Old => old,
                 Side::New => new,
             },
-            Row::Gap(_) | Row::Note(_) => None,
+            Row::Gap(_) | Row::Note(_) | Row::Remark(_) => None,
         }
     }
 }

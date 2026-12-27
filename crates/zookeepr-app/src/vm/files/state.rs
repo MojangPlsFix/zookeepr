@@ -12,12 +12,15 @@ use super::ask::{Ask, Call, Comparison};
 use super::block::{Key, reason};
 use super::changes::{self, ChangeList};
 use super::code::Dress;
+use super::comments::{Comments, Message};
 use super::doc::Doc;
 use super::find::Find;
 use super::pace::{Heard, Topic};
 use super::reply::{Content, Reply};
 use super::tree::{self, FileTree};
 use super::view::{CodeView, Taken};
+
+mod talk;
 
 /// The two sides of the sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +54,8 @@ pub struct Status {
     pub lines: Option<LineCount>,
     /// An agent works in it.
     pub working: bool,
+    /// The core keeps comments.
+    pub comments: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -87,6 +92,13 @@ pub struct Files {
     line: Option<u32>,
     /// Colours are being made.
     dressing: bool,
+
+    pub comments: Comments,
+    commenting: Topic,
+    /// What the comments were placed for: theirs and the views' revisions.
+    placed: (u64, u64, u64),
+    /// A message that is on its way into an agent.
+    sending: Option<(u64, Message)>,
 }
 
 impl Files {
@@ -181,7 +193,7 @@ impl Files {
     /// Everything on the screen is there: no question is on its way, and no colours are being made.
     #[cfg(feature = "ui-test")]
     pub fn at_rest(&self) -> bool {
-        let asked = [&self.listing, &self.basing, &self.reading]
+        let asked = [&self.listing, &self.basing, &self.reading, &self.commenting]
             .iter()
             .any(|topic| topic.waits());
         !asked && self.comparing.is_none() && !self.dressing && !self.tree.waits() && !self.find.waits()
@@ -203,10 +215,17 @@ impl Files {
         self.asks.clear();
         self.tree.dropped();
         self.find.dropped();
-        for topic in [&mut self.listing, &mut self.basing, &mut self.reading] {
+        for topic in [
+            &mut self.listing,
+            &mut self.basing,
+            &mut self.reading,
+            &mut self.commenting,
+        ] {
             topic.replace();
         }
         self.comparing = None;
+        self.sending = None;
+        self.comments.dropped();
         self.changes.outdate();
     }
 
@@ -219,6 +238,9 @@ impl Files {
 
     pub fn set_status(&mut self, status: Status, now: u64) {
         let before = std::mem::replace(&mut self.status, status);
+        if !before.comments && status.comments {
+            self.want_comments(now);
+        }
         if before.git != status.git {
             self.listed = None;
             if !status.git && self.page == Some(Page::Changes) {
@@ -240,6 +262,7 @@ impl Files {
     /// Asks for everything on the screen.
     pub fn refresh(&mut self, now: u64) {
         self.want_list(now);
+        self.want_comments(now);
         if self.showing.list == Some(Side::Files) {
             self.want_dirs(self.tree.read(), now);
             self.want_unread(now);
@@ -335,6 +358,7 @@ impl Files {
 
     /// Asks for the diffs near the view: after everything that moves it or changes its files.
     pub fn pump(&mut self) {
+        self.place_comments();
         let shown = self.live && self.showing.page && self.page == Some(Page::Changes);
         if !shown || self.comparing.is_some() {
             return;
@@ -368,6 +392,10 @@ impl Files {
                         self.listed = Some(Ok(()));
                         self.list.set(new);
                         self.list_changed(now);
+                        // Their lines may stand elsewhere now.
+                        if !self.comments.is_empty() {
+                            self.want_comments(now);
+                        }
                     }
                     // What was listed before stays.
                     Err(why) if self.listed != Some(Ok(())) => self.listed = Some(Err(why)),
@@ -423,7 +451,7 @@ impl Files {
                 self.want_list(now);
                 return reply.err().map(|why| reason(&paths.concat(), why));
             }
-            _ => {}
+            (_, reply) => return self.talked(ask, reply, now),
         }
         None
     }

@@ -645,6 +645,7 @@ impl EnvConn {
                     Vec::new()
                 }
             }
+            EventBody::Notes { worktree } => vec![Update::Comments(worktree.as_str().to_owned())],
             EventBody::UsageChanged { readings, .. } if self.set_usage(readings.clone()) => vec![Update::Usage],
             _ => Vec::new(),
         }

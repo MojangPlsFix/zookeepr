@@ -13,6 +13,7 @@ use crate::narrow::resize_to;
 use crate::splitter;
 
 pub(crate) mod live;
+mod talk;
 
 const BASE: &str = "s-files";
 /// The core of [`BASE`] and the scenarios on it.
@@ -47,6 +48,21 @@ fn ac_files_17_golden_s_file() {
 #[test]
 fn ac_files_18_golden_s_files_narrow() {
     golden("ac_files_18_golden_s_files_narrow", "AC-FILES-18", "s-files-narrow");
+}
+
+#[test]
+fn ac_files_25_golden_s_comments() {
+    golden("ac_files_25_golden_s_comments", "AC-FILES-25", "s-comments");
+}
+
+#[test]
+fn ac_files_26_golden_s_comments_box() {
+    golden("ac_files_26_golden_s_comments_box", "AC-FILES-26", "s-comments-box");
+}
+
+#[test]
+fn ac_files_27_golden_s_comments_send() {
+    golden("ac_files_27_golden_s_comments_send", "AC-FILES-27", "s-comments-send");
 }
 
 fn interact(name: &str, ac: &str, scenario: &'static str, run: impl FnOnce(&mut Driver)) {

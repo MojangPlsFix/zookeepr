@@ -5,6 +5,7 @@ use gpui::{Context, Window};
 use zookeepr_proto::usage::USAGE_REFRESH;
 
 use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS};
+use super::comment_actions;
 use super::editing;
 use super::file_actions::{self, EDIT_COPY};
 use super::flows;
@@ -158,6 +159,7 @@ impl RootView {
             TAB_MOVE_LEFT => self.move_tab(Move::Left, cx),
             TAB_MOVE_RIGHT => self.move_tab(Move::Right, cx),
             id if file_actions::is_file(id) => self.run_file(id, window, cx),
+            id if comment_actions::is_comment(id) => self.run_comment(id, window, cx),
             id if editing::is_edit(id) => return self.run_edit(id, window, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => return self.run_flow(id, window, cx),
             id if servers::is_server(id) => self.run_server(id, window, cx),
@@ -199,6 +201,7 @@ impl RootView {
             SETTINGS_OPEN => cx.has_global::<AppConfig>() && self.session.is_some(),
             EDIT_COPY => self.files_page_shown() && self.files.page.read(cx).selection(cx).is_some(),
             id if file_actions::is_file(id) => self.file_handles(id, cx),
+            id if comment_actions::is_comment(id) => self.comment_handles(id, cx),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             id if servers::is_server(id) => self.server_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
