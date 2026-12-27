@@ -99,7 +99,9 @@ a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` cou
 `--timeout` seconds (110 by default, at most 600) with `timed_out:true`: that is a check-in, wait again.
 
 `terminal wait` answers with `reason`: `command` (it ended; `exit_code` when the shell said it), `idle` (nothing was
-running; `exit_code` is the last command's), `exit` (the terminal's program ended) or `text`. Command ends need the
+running; `exit_code` is the last command's), `exit` (the terminal's program ended) or `text`. Text you sent with
+`terminal send` does not count where the terminal shows it back. The wait for a command ends with the first command
+that ends: send two as one line (`a; b`), or wait after each. Command ends need the
 shell integration (bash, zsh, fish, PowerShell); without it only `exit` comes. Like `agent wait` it returns
 `timed_out:true` after 110 seconds by default: wait again. So: `terminal send t "cargo test"`, `terminal wait t`,
 `terminal read t`.

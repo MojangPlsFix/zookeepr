@@ -44,11 +44,13 @@ pub enum Kind {
     PaintEnd,
     /// `u32 seq, u16 cols, u16 rows` LE, ordered before any post-resize `DATA`; daemon→app.
     SizeApplied,
+    /// Bytes for the program that are no typing of the user's: the wheel as arrow keys (alternate scroll). App→daemon.
+    Wheel,
 }
 
 impl Kind {
     /// Every kind, in wire order.
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 10] = [
         Kind::Msg,
         Kind::Data,
         Kind::Credit,
@@ -58,9 +60,10 @@ impl Kind {
         Kind::PaintBegin,
         Kind::PaintEnd,
         Kind::SizeApplied,
+        Kind::Wheel,
     ];
 
-    /// The kind for a wire byte; `None` for 9–255.
+    /// The kind for a wire byte; `None` for 10–255.
     pub fn from_u8(byte: u8) -> Option<Kind> {
         Kind::ALL.get(usize::from(byte)).copied()
     }
@@ -77,6 +80,7 @@ impl Kind {
             Kind::PaintBegin => 6,
             Kind::PaintEnd => 7,
             Kind::SizeApplied => 8,
+            Kind::Wheel => 9,
         }
     }
 
@@ -84,7 +88,7 @@ impl Kind {
     pub fn sent_by(self, origin: Origin) -> bool {
         match self {
             Kind::Msg | Kind::Data | Kind::Close => true,
-            Kind::Credit | Kind::Resize | Kind::Focus => origin == Origin::Client,
+            Kind::Credit | Kind::Resize | Kind::Focus | Kind::Wheel => origin == Origin::Client,
             Kind::PaintBegin | Kind::PaintEnd | Kind::SizeApplied => origin == Origin::Daemon,
         }
     }
@@ -95,7 +99,7 @@ impl Kind {
             Kind::Credit => Some(4),
             Kind::Resize | Kind::SizeApplied => Some(8),
             Kind::Focus => Some(1),
-            Kind::Msg | Kind::Data | Kind::Close | Kind::PaintBegin | Kind::PaintEnd => None,
+            Kind::Msg | Kind::Data | Kind::Wheel | Kind::Close | Kind::PaintBegin | Kind::PaintEnd => None,
         }
     }
 }
@@ -326,6 +330,7 @@ impl Frame {
         Ok(match kind {
             Kind::Msg => Payload::Msg(bytes),
             Kind::Data => Payload::Data(bytes),
+            Kind::Wheel => Payload::Wheel(bytes),
             Kind::Credit => match *bytes {
                 [b0, b1, b2, b3] => Payload::Credit(u32::from_le_bytes([b0, b1, b2, b3])),
                 _ => return Err(bad_len()),
@@ -360,6 +365,7 @@ fn json_payload<T: for<'de> Deserialize<'de>>(kind: Kind, bytes: &[u8]) -> Resul
 pub enum Payload<'a> {
     Msg(&'a [u8]),
     Data(&'a [u8]),
+    Wheel(&'a [u8]),
     Credit(u32),
     Close(Option<CloseReason>),
     Resize(SizeMsg),

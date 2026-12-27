@@ -62,6 +62,8 @@ state_files! {
     Errors = 1,
     /// `notes.json`: the notes on the changes of the environment's worktrees (core).
     Notes = 1,
+    /// `tabs.json`: the closed tabs and the options of agents typed by hand (core).
+    Tabs = 1,
 }
 
 /// One rung of the ladder: turns a document at version `from` into one at `from + 1`.

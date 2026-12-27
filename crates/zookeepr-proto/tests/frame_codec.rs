@@ -58,6 +58,10 @@ fn one_of_each() -> Vec<(Origin, Frame)> {
         (Origin::Daemon, Frame::paint_begin(7, &paint)),
         (Origin::Daemon, Frame::paint_end(7, &PaintEnd { paint_seq: 1 })),
         (Origin::Daemon, Frame::size_applied(7, size)),
+        (
+            Origin::Client,
+            Frame::new(7, Kind::Wheel, b"\x1b[A".to_vec()).expect("frame"),
+        ),
     ]
 }
 
@@ -78,7 +82,7 @@ fn header_layout_le() {
     assert_eq!(wide.encode(), [1, 2, 3, 4, 8, 5, 6, 7, 8]);
 
     let frames = one_of_each();
-    assert_eq!(frames.len(), 9);
+    assert_eq!(frames.len(), 10);
     for (byte, (origin, frame)) in frames.iter().enumerate() {
         assert_eq!(usize::from(frame.kind().as_u8()), byte);
         assert_eq!(Kind::from_u8(frame.kind().as_u8()), Some(frame.kind()));
@@ -129,6 +133,7 @@ fn typed_payloads_round_trip() {
             ),
             format!("{:?}", Payload::PaintEnd(PaintEnd { paint_seq: 1 })),
             format!("{:?}", Payload::SizeApplied(size)),
+            format!("{:?}", Payload::Wheel(b"\x1b[A")),
         ]
     );
 
@@ -500,8 +505,8 @@ fn data_chunks_le_64k() {
 
 #[test]
 fn kind_stream_validity() {
-    // Unknown kinds 9–255.
-    for kind in 9..=255u8 {
+    // Unknown kinds 10–255.
+    for kind in 10..=255u8 {
         assert_eq!(Kind::from_u8(kind), None);
         for origin in [Origin::Client, Origin::Daemon] {
             assert_eq!(
@@ -538,7 +543,7 @@ fn kind_stream_validity() {
             );
         }
     }
-    let client_only = [Kind::Credit, Kind::Resize, Kind::Focus];
+    let client_only = [Kind::Credit, Kind::Resize, Kind::Focus, Kind::Wheel];
     let daemon_only = [Kind::PaintBegin, Kind::PaintEnd, Kind::SizeApplied];
     for kind in Kind::ALL {
         let stream = u32::from(kind != Kind::Msg) * 9;
@@ -584,19 +589,19 @@ fn kind_stream_validity() {
 
     // The decoder stops at the first bad header even after good frames, and keeps failing.
     let mut bytes = Frame::credit(2, 10).to_bytes();
-    bytes.extend_from_slice(&raw_header(2, 9, 0));
+    bytes.extend_from_slice(&raw_header(2, 10, 0));
     let mut dec = Decoder::new(Origin::Client);
     dec.feed(&bytes);
     assert_eq!(dec.next_frame(), Ok(Some(Frame::credit(2, 10))));
-    assert_eq!(dec.next_frame(), Err(FrameError::UnknownKind(9)));
+    assert_eq!(dec.next_frame(), Err(FrameError::UnknownKind(10)));
     dec.feed(&Frame::credit(2, 10).to_bytes());
-    assert_eq!(dec.next_frame(), Err(FrameError::UnknownKind(9)));
+    assert_eq!(dec.next_frame(), Err(FrameError::UnknownKind(10)));
 }
 
 #[test]
 fn errors_display() {
     let cases = [
-        (FrameError::UnknownKind(9), "unknown frame kind 9"),
+        (FrameError::UnknownKind(10), "unknown frame kind 10"),
         (
             FrameError::TooLarge { len: 16_777_217 },
             "frame payload of 16777217 bytes exceeds 16777216",

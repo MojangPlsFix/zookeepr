@@ -20,6 +20,8 @@ pub struct State {
     pub line: Line,
     pub commands: Commands,
     pub exit: Option<Exit>,
+    /// The text `terminal.send` entered last.
+    pub sent: String,
     finders: Vec<Arc<Mutex<Finder>>>,
 }
 
@@ -110,6 +112,7 @@ impl Signals {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         let finder = vt.map(|(vt, text)| {
             let mut finder = Finder::new(text);
+            finder.typed(&self.lock().sent);
             if screen_text(vt).is_some_and(|screen| finder.in_text(&screen)) {
                 finder.set_found();
             }
