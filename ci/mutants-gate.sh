@@ -2,7 +2,8 @@
 # Mutation gate (D18a, PLAN §Mutation testing, "Gate script exit rules").
 #
 #   ci/mutants-gate.sh pr <diff-file> [cargo-mutants args…]   PR gate / `just mutants-diff`
-#   ci/mutants-gate.sh shard [cargo-mutants args…]            nightly shard (publish results, fail only on errors)
+#   ci/mutants-gate.sh shard --shard k/n --part p/m           shard of the weekly run (publish results, fail only on errors):
+#                                                             the mutants ci/mutants-plan.py gives it, plan.json beside them
 #
 # cargo-mutants exit codes: 0 clean, 1 usage, 2 missed mutants, 3 timeouts only, 4 baseline failing, 5/6 bad diff,
 # 70 internal error.
@@ -11,13 +12,13 @@
 #   shard: passes on 0, 2 and 3 so the results get published; fails on the rest.
 # Test binaries run under ci/mutants-limit-mem.sh (an address-space limit, so an allocating endless loop is caught, not fatal).
 # The diff file is read once into a temp file, so `<(git diff …)` works. Output goes to ${MUTANTS_OUTPUT:-.}/mutants.out.
-# Build cost per mutant (measured: 47 CPU s → 7 s per `zookeepr` mutant with all three): the target filter in
-# .cargo/mutants.toml, incremental builds (each scratch tree rebuilds one crate many times) and no debuginfo.
+# Cost per mutant: the target filter in .cargo/mutants.toml, incremental builds (each scratch tree rebuilds one crate many
+# times) and no debuginfo took it from 47 to 7 CPU s; ci/mutants-cargo.sh halves the rest by running the unit tests first.
 # Scratch trees never get ./target (cargo-mutants' --copy-target was measured in CI: copying 2.1 GB without reflinks
 # resets the mtimes, so cargo rebuilt every dependency anyway and the per-mutant build got slower).
 set -euo pipefail
 
-usage() { echo "usage: $0 pr <diff-file> [cargo-mutants args…] | $0 shard [cargo-mutants args…]" >&2; exit 64; }
+usage() { echo "usage: $0 pr <diff-file> [cargo-mutants args…] | $0 shard --shard k/n --part p/m" >&2; exit 64; }
 [[ $# -ge 1 ]] || usage
 mode=$1
 shift
@@ -50,9 +51,14 @@ mkdir -p "$out"
 
 command -v jq >/dev/null || { echo "mutants-gate: jq is required" >&2; exit 1; }
 
+# `cargo mutants` would set CARGO itself, so the program is started without cargo. The real one is the `cargo` on PATH, with
+# rustup its proxy: that names the toolchain to everything below it. Without it rustc takes the one a dependency's own
+# rust-toolchain.toml names, and rustup installs or updates that.
+MUTANTS_REAL_CARGO=${MUTANTS_REAL_CARGO:-$(command -v cargo)}
+export MUTANTS_REAL_CARGO
 run_mutants() {
     vt_lib
-    local cmd=(cargo mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" "$@")
+    local cmd=(env CARGO="$here/mutants-cargo.sh" cargo-mutants mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" "$@")
     set +e
     if [[ $mode == shard && ! -t 1 ]]; then
         python3 "$here/mutants-progress.py" "$out/mutants.out" "${cmd[@]}"
@@ -107,7 +113,13 @@ pr)
     esac
     ;;
 shard)
-    run_mutants "$@"
+    [[ $# -eq 4 && $1 == --shard && $3 == --part ]] || usage
+    plan=$(mktemp -d)
+    trap 'rm -rf "$plan"' EXIT
+    python3 "$here/mutants-plan.py" "$@" --out "$plan"
+    run_mutants --config "$plan/mutants.toml"
+    # What this shard had to test, for ci/mutants-report.sh.
+    if [[ -d $out/mutants.out ]]; then cp "$plan/plan.json" "$out/mutants.out/plan.json"; fi
     case $rc in
     0 | 2 | 3) echo "mutants-gate: shard finished (cargo-mutants exit $rc); the ratio is judged by mutants-report.sh" ;;
     *) echo "mutants-gate: FAIL, cargo-mutants exited $rc" >&2; exit 1 ;;

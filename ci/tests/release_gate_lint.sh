@@ -65,9 +65,9 @@ break_it $wf $rule "no gate" 'job .mutation-gate. is missing' 's = s.replace("  
 break_it $wf $rule "gate can be skipped" 'must always run' 's = s.replace("  mutation-gate:\n    needs: version\n", "  mutation-gate:\n    needs: version\n    if: github.ref_type == \x27tag\x27\n", 1)'
 break_it $wf $rule "no dispatch permission" 'actions: write' 's = s.replace("      actions: write\n", "      actions: read\n", 2)'
 break_it $wf $rule "skips unchecked" 'ci/check-mutants-skips.sh' 's = s.replace("        run: ci/check-mutants-skips.sh\n", "        run: true\n", 1)'
-break_it $wf $rule "no report script" 'ci/mutants-report.sh' 's = s.replace("          ci/mutants-report.sh --full-tree 16 \"${dirs[@]}\"\n", "          true\n", 1)'
-break_it $wf $rule "n/a passes" 'must judge the whole tree' 's = s.replace("ci/mutants-report.sh --full-tree 16 ", "ci/mutants-report.sh ", 1)'
-break_it $wf $rule "a shard count of its own" 'must judge the whole tree' 's = s.replace("ci/mutants-report.sh --full-tree 16 ", "ci/mutants-report.sh --full-tree 15 ", 1)'
+break_it $wf $rule "no report script" 'ci/mutants-report.sh' 's = s.replace("          ci/mutants-report.sh --full-tree 12 \"${dirs[@]}\"\n", "          true\n", 1)'
+break_it $wf $rule "n/a passes" 'must judge the whole tree' 's = s.replace("ci/mutants-report.sh --full-tree 12 ", "ci/mutants-report.sh ", 1)'
+break_it $wf $rule "a shard count of its own" 'must judge the whole tree' 's = s.replace("ci/mutants-report.sh --full-tree 12 ", "ci/mutants-report.sh --full-tree 15 ", 1)'
 break_it $wf $rule "own threshold" 'must not state the threshold' 's = s.replace("          dirs=(gate/shards/mutants-shard-*)\n", "          dirs=(gate/shards/mutants-shard-*)\n          echo 90\n", 1)'
 
 if ((fail)); then exit 1; fi

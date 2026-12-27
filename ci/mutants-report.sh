@@ -14,9 +14,13 @@
 # timeout counts as caught, zero mutants is a pass shown as n/a. The check is done in integers:
 # 100 * (caught + timeout) >= 90 * (caught + timeout + missed).
 #
-# `--full-tree N` judges the N shards of the whole tree (release.yml's `mutation-gate`, mutants-weekly.yml), where
-# "nothing" is no pass: it fails unless there are N dirs, each with a readable result whose baseline succeeded, and at
-# least one mutant was judged. A PR's diff may hold no mutant, so its merge runs without it.
+# `--full-tree N` judges the N shards of a weekly run (release.yml's `mutation-gate`, mutants-weekly.yml), where "nothing"
+# is no pass: it fails unless there are N dirs, each with a readable result whose baseline succeeded and a plan.json
+# (ci/mutants-plan.py), the plans are the N shards of one run, and every mutant they name has its result. The critical modules, tested
+# whole, and the week's part of the others are judged apart, so that neither covers for the other, and both must hold mutants. A part
+# must also be better than 90 % by three standard deviations of a sample of its size: from a tree below 90 % one in
+# seven hundred would pass. The ratio shown is the whole tree's, the part counted as often as there are parts.
+# A PR's diff may hold no mutant, so its merge runs without all this.
 set -euo pipefail
 
 command -v jq >/dev/null || { echo "mutants-report: jq is required" >&2; exit 1; }
@@ -62,7 +66,19 @@ if ((shards)); then
         jq -e '.outcomes | type == "array"' "$f" >/dev/null 2>&1 || refuse "shard result $f is unreadable"
         jq -e '[.outcomes[] | select(.scenario == "Baseline") | .summary] == ["Success"]' "$f" >/dev/null ||
             refuse "shard result $f has no successful baseline"
+        plan=$(dirname "$f")/plan.json
+        [[ -f $plan ]] || refuse "shard result $f has no plan.json"
+        untested=$(jq --slurpfile plan "$plan" '[.outcomes[].scenario | objects | .Mutant.name] as $done
+            | $plan[0].mutants | map(.name) - $done | length' "$f") || refuse "shard result $f or its plan is unreadable"
+        ((untested == 0)) || refuse "shard result $f lacks $untested of the mutants it was given"
     done
+    plans=$(for f in "${files[@]}"; do cat "$(dirname "$f")/plan.json"; done | jq -s --argjson n "$shards" '{
+        one: (map({shards, part, parts, total, critical, sampled}) | unique | length == 1),
+        all: (map(.shard) | sort == [range($n)]) and .[0].shards == $n,
+        complete: (([.[].mutants[].name] | length) as $l | ($l == ([.[].mutants[].name] | unique | length)) and $l == .[0].critical + .[0].sampled),
+        part: .[0].part, parts: .[0].parts, total: .[0].total}') || refuse "a plan.json is unreadable"
+    jq -e '.one and .all and .complete' <<<"$plans" >/dev/null || refuse "the shards are not one run's: their plans do not add up"
+    part=$(jq .part <<<"$plans") parts=$(jq .parts <<<"$plans") total=$(jq .total <<<"$plans")
 fi
 [[ ${#files[@]} -gt 0 ]] || { echo "mutants-report: no outcomes.json found (looked in: ${dirs[*]:-nothing})" >&2; exit 1; }
 
@@ -70,9 +86,14 @@ fi
 merged=$out/report-outcomes.json
 for f in "${files[@]}"; do
     dir=$(cd "$(dirname "$f")" && pwd)
-    jq --arg dir "$dir" '[.outcomes[]
+    plan=$dir/plan.json
+    ((shards)) || plan=/dev/null
+    # With a plan only what it names: a "delete field" mutant may run in two shards.
+    jq --arg dir "$dir" --slurpfile plan "$plan" '($plan[0].mutants // [] | map({(.name): .critical}) | add // {}) as $planned
+        | [.outcomes[]
         | select(.scenario | type == "object")
-        | {name: .scenario.Mutant.name, file: .scenario.Mutant.file, summary: .summary,
+        | select(($plan | length == 0) or (.scenario.Mutant.name | in($planned)))
+        | {name: .scenario.Mutant.name, file: .scenario.Mutant.file, summary: .summary, critical: $planned[.scenario.Mutant.name],
            diff: (if .diff_path then ($dir + "/" + .diff_path) else null end)}]' "$f"
 done | jq -s 'add // []' >"$merged"
 
@@ -84,12 +105,33 @@ unviable=$(count Unviable)
 good=$((caught + timeout))
 judged=$((good + missed))
 
-if [[ $judged -eq 0 ]]; then
-    ((shards == 0)) || refuse "no mutant was judged over the whole tree"
+# group CRITICAL: "good judged" of the critical modules (true) or of the others (false).
+group() { jq -r --argjson c "$1" '[.[] | select(.critical == $c)] | [([.[] | select(.summary == "CaughtMutant" or .summary == "Timeout")] | length),
+    ([.[] | select(.summary != "Unviable")] | length)] | "\(.[0]) \(.[1])"' "$merged"; }
+percent() { awk -v g="$1" -v j="$2" 'BEGIN { printf "%.1f %%", 100 * g / j }'; }
+groups=""
+if ((shards)); then
+    read -r cgood cjudged < <(group true)
+    read -r ogood ojudged < <(group false)
+    ((judged)) || refuse "no mutant was judged over the whole tree"
+    ((cjudged)) || refuse "no mutant of the critical modules was judged"
+    ((ojudged)) || refuse "no mutant of the other modules was judged"
+    ratio=$(percent $((cgood + parts * ogood)) $((cjudged + parts * ojudged)))
+    pass=1
+    ((100 * cgood >= MIN_PERCENT * cjudged)) || pass=0
+    # good/judged >= m + 3 * sqrt(m * (1 - m) / judged) in integers, m = MIN_PERCENT / 100; a whole tree needs no margin.
+    above=$((100 * ogood - MIN_PERCENT * ojudged))
+    ((above >= 0 && (parts == 1 || above * above >= 9 * MIN_PERCENT * (100 - MIN_PERCENT) * ojudged))) || pass=0
+    needs=$(awk -v m="$MIN_PERCENT" -v n="$ojudged" -v p="$parts" 'BEGIN { printf "%.1f %%", p == 1 ? m : m + 3 * sqrt(m * (100 - m) / n) }')
+    groups="| Of $total mutants in all | caught | judged | ratio | needs |
+|---|---:|---:|---:|---:|
+| critical modules, every mutant | $cgood | $cjudged | $(percent "$cgood" "$cjudged") | $MIN_PERCENT.0 % |
+| the others, part $((part + 1)) of $parts | $ogood | $ojudged | $(percent "$ogood" "$ojudged") | $needs |"
+elif [[ $judged -eq 0 ]]; then
     ratio="n/a"
     pass=1
 else
-    ratio=$(awk -v g="$good" -v j="$judged" 'BEGIN { printf "%.1f %%", 100 * g / j }')
+    ratio=$(percent "$good" "$judged")
     if ((100 * good >= MIN_PERCENT * judged)); then pass=1; else pass=0; fi
 fi
 verdict=$([[ $pass -eq 1 ]] && echo PASS || echo FAIL)
@@ -109,6 +151,7 @@ skips=$("$here/check-mutants-skips.sh" --list 2>/dev/null || true)
     echo
     echo "**$verdict**: ratio $ratio (threshold $MIN_PERCENT %), over ${#files[@]} result set(s)."
     echo
+    [[ -z $groups ]] || printf '%s\n\n' "$groups"
     echo "| Outcome | Mutants |"
     echo "|---|---:|"
     echo "| caught | $caught |"
