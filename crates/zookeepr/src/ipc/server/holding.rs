@@ -38,7 +38,7 @@ impl Shared {
         let mut raw = Raw::at(module_path!(), Some(file!()), Some(line!()));
         raw.field("message", "PTY holder lost".to_owned());
         raw.field("ended", lost.ended.clone());
-        let (Some(core), Some(error)) = (&self.core_file, crate::errors::prepare(&raw)) else {
+        let (Some(core), Some(error)) = (&self.core_file, crate::errors::prepare(&raw, lost.at_ms)) else {
             return;
         };
         let loss = Loss {

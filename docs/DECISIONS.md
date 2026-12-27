@@ -2892,3 +2892,12 @@ no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 a
   waits. The list of the worktrees never does. `Probe::git`, which nothing used, is gone.
 - **Git's first worktree is not always a checkout.** For a submodule and `--separate-git-dir` it is the git directory; the project's top
   takes its place in every listing. A project that an older version made at `.git/modules/…` stays until it is removed.
+
+## A repaint of a line with a gap (agent, 2026-12-27)
+
+- **A row goes on with the one above only where the text does**: that one is full to its edge and this one starts with text. The
+  formatter of libghostty-vt 1.1.0 joins every row the terminal once marked, also after a program erased a part (`CSI 2 K` in the
+  second row of a long line). Then a letter was lost or the text moved, in a new window and after a restart of the core. Such rows
+  are formatted apart (`zookeepr-vt/src/wraps.rs`), since we link that library as it is released. The price: such a line does not
+  become one again when the window gets wider.
+- **Insert mode is painted last**, as no wrapping is: it changes what the text before it does.

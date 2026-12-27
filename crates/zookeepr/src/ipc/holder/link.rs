@@ -28,6 +28,7 @@ use super::super::platform::{self, Stream};
 use crate::core::ending::Unit;
 use crate::core::holder::{self as rules, Handover, Replay, Step, Use};
 use crate::core::holder_proto::{self as proto, ExitMsg, Frame, Goodbye, Previous, Screen};
+use crate::ipc::clock::real_wall_ms;
 use crate::pty::{Exit, Size};
 
 mod remote;
@@ -71,6 +72,8 @@ pub struct Lost {
     pub names: Vec<String>,
     /// How its connection ended.
     pub ended: String,
+    /// When: as its line in the log has it.
+    pub at_ms: u64,
     /// The login it ran in.
     pub unit: Option<Unit>,
 }
@@ -656,6 +659,7 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
         return;
     }
     // Whether it is an error, the daemon says ([`crate::core::ending`]).
+    let at_ms = real_wall_ms();
     tracing::warn!(holder = %link.key, build = %link.build, %ended, terminals = slots.len(), "PTY holder lost");
     let events = events.get();
     // Unclaimed ones too, unless their end is queued already: a starting core that has not adopted them yet finds
@@ -665,6 +669,7 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
     let loss = Lost {
         names: slots.iter().map(|slot| slot.name.clone()).collect(),
         ended,
+        at_ms,
         unit: link.unit.clone(),
     };
     let events = events.filter(|events| events.lost(&loss));

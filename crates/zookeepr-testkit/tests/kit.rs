@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::json;
 use zookeepr_testkit::clock::VIRTUAL_EPOCH_MS;
 use zookeepr_testkit::journey::panic_text;
-use zookeepr_testkit::{Cli, Instance, TestApp, procs};
+use zookeepr_testkit::{Cli, Instance, PATIENCE, TestApp, procs, wait_for};
 
 #[test]
 fn layout_bootstrap_and_fake_home() {
@@ -58,16 +58,19 @@ fn sentinel_change_is_detected() {
 
 #[test]
 fn direct_daemon_virtual_clock_and_exit() {
-    let inst = Instance::builder().virtual_clock().build();
+    let inst = Instance::builder().virtual_clock().log_clients().build();
     let mut daemon = inst.start_daemon_direct();
     assert!(daemon.is_alive());
     assert_eq!(daemon.exe(), std::fs::canonicalize(inst.zookeepr()).ok());
     assert_eq!(daemon.core_status()["start_class"], "clean");
+    wait_for("the CLI calls gone", PATIENCE, || {
+        (inst.clients_since(0) == 0).then_some(())
+    });
     let clock = inst.clock();
     assert_eq!(clock.advance(Duration::from_secs(30)), VIRTUAL_EPOCH_MS + 30_000);
-    // No client and no terminal: idle exit 60 s after start, on virtual time.
+    // No client and no terminal: idle exit after 60 s of virtual time.
     assert_eq!(clock.advance(Duration::from_secs(30)), VIRTUAL_EPOCH_MS + 60_000);
-    assert_eq!(daemon.wait_exit(zookeepr_testkit::PATIENCE), Some(0));
+    assert_eq!(daemon.wait_exit(PATIENCE), Some(0));
     assert!(!daemon.is_alive());
     // The next daemon starts where the clock was left.
     let again = inst.start_daemon_direct();
