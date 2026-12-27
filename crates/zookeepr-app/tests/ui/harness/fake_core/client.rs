@@ -75,10 +75,7 @@ impl Client {
         for id in worktrees {
             let start = Instant::now();
             while !app.counted(id) {
-                app.call(
-                    "app.view",
-                    json!({ "visible": true, "focused": true, "selected_worktree": id }),
-                );
+                app.show(Some(id), true);
                 assert!(
                     start.elapsed() < PATIENCE,
                     "FakeCore: the lines of {id} were never counted"
@@ -86,11 +83,16 @@ impl Client {
                 std::thread::sleep(POLL);
             }
         }
-        app.call(
-            "app.view",
-            json!({ "visible": true, "focused": false, "selected_worktree": current }),
-        );
+        app.show(current, false);
         app
+    }
+
+    /// Shows `worktree` in a window that is not there; one with the focus has its changed lines counted.
+    pub(super) fn show(&mut self, worktree: Option<&str>, focused: bool) {
+        self.call(
+            "app.view",
+            json!({ "visible": true, "focused": focused, "selected_worktree": worktree }),
+        );
     }
 
     fn counted(&mut self, worktree: &str) -> bool {

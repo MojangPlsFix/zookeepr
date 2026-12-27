@@ -50,7 +50,7 @@ fn fixture() -> Fixture {
     };
     let model = Model::new(
         Arc::new(Hub::with_idle(hook, 1, 0)),
-        Arc::new(Git::new(Search::new(None, false, Box::new(|| None)))),
+        Arc::new(Git::new(Search::new(None, false, Box::new(|| None)), true)),
     );
     *model.lock() = Some(projects);
     Fixture {

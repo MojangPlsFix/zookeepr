@@ -200,7 +200,7 @@ impl Shared {
         let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
         let known = Arc::clone(&agents);
         let search = Search::new(probe, wsl, Box::new(move || known.terminal_path()));
-        let git = Arc::new(Git::new(search));
+        let git = Arc::new(Git::new(search, !clock.is_virtual()));
         let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
         hub.set_safe_mode(config.info.safe_mode);
         hub.set_ends(|ends| ends.session = config.info.logout_ends);

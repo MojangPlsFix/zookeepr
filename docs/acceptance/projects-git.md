@@ -660,9 +660,9 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-28 · The line count of a status
-- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While that window is visible without the focus a refresh keeps the number and counts nothing. A clean worktree and one not selected have no `lines` and run no command for them. A project whose count took more than 1.5 s is not counted for a pause of 20 times as long (30 s to 10 min); one quick count ends it.
+- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While that window is visible without the focus a refresh keeps the number and counts nothing. A clean worktree and one not selected have no `lines` and run no command for them. A window that selects the worktree while a refresh of it is under way gets the number all the same. A project whose count took more than 1.5 s keeps the number it got and is not counted again for a pause of 20 times as long (30 s to 10 min); one quick count ends it. Longer than 4 s is no count.
 - **Verify:** e2e; unit
-- **Test:** `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests`
+- **Test:** `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`; `crates/zookeepr/tests/git_lines.rs`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests`
 - **Source:** DECISIONS "Files and changes" (user; agent, 2026-12-27)
 - **Milestone:** M5
 

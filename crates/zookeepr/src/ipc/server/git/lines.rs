@@ -1,7 +1,7 @@
 //! The line count of a worktree's status (`+13 −6`, [`GitStatus::lines`]): counted only for the dirty worktree the user
 //! has selected in a focused window and kept while that window is visible, the number `changes.list` against the last commit adds up to. The status is published
-//! first; the count follows on a thread of its own, one per worktree at a time. A project whose count took too long is
-//! left alone for a pause ([`retry_after`]), as a slow status scan stops listing untracked files for one.
+//! first; the count follows on a thread of its own, one per worktree at a time. A project whose count took too long keeps
+//! the number it got and is left alone for a pause ([`retry_after`]), as a slow status scan stops listing untracked files for one.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,10 +26,19 @@ pub(super) struct Counting {
     running: HashMap<String, bool>,
     /// By project root: until when it is not counted, after a count of it took too long.
     slow: HashMap<String, Instant>,
+    /// No project is slow ([`Git::new`]).
+    untimed: bool,
     stopped: bool,
 }
 
 impl Counting {
+    pub(super) fn new(timed: bool) -> Counting {
+        Counting {
+            untimed: !timed,
+            ..Counting::default()
+        }
+    }
+
     pub(super) fn stop(&mut self) {
         self.stopped = true;
     }
@@ -51,15 +60,13 @@ impl Counting {
         true
     }
 
-    /// A count that took `took` ended: whether its number is good.
-    fn ended(&mut self, root: &str, took: Duration, now: Instant) -> bool {
-        let good = took <= SLOW_STATUS;
-        if good {
+    /// A count that took `took` ended.
+    fn ended(&mut self, root: &str, took: Duration, now: Instant) {
+        if took <= SLOW_STATUS || self.untimed {
             self.slow.remove(root);
         } else {
             self.slow.insert(root.to_owned(), now + retry_after(took));
         }
-        good
     }
 
     /// Whether the worktree at `path` is counted once more, for what was asked meanwhile.
@@ -76,17 +83,16 @@ impl Counting {
 
 /// Whether a worktree with `status` has lines to count. Without the untracked count its project is a slow one.
 pub(super) fn dirty(status: &GitStatus) -> bool {
-    status
-        .untracked
-        .is_some_and(|new| new > 0 || status.staged > 0 || status.unstaged > 0 || status.conflicted > 0)
+    status.untracked.is_some() && changed(status)
+}
+
+/// Whether a worktree with `status` surely has changes, so that a count it had stays: also while its project is a slow one,
+/// whose untracked files are not known.
+pub(super) fn changed(status: &GitStatus) -> bool {
+    status.untracked.unwrap_or(0) + status.staged + status.unstaged + status.conflicted > 0
 }
 
 impl Git {
-    /// Whether the project at `root` is counted now.
-    pub(super) fn counts_lines(&self, root: &str) -> bool {
-        !lock(&self.counting).paused(root, Instant::now())
-    }
-
     /// Counts the worktree `id` at `path` of the project at `root` in the background and puts the number into its status.
     pub(super) fn count_lines(&self, root: &str, id: WorktreeId, path: String) {
         let Some(weak) = self.shared.get().cloned() else { return };
@@ -106,10 +112,9 @@ impl Git {
                 let lines = changes::total(&view)
                     .inspect_err(|err| tracing::debug!(worktree = %at, error = %err.message, "cannot count lines"))
                     .ok();
-                // One that took too long shows no number: the next would be as slow.
-                let good = lock(&counting).ended(&root, started.elapsed(), Instant::now());
+                lock(&counting).ended(&root, started.elapsed(), Instant::now());
                 if let Some(shared) = weak.upgrade() {
-                    shared.git.set_lines(&shared, &id, lines.filter(|_| good));
+                    shared.git.set_lines(&shared, &id, lines);
                 }
                 if !lock(&counting).again(&root, &at, Instant::now()) {
                     return;
@@ -129,7 +134,7 @@ impl Git {
         let Some(mut status) = model.workspace().worktree_status(id.as_str()).cloned() else {
             return;
         };
-        status.lines = lines.filter(|_| dirty(&status));
+        status.lines = lines.filter(|_| changed(&status));
         if let Ok(done) = model.set_worktree_status(id.as_str(), Some(status)) {
             shared.projects.publish(&done.events);
         }
@@ -183,14 +188,14 @@ mod tests {
         assert!(counting.begin("/p", "/p/w", now));
         assert!(!counting.begin("/p", "/p/w", now));
         let took = SLOW_STATUS + Duration::from_millis(100);
-        assert!(!counting.ended("/p", took, now));
+        counting.ended("/p", took, now);
         assert!(!counting.again("/p", "/p/w", now), "also not for what came meanwhile");
         let later = now + retry_after(took);
         assert!(!counting.begin("/p", "/p/other", later - Duration::from_millis(1)));
         assert!(counting.begin("/q", "/q", now));
-        assert!(counting.ended("/q", SLOW_STATUS, now));
+        counting.ended("/q", SLOW_STATUS, now);
         assert!(counting.begin("/p", "/p/w", later), "tried again");
-        assert!(counting.ended("/p", SLOW_STATUS, later));
+        counting.ended("/p", SLOW_STATUS, later);
         assert!(!counting.paused("/p", now), "one quick count ends the pause");
         counting.stop();
         assert!(!counting.begin("/r", "/r", now));

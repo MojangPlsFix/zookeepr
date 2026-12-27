@@ -64,13 +64,18 @@ pub(crate) struct Git {
 }
 
 impl Git {
-    pub(super) fn new(search: Search) -> Git {
+    /// `timed`: how long git takes says whether a project is slow. Under a test's clock none is: the PC may be busy.
+    pub(super) fn new(search: Search, timed: bool) -> Git {
         let search = Arc::new(search);
         let found = Arc::clone(&search);
         // Every git the daemon runs goes through here (AC-GIT-15: none while the app is unfocused).
         let run: Runner = Arc::new(move |req: ExecRequest| {
             tracing::debug!(argv = ?req.argv, "git run");
-            found.run(req, exec::run)
+            let mut out = found.run(req, exec::run)?;
+            if !timed {
+                out.elapsed = Duration::ZERO;
+            }
+            Ok(out)
         });
         Git {
             shared: OnceLock::new(),
@@ -83,7 +88,7 @@ impl Git {
             mutations: Mutex::default(),
             adopted: Mutex::default(),
             relisting: Mutex::default(),
-            counting: Arc::default(),
+            counting: Arc::new(Mutex::new(lines::Counting::new(timed))),
         }
     }
 
@@ -263,10 +268,12 @@ impl Git {
     /// dropped. Checked under the model lock, which that listing is applied under too.
     fn apply(&self, shared: &Shared, root: &str, outcome: &Outcome, asked: u64) {
         let facts = list::facts(outcome, shared.clock.wall_ms());
-        // A number on screen stays on screen; only a focused window has it counted.
-        let (shown, focused) = (shared.hub.visible_worktrees(), shared.hub.focused_worktrees());
         let mut to_count = Vec::new();
+        shared.holds.before_git_apply();
         let mut guard = shared.projects.lock();
+        // A number on screen stays on screen; only a focused window has it counted. Read under the model lock: a view
+        // that comes later finds what is applied here ([`Git::count_selected`]), so one of the two starts the count.
+        let (shown, focused) = (shared.hub.visible_worktrees(), shared.hub.focused_worktrees());
         let Some(model) = guard.as_mut() else { return };
         if self.adoptions(root) != asked {
             return;
@@ -307,15 +314,14 @@ impl Git {
             let wt = worktree_id(&env, &EnvPath(path.clone()));
             if let Some(status) = &mut status
                 && shown.contains(&wt)
-                && lines::dirty(status)
-                && self.counts_lines(root)
+                && lines::changed(status)
             {
                 // Until it is counted again the count stays as it was.
                 status.lines = model
                     .workspace()
                     .worktree_status(wt.as_str())
                     .and_then(|before| before.lines);
-                if focused.contains(&wt) {
+                if focused.contains(&wt) && lines::dirty(status) {
                     to_count.push((wt.clone(), path));
                 }
             }
