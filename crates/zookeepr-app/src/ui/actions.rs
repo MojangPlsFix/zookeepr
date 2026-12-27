@@ -127,7 +127,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("comment.done", "Mark comment done or not done", Ctx::List),
     def("comment.remove", "Remove comment", Ctx::List),
     def("comments.send", "Send comments to agent…", Ctx::Global),
-    def("changes.explain", "Explain changes…", Ctx::Global),
+    def("changes.explain", "Ask an agent to explain…", Ctx::Global),
     def("file.give", "Give file to agent…", Ctx::List),
     def("file.copy_path", "Copy path of file", Ctx::List),
     def("file.copy_relative_path", "Copy relative path of file", Ctx::List),
@@ -185,6 +185,30 @@ pub fn ids() -> impl Iterator<Item = &'static str> {
 
 fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
     PaletteItem::new(action.id, action.title).chord(keymap.chord_for(action.id))
+}
+
+/// What a switch does now and what it does once it is chosen, by its action: a menu and the palette name the first.
+const SWITCHES: [(&str, &str, &str); 5] = [
+    ("sidebar.toggle", "Show panel", "Hide panel"),
+    ("files.toggle", "Show files and changes", "Hide files and changes"),
+    (
+        "changes.split",
+        "Show changes side by side",
+        "Show changes in one column",
+    ),
+    ("changes.spacing", "Hide spacing changes", "Show spacing changes"),
+    ("comment.done", "Mark comment done", "Mark comment not done"),
+];
+
+/// Names each switch among `items` by what choosing it does; `on` says how it stands. The other name finds it too.
+pub fn name_switches(items: &mut [PaletteItem], on: &dyn Fn(&str) -> bool) {
+    for item in items {
+        let Some((id, off, turned)) = SWITCHES.iter().find(|(id, ..)| *id == item.id) else {
+            continue;
+        };
+        let (now, other) = if on(id) { (turned, off) } else { (off, turned) };
+        (item.title, item.keywords) = ((*now).into(), Some((*other).into()));
+    }
 }
 
 /// The `Ctrl+Shift+P` rows: every action `handles` accepts except `palette.open`, with chords from `keymap`, then

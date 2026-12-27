@@ -4,16 +4,18 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
-use zookeepr_proto::files::{Change, ChangeGroup, ChangeId, ChangeKind, Changes, EndingChange, LineEnding, Only};
+use zookeepr_proto::files::{
+    Against, Change, ChangeGroup, ChangeId, ChangeKind, Changes, EndingChange, LineEnding, Only,
+};
 use zookeepr_proto::model::LineCount;
 
+use super::ask::Comparison;
 use super::tree::{Outcome, name, parent};
 use crate::vm::keymap::ListKey;
 
 /// From this many on, the files of a group that differ in their line endings alone share one row.
 const FOLD_ENDINGS: usize = 3;
 
-pub const NOTHING: &str = "No changes";
 pub const MORE: &str = "More changes are not shown";
 
 /// Whether nothing but the line endings of `change` differs.
@@ -22,6 +24,23 @@ pub fn only_endings(change: &Change) -> bool {
         && change.kind == ChangeKind::Modified
         && change.added.unwrap_or(0) == 0
         && change.removed.unwrap_or(0) == 0
+}
+
+/// What is said until the comparison is there.
+pub fn comparing(against: &Against) -> String {
+    match against {
+        Against::Branch(base) => format!("Comparing with {base}…"),
+        _ => super::block::LOADING.to_owned(),
+    }
+}
+
+/// Why the list is empty. With spacing left out nobody knows whether nothing else differs.
+pub fn nothing(of: &Comparison) -> String {
+    match &of.against {
+        _ if of.ignore_spacing => "Nothing changed but maybe spacing, which is hidden.".to_owned(),
+        Against::Branch(base) => format!("Everything here is already in {base}."),
+        _ => "Nothing changed.".to_owned(),
+    }
 }
 
 pub fn id(change: &Change) -> ChangeId {

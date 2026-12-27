@@ -506,4 +506,15 @@ fn what_it_can_be_compared_with() {
     let bases = changes::bases(&repo.view()).unwrap();
     assert_eq!(bases.usual.as_deref(), Some("origin/trunk"));
     assert_eq!(bases.branches, ["main", "topic", "origin/trunk"]);
+    assert_eq!(bases.behind, None);
+    // A local branch of that name that nobody pulled.
+    repo.git(&["branch", "trunk"]);
+    repo.write("f", "2\n");
+    repo.git(&["commit", "-qam", "two"]);
+    repo.git(&["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    let behind = changes::bases(&repo.view()).unwrap().behind.expect("behind");
+    assert_eq!(
+        (behind.branch.as_str(), behind.of.as_str(), behind.count),
+        ("trunk", "origin/trunk", 1)
+    );
 }

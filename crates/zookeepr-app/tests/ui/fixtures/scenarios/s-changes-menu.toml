@@ -1,0 +1,19 @@
+# docs/ui/FIXTURES.md `s-changes-menu`: the menu of the changes while spacing is hidden and they stand side by side.
+id = "s-changes-menu"
+available = "M5"
+base = "s-files"
+scene = "app-root"
+size = [1600.0, 900.0]
+scales = [1.0]
+
+[[step]]
+dispatch = "changes.show"
+
+[[step]]
+click = "page.spacing"
+
+[[step]]
+click = "page.split"
+
+[[step]]
+click = "page.menu"

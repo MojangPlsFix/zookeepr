@@ -65,6 +65,21 @@ fn ac_files_27_golden_s_comments_send() {
     golden("ac_files_27_golden_s_comments_send", "AC-FILES-27", "s-comments-send");
 }
 
+#[test]
+fn ac_files_30_golden_s_changes_none() {
+    golden("ac_files_30_golden_s_changes_none", "AC-FILES-30", "s-changes-none");
+}
+
+#[test]
+fn ac_files_31_golden_s_changes_bases() {
+    golden("ac_files_31_golden_s_changes_bases", "AC-FILES-31", "s-changes-bases");
+}
+
+#[test]
+fn ac_files_32_golden_s_changes_menu() {
+    golden("ac_files_32_golden_s_changes_menu", "AC-FILES-32", "s-changes-menu");
+}
+
 fn interact(name: &str, ac: &str, scenario: &'static str, run: impl FnOnce(&mut Driver)) {
     case(name, Some(ac), scenario, "interact", move || {
         let mut d = Scenario::new(scenario).open();

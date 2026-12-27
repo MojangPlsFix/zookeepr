@@ -288,6 +288,24 @@ fn a_lost_connection_asks_again_when_it_is_back() {
     assert_eq!(sent(&mut files).0, ["list Commit", "bases", "diff 1"]);
 }
 
+/// What is compared is named while there is nothing to show, and the base he chose stays his after a look at the rest.
+#[test]
+fn an_empty_comparison_says_why_and_the_chosen_base_stays() {
+    let mut files = files(PAGE);
+    files.open_changes(None, 0);
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], listed(&[]), 1);
+    let said = |files: &Files| files.no_changes().expect("nothing").0;
+    assert_eq!(said(&files), "Nothing changed.");
+    files.compare_with(Against::Branch("origin/main".into()), 2);
+    assert_eq!(said(&files), "Comparing with origin/main…");
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], listed(&[]), 3);
+    assert_eq!(said(&files), "Everything here is already in origin/main.");
+    files.compare_with(Against::Commit, 4);
+    assert_eq!(files.base(), Some("origin/main"));
+}
+
 /// The numbers of the button: what the core counted by itself, else the list; nothing without git.
 #[test]
 fn the_button_counts_since_the_last_commit() {

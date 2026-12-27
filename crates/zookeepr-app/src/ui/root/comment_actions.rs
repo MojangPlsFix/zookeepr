@@ -2,7 +2,7 @@
 
 use gpui::{Context, Window};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::notes::{Author, SendWhen};
+use zookeepr_proto::notes::{Author, NoteState, SendWhen};
 
 use super::RootView;
 use super::status::{tab_harness, tab_status};
@@ -18,7 +18,7 @@ const ADD: &str = "comment.add";
 const NEXT: &str = "comment.next";
 const PREV: &str = "comment.prev";
 const EDIT: &str = "comment.edit";
-const DONE: &str = "comment.done";
+pub(super) const DONE: &str = "comment.done";
 const REMOVE: &str = "comment.remove";
 const SEND: &str = page::SEND;
 const EXPLAIN: &str = "changes.explain";
@@ -36,7 +36,7 @@ const MENU: &[&str] = &[
 ];
 
 const PICK_SEND: &str = "Send comments to";
-const PICK_EXPLAIN: &str = "Ask for comments that explain the changes";
+const PICK_EXPLAIN: &str = "Ask which agent to explain the changes";
 /// The rows of that choice: what is sent, when, and to which terminal.
 const SEND_ROW: &str = "send:";
 const EXPLAIN_ROW: &str = "explain:";
@@ -78,6 +78,14 @@ impl RootView {
         }
     }
 
+    pub(super) fn comment_is_done(&self, cx: &gpui::App) -> bool {
+        let files = self.files.hub.read(cx).files();
+        match self.comment_target(files) {
+            Some(Item::Note(id)) => (files.comments.note(id)).is_some_and(|of| of.note.state == NoteState::Done),
+            _ => false,
+        }
+    }
+
     pub(super) fn run_comment(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.comment_target(self.files.hub.read(cx).files()).cloned();
         match (id, target) {
@@ -109,7 +117,7 @@ impl RootView {
     }
 
     pub(super) fn open_changes_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let items = crate::ui::actions::listed_items(MENU, &self.keymap, &|id| self.handles(id, cx));
+        let items = self.menu_items(MENU, cx);
         self.open_palette(Palette::open(Mode::Commands, items), window, cx);
     }
 

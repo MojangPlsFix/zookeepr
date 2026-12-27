@@ -293,6 +293,17 @@ pub struct Bases {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usual: Option<String>,
     pub branches: Vec<String>,
+    /// The local branch of `usual`'s name, where its remote's is further.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind: Option<Behind>,
+}
+
+/// `branch` lacks `count` commits of `of`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Behind {
+    pub branch: String,
+    pub of: String,
+    pub count: u32,
 }
 
 /// `changes.stage` params: whole files, into the index (`stage`) or back out of it; with `part`, some lines of the one

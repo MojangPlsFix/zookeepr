@@ -24,7 +24,8 @@ use crate::vm::files::view::CodeView;
 use crate::vm::keymap::Chord;
 use crate::vm::metrics::ZoomStep;
 
-const TIP_SPLIT: &str = "Side by side";
+const TIP_SPLIT: &str = "Show side by side";
+const TIP_SPLIT_ON: &str = "Show in one column";
 const TIP_NO_ROOM: &str = "Side by side needs a wider window";
 const TIP_SPACING: &str = "Hide spacing changes";
 const TIP_SPACING_ON: &str = "Show spacing changes";
@@ -107,9 +108,14 @@ impl FilesPage {
                     on: !spaced,
                     off: false,
                 };
+                let split_tip = match (self.fits, self.split) {
+                    (false, _) => TIP_NO_ROOM,
+                    (true, true) => TIP_SPLIT_ON,
+                    (true, false) => TIP_SPLIT,
+                };
                 let split = Tool {
                     id: "page.split",
-                    tip: a11y::tooltip(if self.fits { TIP_SPLIT } else { TIP_NO_ROOM }, self.chords[3]).into(),
+                    tip: a11y::tooltip(split_tip, self.chords[3]).into(),
                     icon: Icon::SplitView,
                     on: self.split && self.fits,
                     off: !self.fits,

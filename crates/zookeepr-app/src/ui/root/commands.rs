@@ -89,6 +89,7 @@ impl RootView {
                     None => Chooser::new(&[]),
                 };
                 let mut items = actions::command_items_with_envs(&self.keymap, &chooser, &|id| self.handles(id, cx));
+                self.name_switches(&mut items, cx);
                 if let Some(s) = &self.session {
                     programs::add_actions(&mut items, own(cx), &self.keymap);
                     items.extend(jump::worktree_items(
