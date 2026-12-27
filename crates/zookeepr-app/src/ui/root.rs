@@ -339,6 +339,8 @@ struct Session {
     activations: u64,
     /// `Quit zookeepr` was chosen and nothing is stopped yet.
     asking: Option<quit_stop::Asking>,
+    /// The environment whose core is to start again from this desktop (`vm/network_login.rs`), and whether it told what runs.
+    restarting: Option<(String, bool)>,
     /// The stop of `Quit zookeepr` runs: no reconnects; the app exits once every core answered.
     quit: Option<QuitStop>,
     /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.

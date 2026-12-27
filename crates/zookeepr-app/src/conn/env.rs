@@ -153,6 +153,8 @@ enum Pending {
     StopReady,
     /// `core.stop` of `Quit zookeepr`.
     Stop,
+    /// `core.stop` of [`EnvConn::restart_here`].
+    RestartHere,
     /// `worktree.create` of the new-worktree step (a long operation).
     WorktreeCreate {
         branch: String,
@@ -423,6 +425,10 @@ pub struct EnvConn {
     /// How much of the program was sent to a server that had none, in percent; `None` while nothing is sent.
     pub installing: Option<u8>,
     linger: Linger,
+    /// [`EnvConn::restart_here`] was sent: the core's end is this app's wish, and the next one starts at once.
+    moving: bool,
+    /// The user read what a core started over the network lacks (`vm/network_login.rs`); told once while the app runs.
+    network_read: bool,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
@@ -485,6 +491,8 @@ impl EnvConn {
             link_build: None,
             installing: None,
             linger: Linger::Untold,
+            moving: false,
+            network_read: false,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
             closing: Vec::new(),

@@ -228,6 +228,7 @@ impl Host {
             // This harness opens none of these.
             Action::RemoveProject { .. }
             | Action::RemoveServer { .. }
+            | Action::RestartHere
             | Action::Leave
             | Action::StayOpen
             | Action::Paste { .. }

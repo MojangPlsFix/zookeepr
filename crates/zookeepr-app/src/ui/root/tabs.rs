@@ -347,6 +347,11 @@ impl RootView {
                 }
             }
             Action::Quit => self.stop_and_exit(cx),
+            Action::RestartHere => {
+                if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
+                    conn.restart_here();
+                }
+            }
             Action::Leave => {
                 // What did not stop is left alone, and nothing that did is started again.
                 s.quit = Some(QuitStop::start(&[], |_| true));

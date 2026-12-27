@@ -215,6 +215,12 @@ fn a_windows_pc_gets_the_program_once_and_keeps_what_runs() {
     assert_eq!(pc.core_names(), [pc.key().as_str(), "newest"]);
     let terminal = app.run(&pc, &["ping", "-n", "900", "127.0.0.1"]);
     let pid = app.welcome.pid;
+    // AC-SSH-99.
+    assert!(
+        app.welcome.warnings.iter().any(|w| w == "network_login"),
+        "{:?}",
+        app.welcome
+    );
     drop(app);
 
     let mut again = pc.connect();
@@ -321,6 +327,16 @@ fn a_removed_program_stays_away_and_a_newer_one_stays() {
     assert_eq!(app.installing, [0; 0]);
     assert_eq!(pc.core_names(), [newer.as_str(), "newest"]);
     app.stop();
+
+    // One that the app at that computer put there, which writes no `newest`.
+    std::fs::remove_file(core.join("newest")).expect("no note");
+    let theirs = "99.0.0-rc.1-0123abcd";
+    copy_program(&core.join(&newer), &core.join(theirs));
+    let mut app = pc.connect();
+    assert_eq!(app.installing, [0; 0]);
+    let note = std::fs::read_to_string(core.join("newest")).expect("the note");
+    assert_eq!(note.trim(), format!("99000000003001 {theirs}"));
+    app.stop();
     let _ = std::fs::remove_dir_all(program);
 }
 
@@ -332,7 +348,7 @@ fn files_and_folders_are_its_own() {
     let terminal = app.run(&pc, &["ping", "-n", "900", "127.0.0.1"]);
     let part = json!({"id": terminal, "name": "a b.txt", "data": base64::encode(b"hello"), "total": 5, "last": true});
     let put = app.ask("terminal.put_part", part);
-    let path = put["path"].as_str().unwrap_or_else(|| panic!("{put}"));
+    let path = put["paths"][0].as_str().unwrap_or_else(|| panic!("{put}"));
     assert!(
         path.starts_with(r"C:\Users\zkplain\") && path.ends_with(".txt"),
         "{path}"
@@ -408,6 +424,11 @@ fn a_core_never_runs_with_administrator_rights() {
     let pc = pc!(ADMIN, "d");
     let mut app = pc.connect();
     let pid = app.welcome.pid;
+    assert!(
+        app.welcome.warnings.iter().any(|w| w == "network_login"),
+        "{:?}",
+        app.welcome
+    );
     // The integrity level: 8192 is any program's, 12288 an administrator's.
     let levels = "whoami /groups | findstr S-1-16- & ping -n 900 127.0.0.1 >nul";
     let terminal = app.run(&pc, &["cmd", "/c", levels]);

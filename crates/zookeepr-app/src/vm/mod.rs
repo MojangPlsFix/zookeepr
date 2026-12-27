@@ -40,6 +40,7 @@ pub mod keymap;
 pub mod links;
 pub mod metrics;
 pub mod motion;
+pub mod network_login;
 pub mod new_worktree;
 pub mod palette;
 pub mod panel;

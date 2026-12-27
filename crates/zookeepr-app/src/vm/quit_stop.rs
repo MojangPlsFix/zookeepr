@@ -249,6 +249,23 @@ pub fn dialog(stake: &Stake) -> Dialog {
     }
 }
 
+/// `copy.confirm_title_restart_here` and `copy.confirm_action_restart_here`.
+pub const RESTART_TITLE: &str = "Restart zookeepr here?";
+pub const RESTART: &str = "Restart";
+
+/// The question before a core starts again from this desktop (`vm/network_login.rs`), about what does not come back.
+pub fn restart_dialog(stake: &Stake) -> Dialog {
+    Dialog {
+        title: RESTART_TITLE.to_owned(),
+        body: stake.body(),
+        confirm: RESTART.to_owned(),
+        action: Action::RestartHere,
+        alternate: None,
+        decline: None,
+        option: None,
+    }
+}
+
 /// The dialog after a stop that these environments, by name, did not follow or did not confirm. Everything else has
 /// stopped, so Quit is what the user wanted.
 pub fn unstopped(failed: &[(String, StopResult)]) -> Dialog {

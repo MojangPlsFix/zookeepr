@@ -79,7 +79,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::FsComplete { .. } => FS_COMPLETE,
         Pending::Close { .. } => TERMINAL_CLOSE,
         Pending::ClosedTabs => TERMINAL_CLOSED,
-        Pending::Stop => CORE_STOP,
+        Pending::Stop | Pending::RestartHere => CORE_STOP,
         Pending::WorktreeCreate { .. } => WORKTREE_CREATE,
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
