@@ -2,6 +2,7 @@ use zookeepr_proto::files::{Change, ChangeGroup, ChangeKind, Changes};
 
 use super::super::block::{BINARY, CUT};
 use super::super::changes::tests::{change, list};
+use super::super::comments::{Item, Remark};
 use super::super::doc::tests::diff;
 use super::*;
 
@@ -179,7 +180,7 @@ fn diffs_are_asked_for_as_they_come_near() {
     assert_eq!(view.blocks[1].doc.as_ref().map(|doc| doc.lines.len()), Some(20));
     assert_eq!(view.wanted(), Some((vec![id("b")], 25)));
 
-    let few = three(10);
+    let few = three(1_000);
     assert_eq!(
         few.wanted().map(|(ids, _)| ids.len()),
         Some(3),
@@ -216,6 +217,7 @@ fn a_file_that_cannot_be_compared_says_why_and_keeps_what_was_read() {
         (view.blocks[0].notes.clone(), view.blocks[0].rows.len()),
         (vec!["git failed".to_owned()], 1)
     );
+    assert_eq!(view.tops[1], 20.0 + 14.0, "no room for lines that do not come");
     arrive(&mut view, "a", &text(8));
     view.asked(&[id("a")], 2);
     view.compared(&[id("a")], 2, vec![], Some("git failed"));
@@ -292,6 +294,7 @@ fn a_file_alone_has_no_header_and_opens_at_a_line() {
     assert_eq!((view.sticky(), view.total(), view.furthest()), (None, 800.0, 700.0));
     view.show_line(40);
     assert_eq!(view.current(), Some((0, 39..40)));
+    assert_eq!(view.position(), 390.0 - 20.0 - 20.0, "with two lines before it");
     let rows = view.seen()[0].rows.clone();
     assert!(rows.contains(&39), "{rows:?}");
     // Read again, it stays; another file begins at its top.
@@ -376,4 +379,275 @@ fn many_files_with_other_line_endings_are_one_block() {
     view.show_changes(&files);
     arrive(&mut view, "a", "@@ 1 1");
     assert_eq!(view.blocks[0].notes, ["Only the line endings changed, from CRLF to LF"]);
+}
+
+/// A file whose diff is shorter than its counts said leaves no room behind.
+#[test]
+fn a_file_is_as_high_as_its_lines() {
+    let mut view = three(50);
+    arrive(&mut view, "a", &text(8));
+    assert_eq!(view.tops[1], 100.0);
+}
+
+#[test]
+fn the_wheel_moves_the_view_by_what_it_says() {
+    let mut view = three(50);
+    view.scroll_to(100.0);
+    view.scroll_by(30.0);
+    assert_eq!(view.position(), 130.0);
+    view.scroll_by(-50.0);
+    assert_eq!(view.position(), 80.0);
+    arrive(&mut view, "a", &format!("@@ 1 1\n+{}", "x".repeat(100)));
+    view.scroll_left(500.0, 40.0);
+    assert_eq!(view.left, 62.0, "the end of the longest line, and a little");
+    view.scroll_left(-5.0, 40.0);
+    assert_eq!(view.left, 0.0);
+}
+
+#[test]
+fn line_numbers_have_room_for_the_highest() {
+    let mut view = three(5);
+    assert_eq!(view.digits(), 3);
+    arrive(&mut view, "a", "@@ 12345 12345\n+x");
+    assert_eq!(view.digits(), 5);
+}
+
+/// From the changes into the file: at the first line in sight that the file has now.
+#[test]
+fn the_file_opens_where_the_changes_were_read() {
+    let mut view = three(5);
+    view.set_size(M, 200.0);
+    arrive(&mut view, "a", "@@ 41 41\n-gone\n-gone too\n+new\n same");
+    arrive(&mut view, "b", "@@ 7 7\n+other");
+    assert_eq!(view.line_below("a", 25.0), Some(41));
+    assert_eq!(view.line_below("a", 65.0), Some(42));
+    assert_eq!(view.line_below("b", 0.0), Some(7));
+    assert_eq!(view.line_below("c", 0.0), None);
+}
+
+/// Of a comparison with many lines, one question holds what is in sight and what comes next, not all of it.
+#[test]
+fn a_large_comparison_is_not_asked_for_at_once() {
+    let files: Vec<Change> = (100..200)
+        .map(|at| change(ChangeGroup::Unstaged, &format!("f{at}"), ChangeKind::Modified, 60, 0))
+        .collect();
+    let mut view = CodeView::default();
+    view.set_size(M, 1_000.0);
+    view.show_changes(&list(files));
+    view.jump(&Key::File(id("f150")), None);
+    let (ids, _) = view.wanted().expect("some");
+    let paths: Vec<_> = ids.iter().map(|id| id.path.as_str()).collect();
+    // 620 px each: two are in sight, then what is nearest, below before above, up to two views away.
+    assert_eq!(paths, ["f150", "f151", "f152", "f153", "f149", "f154", "f148"]);
+}
+
+/// Colours made for lines that are not there any more are thrown away.
+#[test]
+fn colours_belong_to_the_lines_they_were_made_for() {
+    let mut view = three(5);
+    arrive(&mut view, "a", &text(8));
+    let (key, doc) = view.undressed().expect("a");
+    arrive(&mut view, "a", &text(12));
+    view.dress(&key, &doc, Dress::of("a", &doc));
+    assert!(view.blocks[0].dress.is_none());
+    arrive(&mut view, "b", &text(8));
+    view.scroll_to(view.tops[1]);
+    let (key, doc) = view.undressed().expect("the one in sight first");
+    assert_eq!(key, Key::File(id("b")));
+    view.dress(&key, &doc, Dress::of("b", &doc));
+    assert!(view.blocks[1].dress.is_some() && view.blocks[0].dress.is_none());
+}
+
+/// What the core knew as moved among all files is still marked when one of them is read alone.
+#[test]
+fn a_moved_line_stays_marked_when_its_file_is_read_again() {
+    let mut view = three(5);
+    arrive(&mut view, "a", "@@ 1 1\n>moved\n>edited\n new\n");
+    assert!(view.moved_in_sight());
+    arrive(&mut view, "a", "@@ 1 1\n+moved\n+edited since\n new\n");
+    let doc = view.blocks[0].doc.as_ref().expect("the diff");
+    assert_eq!(
+        doc.lines.iter().map(|line| line.moved).collect::<Vec<_>>(),
+        [true, false, false]
+    );
+    assert!(view.moved_in_sight());
+    view.set_split(true);
+    assert!(view.moved_in_sight(), "it stands on one side alone");
+    view.set_split(false);
+    arrive(&mut view, "a", "@@ 1 1\n+other\n");
+    assert!(!view.moved_in_sight());
+}
+
+/// Only the beginning of a file is here, or it has no lines at all: that is said.
+#[test]
+fn a_file_that_is_not_shown_whole_says_so() {
+    let mut view = CodeView::default();
+    view.show_file("a");
+    view.read(Ok(Arc::new(Doc::plain("x\n", true))));
+    assert_eq!(view.blocks[0].notes, [CUT]);
+    let mut view = three(5);
+    let mut binary = diff("a", "");
+    binary.binary = true;
+    view.asked(&[id("a")], 1);
+    view.compared(
+        &[id("a")],
+        1,
+        vec![(id("a"), Arc::new(Doc::compared(&binary, 3)))],
+        None,
+    );
+    assert_eq!(view.blocks[0].notes, [BINARY]);
+}
+
+#[test]
+fn a_double_click_takes_the_word() {
+    let mut view = three(5);
+    arrive(&mut view, "a", "@@ 1 1\n+let my_var$1 = zoë(x);");
+    let mut word = |byte| {
+        view.select(&view.pos(0, 0, Side::New, byte).expect("a place"), false);
+        view.copy()
+    };
+    assert_eq!(word(6).as_deref(), Some("my_var$1"));
+    assert_eq!(word(4).as_deref(), Some("my_var$1"));
+    assert_eq!(word(16).as_deref(), Some("zoë"));
+    view.select(&view.pos(0, 0, Side::New, 6).expect("a place"), true);
+    assert_eq!(view.copy().as_deref(), Some("let my_var$1 = zoë(x);"));
+}
+
+fn remark(item: &str, number: u32) -> Remark {
+    Remark {
+        item: Item::Note(item.to_owned()),
+        under: Ok((Side::New, number)),
+        height: None,
+    }
+}
+
+/// A comment opened from the keyboard comes into sight with the lines it is on, and one in sight moves nothing.
+#[test]
+fn a_comment_comes_into_sight() {
+    let mut view = three(5);
+    arrive(&mut view, "a", &text(40));
+    view.set_remarks(|block| {
+        if block.path() == "a" {
+            vec![remark("n1", 30)]
+        } else {
+            Vec::new()
+        }
+    });
+    view.measure_remarks(|_| 40.0);
+    let (at, row) = view.find_remark(&Item::Note("n1".to_owned())).expect("it");
+    assert_eq!((at, row), (0, 30));
+    // Rows 28 and 29 above it are lines, it is 40 px high from 320 on, and a line below it is in sight too.
+    view.show_row(at, row);
+    assert_eq!(view.position(), 320.0 + 40.0 + 10.0 - 100.0);
+    for there in [view.position(), 275.0] {
+        view.scroll_to(there);
+        view.show_row(at, row);
+        assert_eq!(view.position(), there, "it is in sight");
+    }
+    view.scroll_to(340.0);
+    view.show_row(at, row);
+    assert_eq!(
+        view.position(),
+        280.0,
+        "from below, with the lines above it under the header"
+    );
+}
+
+/// A comment that is there already keeps its height when another one comes: the page does not jump.
+#[test]
+fn another_comment_does_not_move_the_page() {
+    let mut view = three(5);
+    arrive(&mut view, "a", &text(40));
+    let of = |ids: &'static [(&'static str, u32)]| {
+        move |block: &Block| match block.path() {
+            "a" => ids.iter().map(|(id, line)| remark(id, *line)).collect(),
+            _ => Vec::new(),
+        }
+    };
+    view.set_remarks(of(&[("n1", 3)]));
+    view.measure_remarks(|_| 200.0);
+    let high = view.tops[1];
+    view.scroll_to(300.0);
+    let read = top_line(&view);
+    view.set_remarks(of(&[("n1", 3), ("n2", 38)]));
+    assert_eq!(top_line(&view), read);
+    let of_note = |view: &CodeView, id: &str| {
+        let mut remarks = view.remarks();
+        remarks
+            .find(|remark| remark.item == Item::Note(id.to_owned()))
+            .expect("it")
+            .height
+    };
+    assert_eq!((of_note(&view, "n1"), of_note(&view, "n2")), (Some(200.0), None));
+    view.measure_remarks(|_| 200.0);
+    assert_eq!(view.tops[1], high + 200.0);
+}
+
+/// `c` with lines selected comments on those: none that the selection only touches, and none of another file.
+#[test]
+fn a_comment_is_on_the_lines_that_are_selected() {
+    let mut view = three(5);
+    arrive(&mut view, "a", &text(8));
+    arrive(&mut view, "b", &text(8));
+    let mut select = |from: (usize, usize, usize), to: (usize, usize, usize)| {
+        view.press(view.pos(from.0, from.1, Side::New, from.2).expect("a place"));
+        view.extend(view.pos(to.0, to.1, Side::New, to.2).expect("a place"));
+        let anchor = view.commented().expect("lines");
+        assert!(
+            (0..8)
+                .all(|row| view.anchored(&anchor, 0, row) == (anchor.first..=anchor.last).contains(&(row as u32 + 1)))
+        );
+        assert!((0..8).all(|row| !view.anchored(&anchor, 1, row)));
+        (anchor.path, anchor.first, anchor.last)
+    };
+    assert_eq!(select((0, 1, 0), (0, 3, 2)), ("a".to_owned(), 2, 4));
+    assert_eq!(select((0, 1, 0), (0, 3, 0)), ("a".to_owned(), 2, 3));
+    assert_eq!(select((0, 5, 1), (1, 2, 1)), ("a".to_owned(), 6, 8));
+}
+
+/// Without a selection it is the change he went to, else the first line in sight; the new side where there is one.
+#[test]
+fn a_comment_without_a_selection_is_on_what_he_looks_at() {
+    let mut view = three(5);
+    arrive(&mut view, "a", "@@ 1 1\n one\n two\n-old\n+new\n+more\n three\n four\n");
+    arrive(&mut view, "b", &text(8));
+    let on = |view: &CodeView| view.commented().map(|anchor| (anchor.side, anchor.first, anchor.last));
+    assert_eq!(on(&view), Some((Side::New, 1, 1)));
+    view.scroll_to(5.0);
+    assert_eq!(
+        on(&view),
+        Some((Side::New, 2, 2)),
+        "below the header that stays at the top"
+    );
+    view.scroll_to(15.0);
+    assert_eq!(
+        on(&view),
+        Some((Side::Old, 3, 3)),
+        "a line that is gone has its old side alone"
+    );
+    view.step(true);
+    assert_eq!(on(&view), Some((Side::New, 3, 4)));
+    view.press(view.pos(0, 2, Side::New, 0).expect("a place"));
+    view.extend(view.pos(0, 3, Side::New, 2).expect("a place"));
+    assert_eq!(on(&view), Some((Side::New, 3, 3)));
+}
+
+/// What is marked as selected is what is copied, and on one side alone where there are two.
+#[test]
+fn nothing_beside_the_selection_is_marked() {
+    let mut view = three(5);
+    arrive(&mut view, "a", &text(8));
+    view.press(view.pos(0, 2, Side::New, 1).expect("a place"));
+    view.extend(view.pos(0, 4, Side::New, 3).expect("a place"));
+    let selected = view.selected().expect("some");
+    let marked = |view: &CodeView, side| {
+        (0..8)
+            .map(|row| view.covers(&selected, 0, row, side))
+            .collect::<Vec<_>>()
+    };
+    let want = [None, None, Some(1..6), Some(0..6), Some(0..3), None, None, None];
+    assert_eq!(marked(&view, Side::New), want);
+    view.set_split(true);
+    assert_eq!(marked(&view, Side::New), want);
+    assert_eq!(marked(&view, Side::Old), vec![None; 8]);
 }
