@@ -1060,7 +1060,7 @@ forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 1
   "Enter to save", "Esc to cancel", "Cancel is the default action", "navigate", "Tab change field",
   "matches", "clean", "auto", "most constrained", "Get started", "please", "Please",
   "From ref · changeable", "Creates a local tracking branch", "will be added to this project",
-  "example.com", "alex", "Working indicator frames", "setup",
+  "alex", "Working indicator frames", "setup",
 ]
 forbidden_characters = ["!"]                   # R17 "No exclamation marks" (status glyph "!" is a glyph, not copy)
 proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude", "Claude Code", "Codex", "Copilot", "Pi", "omp", "OpenCode",

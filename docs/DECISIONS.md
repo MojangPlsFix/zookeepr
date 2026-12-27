@@ -2700,7 +2700,7 @@ app needs of the core, research/refactor-2026-12.md W3.)
   Which agent needs you, its changes and the answer on the line, work that survives, one window for all systems, agents that use
   zookeepr, and the limits of the plans. The README's first screen follows the same rule.
 - **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
-  this one address and no longer refuses `example.com`; `alex`, `user@` and the like stay refused.
+  this one address, and it and AC-COPY-06 no longer refuse `example.com`; `alex`, `user@` and the like stay refused.
 - **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
 
 ## One Quit, which stops and comes back (user, 2026-12-26)
