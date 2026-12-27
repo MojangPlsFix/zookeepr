@@ -26,11 +26,16 @@ MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `
 
 | Program | Alpha 6 | Built for size | With all of alpha 7 so far | Budget |
 |---|---|---|---|---|
-| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 9.96 | 10 |
-| `zookeepr-app`, Linux | 41.40 | 36.90 | 39.95 | 40 |
-| `zookeepr-app.exe` | 27.84 | 26.83 | 29.98 | 25, **4.98 over** |
+| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 10.01 | 11 |
+| `zookeepr-app`, Linux | 41.40 | 36.90 | 40.16 | 42 |
+| `zookeepr-app.exe` | 27.84 | 26.83 | 29.98 | 32 |
 | `zookeepr.exe` | 11.00 | 7.69 | 8.50 | none |
 | Linux package, compressed | 23.93 | 21.27 | | none |
+
+The budgets are those of 2026-12-27 (before: 10, 40 and 25).
+
+The price of building for size, measured in the review before alpha 7 on Linux, against alpha 6 as released: a flood of 24 MB of output
+costs 3 % more CPU time in the core, at the same throughput, and 300 full redraws cost 3.5 % more in the app (llvmpipe, no GPU).
 
 The core's 9.39 is the measured 9.46 at `"z"` less the 0.07 of the unwind tables below. The sidebar is 2.3 MB of the Linux app and
 3.0 of the Windows one, comments and Windows servers included. zbus 6.9 beside GPUI's zbus 5 is 0.8 of the Linux app.

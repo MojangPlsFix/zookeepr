@@ -489,7 +489,7 @@ impl Drain for RealDrain<'_> {
         };
         let handed = &self.handed;
         let changed = service
-            .set_terminal_states(|rec| final_state(kind, &rec.state, handed.contains(rec.id.as_str())))
+            .stop_terminals(|rec| final_state(kind, &rec.state, handed.contains(rec.id.as_str())))
             .map_err(|err| err.to_string())?;
         tracing::info!(?kind, terminals = changed.len(), "committed final terminal states");
         Ok(())

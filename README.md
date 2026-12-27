@@ -45,7 +45,7 @@ Other ways to install, and what your system needs: [Install](#install).
 </td><td><img src="docs/assets/changes.png" width="400" alt="An agent's changes with two comments between the lines, and the list of changed files"></td></tr>
 <tr><td>
 
-**Your work survives.** Every terminal runs in a small PTY holder process, so closing the window, updating or a core crash leaves the programs running. After a reboot, agents come back in the same conversation (`claude --resume`, `codex resume`, `omp`/`pi --session-id`), including ones you started by hand (see [Auto-resume](#auto-resume)). `Ctrl+Shift+R` opens a tab again that you closed, an agent with its conversation.
+**Your work survives.** Every terminal runs in a small PTY holder process, so closing the window, updating or a core crash leaves the programs running. After a reboot, agents come back in the same conversation (`claude --resume`, `codex resume`, `omp --resume`, `pi --session`), including ones you started by hand (see [Auto-resume](#auto-resume)). `Ctrl+Shift+R` opens a tab again that you closed, an agent with its conversation.
 
 </td><td><img src="docs/assets/resuming-crop.png" width="400" alt="A Codex tab marked resuming, back in its session"></td></tr>
 <tr><td>
@@ -87,8 +87,8 @@ Screenshots come from the UI test harness at 2x, with its fixture data (`just si
 |---|---|---|
 | Claude Code | `Ctrl+Shift+2` | `claude --resume <id>` |
 | Codex | `Ctrl+Shift+3` | `codex resume <id>` |
-| omp | `Ctrl+Shift+4` | `omp --session-id <id>` |
-| Pi | `Ctrl+Shift+5` | `pi --session-id <id>` |
+| omp | `Ctrl+Shift+4` | `omp --resume=<id>` |
+| Pi | `Ctrl+Shift+5` | `pi --session <id>` |
 | OpenCode 1 and 2 | the `+` menu | `opencode --session <id>` |
 
 OpenCode needs version 1.15.0 or 2.1.0, or newer. zookeepr learns its session, and the status of version 1, from the plugin
@@ -160,7 +160,13 @@ will allow an unsigned app to run.
 curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 ```
 
-It downloads the latest release and its `SHA256SUMS`, checks the tarball, copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher (`ZOOKEEPR_VERSION=<version>` before `bash` picks a version). Start **zookeepr** from the launcher.
+It downloads the latest release and its `SHA256SUMS`, checks the tarball, copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher (`ZOOKEEPR_VERSION=<version>` before `bash` picks a version). Start **zookeepr** from the launcher. The command needs `bash`.
+
+**Uninstall** with the same script; add `--purge` at the end to delete your settings and saved state too:
+
+```sh
+curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash -s -- --uninstall
+```
 
 **From the tarball.** Download `zookeepr-<version>-linux-x86_64.tar.gz` and `SHA256SUMS`, unpack, and run `./install.sh`. It verifies the tarball when both are beside the script (or beside the unpacked folder, named like the tarball), or when you pass `--version <version>` to download them; from a bare unpacked folder it installs without any check and says so. It puts `zookeepr` and `zookeepr-app` into `~/.local/bin` only with `--global`. `./install.sh --uninstall` removes it (`--purge` also deletes your settings and saved state).
 
@@ -210,7 +216,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 
 **A Windows PC as a server.** From zookeepr on Windows you can add another PC with Windows 11, or a Windows Server 2019 or newer, in the same way. It must accept SSH: the **Add server** dialog copies the setup for the other PC, or runs it on this one (Windows asks for an administrator first). If zookeepr is open on that PC too, both show the same terminals.
 
-**What it puts there** (on a Linux server). One program of about 12 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
+**What it puts there** (on a Linux server). One program of about 10 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
 
 **What keeps running:**
 
@@ -231,7 +237,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 - Your SSH agent and ports are not forwarded, even if your SSH settings ask for it. `git push` on the server needs a key or login of its own there. A link to `localhost` in a server's terminal does not open.
 - "Open in Explorer" and your own pictures as project icons are not offered for a server.
 
-**Remove one** with `Remove` on the settings page. This only takes it off your list: programs there go on, and you can add the server again. Tick **Also stop everything and remove zookeepr there** to end its terminals and delete what zookeepr put on the server. The tick needs a connection and leaves a zookeepr alone that was installed on the server itself. If you linked its folder to another place, only zookeepr's files go there. Another computer that uses the server then says that zookeepr was removed, and installs it again only when you click **Install again**. Uninstalling zookeepr from your PC changes nothing on your servers.
+**Remove one** with `Remove` on the settings page. This only takes it off your list: programs there go on, and you can add the server again. Tick **Also stop everything and remove zookeepr there** to end its terminals and delete what zookeepr put on the server. The tick needs a connection and leaves a zookeepr alone that was installed on the server itself, or whose window was opened on that PC. If you linked its folder to another place, only zookeepr's files go there. Another computer that uses the server then says that zookeepr was removed, and installs it again only when you click **Install again**. Uninstalling zookeepr from your PC changes nothing on your servers.
 
 What a server can and cannot do to your PC: [Security](docs/security.md#servers-over-ssh).
 
@@ -323,7 +329,7 @@ The tray menu also names the agents that need you, longest waiting first; a clic
 Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a reboot, a holder that died, **Quit zookeepr** or `zookeepr core stop`, the next start brings back what was running:
 
 - **Shells** start again in the directory they were last in.
-- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, `opencode --session`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension, an OpenCode plugin) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
+- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp --resume`, `pi --session`, `opencode --session`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension, an OpenCode plugin) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
 - **Other commands** come back as a fresh shell that says the command ended; they are not run again.
 - Programs that exited, agents you ended, tabs you closed and everything stopped by `zookeepr core stop --no-resume` or an uninstall do not resume.
 

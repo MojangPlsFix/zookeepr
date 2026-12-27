@@ -1,7 +1,7 @@
 # zookeepr removes itself from this computer. The app on the other end of the SSH connection sends this text when you tick
 # "Also stop everything and remove zookeepr there", and Windows PowerShell runs it as you. It stops zookeepr's core, which
 # ends the terminals that run in it, takes its session hooks and skills out of your agents' settings, and deletes
-# zookeepr's own folder. Nothing else goes. Where zookeepr itself is installed, with a window of its own, it stays whole.
+# zookeepr's own folder. Nothing else goes. Where zookeepr itself is used, installed or from an unpacked folder, it stays whole.
 #
 # The app sets in front of this text: $id (random, marks the answer), $root (the folder of a test installation below your
 # profile) and $isolated (1 for a test installation, which keeps everything in that folder).
@@ -74,8 +74,10 @@ function Remove-Zookeepr {
     } else {
         $installed = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr'
         $app = Join-Path $env:LOCALAPPDATA 'Programs\zookeepr\zookeepr-app.exe'
-        if ($env:ZOOKEEPR_HOME -or (Test-Path $installed) -or (Test-Path -LiteralPath $app)) { return 'own' }
         $state = $base
+        # `app.lock`: a window of zookeepr was open here, from whatever folder. Its settings and history are in this one.
+        if ($env:ZOOKEEPR_HOME -or (Test-Path $installed) -or (Test-Path -LiteralPath $app) -or
+            (Test-Path -LiteralPath "$state\app.lock")) { return 'own' }
     }
     Get-ChildItem Env: | Where-Object { $_.Name -like 'ZOOKEEPR_*' -and $_.Name -ne 'ZOOKEEPR_HOME' } |
         ForEach-Object { Remove-Item "Env:$($_.Name)" }

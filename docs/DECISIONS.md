@@ -2964,8 +2964,9 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 
 - **What runs now and then is built for size**, by crate, in `Cargo.toml`: HTTPS, the command line, JSON, settings, logs, D-Bus,
   icons and pictures from the clipboard, and the core itself, whose work is done by libghostty-vt and the system. libghostty-vt, GPUI,
-  what it shapes and paints with, `png` and the app's own crate stay at the highest level. Painting costs the same. A flood of output
-  costs one percent more CPU time in the core, at the same throughput; without that the core would be 0.4 MB over.
+  what it shapes and paints with, `png` and the app's own crate stay at the highest level. Against alpha 6 a
+  flood of output costs 3 % more CPU time in the core, at the same throughput, and full redraws 3.5 % more in the app (measured in the
+  review, 2026-12-27; an earlier measurement here said one percent and none). Without that the core would be 0.4 MB larger.
 - **GPUI's keyring and system notifications are left out** of the vendored Linux platform crate. zookeepr never called them, and they
   brought a second D-Bus library. The bug rule of D25 stays: this changes a crate that is patched already.
 - **Unwinding stays** (`panic = "unwind"`, the tables, the backtraces): 1 MB in the core and 3 in the app. Only the C code of aws-lc has no
@@ -3180,3 +3181,19 @@ From the second review: what an agent brought to the front took the user's next 
 - A click on a notification or in the tray, a second start of the app and going to its window are his doing like a click inside it.
 - **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.
 - A list of more than 5,000 changed files has no line count anywhere: a part of it was shown as the whole.
+## Which forms of a restriction count (agent, 2026-12-27)
+
+Second review. Besides the tool and sandbox flags: codex `-c`/`--config` of a permission key (`sandbox_mode`,
+`approval_policy`, `permissions.*`, `features.*`, `mcp_servers.*` and the like), its `--disable`, profiles, and short
+options with the value in the same word; claude `--settings`, `--setting-sources`, `--strict-mcp-config`, `--safe-mode`,
+`--bare`, `--permission-mode`; pi and omp `--no-tools`, `--no-mcp`, `--no-extensions`, extensions and hooks (one may be
+the gate), omp `--config` and `--only-mcp`. All are repeated as typed, or the agent is not resumed. Not seen, and so not
+repeated: environment variables set in front of the command (`OPENCODE_PERMISSION=…`, `CODEX_HOME=…`) and settings in
+files the program reads by itself. A shell alias is seen, as the program gets its arguments.
+
+## A restart or crash of the core, for lines and waits (agent, 2026-12-27)
+
+- After a crash the half-typed line is read from the restored screen (text in the shell's marked input area), so a
+  message still waits for it. Known and left: without shell integration and in an agent's own input nothing says it.
+- `terminal wait` and `agent wait` whose core went away ask the next one again for the time left, for up to 30 s of
+  looking; they start no core, so after `Quit zookeepr` they end with `unavailable`.

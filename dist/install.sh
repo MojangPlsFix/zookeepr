@@ -175,10 +175,13 @@ remove_files() {
 }
 
 # The state, the config and the install dir go, that one last: until then a purge that broke off can be repeated. One
-# that a link or an XDG variable put elsewhere loses what is zookeepr's: files of the user's in it stay.
+# that a link or an XDG variable put elsewhere loses what is zookeepr's: files of the user's in it stay. The core keeps its
+# copies in ~/.local/share also when XDG_DATA_HOME leads elsewhere; an installation of its own there stays.
 purge_folders() {
-    local folder kept=0
-    for folder in "$state/zookeepr" "$config/zookeepr" "$dest"; do
+    local folder kept=0 folders=("$state/zookeepr" "$config/zookeepr")
+    [[ ${XDG_RUNTIME_DIR:-} != /* ]] || folders+=("${XDG_RUNTIME_DIR%/}/zookeepr")
+    if [[ ! -e $HOME/.local/share/zookeepr/$MANIFEST_NAME ]]; then folders+=("$HOME/.local/share/zookeepr"); fi
+    for folder in "${folders[@]}" "$dest"; do
         [[ -e $folder || -L $folder ]] || continue
         if ! clear_out "$folder" || [[ -L $folder ]] || { usual "$folder" && [[ -e $folder ]]; }; then
             echo "install.sh: $folder could not be deleted" >&2
@@ -389,7 +392,12 @@ if ((code)) && [[ -n $update || $code != 126 ]]; then
     [[ -z $update ]] || die "the new version does not run on this system: $lacks"
 fi
 if ((!code)) && [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && ! runs=$("$payload/bin/zookeepr-app" --smoke 2>&1); then
-    runs=${runs#*smoke FAILED: } lacks="${runs%%$'\n'*}; $DRIVER"
+    if [[ $runs == *'smoke FAILED: '* ]]; then
+        runs=${runs#*smoke FAILED: } lacks="${runs%%$'\n'*}; $DRIVER"
+    else
+        # It ended before it could look: nothing answers there.
+        lacks="the display ${WAYLAND_DISPLAY:-$DISPLAY} cannot be reached; start zookeepr from a terminal on your desktop"
+    fi
     [[ -z $update ]] || die "the new version cannot open its window on this system: $lacks"
 fi
 

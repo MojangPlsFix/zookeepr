@@ -1349,7 +1349,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-PKG-33 — An installer says what the system lacks
 - **Statement:** Where zookeepr can never run, an install ends with a non-zero exit code and one sentence that says what is missing and what to do, and has changed nothing.
   - **`install.sh`**, before it downloads: macOS, a Unix-like shell on Windows (it gives the PowerShell command), another system, a processor other than x86_64, no glibc, or one before 2.35. Then a `zookeepr` that does not run.
-  - **What may come later** does not end a first install. Its last line says why the window does not open yet: a library that `zookeepr-app` cannot load, by its name, or, on a display, a window that does not open (`--smoke`), with the packages for Ubuntu and Debian. Without a display, or where the temporary folder runs no programs, it does not say so. An update ends there (AC-PKG-31).
+  - **What may come later** does not end a first install. Its last line says why the window does not open yet: a library that `zookeepr-app` cannot load, by its name, or, on a display, a window that does not open (`--smoke`), with the packages for Ubuntu and Debian; where the display cannot be reached, that, and no driver. Without a display, or where the temporary folder runs no programs, it does not say so. An update ends there (AC-PKG-31).
   - **`install.ps1`**, before it downloads: a processor other than x64, asked of the computer and not of the PowerShell, or a Windows before build 19044.
 - **Verify:** integration; windows (Pester)
 - **Test:** `dist/tests/install_sh.sh::case_says_what_the_system_lacks`; `dist/tests/install_sh.sh::case_names_the_runtime_packages`; `dist/tests/install_ps1.Tests.ps1::says_what_the_system_lacks`
