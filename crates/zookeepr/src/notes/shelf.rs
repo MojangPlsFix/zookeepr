@@ -1,9 +1,13 @@
 //! `notes.json` in the state directory, the [`Book`] behind a lock: every change is on disk before it is answered.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::{TerminalId, WorktreeId};
 use zookeepr_proto::notes::Note;
 use zookeepr_proto::statefile::to_bytes;
 
@@ -24,6 +28,35 @@ pub struct Shelf {
     inner: Mutex<Inner>,
     /// Held while a message is on its way, so that two clicks do not send one draft twice.
     sending: Mutex<()>,
+    /// The messages that wait for the end of a turn, each kind of a worktree once per terminal, and by which number.
+    waiting: Mutex<HashMap<Waits, u64>>,
+}
+
+/// The terminal, the worktree, and whether it is the request to explain.
+pub type Waits = (TerminalId, WorktreeId, bool);
+
+/// A message that waits; it does no longer once this is dropped.
+pub struct Waiting<'a> {
+    shelf: &'a Shelf,
+    of: Waits,
+    number: u64,
+}
+
+impl Waiting<'_> {
+    /// Whether it is still to be sent: the user may have sent it at once meanwhile.
+    #[must_use]
+    pub fn wanted(&self) -> bool {
+        self.shelf.waiting().get(&self.of) == Some(&self.number)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let mut waiting = self.shelf.waiting();
+        if waiting.get(&self.of) == Some(&self.number) {
+            waiting.remove(&self.of);
+        }
+    }
 }
 
 impl Shelf {
@@ -41,6 +74,31 @@ impl Shelf {
             }
             Err(err) => tracing::warn!(file = %path.display(), %err, "starting without notes; the file stays as it is"),
         }
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, HashMap<Waits, u64>> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `of` begins to wait; `None` when it does already.
+    pub fn wait(&self, of: Waits) -> Option<Waiting<'_>> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut waiting = self.waiting();
+        let Entry::Vacant(place) = waiting.entry(of.clone()) else {
+            return None;
+        };
+        let number = *place.insert(NEXT.fetch_add(1, Ordering::Relaxed));
+        drop(waiting);
+        Some(Waiting {
+            shelf: self,
+            of,
+            number,
+        })
+    }
+
+    /// `of` is sent at once: the one that waits is not needed any more.
+    pub fn overtake(&self, of: &Waits) {
+        self.waiting().remove(of);
     }
 
     pub fn sending(&self) -> MutexGuard<'_, ()> {

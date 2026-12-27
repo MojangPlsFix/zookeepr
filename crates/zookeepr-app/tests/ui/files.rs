@@ -12,6 +12,7 @@ use crate::harness::{
 use crate::narrow::resize_to;
 use crate::splitter;
 
+mod hands;
 pub(crate) mod live;
 mod talk;
 

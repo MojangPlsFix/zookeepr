@@ -54,6 +54,7 @@ use crate::{
         links::Placed,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
         scroll_step::ScrollStep,
+        stray::Deaf,
         terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
     },
 };
@@ -170,6 +171,8 @@ pub struct TerminalView {
     free_render: Option<Task<()>>,
     /// Typed input held while a paint is in progress.
     input_hold: InputHold<HeldKey>,
+    /// The keyboard came here without the user.
+    deaf: Deaf,
     /// The terminal the host's text input belongs to, shared by the host's views ([`TerminalView::set_input_owner`]).
     owner: Option<InputOwner>,
     /// What a paste needs to know about this terminal ([`TerminalView::set_paste_target`]).
@@ -340,6 +343,7 @@ impl TerminalView {
             hold: None,
             free_render: None,
             input_hold: InputHold::default(),
+            deaf: Deaf::default(),
             owner: None,
             paste_target: None,
             _focus_subscriptions: [gained, lost],
@@ -414,6 +418,20 @@ impl TerminalView {
     /// An attach is on its way: typed input waits for its paint, then goes out encoded against it.
     pub fn hold_input(&mut self) {
         self.input_hold.hold();
+    }
+
+    /// The keyboard came here without the user: what he types now was meant for something else ([`crate::vm::stray`]).
+    pub fn drop_strays(&mut self, cx: &App) {
+        self.deaf.begin(cx.background_executor().now());
+    }
+
+    /// Whether what is typed now would be dropped as meant for something else.
+    pub fn is_deaf(&self, cx: &App) -> bool {
+        self.deaf.lasts(cx.background_executor().now())
+    }
+
+    fn strays(&mut self, cx: &App) -> bool {
+        self.deaf.drops(cx.background_executor().now())
     }
 
     /// The environment disconnected (`gated`) or connected again: while gated, typed input is dropped, and what
@@ -627,7 +645,7 @@ impl TerminalView {
                 let Some(typed) = event.keystroke.key_char.clone().filter(|_| text) else {
                     return false;
                 };
-                if self.input_hold.admit(HeldInput::Text(typed.clone())).is_some() {
+                if !self.strays(cx) && self.input_hold.admit(HeldInput::Text(typed.clone())).is_some() {
                     report(self.send_typed(typed.as_bytes(), cx));
                 }
                 true
@@ -706,6 +724,7 @@ impl TerminalView {
         match terminal_input::route_key(&self.keymap, actions::chord_from_keystroke(k), stroke) {
             KeyRoute::App(_) | KeyRoute::Ignore => return false,
             KeyRoute::Copy => self.copy(cx),
+            KeyRoute::Paste(_) if self.strays(cx) => {}
             KeyRoute::Paste(key) => {
                 if !self.paste(cx)
                     && let Some(press) = key
@@ -727,6 +746,9 @@ impl TerminalView {
         press: &terminal_input::KeyPress<'_>,
         cx: &mut Context<Self>,
     ) {
+        if self.strays(cx) {
+            return;
+        }
         if self
             .input_hold
             .admit(HeldInput::Key(HeldKey::Press(k.clone())))

@@ -9,10 +9,9 @@ use zookeepr_proto::notes::PlacedNote;
 use zookeepr_proto::text::hidden;
 
 use super::ask::{Answer, Ask};
-use super::block::{BINARY, CONTEXT};
+use super::block::{BINARY, CONTEXT, EMPTY};
 use super::doc::Doc;
 
-const EMPTY: &str = "Empty file";
 const UNKNOWN: &str = "Update this app to see this file";
 
 /// What the tab of one file shows.

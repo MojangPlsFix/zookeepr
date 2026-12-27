@@ -193,6 +193,7 @@ fn kept_tabs(tabs: &[TerminalInfo]) -> Vec<TerminalInfo> {
             foreground: None,
             jobs: Vec::new(),
             resumable: false,
+            held: Vec::new(),
             ..t.clone()
         })
         .collect()
@@ -327,6 +328,7 @@ fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
         state,
         last_active_ms: _,
         sessions: _,
+        held: _,
     } = a;
     (id, env, worktree, kind, harness) == (&b.id, &b.env, &b.worktree, &b.kind, &b.harness)
         && (running, exit_code, persistence, state) == (&b.running, &b.exit_code, &b.persistence, &b.state)

@@ -76,15 +76,24 @@ fn scaled_down(mut pixels: RgbaImage, size: u32) -> RgbaImage {
 
 /// The widest and highest a picture's file may be, in px, and what reading one may take of the memory.
 const SIDE_MAX: u32 = 16_384;
-const ALLOC_MAX: u64 = 512 << 20;
+/// 40 megapixels in the reader; twice that and what it is scaled down with is the most in all.
+const PIXELS_MAX: u64 = 40_000_000;
+const ALLOC_MAX: u64 = 4 * PIXELS_MAX;
 /// A bigger one is shown scaled down to this.
 const SHOWN_MAX: u32 = 2_048;
 
 /// The first picture of a picture file, whoever wrote it; `None` when it is none or beyond the limits. It takes its time.
 pub fn decode(file: &[u8]) -> Option<Arc<RenderImage>> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(file))
-        .with_guessed_format()
-        .ok()?;
+    let open = || {
+        image::ImageReader::new(std::io::Cursor::new(file))
+            .with_guessed_format()
+            .ok()
+    };
+    let (width, height) = open()?.into_dimensions().ok()?;
+    if u64::from(width) * u64::from(height) > PIXELS_MAX {
+        return None;
+    }
+    let mut reader = open()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(SIDE_MAX);
     limits.max_image_height = Some(SIDE_MAX);
@@ -167,5 +176,41 @@ mod tests {
             assert!(pixel[0].abs_diff(pixel[1]) <= 2, "{pixel:?}");
         }
         assert!(small.pixels().any(|pixel| (1..255).contains(&pixel[3])), "a soft edge");
+    }
+
+    /// Its size is refused by its head, before anything of it is read.
+    #[test]
+    fn a_picture_of_too_many_pixels_is_refused_by_its_head() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        whole_pixels(1, 1)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("a png");
+        let small = png.into_inner();
+        assert!(decode(&small).is_some());
+        let sized = |width: u32, height: u32| {
+            let mut file = small.clone();
+            file[16..20].copy_from_slice(&width.to_be_bytes());
+            file[20..24].copy_from_slice(&height.to_be_bytes());
+            let mut crc = u32::MAX;
+            for byte in &file[12..29] {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+                }
+            }
+            file[29..33].copy_from_slice(&(!crc).to_be_bytes());
+            file
+        };
+        let dimensions = |file: &[u8]| {
+            let reader = image::ImageReader::new(std::io::Cursor::new(file));
+            reader.with_guessed_format().expect("read").into_dimensions().ok()
+        };
+        let big = sized(12_000, 10_000);
+        assert_eq!(dimensions(&big), Some((12_000, 10_000)));
+        assert!(decode(&big).is_none());
+    }
+
+    fn whole_pixels(width: u32, height: u32) -> RgbaImage {
+        RgbaImage::new(width, height)
     }
 }

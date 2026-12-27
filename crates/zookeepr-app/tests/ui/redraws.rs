@@ -415,3 +415,32 @@ fn the_newest_status_is_stored_though_the_strip_still_shows_the_one_before() {
 
 #[path = "redraws/tray.rs"]
 mod tray;
+
+/// A message that waits for the line the user is typing is named over the terminal (`term.held`), and goes with the
+/// record once it was delivered.
+#[test]
+fn a_waiting_message_is_named_over_the_terminal() {
+    case(
+        "a_waiting_message_is_named_over_the_terminal",
+        None,
+        "c3-main",
+        "interact",
+        || {
+            let (mut d, root, (visible, here, _)) = quiet_app();
+            let mut shown =
+                d.cx.update(|cx| {
+                    let shown = root.read(cx).terminals().iter().find(|t| t.id.as_str() == visible);
+                    shown.cloned()
+                })
+                .unwrap_or_else(|| tab("wsl:Ubuntu", &visible, &here));
+            d.capture().assert_absent("term.held");
+            shown.held = vec!["claude".to_owned()];
+            d.deliver(upsert(&shown));
+            let shot = d.capture();
+            shot.assert_inside("term.held", "term");
+            shown.held.clear();
+            d.deliver(upsert(&shown));
+            d.capture().assert_absent("term.held");
+        },
+    );
+}

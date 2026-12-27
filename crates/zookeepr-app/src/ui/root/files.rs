@@ -9,6 +9,7 @@ use gpui::{
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{Against, ChangeId};
+use zookeepr_proto::model::ProjectKind;
 
 use super::focus::Focus;
 use super::status::tab_status;
@@ -41,6 +42,8 @@ pub(super) struct FilesUi {
     pub(super) shown: bool,
     /// The worktree whose tab comes to the front once it is the current one.
     wanted: Option<Place>,
+    /// What a notice of theirs said last.
+    told: Option<String>,
     /// The file whose menu is the open palette.
     pub(super) menu: Option<String>,
 }
@@ -62,6 +65,7 @@ impl FilesUi {
             room: None,
             shown: false,
             wanted: None,
+            told: None,
             menu: None,
         }
     }
@@ -128,6 +132,8 @@ impl RootView {
         });
         // A core that is away is taken for what it was.
         let place = place.filter(|place| conn.shows_files() || (conn.welcome.is_none() && hub.place() == Some(place)));
+        let project = self.projects.read(cx).tree().selected_project();
+        let of_git = project.is_some_and(|view| view.project.kind == ProjectKind::Git);
         let status = worktree
             .filter(|_| place.is_some())
             .map_or(Status::default(), |worktree| {
@@ -136,10 +142,12 @@ impl RootView {
                         && tab_status(conn, t) == Some(TabStatus::Working)
                 };
                 Status {
-                    git: worktree.status.is_some(),
+                    // A core that connected again has not read the status yet; that is no folder without git.
+                    git: worktree.status.is_some() || of_git,
                     checked_at_ms: worktree.status.as_ref().map_or(0, |status| status.checked_at_ms),
                     lines: worktree.status.as_ref().and_then(|status| status.lines),
                     comments: conn.has_comments(),
+                    focused: window.is_window_active(),
                     working: conn.terminals.iter().any(|t| works(&t)),
                 }
             });
@@ -384,6 +392,7 @@ impl RootView {
                 }
             }
             HubEvent::Say(why) => self.files_notice(why, cx),
+            HubEvent::Went => self.files_told_over(cx),
             HubEvent::OpenFile(path) => self.open_file(&path, None, true, window, cx),
             HubEvent::OpenChange(id) => self.open_changes(Some((id, true)), true, window, cx),
             HubEvent::Side(side) => {
@@ -406,7 +415,23 @@ impl RootView {
         }
     }
 
+    /// What was refused went after all: the notice about it is no longer true.
+    fn files_told_over(&mut self, cx: &mut Context<Self>) {
+        let told = self.files.told.take();
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|notice| Some(&notice.text) == told.as_ref())
+        {
+            self.notice = None;
+            cx.notify();
+        }
+    }
+
     pub(super) fn files_notice(&mut self, text: String, cx: &mut Context<Self>) {
+        // Names of files and what a core says of them.
+        let text = crate::ui::files::plain(&text).to_string();
+        self.files.told = Some(text.clone());
         self.notice = Some(Notice::new(NoticeKind::Error, text));
         cx.notify();
     }

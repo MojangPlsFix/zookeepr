@@ -31,6 +31,8 @@ pub enum HubEvent {
     Ask(String, Vec<Ask>),
     /// The open folders of the current worktree.
     Folders(Vec<String>),
+    /// A message went to its agent.
+    Went,
     /// The user has to be told.
     Say(String),
     /// A file was opened to be read, or a change in the list was.
@@ -59,6 +61,8 @@ pub struct Hub {
     poll: Option<(u64, Task<()>)>,
     folders: Vec<String>,
     picture: Option<Picture>,
+    /// A picture is being decoded.
+    decoding: bool,
     epoch: Instant,
 }
 
@@ -73,6 +77,7 @@ impl Hub {
             poll: None,
             folders: Vec::new(),
             picture: None,
+            decoding: false,
             epoch: cx.background_executor().now(),
         }
     }
@@ -110,7 +115,7 @@ impl Hub {
             if let Some(was) = self.place.take() {
                 // What is on its way there is not heard any more; it is asked again when the user comes back.
                 left.rest();
-                left.set_live(false, now);
+                left.leave(now);
                 self.away.insert(0, (was, left));
                 self.away.truncate(AWAY_MAX);
             }
@@ -210,14 +215,21 @@ impl Hub {
         let now = self.now(cx);
         let here = self.place.as_ref();
         if !here.is_some_and(|place| place.env == env && place.worktree == ask.worktree) {
-            // He looks at another worktree by now; what he sent was refused all the same.
-            if let (Call::Send { .. }, Err(why)) = (&ask.call, reply) {
-                cx.emit(HubEvent::Say(why));
+            // He looks at another worktree by now: what he sent is on its way there no more, and may have been refused.
+            if matches!(ask.call, Call::Send { .. }) {
+                let left = |(place, _): &&mut (Place, Files)| place.env == env && place.worktree == ask.worktree;
+                if let Some((_, files)) = self.away.iter_mut().find(left) {
+                    files.sent(ask.serial);
+                }
+                cx.emit(reply.map_or_else(HubEvent::Say, |_| HubEvent::Went));
             }
             return;
         }
+        let went = matches!(ask.call, Call::Send { .. }) && reply.is_ok();
         if let Some(say) = self.files.answer(ask, reply, now) {
             cx.emit(HubEvent::Say(say));
+        } else if went {
+            cx.emit(HubEvent::Went);
         }
         self.settle(cx);
         cx.notify();
@@ -294,7 +306,9 @@ impl Hub {
 
     fn decode(&mut self, cx: &mut Context<Self>) {
         let data = self.files.picture();
-        if self.picture.as_ref().map(|(data, _)| Arc::as_ptr(data)) == data.map(Arc::as_ptr) {
+        // Read again every few seconds while an agent works, and mostly the same.
+        let same = |(shown, _): &(Arc<[u8]>, _)| data.is_some_and(|data| Arc::ptr_eq(shown, data) || shown == data);
+        if self.decoding || self.picture.as_ref().map_or(data.is_none(), same) {
             return;
         }
         if let Some((_, Some(Ok(old)))) = self.picture.take() {
@@ -302,6 +316,8 @@ impl Hub {
         }
         let Some(data) = data.cloned() else { return };
         self.picture = Some((Arc::clone(&data), None));
+        // One at a time: it takes memory. What came meanwhile is looked at after it.
+        self.decoding = true;
         cx.spawn(async move |hub, cx| {
             let of = Arc::clone(&data);
             let decoded = cx
@@ -309,12 +325,14 @@ impl Hub {
                 .spawn(async move { picture::decode(&of) })
                 .await;
             let _ = hub.update(cx, |hub, cx| {
+                hub.decoding = false;
                 if let Some((now, shown)) = &mut hub.picture
                     && Arc::ptr_eq(now, &data)
                 {
                     *shown = Some(decoded.ok_or(()));
                     cx.notify();
                 }
+                hub.decode(cx);
             });
         })
         .detach();

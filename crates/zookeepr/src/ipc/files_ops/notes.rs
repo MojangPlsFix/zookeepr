@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
-use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{Against, ChangeGroup};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::ids::{TerminalId, WorktreeId};
@@ -23,6 +23,7 @@ use crate::git::view::View;
 use crate::ipc::agent_verbs;
 use crate::ipc::hub::ClientId;
 use crate::ipc::server::Shared;
+use crate::notes::Waits;
 use crate::notes::{book, message, place as lines};
 
 fn author(shared: &Shared, caller: &Caller, app: bool) -> Author {
@@ -114,11 +115,25 @@ fn deliver(shared: &Shared, terminal: &TerminalId, text: String) -> Result<(), E
     shared.terminals.send_whole(&message).map(drop)
 }
 
-fn ready(shared: &Shared, client: ClientId, terminal: &TerminalId, when: SendWhen) -> Result<(), ErrorBody> {
-    shared.terminals.agent_state(terminal)?;
+/// Waits until the message `of` can go to its agent, when `when` says to. False when it went meanwhile by another call.
+fn ready(shared: &Shared, client: ClientId, of: &Waits, when: SendWhen) -> Result<bool, ErrorBody> {
+    shared.terminals.agent_state(&of.0)?;
+    let shelf = &shared.projects.notes;
     match when {
-        SendWhen::Idle => agent_verbs::turn_over(shared, client, terminal),
-        SendWhen::Now => Ok(()),
+        SendWhen::Idle => {
+            let waiting = shelf.wait(of.clone()).ok_or_else(|| {
+                ErrorBody::new(
+                    ErrorCode::Conflict,
+                    "this waits for the end of the agent's turn already: it is sent once",
+                )
+            })?;
+            agent_verbs::turn_over(shared, client, &of.0)?;
+            Ok(waiting.wanted())
+        }
+        SendWhen::Now => {
+            shelf.overtake(of);
+            Ok(true)
+        }
     }
 }
 
@@ -126,7 +141,10 @@ fn send(shared: &Shared, client: ClientId, params: &SendNotes, caller: &Caller) 
     let at = place(shared, &params.worktree, caller)?;
     let run = shared.git.runner();
     let view = at.need_view(&run)?;
-    ready(shared, client, &params.terminal, params.when)?;
+    let of = (params.terminal.clone(), at.record.id.clone(), false);
+    if !ready(shared, client, &of, params.when)? {
+        return Ok(NotesSent { notes: Vec::new() });
+    }
     let shelf = &shared.projects.notes;
     let _one_at_a_time = shelf.sending();
     let worktree = &at.record.id;
@@ -155,7 +173,10 @@ fn explain(shared: &Shared, client: ClientId, params: &Explain, caller: &Caller)
         }
         Against::Unknown(_) => return Err(changes::unknown_against()),
     };
-    ready(shared, client, &params.terminal, params.when)?;
+    let of = (params.terminal.clone(), at.record.id.clone(), true);
+    if !ready(shared, client, &of, params.when)? {
+        return Ok(());
+    }
     deliver(shared, &params.terminal, message::explain(base.as_deref()))
 }
 

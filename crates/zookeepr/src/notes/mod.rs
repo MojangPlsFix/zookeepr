@@ -6,4 +6,4 @@ pub mod message;
 pub mod place;
 mod shelf;
 
-pub use shelf::{FILE, Shelf};
+pub use shelf::{FILE, Shelf, Waits};

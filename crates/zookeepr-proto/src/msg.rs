@@ -572,6 +572,10 @@ pub struct TerminalInfo {
     /// another session, so whether a resume brings the agent back may have changed.
     #[serde(default, skip_serializing_if = "no_session")]
     pub sessions: u32,
+    /// Who sent the messages that wait for the line the user is typing there (a terminal's title, or `a command`):
+    /// they go in once he sends or clears it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<String>,
 }
 
 /// The process names of clients of tmux and screen. Their server and what runs in it live outside the terminal.

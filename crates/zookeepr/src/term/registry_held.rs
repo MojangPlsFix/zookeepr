@@ -131,6 +131,7 @@ impl Terminals {
             typed: rec.typed_agent.clone(),
             sessions: u32::from(rec.typed_agent.is_some() || super::records::holds_session(&rec.kind)),
             prompt_back: false,
+            held: Vec::new(),
         }));
         let key = {
             let mut inner = self.lock();
@@ -193,6 +194,13 @@ impl Terminals {
                 ));
             }
         };
+        // As the core before left it.
+        session.signals().restore(&session.vt(), rec.line_unfinished);
+        if rec.line_unfinished
+            && let Err(err) = self.records.update(&id, &mut |stored| stored.line_unfinished = false)
+        {
+            tracing::warn!(terminal = %id, error = %err.message, "cannot update an adopted terminal's record");
+        }
         self.host.set_live(&self.running);
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
@@ -252,6 +260,15 @@ impl Terminals {
         for entry in entries {
             if !entry.session.input_drained(deadline) {
                 tracing::warn!(terminal = %entry.id, "input still queued at the handover");
+            }
+            let agent = lock(&entry.info).harness.is_some();
+            let unfinished = entry.session.signals().line_left(&entry.session.vt(), agent);
+            if unfinished
+                && let Err(err) = self
+                    .records
+                    .update(&entry.id, &mut |stored| stored.line_unfinished = true)
+            {
+                tracing::warn!(terminal = %entry.id, error = %err.message, "cannot keep the user's line");
             }
         }
     }

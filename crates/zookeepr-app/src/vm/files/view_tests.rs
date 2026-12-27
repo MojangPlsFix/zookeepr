@@ -327,6 +327,7 @@ fn a_change_without_changed_lines_says_what_it_is() {
             of(Some(Only::Unknown), ChangeKind::Modified),
             super::super::block::NO_LINES,
         ),
+        (of(None, ChangeKind::Added), super::super::block::EMPTY),
         (of(None, ChangeKind::Conflicted), super::super::block::CONFLICT),
     ] {
         let mut view = CodeView::default();
@@ -334,6 +335,24 @@ fn a_change_without_changed_lines_says_what_it_is() {
         arrive(&mut view, "a", "");
         assert_eq!(view.blocks[0].notes, [said]);
     }
+}
+
+/// One line too long to show is no "No lines changed".
+#[test]
+fn a_cut_file_says_only_that() {
+    let mut view = CodeView::default();
+    view.show_changes(&list(vec![change(
+        ChangeGroup::Unstaged,
+        "a",
+        ChangeKind::Modified,
+        1,
+        1,
+    )]));
+    let mut cut = diff("a", "");
+    cut.more = true;
+    view.asked(&[id("a")], 1);
+    view.compared(&[id("a")], 1, vec![(id("a"), Arc::new(Doc::compared(&cut, 3)))], None);
+    assert_eq!(view.blocks[0].notes, [CUT]);
 }
 
 #[test]

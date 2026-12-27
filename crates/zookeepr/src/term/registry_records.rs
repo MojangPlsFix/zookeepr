@@ -123,6 +123,7 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
         } else {
             info.sessions
         },
+        held: info.held.clone(),
     }
 }
 
@@ -159,6 +160,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         state: Some(rec.state.clone()),
         last_active_ms: None,
         sessions: u32::from(rec.typed_agent.is_some() || holds_session(&rec.kind)),
+        held: Vec::new(),
     }
 }
 

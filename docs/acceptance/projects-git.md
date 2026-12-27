@@ -688,7 +688,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-31 · The notes go into the agent
-- **Statement:** `changes.send_notes` types the user's draft notes into an agent as one message, by file and line, with the quoted code in a fence it cannot close and without escape or control characters; a note is `sent` only once delivered. Several lines into a terminal without bracketed paste are refused (`prompt_unencodable`). An agent that asks something is refused (`target_blocked`); `when:"idle"` waits for the end of its turn, gives up after ten minutes and sends nothing then. `changes.explain` asks an agent the same way to leave notes with `zookeepr changes note`.
+- **Statement:** `changes.send_notes` types the user's draft notes into an agent as one message, by file and line, with the quoted code in a fence it cannot close and without escape or control characters; a note is `sent` only once delivered. Several lines into a terminal without bracketed paste are refused (`prompt_unencodable`). An agent that asks something is refused (`target_blocked`); `when:"idle"` waits for the end of its turn, gives up after ten minutes and sends nothing then. One of a kind waits per terminal and worktree: another is `conflict`, and one sent `now` takes its place. `changes.explain` asks an agent the same way to leave notes with `zookeepr changes note`.
 - **Verify:** integration; unit
 - **Test:** `crates/zookeepr/tests/cli_notes.rs::drafts_reach_the_agent_and_only_then_are_sent`; `crates/zookeepr/src/notes/message.rs::tests`
 - **Source:** DECISIONS "Files and changes" (sending, "explain your changes")

@@ -74,7 +74,7 @@ impl EntityInputHandler for TerminalView {
         if self.marked.take().is_some() {
             cx.notify();
         }
-        if self.input_hold.admit(HeldInput::Text(text.to_owned())).is_some() {
+        if !self.strays(cx) && self.input_hold.admit(HeldInput::Text(text.to_owned())).is_some() {
             report(self.send_typed(text.as_bytes(), cx));
         }
     }

@@ -314,14 +314,18 @@ fn terminal(
             shared.reply_record(id, RecordReply::SpawnedAgent, spawned, None);
         }),
         // Off the reader: a message waits while the user has an unfinished line there.
-        TermOp::Send(params) => offload((id, request), queue, shared, work, move |shared| {
+        TermOp::Send(params, from) => offload((id, request), queue, shared, work, move |shared| {
             let app = role == Some(Role::App);
-            let sent = term_waits::deliver(shared, id, &params.id, || term_ops::send(shared, &params, app));
+            let sent = term_waits::deliver(shared, id, &params.id, from.as_ref(), || {
+                term_ops::send(shared, &params, app)
+            });
             result(request, sent)
         }),
-        TermOp::SendKey(params) => offload((id, request), queue, shared, work, move |shared| {
+        TermOp::SendKey(params, from) => offload((id, request), queue, shared, work, move |shared| {
             let app = role == Some(Role::App);
-            let sent = term_waits::deliver(shared, id, &params.id, || term_ops::send_key(shared, &params, app));
+            let sent = term_waits::deliver(shared, id, &params.id, from.as_ref(), || {
+                term_ops::send_key(shared, &params, app)
+            });
             result(request, sent)
         }),
         // Off the reader, as `agent wait`.
@@ -348,9 +352,11 @@ fn terminal(
                 result(request, agent_verbs::list(shared, &params, &caller))
             })
         }
-        TermOp::AgentSend(params) => offload((id, request), queue, shared, work, move |shared| {
+        TermOp::AgentSend(params, from) => offload((id, request), queue, shared, work, move |shared| {
             let app = role == Some(Role::App);
-            let sent = term_waits::deliver(shared, id, &params.id, || agent_verbs::send(shared, &params, app));
+            let sent = term_waits::deliver(shared, id, &params.id, from.as_ref(), || {
+                agent_verbs::send(shared, &params, app)
+            });
             result(request, sent)
         }),
         TermOp::AgentOutput(params) => reply(queue, result(request, agent_verbs::output(shared, &params))),

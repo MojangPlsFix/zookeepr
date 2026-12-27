@@ -189,7 +189,9 @@ impl RootView {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
         }
-        .children(self.zoom_pill(window, cx));
+        .children(self.zoom_pill(window, cx))
+        // A message that waits for the line typed here.
+        .children(visible.and_then(|info| self.held_note(&info.held, window, cx)));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
             body.flex()
@@ -524,6 +526,7 @@ impl RootView {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
+            .capture_any_mouse_down(cx.listener(Self::note_press))
             // Nor does a press on what has no focus of its own (a banner's button, an empty place) take the keys away.
             // On the settings page it ends the typing in a field.
             .on_any_mouse_down(cx.listener(|this, _, window, _| {

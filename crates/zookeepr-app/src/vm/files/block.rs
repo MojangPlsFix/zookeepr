@@ -17,6 +17,7 @@ const UNMEASURED: f32 = 64.0;
 
 pub const LOADING: &str = "Loading…";
 pub const BINARY: &str = "Binary file";
+pub const EMPTY: &str = "Empty file";
 pub const NO_LINES: &str = "No lines changed";
 /// Such a name is known only with marks for what it holds: nobody can ask for that file.
 pub const NOT_UTF8: &str = "The name of this file is not UTF-8, so it cannot be opened or staged here";
@@ -199,8 +200,10 @@ impl Block {
         };
         if doc.binary {
             self.notes.push(BINARY.to_owned());
-        } else if doc.lines.is_empty() && self.notes.is_empty() && !matches!(self.key, Key::Plain(_)) {
-            self.notes.push(NO_LINES.to_owned());
+        } else if doc.lines.is_empty() && !doc.more && self.notes.is_empty() && !matches!(self.key, Key::Plain(_)) {
+            let whole = |of: &Change| matches!(of.kind, ChangeKind::Added | ChangeKind::Deleted);
+            let empty = self.change.as_ref().is_some_and(whole);
+            self.notes.push(if empty { EMPTY } else { NO_LINES }.to_owned());
         }
         self.rows = (0..self.notes.len() as u32).map(Row::Note).collect();
         self.rows.extend(doc.rows(split));

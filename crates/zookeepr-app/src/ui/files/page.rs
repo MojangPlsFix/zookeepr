@@ -8,8 +8,8 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
+    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, Role,
+    ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
     container_query, div, img, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::files::{Change, ChangeGroup, ChangeKind};
@@ -180,6 +180,25 @@ impl FilesPage {
     pub fn set_split(&mut self, split: bool, cx: &mut Context<Self>) {
         self.split = split;
         cx.notify();
+    }
+
+    /// Whether `at` is on the code.
+    pub fn covers(&self, at: Point<Pixels>) -> bool {
+        self.scroll.viewport().contains(&at)
+    }
+
+    /// Whether the keyboard is in the open comment box.
+    pub fn writes(&self, window: &Window, cx: &App) -> bool {
+        self.boxed.is_some() && self.field.focus_handle(cx).is_focused(window)
+    }
+
+    /// The keyboard comes to the page: into the box that is open.
+    pub fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = match self.boxed {
+            Some(_) => self.field.focus_handle(cx),
+            None => self.focus.clone(),
+        };
+        window.focus(&handle, cx);
     }
 
     /// Whether there is room for two columns.
@@ -602,7 +621,6 @@ impl FilesPage {
 
     fn canvas(&self, pieces: Vec<Piece>, left: f32, m: Measure, cx: &Context<Self>) -> impl IntoElement + use<> {
         let scroll = self.scroll.clone();
-        let selecting = self.selecting || self.lining.is_some();
         let page = cx.entity();
         let code = canvas(
             move |bounds, _, _| {
@@ -614,24 +632,32 @@ impl FilesPage {
             },
             move |bounds, (), window, cx| {
                 code::paint(&pieces, bounds, left, &m, window, cx);
-                if !selecting {
-                    return;
-                }
-                // The pointer may leave the code with the button down.
-                let (moved, up) = (page.clone(), page);
+                // Heard in the whole window: the pointer may leave the code with the button down, and the buttons over the
+                // code stay while it is on them. A press and its release can come before the next frame.
+                let (moved, up, left) = (page.clone(), page.clone(), page);
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
-                        moved.update(cx, |page, cx| page.drag(event, window, cx));
+                        moved.update(cx, |page, cx| {
+                            page.point(bounds.contains(&event.position).then_some(event.position), cx);
+                            if page.selecting || page.lining.is_some() {
+                                page.drag(event, window, cx);
+                            }
+                        });
                     }
                 });
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                         up.update(cx, |page, cx| {
-                            page.selecting = false;
-                            page.end_lining(window, cx);
-                            cx.notify();
+                            if page.selecting || page.lining.is_some() {
+                                page.selecting = false;
+                                page.end_lining(window, cx);
+                                cx.notify();
+                            }
                         });
                     }
+                });
+                window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| {
+                    left.update(cx, |page, cx| page.point(None, cx));
                 });
             },
         )
@@ -641,12 +667,6 @@ impl FilesPage {
             .size_full()
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.point(Some(event.position), cx)))
-            .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                if !over {
-                    this.point(None, cx);
-                }
-            }))
             .child(code);
         ui_id(area, "page.code")
     }

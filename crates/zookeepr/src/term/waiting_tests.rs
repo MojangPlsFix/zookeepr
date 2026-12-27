@@ -70,6 +70,25 @@ fn finds(needle: &str, chunks: &[&str]) -> bool {
 }
 
 #[test]
+fn what_stands_above_the_line_just_entered_is_from_before() {
+    let finder = |sent: &str, needle: &str| {
+        let mut finder = Finder::new(needle);
+        finder.typed(sent);
+        finder
+    };
+    let make = finder("make", "Done");
+    assert!(!make.in_text("$ make\nDone\n$ make"));
+    assert!(
+        !make.in_text("$ make\nDone\n$ make │\n"),
+        "a box's border behind the line"
+    );
+    assert!(make.in_text("$ make\nDone\n$ make\nDone\n$ "));
+    // Scrolled away, all of the screen is newer; a word of the output is not the line.
+    assert!(make.in_text("cc a.c\nDone\n"));
+    assert!(finder("y", "Done").in_text("[y/n] y\nDone, finally\n"));
+}
+
+#[test]
 fn a_text_is_found_across_chunks_and_through_escapes() {
     assert!(finds("ready", &["server re", "a", "dy\r\n"]));
     assert!(finds("ready on", &["\x1b[32mready\x1b[0m\x1b[1Con"]));

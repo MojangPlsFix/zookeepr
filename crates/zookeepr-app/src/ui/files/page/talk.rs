@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Focusable as _, Font, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::notes::{Author, Note, NoteState, PlacedNote};
 
@@ -416,6 +416,14 @@ impl FilesPage {
             );
         frame
             .role(Role::Group)
+            // Anywhere on it: the keyboard may have gone to the code meanwhile.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.refocus(window, cx);
+                    window.prevent_default();
+                }),
+            )
             .aria_label(format!("Comment on {}", lines((first, last)).to_lowercase()))
             .child(
                 beside(m)
@@ -588,6 +596,7 @@ impl FilesPage {
         let anchor = view.and_then(|view| view.anchor(lining.block, lining.rows(), lining.side));
         if let Some(anchor) = anchor {
             self.write_with(window, cx, |files| files.comment_on(anchor));
+            self.refocus(window, cx);
         }
         cx.notify();
     }
@@ -670,11 +679,15 @@ impl FilesPage {
         match (event.keystroke.key.as_str(), current) {
             ("c", _) if !shift => {
                 self.write_with(window, cx, Files::comment_here);
+                self.refocus(window, cx);
             }
             ("n", _) => self.step_comment(!shift, cx),
-            ("enter", Some(item)) => self.write_with(window, cx, |files| files.open_or_turn(&item)),
+            ("enter", Some(item)) => {
+                self.write_with(window, cx, |files| files.open_or_turn(&item));
+                self.refocus(window, cx);
+            }
             ("d", Some(Item::Note(id))) if !shift => self.write_with(window, cx, |files| files.mark(&id)),
-            ("delete", Some(item)) => self.write_with(window, cx, |files| files.remove(&item)),
+            ("delete", Some(item)) => self.write_with(window, cx, |files| files.put_away(&item)),
             _ => return false,
         }
         true
