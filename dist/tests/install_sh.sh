@@ -285,6 +285,11 @@ case_says_what_the_system_lacks() {
     lacks 'library libxkbcommon-x11.so.0 is missing' 'sudo apt install .*libxkbcommon-x11-0'
     app '[ "$1" = --smoke ] || exit 0; echo "zookeepr-app: smoke FAILED: no GPU" >&2; exit 1'
     zk_display=:0 lacks 'window does not open here yet: no GPU;' 'graphics driver with Vulkan'
+    # A display that is none of this computer's, or gone: the app ends without a word of its own.
+    app '[ "$1" = --smoke ] || exit 0; echo "thread main panicked at platform.rs:379:" >&2; exit 101'
+    zk_display=:55 lacks 'the display :55 cannot be reached'
+    ! grep -q 'Vulkan\|apt install' <<<"$out" || bad "it blames the driver for the display: $out"
+    app '[ "$1" = --smoke ] || exit 0; echo "zookeepr-app: smoke FAILED: no GPU" >&2; exit 1'
     # Without a display nobody knows, nor where /tmp runs no programs.
     lacks 'start it from your application menu'
     app 'exit 126'
@@ -420,6 +425,20 @@ case_purge_spares_your_files() {
         bad "purge failed: $out"
     [[ -f $project/core/main.c && ! -e $project/core.json ]] || bad "purge took a project called zookeepr"
     grep -q 'holds others' <<<"$out" || bad "it does not say what stays: $out"
+    # The core's copies are in ~/.local/share wherever XDG_DATA_HOME leads, and its socket is in the runtime dir.
+    local elsewhere=(env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" XDG_DATA_HOME="$home/data" XDG_RUNTIME_DIR="$home/rt" bash "$rel/install.sh")
+    core_there() { mkdir -p "$home/$share/zookeepr/core/0.1.0-01234567" "$home/rt/zookeepr"; : >"$home/rt/zookeepr/core.sock"; : >"$home/rt/zookeepr/mine"; }
+    "${elsewhere[@]}" >/dev/null 2>&1 || bad "install with XDG_DATA_HOME failed"
+    core_there
+    out=$("${elsewhere[@]}" --uninstall --purge 2>&1) || bad "purge failed: $out"
+    [[ ! -e $home/$share/zookeepr && ! -e $home/data/zookeepr && ! -e $home/rt/zookeepr/core.sock ]] || bad "purge left the core's copies or socket: $out"
+    [[ -e $home/rt/zookeepr/mine ]] || bad "purge took a file from the runtime dir"
+    # Another installation there is not this one's.
+    run "$rel/install.sh" >/dev/null 2>&1 || bad "reinstall failed"
+    "${elsewhere[@]}" >/dev/null 2>&1 || bad "install with XDG_DATA_HOME failed"
+    core_there
+    "${elsewhere[@]}" --uninstall --purge >/dev/null 2>&1 || bad "purge failed"
+    [[ -x $home/$share/zookeepr/bin/zookeepr && -d $home/$share/zookeepr/core/0.1.0-01234567 ]] || bad "purge took another installation"
     # A manifest that somebody changed names no file of yours.
     run "$rel/install.sh" >/dev/null 2>&1 || bad "reinstall failed"
     mkdir -p "$home/$share/other"; echo mine >"$home/$share/other/data"

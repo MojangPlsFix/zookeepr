@@ -74,7 +74,7 @@ pub enum Noun {
     /// What changed in a worktree: list it, read the lines, stage whole files, show it in the app.
     #[command(subcommand)]
     Changes(ChangesCmd),
-    /// The environments of the app: this computer, WSL distros, and Linux servers over SSH.
+    /// The environments of the app: this computer, WSL distros, and servers over SSH.
     #[command(subcommand)]
     Env(EnvCmd),
     /// The app's settings: the keys of config.toml. Some are the user's alone to change.
