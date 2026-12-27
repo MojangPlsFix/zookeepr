@@ -195,7 +195,7 @@ fn an_animation_leaves_a_few_frames() {
 #[test]
 fn a_frame_that_is_read_stays() {
     let mut rig = Rig::new();
-    // Each has a second part.
+    // Each has two parts.
     let frame = |rig: &mut Rig, n: u32| {
         rig.send(
             &format!("a=T,f=24,q=2,c=3,r=2,C=1,s={n},v=100"),
@@ -204,7 +204,7 @@ fn a_frame_that_is_read_stays() {
     };
     let mut read: Vec<u32> = Vec::new();
     for round in 0..4 {
-        let first = 300 + 100 * round;
+        let first = 220 + 50 * round;
         frame(&mut rig, first);
         let one = drawn(&mut rig.vt).last().expect("a frame").key;
         rig.pictures.part(one, 0).expect("the first part");
