@@ -218,9 +218,7 @@ fn a_hand_typed_agent_comes_back_with_its_options() {
         running(&inst, &t).then_some(())
     });
     let pid = launch["pid"].as_u64().unwrap();
-    inst.fake()
-        .ctl(pid.try_into().unwrap())
-        .send(&format!("session hook {U}"));
+    inst.fake().ctl(pid).send(&format!("session hook {U}"));
     wait_for("its report again, with the same options", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
         (typed["seq"].as_u64() > first["seq"].as_u64() && kept_options(&inst, &t) == options).then_some(())
