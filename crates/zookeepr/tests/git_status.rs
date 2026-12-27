@@ -178,6 +178,23 @@ fn worktree_list_follows_plain_git() {
     assert!(find(&list, &d)["status"].is_object());
 }
 
+/// A program a repository's configuration names does not run by itself: the status refresh asks git to leave it be.
+#[cfg(unix)]
+#[test]
+fn a_refresh_runs_no_program_of_the_repositorys() {
+    let inst = instance();
+    let repo = Repo::new(&inst.path("t"));
+    let ran = repo.base.join("ran");
+    let hook = repo.base.join("monitor.sh");
+    fs::write(&hook, format!("#!/bin/sh\n: > '{}'\n", ran.display())).unwrap();
+    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    repo.git(&repo.root, &["config", "core.fsmonitor", &s(&hook)]);
+    ok(&inst, &["project", "add", &s(&repo.root)]);
+    fs::write(repo.root.join("new.txt"), "x").unwrap();
+    refresh(&inst);
+    assert!(!ran.exists(), "the repository's fsmonitor program ran");
+}
+
 #[test]
 fn a_cut_off_listing_changes_nothing() {
     // AC-GIT-07: git's listing passes the output cap inside its second record.
