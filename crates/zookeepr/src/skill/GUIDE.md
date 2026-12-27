@@ -73,6 +73,10 @@ More commands:
                                          run, though they come back at the next start, and with `--no-resume` for good,
                                          so only the user does that
 
+An agent the user typed into a shell tab comes back after a restart of the computer with its session and the options
+of its command line that are safe to repeat (model, effort, profile, added folders, permissions), never a prompt, a
+one-time flag or anything that looks like a key.
+
 `agent wait` returns when an agent ends its turn: `reason` is `done` or `error` (a result), `blocked` (it needs
 a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` counts results. It also returns after
 `--timeout` seconds (110 by default, at most 600) with `timed_out:true`: that is a check-in, wait again.

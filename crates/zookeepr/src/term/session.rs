@@ -47,7 +47,7 @@ use super::{flow, owner};
 use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
-use crate::pty::{self, Exit, Processes, Pty, Size, Spawn};
+use crate::pty::{self, Exit, Foreground, Processes, Pty, Size, Spawn};
 use input::{Input, Writer};
 
 /// Where a session reports what happens to it. Called from the session's PTY threads, from [`Session::input`]
@@ -556,6 +556,16 @@ impl Session {
         }
         let front = self.program.foreground(proc, seen).ok()?;
         (front.pid != self.pid()).then_some(front.comm)
+    }
+
+    /// The program in front with its command line, read now: what a program typed into this shell runs as. `None` while
+    /// the terminal's own program is in front, after it exited, or when the process cannot be read.
+    pub fn front(&self, proc: &Path) -> Option<Foreground> {
+        if self.exit().is_some() {
+            return None;
+        }
+        let front = self.program.foreground(proc, &Processes::default()).ok()?;
+        (front.pid != self.pid()).then_some(front)
     }
 
     /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits. Its attach streams close

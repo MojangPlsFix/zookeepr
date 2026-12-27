@@ -13,6 +13,7 @@ use zookeepr_proto::skill::SkillTarget;
 
 use super::{Hook, Options, Published, SessionId, Setup, Spec, Start, Unrecorded, Updates, Version, words};
 use crate::agent::hooks::Roots;
+use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "opencode",
@@ -33,6 +34,22 @@ pub(super) const SPEC: Spec = Spec {
     unrecorded: Unrecorded::Fresh,
     transcript: None,
     hook: Some((Hook::TuiPlugin, hook_dir)),
+    packages: &["opencode-ai", "@opencode/cli"],
+    options: &[
+        ("-m", Arg::Name),
+        ("--model", Arg::Name),
+        ("--agent", Arg::Name),
+        ("--auto", Arg::Switch),
+        ("--yolo", Arg::Switch),
+        ("--dangerously-skip-permissions", Arg::Switch),
+        ("--prompt", Arg::Skipped),
+        ("-s", Arg::Skipped),
+        ("--session", Arg::Skipped),
+        ("--server", Arg::Skipped),
+        ("--port", Arg::Skipped),
+        ("--hostname", Arg::Skipped),
+        ("--log-level", Arg::Skipped),
+    ],
     skill: SkillTarget::Agents,
     parent_session_env: None,
     statusline: false,

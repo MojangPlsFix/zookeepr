@@ -488,6 +488,7 @@ fn typed_shell(n: u32, harness: &str, session: &str, since_ms: u64) -> TerminalR
     shell.last_cwd = Some(EnvPath("/w/sub".into()));
     shell.status.since_ms = since_ms;
     shell.typed_agent = Some(zookeepr_proto::model::TypedAgent {
+        options: Vec::new(),
         harness: harness.into(),
         session_id: session.into(),
         path: None,
@@ -531,6 +532,21 @@ fn hand_typed_agent_resumes_inside_its_shell_in_the_last_cwd() {
     // Safe mode holds it back like any terminal.
     let held = super::plan(&records[..1], Gate::SafeMode, false, &Fake::new(&["/w", "/w/sub"]));
     assert_eq!(held.stops, vec![(id(1), SAFE_MODE)]);
+}
+
+/// A folder an option names is looked up from the shell's directory, and one that is gone is left out.
+#[test]
+fn a_typed_agents_folders_are_those_still_there_from_its_cwd() {
+    // AC-RESUME-44
+    let mut shell = typed_shell(1, "claude", U, 0);
+    if let Some(typed) = shell.typed_agent.as_mut() {
+        typed.options = typed_argv(&["--add-dir", "lib", "/gone", "/w"]);
+    }
+    let Decision::Respawn(Respawn::Typed { argv, .. }) = decide(&shell, &Fake::new(&["/w", "/w/sub", "/w/sub/lib"]))
+    else {
+        panic!("not typed");
+    };
+    assert_eq!(argv, typed_argv(&["claude", "--resume", U, "--add-dir", "lib", "/w"]));
 }
 
 #[test]

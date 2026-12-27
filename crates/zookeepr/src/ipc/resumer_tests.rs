@@ -35,6 +35,7 @@ fn claimant(n: u32, dir: &str, since_ms: u64) -> TerminalRec {
         quiet: false,
         unread_hold: false,
         typed_agent: Some(TypedAgent {
+            options: Vec::new(),
             harness: "codex".to_owned(),
             session_id: U.to_owned(),
             path: None,
