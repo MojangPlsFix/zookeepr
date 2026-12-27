@@ -131,9 +131,7 @@ fn an_ended_app_leaves_its_core(tree: bool) {
 
     // TerminateProcess(app): the job's last handle closes with it.
     if tree {
-        let pid = app.id().to_string();
-        let ended = Command::new("taskkill").args(["/F", "/T", "/PID", &pid]).output();
-        assert!(ended.is_ok_and(|out| out.status.success()), "taskkill");
+        assert!(zookeepr_testkit::procs::kill_tree(app.id()), "the app's tree");
     } else {
         app.kill().expect("terminate the app");
     }

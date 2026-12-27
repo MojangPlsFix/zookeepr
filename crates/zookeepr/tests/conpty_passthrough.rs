@@ -13,7 +13,7 @@ use std::time::Duration;
 use zookeepr::pty::{Exit, Pty, Size, Spawn};
 use zookeepr::term::pictures::typed;
 #[cfg(feature = "test-hooks")]
-use zookeepr_testkit::sys_windows::{image_path, module_paths, processes};
+use zookeepr_testkit::sys_windows::{image_path, module_paths, process_counters};
 #[cfg(feature = "test-hooks")]
 use zookeepr_testkit::{Instance, wait_for};
 
@@ -194,10 +194,10 @@ fn conpty_is_loaded_by_full_path_past_decoys_in_the_cwd_and_on_path() {
         assert_eq!(conpty, [&bundled], "{who}");
     }
     let console = lower(&versioned.join(r"conpty\x64\OpenConsole.exe"));
-    let hosts: Vec<String> = processes()
+    let hosts: Vec<String> = process_counters()
         .into_iter()
-        .filter(|&(_, parent)| parent == holder)
-        .filter_map(|(pid, _)| image_path(pid))
+        .filter(|p| p.ppid == holder)
+        .filter_map(|p| image_path(p.pid))
         .map(|image| lower(&image))
         .filter(|image| image.ends_with(r"\openconsole.exe"))
         .collect();

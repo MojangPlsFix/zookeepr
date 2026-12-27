@@ -106,6 +106,7 @@ fn parse_processes(buf: &[u8], base: usize) -> Vec<ProcCounters> {
     let u32_at = |at: usize| u32::from_le_bytes(bytes(at, 4).try_into().unwrap_or_default());
     let u64_at = |at: usize| u64::from_le_bytes(bytes(at, 8).try_into().unwrap_or_default());
     let mut out = Vec::new();
+    let mut links = Vec::new();
     let mut at = 0;
     while at + PROC_SIZE <= buf.len() {
         let threads = u32_at(at + 4) as usize;
@@ -128,9 +129,12 @@ fn parse_processes(buf: &[u8], base: usize) -> Vec<ProcCounters> {
             .map(|t| at + PROC_SIZE + t * THREAD_SIZE)
             .map(|th| (u64_at(th + 48) as u32, u64::from(u32_at(th + 64))))
             .collect();
+        let (pid, ppid) = (u64_at(at + 80) as u32, u64_at(at + 88) as u32);
+        // `CreateTime` is at +32.
+        links.push((pid, ppid, Some(u64_at(at + 32))));
         out.push(ProcCounters {
-            pid: u64_at(at + 80) as u32,
-            ppid: u64_at(at + 88) as u32,
+            pid,
+            ppid,
             name,
             working_set: u64_at(at + 144),
             // PagefileUsage: the process's private commit, what `PrivateUsage` reports.
@@ -143,6 +147,10 @@ fn parse_processes(buf: &[u8], base: usize) -> Vec<ProcCounters> {
             0 => break,
             next => at += next,
         }
+    }
+    let parents = crate::procs::true_parents(links);
+    for process in &mut out {
+        process.ppid = parents.get(&process.pid).copied().unwrap_or(0);
     }
     out
 }
@@ -470,17 +478,18 @@ pub fn stdin_is_null() -> bool {
     unsafe { GetFileType(handle) == FILE_TYPE_CHAR && GetConsoleMode(handle, &raw mut mode) == 0 }
 }
 
-/// This process's parent pid, from the process table.
+/// This process's parent pid, from the process table, while that parent runs.
 pub fn parent_pid() -> Option<u32> {
     let me = std::process::id();
-    processes()
-        .into_iter()
-        .find(|&(pid, _)| pid == me)
-        .map(|(_, parent)| parent)
+    let (_, parent) = processes().into_iter().find(|&(pid, _)| pid == me)?;
+    let table = [(me, parent), (parent, 0)].map(|(pid, ppid)| (pid, ppid, start_time(pid)));
+    crate::procs::true_parents(table)
+        .remove(&me)
+        .filter(|&parent| parent != 0)
 }
 
-/// `(pid, parent pid)` of every process (a Toolhelp snapshot).
-pub fn processes() -> Vec<(u32, u32)> {
+/// `(pid, parent pid)` of every process (a Toolhelp snapshot), for [`crate::procs::true_parents`].
+pub(crate) fn processes() -> Vec<(u32, u32)> {
     // SAFETY: a process snapshot of the whole system; the handle is owned below.
     let Some(snap) = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return Vec::new();
