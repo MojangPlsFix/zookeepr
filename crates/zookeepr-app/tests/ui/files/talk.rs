@@ -164,7 +164,7 @@ fn the_lines_of_a_comment_are_chosen_without_a_drag() {
 fn comments_go_to_an_agent_and_come_from_it() {
     let home = Home::new();
     home.fake_claude_launch(
-        "print up\nemit 7501 state=blocked app=claude msg=Allow\nwait input go\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\n\
+        "print up\nemit raw \\x1b[?2004h\nemit 7501 state=blocked app=claude msg=Allow\nwait input go\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\n\
          wait input my words\nprint taken\nwait input zookeepr changes note\nprint asked\nwait ctl\n",
     );
     let mut repo = Repo::start_in(home, true);
@@ -178,10 +178,13 @@ fn comments_go_to_an_agent_and_come_from_it() {
     });
     let said = repo.run(&agent, &["changes", "note", "a.txt:5", "The number was wrong."]);
     assert_eq!(said["ok"], true, "{said}");
-    repo.home
-        .cli(&["changes", "note", "a.txt:6", "my words", "--worktree", &dir], &[]);
     repo.changes();
     repo.app.driver.click("changes.row:unstaged/a.txt");
+    repo.wait("the diff", |a| a.driver.layout().has_id("page.gap:unstaged/a.txt:0"));
+    // His words are written in the app alone.
+    let sixth = number(&mut repo, 6);
+    repo.app.driver.click_at(sixth);
+    repo.app.driver.type_text("my words").keys("enter");
     repo.wait("both", |a| comments(a) == 2);
     let folded = |a: &mut App, words: &str| {
         a.read(|r, cx| {

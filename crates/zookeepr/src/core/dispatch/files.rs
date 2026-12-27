@@ -24,7 +24,8 @@ pub enum FilesOp {
     Diff(ChangesDiff),
     Bases(ChangesBases),
     Stage(ChangesStage),
-    Note(NoteOp),
+    /// The flag: asked by the app, whose notes are the user's.
+    Note(NoteOp, bool),
 }
 
 /// A decoded request about the notes on a worktree's changes.
@@ -45,7 +46,11 @@ impl FilesOp {
     pub(super) fn writes(&self) -> bool {
         matches!(
             self,
-            FilesOp::Stage(_) | FilesOp::Note(NoteOp::Add(_) | NoteOp::Edit(_) | NoteOp::Remove(_) | NoteOp::Mark(_))
+            FilesOp::Stage(_)
+                | FilesOp::Note(
+                    NoteOp::Add(_) | NoteOp::Edit(_) | NoteOp::Remove(_) | NoteOp::Mark(_),
+                    _
+                )
         )
     }
 }
@@ -59,18 +64,32 @@ pub(super) fn on_request(conn: &Conn, req: &Request) -> Action {
         CHANGES_DIFF => req.params().map(FilesOp::Diff),
         CHANGES_BASES => req.params().map(FilesOp::Bases),
         CHANGES_STAGE => req.params().map(FilesOp::Stage),
-        CHANGES_NOTES => req.params().map(|p| FilesOp::Note(NoteOp::List(p))),
-        CHANGES_NOTE_ADD => req.params().map(|p| FilesOp::Note(NoteOp::Add(p))),
-        CHANGES_NOTE_EDIT => req.params().map(|p| FilesOp::Note(NoteOp::Edit(p))),
-        CHANGES_NOTE_REMOVE => req.params().map(|p| FilesOp::Note(NoteOp::Remove(p))),
-        CHANGES_NOTE_MARK => req.params().map(|p| FilesOp::Note(NoteOp::Mark(p))),
+        CHANGES_NOTES => req
+            .params()
+            .map(|p| FilesOp::Note(NoteOp::List(p), app::may_view(conn.role()))),
+        CHANGES_NOTE_ADD => req
+            .params()
+            .map(|p| FilesOp::Note(NoteOp::Add(p), app::may_view(conn.role()))),
+        CHANGES_NOTE_EDIT => req
+            .params()
+            .map(|p| FilesOp::Note(NoteOp::Edit(p), app::may_view(conn.role()))),
+        CHANGES_NOTE_REMOVE => req
+            .params()
+            .map(|p| FilesOp::Note(NoteOp::Remove(p), app::may_view(conn.role()))),
+        CHANGES_NOTE_MARK => req
+            .params()
+            .map(|p| FilesOp::Note(NoteOp::Mark(p), app::may_view(conn.role()))),
         // Sending is the user's click.
         CHANGES_SEND_NOTES | CHANGES_EXPLAIN if !app::may_view(conn.role()) => Err(ErrorBody::bad_request(format!(
             "{} is accepted only on an app connection",
             req.m
         ))),
-        CHANGES_SEND_NOTES => req.params().map(|p| FilesOp::Note(NoteOp::Send(p))),
-        CHANGES_EXPLAIN => req.params().map(|p| FilesOp::Note(NoteOp::Explain(p))),
+        CHANGES_SEND_NOTES => req
+            .params()
+            .map(|p| FilesOp::Note(NoteOp::Send(p), app::may_view(conn.role()))),
+        CHANGES_EXPLAIN => req
+            .params()
+            .map(|p| FilesOp::Note(NoteOp::Explain(p), app::may_view(conn.role()))),
         other => Err(ErrorBody::bad_request(format!("unknown method {other}"))),
     };
     match op {

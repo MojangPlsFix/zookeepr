@@ -140,17 +140,18 @@ fn changed(shown: &[u8]) -> (HashSet<u32>, HashSet<u32>) {
 }
 
 /// The removed and the added line of `lines` that differ in the newline at the file's end alone: a view that ignores
-/// line endings shows them as one unchanged line, and nothing stands in another place for it.
+/// line endings shows them as one unchanged line, and nothing stands in another place for it. The line without the
+/// newline is the last of its side; a line with the same text elsewhere in the hunk has one.
 fn newline_alone(lines: &[Line<'_>]) -> [Option<usize>; 2] {
     let pair = lines
         .iter()
         .enumerate()
-        .filter(|(_, old)| old.tag == b'-')
-        .find_map(|(at, old)| {
-            let new = lines
+        .filter(|(_, line)| line.bare && line.tag != b' ')
+        .find_map(|(at, bare)| {
+            let other = lines
                 .iter()
-                .position(|new| new.tag == b'+' && new.text == old.text && new.bare != old.bare)?;
-            Some((at, new))
+                .position(|line| line.tag != bare.tag && line.tag != b' ' && !line.bare && line.text == bare.text)?;
+            Some((at, other))
         });
     [pair.map(|pair| pair.0), pair.map(|pair| pair.1)]
 }
@@ -456,6 +457,21 @@ mod tests {
                 .unwrap()
                 .ends_with("@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n")
         );
+    }
+
+    #[test]
+    fn the_newline_is_of_the_last_lines_even_where_their_text_was_removed_before() {
+        // A `}` goes, and the last `}` gets its newline.
+        let truth =
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,2 @@\n-}\n a\n-}\n\\ No newline at end of file\n+}\n";
+        let shown = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,2 @@\n-}\n a\n }\n";
+        let built = build(
+            truth.as_bytes(),
+            shown.as_bytes(),
+            &[block(Some((1, 1)), None)],
+            Way::Stage,
+        );
+        assert!(built.is_ok(), "{built:?}");
     }
 
     #[test]

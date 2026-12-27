@@ -28,6 +28,7 @@ use crate::vm::tabs::Harness;
 
 const YOU: &str = "You";
 const AGENT: &str = "An agent";
+const COMMAND: &str = "A command";
 const NOT_SAVED: &str = "Not saved";
 const SAVE: &str = "Save";
 /// The box is so many lines high at least.
@@ -126,6 +127,7 @@ fn author(note: &Note) -> (Option<Icon>, SharedString) {
             Some(harness) => (Some(harness.icon()), harness.name().into()),
             None => (Some(Icon::Shell), AGENT.into()),
         },
+        Author::Command { .. } => (Some(Icon::Shell), COMMAND.into()),
         Author::Unknown => (None, AGENT.into()),
     }
 }
@@ -322,7 +324,11 @@ impl FilesPage {
             .text_size(small)
             .text_color(theme::MUTED)
             .child(told.clone());
-        let label = format!("Comment by {name}, {told}: {}", note.text);
+        let by = match note.author {
+            Author::Command { .. } => COMMAND.to_lowercase().into(),
+            _ => name,
+        };
+        let label = format!("Comment by {by}, {told}: {}", note.text);
         let turns = of.clone();
         let frame = frame.role(Role::Comment).aria_label(label).on_click(cx.listener(
             move |this, _: &ClickEvent, window, cx| {

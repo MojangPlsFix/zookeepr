@@ -174,6 +174,7 @@ fn the_texts_are_the_specs() {
     assert_eq!(copy("tooltip_env_menu"), rail::TOOLTIP_ENV_MENU.into());
     assert_eq!(copy("modal_edit_environment"), crate::vm::edit::EDIT_ENVIRONMENT.into());
     assert_eq!(copy("server_root"), words::ROOT.into());
+    assert_eq!(copy("server_administrator"), words::ADMINISTRATOR.into());
     let row = [
         env_chooser::CONNECT,
         settings::DISCONNECT,

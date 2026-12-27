@@ -139,7 +139,8 @@ pub enum ChangesCmd {
         tree: Tree,
     },
     /// Leave a note on lines of a changed file. From an agent's terminal it is the agent's note, which the user reads
-    /// beside the diff; anywhere else it is the user's, kept as a draft until he sends it.
+    /// beside the diff; from anywhere else it is "a command's". Neither goes into a message of the user's: only the app
+    /// writes those.
     Note {
         /// PATH:LINE or PATH:FIRST-LAST, lines from 1, of the file as it is now.
         #[arg(value_name = "PATH:LINES", value_parser = lines)]

@@ -263,12 +263,13 @@ fn table() -> Vec<Message> {
             &[("Against", "/against")],
         ),
         message::<Changes>(
-            json!({"files":[{"group":"staged","path":"a","kind":"added","endings":["lf","crlf"]}]}),
+            json!({"files":[{"group":"staged","path":"a","kind":"added","endings":["lf","crlf"],"only":"mode"}]}),
             &[
                 ("ChangeGroup", "/files/0/group"),
                 ("ChangeKind", "/files/0/kind"),
                 ("LineEnding", "/files/0/endings/0"),
                 ("LineEnding", "/files/0/endings/1"),
+                ("Only", "/files/0/only"),
             ],
         ),
         message::<FileDiff>(

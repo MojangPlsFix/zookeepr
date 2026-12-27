@@ -57,3 +57,21 @@ The comparison, read on 2026-12-25:
 | Herdr: panes, in a desktop app whose layouts and mods can be changed | <https://github.com/herdrdev/herdr-app> |
 | tmux: runs in a terminal, panes, keeps programs running when detached | <https://github.com/tmux/tmux/wiki/Getting-Started> |
 | zookeepr: one layout, no panes, chat, editor or diff review | DECISIONS D2 |
+
+## Alpha 7: a Windows PC as a server
+
+What the hosted runners cannot show (`docs/spikes/g-win-server.md` §9): they are servers without a desktop, a real network or the question for
+administrator rights. Two PCs with Windows 11, both with the release candidate; `A` is the one you sit at, `B` the server.
+
+| Step | Expected | Date | Build | Machine | Result |
+|---|---|---|---|---|---|
+| On `A`: Add server, `Copy the setup for a Windows PC`; on `B`: paste it into PowerShell as administrator | It installs, says what is open now (passwords, your key, private networks) and names `user@pc` | | | | human-pending |
+| On `B`, another day: `Set up this PC as a server` | Windows asks first; "No" changes nothing; "Yes" opens a window that says the same and closes with Enter | | | | human-pending |
+| Add `B` with a local, then with a Microsoft account; once as an administrator | It connects; the administrator is told once that a normal account is safer | | | | human-pending |
+| zookeepr open at `B` with a terminal; connect from `A` | The same terminals on both, and typing shows on both | | | | human-pending |
+| Nobody signed in at `B` after a restart; connect from `A`, start an agent, then sign in at `B` and open zookeepr | The agent is there; the banner says it was started over the network; `Restart it here` asks, then git's login works | | | | human-pending |
+| An agent in a terminal of `B`, as an administrator: `net session` | "Access is denied" | | | | human-pending |
+| `B` sleeps and wakes, changes from Wi-Fi to cable | `A` connects again by itself; the terminals ran on while `B` was awake | | | | human-pending |
+| Paste a picture and drop a file from `A`; add a project; the files sidebar | They arrive on `B`, and nothing opens on `A` by itself | | | | human-pending |
+| Smart App Control or another virus scan on `B` | It connects, or says why not | | | | human-pending |
+| Remove the server with "Also stop everything and remove zookeepr there", with and without zookeepr installed on `B` | Without: `%LOCALAPPDATA%\zookeepr` is gone. With: it stays, and the app says so | | | | human-pending |

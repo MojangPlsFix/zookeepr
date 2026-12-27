@@ -87,6 +87,20 @@ pub fn stage(view: &View<'_>, paths: &[String], stage: bool) -> Result<(), Error
     let files = parse::records(&files).raw;
     let mut unstaged = sides(&files);
     unstaged.extend(new.iter().map(|path| (path.as_str(), None)));
+    // `git add` would record the conflict markers as the file, `git reset` would drop the sides of the merge.
+    let conflicted = files
+        .iter()
+        .chain(&index)
+        .find(|record| record.status == UNMERGED && asked.iter().any(|asked| covers(asked, record.path)));
+    if let Some(record) = conflicted {
+        return Err(ErrorBody::new(
+            ErrorCode::Conflict,
+            format!(
+                "{} is unmerged: this would take its conflict markers for resolved; resolve it, then `git add` it",
+                record.path
+            ),
+        ));
+    }
     // An unmerged path is in no commit's way out: there is nothing of it to take back.
     let staged: Vec<_> = sides(
         &index
@@ -131,6 +145,22 @@ fn refused(why: Refused) -> ErrorBody {
     })
 }
 
+/// Whether `patch` is of the two contents `stamp` names: the file can change between the look at it and git's diff.
+fn made_of(patch: &[u8], stamp: &str) -> bool {
+    let Some((old, new)) = stamp.split_once('.') else {
+        return false;
+    };
+    let ids = if old == "new" {
+        format!("..{new}")
+    } else {
+        format!(" {old}..{new}")
+    };
+    patch
+        .split(|&b| b == b'\n')
+        .filter_map(|line| line.strip_prefix(b"index"))
+        .any(|line| line.windows(ids.len()).any(|at| at == ids.as_bytes()))
+}
+
 /// git's patch of the `paths` of `range`, in its bytes, with `flags`.
 fn patch_of(
     view: &View<'_>,
@@ -146,6 +176,7 @@ fn patch_of(
         "--inter-hunk-context=0",
         "--src-prefix=a/",
         "--dst-prefix=b/",
+        "--full-index",
     ];
     options.extend_from_slice(flags);
     let mut request = view
@@ -169,7 +200,9 @@ fn patch_of(
 /// git's patch that adds the whole of the new file `path`, as `git add` would take it: through an index of its own.
 fn patch_of_new(view: &View<'_>, path: &str) -> Result<Vec<u8>, ErrorBody> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let index = std::env::temp_dir().join(format!(
+    // In the repository's own folder: a name in the shared temporary folder can be taken by another user.
+    let (git_dir, _) = view.read(&["rev-parse", "--absolute-git-dir"])?;
+    let index = Path::new(git_dir.trim_end_matches(['\n', '\r'])).join(format!(
         "zookeepr-index-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
@@ -198,7 +231,7 @@ pub fn stage_part(view: &View<'_>, path: &str, part: &Part, stage: bool) -> Resu
     let path = path::below(cfg!(windows), path)?;
     let range = if stage { Range::unstaged() } else { Range::staged(view)? };
     // The whole list: a renamed file's old name is needed.
-    let options = ["--no-color", "--raw", "-z", "--ignore-cr-at-eol"];
+    let options = ["--no-color", "--raw", "-z"];
     let (listing, _) = view.read(&range.command(&options, &[]))?;
     let records = parse::records(&listing).raw;
     let record = records.iter().find(|record| record.path == path);
@@ -230,7 +263,7 @@ pub fn stage_part(view: &View<'_>, path: &str, part: &Part, stage: bool) -> Resu
         let (id, _) = view.read(&["hash-object", "--", path])?;
         (new_stamp(id.trim()), patch_of_new(view, path)?, None)
     };
-    if now != part.stamp {
+    if now != part.stamp || !made_of(&truth, &now) {
         return Err(stale());
     }
     let way = if stage { Way::Stage } else { Way::Unstage };
@@ -253,6 +286,16 @@ pub fn stage_part(view: &View<'_>, path: &str, part: &Part, stage: bool) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patch_of_other_contents_than_the_stamp_is_outdated() {
+        let patch = b"diff --git a/f b/f\nindex aaa..bbb 100644\n--- a/f\n+++ b/f\n+index aaa..ccc\n";
+        assert!(made_of(patch, "aaa.bbb"));
+        assert!(made_of(patch, "new.bbb"));
+        for other in ["aaa.ccc", "ddd.bbb", "new.ccc", "aaa"] {
+            assert!(!made_of(patch, other), "{other}");
+        }
+    }
 
     /// A renamed file takes its old name along, a folder its files, and a path without a change is a mistake.
     #[test]

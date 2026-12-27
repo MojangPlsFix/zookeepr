@@ -542,7 +542,7 @@ jobs:
     env:
       ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
-      GIT_SUITES: binary(/^(git_status|git_refresh|git_refresh_e2e|worktree_create|worktree_remove|worktree_matrix|cli_worktree|projects_git|projects_folder|project_metadata|project_order|no_fs_watchers|repo_inertness|git_changes|git_files|git_parts|cli_changes|cli_notes)$/)
+      GIT_SUITES: binary(/^(git_status|git_refresh|git_refresh_e2e|worktree_create|worktree_remove|worktree_matrix|cli_worktree|projects_git|projects_folder|project_metadata|project_order|no_fs_watchers|repo_inertness|git_changes|git_files|git_parts|git_edges|cli_changes|cli_notes)$/)
     steps:
       - name: bootstrap
         env:

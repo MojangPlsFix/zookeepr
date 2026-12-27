@@ -182,17 +182,21 @@ fn ending(crlf: usize, lf: usize) -> LineEnding {
     }
 }
 
-/// The line endings of the old and the new side of each section of `patch`, which shows every line of its files.
+/// The line endings of the old and the new side of each section of `patch`, which shows every line of its files, and
+/// whether the newline at the file's end is all that changed.
 #[must_use]
-pub fn endings(patch: &str) -> Vec<(LineEnding, LineEnding)> {
+pub fn endings(patch: &str) -> Vec<(LineEnding, LineEnding, bool)> {
     // Per section: CR LF and LF alone, old then new.
     let mut counts: Vec<[usize; 4]> = Vec::new();
+    // Per section: its removed and added lines, each with whether a newline is missing.
+    let mut changed: Vec<[Vec<(&str, bool)>; 2]> = Vec::new();
     let (mut old, mut new) = (0u32, 0u32);
     let mut lines = patch.split_terminator('\n').peekable();
     while let Some(line) = lines.next() {
         if old == 0 && new == 0 {
             if starts_section(line) {
                 counts.push([0; 4]);
+                changed.push(Default::default());
             } else if let Some((_, _, old_len, new_len, _)) = header(line) {
                 (old, new) = (old_len, new_len);
             }
@@ -204,8 +208,18 @@ pub fn endings(patch: &str) -> Vec<(LineEnding, LineEnding)> {
         let (in_old, in_new) = (!line.starts_with('+'), !line.starts_with('-'));
         old = old.saturating_sub(u32::from(in_old));
         new = new.saturating_sub(u32::from(in_new));
+        let bare = lines.peek().is_some_and(|next| next.starts_with('\\'));
+        if in_old != in_new
+            && let Some(changed) = changed.last_mut()
+        {
+            // Two of a side tell that more than the newline changed; no need for more.
+            let side = &mut changed[usize::from(in_new)];
+            if side.len() < 2 {
+                side.push((line.get(1..).unwrap_or(""), bare));
+            }
+        }
         // The last line of a file without a line ending has none to count.
-        if lines.peek().is_some_and(|next| next.starts_with('\\')) {
+        if bare {
             continue;
         }
         let at = usize::from(!line.ends_with('\r'));
@@ -216,13 +230,28 @@ pub fn endings(patch: &str) -> Vec<(LineEnding, LineEnding)> {
     }
     counts
         .into_iter()
-        .map(|[old_crlf, old_lf, new_crlf, new_lf]| (ending(old_crlf, old_lf), ending(new_crlf, new_lf)))
+        .zip(changed)
+        .map(|([old_crlf, old_lf, new_crlf, new_lf], [removed, added])| {
+            let newline = matches!((&removed[..], &added[..]), ([old], [new]) if old.0 == new.0 && old.1 != new.1);
+            (ending(old_crlf, old_lf), ending(new_crlf, new_lf), newline)
+        })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_newline_at_the_end_alone_is_told_apart_from_other_changes() {
+        let section = |body: &str| format!("diff --git a/f b/f\n@@ -1,9 +1,9 @@\n{body}");
+        let alone = |body: &str| endings(&section(body))[0].2;
+        assert!(alone(" a\n-b\n+b\n\\ No newline at end of file\n"));
+        assert!(alone(" a\n-b\n\\ No newline at end of file\n+b\n"));
+        // Two lines that swapped their endings leave the file's counts alike, and are no newline at the end.
+        assert!(!alone("-a\r\n-b\n+a\n+b\r\n"));
+        assert!(!alone("-a\n+b\n\\ No newline at end of file\n"));
+    }
 
     #[test]
     fn a_section_is_of_the_file_its_line_names() {
@@ -324,7 +353,10 @@ mod tests {
         let patch = "diff --git a/x b/x\n@@ -1,2 +1,2 @@\n-a\n-b\n+a\r\n+b\r\ndiff --git a/y b/y\n\
                      @@ -1,3 +1,3 @@\n c\r\n-d\n+d\r\n e\n\\ No newline at end of file\n";
         assert_eq!(
-            endings(patch),
+            endings(patch)
+                .into_iter()
+                .map(|(old, new, _)| (old, new))
+                .collect::<Vec<_>>(),
             [
                 (LineEnding::Lf, LineEnding::Crlf),
                 (LineEnding::Mixed, LineEnding::Crlf)

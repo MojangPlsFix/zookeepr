@@ -203,7 +203,7 @@ impl Comments {
     pub fn folded(&self, note: &Note) -> bool {
         let done = match note.author {
             Author::User => note.state != NoteState::Draft,
-            Author::Agent { .. } | Author::Unknown => note.state == NoteState::Done,
+            Author::Agent { .. } | Author::Command { .. } | Author::Unknown => note.state == NoteState::Done,
         };
         done != self.turned.contains_key(&note.id)
     }
@@ -228,7 +228,7 @@ impl Comments {
     fn waits(note: &Note) -> bool {
         match note.author {
             Author::User => note.state == NoteState::Draft,
-            Author::Agent { .. } | Author::Unknown => note.state != NoteState::Done,
+            Author::Agent { .. } | Author::Command { .. } | Author::Unknown => note.state != NoteState::Done,
         }
     }
 

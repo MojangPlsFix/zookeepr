@@ -660,9 +660,9 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-28 · The line count of a status
-- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While that window is visible without the focus a refresh keeps the number and counts nothing. A clean worktree and one not selected have no `lines` and run no command for them. A project whose count took more than 1.5 s is not counted for a pause of 20 times as long (30 s to 10 min); one quick count ends it.
+- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While that window is visible without the focus a refresh keeps the number and counts nothing. A clean worktree and one not selected have no `lines` and run no command for them. A window that selects the worktree while a refresh of it is under way gets the number all the same. A project whose count took more than 1.5 s keeps the number it got and is not counted again for a pause of 20 times as long (30 s to 10 min); one quick count ends it. Longer than 4 s is no count.
 - **Verify:** e2e; unit
-- **Test:** `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests`
+- **Test:** `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`; `crates/zookeepr/tests/git_lines.rs`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests`
 - **Source:** DECISIONS "Files and changes" (user; agent, 2026-12-27)
 - **Milestone:** M5
 
@@ -673,6 +673,13 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** DECISIONS "Files and changes" (user: `+` and `−`, in a second step one block)
 - **Milestone:** M5
 
+#### AC-GIT-32 · What trips a list, a diff or a stage
+- **Statement:** A name that begins with a quote or ends in CR, and a FIFO in a tracked file's place, fail nothing. A change of the final newline alone, or of the mode alone, is named (`Change.only`), the first shown and stageable. A file added with `git add -N` is listed once, unstaged. An unmerged file is neither staged nor unstaged. The temporary index of a new file lies in the git directory, and a stage whose fresh patch is of other contents than the diff was is `stale_diff`.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/git_edges.rs`; `crates/zookeepr/src/changes/stage.rs::tests`
+- **Source:** DECISIONS "Files and changes"; review of alpha 7
+- **Milestone:** M5
+
 #### AC-GIT-30 · Notes on a change
 - **Statement:** The core keeps notes per worktree in `notes.json`: path, side, lines, their code, text and author. Listing finds the lines again by their text nearest to where they were, or says nothing (`at` absent) when they are gone. They survive a restart and go with their worktree; after each change the apps get the event `notes`. At most 200 per worktree (the oldest done gives way), text at most 4096 bytes, 50 lines of code of 500 characters.
 - **Verify:** integration; unit
@@ -681,7 +688,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-31 · The notes go into the agent
-- **Statement:** `changes.send_notes` types the user's draft notes into an agent as one message, by file and line, with the quoted code in a fence it cannot close and without escape or control characters; a note is `sent` only once delivered. An agent that asks something is refused (`target_blocked`); `when:"idle"` waits for the end of its turn, gives up after ten minutes and sends nothing then. `changes.explain` asks an agent the same way to leave notes with `zookeepr changes note`.
+- **Statement:** `changes.send_notes` types the user's draft notes into an agent as one message, by file and line, with the quoted code in a fence it cannot close and without escape or control characters; a note is `sent` only once delivered. Several lines into a terminal without bracketed paste are refused (`prompt_unencodable`). An agent that asks something is refused (`target_blocked`); `when:"idle"` waits for the end of its turn, gives up after ten minutes and sends nothing then. `changes.explain` asks an agent the same way to leave notes with `zookeepr changes note`.
 - **Verify:** integration; unit
 - **Test:** `crates/zookeepr/tests/cli_notes.rs::drafts_reach_the_agent_and_only_then_are_sent`; `crates/zookeepr/src/notes/message.rs::tests`
 - **Source:** DECISIONS "Files and changes" (sending, "explain your changes")
@@ -1052,7 +1059,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 |---|---|---|
 | D31 | PROJ-05, 07, 09, 11–30, 33; GIT-07, 10; WTREE-13 | "Renaming happens in a small modal", the icon/colour picker, colour tinting and row contents are UI → `docs/ui/`. |
 | D32 | GIT-01–09, 11, 13, 17, 19–21, 24; PROJ-32 | — |
-| "Files and changes in a sidebar" (core) | GIT-22–31 | The sidebar itself is UI → `docs/ui/`; the CLI is in `agents-cli.md`. |
+| "Files and changes in a sidebar" (core) | GIT-22–32 | The sidebar itself is UI → `docs/ui/`; the CLI is in `agents-cli.md`. |
 | D33 | WTREE-01–09, 30; GIT-10 | "same as VS Code's default" is informational and has no criterion. |
 | D33a | WTREE-01, 04, 10–14, 16 | Palette source chooser is UI → `docs/ui/`. |
 | D34 | WTREE-16, 17; GIT-18 | Git hooks enabled by the user's own git config run inside git. They are out of scope, as stated in WTREE-17. |
@@ -1087,6 +1094,7 @@ Every decision in scope has at least one automated criterion. None was left unte
 | `crates/zookeepr/tests/git_changes.rs`, `crates/zookeepr/tests/git_files.rs`, `crates/zookeepr/src/{changes,files}/` (unit `tests` modules) | GIT-22–27 | Alpha 7 |
 | `crates/zookeepr/tests/cli_changes.rs`, `crates/zookeepr/src/ipc/server/git/lines.rs` (unit) | GIT-28 | Alpha 7 |
 | `crates/zookeepr/tests/git_parts.rs`, `crates/zookeepr/src/changes/part.rs` (unit) | GIT-29 | Alpha 7 |
+| `crates/zookeepr/tests/git_edges.rs` | GIT-32 | Alpha 7 |
 | `crates/zookeepr/tests/cli_notes.rs`, `crates/zookeepr/src/notes/` (unit `tests` modules) | GIT-30, 31 | Alpha 7 |
 | `crates/zookeepr/tests/git_refresh_e2e.rs` | GIT-14, 15, 18 | M2.G5 |
 | `crates/zookeepr/tests/no_fs_watchers.rs` + `deny.toml` `[bans]` | GIT-17 | M2.G5; bans in M0.B7 |

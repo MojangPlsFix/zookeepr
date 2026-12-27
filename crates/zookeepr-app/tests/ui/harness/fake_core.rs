@@ -362,16 +362,16 @@ pub fn connect(driver: &mut Driver, base: &str) {
         _turn: turn,
     });
     settle(driver);
-    if counted.is_some() {
-        await_lines(driver);
+    if let Some(counter) = counted {
+        await_lines(driver, counter);
     }
-    drop(counted);
     show_usage(driver);
 }
 
-/// Waits until the window has the changed lines of the fixture's current worktree: on a busy PC a refresh may have
-/// taken the count back, and the button in the strip is as wide as its numbers.
-fn await_lines(driver: &mut Driver) {
+/// Waits until the window has the changed lines of the fixture's current worktree: the button in the strip is as wide as
+/// its numbers. A refresh that came while `counter` showed another worktree took the count back, and in a window without
+/// the focus, as the case's may be, nothing is counted: `counter` has it done again.
+fn await_lines(driver: &mut Driver, mut counter: Client) {
     let Some(Connected { core, root, .. }) = &driver.core else {
         return;
     };
@@ -394,6 +394,8 @@ fn await_lines(driver: &mut Driver) {
             "{}: no changed lines of {current}",
             driver.scenario
         );
+        counter.show(Some(&current), true);
+        counter.show(Some(&current), false);
         std::thread::sleep(POLL);
         driver.frame();
     }

@@ -1,7 +1,7 @@
 //! The actions on the files and changes of the worktree: those of the page, of the sidebar and of a file's menu.
 
 use gpui::{ClipboardItem, Context, Window};
-use zookeepr_proto::files::{Against, ChangeGroup};
+use zookeepr_proto::files::{Against, ChangeGroup, ChangeKind};
 
 use super::status::{tab_harness, tab_status};
 use super::{RootView, Session};
@@ -126,14 +126,14 @@ impl RootView {
         }
     }
 
-    /// Whether `path` stands in `group` of what is not committed.
+    /// Whether `path` stands in `group` of what is not committed, and not in conflict.
     fn in_group(&self, path: &str, group: ChangeGroup, cx: &gpui::App) -> bool {
         let files = self.files.hub.read(cx).files();
         files
             .list
             .files()
             .iter()
-            .any(|file| file.group == group && file.path == path)
+            .any(|file| file.group == group && file.path == path && file.kind != ChangeKind::Conflicted)
     }
 
     pub(super) fn file_handles(&self, id: &str, cx: &gpui::App) -> bool {
@@ -227,9 +227,7 @@ impl RootView {
             SHOW => self.open_file(path, None, true, window, cx),
             STAGE | UNSTAGE => {
                 let paths = vec![path.to_owned()];
-                self.files
-                    .hub
-                    .update(cx, |hub, cx| hub.act(cx, |files, _| files.stage(paths, id == STAGE)));
+                self.files.hub.update(cx, |hub, cx| hub.stage(paths, id == STAGE, cx));
             }
             COPY_PATH => cx.write_to_clipboard(ClipboardItem::new_string(whole)),
             COPY_RELATIVE => cx.write_to_clipboard(ClipboardItem::new_string(path.to_owned())),

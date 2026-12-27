@@ -70,7 +70,13 @@ impl Terminals {
     /// [`Terminals::send`], `app` when the app itself sends: that text is the user's, so it never waits for his
     /// line and, without Enter, is part of it.
     pub fn send_from(&self, params: &TerminalSend, app: bool) -> Result<usize, ErrorBody> {
-        self.send_checked(params, app, |_| ())
+        self.send_checked(params, app, false, |_| ())
+    }
+
+    /// The app's message that has to arrive as one: refused where its lines would each be submitted by themselves,
+    /// the program not having bracketed paste on.
+    pub fn send_whole(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
+        self.send_checked(params, true, true, |_| ())
     }
 
     /// [`Terminals::send_from`]. `checked` runs between the status check and the admission (a test
@@ -80,6 +86,7 @@ impl Terminals {
         &self,
         params: &TerminalSend,
         app: bool,
+        whole: bool,
         checked: impl FnOnce(&Entry),
     ) -> Result<usize, ErrorBody> {
         let entry = self.running_entry(&params.id)?;
@@ -91,6 +98,13 @@ impl Terminals {
         let (shown, agent) = shown_agent(&entry);
         if let Some(refused) = control::send_refusal(shown, params.force) {
             return Err(refused);
+        }
+        if whole && !bracketed && params.text.trim_end().contains(['\n', '\r']) {
+            return Err(ErrorBody::new(
+                ErrorCode::PromptUnencodable,
+                "this terminal does not take several lines as one message now: each would be submitted by itself",
+            )
+            .with_hint("send it when the agent is at its prompt"));
         }
         checked(&entry);
         let len = bytes.len();

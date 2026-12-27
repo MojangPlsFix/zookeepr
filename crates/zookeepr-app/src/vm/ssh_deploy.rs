@@ -128,6 +128,8 @@ pub(super) const NOT_WHOLE: &str =
 pub enum Answer {
     /// The program is there and becomes the bridge now.
     Ready { key: String, root: String },
+    /// The login has administrator rights on Windows; another answer follows.
+    Administrator,
     /// The script takes the program.
     Missing,
     /// The program that was sent is in place, and becomes the bridge now.
@@ -210,6 +212,7 @@ fn answer(line: &str) -> Answer {
     match (word, place()) {
         ("ready", Some((key, root))) => Answer::Ready { key, root },
         ("installed", Some((key, root))) => Answer::Installed { key, root },
+        ("administrator", _) => Answer::Administrator,
         ("missing", _) => Answer::Missing,
         ("gone", _) => Answer::Gone,
         ("damaged", _) => Answer::Damaged { bytes: rest.to_owned() },
@@ -421,6 +424,7 @@ mod tests {
         for bad in ["", "k", "k relative", "k C:", "k C:x", "k 1:\\x", "k \\x"] {
             assert!(matches!(place(bad), Answer::Unknown(_)), "{bad:?}");
         }
+        assert_eq!(answer("administrator"), Answer::Administrator);
         assert_eq!(answer("missing"), Answer::Missing);
         assert_eq!(answer("gone"), Answer::Gone);
         assert_eq!(answer("damaged 3"), Answer::Damaged { bytes: "3".into() });

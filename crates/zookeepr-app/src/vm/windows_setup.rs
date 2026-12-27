@@ -34,13 +34,15 @@ pub fn text(key: Option<&str>) -> String {
 }
 
 /// The arguments with which PowerShell has Windows ask for administrator rights and, if the user agrees, runs `text` in a
-/// window that stays.
+/// window that stays until he has read it.
 pub fn elevated(text: &str) -> [String; 4] {
     let encode = |text: &str| base64::encode(&text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
     let start = format!(
-        "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-NoExit','-ExecutionPolicy','Bypass',\
+        "Start-Process \"$PSHOME\\powershell.exe\" -Verb RunAs -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass',\
          '-EncodedCommand','{}'",
-        encode(text)
+        encode(&format!(
+            "try {{\n{text}}} catch {{ Write-Host $_ }}\nRead-Host 'Press Enter to close'"
+        ))
     );
     ["-NoProfile", "-NonInteractive", "-EncodedCommand", &encode(&start)].map(str::to_owned)
 }
@@ -48,7 +50,9 @@ pub fn elevated(text: &str) -> [String; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::server_dialog::SETUP_TOLD;
 
+    const BEGINS: &str = "# Lets your other computers connect";
     const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJ5PZfkgkVhcSJtYqNmDGFYH5PbLNZvBrNkEmSdnmMCk";
 
     /// AC-SSH-101: nothing but a key gets into what an administrator runs.
@@ -76,6 +80,9 @@ mod tests {
         }
         assert!(text(Some(&want)).contains(&format!("$key = '{want}'\n")));
         assert!(text(None).contains("$key = ''\n"));
+        // What the user is told to look for before he runs it.
+        assert!(text(None).starts_with(BEGINS));
+        assert!(SETUP_TOLD[..2].iter().all(|told| told.contains(BEGINS)));
     }
 
     #[test]
@@ -91,10 +98,10 @@ mod tests {
         let args = elevated(&text(None));
         let start = decode(&args[3]);
         let inner = start
-            .strip_prefix("Start-Process powershell -Verb RunAs ")
+            .strip_prefix("Start-Process \"$PSHOME\\powershell.exe\" -Verb RunAs ")
             .expect("asks for the rights");
         let encoded = inner.rsplit('\'').nth(1).expect("the last argument");
-        assert_eq!(decode(encoded), text(None));
+        assert!(decode(encoded).contains(&text(None)));
         // `CreateProcess` takes 32767 characters.
         assert!(args.iter().map(String::len).sum::<usize>() < 30_000);
     }

@@ -759,6 +759,12 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A program left below a PowerShell from the Store is not named: Windows starts it outside the terminal's job.
   - `--folder` through a linked path stays a folder, as `--folder` says; `project remove` and add give the git project.
   - A submodule project of alpha 5 at `.git/modules/…` stays beside the one at its top: removing it once clears it.
+  - A tracked file of gigabytes costs seconds and much memory at each look; the app's poll waits ten times as long as the last answer took.
+  - A name that is no UTF-8 is listed with `\u{fffd}` and cannot be shown or staged.
+  - `send-key ctrl+m` has no encoding.
+  - Split index together with sparse index: `git apply --cached` of git 2.98 leaves a tree entry, also without zookeepr.
+  - A reopened agent tab has a new id and cannot edit its earlier notes.
+  - Each file with a note on its old side costs one `diff --raw` of the repository per `changes.notes`.
   - nushell and tcsh give no login `PATH`: each needs a probe of its own, and tcsh has no login run with a command.
   - A wrapped wide character after a gap leaves one cell without background, underline or link after a repaint.
   - A changed core can stall the app for seconds with 160,000 pictures: only a server that was tampered with sends them, and it could as well send text.
@@ -767,6 +773,12 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - Of more than four pictures without a name on one place the lowest go: nothing tells them from the frames of an animation.
   - A clock set back makes a Windows shell's children look older than it: closing still names them, as jobs.
   - No test feeds the holder's log time to `errors::prepare`: it hands it on to `Keeper::keep`, and the service is process-wide.
+  - Windows PCs as servers (security review, 2026-12-27): an older app at that PC's desktop starts its own core where none runs, also when a
+    newer one from outside ran before. It refuses the newer state and touches nothing.
+  - Removing zookeepr from a PC takes one that runs from an unzipped folder along: nothing there tells it from what an app brought.
+  - The setup for a Windows PC, confirmed with another person's password, prepares that administrator's account, and names it at its end.
+  - A Windows server that says it is Linux between a completion and Enter gets a typed drive path sent to this computer's core: a local folder,
+    never a share.
 
 ### Alpha 8
 

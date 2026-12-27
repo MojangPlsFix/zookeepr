@@ -165,6 +165,19 @@ pub enum LineEnding {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndingChange(pub LineEnding, pub LineEnding);
 
+/// The whole of a change that has no changed line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Only {
+    /// The file's mode: whether it can be run.
+    Mode,
+    /// Whether the file ends with a newline.
+    Newline,
+    /// What a newer build names.
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     pub group: ChangeGroup,
@@ -181,6 +194,9 @@ pub struct Change {
     /// The line endings changed. With `added` and `removed` 0 and the kind [`ChangeKind::Modified`], nothing else did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endings: Option<EndingChange>,
+    /// Where no line of the file changed: what did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Only>,
 }
 
 /// By group, then by path. `more` when there are more than one answer carries.

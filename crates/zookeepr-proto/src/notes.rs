@@ -59,6 +59,11 @@ pub enum Author {
         terminal: TerminalId,
         harness: String,
     },
+    /// Left by a command that no known agent ran: not the user's words, whoever typed it. Only the app writes those.
+    Command {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terminal: Option<TerminalId>,
+    },
     #[serde(other)]
     Unknown,
 }

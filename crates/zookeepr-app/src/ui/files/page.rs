@@ -12,7 +12,7 @@ use gpui::{
     SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
     container_query, div, img, prelude::FluentBuilder as _, px,
 };
-use zookeepr_proto::files::ChangeGroup;
+use zookeepr_proto::files::{Change, ChangeGroup, ChangeKind};
 use zookeepr_proto::model::LineCount;
 
 use super::code::{self, Measure, Piece};
@@ -387,6 +387,8 @@ impl FilesPage {
             Key::File(id) if id.group == ChangeGroup::Unstaged => Some((id.path.clone(), true, "Stage", Icon::Add)),
             _ => None,
         };
+        let settled = |change: &Change| change.kind != ChangeKind::Conflicted;
+        let stage = stage.filter(|_| block.change.as_ref().is_none_or(settled));
         let stage = stage.map(|(path, stage, label, glyph)| {
             let id = format!("{id}.stage");
             let button = div()
@@ -403,8 +405,7 @@ impl FilesPage {
                 .tooltip(move |_, cx| tooltip(label, cx))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     let paths = vec![path.clone()];
-                    this.hub
-                        .update(cx, |hub, cx| hub.act(cx, |files, _| files.stage(paths, stage)));
+                    this.hub.update(cx, |hub, cx| hub.stage(paths, stage, cx));
                 }));
             ui_id(button, id)
         });

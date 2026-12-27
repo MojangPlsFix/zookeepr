@@ -187,7 +187,7 @@ impl RootView {
             _ => None,
         };
         let Some((terminal, when)) = when.and_then(|(id, when)| Some((id.parse().ok()?, when))) else {
-            self.files_notice("This agent waits for your answer first".to_owned(), cx);
+            self.files_notice(crate::vm::files::ask::WAITS.to_owned(), cx);
             return true;
         };
         self.files.hub.update(cx, |hub, cx| {

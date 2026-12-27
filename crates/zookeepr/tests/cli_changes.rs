@@ -39,7 +39,8 @@ fn status(inst: &Instance, dir: &Path) -> Value {
 
 #[test]
 fn files_and_changes_of_the_callers_worktree() {
-    let inst = git_fixture::serve(Instance::builder().git_shim());
+    // By a test's clock no git is slow, so each count is made however busy the PC is.
+    let inst = git_fixture::serve(Instance::builder().git_shim().virtual_clock());
     let repo = Repo::new(&inst.path("t").join("a"));
     let project = ok(&inst, &repo.base, &["project", "add", &s(&repo.root)])["id"].clone();
     // An app with this worktree selected. Clean, it has no line count and nothing is asked about one.

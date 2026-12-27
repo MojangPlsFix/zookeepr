@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use zookeepr_proto::files::{Change, ChangeGroup, ChangeId};
+use zookeepr_proto::files::{Change, ChangeGroup, ChangeId, ChangeKind};
 
 use super::changes;
 use super::code::Dress;
@@ -20,6 +20,8 @@ pub const BINARY: &str = "Binary file";
 pub const NO_LINES: &str = "No lines changed";
 /// Such a name is known only with marks for what it holds: nobody can ask for that file.
 pub const NOT_UTF8: &str = "The name of this file is not UTF-8, so it cannot be opened or staged here";
+/// Git would take the conflict marks in it for the resolved file.
+pub const CONFLICT: &str = "In conflict: resolve it, then run git add. It cannot be staged here";
 pub const CUT: &str = "The file is too large to show whole";
 
 /// Why `path` could not be read or staged, or `why` where its name is not the reason.
@@ -181,6 +183,13 @@ impl Block {
         {
             self.notes
                 .push(changes::endings_note(endings, changes::only_endings(of)));
+        }
+        if let Some(of) = &self.change {
+            if of.kind == ChangeKind::Conflicted && of.group != ChangeGroup::Branch {
+                self.notes.push(CONFLICT.to_owned());
+            }
+            self.notes
+                .extend(of.only.and_then(changes::only_note).map(str::to_owned));
         }
         let Some(doc) = &self.doc else {
             self.notes.push(LOADING.to_owned());
