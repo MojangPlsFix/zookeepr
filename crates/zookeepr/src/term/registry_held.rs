@@ -206,6 +206,7 @@ impl Terminals {
             session,
             info,
             program,
+            seen: Default::default(),
         });
         self.insert(Arc::clone(&entry));
         report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
