@@ -2845,6 +2845,7 @@ After the spike ([`spikes/g-win-server.md`](spikes/g-win-server.md)) he was aske
   outside. No core moves by itself. Where a login kept by Windows is missing for that reason, a hint says so, with a button.
 - **Setting up the other PC is the user's** (user: "that's not for us to do, we just provide the connection via terminal + agent"): working `ssh`,
   keys and logins. A button that prepares Windows' SSH server is welcome, last.
+- The dialog and the settings say "Servers" and "A server or PC you reach with SSH" (agent; were "Linux servers").
 - **From Linux too**, as Herdr: the app fetches Windows' program from the release and sends it. After the first version, which is Windows to
   Windows.
 

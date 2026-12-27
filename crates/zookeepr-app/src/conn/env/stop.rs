@@ -55,9 +55,28 @@ impl EnvConn {
         self.pending.retain(|_, pending| *pending != Pending::StopReady);
     }
 
+    /// Has a core that a login over the network started stop everything, to come back at once in one that this app starts
+    /// (`vm/network_login.rs`). Only for the user's click. A `core.restart` would keep the terminals, and with them what
+    /// they lack.
+    pub fn restart_here(&mut self) -> bool {
+        if self.on_server() || self.moving {
+            return false;
+        }
+        let stop = CoreStopParams {
+            resume: true,
+            for_good: true,
+            removed: false,
+        };
+        self.moving = self.request(CORE_STOP, params(stop), Pending::RestartHere);
+        self.moving
+    }
+
     /// Another app or `zookeepr core stop` ended everything here on purpose: this one does not start it again. Where it was
     /// asked for the same, it is done.
     pub(super) fn stopped_elsewhere(&mut self, removed: bool) -> Vec<Update> {
+        if self.moving {
+            return Vec::new();
+        }
         let ours = |pending: &Pending| matches!(pending, Pending::StopReady | Pending::Stop);
         if !self.pending.values().any(ours) {
             self.state.stop_elsewhere(removed);

@@ -58,8 +58,12 @@ static RUN: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 const THREAD_STACK: usize = 128 << 10;
 
 /// The environment id and path an "Add project…" path goes to (M2.P7): a WSL UNC path to its distro with the Linux
-/// path, other Windows paths to the native core, anything else to `selected` ([`crate::wsl::project_target`]).
-pub fn project_target(path: &str, selected: &str) -> (String, String) {
+/// path, other Windows paths to the native core, anything else to `selected` ([`crate::wsl::project_target`]). A
+/// `windows_server` that is selected takes every path: a drive is its own there.
+pub fn project_target(path: &str, selected: &str, windows_server: bool) -> (String, String) {
+    if windows_server {
+        return (selected.to_owned(), path.to_owned());
+    }
     crate::wsl::project_target(path, selected)
 }
 
@@ -553,11 +557,11 @@ mod tests {
     #[test]
     fn added_paths_go_to_the_environment_that_reads_them() {
         assert_eq!(
-            project_target(r"\\wsl$\Ubuntu\home\x", "native"),
+            project_target(r"\\wsl$\Ubuntu\home\x", "native", false),
             ("wsl:Ubuntu".into(), "/home/x".into())
         );
         assert_eq!(
-            project_target("/srv/repo", "wsl:Arch"),
+            project_target("/srv/repo", "wsl:Arch", false),
             ("wsl:Arch".into(), "/srv/repo".into())
         );
     }

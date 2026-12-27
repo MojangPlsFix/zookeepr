@@ -106,8 +106,17 @@ pub fn grid(cols: u16, rows: u16) -> (u16, u16) {
 }
 
 /// A folder a server names for the add-project step, as its own path. Typed here, a share or a drive path goes to the
-/// native core, whose git would open it and sign in there.
-pub fn own_path(path: &str) -> bool {
+/// native core, whose git would open it and sign in there. One that runs `windows` has drive paths, and never a share: its
+/// core completes none.
+pub fn own_path(path: &str, windows: bool) -> bool {
+    if windows {
+        let rest = match path.as_bytes() {
+            [drive, b':', b'\\' | b'/', rest @ ..] if drive.is_ascii_alphabetic() => rest,
+            [b'~', rest @ ..] => rest,
+            _ => return false,
+        };
+        return !rest.contains(&b':') && !path.contains(char::is_control);
+    }
     let absolute = path.starts_with('/') && !path.starts_with("//");
     (absolute || path.starts_with('~')) && !path.contains(|c: char| c == '\\' || c.is_control())
 }
@@ -203,7 +212,7 @@ mod tests {
     #[test]
     fn a_server_completes_only_its_own_paths() {
         for own in ["/home/u", "/", "~/src", "~"] {
-            assert!(own_path(own), "{own}");
+            assert!(own_path(own, false), "{own}");
         }
         for not in [
             r"\\evil\share",
@@ -215,7 +224,25 @@ mod tests {
             "src",
             "",
         ] {
-            assert!(!own_path(not), "{not:?}");
+            assert!(!own_path(not, false), "{not:?}");
+        }
+        for own in [r"C:\Users\u", "d:/src", "~", r"~\src", "~/src"] {
+            assert!(own_path(own, true), "{own}");
+        }
+        for not in [
+            r"\\evil\share",
+            "//evil/share",
+            r"\??\UNC\evil",
+            "/home/u",
+            "1:/x",
+            "C:",
+            "C:x",
+            r"C:\a:b",
+            "C:\\a\nb",
+            "src",
+            "",
+        ] {
+            assert!(!own_path(not, true), "{not:?}");
         }
     }
 }

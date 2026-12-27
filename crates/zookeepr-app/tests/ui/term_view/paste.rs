@@ -184,7 +184,7 @@ fn a_drop_on_a_server_is_sent_not_typed() {
             t.set_target(PasteTarget::new(
                 "ssh:build",
                 "/bin/tcsh",
-                true,
+                false,
                 None,
                 Some(Harness::Claude),
                 false,

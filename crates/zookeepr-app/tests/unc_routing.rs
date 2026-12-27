@@ -27,3 +27,25 @@ fn wsl_unc_paths_route_to_distro() {
         }
     }
 }
+
+/// AC-SSH-97: with a Windows server selected a drive or a share is that server's, and never one of this computer, also
+/// where this one has the same.
+#[test]
+fn every_path_goes_to_the_windows_server_that_is_selected() {
+    for path in [
+        r"C:\src\app",
+        "c:/src/app",
+        r"\\fileserver\share\app",
+        r"\\wsl.localhost\Ubuntu\home\u",
+        "~/src",
+        "src",
+    ] {
+        assert_eq!(
+            zookeepr_app::conn::project_target(path, "ssh:pc", true),
+            ("ssh:pc".to_owned(), path.to_owned())
+        );
+    }
+    // A Linux server has no such path.
+    let native = ("native".to_owned(), r"C:\src".to_owned());
+    assert_eq!(zookeepr_app::conn::project_target(r"C:\src", "ssh:box", false), native);
+}

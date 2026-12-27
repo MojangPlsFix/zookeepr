@@ -9,10 +9,10 @@ use std::ptr::null;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
 use windows_sys::Win32::Security::{
-    ACL, CreateRestrictedToken, GetLengthSid, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, LUA_TOKEN, PSID,
-    SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL,
-    TOKEN_DUPLICATE, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_OWNER, TOKEN_QUERY, TokenDefaultDacl,
-    TokenIntegrityLevel, TokenOwner,
+    ACL, CheckTokenMembership, CreateRestrictedToken, GetLengthSid, GetSecurityDescriptorDacl,
+    GetSecurityDescriptorOwner, LUA_TOKEN, PSID, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+    TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL,
+    TOKEN_OWNER, TOKEN_QUERY, TokenDefaultDacl, TokenIntegrityLevel, TokenOwner,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use zookeepr_proto::layout::{Env, Platform};
@@ -32,6 +32,23 @@ pub fn sys_start_detached(_unit: &str, caller: &Env, cmd: &DaemonCommand) -> Res
     let token = plain_token()
         .map_err(|err| io::Error::new(err.kind(), format!("cannot give up the administrator rights: {err}")))?;
     spawn_detached(cmd, Some(&token))
+}
+
+/// Whether a login over the network started this process: its token is in the group NETWORK, also a filtered one. One that
+/// cannot be asked counts as the desktop's.
+pub fn sys_from_network() -> bool {
+    /// `NT AUTHORITY\\NETWORK`.
+    const NETWORK: &str = "S-1-5-2";
+    let mut network: PSID = std::ptr::null_mut();
+    // SAFETY: the text is NUL-terminated; `network` gets a LocalAlloc'ed SID that `Local` frees.
+    if unsafe { ConvertStringSidToSidW(wide(std::ffi::OsStr::new(NETWORK)).as_ptr(), &raw mut network) } == 0 {
+        return false;
+    }
+    let _free = acl::Local(network);
+    let mut member = 0;
+    // SAFETY: no token stands for this thread's own; a valid SID and a writable BOOL.
+    let asked = unsafe { CheckTokenMembership(std::ptr::null_mut(), network, &raw mut member) };
+    asked != 0 && member != 0
 }
 
 /// [`sys_start_detached`] starts no services.

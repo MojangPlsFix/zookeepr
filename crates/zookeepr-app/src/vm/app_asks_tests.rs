@@ -78,7 +78,11 @@ fn an_agent_reads_no_word_of_a_server() {
     for kept in [Kept::Refused(FORGED.into()), Kept::NoLink(End::Failed(FORGED.into()))] {
         assert!(!not_removed(&server(), &kept).message.contains("curl"), "{kept:?}");
     }
-    assert!(not_removed(&server(), &Kept::Own).message.contains("--uninstall"));
+    assert!(
+        not_removed(&server(), &Kept::Own)
+            .message
+            .contains("uninstall it there")
+    );
 }
 
 #[test]

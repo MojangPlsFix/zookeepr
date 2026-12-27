@@ -630,6 +630,8 @@ impl Builder<'_> {
                             server_state::Act::Remove
                             | server_state::Act::Disconnect
                             | server_state::Act::KeepRunning
+                            | server_state::Act::RestartHere
+                            | server_state::Act::Read
                             | server_state::Act::Copy(_) => return None,
                         })
                     });
