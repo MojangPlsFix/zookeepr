@@ -3208,6 +3208,8 @@ From the second review: what an agent brought to the front took the user's next 
 
 Both stood under the icon font's general π (`md-pi`, `md-pi_box`), which neither uses. Their assets are now drawn after the marks on
 https://pi.dev and https://omp.sh, in one colour like every chrome icon, as OpenCode's is; amends D28. The website uses the same outlines.
+All other marks were then held against the originals: Windows had the slanted one from before Windows 11 and is drawn as four squares now.
+Claude, OpenAI, Copilot, OpenCode, Ubuntu, Arch and Tux were right.
 
 ## Which forms of a restriction count (agent, 2026-12-27)
 

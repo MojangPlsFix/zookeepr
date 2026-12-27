@@ -5,8 +5,8 @@
 //! Font Mono glyphs the spec names (codicons, devicons, Font Logos, Font Awesome, Material Design; licences in
 //! `licenses/symbols-nerd-font/`), exported by [`glyph_svg`], so their shapes and placement are those of the
 //! codepoints: the view box is the font's 2048-unit em square with the baseline at the ascent, which is where the
-//! glyph sat in an `icon` px line box. The marks of Pi, omp and OpenCode are in no font: their assets are drawn by
-//! hand in the same box. A glyph the user picks for a project or group (D31: the curated set or the
+//! glyph sat in an `icon` px line box. The marks of Pi, omp and OpenCode are in no font, nor is today's of Windows:
+//! their assets are drawn by hand in the same box. A glyph the user picks for a project or group (D31: the curated set or the
 //! Custom search) is drawn the same way from the embedded font at runtime ([`glyph_path`]). The font itself stays
 //! the fallback only for text programs produce (terminal cells, titles). No GPUI here: `ui::icons` serves these
 //! bytes as GPUI's asset source and paints them.
@@ -88,7 +88,8 @@ icons! {
     Shell = "shell", '\u{ea85}';
     /// The Copilot usage provider.
     Copilot = "copilot", '\u{ec1e}';
-    EnvWindows = "env_windows", '\u{e70f}';
+    /// Windows' mark since Windows 11, four squares; the font has the slanted one before it.
+    EnvWindows = "env_windows";
     EnvUbuntu = "env_ubuntu", '\u{f31b}';
     EnvLinux = "env_linux", '\u{f17c}';
     EnvArch = "env_arch", '\u{f303}';
