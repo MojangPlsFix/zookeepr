@@ -5,7 +5,7 @@ use zookeepr_proto::files::{Against, ChangeGroup, ChangeKind};
 
 use super::status::{tab_harness, tab_status};
 use super::{RootView, Session};
-use crate::ui::file_manager;
+use crate::ui::file_manager::{self, OpenFile};
 use crate::ui::files::page;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::{changes, tree};
@@ -236,25 +236,47 @@ impl RootView {
             }
             COPY_PATH => cx.write_to_clipboard(ClipboardItem::new_string(whole)),
             COPY_RELATIVE => cx.write_to_clipboard(ClipboardItem::new_string(path.to_owned())),
-            OPEN_EDITOR | REVEAL => {
+            OPEN_EDITOR => self.open_in_editor(env, path, whole, cx),
+            REVEAL => {
                 let conn = self.session.as_ref().map(Session::env);
                 let root = conn.and_then(super::paste::automount_root);
                 let folder = match tree::parent(path) {
                     "" => whole.strip_suffix(path).unwrap_or(&whole).to_owned(),
-                    parent => self.whole_path(parent, cx).map_or(whole.clone(), |(_, whole)| whole),
+                    parent => self.whole_path(parent, cx).map_or(whole, |(_, whole)| whole),
                 };
-                let result = if id == REVEAL {
-                    file_manager::open(cx, &env, folder.trim_end_matches('/'), root)
-                } else {
-                    file_manager::open_file(cx, &env, &whole, root)
-                };
-                if let Err(why) = result {
+                if let Err(why) = file_manager::open(cx, &env, folder.trim_end_matches('/'), root) {
                     self.files_notice(why, cx);
                 }
             }
             GIVE => self.give(path, window, cx),
             _ => {}
         }
+    }
+
+    /// Opens the file in the user's editor, looked for now, at the line he has before him.
+    fn open_in_editor(&mut self, env: String, path: &str, whole: String, cx: &mut Context<Self>) {
+        let line = self.files_line(path, cx);
+        let conn = self.session.as_ref().map(Session::env);
+        let root = conn.and_then(super::paste::automount_root).map(str::to_owned);
+        let folder = self.whole_path("", cx).map(|(_, folder)| folder).unwrap_or_default();
+        let setting = super::files::editor_setting(cx).to_owned();
+        let looked = file_manager::find(cx, setting);
+        cx.spawn(async move |this, cx| {
+            let found = looked.await;
+            this.update(cx, |this, cx| {
+                let file = OpenFile {
+                    env: &env,
+                    folder: &folder,
+                    path: &whole,
+                    automount_root: root.as_deref(),
+                    line,
+                };
+                if let Err(why) = file_manager::open_file(cx, &file, found) {
+                    this.files_notice(why, cx);
+                }
+            })
+        })
+        .detach();
     }
 
     /// The environment of the current worktree and the whole path of `relative` in it.
@@ -296,6 +318,7 @@ impl RootView {
 
     pub(super) fn open_file_menu(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.files.menu = Some(path.clone());
+        self.look_for_editor(cx);
         let items = self.menu_items(MENU, cx);
         // Opening it forgets the file of the one before.
         self.open_palette(Palette::open(Mode::Commands, items), window, cx);
@@ -319,6 +342,15 @@ impl RootView {
             super::comment_actions::DONE => self.comment_is_done(cx),
             _ => false,
         });
+        let texts = self
+            .file_target(cx)
+            .is_some_and(|path| crate::open_plan::for_editor(&path));
+        if let Some(editor) = self.editor().filter(|_| texts)
+            && let Some(item) = items.iter_mut().find(|item| item.id == OPEN_EDITOR)
+        {
+            item.title = format!("Open in {}", crate::ui::files::plain(&editor.name)).into();
+            item.keywords = Some("editor".into());
+        }
     }
 
     /// `Compare with`: the usual base first, then the other branches.

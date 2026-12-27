@@ -6,6 +6,7 @@
 use std::time::Instant;
 
 use gpui::{AnyWindowHandle, Entity, HeadlessAppContext};
+use zookeepr_app::ui::file_manager;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::tray::{self, TrayApp};
 use zookeepr_app::ui::window::AppConfig;
@@ -84,7 +85,10 @@ fn open() -> Tray {
                 envs: vec![spec],
                 options: tray_options,
                 icon: None,
-                open: Box::new(|_, _| unreachable!("no case here opens a folder")),
+                desktop: file_manager::Desktop {
+                    open: Box::new(|_| unreachable!("no case here opens a folder")),
+                    find: std::sync::Arc::new(|_| Ok(None)),
+                },
                 config,
             },
         )

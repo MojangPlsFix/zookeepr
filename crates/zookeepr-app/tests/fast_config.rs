@@ -205,6 +205,7 @@ fn mutators() -> Vec<Mutator> {
                 command: ["npm", "run", "dev"].map(str::to_owned).to_vec(),
             });
         }),
+        (Section::Files, |c| c.files.editor = "code -n".to_owned()),
         (Section::Resume, |c| c.resume.enabled = false),
         (Section::Resume, |c| c.resume.max_parallel_agents = 7),
         (Section::Agents, |c| c.agents.codex_no_daemon = CodexNoDaemon::On),

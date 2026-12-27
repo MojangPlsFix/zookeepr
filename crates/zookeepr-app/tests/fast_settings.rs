@@ -68,6 +68,7 @@ fn page_with(text: &str, servers: &[ServerRow]) -> Page {
         keymap: &keymap,
         version: &version(),
         about: &about(),
+        editor: Some("Zed"),
     })
 }
 
@@ -222,7 +223,7 @@ fn every_row_is_in_a_category_and_found_by_its_title() {
             ("logs.open", "logs.open", "settings.control:logs.open"),
         ]
     );
-    assert_eq!(page.sections[3].rows[0].id, "skills.open", "first of Agents");
+    assert_eq!(page.sections[4].rows[0].id, "skills.open", "first of Agents");
 }
 
 /// AC-CONFIG-16: a search goes by title, explanation, category, action and keys, in any case, as one run.
@@ -688,4 +689,23 @@ fn a_long_path_is_cut_in_its_middle() {
     assert_eq!(cut_middle("/bin/bash", 8), "/b…/bash");
     assert_eq!(cut_middle("C:\\äöü\\ßßß\\pwsh.exe", 13), "C:\\ä…pwsh.exe");
     assert_eq!(cut_middle("abc", 0), "…");
+}
+
+/// AC-FILES-38: automatic names what it found; a program is typed with its options.
+#[test]
+fn the_editor_is_found_or_typed() {
+    let cells = |text| labels(row(&page(text), "files.editor")).join("|");
+    assert_eq!(cells(""), "Automatic: Zed|Program");
+    assert_eq!(cells("[files]\neditor = \"code -n\"\n"), "Automatic: Zed|code -n");
+    let typed = |text: &str| entered("files.editor", "code", text);
+    assert_eq!(typed(" gvim -f "), Ok(set("files.editor", "gvim -f")));
+    assert_eq!(typed(""), Ok(set("files.editor", "")));
+    assert_eq!(typed("a 'b"), Err("It has a quote that is not closed".to_owned()));
+    assert_eq!(
+        typed("bin/code"),
+        Err("It must be the name of a program or its whole path".to_owned())
+    );
+    let wrong = check("[files]\neditor = \"./x\"\n", &Config::default(), &[]).expect("parses");
+    assert_eq!(wrong.config.files.editor, "");
+    assert_eq!(wrong.problems.len(), 1);
 }

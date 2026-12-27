@@ -26,7 +26,7 @@ pub struct Program {
 /// `line` as a program and its arguments: split at white space, with a part in single or double quotes kept whole.
 /// Nothing else has a meaning, as no shell reads it: not `$`, `~` or `|`, nor the `\` of a Windows path. `None` when a
 /// quote is not closed.
-fn split(line: &str) -> Option<Vec<String>> {
+pub(crate) fn split(line: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut quote = None;

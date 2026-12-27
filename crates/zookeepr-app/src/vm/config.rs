@@ -25,7 +25,7 @@ mod edit;
 pub mod keys;
 mod load;
 mod notice;
-mod programs;
+pub(crate) mod programs;
 pub mod servers;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
@@ -370,6 +370,14 @@ pub struct Usage {
     pub copilot: UsageProvider,
 }
 
+/// `[files]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Files {
+    /// The program files open in, with its arguments ([`crate::editor_plan`]); empty for the one found.
+    pub editor: String,
+}
+
 /// `[ui]` (D27).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -407,6 +415,7 @@ pub struct Config {
     pub servers: BTreeMap<String, servers::Entry>,
     /// The user's own programs, in file order.
     pub programs: Vec<Program>,
+    pub files: Files,
     pub resume: Resume,
     pub agents: Agents,
     pub notify: Notify,
@@ -427,6 +436,7 @@ pub enum Section {
     Environments,
     Servers,
     Programs,
+    Files,
     Resume,
     Agents,
     Notify,
@@ -438,7 +448,7 @@ pub enum Section {
 
 impl Section {
     /// Every section in file order.
-    pub const ALL: [Section; 14] = [
+    pub const ALL: [Section; 15] = [
         Section::App,
         Section::Terminal,
         Section::Shell,
@@ -446,6 +456,7 @@ impl Section {
         Section::Environments,
         Section::Servers,
         Section::Programs,
+        Section::Files,
         Section::Resume,
         Section::Agents,
         Section::Notify,
@@ -465,6 +476,7 @@ impl Section {
             Section::Environments => "environments",
             Section::Servers => "servers",
             Section::Programs => "programs",
+            Section::Files => "files",
             Section::Resume => "resume",
             Section::Agents => "agents",
             Section::Notify => "notify",
@@ -595,6 +607,7 @@ impl Config {
                 Section::Environments => self.environments != new.environments,
                 Section::Servers => self.servers != new.servers,
                 Section::Programs => self.programs != new.programs,
+                Section::Files => self.files != new.files,
                 Section::Resume => self.resume != new.resume,
                 Section::Agents => self.agents != new.agents,
                 Section::Notify => self.notify != new.notify,

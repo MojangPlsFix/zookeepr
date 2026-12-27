@@ -51,6 +51,7 @@ fn ac_config_15_one_category_is_in_view() {
                     "General",
                     "Terminal",
                     "Environments",
+                    "Files and changes",
                     "Agents",
                     "Usage",
                     "Log",
@@ -312,7 +313,14 @@ fn fits(scenario: &str, sizes: &[(f32, f32)], beside: bool) {
             .size(size.0, size.1)
             .backend(Backend::NoGpu)
             .open();
-        for title in ["General", "Terminal", "Environments", "Log", "Keyboard shortcuts"] {
+        for title in [
+            "General",
+            "Terminal",
+            "Environments",
+            "Files and changes",
+            "Log",
+            "Keyboard shortcuts",
+        ] {
             show(&mut d, title);
             let what = format!("{scenario} {title} {size:?}");
             let shot = d.capture();
@@ -337,7 +345,7 @@ fn ac_config_13_every_control_is_whole_in_the_narrowest_page() {
         || {
             for (page, categories) in [
                 (124.0, &["General", "Terminal", "Environments", "Agents"][..]),
-                (124.0, &["Usage", "Log", "Keyboard shortcuts"]),
+                (124.0, &["Files and changes", "Usage", "Log", "Keyboard shortcuts"]),
                 (271.0, &["General", "Terminal"]),
             ] {
                 let mut d = Scenario::new("s-rail-settings")

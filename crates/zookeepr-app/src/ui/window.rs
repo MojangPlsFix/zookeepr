@@ -773,7 +773,7 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
                 envs,
                 options: window_options,
                 icon: icon.map(|icon| Box::new(icon) as Box<dyn tray_sys::Icon>),
-                open: Box::new(crate::open_path::open),
+                desktop: crate::open_path::desktop(),
                 config,
             },
         );

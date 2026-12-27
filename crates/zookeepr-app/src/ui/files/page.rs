@@ -105,6 +105,8 @@ pub struct FilesPage {
     measure: Option<Measure>,
     /// Where the pointer is on the code.
     pointer: Option<Point<Pixels>>,
+    /// Something is open over the page.
+    pub covered: bool,
     /// The lines a comment is to be on, while the pointer chooses them.
     lining: Option<Lining>,
     /// Where comments are written, and for which box.
@@ -157,6 +159,7 @@ impl FilesPage {
             scroll: Scroll::default(),
             measure: None,
             pointer: None,
+            covered: false,
             lining: None,
             field,
             boxed: None,
@@ -317,6 +320,15 @@ impl FilesPage {
     }
 
     // The pointer on the code.
+
+    /// The line of file `path` under the pointer, else the first in sight.
+    pub fn line_of(&self, path: &str, cx: &App) -> Option<u32> {
+        let view = self.hub.read(cx).files().view()?;
+        let top = self.scroll.viewport().top();
+        let at = self.pointer.map(|at| f32::from(at.y - top));
+        at.and_then(|y| view.line_below(path, y))
+            .or_else(|| view.line_below(path, 0.0))
+    }
 
     /// The place in the text at `at` (window px); beside the code, the nearest in the same line.
     fn pos_at(&self, at: Point<Pixels>, window: &Window, cx: &App) -> Option<crate::vm::files::view::Pos> {
@@ -638,6 +650,10 @@ impl FilesPage {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         moved.update(cx, |page, cx| {
+                            // Under a menu it stays where that was opened.
+                            if page.covered {
+                                return;
+                            }
                             page.point(bounds.contains(&event.position).then_some(event.position), cx);
                             if page.selecting || page.lining.is_some() {
                                 page.drag(event, window, cx);

@@ -1,7 +1,12 @@
 //! What a hand does to the files: a pointer that travels to a button over code and rows, a press and its release between two
 //! frames, and a user who goes on typing while the page is taken away. AC-FILES-33 to 36.
 
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px};
+use zookeepr_app::editor_plan::{Here, Start, find};
+use zookeepr_app::ui::file_manager::{self, Desktop};
+use zookeepr_app::vm::remove::HostOs;
 
 use super::live::Repo;
 use crate::conn::{App, Home};
@@ -308,4 +313,71 @@ fn what_an_agent_leaves_does_no_harm() {
     let told = repo.app.read(|r, _| r.notice().map(|notice| notice.text.clone()));
     let told = told.expect("a refusal");
     assert!(told.contains("is a program") && !told.contains('\u{202e}'), "{told:?}");
+}
+
+/// AC-FILES-38: the menu names the editor, which opens the file at the line that stood under the pointer when the menu
+/// opened, else at the top; a picture goes to its own program.
+#[test]
+fn ac_files_38_a_file_opens_in_the_editor_at_its_line() {
+    let mut repo = Repo::start(true);
+    std::fs::write(repo.dir.join("p.png"), "no picture").expect("a file");
+    let opened: Rc<RefCell<Vec<Start>>> = Rc::default();
+    let record = opened.clone();
+    let desktop = Desktop {
+        open: Box::new(move |start| {
+            record.borrow_mut().push(start.clone());
+            Ok(())
+        }),
+        find: Arc::new(|setting| {
+            let program = if cfg!(windows) { r"C:\x\Code.exe" } else { "/x/code" };
+            let here = Here {
+                host: HostOs::from_os(std::env::consts::OS),
+                var: &|_| None,
+                runs: &|path| path == program,
+            };
+            assert_eq!(setting, "");
+            find(program, &here)
+        }),
+    };
+    repo.app.driver.cx.update(|cx| file_manager::install(cx, desktop));
+    repo.changes();
+    open(&mut repo);
+    // The app looks for the editor as it starts, which was before this one was there, and with every menu.
+    repo.app.driver.hover("changes.row:unstaged/a.txt");
+    repo.app.driver.click("changes.row:unstaged/a.txt.more").keys("escape");
+    let start = |repo: &mut Repo, row: &str| {
+        let want = opened.borrow().len() + 1;
+        repo.app.driver.type_text(row).keys("enter");
+        repo.wait("the program", |_| opened.borrow().len() == want);
+        opened.borrow().last().cloned().expect("one")
+    };
+    let path = repo.dir.join("a.txt").to_str().expect("UTF-8").to_owned();
+    let at = |line: u32| ["-g".to_owned(), format!("{path}:{line}")];
+
+    // The rows are a gap, then the lines 2 to 4, then the old line 5 and the new one.
+    let on = line(&mut repo, 3.5, 200.0);
+    crate::splitter::move_to(&mut repo.app.driver, on, false);
+    let under = repo.app.read(|r, cx| r.files_line("a.txt", cx)).expect("a line");
+    assert!(under > 1, "{under}");
+    repo.app.driver.keys("ctrl-shift-p");
+    let menu = (on.0, on.1 + 40.0);
+    crate::splitter::move_to(&mut repo.app.driver, menu, false);
+    assert_eq!(start(&mut repo, "Open in VS Code").args, at(under));
+
+    repo.app.driver.hover("changes.row:unstaged/a.txt");
+    repo.app.driver.click("changes.row:unstaged/a.txt.more");
+    let top = start(&mut repo, "Open in VS Code");
+    assert_eq!(
+        top.args,
+        at(repo.app.read(|r, cx| r.files_line("a.txt", cx)).expect("a line"))
+    );
+    assert!(top.args[1] != at(under)[1], "{top:?}");
+
+    repo.app.driver.click("files.side.files");
+    repo.wait("the files", |a| a.driver.layout().has_id("files.tree.row:p.png"));
+    repo.app.driver.click("files.tree.row:p.png");
+    repo.wait("the page", |a| a.driver.layout().has_id("page.more"));
+    repo.app.driver.click("page.more");
+    let own = start(&mut repo, "Open file in editor");
+    assert!(own.program != top.program && own.args.len() == 1, "{own:?}");
 }

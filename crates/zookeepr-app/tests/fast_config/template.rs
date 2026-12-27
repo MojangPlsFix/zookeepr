@@ -128,6 +128,7 @@ fn defaults_match_plan_sketch() {
     assert!(c.usage.claude.enabled && c.usage.claude.poll && c.usage.claude.statusline);
     assert!(c.usage.codex.enabled && c.usage.copilot.enabled);
     assert!(!c.ui.reduce_motion);
+    assert_eq!(c.files.editor, "");
     assert!(c.keys.is_empty());
     assert_eq!(c.log.level, "info");
 }
@@ -143,7 +144,7 @@ fn section_names_are_exactly_the_top_level_keys() {
     names.sort();
     keys.sort();
     assert_eq!(names, keys);
-    assert_eq!(Section::ALL.len(), 14);
+    assert_eq!(Section::ALL.len(), 15);
 }
 
 #[test]

@@ -80,7 +80,7 @@ pub struct Section {
 pub const SHORTCUTS: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ABOUT: &str = "Choose a shortcut, then press the new keys. Escape cancels.";
 
-pub const SECTIONS: [Section; 6] = [
+pub const SECTIONS: [Section; 7] = [
     Section {
         title: "General",
         items: &[
@@ -198,6 +198,15 @@ pub const SECTIONS: [Section; 6] = [
                 name: ADD_TITLE,
             }),
         ],
+    },
+    Section {
+        title: "Files and changes",
+        items: &[entry(
+            "files.editor",
+            "Editor for files",
+            "The program \"Open in\" starts, with its options; {path} and {line} can stand in them. Automatic takes VS Code, \
+             Cursor, Zed or Sublime Text, if installed.",
+        )],
     },
     Section {
         title: "Agents",

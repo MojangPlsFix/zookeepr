@@ -58,7 +58,7 @@ const STARTS_PROGRAMS: [&str; 10] = [
 
 /// The real file manager, tray, notifications and setup of this PC as a server: only `ui/window.rs` hands them to the app.
 const DESKTOP: [&str; 4] = [
-    "open_path::open",
+    "open_path::desktop",
     "tray_sys::start(",
     "Toasts::platform(",
     "windows_setup::here",

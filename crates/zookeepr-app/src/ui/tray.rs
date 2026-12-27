@@ -106,7 +106,7 @@ pub struct Launch {
     /// The shown tray icon, removed when the app quits. `None` with no host.
     pub icon: Option<Box<dyn Icon>>,
     /// What starts the file manager ([`file_manager`]).
-    pub open: file_manager::Open,
+    pub desktop: file_manager::Desktop,
     /// `config.toml` and the WSL distros, installed as the app's [`AppConfig`] global before the root exists.
     /// The cores get its `core.settings`; a window gaining focus reloads it when the file changed (AC-PROTO-46).
     pub config: AppConfig,
@@ -159,12 +159,12 @@ impl TrayApp {
             envs,
             options,
             icon,
-            open,
+            desktop,
             config,
             ..
         } = launch;
         cx.set_global(config);
-        file_manager::install(cx, open);
+        file_manager::install(cx, desktop);
         follow_os_motion(cx);
         // GPUI quits when the last window closes on Windows and Linux (`QuitMode::Default`); here the lifecycle
         // decides: tray-only with a host, quit without one (D12).
