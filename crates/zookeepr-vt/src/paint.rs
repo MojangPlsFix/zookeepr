@@ -5,7 +5,7 @@
 //! A paint is meant for a terminal of the source's size, freshly created: the app discards its mirror on
 //! `PAINT_BEGIN` and creates a new one at the painted size. Soft wraps are kept so that the viewer reflows like the
 //! source on its next resize. Pictures go along as their stamps (`graphics.rs`): each is placed again at its row while
-//! that row is painted, less the rows that are not painted.
+//! that row is painted, less the rows that are not painted. A shell's prompts keep their marks.
 //!
 //! Derived from herdr-core crates/ghostty-vt/src/lib.rs (`paint`, `paint_with_reflow`, `continues_wrap`,
 //! `format_with`, `strip`, `alloc_call`) and crates/herdr-core/src/viewers.rs (`first_paint`, `paint_state`),
@@ -179,14 +179,19 @@ fn paint(t: View, history: History) -> Result<(Vec<u8>, u32), Error> {
             (last.0, available - 1)
         };
         if from < available {
-            // The text through the row a picture starts in, the picture, and on from the next row.
+            // The text through the row a picture starts in or a prompt stands in, the picture, and on from the next row.
             let mut start = Some(from);
             let stamps = stamps.insert(Stamps::of(t, from)?);
-            for row in stamps.rows_before(available) {
+            let mut apart = stamps.rows_before(available);
+            apart.extend((from..available).filter(|&y| grid.prompt(y).is_some()));
+            apart.sort_unstable();
+            apart.dedup();
+            for row in apart {
                 let Some(from) = start else { break };
                 out.extend(t.text(from, (last.0, row))?);
                 out.extend_from_slice(b"\x1b[0m\x1b7\r");
                 stamps.put(&mut out, row);
+                out.extend_from_slice(prompt_mark(grid, row));
                 out.extend_from_slice(b"\x1b8");
                 let next = row + 1;
                 start = (next <= end.1).then_some(next);
@@ -223,6 +228,12 @@ fn paint(t: View, history: History) -> Result<(Vec<u8>, u32), Error> {
         None => Stamps::of(t, available)?,
     };
     stamps.put_on_screen(&mut out, available);
+    let marks = (0..u32::from(rows)).map(|y| (y + 1, prompt_mark(grid, available + y)));
+    for (row, mark) in marks.filter(|(_, mark)| !mark.is_empty()) {
+        out.extend_from_slice(format!("\x1b7\x1b[{row};1H").as_bytes());
+        out.extend_from_slice(mark);
+        out.extend_from_slice(b"\x1b8");
+    }
     let top = t.grid_ref(0, available);
     if let Some((start, end)) = top.zip(t.grid_ref(last.0, available + last.1)) {
         let screen = if grid.parts(available, available + last.1).len() == 1 {
@@ -258,6 +269,16 @@ fn paint(t: View, history: History) -> Result<(Vec<u8>, u32), Error> {
         out.extend_from_slice(format!("\x1b]2;{title}\x1b\\").as_bytes());
     }
     Ok((out, history_lines))
+}
+
+/// What marks the cursor's row as one of a shell's prompt, if row `y` is, for the jumps from prompt to prompt; what follows is
+/// output again, and nothing is printed.
+fn prompt_mark(grid: Rows, y: u32) -> &'static [u8] {
+    match grid.prompt(y) {
+        Some(false) => b"\x1b]133;P;k=i\x1b\\\x1b]133;D\x1b\\",
+        Some(true) => b"\x1b]133;P;k=c\x1b\\\x1b]133;D\x1b\\",
+        None => b"",
+    }
 }
 
 /// The text from `start` to `end`.
