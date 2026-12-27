@@ -176,6 +176,7 @@ fn next_record_marks_unclean_and_keeps_foreign_keys() {
 
 fn rec(n: u32, state: TermState, retry: Option<Retry>) -> TerminalRec {
     TerminalRec {
+        line_unfinished: false,
         id: TerminalId::from_u32(n),
         worktree: EnvPath("/w".to_owned()),
         kind: TermKind::Shell,

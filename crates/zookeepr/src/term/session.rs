@@ -541,6 +541,9 @@ impl Session {
         let admitted = self.send(bytes);
         let mut emptied = false;
         if admitted.is_ok() {
+            if line != state.line {
+                signals.typed();
+            }
             emptied = state.line.unfinished() && !line.unfinished();
             state.line = line;
             if submitted {

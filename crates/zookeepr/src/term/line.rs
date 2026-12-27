@@ -55,6 +55,11 @@ impl Line {
         *self = Line::default();
     }
 
+    /// The line holds something that nobody counted.
+    pub fn unknown(&mut self) {
+        self.blind = true;
+    }
+
     /// Text put into the line without Enter.
     pub fn text(&mut self, chars: usize) {
         self.apply(Edit::Text(u32::try_from(chars).unwrap_or(u32::MAX)));

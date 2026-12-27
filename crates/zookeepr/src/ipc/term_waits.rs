@@ -62,6 +62,7 @@ pub fn deliver<T>(
     shared: &Shared,
     client: ClientId,
     id: &TerminalId,
+    from: Option<&TerminalId>,
     mut attempt: impl FnMut() -> Result<T, ErrorBody>,
 ) -> Result<T, ErrorBody> {
     let held = control::held_refusal();
@@ -71,7 +72,9 @@ pub fn deliver<T>(
         return first;
     }
     let signals = shared.terminals.signals(id)?;
-    let _watching = signals.watch(None);
+    let _watching = signals.watch_line();
+    // Shown in the app while it waits.
+    let _named = shared.terminals.holding(id, from)?;
     tracing::debug!(terminal = %id, "{HELD}");
     until(shared, client, id, SEND_HOLD_S, |timed_out| {
         if !shared.terminals.unfinished_line(id) {

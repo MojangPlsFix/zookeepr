@@ -7,6 +7,7 @@ use super::*;
 
 fn info(harness: Option<&str>, status: Option<StatusView>) -> TerminalInfo {
     TerminalInfo {
+        held: Vec::new(),
         id: TerminalId::from_u32(1),
         title: "claude".into(),
         env: "native".into(),

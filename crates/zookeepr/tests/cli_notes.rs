@@ -323,6 +323,26 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
     set.reads("and beta");
     assert!(notes(&set.inst, &root).iter().all(|n| n.2 == "sent"));
 
+    // Never into a line the user is typing: it would be sent with the notes.
+    set.users(1, 1, "and this");
+    let stream = set.app.attach(&set.agent, 80, 24, false);
+    set.app.until_painted(stream);
+    set.app.input(stream, b"half");
+    set.reads("half");
+    let refused = set.send("now");
+    assert_eq!(code_of(&refused), "busy");
+    let Reply::Err(refused) = refused else { unreachable!() };
+    assert_eq!(
+        refused.message,
+        "You have started typing in this agent. Send or clear that first."
+    );
+    assert_eq!(drafts(&set.inst, &root), 1);
+    set.app.input(stream, b"\x15");
+    let Reply::Ok(_) = set.send("now") else {
+        panic!("his line is empty again")
+    };
+    set.reads("and this");
+
     // Explain: a request the agent can follow, through the same way.
     let params = json!({"worktree": set.worktree, "terminal": set.agent, "against": {"branch": "main"}});
     set.app.ok("changes.explain", params);

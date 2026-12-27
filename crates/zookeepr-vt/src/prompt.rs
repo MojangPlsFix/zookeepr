@@ -1,0 +1,55 @@
+//! What a shell's marks (OSC 133) say about the place of the cursor.
+
+use crate::wraps::Rows;
+use crate::{Error, Terminal};
+
+/// The most rows of one prompt and what is typed at it that are walked.
+const PROMPT_ROWS: u32 = 64;
+
+impl Terminal {
+    /// Where the cursor stands in a prompt that a shell marked, on the main screen: whether no cell of what is typed
+    /// there holds text. `None` anywhere else: a command runs, a program draws, or the shell marks nothing.
+    ///
+    /// Only cells printed after a live `OSC 133;B` count as typed ones; a repaint keeps the marks of the rows alone.
+    pub fn prompt_input_empty(&self) -> Result<Option<bool>, Error> {
+        if self.is_alt_screen()? {
+            return Ok(None);
+        }
+        let (cols, rows) = self.size()?;
+        let rows_of = Rows {
+            terminal: self.raw_terminal(),
+            cols,
+        };
+        let history = u32::try_from(self.scrollback_rows()?).unwrap_or(u32::MAX);
+        let cursor = history.saturating_add(u32::from(self.cursor()?.1));
+        let mut at = cursor;
+        // Up to the row that starts the prompt: what goes on with it is marked so, or holds typed text.
+        loop {
+            match rows_of.prompt(at) {
+                Some(false) => break,
+                Some(true) => {}
+                None if rows_of.typed(at) => {}
+                None => return Ok(None),
+            }
+            if at == 0 || cursor - at >= PROMPT_ROWS {
+                return Ok(None);
+            }
+            at -= 1;
+        }
+        let end = history.saturating_add(u32::from(rows));
+        Ok(Some(!(at..end).any(|y| rows_of.typed(y))))
+    }
+
+    /// Whether a shell marked a prompt on the screen shown or in its scrollback.
+    pub fn has_prompts(&self) -> Result<bool, Error> {
+        let (cols, rows) = self.size()?;
+        let rows_of = Rows {
+            terminal: self.raw_terminal(),
+            cols,
+        };
+        let history = u32::try_from(self.scrollback_rows()?).unwrap_or(u32::MAX);
+        let end = history.saturating_add(u32::from(rows));
+        // The latest prompt is near the end.
+        Ok((0..end).rev().any(|y| rows_of.prompt(y).is_some()))
+    }
+}

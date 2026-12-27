@@ -7,6 +7,7 @@ const LIMITS: ClosedLimits = ClosedLimits { tabs: 3, days: 7 };
 
 fn rec(n: u32, kind: TermKind, argv: &[&str]) -> TerminalRec {
     TerminalRec {
+        line_unfinished: false,
         id: TermId::from_u32(n),
         worktree: EnvPath("/w".into()),
         kind,

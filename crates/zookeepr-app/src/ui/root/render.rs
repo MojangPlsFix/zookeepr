@@ -189,7 +189,9 @@ impl RootView {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
         }
-        .children(self.zoom_pill(window, cx));
+        .children(self.zoom_pill(window, cx))
+        // A message that waits for the line typed here.
+        .children(visible.and_then(|info| self.held_note(&info.held, window, cx)));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
             body.flex()

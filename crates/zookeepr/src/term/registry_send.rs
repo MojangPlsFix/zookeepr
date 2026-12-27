@@ -9,13 +9,32 @@ use zookeepr_proto::model::{Shown, TermState};
 use zookeepr_proto::msg::{RejectReason, TerminalClosed};
 use zookeepr_proto::terminal::{TerminalClose, TerminalSend, TerminalSendKey, TerminalWait};
 
-use super::{Entry, Terminals, lock, not_running};
+use super::{Entry, Terminals, lock, not_running, report};
 use crate::pty::Exit;
 use crate::status;
 use crate::term::queue::send_error;
 use crate::term::signals::{Signals, Watching};
 use crate::term::waiting::{self, Over};
 use crate::term::{control, keys};
+
+/// A message that waits for the user's line, as its terminal's record names it.
+pub struct Holding<'a> {
+    terminals: &'a Terminals,
+    entry: Arc<Entry>,
+    name: String,
+}
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        let mut info = lock(&self.entry.info);
+        if let Some(at) = info.held.iter().position(|name| *name == self.name) {
+            info.held.remove(at);
+        }
+        if !info.removed && info.exit.is_none() {
+            report::publish(&*self.terminals.host, &self.entry.id, &info, &self.terminals.facts);
+        }
+    }
+}
 
 /// A `terminal.wait` under way.
 pub struct Wait {
@@ -111,8 +130,13 @@ impl Terminals {
         let signals = entry.session.signals();
         let has_line = signals.has_line(agent);
         let mut state = signals.lock();
-        if params.enter && !params.force && !app && has_line && state.line.unfinished() {
-            return Err(control::held_refusal());
+        // What the app itself types is the user's own, but a message of his must not join what he is writing.
+        if params.enter && !params.force && (!app || whole) && signals.line_in_the_way(&mut state, &vt, agent) {
+            return Err(if app {
+                control::typing_refusal()
+            } else {
+                control::held_refusal()
+            });
         }
         let sent = if params.enter {
             entry.session.send_then(bytes, control::ENTER, control::ENTER_DELAY)
@@ -152,7 +176,7 @@ impl Terminals {
         let len = parts.iter().map(Vec::len).sum();
         let signals = entry.session.signals();
         let mut state = signals.lock();
-        if effect.submits && !params.force && !app && signals.has_line(agent) && state.line.unfinished() {
+        if effect.submits && !params.force && !app && signals.line_in_the_way(&mut state, &vt, agent) {
             return Err(control::held_refusal());
         }
         let sent = entry.session.send_parts(parts, control::ENTER_DELAY);
@@ -181,6 +205,24 @@ impl Terminals {
             return Err(not_running(&entry.id));
         }
         Ok(entry)
+    }
+
+    /// A message of `from`'s terminal waits for the line in terminal `id`: its record says so until the returned
+    /// value is dropped.
+    pub fn holding(&self, id: &TerminalId, from: Option<&TerminalId>) -> Result<Holding<'_>, ErrorBody> {
+        let entry = self.running_entry(id)?;
+        let name = from
+            .and_then(|from| self.current(from))
+            .map_or_else(|| "a command".to_owned(), |sender| sender.title);
+        let mut info = lock(&entry.info);
+        info.held.push(name.clone());
+        report::publish(&*self.host, &entry.id, &info, &self.facts);
+        drop(info);
+        Ok(Holding {
+            terminals: self,
+            entry,
+            name,
+        })
     }
 
     /// Whether the user has an unfinished line in terminal `id`; `false` when it does not run.
