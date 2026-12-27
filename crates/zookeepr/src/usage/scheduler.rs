@@ -13,6 +13,9 @@
 //!   statusline one (the OAuth poll is skipped while the statusline is fresh);
 //! - after a failure, once the guard allows (30 s doubling to 15 min, never before a `Retry-After`).
 //!
+//! A status line that says less than is held asks for one Claude fetch soon ([`Scheduler::hint`]): as an automatic
+//! one, but [`manual::MIN_GAP_MS`] after the last send instead of a cadence after it.
+//!
 //! A credential change ([`Scheduler::observe`]) resets the guard and tells the caller to drop the cached reading;
 //! the provider then counts as having no reading, so it is fetched [`FOCUS_DELAY_MS`] after the watch begins, and
 //! never while unwatched. A **manual** reload ([`Scheduler::manual`]) bypasses the watch, never the switches, a
@@ -80,6 +83,8 @@ struct Slot {
     /// The last fetch failed, so the guard's backoff, not the cadence, says when to try again.
     failing: bool,
     last_done_ms: Option<i64>,
+    /// A fetch was asked for ([`Scheduler::hint`]) and none has been sent since.
+    hinted: bool,
 }
 
 /// The decisions of one environment's usage scheduler.
@@ -103,6 +108,7 @@ impl Scheduler {
             last_manual_ms: None,
             failing: false,
             last_done_ms: None,
+            hinted: false,
         };
         Self {
             slots: [
@@ -152,6 +158,18 @@ impl Scheduler {
         }
     }
 
+    /// Asks for a fetch of `provider` soon: what is held may be wrong.
+    pub fn hint(&mut self, provider: Provider) {
+        self.slot_mut(provider).hinted = true;
+    }
+
+    /// Whether Claude can be asked at all, which a status line's lower value waits for: polls are on, and the last
+    /// one did not fail.
+    pub fn claude_polls(&self, switches: &UsageSwitches) -> bool {
+        let slot = self.slot(Provider::Claude);
+        slot.registered && switches.claude.poll && !slot.failing
+    }
+
     pub fn switches(&self) -> UsageSwitches {
         self.switches
     }
@@ -173,6 +191,7 @@ impl Scheduler {
             slot.guard.invalidate();
             slot.failing = false;
             slot.last_done_ms = None;
+            slot.hinted = false;
         }
         changed
     }
@@ -194,6 +213,10 @@ impl Scheduler {
         }
         let until = slot.guard.next_auto_ms().unwrap_or(0);
         let first = since.saturating_add(FOCUS_DELAY_MS);
+        let last_send = slot.last_done_ms.max(slot.last_manual_ms);
+        let asked = slot
+            .hinted
+            .then(|| last_send.map_or(first, |at| at.saturating_add(manual::MIN_GAP_MS).max(first)));
         let base = match seen.filter(|_| !slot.failing) {
             None => first,
             Some(seen) => {
@@ -208,7 +231,7 @@ impl Scheduler {
                 }
             }
         };
-        Some(base.max(until))
+        Some(asked.map_or(base, |at| at.min(base)).max(until))
     }
 
     /// The earliest automatic fetch due, in unix ms; `None` when nothing is scheduled (the thread then waits
@@ -228,7 +251,9 @@ impl Scheduler {
             .filter(|&p| self.auto_at(p, seen[index(p)]).is_some_and(|at| at <= now_ms))
             .collect();
         for &provider in &due {
-            self.slot_mut(provider).in_flight = true;
+            let slot = self.slot_mut(provider);
+            slot.in_flight = true;
+            slot.hinted = false;
         }
         due
     }
@@ -257,6 +282,7 @@ impl Scheduler {
                 Gate::Send => {
                     slot.last_manual_ms = Some(now_ms);
                     slot.in_flight = true;
+                    slot.hinted = false;
                     plan.fetch.push(provider);
                 }
                 Gate::RetryAfter { until_ms } => plan.throttled.push(Throttled {

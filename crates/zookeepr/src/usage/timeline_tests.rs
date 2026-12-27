@@ -67,6 +67,8 @@ struct Fake {
     provider: Provider,
     file: PathBuf,
     script: Mutex<VecDeque<Result<(), FetchError>>>,
+    /// The windows the provider answers from now on; `None`: one that counts the requests.
+    says: Mutex<Option<Vec<Window>>>,
     log: Mutex<Vec<(i64, bool)>>,
 }
 
@@ -115,12 +117,14 @@ impl UsageProvider for Handle {
                 account: None,
                 account_label: None,
                 plan: None,
-                windows: vec![Window {
-                    kind: WinKind::FiveHour,
-                    used_pct: f32::from(u16::try_from(n).unwrap()),
-                    window_min: 300,
-                    resets_at_ms: Some(ctx.now_ms + 24 * 60 * MIN),
-                }],
+                windows: self.0.says.lock().unwrap().clone().unwrap_or_else(|| {
+                    vec![Window {
+                        kind: WinKind::FiveHour,
+                        used_pct: f32::from(u16::try_from(n).unwrap()),
+                        window_min: 300,
+                        resets_at_ms: Some(ctx.now_ms + 24 * 60 * MIN),
+                    }]
+                }),
                 status: Status::Ok,
                 failure: None,
                 message: None,
@@ -164,6 +168,7 @@ impl Rig {
                 provider,
                 file,
                 script: Mutex::new(VecDeque::new()),
+                says: Mutex::new(None),
                 log: Mutex::new(Vec::new()),
             })
         };
@@ -589,4 +594,200 @@ fn the_wait_matches_the_deadline() {
     assert_eq!(rig.usage.next_wait(), Some(Duration::from_millis(1_000)));
     rig.set_now(NOW + 400);
     assert_eq!(rig.usage.next_wait(), Some(Duration::from_millis(600)));
+}
+
+/// A week that resets long after every test here, and two five hour windows.
+const WEEK: i64 = NOW + 5 * 24 * 60 * MIN;
+const FIVE: i64 = NOW + 4 * 60 * MIN;
+const NEXT: i64 = NOW + 5 * 60 * MIN;
+
+fn window(kind: WinKind, used_pct: f32, resets_at_ms: i64) -> Window {
+    Window {
+        kind,
+        used_pct,
+        window_min: 300,
+        resets_at_ms: Some(resets_at_ms),
+    }
+}
+
+/// Five hours, the week and the Fable week.
+fn claude(five: f32, five_resets: i64, week: f32, fable: f32) -> Vec<Window> {
+    vec![
+        window(WinKind::FiveHour, five, five_resets),
+        window(WinKind::Weekly, week, WEEK),
+        window(WinKind::ModelWeekly("fable".into()), fable, WEEK),
+    ]
+}
+
+/// What session `n`'s status line posts.
+fn line(n: u8, five: f32, five_resets: i64, week: f32) -> Statusline {
+    serde_json::from_value(serde_json::json!({
+        "terminal": format!("t_0000000{n}"),
+        "five_hour": {"used_percentage": five, "resets_at": five_resets},
+        "seven_day": {"used_percentage": week, "resets_at": WEEK},
+    }))
+    .unwrap()
+}
+
+impl Rig {
+    /// Claude answers `windows` from now on, and was asked once.
+    fn watched_with(windows: Vec<Window>) -> Self {
+        let rig = Self::new();
+        rig.says(windows);
+        rig.watch(true);
+        rig.advance(S);
+        rig
+    }
+
+    fn says(&self, windows: Vec<Window>) {
+        *self.claude.says.lock().unwrap() = Some(windows);
+    }
+
+    fn post(&self, post: &Statusline) {
+        self.usage.statusline(post, &UsageSwitches::default());
+        self.idle();
+    }
+
+    /// Claude's windows as held, in whole percent.
+    fn shows(&self) -> Vec<i32> {
+        let readings = self.usage.readings();
+        let claude = readings.iter().find(|r| r.provider == Provider::Claude).unwrap();
+        claude.windows.iter().map(|w| w.used_pct.round() as i32).collect()
+    }
+}
+
+#[test]
+fn a_limit_reset_shows_with_the_next_poll_and_at_once_with_a_reload() {
+    for reload in [false, true] {
+        let rig = Rig::watched_with(claude(63.0, FIVE, 70.0, 99.0));
+        assert_eq!(rig.shows(), [63, 70, 99]);
+        // A Fable reset: the five hours start anew, the week's reset day stays.
+        rig.says(claude(0.0, NEXT, 70.0, 100.0));
+        rig.advance(14 * MIN);
+        rig.says(claude(0.0, NEXT, 70.0, 4.0));
+        if reload {
+            rig.refresh(Some(Provider::Claude)).unwrap();
+            assert_eq!(rig.claude.calls(), 2);
+        } else {
+            rig.advance(MIN);
+        }
+        assert_eq!(rig.shows(), [0, 70, 4], "reload: {reload}");
+        rig.assert_events_show_the_readings();
+    }
+}
+
+#[test]
+fn a_reset_while_claude_works_is_asked_about_within_the_minimum_gap() {
+    let rig = Rig::watched_with(claude(90.0, FIVE, 95.0, 99.0));
+    rig.post(&line(1, 91.0, FIVE, 95.0));
+    rig.advance(10 * S);
+    assert_eq!(rig.claude.calls(), 1);
+    // The user resets; the working session's next answer says so.
+    rig.says(claude(1.0, NEXT, 0.0, 2.0));
+    rig.post(&line(1, 1.0, NEXT, 0.0));
+    assert_eq!(
+        rig.shows(),
+        [1, 95, 99],
+        "the new window is taken, the rest waits for the poll"
+    );
+    assert_eq!(rig.claude.calls(), 1, "not inside 30 s of the last request");
+    rig.advance(20 * S);
+    assert_eq!(rig.claude.calls(), 2);
+    assert_eq!(rig.shows(), [1, 0, 2]);
+    // Work goes on: the status line raises, and asks for nothing.
+    rig.post(&line(1, 6.0, NEXT, 1.0));
+    rig.advance(MIN);
+    assert_eq!((rig.shows(), rig.claude.calls()), (vec![6, 1, 2], 2));
+}
+
+#[test]
+fn an_idle_session_does_not_bring_the_old_numbers_back() {
+    let rig = Rig::watched_with(claude(80.0, FIVE, 95.0, 99.0));
+    rig.post(&line(1, 80.0, FIVE, 95.0));
+    // An idle session whose last answer is older still.
+    rig.post(&line(2, 40.0, FIVE, 90.0));
+    rig.advance(MIN);
+    assert_eq!(rig.claude.calls(), 2, "one question for the lower value");
+    // The week alone is reset: same reset time, lower value.
+    rig.says(claude(81.0, FIVE, 0.0, 99.0));
+    rig.refresh(Some(Provider::Claude)).unwrap();
+    assert_eq!(rig.shows(), [81, 0, 99]);
+
+    // Repeats say nothing and ask nothing, however often.
+    for _ in 0..5 {
+        rig.advance(MIN);
+        rig.post(&line(1, 80.0, FIVE, 95.0));
+        rig.post(&line(2, 40.0, FIVE, 90.0));
+    }
+    assert_eq!((rig.shows(), rig.claude.calls()), (vec![81, 0, 99], 3));
+    // A session first heard of now, still at the old week: asked about, and not taken.
+    rig.post(&line(3, 80.0, FIVE, 95.0));
+    assert_eq!(rig.shows(), [81, 0, 99]);
+    rig.advance(MIN);
+    assert_eq!((rig.shows(), rig.claude.calls()), (vec![81, 0, 99], 4));
+    // Below the old number it rises again.
+    rig.post(&line(1, 82.0, FIVE, 3.0));
+    assert_eq!(rig.shows(), [82, 3, 99]);
+}
+
+#[test]
+fn a_lagging_status_line_costs_at_most_one_request_per_gap_and_lowers_nothing() {
+    let rig = Rig::watched_with(claude(50.0, FIVE, 50.0, 50.0));
+    for step in 0..12u8 {
+        rig.advance(5 * S);
+        rig.post(&line(1, 30.0 + f32::from(step), FIVE, 50.0));
+    }
+    assert_eq!(rig.shows(), [50, 50, 50]);
+    assert_eq!(rig.claude.calls(), 3, "one minute of posts: two questions");
+}
+
+#[test]
+fn a_lower_status_line_waits_for_a_retry_after_and_for_the_watch() {
+    let rig = Rig::watched_with(claude(50.0, FIVE, 50.0, 50.0));
+    rig.watch(false);
+    rig.advance(MIN);
+    rig.post(&line(1, 10.0, FIVE, 50.0));
+    rig.advance(MIN);
+    assert_eq!(rig.claude.calls(), 1, "unwatched: nothing goes out");
+    rig.watch(true);
+    rig.advance(S);
+    assert_eq!(rig.claude.calls(), 2);
+}
+
+#[test]
+fn jittering_reset_times_change_nothing() {
+    let rig = Rig::watched_with(claude(50.0, FIVE, 50.0, 50.0));
+    for (at, jitter) in [(1, 20 * S), (2, -20 * S), (3, 45 * S)] {
+        let mut answer = claude(50.0, FIVE + jitter, 50.0, 50.0);
+        answer[1].resets_at_ms = Some(WEEK - jitter);
+        rig.says(answer);
+        rig.advance(15 * MIN);
+        assert_eq!(rig.claude.calls(), 1 + at);
+    }
+    let readings = rig.usage.readings();
+    assert_eq!(readings[0].windows, claude(50.0, FIVE, 50.0, 50.0));
+    // Every `usage.changed` since Claude was first read carries the same Claude reading's windows.
+    let events = rig.host.events.lock().unwrap();
+    for event in events.iter() {
+        if let EventBody::UsageChanged { readings, .. } = event
+            && let Some(claude_held) = readings.as_array().unwrap().iter().find(|r| r["provider"] == "claude")
+        {
+            assert_eq!(
+                claude_held["windows"],
+                serde_json::to_value(claude(50.0, FIVE, 50.0, 50.0)).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn without_polls_the_status_line_is_all_there_is() {
+    let rig = Rig::new();
+    let mut off = UsageSwitches::default();
+    off.claude.poll = false;
+    rig.usage.switches(off);
+    rig.usage.statusline(&line(1, 90.0, FIVE, 95.0), &off);
+    rig.usage.statusline(&line(1, 1.0, NEXT, 0.0), &off);
+    assert_eq!(rig.shows(), [1, 0], "a reset shows with the next answer of a session");
+    assert_eq!(rig.claude.calls(), 0);
 }

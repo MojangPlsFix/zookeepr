@@ -3228,3 +3228,24 @@ files the program reads by itself. A shell alias is seen, as the program gets it
   message still waits for it. Known and left: without shell integration and in an agent's own input nothing says it.
 - `terminal wait` and `agent wait` whose core went away ask the next one again for the time left, for up to 30 s of
   looking; they start no core, so after `Quit zookeepr` they end with `unavailable`.
+
+## The provider's answer is the usage (user, 2026-12-27)
+
+A limit reset in Claude gives usage back inside a running window, and zookeepr kept the older, higher number until the
+window ended, the reload button included: it assumed that usage only grows inside a window. It does not (Claude and
+Codex both give resets). Amends D48, D50, PLAN §Usage, AC-USE-11 and AC-USE-15.
+
+- **A poll is the truth** (user): a newer answer replaces the held windows, lower or not, whatever they came from, and a
+  limit it no longer names goes. A cached answer (Copilot CLI) older than a held poll is ignored. So the reload button
+  always shows what the provider says now.
+- **A Claude status line may only raise a value** (agent). Several sessions post it, and one that has not asked anything
+  repeats its old numbers. What a terminal only repeats says nothing. A lower value in the same window asks for one poll,
+  as an automatic one (watched, polls on, no backoff or `Retry-After`), 30 s after the last request at the earliest, and
+  is shown only if the poll agrees. A later reset time is a new window and is taken. After a poll has lowered a window,
+  status lines do not raise it to the old number again until a poll shows as much.
+- **Without polls** (`usage.claude.poll = false`, or the last poll failed), the status line is all there is: what a
+  session newly says is shown, lower or higher. A reset then shows with the next answer of any running session.
+- **The model week** (Fable) is in no status line: it follows with the poll that the lower five hours ask for.
+- **Every environment's core reads for itself** (D49, unchanged): the app shows the selected environment's reading and
+  never mixes them. Another core may still hold the number from before a reset until it polls, when its environment is
+  selected and its reading is 5 min old, or with the reload button.

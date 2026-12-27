@@ -237,10 +237,17 @@ impl Usage {
         }
         let now = self.host.wall_ms();
         let mut inner = self.lock();
-        let Some(delta) = inner.state.ingest_statusline(post, now) else {
+        let polls = inner.sched.claude_polls(switches);
+        let Some((delta, ask)) = inner.state.ingest_statusline(post, now, polls) else {
             return;
         };
+        if ask {
+            inner.sched.hint(Provider::Claude);
+        }
         self.settle(inner, delta);
+        if ask {
+            self.send(sys::Msg::Wake);
+        }
     }
 
     /// `usage.refresh`: the manual reload. Providers that are off or throttled are reported; the others are
