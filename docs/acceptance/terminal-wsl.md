@@ -298,6 +298,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D8, D46; PLAN §Attach ("Reply capacity … reserved separately")
 - **Milestone:** M1
 
+#### AC-PTY-39 · Typing into a restored Windows tab leaves the line above it whole
+- **Statement:** A tab that comes back with a line above its program ("Previous command … ended; not re-run") keeps that line whole while the user types: the console host is told that the terminal shows something already, and starts its screen where the cursor is.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/pty_restored_windows.rs::what_is_typed_into_a_restored_tab_leaves_the_line_above_it`
+- **Source:** ROADMAP "Typing into a restored Windows tab before its prompt"
+- **Milestone:** M5
+
 ---
 
 ## VT

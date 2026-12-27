@@ -198,6 +198,21 @@ pub struct Foreground {
     pub cwd: PathBuf,
 }
 
+#[cfg(not(windows))]
+impl Pty {
+    /// [`Pty::spawn`]: only a console host has a screen of its own to be told that the terminal shows something
+    /// already.
+    pub fn spawn_at<O, E, I>(spec: &Spawn, _below: bool, output: O, exited: E, input: I) -> std::io::Result<Pty>
+    where
+        O: FnMut(&[u8]) + Send + 'static,
+        E: FnOnce(Exit) + Send + 'static,
+        I: IntoIterator + Send + 'static,
+        I::Item: AsRef<[u8]>,
+    {
+        Pty::spawn(spec, output, exited, input)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

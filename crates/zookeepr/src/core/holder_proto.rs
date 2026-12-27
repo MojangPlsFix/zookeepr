@@ -183,6 +183,9 @@ pub struct Spawn {
     /// A cell's width and height in pixels ([`crate::pty::Size::cell`]).
     #[serde(default)]
     pub cell: (u16, u16),
+    /// The terminal already shows something above where the program starts ([`crate::pty::Pty::spawn_at`]).
+    #[serde(default)]
+    pub below: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

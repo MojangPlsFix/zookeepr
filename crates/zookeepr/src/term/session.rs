@@ -399,11 +399,12 @@ impl Parts {
                 holders,
                 &self.reporter.terminal.to_string(),
                 spec,
+                note.is_some(),
                 output,
                 exited,
                 writer,
             )?),
-            None => Program::Local(Pty::spawn(spec, output, exited, writer)?),
+            None => Program::Local(Pty::spawn_at(spec, note.is_some(), output, exited, writer)?),
         };
         Ok(self.session(program))
     }
