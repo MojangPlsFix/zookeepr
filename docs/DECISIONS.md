@@ -2995,3 +2995,16 @@ Asked for with "What was chosen from Rex and Herdr". Decided while building:
 - **A tab whose program ended by itself** and was closed for it is noted too.
 - **Keys**: `Ctrl+Shift+R` opens the last closed tab (a letter, so every layout has it); `Reopen closed tab…` in the
   palette lists them. For agents: `zookeepr terminal closed` and `terminal reopen`.
+
+## `ssh` compression stays the user's setting (agent, 2026-12-27)
+
+zookeepr does not ask `ssh` for compression; `Compression yes` in the user's `ssh_config` switches it on, for one host
+or all.
+
+- **It cannot be a default that he can overrule**: an option on the command line beats every `ssh_config` line, so
+  `-o Compression=yes` would also override his `Compression no` (checked with `ssh -G`).
+- **What it would save** (zlib level 6, flushed as `ssh` does, on captured data): twelve seconds of `top` output 124 KB
+  to 6 KB, a diff 321 KB to 84 KB (77 MB/s of CPU), `rg` output 5 times, `ls` 7.6 times, screen paints 2 to 5 times in
+  under 0.1 ms, history paints 4 to 8 times in 1 to 3 ms. A one-byte key echo grows to about 7 bytes, which the packet
+  around it dwarfs. So it pays on a slow link.
+- **Not measured**: throughput and echo time over a real fast network with it on; the test containers did not answer.
