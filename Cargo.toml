@@ -68,7 +68,7 @@ rustls-platform-verifier.opt-level = "s"
 rustls-webpki.opt-level = "s"
 ureq.opt-level = "s"
 ureq-proto.opt-level = "s"
-# The command line, JSON, settings and logs, and the core itself: its work is in libghostty-vt and in system calls.
+# The command line, JSON, settings and logs. The core itself at "z": its work is in libghostty-vt and in system calls.
 anstream.opt-level = "s"
 anstyle.opt-level = "s"
 anstyle-parse.opt-level = "s"
@@ -91,7 +91,7 @@ toml_writer.opt-level = "s"
 tracing-subscriber.opt-level = "s"
 unicode-normalization.opt-level = "s"
 # `strip` again: cargo takes only `strip = "debuginfo"` for a program whose package has an entry here.
-zookeepr = { opt-level = "s", strip = true }
+zookeepr = { opt-level = "z", strip = true }
 zookeepr-proto.opt-level = "s"
 # D-Bus and accessibility on Linux.
 accesskit_atspi_common.opt-level = "s"

@@ -81,7 +81,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: just@1.59.0,sccache@0.22.0
+          tool: just@1.59.0,sccache@0.21.0
       - uses: ./.github/actions/cargo-tools
         with:
           crates: cargo-nextest@=0.9.154 cargo-mutants@=27.1.0
