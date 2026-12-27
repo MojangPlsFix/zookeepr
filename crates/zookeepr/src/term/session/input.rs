@@ -34,6 +34,12 @@ impl Input {
         Ok(())
     }
 
+    pub(super) fn admit_parts(&self, parts: Vec<Vec<u8>>, delay: Duration) -> Result<(), RejectReason> {
+        self.lock().admit_parts(parts, delay)?;
+        self.ready.notify_one();
+        Ok(())
+    }
+
     pub(super) fn reply(&self, bytes: &[u8]) {
         if self.lock().reply(bytes) {
             self.ready.notify_one();

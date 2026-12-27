@@ -807,9 +807,10 @@ mod program;
 #[path = "registry_typed.rs"]
 mod typed;
 
-/// `terminal.send` and the guarded `terminal.close` (M3.C2).
+/// `terminal.send|send_key|wait` and the guarded `terminal.close` (M3.C2).
 #[path = "registry_send.rs"]
 mod send;
+pub use send::Wait;
 
 #[path = "registry_agent.rs"]
 mod agent;
