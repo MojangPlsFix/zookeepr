@@ -17,11 +17,10 @@ fn a_typed_agent_writes_only_what_it_has() {
     typed.seq = 7;
     typed.resumed = true;
     typed.options = vec!["--model".into(), "opus".into()];
+    // The options are `tabs.json`'s, never the record's: the release before refuses a record it does not know.
     assert_eq!(
         serde_json::to_value(&typed).unwrap(),
-        serde_json::json!({
-            "harness": "claude", "session_id": "s", "seq": 7, "resumed": true, "options": ["--model", "opus"]
-        })
+        serde_json::json!({"harness": "claude", "session_id": "s", "seq": 7, "resumed": true})
     );
 }
 use serde_json::json;

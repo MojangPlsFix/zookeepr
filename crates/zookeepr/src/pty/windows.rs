@@ -182,8 +182,8 @@ impl Console {
         output: &OwnedHandle,
     ) -> io::Result<Console> {
         let mut hpc: HPCON = 0;
-        // SAFETY: both pipe ends are valid for the call (the console host duplicates them) and `hpc` is writable.
         let flags = if below { PSEUDOCONSOLE_INHERIT_CURSOR } else { 0 };
+        // SAFETY: both pipe ends are valid for the call (the console host duplicates them) and `hpc` is writable.
         let result = unsafe { (api.create)(coord(size), raw(input), raw(output), flags, &raw mut hpc) };
         if result < 0 {
             return Err(io::Error::other(format!(

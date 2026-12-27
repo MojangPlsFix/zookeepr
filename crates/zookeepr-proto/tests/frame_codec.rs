@@ -58,6 +58,10 @@ fn one_of_each() -> Vec<(Origin, Frame)> {
         (Origin::Daemon, Frame::paint_begin(7, &paint)),
         (Origin::Daemon, Frame::paint_end(7, &PaintEnd { paint_seq: 1 })),
         (Origin::Daemon, Frame::size_applied(7, size)),
+        (
+            Origin::Client,
+            Frame::new(7, Kind::Wheel, b"\x1b[A".to_vec()).expect("frame"),
+        ),
     ]
 }
 
@@ -129,6 +133,7 @@ fn typed_payloads_round_trip() {
             ),
             format!("{:?}", Payload::PaintEnd(PaintEnd { paint_seq: 1 })),
             format!("{:?}", Payload::SizeApplied(size)),
+            format!("{:?}", Payload::Wheel(b"\x1b[A")),
         ]
     );
 
