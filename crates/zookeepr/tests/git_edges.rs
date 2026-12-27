@@ -10,7 +10,7 @@ use zookeepr::changes;
 use zookeepr::git::view::View;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::files::{
-    Against, Block, Change, ChangeGroup, ChangeId, ChangeKind, ChangesDiff, FileDiff, LineKind, Only, Part,
+    Against, Block, Change, ChangeGroup, ChangeId, ChangesDiff, FileDiff, LineKind, Only, Part,
 };
 
 use ChangeGroup::{Staged, Unstaged};
@@ -132,7 +132,13 @@ fn a_fifo_in_a_files_place_fails_nothing() {
     assert!(made.success());
     let files = listed(&repo);
     let rows: Vec<_> = files.iter().map(|file| (file.path.as_str(), file.kind)).collect();
-    assert_eq!(rows, [("f", ChangeKind::Modified), ("pipe", ChangeKind::Changed)]);
+    assert_eq!(
+        rows,
+        [
+            ("f", zookeepr_proto::files::ChangeKind::Modified),
+            ("pipe", zookeepr_proto::files::ChangeKind::Changed)
+        ]
+    );
     let found = diffs(&repo, &[(Unstaged, "pipe"), (Unstaged, "f")]);
     assert!(found[0].hunks.is_empty() && !found[1].hunks.is_empty());
     changes::stage(&repo.view(), &["f".into()], true).unwrap();
