@@ -28,6 +28,15 @@ fn record(inst: &Instance, t: &str) -> Value {
         .unwrap_or_else(|| panic!("no record {t}"))
 }
 
+/// The options kept for the agent typed into `t`, which `workspace.json` does not hold.
+fn kept_options(inst: &Instance, t: &str) -> Value {
+    let tabs = inst.tabs_json().unwrap_or_default();
+    let kept = tabs["options"]
+        .as_array()
+        .and_then(|all| all.iter().find(|held| held["id"] == t));
+    kept.map(|held| held["options"].clone()).unwrap_or_default()
+}
+
 fn listed(inst: &Instance, t: &str) -> Value {
     ok(inst, &["terminal", "list"])
         .as_array()
@@ -190,8 +199,11 @@ fn a_hand_typed_agent_comes_back_with_its_options() {
     ]);
     let first = wait_for("the options on the record", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
-        (typed["options"] == options).then_some(typed)
+        // `tabs.json` is written first: the record may still be on its way.
+        (typed["session_id"] == U && kept_options(&inst, &t) == options).then_some(typed)
     });
+    // The released build reads `workspace.json`: it must not hold what that one does not know.
+    assert_eq!(record(&inst, &t)["typed_agent"].get("options"), None);
 
     lose(&inst);
     let launch = wait_for("the resume inside the shell", PATIENCE, || {
@@ -200,9 +212,18 @@ fn a_hand_typed_agent_comes_back_with_its_options() {
     let mut want: Vec<String> = ["claude", "--resume", U].map(str::to_owned).to_vec();
     want.extend(serde_json::from_value::<Vec<String>>(options.clone()).unwrap());
     assert_eq!(argv(&launch), want);
+    // The fake reports as it starts, which can be before the core lists the terminal it has just resumed; an agent
+    // takes longer to be there. So it reports once more when the terminal is listed.
+    wait_for("the resumed shell listed", PATIENCE, || {
+        running(&inst, &t).then_some(())
+    });
+    let pid = launch["pid"].as_u64().unwrap();
+    inst.fake()
+        .ctl(pid.try_into().unwrap())
+        .send(&format!("session hook {U}"));
     wait_for("its report again, with the same options", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
-        (typed["seq"].as_u64() > first["seq"].as_u64() && typed["options"] == options).then_some(())
+        (typed["seq"].as_u64() > first["seq"].as_u64() && kept_options(&inst, &t) == options).then_some(())
     });
 }
 

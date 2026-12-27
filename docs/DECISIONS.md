@@ -3034,4 +3034,33 @@ The roadmap asked for a measurement first. Built, because it pays for the core a
   at a time (2.5 to 5 ms for a full tab). A core without terminals is not woken for it.
 - **What it costs on return**: reading a whole full history takes 1 to 5 ms longer (a paint of 10 ms became 11 ms at
   80 columns, 4.5 ms became 10 ms at 200).
-- Not measured on Windows; where the library cannot give memory back it does nothing.
+- **Windows** (native, 10 tabs): the core's physical memory (private working set) goes from 73 MB to 16 MB, its
+  working set from 98 MB to 41 MB. Its committed memory (private bytes) does not shrink: 76 MB full, 85 MB quiet. The
+  pages are handed back as unused, not decommitted, and the compressed copy is new.
+
+## Going back to the release before keeps working (agent, 2026-12-27)
+
+The review found that alpha 6 did not start on alpha 7's state once a tab had been closed: `workspace.json` held fields
+it does not know, at an unchanged version, and it refuses such a file.
+
+- **`workspace.json` stays version 3 as alpha 6 writes it.** Closed tabs and the options of agents typed by hand are in
+  `tabs.json` beside it, as the notes are in `notes.json`. Alpha 6 leaves both alone; going forward again they are
+  there. Options count only while the record still holds the session they belong to.
+- **`ui.json` is version 3** (the files sidebar). Alpha 6's app starts with its default view, says that the file is
+  newer and does not write over it (read in its code, not run).
+- **Checked nightly**: `tests/going_back.rs` runs the released core on a home this build filled. A later field that
+  alpha 6, or whatever was released last, cannot read fails there.
+- A home written by an unreleased build of 2026-12-27 that has closed tabs inside `workspace.json` is refused; it was
+  never released.
+
+## What a terminal shows back is no answer, and the wheel is no typing (agent, 2026-12-27)
+
+From the review of this wave.
+
+- **The wheel** as arrow keys (a full-screen program without mouse tracking) travels as its own frame kind, so it never
+  makes the user's line unfinished. Down, however typed, leaves an empty line empty: there is nothing newer to recall.
+- **`terminal wait --for TEXT`** ignores TEXT where it is part of what `terminal send` entered last; it then looks at
+  the screen only, without that line.
+- **`terminal wait`** for a command still ends with the first command that ends. Telling a second command sent ahead
+  from an answer to a running program is not possible from shell marks, and a guess could hang.
+- **`send-key ctrl+j`** counts as Enter.

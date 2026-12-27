@@ -89,7 +89,7 @@ On Windows the core refuses to run elevated (as Administrator). A core run that 
 | What | Linux (and inside WSL) | Windows |
 |---|---|---|
 | Socket `core.sock` | `$ZOOKEEPR_SOCKET`, else `$XDG_RUNTIME_DIR/zookeepr/` if that folder is yours with mode `0700` and not under `/mnt/wslg` (WSLg shares it between distros), else `~/.local/state/zookeepr/run/` (checked the same way). In an SSH login the order of the last two is the other way round, because `$XDG_RUNTIME_DIR` is deleted at logout; not with linger, nor where the home is on a network drive. A core that runs stays where it is | `%LOCALAPPDATA%\zookeepr\run\` |
-| State: `workspace.json`, `core.json`, `usage.json`, `agent-versions.json`, `setup.json`, `ui.json`, `errors.json`, `app-errors.json`, `envs\`, locks, logs | `$XDG_STATE_HOME/zookeepr/` (`~/.local/state/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
+| State: `workspace.json`, `core.json`, `usage.json`, `agent-versions.json`, `setup.json`, `notes.json`, `tabs.json`, `ui.json`, `errors.json`, `app-errors.json`, `envs\`, locks, logs | `$XDG_STATE_HOME/zookeepr/` (`~/.local/state/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
 | Settings `config.toml` | `$XDG_CONFIG_HOME/zookeepr/` (`~/.config/zookeepr/`) | `%APPDATA%\zookeepr\` |
 | Core programs `core/<version>-<hash>/` | `$XDG_DATA_HOME/zookeepr/` (`~/.local/share/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
 | Agent setup, only after you agree: the skill | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | the same under `%USERPROFILE%` |
@@ -115,7 +115,7 @@ zookeepr keeps its own errors and crashes in `errors.json` and `app-errors.json`
 `workspace.json` is a **list of records**, written so that terminals can resume after a restart:
 
 - projects (folder, name, alias, groups) and worktrees (path, alias, tab order);
-- a note of each closed tab, so it can be opened again: the same record without status or process, and without a command line that held a prompt; by default the last 20, for at most 7 days (`[terminal] closed_tabs`, `closed_tab_days`; 0 tabs keeps none);
+- in `tabs.json`, the options an agent you typed was started with, and a note of each closed tab, so it can be opened again: the same record without status or process, and without a command line that held a prompt; by default the last 20, for at most 7 days (`[terminal] closed_tabs`, `closed_tab_days`; 0 tabs keeps none);
 - for each terminal: its kind (shell, agent or command) and, for an agent, the harness and the session id zookeepr generated for it; **the command line it was started with** (the program and its arguments, which include a prompt you gave an agent at start, so keep secrets out of prompts); start and last working directory; a title you set; size; state; the process id and start time used to check that an old process is gone; and the agent's status, including the one-line `msg` the agent reports (for example `approve Bash: cargo test`);
 - `core.json` holds start times, the boot id, crash counts and a few settings; `ui.json` holds window size, panel layout, selections and zoom.
 

@@ -227,7 +227,7 @@ impl TerminalView {
                     self.encode_key(&key, &mut out)?;
                 }
                 if !self.input_hold.is_held() {
-                    self.sink.send(&out);
+                    self.sink.wheel(&out);
                 }
                 Ok(())
             }

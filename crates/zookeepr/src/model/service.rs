@@ -17,6 +17,7 @@ use zookeepr_proto::model::{
 
 use super::groups::Choices;
 use super::path::{PathStyle, normalize};
+use super::tabs_file::{self, Tabs};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
 use crate::agent::typed;
@@ -88,11 +89,25 @@ enum Durability {
 pub struct Service<I> {
     ws: Workspace,
     writer: Arc<Writer>,
+    /// `tabs.json`; none for one that did not load, which stays as it is.
+    tabs: Option<Arc<Writer>>,
     ids: I,
 }
 
 fn internal(e: impl fmt::Display) -> ErrorBody {
     ErrorBody::new(ErrorCode::Internal, format!("cannot persist workspace.json: {e}"))
+}
+
+/// What `tabs.json` beside `file` holds and where to write it; none when it cannot be read.
+fn tabs_beside(env: &Env, file: &Path) -> Option<(Option<Tabs>, Arc<Writer>)> {
+    let path = file.with_file_name(tabs_file::FILE);
+    match load::<Tabs>(env, &path, &tabs_file::SCHEMA) {
+        Ok(loaded) => Some((loaded.value, Writer::new(env.clone(), path))),
+        Err(err) => {
+            tracing::warn!(file = %path.display(), %err, "starting without closed tabs; the file stays as it is");
+            None
+        }
+    }
 }
 
 impl<I: FnMut() -> u32> Service<I> {
@@ -106,6 +121,7 @@ impl<I: FnMut() -> u32> Service<I> {
         ids: I,
     ) -> Result<(Self, LoadReport), OpenError> {
         let loaded = load::<Workspace>(&env, &file, &SCHEMA).map_err(OpenError::Load)?;
+        let tabs = tabs_beside(&env, &file);
         let writer = Writer::new(env, file);
         let mut ws = loaded
             .value
@@ -115,7 +131,13 @@ impl<I: FnMut() -> u32> Service<I> {
             let bytes = to_bytes(&ws).map_err(OpenError::Serialize)?;
             writer.commit(&bytes).map_err(OpenError::Publish)?;
         }
-        let service = Self { ws, writer, ids };
+        let tabs = tabs.map(|(held, tabs)| {
+            if let Some(held) = held {
+                held.give(&mut ws);
+            }
+            tabs
+        });
+        let service = Self { ws, writer, tabs, ids };
         Ok((service, loaded.report))
     }
 
@@ -123,10 +145,19 @@ impl<I: FnMut() -> u32> Service<I> {
     /// none. Only [`Service::open`] starts one or says whose it is.
     pub fn open_idle(env: Env, file: PathBuf, ids: I) -> Result<Option<Self>, LoadError> {
         let ws = load::<Workspace>(&env, &file, &SCHEMA)?.value;
-        Ok(ws.map(|ws| Self {
-            ws,
-            writer: Writer::new(env, file),
-            ids,
+        Ok(ws.map(|mut ws| {
+            let tabs = tabs_beside(&env, &file).map(|(held, tabs)| {
+                if let Some(held) = held {
+                    held.give(&mut ws);
+                }
+                tabs
+            });
+            Self {
+                ws,
+                writer: Writer::new(env, file),
+                tabs,
+                ids,
+            }
         }))
     }
 
@@ -162,6 +193,13 @@ impl<I: FnMut() -> u32> Service<I> {
     /// Sees to it that the file follows `next`, which the caller adopts at once: durable ones are in it, with
     /// everything that waited.
     fn write(&self, durability: Durability, next: &Workspace) -> Result<(), ErrorBody> {
+        // First, and at once: it changes seldom, and a closed tab's note is on disk before its record is gone.
+        if let Some(tabs) = &self.tabs
+            && tabs_file::changed(&self.ws, next)
+        {
+            let bytes = to_bytes(&Tabs::of(next)).map_err(internal)?;
+            tabs.commit(&bytes).map_err(internal)?;
+        }
         match durability {
             Durability::Sync => {
                 let bytes = to_bytes(next).map_err(internal)?;

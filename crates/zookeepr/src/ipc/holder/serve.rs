@@ -720,8 +720,9 @@ impl Holder {
         };
         let (input, queued) = mpsc::channel::<Vec<u8>>();
         let exit_h = Arc::clone(self);
-        let started = Pty::spawn(
+        let started = Pty::spawn_at(
             &pty_spec,
+            spec.below,
             move |bytes: &[u8]| flow.output(bytes),
             move |exit| exit_h.exited(id, exit),
             Acked {
