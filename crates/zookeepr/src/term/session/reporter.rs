@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::notify::Notify;
-use zookeepr_vt::{Hooks, Notification, ReportedCwd, SemanticPrompt};
+use zookeepr_vt::{Hooks, Notification, PromptKind, ReportedCwd, SemanticPrompt};
 
 use super::{Clock, Mark, Sink, VtEvent};
 use crate::term::coalesce::{self, Coalescer, Copy};
@@ -53,7 +53,12 @@ impl Reporter {
         let this = Arc::clone(self);
         let cwd = move |cwd: ReportedCwd| this.cwd(cwd);
         let this = Arc::clone(self);
-        let mark = move |mark: SemanticPrompt<'_>| this.emit(VtEvent::Mark(Mark::from(mark)));
+        let mark = move |mark: SemanticPrompt<'_>| {
+            // A right, continuation or secondary prompt is drawn as part of the one that stands: nothing new began.
+            if !matches!(mark, SemanticPrompt::PromptStart(kind) if kind != PromptKind::Primary) {
+                this.emit(VtEvent::Mark(Mark::from(mark)));
+            }
+        };
         let this = Arc::clone(self);
         let notify = move |note: Notification<'_>| {
             this.emit(VtEvent::Notify(Notify {
