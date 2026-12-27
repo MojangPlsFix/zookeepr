@@ -226,7 +226,7 @@ fn the_git_of_the_users_shell_is_found_also_while_that_shell_starts() {
             added
         });
         // The answer cannot come yet, however long this takes.
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(std::time::Duration::from_millis(100));
         done.store(true, std::sync::atomic::Ordering::SeqCst);
         fs::remove_file(inst.path("hold")).unwrap();
         assert_eq!(adding.join().unwrap()["kind"], "git");

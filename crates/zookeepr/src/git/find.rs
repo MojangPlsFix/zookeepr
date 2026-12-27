@@ -77,7 +77,7 @@ mod tests {
     fn a_repository_is_found_from_below_and_from_its_worktrees() {
         let t = Scratch::new("find-below");
         let (home, app) = (t.path().join("home"), t.path().join("home/app"));
-        let above = |dir: &Path| checkout_above(dir, &home, &[]);
+        let above = |dir: &Path| checkout_above(dir, &home, &[t.path().to_owned()]);
         repository(&app);
         fs::create_dir_all(app.join("src/deep")).unwrap();
         fs::create_dir_all(home.join("notes")).unwrap();
@@ -116,7 +116,7 @@ mod tests {
         fs::create_dir_all(home.join("notes")).unwrap();
         repository(&home);
         assert_eq!(checkout_above(&home, &home, &[]), Some(home.clone()));
-        assert_eq!(checkout_above(&home.join("notes"), &home, &[]), None);
+        assert_eq!(checkout_above(&home.join("notes"), &home, &[t.path().to_owned()]), None);
         assert_eq!(checkout_above(&home.join("notes"), t.path(), &[]), Some(home));
     }
 
