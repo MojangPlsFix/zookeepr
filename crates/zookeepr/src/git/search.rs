@@ -4,14 +4,15 @@
 
 use std::sync::Arc;
 
+use crate::env::probe::on_windows_drive;
 use crate::env::{Probe, sys};
 use crate::exec::{ExecError, ExecOutput, ExecRequest};
 
 /// Where programs are when the core has no `PATH`.
 const SYSTEM: &str = "/usr/local/bin:/usr/bin:/bin";
 
-/// The login shell's `PATH`, then the core's `own`; what is not absolute and what is below `windows`, where WSL mounts the
-/// drives, is left out: a program of Windows is never the distro's git.
+/// The login shell's `PATH`, then the core's `own`; what is not absolute and what is on a drive below `windows`, where
+/// WSL mounts them, is left out: a program of Windows is never the distro's git.
 fn unix_path(login: Option<&str>, own: Option<&str>, windows: Option<&str>) -> String {
     let dirs = login
         .into_iter()
@@ -19,7 +20,7 @@ fn unix_path(login: Option<&str>, own: Option<&str>, windows: Option<&str>) -> S
         .flat_map(|path| path.split(':'));
     let mut kept: Vec<&str> = Vec::new();
     for dir in dirs {
-        if dir.starts_with('/') && !windows.is_some_and(|root| dir.starts_with(root)) && !kept.contains(&dir) {
+        if dir.starts_with('/') && !windows.is_some_and(|root| on_windows_drive(root, dir)) && !kept.contains(&dir) {
             kept.push(dir);
         }
     }
@@ -108,6 +109,11 @@ mod tests {
         );
         assert_eq!(path(Some("/mnt/x/bin"), Some("/a"), None), "/mnt/x/bin:/a", "no distro");
         assert_eq!(path(None, Some("/a:/mnt/c/scoop/shims"), Some("/mnt/")), "/a");
+        assert_eq!(
+            path(Some("/c/Windows:/usr/bin"), Some("/bin"), Some("/")),
+            "/usr/bin:/bin",
+            "`root = /` in wsl.conf"
+        );
         assert_eq!(path(None, None, None), SYSTEM);
     }
 }

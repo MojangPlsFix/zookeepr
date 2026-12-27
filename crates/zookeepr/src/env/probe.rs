@@ -115,6 +115,14 @@ pub fn parse_wsl_conf_root(text: &str) -> String {
     }
 }
 
+/// Whether `dir` is on a drive of Windows, which WSL mounts as one letter below its automount `root` (it ends in `/`). Only
+/// that: with `root = /` every folder is below it, and a disk of Linux can be at `/mnt/data`.
+#[must_use]
+pub fn on_windows_drive(root: &str, dir: &str) -> bool {
+    let drive = dir.strip_prefix(root).and_then(|rest| rest.split('/').next());
+    drive.is_some_and(|drive| drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic())
+}
+
 /// The user's home: on Windows `%USERPROFILE%`, else the profile folder `profile` reports (a Windows `HOME`, as Git
 /// Bash and MSYS set it, is not the home); elsewhere `$HOME`. `var` reads an environment variable; an empty one
 /// counts as unset. `None`: no home could be established.

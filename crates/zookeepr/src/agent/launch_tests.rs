@@ -121,6 +121,11 @@ fn unix_find_walks_path_in_order_skipping_empty_relative_and_windows_dirs() {
         unix_find("claude", "/mnt/c/bin:/c", None, is_file).as_deref(),
         Some("/mnt/c/bin/claude")
     );
+    // `root = /` in wsl.conf: the drives are `/c`, `/d`, and nothing else is of Windows.
+    assert_eq!(
+        unix_find("claude", "/c:/mnt/c/bin", Some("/"), is_file).as_deref(),
+        Some("/mnt/c/bin/claude")
+    );
     assert_eq!(unix_find("claude", "/x", None, is_file), None);
 }
 
