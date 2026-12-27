@@ -12,6 +12,7 @@ use zookeepr_proto::msg::DaemonMsg;
 use super::live::Repo;
 use crate::conn::{App, Home};
 use crate::harness::config::MemConfig;
+use crate::key_focus::foreground;
 use crate::root_wiring::through_root::config;
 
 fn active(a: &mut App) -> Option<String> {
@@ -370,16 +371,19 @@ const OVERLAYS: [Over; 15] = [
         "a question before a tab closes",
         |repo| {
             // One the shell of each system starts as a program.
-            let busy = if cfg!(windows) {
-                "ping -n 600 127.0.0.1"
-            } else {
-                "sleep 600"
+            let (program, busy) = match cfg!(windows) {
+                true => ("ping", "ping -n 600 127.0.0.1"),
+                false => ("sleep", "sleep 600"),
             };
             repo.app.driver.keys("enter").type_text(busy).keys("enter");
-            repo.app.wait("the program", |a| {
-                a.driver.keys("ctrl-shift-w");
-                a.read(|r, cx| r.dialog(cx).is_some())
+            let tab = active(&mut repo.app).expect("a tab");
+            let home = &repo.home;
+            repo.app.wait("the program", |_| {
+                foreground(home, &tab).is_some_and(|name| name.to_ascii_lowercase().starts_with(program))
             });
+            repo.app.driver.keys("ctrl-shift-w");
+            repo.app
+                .wait("the question", |a| a.read(|r, cx| r.dialog(cx).is_some()));
         },
         |r, cx| is_open(r.dialog(cx).is_some()),
     ),

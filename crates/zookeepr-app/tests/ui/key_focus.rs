@@ -231,7 +231,7 @@ fn ac_key_07_b_edit_modal_returns_to_the_terminal() {
 }
 
 /// The core's `foreground` program of terminal `tab` (`zookeepr terminal list`).
-fn foreground(home: &Home, tab: &str) -> Option<String> {
+pub(crate) fn foreground(home: &Home, tab: &str) -> Option<String> {
     let out = untimed(|| {
         std::process::Command::new(crate::harness::zookeepr_bin())
             .args(["terminal", "list"])
