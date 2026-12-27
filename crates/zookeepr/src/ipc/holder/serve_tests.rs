@@ -100,6 +100,7 @@ fn spawn_frame(id: u32, name: &str) -> Frame {
         cols: 80,
         rows: 24,
         cell: (0, 0),
+        below: false,
     };
     parse(&proto::json(proto::SPAWN, id, &spec))
 }

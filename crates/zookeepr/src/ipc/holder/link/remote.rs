@@ -53,6 +53,7 @@ impl Remote {
         holders: &Holders,
         name: &str,
         spec: &Spawn,
+        below: bool,
         output: O,
         exited: E,
         input: I,
@@ -88,6 +89,7 @@ impl Remote {
             cols: spec.size.cols,
             rows: spec.size.rows,
             cell: spec.size.cell,
+            below,
         };
         let sent = link.send(&proto::json(proto::SPAWN, id, &msg));
         let pid = match sent.map(|()| answered.recv_timeout(SPAWN_WAIT)) {

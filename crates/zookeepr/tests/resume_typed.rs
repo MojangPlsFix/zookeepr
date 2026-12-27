@@ -200,6 +200,15 @@ fn a_hand_typed_agent_comes_back_with_its_options() {
     let mut want: Vec<String> = ["claude", "--resume", U].map(str::to_owned).to_vec();
     want.extend(serde_json::from_value::<Vec<String>>(options.clone()).unwrap());
     assert_eq!(argv(&launch), want);
+    // The fake reports as it starts, which can be before the core lists the terminal it has just resumed; an agent
+    // takes longer to be there. So it reports once more when the terminal is listed.
+    wait_for("the resumed shell listed", PATIENCE, || {
+        running(&inst, &t).then_some(())
+    });
+    let pid = launch["pid"].as_u64().unwrap();
+    inst.fake()
+        .ctl(pid.try_into().unwrap())
+        .send(&format!("session hook {U}"));
     wait_for("its report again, with the same options", PATIENCE, || {
         let typed = record(&inst, &t)["typed_agent"].clone();
         (typed["seq"].as_u64() > first["seq"].as_u64() && typed["options"] == options).then_some(())
