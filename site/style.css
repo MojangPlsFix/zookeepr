@@ -68,8 +68,9 @@ code { color: var(--fg-strong); }
 .btn-s { appearance: none; background: none; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--fg); font: 500 12px/1 var(--ui); height: 30px; padding: 0 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; white-space: nowrap; }
 .btn-s:hover { color: var(--fg-strong); border-color: var(--muted); }
 .btn-s:active { transform: scale(0.97); }
-.top .star { margin-left: auto; }
-.star .i { width: 14px; height: 14px; }
+.top .star { margin-left: auto; width: 127px; }
+/* GitHub's mark as it is: white, and on whole pixels, for which its drawing is made */
+.star .i { width: 16px; height: 16px; fill: #fff; }
 
 /* ---------- hero ---------- */
 .hero { padding: clamp(48px, 6vw, 80px) 0 0; overflow: hidden; }
@@ -162,4 +163,5 @@ footer a { color: var(--fg); }
 }
 @media (max-width: 400px) {
   .top .wide { display: none; }
+  .top .star { width: 68px; }
 }
