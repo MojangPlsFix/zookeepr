@@ -84,9 +84,7 @@ function Remove-Zookeepr {
 
     $programs = @(Get-ChildItem -LiteralPath "$base\core" -Directory -Force -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match '^\d.*-[0-9a-f]{8}$' -and (Test-Path -LiteralPath "$($_.FullName)\zookeepr.exe") })
-    $key = ''
-    if (Test-Path -LiteralPath "$base\core\newest") { $key = ([IO.File]::ReadAllText("$base\core\newest").Trim() -split ' ')[-1] }
-    $program = @($programs | Where-Object Name -eq $key) + @($programs | Sort-Object LastWriteTime -Descending) | Select-Object -First 1
+    $program = $programs | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($program) {
         $exe = "$($program.FullName)\zookeepr.exe"
         $stopped = Invoke-Program $exe 'core stop --removed'

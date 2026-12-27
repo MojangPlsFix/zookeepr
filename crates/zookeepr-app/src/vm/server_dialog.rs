@@ -15,9 +15,9 @@ pub const HINT: &str =
 pub const SETUP: [&str; 2] = ["Copy the setup for a Windows PC", "Set up this PC as a server"];
 /// `copy.server_setup_told`: the setup was copied, with the user's key or without one; and Windows asks for this PC.
 pub const SETUP_TOLD: [&str; 3] = [
-    "Copied. On that PC, paste it into PowerShell as administrator. It starts Windows' SSH server and lets your key in.",
-    "Copied. On that PC, paste it into PowerShell as administrator. It starts Windows' SSH server; you sign in with your password.",
-    "Windows asks you first. Then a window starts Windows' SSH server here and says how to connect.",
+    "Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with your key and with passwords.",
+    "Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with passwords.",
+    "Windows may ask you first. Then a window opens this PC to sign-ins with passwords and says how to connect.",
 ];
 pub const ADD: &str = "Add";
 pub const RETRY: &str = "Try again";

@@ -33,18 +33,20 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 | Read your clipboard | Programs in a terminal cannot (see [Clipboard](#clipboard)) | AC-SEC-10 |
 | Replace your clipboard | It can, as any program in a terminal can: at most 1 MiB of text at a time, to the app in use, and `clipboard_write = false` stops it (see [Clipboard](#clipboard)) | AC-SEC-10 |
 | Ask the window about your other machines, or change its list or your settings (`zookeepr env`, `zookeepr config`) | Refused as a whole, by the connection it came over | AC-SSH-74 |
+| Say that it runs Windows, or stop saying so | It gets the script for that system, which fails on another one. Whoever speaks before the sign-in (a jump host, somebody in between) can only make the connection fail. Its paths stay its own, whatever they look like (`C:\…`, `\\host\share`): none is opened here, and it completes drive paths and `~` only | AC-SSH-92, AC-SSH-97 |
+| Say that it was started over the network, or that you are an administrator there | You read a sentence about it. `Restart it here` exists only for this computer's own core, and only your click uses it | AC-SSH-100, AC-SSH-102 |
 | Speak to an agent on this computer | What `zookeepr env` tells an agent about a server holds no word that the server may have written | AC-CLI-48 |
 | Learn about this computer | It gets none of the app's kept errors and none of your `[shell]` paths | AC-ERR-07, AC-SSH-45 |
 | Use your keys to go on to other machines | Your SSH agent is never forwarded and no port is, also where your SSH config asks for it. Kerberos tickets are, where your config sets `GSSAPIDelegateCredentials yes`: homes on some servers need them | AC-SSH-18 |
 | Ask for a passphrase in the name of `ssh` | Only `ssh`'s own question about a key file is shown as one. Everything else reads "*name* asks:". An `ssh` older than 8.5, which does not mark a server's question, is not used | AC-SSH-20, AC-SSH-30 |
 | Write what looks like a message of `ssh`, or name a command for you to run | A message of the connection is shown as one of the connection to *name*. What the window says of your SSH config, and the commands it offers to copy, come from this computer (`ssh -G`) and never from the server. A server can still claim that its identity has changed; the command then forgets only the key of that server | AC-SSH-22, AC-SSH-29, AC-SSH-55 |
 
-**The connection.** The system's own `ssh` makes it, with your keys, agent, config and known hosts. zookeepr adds no listening port to the server or to this computer.
+**The connection.** The system's own `ssh` makes it, with your keys, agent, config and known hosts. zookeepr itself listens nowhere, on the server or on this computer. Only the setup for a Windows PC, which you start yourself, turns on Windows' own SSH server (see [A Windows PC as a server](#a-windows-pc-as-a-server)).
 
 - An unknown server is accepted only by you, after you see its fingerprint. A server whose key has changed cannot be accepted in the window at all: remove the old key with `ssh-keygen -R` once you know why it changed (AC-SSH-28, AC-SSH-29).
 - A password, passphrase or second factor goes from the window to `ssh` once. zookeepr does not keep it, log it or offer it again (AC-SSH-27, AC-SSH-32). On the way it passes a socket that only your user can open, with a token for this one connection (AC-SSH-31).
 - zookeepr asks only after you click. A connection that it makes by itself fails instead of asking (AC-SSH-21).
-- What zookeepr sends to a server runs only when it arrived whole. When you remove zookeepr there, it deletes its own folders; of a folder that a link or an XDG variable of yours leads to only the files that have a name of zookeepr's (AC-SSH-84, AC-SSH-85). `install.sh --purge` and `install.ps1 -Purge` keep to the same rules.
+- What zookeepr sends to a server runs only when it arrived whole, on Windows too. When you remove zookeepr there, it deletes its own folders. On Linux, of a folder that a link or an XDG variable of yours leads to, only the files that have a name of zookeepr's go (AC-SSH-84, AC-SSH-85); `install.sh --purge` and `install.ps1 -Purge` keep to the same rules. On Windows it deletes `%LOCALAPPDATA%\zookeepr` and nothing beside it, and nothing at all where that folder is a link, where zookeepr was installed with its installer, or where `ZOOKEEPR_HOME` is set (AC-SSH-98). A zookeepr that you run there from an unzipped folder does not count as installed: its core stops and its list of projects goes too.
 - An address can never be read as an option of `ssh`, which could start a program here (AC-SSH-19).
 
 **What a server learns.** The app's version, the size and colours of the terminals, the settings of `[resume]`, `[agents]`, `[usage]` and `[shell_integration]`, the limits of the scrollback, everything you type, paste or drop into its terminals with the names of the files, and, as with every use of `ssh`, your public keys, your address and what your own config sends (`SendEnv`). Logins of agents and providers are not copied: an agent on a server uses its own login there, and its usage is read there.
@@ -53,9 +55,34 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 
 **As root.** You can sign in as root; the core does not refuse it, as many home servers have no other user. The agents there can then change everything on that server, and the window says so once. A user of its own is the better choice.
 
+### A Windows PC as a server
+
+**What a connection does there.** `ssh` starts Windows PowerShell as you, without your profile and with `-ExecutionPolicy Bypass`, and sends it a script each time. The script writes only in `%LOCALAPPDATA%\zookeepr`: the program (`zookeepr.exe` and three files) in `core\<version>-<hash>`. Before every start it checks the length and SHA-256 of each file against what your app has, refuses a folder with anything else beside the program, and keeps the files from being changed while they run (AC-SSH-102). It never starts another program: where a newer version lies there, the checked one starts that version's core.
+
+**One core for both sides.** A sign-in over SSH joins the core that runs at that PC's desktop, and the app at the desktop joins one that was started from outside (AC-SSH-99). So what you open from outside is seen and can be typed into at that PC, by you. Only your Windows user can join: the core's folder and socket carry rights for you alone. An administrator of that PC can read everything of yours, as on any Windows. Signing out at that PC ends a core that was started at its desktop, with its terminals. A core that a sign-in over the network started cannot use the logins that Windows keeps (git's credential manager, `gh`). The window says so, and at that PC `Restart it here` starts it again at the desktop, after asking about what does not come back (AC-SSH-100).
+
+**Administrators.** Windows gives an administrator who signs in over SSH all rights at once, without its question. The core gives them up: it, its terminals and your agents run as after a "No" to that question, whatever `ZOOKEEPR_ALLOW_ELEVATED` says (AC-SSH-94). So an agent does not get administrator rights by accident.
+
+**This is no wall.** The script and the program that carries the connection do run with the rights of the sign-in, out of a folder that your normal programs can write, and the sign-in itself reads settings of your account that they can change. The checks above close the simple ways: a changed program, a library put beside it, a made-up newer version. They do not stop a program that runs as you on that PC, means to get administrator rights and waits for the right moment of your next connection. **Where programs you do not trust run, sign in as a user who is no administrator.** The window says so once, when you add a PC as an administrator.
+
+**The setup.** In the app for Windows, the dialog that adds a server offers two lines. Nothing happens without your click (AC-SSH-101).
+
+- `Copy the setup for a Windows PC` puts a text on your clipboard, with your public key if `~/.ssh` has one. You paste it into PowerShell as administrator on the other PC. It installs Windows' own OpenSSH server where it is missing, starts it now and with every start of Windows, adds your key to `C:\ProgramData\ssh\administrators_authorized_keys` and gives that file to Administrators and SYSTEM alone. It changes no `sshd_config`, no user and no group.
+- `Set up this PC as a server` runs the same text here without a key, after Windows asked you for administrator rights. Where that question is switched off, the click is all it takes.
+
+What this opens, and the text says so when it ends:
+
+- **Port 22, for private networks.** Where the SSH server did not start with Windows before, the text limits Windows' own firewall rule (`OpenSSH-Server-In-TCP`) to networks that are set to private; some versions of Windows have it for all. Where it did, somebody set it up already, and the rule stays as it is.
+- **Passwords.** Windows' SSH server takes them, so every account of that PC that has one can be tried from those networks.
+- **Your key opens every administrator account of that PC**, not only yours.
+
+To undo it: `Stop-Service sshd; Set-Service sshd -StartupType Disabled`, and take your key out of `administrators_authorized_keys`.
+
+**Look before you press Enter there.** The text goes through your clipboard into an administrator's PowerShell. For a minute after you copied it, zookeepr lets no program in a terminal replace it; other programs on your computer still can. It begins with `# Lets your other computers connect to this Windows PC over SSH.`
+
 ## Elevated processes
 
-On Windows the core refuses to run elevated (as Administrator). A core run that way would hand an elevated shell to every process of your normal account that can reach the socket. Setting `ZOOKEEPR_ALLOW_ELEVATED=1` overrides the refusal; only do that deliberately.
+On Windows the core refuses to run elevated (as Administrator). A core run that way would hand an elevated shell to every process of your normal account that can reach the socket. Setting `ZOOKEEPR_ALLOW_ELEVATED=1` overrides the refusal; only do that deliberately. Over SSH the core is never elevated, also for an administrator (see [A Windows PC as a server](#a-windows-pc-as-a-server)).
 
 ## Where things live
 
@@ -68,7 +95,7 @@ On Windows the core refuses to run elevated (as Administrator). A core run that 
 | Agent setup, only after you agree: the skill | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | the same under `%USERPROFILE%` |
 | Agent setup, only after you agree: the session hook | an entry in `~/.claude/settings.json`, in `~/.codex/hooks.json` and `config.toml`, a file `zookeepr-session.ts` in the `extensions` folder of omp and Pi, a file `plugins/zookeepr-session/tui.js` and an entry in `tui.jsonc` in `~/.config/opencode` (or where `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the like point) | the same under `%USERPROFILE%` |
 
-With `ZOOKEEPR_HOME=<folder>` everything moves under that folder. A WSL distro keeps its own copies of the Linux rows; the Windows app only writes a cached copy of each distro's project list (`envs\wsl-*.json`), and one of each server's (`envs\ssh-*.json`).
+With `ZOOKEEPR_HOME=<folder>` everything moves under that folder. A WSL distro keeps its own copies of the Linux rows; the Windows app only writes a cached copy of each distro's project list (`envs\wsl-*.json`), and one of each server's (`envs\ssh-*.json`). A Windows PC that you reach over SSH keeps the Windows rows in your profile there, in the folder that its own zookeepr uses too, so both see one state.
 
 zookeepr writes into an agent's own config only after you agree: it asks once, and the `Agents` page shows per environment what is set up and removes it again. It changes only its own entries, never overwrites a skill you edited, and keeps your choice in `setup.json` (which agents are set up, nothing about them). The session hook runs `zookeepr agent report-session` inside zookeepr's terminals, which tells the core the id of the session; elsewhere it does nothing. `[resume] harness_hooks = false` lets no hook in at all.
 
@@ -113,6 +140,7 @@ Files are replaced atomically (temp file, sync, rename), with a `.bak` of the pr
 - Only text of 1 byte to 1 MiB, only to the system's clipboard: the other selections (`p`, `s`) are ignored, and so is an empty write.
 - It works from background tabs too. The text goes to one app: the one whose window had the focus last.
 - A replay after a restart of the core writes nothing.
+- For a minute after you copied the setup for a Windows PC nothing is taken: an administrator runs that text next.
 - **Settings**, `Programs may copy` (`[terminal] clipboard_write = false` in `config.toml`), switches it off. An agent cannot change this key with `zookeepr config`.
 
 ## Pictures in a terminal
@@ -141,6 +169,6 @@ Besides the usage requests above, the app and core make three kinds of network c
 
 `zookeepr agent update <agent>` runs that agent's own updater (`claude update`, `codex update`, `omp update`, `pi update`, `opencode upgrade`, which stays on the major version you have) as you, with your login environment; what it downloads and installs is the agent's maker's business. zookeepr never replaces an agent's files itself, never uses `sudo`, and shows the command instead for an install that belongs to root or a package manager. Any program running as you can start such an update, as it could run the updater itself. After a restart zookeepr offers to run it before your sessions come back, and with `[agents] update_before_resume = "always"` it runs it then without asking; `"never"` turns that off. The last lines of a failed updater are shown with tokens, passwords and address credentials removed; the removal goes by names and known forms, so look before you share them.
 
-**Servers over SSH.** For each server you add, the app runs the system's `ssh` to the address you typed, at its start and again after a lost connection (see [Servers over SSH](#servers-over-ssh)). It opens no port on either side.
+**Servers over SSH.** For each server you add, the app runs the system's `ssh` to the address you typed, at its start and again after a lost connection (see [Servers over SSH](#servers-over-ssh)). zookeepr opens no port on either side; the setup for a Windows PC turns on Windows' SSH server, which listens on port 22.
 
-The Linux core is a static program and the app talks to the core over standard input and output, through `zookeepr core connect`. Under WSL the Windows app starts the Linux core with `wsl.exe` and copies it into the distro (`~/.local/share/zookeepr/core/…`) after checking its length and SHA-256; on a server it does the same through the one `ssh` connection.
+The Linux core is a static program and the app talks to the core over standard input and output, through `zookeepr core connect`. Under WSL the Windows app starts the Linux core with `wsl.exe` and copies it into the distro (`~/.local/share/zookeepr/core/…`) after checking its length and SHA-256; on a server it does the same through the one `ssh` connection: one file, or four for a server that runs Windows.

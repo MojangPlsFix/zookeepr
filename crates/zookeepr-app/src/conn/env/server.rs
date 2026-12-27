@@ -35,6 +35,11 @@ impl EnvConn {
         })
     }
 
+    /// The user signed in as an administrator there, which only a Windows server says.
+    pub fn as_administrator(&self) -> bool {
+        self.link.as_ref().is_some_and(super::Link::administrator)
+    }
+
     fn server_link<'a>(&'a self, server: &'a Server) -> Link<'a> {
         Link {
             server,

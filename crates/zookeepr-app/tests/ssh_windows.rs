@@ -213,7 +213,7 @@ fn a_windows_pc_gets_the_program_once_and_keeps_what_runs() {
     let pc = pc!(PLAIN, "a");
     let mut app = pc.connect();
     assert_eq!((app.installing.first(), app.installing.last()), (Some(&0), Some(&100)));
-    assert_eq!(pc.core_names(), [pc.key().as_str(), "newest"]);
+    assert_eq!(pc.core_names(), [pc.key()]);
     let terminal = app.run(&pc, &["ping", "-n", "900", "127.0.0.1"]);
     let pid = app.welcome.pid;
     // AC-SSH-99.
@@ -226,6 +226,7 @@ fn a_windows_pc_gets_the_program_once_and_keeps_what_runs() {
 
     let mut again = pc.connect();
     assert_eq!(again.installing, [0; 0], "nothing is sent again");
+    assert!(!again.link.administrator());
     assert_eq!(again.welcome.pid, pid, "the same core");
     let listed = again.ask("terminal.list", json!({}));
     let kept = listed
@@ -301,7 +302,7 @@ fn it_goes_into_the_users_own_programs() {
     let mut pc = pc!(PLAIN, "e");
     pc.root = String::new();
     let mut app = pc.connect();
-    assert_eq!(pc.core_names(), [pc.key().as_str(), "newest"]);
+    assert_eq!(pc.core_names(), [pc.key()]);
     app.stop();
 }
 
@@ -315,28 +316,44 @@ fn a_removed_program_stays_away_and_a_newer_one_stays() {
     pc.known = false;
     pc.connect().stop();
 
-    let newer = pc.key();
+    // A newer one, which the app at that computer may have put there, too. This app's own program is the bridge to it.
     let core = pc.home().join("core");
-    std::fs::write(core.join("newest"), format!("999999999999999999 {newer}\n")).expect("a newer version");
-    let program = pc.linux.with_extension("older");
-    copy_program(&pc.program, &program);
-    pc.program = program.clone();
-    let mut exe = std::fs::read(program.join("zookeepr.exe")).expect("the program");
-    exe.push(0);
-    std::fs::write(program.join("zookeepr.exe"), exe).expect("another build");
+    let newer = "99.0.0-rc.1-0123abcd";
+    copy_program(&core.join(pc.key()), &core.join(newer));
+    // Names that no version has count for nothing.
+    for other in ["100.0.0-RC.1-0123abcd", "100.0.0-0123ABCD", "100.0.0"] {
+        std::fs::create_dir_all(core.join(other)).expect("a folder");
+        std::fs::write(core.join(other).join("zookeepr.exe"), "no program").expect("a file");
+    }
     let mut app = pc.connect();
     assert_eq!(app.installing, [0; 0]);
-    assert_eq!(pc.core_names(), [newer.as_str(), "newest"]);
+    let running = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!("(Get-Process -Id {}).Path", app.welcome.pid),
+        ])
+        .output()
+        .expect("the core's program");
+    let running = String::from_utf8_lossy(&running.stdout).into_owned();
+    assert!(running.contains(newer), "{running}");
     app.stop();
+}
 
-    // One that the app at that computer put there, which writes no `newest`. Without it this older app would send its own.
-    std::fs::remove_file(core.join("newest")).expect("no note");
-    let theirs = "99.0.0-rc.1-0123abcd";
-    copy_program(&core.join(&newer), &core.join(theirs));
+/// AC-SSH-102: what lies beside the program, where Windows would load it from, never runs with it.
+#[test]
+fn a_planted_library_is_not_loaded() {
+    let pc = pc!(ADMIN, "j");
+    pc.connect().stop();
+    let program = pc.home().join("core").join(pc.key());
+    std::fs::write(program.join("version.dll"), "planted").expect("a library");
     let mut app = pc.connect();
-    assert_eq!(app.installing, [0; 0]);
+    assert_eq!(app.installing.last(), Some(&100), "another folder takes its place");
+    let there = names(&program);
+    assert_eq!(there, ["conpty", "ghostty-vt.dll", "zookeepr.exe"]);
+    // Nobody changes the program while it carries the connection.
+    assert!(std::fs::write(program.join("ghostty-vt.dll"), "changed").is_err());
     app.stop();
-    let _ = std::fs::remove_dir_all(program);
 }
 
 /// AC-SSH-96, AC-SSH-97: files that are pasted, and folders that are typed, have the server's own paths.
@@ -413,7 +430,20 @@ fn the_setup_lets_the_key_in_once() {
     let file = std::fs::read_to_string(pc.config.with_file_name("key.pub")).expect("the public key");
     let key = public_key(&file).expect("a key");
     let keys = Path::new(r"C:\ProgramData\ssh\administrators_authorized_keys");
-    for _ in 0..2 {
+    let rule = || {
+        let asked = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "(Get-NetFirewallRule -Name OpenSSH-Server-In-TCP).Profile",
+            ])
+            .output()
+            .expect("the firewall rule");
+        String::from_utf8_lossy(&asked.stdout).trim().to_owned()
+    };
+    // `ci/ssh-windows.ps1` left the service at a manual start, so the first run sets it up.
+    let before = rule();
+    for round in 0..2 {
         let run = Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", "-"])
             .stdin(std::process::Stdio::piped())
@@ -430,6 +460,14 @@ fn the_setup_lets_the_key_in_once() {
             said.contains("Ready. Add this server"),
             "{said} {}",
             String::from_utf8_lossy(&done.stderr)
+        );
+        eprintln!("the rule was for {before}:\n{said}");
+        assert_eq!(rule(), "Private");
+        let narrowed = said.contains("now lets others in from private networks only");
+        assert_eq!(narrowed, round == 0 && before != "Private", "{said}");
+        assert!(
+            said.contains("with the password of every account") && said.contains("as every administrator"),
+            "{said}"
         );
         let there = std::fs::read_to_string(keys).expect("the keys");
         assert_eq!(there.matches(&key).count(), 1, "{there}");
@@ -493,6 +531,8 @@ fn a_core_never_runs_with_administrator_rights() {
         text.contains("S-1-16-")
     });
     assert!(text.contains("S-1-16-8192"), "{text}");
+    // AC-SSH-102.
+    assert!(app.link.administrator());
     drop(app);
 
     let mut again = pc.connect();

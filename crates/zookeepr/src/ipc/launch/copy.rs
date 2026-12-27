@@ -126,10 +126,31 @@ fn discard(core: &Path, name: &str) -> io::Result<()> {
     fs::remove_dir_all(target)
 }
 
+/// `source` where it is a versioned copy already, of whatever version: only complete ones get such a name.
+fn published(layout: &Layout, source: &Path) -> Option<VersionedCopy> {
+    let dir = source
+        .parent()
+        .filter(|dir| dir.parent() == Some(layout.core.as_path()))?;
+    let name = dir
+        .file_name()?
+        .to_str()
+        .filter(|name| versions::is_version_dir(name))?;
+    let (version, hash8) = name.rsplit_once('-')?;
+    Some(VersionedCopy {
+        key: versions::version_key(version, hash8),
+        dir: dir.to_owned(),
+        bin: source.to_owned(),
+        copied: false,
+    })
+}
+
 /// Ensures `<core>/<ver>-<hash8>/` holds a complete copy of `source`. Idempotent: an existing complete copy is
 /// left untouched. Safe against concurrent callers: exactly one rename wins and the others drop their temp dir.
 pub fn ensure(layout: &Layout, version: &str, source: &Path) -> io::Result<VersionedCopy> {
     let len = fs::metadata(source)?.len();
+    if let Some(copy) = published(layout, source) {
+        return Ok(copy);
+    }
     let key = versions::version_key(version, &hash_file(source)?);
     let dir = layout.core_version_dir(&key);
     let bin = dir.join(exe_name());

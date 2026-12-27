@@ -10,6 +10,8 @@ use std::io;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 
+use super::launch::versions::is_version_dir;
+
 /// Exit code of a command-line usage error.
 pub const EXIT_USAGE: u8 = 2;
 /// Exit code of a transport error: no daemon, autostart failed, or the connection broke (D43).
@@ -98,13 +100,16 @@ pub fn report(verdict: &Verdict) -> (Option<ErrorBody>, u8) {
 }
 
 /// `core connect` takes no arguments (the handshake's `client` role is the app's or CLI's own business).
-pub fn check_args(args: &[String]) -> Result<(), ErrorBody> {
-    if args.is_empty() {
-        return Ok(());
+pub fn check_args(args: &[String]) -> Result<Option<&str>, ErrorBody> {
+    match args {
+        [] => Ok(None),
+        [flag, folder] if flag == "--program" && is_version_dir(folder) && !folder.contains(['/', '\\', ':']) => {
+            Ok(Some(folder))
+        }
+        _ => Err(ErrorBody::bad_request(format!(
+            "core connect takes only --program <version folder>, got {args:?}"
+        ))),
     }
-    Err(ErrorBody::bad_request(format!(
-        "core connect takes no arguments, got {args:?}"
-    )))
 }
 
 /// The error body of a transport failure after the connection was up.
@@ -203,10 +208,18 @@ mod tests {
 
     #[test]
     fn arguments_are_refused_with_bad_request() {
-        assert_eq!(check_args(&[]), Ok(()));
+        assert_eq!(check_args(&[]), Ok(None));
+        let program = |folder: &str| ["--program".to_owned(), folder.to_owned()];
+        assert_eq!(check_args(&program("1.2.3-0123abcd")), Ok(Some("1.2.3-0123abcd")));
+        for folder in ["..", "newest", r"..\x-0123abcd", "../x-0123abcd", "c:x-0123abcd"] {
+            assert!(check_args(&program(folder)).is_err(), "{folder}");
+        }
         let err = check_args(&["--x".to_owned(), "y".to_owned()]).expect_err("refused");
         assert_eq!(err.code, ErrorCode::BadRequest);
-        assert_eq!(err.message, r#"core connect takes no arguments, got ["--x", "y"]"#);
+        assert_eq!(
+            err.message,
+            r#"core connect takes only --program <version folder>, got ["--x", "y"]"#
+        );
     }
 
     #[test]

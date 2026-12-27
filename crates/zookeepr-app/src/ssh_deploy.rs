@@ -135,6 +135,8 @@ struct State {
     taken_for: System,
     /// What it is, once it said so.
     is: Option<System>,
+    /// See [`Answer::Administrator`].
+    administrator: bool,
 }
 
 /// Why an attempt is over.
@@ -199,6 +201,7 @@ impl Session {
                 watched: false,
                 taken_for: System::default(),
                 is: None,
+                administrator: false,
             }),
             changed: Condvar::new(),
         })
@@ -218,6 +221,11 @@ impl Session {
     /// The core answered.
     pub fn connected(&self) {
         self.reached(Stage::Connected);
+    }
+
+    /// The user signed in as an administrator of a Windows server, as that one says.
+    pub fn administrator(&self) -> bool {
+        self.state().administrator
     }
 
     /// The pid of `ssh` while it runs.
@@ -291,6 +299,10 @@ impl Session {
         let mut sent = false;
         loop {
             let step = match self.answer(&mut listener, &mut stdout) {
+                Some(Answer::Administrator) => {
+                    self.state().administrator = true;
+                    continue;
+                }
                 Some(answer) => next(sent, answer, len),
                 None => {
                     drop(stdin);

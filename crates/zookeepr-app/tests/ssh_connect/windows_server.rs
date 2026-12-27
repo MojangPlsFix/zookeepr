@@ -40,7 +40,8 @@ printf 'HELLO'
 exec cat >/dev/null
 "#;
 
-fn stand_in(scratch: &Scratch) -> (PathBuf, Launch) {
+/// `address`: each test's own, since the app remembers what it met there.
+fn stand_in(scratch: &Scratch, address: &str) -> (PathBuf, Launch) {
     let dir = scratch.0.join("ssh");
     fs::create_dir(&dir).expect("a folder for ssh");
     let mut hello = Vec::new();
@@ -49,7 +50,7 @@ fn stand_in(scratch: &Scratch) -> (PathBuf, Launch) {
     let ssh = dir.join("ssh");
     fs::write(&ssh, SSH.replace("HELLO", &octal)).expect("write ssh");
     fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).expect("make it run");
-    let mut launch = launch("dev@pc.example", program(&scratch.0, "true", 4096));
+    let mut launch = launch(address, program(&scratch.0, "true", 4096));
     launch.program = ssh;
     (dir, launch)
 }
@@ -59,7 +60,7 @@ fn stand_in(scratch: &Scratch) -> (PathBuf, Launch) {
 #[test]
 fn each_system_gets_its_own_script() {
     let scratch = Scratch::new();
-    let (dir, mut launch) = stand_in(&scratch);
+    let (dir, mut launch) = stand_in(&scratch, "dev@one.example");
     let windows = scratch.0.join("zookeepr.exe");
     fs::write(&windows, "windows").expect("write the Windows program");
     ssh_of(&mut launch).windows = Some(windows.clone());
@@ -87,7 +88,7 @@ fn each_system_gets_its_own_script() {
 #[test]
 fn an_app_without_the_program_for_windows_says_so() {
     let scratch = Scratch::new();
-    let (dir, launch) = stand_in(&scratch);
+    let (dir, launch) = stand_in(&scratch, "dev@two.example");
     fs::write(dir.join("software"), "OpenSSH_for_Windows_9.5").expect("a Windows server");
     let End::Bundle(why) = attempt(&launch).failed() else {
         panic!("another reason")

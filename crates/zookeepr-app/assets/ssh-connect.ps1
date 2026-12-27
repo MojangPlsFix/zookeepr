@@ -4,7 +4,8 @@
 #
 #   1. It looks for zookeepr's own program in $base\core. If that is missing or damaged, the app sends it (14 MB).
 #   2. It starts that program, `zookeepr core connect`, which passes messages between the app and the zookeepr that
-#      runs here, and waits for it. It ends with the SSH connection; your terminals go on.
+#      runs here, and waits for it. It ends with the SSH connection; your terminals go on. A newer zookeepr that lies there
+#      is never started by this text, only by that program, which gives up administrator rights before it does so.
 #
 # The app sets in front of this text: $id (random, marks the answers of this run), $root (the folder of a test
 # installation below your profile), $key (version and hash of the program, the name of its folder), $rank (the version as
@@ -27,17 +28,30 @@ function Say($text) { Write-Line $out "`n$id $text" }
 
 function Get-Hex($sha) { -join ($sha.Hash | ForEach-Object { $_.ToString('x2') }) }
 
-# Whether every file in the folder $dir is byte for byte the one the app has.
-function Test-Whole($dir) {
-    foreach ($file in $files) {
-        $path = Join-Path $dir $file[0]
-        if (-not [IO.File]::Exists($path) -or (New-Object IO.FileInfo $path).Length -ne $file[1]) { return $false }
-        $sha = New-Object Security.Cryptography.SHA256CryptoServiceProvider
-        $stream = [IO.File]::Open($path, 'Open', 'Read', 'Read, Delete')
-        try { [void]$sha.ComputeHash($stream) } finally { $stream.Dispose() }
-        if ((Get-Hex $sha) -ne $file[2]) { return $false }
+# Whether every file in the folder $dir is byte for byte the one the app has, with nothing beside the program: Windows would
+# load some libraries from there. With -Hold nobody can change or replace the files until this text ends.
+function Test-Whole($dir, [switch]$Hold) {
+    if (-not [IO.Directory]::Exists($dir)) { return $false }
+    $ours = $files | ForEach-Object { $_[0].Split('\')[0] }
+    if (Get-ChildItem -LiteralPath $dir -Force | Where-Object { $ours -notcontains $_.Name }) { return $false }
+    $share = if ($Hold) { 'Read' } else { 'Read, Delete' }
+    $open = New-Object Collections.ArrayList
+    $whole = $false
+    try {
+        foreach ($file in $files) {
+            $path = Join-Path $dir $file[0]
+            if (-not [IO.File]::Exists($path) -or (New-Object IO.FileInfo $path).Length -ne $file[1]) { return $false }
+            $stream = [IO.File]::Open($path, 'Open', 'Read', $share)
+            [void]$open.Add($stream)
+            $sha = New-Object Security.Cryptography.SHA256CryptoServiceProvider
+            [void]$sha.ComputeHash($stream)
+            if ((Get-Hex $sha) -ne $file[2]) { return $false }
+        }
+        $whole = $true
+        return $true
+    } finally {
+        if ($Hold -and $whole) { $script:held = $open } else { $open | ForEach-Object { $_.Dispose() } }
     }
-    return $true
 }
 
 # Takes the files from the connection into the folder $dir. The number of bytes that came, or -1 when all are whole.
@@ -70,7 +84,7 @@ function Receive-Files($dir) {
 
 # The version in the name $name of a program's folder as one number, as the app counts it in $rank; -1 for another folder.
 function Get-Rank($name) {
-    if ($name -notmatch '^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z]+)(?:\.(\d{1,9}))?)?-[0-9a-f]{8}$') { return [long]-1 }
+    if ($name -cnotmatch '^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9a-z]+)(?:\.(\d{1,9}))?)?-[0-9a-f]{8}$') { return [long]-1 }
     $part = $Matches
     $kind = if (-not $part[4]) { 4 } else { [int]@{ alpha = 1; beta = 2; rc = 3 }[$part[4]] }
     $number = [long]0
@@ -161,39 +175,36 @@ function Connect-Core {
         return 0
     }
 
-    # Computers with different versions may share this one. The newest version that was ever here is the one that runs: an
-    # older one could not read what it saved.
-    $newest = [long]0
-    $newestKey = ''
-    if ([IO.File]::Exists("$core\newest") -and [IO.File]::ReadAllText("$core\newest") -match '^(\d{1,18}) ([0-9A-Za-z.+-]+)\s*$') {
-        $newest = [long]$Matches[1]
-        $newestKey = $Matches[2]
-    }
-    # The zookeepr of this computer's own desktop puts its program here too, and writes no such note.
+    # What the app says to you once: your normal programs can write in $core, and what runs from there now has all your rights.
+    $me = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
+    if ($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Say 'administrator' }
+
+    # Other computers with other versions may share this one, and so may the zookeepr of its own desktop. The newest that lies
+    # here is the one that is to run where none does: an older one could not read what it saved.
+    $newest = $rank
+    $newer = ''
     foreach ($folder in @(Get-ChildItem -LiteralPath $core -Directory -ErrorAction SilentlyContinue)) {
         $found = Get-Rank $folder.Name
-        if ($found -gt $newest -and $found -gt $rank -and [IO.File]::Exists("$($folder.FullName)\zookeepr.exe")) {
+        if ($found -gt $newest -and [IO.File]::Exists("$($folder.FullName)\zookeepr.exe")) {
             $newest = $found
-            $newestKey = $folder.Name
+            $newer = $folder.Name
         }
     }
-    if ($newest -gt $rank -and [IO.File]::Exists("$core\$newestKey\zookeepr.exe")) {
-        $script:rank = $newest
-        $script:key = $newestKey
-        $answer = 'ready'
-    } elseif (Test-Whole "$core\$key") {
-        $answer = 'ready'
-    } else {
+
+    $answer = 'ready'
+    if (-not (Test-Whole "$core\$key" -Hold)) {
         $answer = Install-Program
         if ($answer -ne 'installed') {
             Say $answer
             return 1
         }
+        if (-not (Test-Whole "$core\$key" -Hold)) { throw "Something changes the files in $core\$key" }
     }
-    if ("$newest $newestKey" -ne "$rank $key") { [IO.File]::WriteAllText("$core\newest", "$rank $key`n") }
 
     Say "$answer $key $base"
-    $start = New-Object Diagnostics.ProcessStartInfo "$core\$key\zookeepr.exe", 'core connect'
+    $words = 'core connect'
+    if ($newer) { $words += " --program $newer" }
+    $start = New-Object Diagnostics.ProcessStartInfo "$core\$key\zookeepr.exe", $words
     $start.UseShellExecute = $false
     $bridge = [Diagnostics.Process]::Start($start)
     $bridge.WaitForExit()

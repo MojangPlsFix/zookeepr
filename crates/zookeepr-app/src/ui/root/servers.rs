@@ -5,6 +5,7 @@
 //! Only a click connects with questions allowed ([`RootView::connect_server`]); every other attempt is `BatchMode`.
 
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Window};
 use zookeepr_proto::model::{EnvId, ServerKey};
@@ -55,6 +56,8 @@ pub(super) fn is_server(id: &str) -> bool {
 #[derive(Default)]
 pub(super) struct Servers {
     pub(super) dialog: Option<Entity<ServerDialogView>>,
+    /// When the setup for a Windows PC was copied.
+    pub(super) setup_copied: Option<Instant>,
     /// Where the focus returns.
     invoker: Option<FocusHandle>,
     /// The entry that "Add" wrote, until its server is connected; closing the dialog before that takes it back.
@@ -71,6 +74,13 @@ impl Servers {
     /// Whether zookeepr is being taken off the server `key`.
     pub(super) fn removes(&self, key: &ServerKey) -> bool {
         self.removal.as_ref().is_some_and(|(removing, _)| removing == key)
+    }
+
+    /// Whether the setup for a Windows PC was just copied: an administrator runs what is on the clipboard next, so for a
+    /// minute no program in a terminal may put something else there.
+    pub(super) fn holds_clipboard(&self) -> bool {
+        self.setup_copied
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
     }
 
     /// Whether the open dialog is adding the server `key`.
@@ -624,8 +634,13 @@ impl RootView {
         match (conn.state.phase(), conn.state.end().cloned()) {
             (Phase::Connected | Phase::Refused { .. }, _) => {
                 let root = conn.welcome.as_ref().and_then(|w| w.env.uid) == Some(0) || is_root(&server.destination);
-                if root {
-                    let told = |d: &mut ServerDialog| d.tell(server_words::ROOT.to_owned());
+                let words = if conn.as_administrator() {
+                    Some(server_words::ADMINISTRATOR)
+                } else {
+                    root.then_some(server_words::ROOT)
+                };
+                if let Some(words) = words {
+                    let told = |d: &mut ServerDialog| d.tell(words.to_owned());
                     view.update(cx, |view, cx| view.update_dialog(told, window, cx));
                 } else {
                     self.finish_server(window, cx);
