@@ -55,8 +55,6 @@ impl Git {
             .map(|list| std::env::split_paths(&list).collect())
             .unwrap_or_default();
         let repository = find::checkout_above(Path::new(dir), Path::new(&shared.info.env.home), &ceilings);
-        // Under the path git will know it by.
-        let repository = repository.map(|at| std::fs::canonicalize(&at).unwrap_or(at));
         let mut guard = shared.projects.lock();
         let model = guard.as_mut().ok_or_else(|| shared.no_model())?;
         let mut added = match &repository {
@@ -72,16 +70,13 @@ impl Git {
 
     /// Asks git about the folder projects at `roots` that are repositories now. No model lock is held while it runs.
     pub(super) fn settle(&self, shared: &Shared, roots: &[String]) {
-        for root in roots.iter().filter(|root| find::is_main_checkout(Path::new(root))) {
+        for root in roots.iter().filter(|root| find::has_git(Path::new(root))) {
             let said = match self.repository(shared, root) {
                 Ok((found, _)) => Ok(found),
-                Err(err) => match lacking(err.code) {
-                    Some(lacking) => Err(lacking),
-                    None => {
-                        tracing::warn!(%root, error = %err.message, "a folder project cannot become a git project");
-                        continue;
-                    }
-                },
+                Err(err) => {
+                    tracing::info!(%root, error = %err.message, "a folder project does not become a git project");
+                    Err(lacking(err.code))
+                }
             };
             let mut guard = shared.projects.lock();
             let Some(model) = guard.as_mut() else { return };

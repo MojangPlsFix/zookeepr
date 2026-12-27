@@ -20,10 +20,26 @@ fn checkout_at(at: &Path) -> Option<PathBuf> {
     Some(main.filter(|main| main.is_dir()).unwrap_or(at).to_owned())
 }
 
-/// Whether `at` is a main checkout itself, whose folder project can become its git project.
+/// Whether `at` is the top of a checkout: a main one, a linked worktree or a submodule.
 #[must_use]
-pub fn is_main_checkout(at: &Path) -> bool {
-    checkout_at(at).is_some_and(|main| main == at)
+pub fn has_git(at: &Path) -> bool {
+    checkout_at(at).is_some()
+}
+
+/// Whether `at` is where a repository keeps its data, not a checkout. For a submodule, or a repository made with
+/// `--separate-git-dir`, git lists this directory in the place of the main checkout.
+#[must_use]
+pub fn is_git_dir(at: &Path) -> bool {
+    at.join("HEAD").is_file() && at.join("objects").is_dir() && at.join("refs").is_dir()
+}
+
+/// Whether the checkout `top` has its data in the git directory `dir` itself, not as a linked worktree of it.
+#[must_use]
+pub fn is_checkout_of(top: &Path, dir: &Path) -> bool {
+    let data = fs::read_to_string(top.join(".git")).ok();
+    let data = data.as_deref().and_then(|text| text.strip_prefix("gitdir:"));
+    let real = |path: &Path| fs::canonicalize(path).ok();
+    data.is_some_and(|data| real(&top.join(data.trim())).is_some_and(|data| Some(data) == real(dir)))
 }
 
 /// Whether `top`, the repository found for `dir`, is the home folder with `dir` a folder in it. Who keeps his settings in a
@@ -61,7 +77,7 @@ mod tests {
     fn a_repository_is_found_from_below_and_from_its_worktrees() {
         let t = Scratch::new("find-below");
         let (home, app) = (t.path().join("home"), t.path().join("home/app"));
-        let above = |dir: &Path| checkout_above(dir, &home, &[]);
+        let above = |dir: &Path| checkout_above(dir, &home, &[t.path().to_owned()]);
         repository(&app);
         fs::create_dir_all(app.join("src/deep")).unwrap();
         fs::create_dir_all(home.join("notes")).unwrap();
@@ -71,7 +87,7 @@ mod tests {
         // What is called `.git` and is none.
         fs::create_dir_all(home.join("notes/.git")).unwrap();
         assert_eq!(above(&home.join("notes")), None);
-        assert!(is_main_checkout(&app) && !is_main_checkout(&app.join("src")));
+        assert!(has_git(&app) && !has_git(&app.join("src")));
 
         let data = app.join(".git/worktrees/fix");
         for (name, gitdir, main) in [
@@ -89,7 +105,7 @@ mod tests {
             fs::create_dir_all(&at).unwrap();
             fs::write(at.join(".git"), format!("gitdir: {gitdir}\n")).unwrap();
             assert_eq!(above(&at).as_ref(), Some(main), "{name}");
-            assert_eq!(is_main_checkout(&at), *main == at, "{name}");
+            assert!(has_git(&at), "{name}");
         }
     }
 
@@ -100,7 +116,7 @@ mod tests {
         fs::create_dir_all(home.join("notes")).unwrap();
         repository(&home);
         assert_eq!(checkout_above(&home, &home, &[]), Some(home.clone()));
-        assert_eq!(checkout_above(&home.join("notes"), &home, &[]), None);
+        assert_eq!(checkout_above(&home.join("notes"), &home, &[t.path().to_owned()]), None);
         assert_eq!(checkout_above(&home.join("notes"), t.path(), &[]), Some(home));
     }
 

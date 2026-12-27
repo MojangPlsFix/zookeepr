@@ -208,7 +208,9 @@ fn base_resolution_without_fetch() {
     repo.git(&unborn, &["init", "-q", "-b", "main"]);
     let p = ok(&inst, &["project", "add", &s(&unborn)]);
     let id = p["id"].as_str().unwrap();
-    err(&inst, &["worktree", "create", "x", "--project", id], "git_failed");
+    let e = err(&inst, &["worktree", "create", "x", "--project", id], "git_failed");
+    let said = "app has no commit yet. Commit once, then create the worktree.";
+    assert_eq!(e["message"], said);
     assert!(!unborn.parent().unwrap().join("app.worktrees").join("x").exists());
     assert!(repo.git(&unborn, &["branch", "--list"]).is_empty());
 }

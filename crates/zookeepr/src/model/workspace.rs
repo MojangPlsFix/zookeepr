@@ -311,28 +311,30 @@ impl Workspace {
     }
 
     /// What git said about the folder project at `root`: when it is the main checkout of a repository, it is a git project
-    /// from now on, under its id and with its terminals; else what it still waits for. Nothing changes for any other
-    /// project, nor for one git knows under another path (a link to the checkout).
-    pub fn settle_folder(&mut self, root: &str, said: &Result<GitRoot, WaitsFor>) -> Vec<ProjectEvent> {
-        if let Ok(found) = said
-            && self
-                .normalize_path(&found.root)
-                .map_or(true, |main| main.as_str() != root)
-        {
-            return Vec::new();
-        }
+    /// from now on, under its id and with its terminals; else what it still waits for. Git that runs and makes it none (a
+    /// linked worktree, one of a bare repository) is not what is missing: it is a plain folder then. Nothing changes for any
+    /// other project.
+    pub fn settle_folder(&mut self, root: &str, said: &Result<GitRoot, Option<WaitsFor>>) -> Vec<ProjectEvent> {
+        let found = said
+            .as_ref()
+            .ok()
+            .filter(|found| self.normalize_path(&found.root).is_ok_and(|main| main.as_str() == root));
         let folder = |p: &&mut Project| p.kind == ProjectKind::Folder && p.root.as_str() == root;
         let Some(project) = self.projects.iter_mut().find(folder) else {
             return Vec::new();
         };
-        match said {
-            Ok(found) => {
-                project.kind = ProjectKind::Git;
-                project.default_branch.clone_from(&found.default_branch);
-                project.waits_for = None;
-            }
-            Err(waits_for) if project.waits_for == Some(*waits_for) => return Vec::new(),
-            Err(waits_for) => project.waits_for = Some(*waits_for),
+        let before = (project.kind, project.waits_for);
+        if let Some(found) = found {
+            project.kind = ProjectKind::Git;
+            project.default_branch.clone_from(&found.default_branch);
+        }
+        project.waits_for = match said {
+            Err(Some(lacking)) => Some(*lacking),
+            Err(None) => project.waits_for.filter(|waits_for| *waits_for == WaitsFor::Repository),
+            Ok(_) => None,
+        };
+        if (project.kind, project.waits_for) == before {
+            return Vec::new();
         }
         let project = project.clone();
         vec![self.upsert(&project)]

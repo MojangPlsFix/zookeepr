@@ -20,6 +20,7 @@ use super::Shared;
 use crate::exec::{self, ExecRequest};
 use crate::git::porcelain::Worktree;
 use crate::git::refresh::{Due, Focus, Outcome, Scope, Triggers};
+use crate::git::search::Search;
 use crate::git::{Mode, Refresher, Runner, find, list, resolve, script};
 use crate::model::{GitRoot, Outcome as Changed, PathStyle, Workspace, contains, normalize};
 use crate::term::ExitWait;
@@ -41,6 +42,7 @@ fn git_root(ws: &Workspace, pick: impl Fn(&zookeepr_proto::model::Project) -> bo
 
 pub(crate) struct Git {
     shared: OnceLock<Weak<Shared>>,
+    search: Arc<Search>,
     run: Runner,
     refresher: Refresher,
     triggers: Mutex<Triggers>,
@@ -56,14 +58,17 @@ pub(crate) struct Git {
 }
 
 impl Git {
-    pub(super) fn new() -> Git {
+    pub(super) fn new(search: Search) -> Git {
+        let search = Arc::new(search);
+        let found = Arc::clone(&search);
         // Every git the daemon runs goes through here (AC-GIT-15: none while the app is unfocused).
-        let run: Runner = Arc::new(|req: ExecRequest| {
+        let run: Runner = Arc::new(move |req: ExecRequest| {
             tracing::debug!(argv = ?req.argv, "git run");
-            exec::run(req)
+            found.run(req, exec::run)
         });
         Git {
             shared: OnceLock::new(),
+            search,
             refresher: Refresher::new(Mode::native(), Arc::clone(&run)),
             run,
             triggers: Mutex::new(Triggers::default()),
@@ -106,10 +111,17 @@ impl Git {
         if find::only_home(Path::new(&top), Path::new(dir), Path::new(&shared.info.env.home)) {
             return Err(resolve::no_repository(dir));
         }
-        let listing = self.listing(&top)?;
-        let root = list::main_checkout(&listing)
-            .ok_or_else(|| resolve::bare(dir))?
-            .to_owned();
+        let mut listing = self.listing(&top)?;
+        let first = list::main_checkout(&listing).ok_or_else(|| resolve::bare(dir))?;
+        let root = if !find::is_git_dir(Path::new(first)) {
+            first.to_owned()
+        } else if find::is_checkout_of(Path::new(&top), Path::new(first)) {
+            top
+        } else {
+            // From a linked worktree of a submodule, whose git directory knows its checkout.
+            resolve::work_tree(first, (self.run)(resolve::resolve_request(first))).map_err(|_| resolve::bare(dir))?
+        };
+        list::name_main(&mut listing, &root);
         let default_branch = (self.run)(resolve::default_branch_request(&root))
             .ok()
             .filter(|out| out.code == Some(0))
@@ -331,6 +343,14 @@ impl Git {
         if !refresh {
             let listed = lock(&self.listed);
             roots.retain(|root| !listed.contains(root));
+            drop(listed);
+            // The list does not wait for a slow login shell; what git says comes as events.
+            if !self.search.is_ready() {
+                for root in &roots {
+                    self.refresh(root, Scope::Project, None);
+                }
+                return;
+            }
         }
         self.refresh_all(&roots);
     }

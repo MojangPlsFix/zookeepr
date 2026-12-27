@@ -210,11 +210,12 @@ impl<I: FnMut() -> u32> Service<I> {
         if !folder {
             return Err(resolve::no_repository(root.as_str()));
         }
-        let waits_for = (!find::is_main_checkout(Path::new(root.as_str()))).then_some(WaitsFor::Repository);
+        let waits_for = (!find::has_git(Path::new(root.as_str()))).then_some(WaitsFor::Repository);
         self.add_folder(root.as_str(), name, waits_for)
     }
 
-    /// The folder at `root` as a project that lacks `waits_for` to be a git project.
+    /// The folder at `root` as a project that lacks `waits_for` to be a git project. One that lacks something is added under
+    /// its physical path, by which git will know it.
     pub fn add_folder(
         &mut self,
         root: &str,
@@ -222,6 +223,11 @@ impl<I: FnMut() -> u32> Service<I> {
         waits_for: Option<WaitsFor>,
     ) -> Result<Outcome<ProjectView>, ErrorBody> {
         let style = self.ws.style();
+        // Windows gives a mapped drive as `\\server\share`, where `cmd.exe` does not start.
+        let real = waits_for
+            .and_then(|_| physical(style, root))
+            .filter(|real| !real.starts_with(r"\\"));
+        let root = real.as_deref().unwrap_or(root);
         self.apply(Durability::Sync, |ws, ids| {
             let AddOutcome { project, events, .. } =
                 ws.add_waiting_folder(root, waits_for, name, ids, |p| physical(style, p))?;
@@ -240,7 +246,11 @@ impl<I: FnMut() -> u32> Service<I> {
     }
 
     /// [`Workspace::settle_folder`].
-    pub fn settle_folder(&mut self, root: &str, said: &Result<GitRoot, WaitsFor>) -> Result<Outcome<()>, ErrorBody> {
+    pub fn settle_folder(
+        &mut self,
+        root: &str,
+        said: &Result<GitRoot, Option<WaitsFor>>,
+    ) -> Result<Outcome<()>, ErrorBody> {
         self.apply(Durability::Sync, |ws, _| Ok(((), ws.settle_folder(root, said))))
     }
 

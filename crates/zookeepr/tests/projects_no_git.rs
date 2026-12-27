@@ -178,3 +178,193 @@ fn a_folder_in_a_home_that_is_a_repository_is_itself() {
         assert_eq!(add(&inst, &home)["root"], json!(s(&home)));
     }
 }
+
+/// An instance whose core finds no git by itself, with one in `<h>/tools`, which `rc` in the user's `.bashrc` is about.
+#[cfg(unix)]
+fn with_tools(rc: &str) -> Instance {
+    let inst = Instance::builder().without_git().build();
+    inst.install_git();
+    fs::rename(inst.path("gitbin/git"), inst.path("tools-git")).unwrap();
+    fs::create_dir(inst.path("tools")).unwrap();
+    fs::rename(inst.path("tools-git"), inst.path("tools/git")).unwrap();
+    let bashrc = inst.path("home/.bashrc");
+    let text = fs::read_to_string(&bashrc).unwrap();
+    let rc = rc.replace("<h>", &s(inst.home().root()));
+    fs::write(
+        bashrc,
+        format!("{rc}\n{text}\nPATH=\"{}:$PATH\"\n", s(&inst.path("tools"))),
+    )
+    .unwrap();
+    inst
+}
+
+/// Git from Homebrew, Nix or `/usr/local`: where only the user's shell has it.
+#[cfg(unix)]
+#[test]
+fn the_git_of_the_users_shell_is_found_also_while_that_shell_starts() {
+    // As slow as the test needs it, on whatever machine.
+    let inst = with_tools("echo junk; while [ -e '<h>/hold' ]; do sleep 0.05; done");
+    let repo = Repo::new(&inst.path("t"));
+    inst.start_daemon_direct();
+    let p = add(&inst, &repo.root);
+    assert_eq!((&p["kind"], p.get("waits_for")), (&json!("git"), None));
+    let list = ok(&inst, &["worktree", "list", "--refresh", "--project", "app"]);
+    assert_eq!(list[0]["branch"], "main", "the refresh has it too: {list}");
+    assert!(!list[0]["status"].is_null(), "{list}");
+    ok(&inst, &["core", "stop"]);
+
+    fs::write(inst.path("hold"), "").unwrap();
+    inst.start_daemon_direct();
+    let list = ok(&inst, &["worktree", "list", "--project", "app"]);
+    assert_eq!(list.as_array().unwrap().len(), 1, "the list waits for no shell");
+    let other = Repo::at(&inst.path("t2"), "other");
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let adding = scope.spawn(|| {
+            let added = add(&inst, &other.root);
+            assert!(done.load(std::sync::atomic::Ordering::SeqCst), "it waits: {added}");
+            added
+        });
+        // The answer cannot come yet, however long this takes.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        fs::remove_file(inst.path("hold")).unwrap();
+        assert_eq!(adding.join().unwrap()["kind"], "git");
+    });
+}
+
+/// A git too old in the system's folders beside the user's own.
+#[cfg(unix)]
+#[test]
+fn a_newer_git_of_the_users_shell_is_taken() {
+    use std::os::unix::fs::PermissionsExt;
+    let inst = with_tools(":");
+    let repo = Repo::new(&inst.path("t"));
+    let old = inst.path("gitbin/git");
+    fs::write(&old, "#!/bin/sh\necho --path-format=absolute\n").unwrap();
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+    inst.start_daemon_direct();
+    assert_eq!(add(&inst, &repo.root)["kind"], "git");
+}
+
+/// `~/code` can be a link to another disk; git knows only the real path.
+#[cfg(unix)]
+#[test]
+fn a_folder_behind_a_link_becomes_a_git_project() {
+    let inst = git_fixture::serve(Instance::builder().git_shim());
+    let base = inst.path("t");
+    fs::create_dir_all(base.join("disk/notes")).unwrap();
+    std::os::unix::fs::symlink(base.join("disk"), base.join("code")).unwrap();
+    let link = base.join("code/notes");
+    let p = ok(&inst, &["project", "add", "--folder", &s(&link)]);
+    let real = fs::canonicalize(&link).unwrap();
+    assert_eq!(p["root"], json!(s(&real)));
+    git_fixture::git(&base, &link, &["init", "-q"]);
+    ok(&inst, &["worktree", "list", "--refresh"]);
+    assert_eq!(project(&inst, "notes")["kind"], "git");
+    assert_eq!(ok(&inst, &["project", "add", &s(&link)])["id"], p["id"]);
+}
+
+/// A submodule's data is in the repository around it, and git lists that place as its main checkout.
+#[test]
+fn a_submodule_is_a_project_at_its_top() {
+    let inst = git_fixture::serve(Instance::builder().git_shim());
+    let base = inst.path("t");
+    let repo = Repo::new(&base);
+    let git = |dir: &Path, args: &[&str]| git_fixture::git(&base, dir, args);
+    let origin = s(&base.join("origin.git"));
+    git(
+        &repo.root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &origin,
+            "mod",
+        ],
+    );
+    let apart = base.join("apart");
+    git(
+        &base,
+        &[
+            "clone",
+            "-q",
+            "--separate-git-dir",
+            &s(&base.join("data")),
+            &origin,
+            "apart",
+        ],
+    );
+    let linked = base.join("linked");
+    git(
+        &repo.root.join("mod"),
+        &["worktree", "add", "-q", &s(&linked), "-b", "side"],
+    );
+    for top in [repo.root.join("mod"), apart.clone()] {
+        let p = add(&inst, &top);
+        assert_eq!(
+            (&p["kind"], &p["name"]),
+            (&json!("git"), &json!(top.file_name().unwrap().to_str()))
+        );
+        assert_eq!(Path::new(p["root"].as_str().unwrap()), top);
+        let id = p["id"].as_str().unwrap();
+        let list = ok(&inst, &["worktree", "list", "--refresh", "--project", id]);
+        assert_eq!(
+            (&list[0]["main"], &list[0]["branch"]),
+            (&json!(true), &json!("main")),
+            "{list}"
+        );
+        assert!(!list[0]["status"].is_null(), "{list}");
+        let made = ok(&inst, &["worktree", "create", "x", "--project", id]);
+        assert_eq!(made["created"], true);
+    }
+    assert_eq!(add(&inst, &linked)["name"], "mod", "its worktree is one of its");
+    // From a worktree of the other, git names no checkout: refused, not a project at its data.
+    let lost = base.join("lost");
+    git(&apart, &["worktree", "add", "-q", &s(&lost), "-b", "side"]);
+    inst.cli()
+        .args(["project", "add", &s(&lost)])
+        .run()
+        .assert_err("not_a_repo");
+}
+
+/// Added without git: once git is there, it is not what is missing any more.
+#[test]
+fn what_git_makes_no_project_of_is_a_plain_folder() {
+    let inst = git_fixture::serve(Instance::builder().without_git());
+    let base = inst.path("t");
+    let repo = Repo::new(&base);
+    let bare = base.join("bare-wt");
+    git_fixture::git(
+        &base,
+        &base.join("origin.git"),
+        &["worktree", "add", "-q", &s(&bare), "main"],
+    );
+    git_fixture::git(
+        &base,
+        &repo.root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &s(&base.join("origin.git")),
+            "mod",
+        ],
+    );
+    for dir in [&bare, &repo.root.join("mod")] {
+        assert_eq!(add(&inst, dir)["waits_for"], "git");
+    }
+    inst.install_git();
+    refused(
+        &inst,
+        &["worktree", "create", "x", "--project", "bare-wt"],
+        "not_a_repo",
+    );
+    assert_eq!(project(&inst, "bare-wt").get("waits_for"), None);
+    ok(&inst, &["worktree", "create", "x", "--project", "mod"]);
+    assert_eq!(project(&inst, "mod")["kind"], "git");
+}

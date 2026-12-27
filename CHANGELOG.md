@@ -51,6 +51,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- git is found wherever your terminals find it, for example from Homebrew or Nix.
+- A git submodule is added as a project at its own folder, not inside `.git`.
+- Creating a worktree in a repository without a commit says that it needs one first.
 - After a restart of the computer or a WSL distro, a tab could stay stopped because another program had its old process number.
 - A big picture as the icon of a project or an environment is clear at its small size.
 - A click on a tab still counts when the pointer moves a little before you release it.

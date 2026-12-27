@@ -1,12 +1,11 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
 use std::time::Duration;
 
+use zookeepr::env::Probe;
 use zookeepr::env::probe::{self, MARKER};
 #[cfg(unix)]
 use zookeepr::env::sys;
-use zookeepr::env::{GitFacts, Probe};
 
 #[test]
 fn marker_output_ignores_motd_junk() {
@@ -106,18 +105,12 @@ fn wsl_conf_variants() {
 }
 
 #[test]
-fn passwd_and_git_version() {
+fn passwd_shell() {
     let pw = "root:x:0:0:r:/root:/bin/bash\nme:x:1000:1000::/home/me:/usr/bin/zsh\nn:x:5:5::/:\n";
     assert_eq!(probe::parse_passwd_shell(pw, 1000).as_deref(), Some("/usr/bin/zsh"));
     assert_eq!(probe::parse_passwd_shell(pw, 0).as_deref(), Some("/bin/bash"));
     assert_eq!(probe::parse_passwd_shell(pw, 5), None);
     assert_eq!(probe::parse_passwd_shell(pw, 7), None);
-    assert_eq!(
-        probe::parse_git_version("git version 2.43.0\n").as_deref(),
-        Some("2.43.0")
-    );
-    assert_eq!(probe::parse_git_version("hello"), None);
-    assert_eq!(probe::parse_git_version("git version \n"), None);
 }
 
 #[cfg(unix)]
@@ -214,58 +207,8 @@ fn interactive_run_falls_back_to_plain_login() {
 }
 
 #[test]
-fn git_facts_are_lazy_and_computed_once() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let c = Arc::clone(&calls);
-    let probe = Probe::from_parts(
-        None,
-        None,
-        Some("/lp".into()),
-        "/mnt/".into(),
-        Box::new(move |lp| {
-            assert_eq!(lp, Some("/lp"));
-            c.fetch_add(1, Ordering::SeqCst);
-            Some(GitFacts {
-                path: "/usr/bin/git".into(),
-                version: "2.0".into(),
-            })
-        }),
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(probe.login_path(), Some("/lp"));
-    assert_eq!(probe.git().map(|g| g.version.as_str()), Some("2.0"));
-    assert_eq!(probe.git().map(|g| g.version.as_str()), Some("2.0"));
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn missing_git_is_cached_too() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let c = Arc::clone(&calls);
-    let probe = Probe::from_parts(
-        None,
-        None,
-        None,
-        "/mnt/".into(),
-        Box::new(move |_| {
-            c.fetch_add(1, Ordering::SeqCst);
-            None
-        }),
-    );
-    assert!(probe.git().is_none());
-    assert!(probe.git().is_none());
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-}
-
-#[test]
 fn probe_debug_shows_facts() {
-    let p = Probe::from_parts(
-        Some("/h".into()),
-        None,
-        Some("/lp".into()),
-        "/mnt/".into(),
-        Box::new(|_| None),
-    );
+    let p = Probe::from_parts(Some("/h".into()), None, Some("/lp".into()), "/mnt/".into());
     let d = format!("{p:?}");
     assert!(d.contains("/h") && d.contains("/lp") && d.contains("/mnt/"));
 }

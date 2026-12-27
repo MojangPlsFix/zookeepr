@@ -46,6 +46,7 @@ mod records;
 mod setup;
 mod usage;
 
+use crate::git::search::Search;
 use crate::usage::Usage;
 pub(crate) use git::CLOSE_WAIT;
 use git::Git;
@@ -194,10 +195,12 @@ impl Shared {
         let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
         let wsl = config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl;
         let agents = Arc::new(Agents::new(probe.clone(), wsl));
-        let setup = setup::Setup::new(PathBuf::from(&config.info.env.home), probe, &agents);
+        let setup = setup::Setup::new(PathBuf::from(&config.info.env.home), probe.clone(), &agents);
         let facts = facts::term_facts(&config.info, &config.socket, terminals, &hub);
         let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
-        let git = Arc::new(Git::new());
+        let known = Arc::clone(&agents);
+        let search = Search::new(probe, wsl, Box::new(move || known.terminal_path()));
+        let git = Arc::new(Git::new(search));
         let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
         hub.set_safe_mode(config.info.safe_mode);
         hub.set_ends(|ends| ends.session = config.info.logout_ends);

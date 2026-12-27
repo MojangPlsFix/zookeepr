@@ -1,5 +1,5 @@
 //! Which zookeepr this is (AC-CONFIG-19), in small quiet text that a click copies in full: two lines below the
-//! categories, a hairline between them, inside their column and moving with it; in a narrow page one centred line that ends
+//! categories, the second going on in a third when the system's name is long, a hairline between them, inside their column and moving with it; in a narrow page one centred line that ends
 //! the rows.
 
 use std::time::Duration;
@@ -30,7 +30,7 @@ impl SettingsView {
             (first, Some(second.clone()))
         };
         let first = if self.copied.is_some() { COPIED } else { first };
-        let line = |text: String| div().w_full().truncate().child(text);
+        let line = || div().w_full();
         let text = div()
             .id("settings.about")
             .role(Role::Button)
@@ -52,8 +52,9 @@ impl SettingsView {
                     d.px(px(FILL_INSET))
                 }
             })
-            .child(line(first.to_owned()))
-            .children(second.map(line));
+            .child(line().truncate().child(first.to_owned()))
+            // The name of a system can be long (`Debian GNU/Linux 12`).
+            .children(second.map(|system| line().child(system)));
         let text = self.control(text, &foot.cell, true, window, cx);
         let place = div().flex_none().w_full();
         if self.narrow {

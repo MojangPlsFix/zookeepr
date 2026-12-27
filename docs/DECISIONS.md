@@ -2884,3 +2884,10 @@ no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 a
 - **A home folder that is a repository** (dotfiles) is not the project of what lies in it: `~/notes` is added as itself, where before all
   of home was. `~` itself is a git project then. A bare repository for dotfiles elsewhere leaves `~` a plain folder.
 - **What the system said** ("os error 2") goes to the log only. zookeepr has no clone, so nothing else needs git.
+- **The core's git is that of the user's terminals** (round 6). A Linux core is started without a `PATH`, so it called git from Homebrew, Nix or
+  `/usr/local` not installed. It uses the login shell's `PATH` now, which the terminals have too, then its own. In WSL the folders of the
+  Windows drives are left out; on Windows the `PATH` of a new terminal counts when the core's own has no git. The login shell may be slow
+  or hang (up to 20 s): a git the core finds itself does until then, and only without one, or with one that is too old, `project add`
+  waits. The list of the worktrees never does. `Probe::git`, which nothing used, is gone.
+- **Git's first worktree is not always a checkout.** For a submodule and `--separate-git-dir` it is the git directory; the project's top
+  takes its place in every listing. A project that an older version made at `.git/modules/…` stays until it is removed.

@@ -1,5 +1,4 @@
-//! Pure parsing for the environment probe (M1.W6): login-shell runs and their marker output, wsl.conf, passwd,
-//! git version.
+//! Pure parsing for the environment probe (M1.W6): login-shell runs and their marker output, wsl.conf, passwd.
 
 /// Delimiter around the PATH in the login-shell output; rc files may print anything else.
 pub const MARKER: &str = "__ZOOKEEPR_PATH_7f3a__";
@@ -143,11 +142,4 @@ pub fn parse_passwd_shell(text: &str, uid: u32) -> Option<String> {
             None
         }
     })
-}
-
-/// Version from `git --version` output (`git version 2.43.0.windows.1` → `2.43.0.windows.1`).
-#[must_use]
-pub fn parse_git_version(out: &str) -> Option<String> {
-    let v = out.trim().strip_prefix("git version ")?.trim();
-    (!v.is_empty()).then(|| v.to_owned())
 }
