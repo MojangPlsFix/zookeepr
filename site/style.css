@@ -295,14 +295,17 @@ p { margin: 0; }
 .paste { border: 1px solid var(--line); border-radius: 6px; padding: 24px; font: 400 13px/22px var(--mono); color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .paste .dim { color: var(--muted); }
 
-/* compare */
-.compare { margin-top: 40px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+/* good company */
+.sub { margin-top: 16px; color: var(--muted); font-size: 18px; }
+.company { margin-top: 40px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); }
 .c { padding: 28px 28px 0 0; }
 .c + .c { padding-left: 28px; border-left: 1px solid var(--line); }
 .c h3 a { text-decoration: none; }
 .c h3 a:hover { text-decoration: underline; }
 .c p { margin-top: 12px; color: var(--muted); font-size: 15px; }
 .c p strong { color: var(--fg); font-weight: 500; }
+.c .thanks { font-size: 13px; color: var(--fg); }
+.hats { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 
 /* footer */
 footer { margin-top: clamp(96px, 12vw, 160px); border-top: 1px solid var(--line); padding: 40px 0 56px; font-size: 13px; color: var(--muted); }
@@ -318,7 +321,7 @@ footer a { color: var(--fg); }
 /* ---------- responsive ---------- */
 @media (max-width: 1100px) {
   .hero-grid { grid-template-columns: minmax(0, 1fr); }
-  .compare { grid-template-columns: minmax(0, 1fr); }
+  .company { grid-template-columns: minmax(0, 1fr); }
   .c, .c + .c { padding: 24px 0; border-left: 0; border-bottom: 1px solid var(--line); }
 }
 @media (max-width: 900px) {

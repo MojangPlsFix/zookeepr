@@ -102,7 +102,7 @@ status reports. Other programs still run in terminals.
 
 ## Status and roadmap
 
-**Alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/). Inspired by [Herdr](https://github.com/herdrdev/herdr-app) and [Orca](https://github.com/stablyai/orca).
+**Alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/). zookeepr is in good company: it has learned from [Herdr](https://herdr.dev/), where some of its terminal code comes from, [Orca](https://orca.dev/) and [Rex](https://www.superlogical.com/rex). Great tools with their own ideas, and worth a look.
 
 - Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
 - The Linux app needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12), a Vulkan driver and `libxkbcommon-x11`, also on Wayland. The installer says what is missing.
