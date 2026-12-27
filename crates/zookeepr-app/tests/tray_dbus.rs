@@ -9,12 +9,13 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
+use std::num::NonZeroUsize;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use zbus::blocking::{Connection, connection};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Structure, Value};
+use futures::StreamExt as _;
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Structure, Variant as Value, connection};
 use zookeepr_app::tray_sys::{Icon as _, TrayEvent, linux};
 use zookeepr_app::vm::close::{TrayCommand, TrayHost};
 use zookeepr_app::vm::dev_mark::DevMark;
@@ -50,9 +51,7 @@ impl Bus {
     }
 
     fn connect(&self) -> Connection {
-        connection::Builder::address(self.address.as_str())
-            .and_then(|b| b.build())
-            .expect("client connection")
+        zbus::block_on(connection::Builder::address(self.address.as_str()).build()).expect("client connection")
     }
 }
 
@@ -91,11 +90,10 @@ impl Watcher {
 fn watcher(bus: &Bus) -> (Connection, Arc<Mutex<Vec<String>>>) {
     let items = Arc::new(Mutex::new(Vec::new()));
     let conn = connection::Builder::address(bus.address.as_str())
-        .and_then(|b| b.serve_at("/StatusNotifierWatcher", Watcher { items: items.clone() }))
-        .and_then(|b| b.name("org.kde.StatusNotifierWatcher"))
-        .and_then(|b| b.build())
-        .expect("watcher");
-    (conn, items)
+        .serve_at("/StatusNotifierWatcher", Watcher { items: items.clone() })
+        .name("org.kde.StatusNotifierWatcher")
+        .build();
+    (zbus::block_on(conn).expect("watcher"), items)
 }
 
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
@@ -125,17 +123,26 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-fn get(client: &Connection, dest: &str, path: &str, iface: &str, name: &str) -> OwnedValue {
-    client
-        .call_method(
-            Some(dest),
-            path,
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &(iface, name),
-        )
-        .and_then(|reply| reply.body().deserialize::<OwnedValue>())
-        .unwrap_or_else(|e| panic!("{iface}.{name}: {e}"))
+fn get(client: &Connection, dest: &str, path: &str, iface: &str, name: &str) -> OwnedVariant {
+    zbus::block_on(client.call_method(
+        Some(dest),
+        path,
+        Some("org.freedesktop.DBus.Properties"),
+        "Get",
+        &(iface, name),
+    ))
+    .and_then(|reply| reply.body().deserialize::<OwnedVariant>())
+    .unwrap_or_else(|e| panic!("{iface}.{name}: {e}"))
+}
+
+/// Whether somebody on the bus owns `name`.
+fn has_owner(client: &Connection, name: &str) -> bool {
+    zbus::block_on(async {
+        let dbus = zbus::fdo::DBusProxy::new(client).await.expect("proxy");
+        dbus.name_has_owner(name.try_into().expect("name"))
+            .await
+            .expect("has owner")
+    })
 }
 
 /// One row as the host gets it: its id, its label and whether it is enabled; a separator has neither.
@@ -156,25 +163,24 @@ struct Host<'a> {
 }
 
 impl Host<'_> {
-    fn menu_call<B: serde::Serialize + zbus::zvariant::DynamicType>(&self, method: &str, body: &B) -> zbus::Message {
-        self.client
-            .call_method(
-                Some(self.name),
-                "/MenuBar",
-                Some("com.canonical.dbusmenu"),
-                method,
-                body,
-            )
-            .unwrap_or_else(|e| panic!("{method}: {e}"))
+    fn menu_call<B: serde::Serialize + zbus::DynamicType>(&self, method: &str, body: &B) -> zbus::Message {
+        let call = self.client.call_method(
+            Some(self.name),
+            "/MenuBar",
+            Some("com.canonical.dbusmenu"),
+            method,
+            body,
+        );
+        zbus::block_on(call).unwrap_or_else(|e| panic!("{method}: {e}"))
     }
 
     /// The menu's revision and rows.
     fn layout(&self) -> (u32, Vec<WireRow>) {
-        type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+        type Node = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
         let reply = self.menu_call("GetLayout", &(0i32, -1i32, Vec::<String>::new()));
         let (revision, (root, _, children)): (u32, Node) = reply.body().deserialize().expect("GetLayout");
         assert_eq!(root, 0);
-        let row = |child: OwnedValue| {
+        let row = |child: OwnedVariant| {
             let structure: Structure<'_> = Value::from(child).try_into().expect("structure");
             let (id, props, _): Node = structure.try_into().expect("node");
             let of = |key: &str| props.get(key).map(|v| v.try_clone().expect("clone"));
@@ -194,10 +200,11 @@ impl Host<'_> {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(self.name.to_owned())
-            .expect("sender")
-            .build();
-        zbus::blocking::MessageIterator::for_match_rule(rule, self.client, Some(16))
-            .expect("signals")
+            .build()
+            .expect("rule");
+        let stream = zbus::MessageStream::for_match_rule(rule, self.client, NonZeroUsize::new(16));
+        let mut stream = zbus::block_on(stream).expect("signals");
+        std::iter::from_fn(move || zbus::block_on(stream.next()))
             .flatten()
             .filter_map(|message| Some(message.header().member()?.to_string()))
             .filter(|member| member != "NameOwnerChanged")
@@ -216,13 +223,7 @@ fn no_sni_host_registers_nothing() {
     let tray = linux::start(Some(&bus.address), DevMark(false), sink).expect("bus");
     assert!(tray.is_none());
     let client = bus.connect();
-    let dbus = zbus::blocking::fdo::DBusProxy::new(&client).expect("proxy");
-    let name = format!("{ITEM}-{}-1", std::process::id());
-    assert!(
-        !dbus
-            .name_has_owner(name.as_str().try_into().expect("name"))
-            .expect("has owner")
-    );
+    assert!(!has_owner(&client, &format!("{ITEM}-{}-1", std::process::id())));
     assert!(events.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
 }
 
@@ -328,7 +329,7 @@ fn sni_item_registers_serves_the_menu_and_follows_the_host() {
     let (_, _, tooltip, _): ToolTip = tooltip.try_into().expect("tooltip");
     assert_eq!(tooltip, "zookeepr · 1 blocked · 3 working");
     // A host may ask for a row that is gone: it gets the others.
-    let props: Vec<(i32, HashMap<String, OwnedValue>)> = host
+    let props: Vec<(i32, HashMap<String, OwnedVariant>)> = host
         .menu_call("GetGroupProperties", &(vec![2i32, 77], Vec::<String>::new()))
         .body()
         .deserialize()
@@ -336,15 +337,14 @@ fn sni_item_registers_serves_the_menu_and_follows_the_host() {
     assert_eq!(props.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [2]);
 
     // Activation.
-    client
-        .call_method(
-            Some(name.as_str()),
-            "/StatusNotifierItem",
-            Some(ITEM),
-            "Activate",
-            &(0i32, 0i32),
-        )
-        .expect("Activate");
+    zbus::block_on(client.call_method(
+        Some(name.as_str()),
+        "/StatusNotifierItem",
+        Some(ITEM),
+        "Activate",
+        &(0i32, 0i32),
+    ))
+    .expect("Activate");
     assert_eq!(
         *events.lock().unwrap_or_else(PoisonError::into_inner),
         [TrayEvent::Command(TrayCommand::Open)]
@@ -366,10 +366,5 @@ fn sni_item_registers_serves_the_menu_and_follows_the_host() {
 
     // Dropping the tray releases its name: the host removes the icon.
     drop(tray);
-    let dbus = zbus::blocking::fdo::DBusProxy::new(&client).expect("proxy");
-    assert!(
-        !dbus
-            .name_has_owner(name.as_str().try_into().expect("name"))
-            .expect("has owner")
-    );
+    assert!(!has_owner(&client, &name));
 }

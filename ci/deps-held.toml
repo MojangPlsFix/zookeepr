@@ -1,0 +1,42 @@
+# Newer releases that `just deps-check` lists as held back instead of outdated, and why. `line` is the version prefix that is
+# held; anything newer on another line is listed as usual. Remove an entry when its reason is gone; the check names the ones
+# that hold nothing any more. The rule (DECISIONS 2026-12-27 "Majors that stay out"): no second version of a crate in the
+# tree, and no growth of the programs, for a version number alone.
+
+[[held]]
+name = "jiff"
+line = "1"
+why = "GPUI 0.3.0 uses jiff 0.2: the app would hold two of it"
+
+[[held]]
+name = "windows"
+line = "0.101"
+why = "GPUI 0.3.0, wgpu-hal and accesskit_windows use windows 0.62: the app would hold two of it, and ours is only the toasts"
+
+[[held]]
+name = "x11rb"
+line = "0.14"
+why = "GPUI 0.3.0's Linux backend uses x11rb 0.13; ours is only the tests' input client"
+
+[[held]]
+name = "just"
+line = "1.60"
+why = "install-action 2.91.5, the newest that is old enough, has no checksum for it"
+
+[[held]]
+name = "sccache"
+line = "0.22"
+why = "install-action 2.91.5, the newest that is old enough, has no checksum for it"
+
+# Taken before it was `global-min-publish-age` old, which only the fix of a named flaw may be, after its diff was read. Until
+# then a bare `cargo update` stops at it (`cargo update <crate>` works for the others), and the check says when to remove this.
+
+[[early]]
+name = "zbus"
+version = "6.9.0"
+why = "RUSTSEC-2026-0724: one message with an unknown header field cut our tray and notifications off; 6.8 to 6.9 is that fix and one small addition"
+
+[[early]]
+name = "zbus_macros"
+version = "6.9.0"
+why = "zbus 6.9.0 needs it; the same code as 6.8.0"

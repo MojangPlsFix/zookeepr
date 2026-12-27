@@ -232,3 +232,19 @@ The app hits both whenever bold or italic text falls back to another family, for
 **Effect.** A held key on X11 arrives as one press, repeated presses and one release, as on Wayland and Windows. Repeats still type (each is a key down); the terminal's key-release reports (kitty protocol) no longer see a release per repeat.
 
 **Drop when.** A `gpui_platform_linux` release enables detectable autorepeat on X11.
+
+## gpui_platform_linux 0.3.0: no keyring and no `notify-rust` (size, 2026-12-27)
+
+| | |
+|---|---|
+| Upstream | The same crate and checksum as above |
+| Copy / diff | The same copy and diff file: `Cargo.toml`, `src/linux/system_notifications.rs`, the three `*_credentials` functions of `src/linux/platform.rs`; far more lines go than come |
+| Upstream | Not reported: GPUI has no feature to leave them out |
+
+**Why.** The Linux app was over its 40 MB (DECISIONS "The programs back under their size budget"). `oo7` (GPUI's credentials) and `notify-rust` (GPUI's system notifications) bring a second D-Bus library, zbus 6, beside the zbus 5 that the rest of the crate uses, a second `ashpd` and their own cryptography: 35 packages of `Cargo.lock`. zookeepr calls neither: it keeps no credentials, and its notifications are its own (`notify_sys/linux.rs`).
+
+**Diff.** The two dependencies are gone. `write_credentials`, `read_credentials` and `delete_credentials` return an error, `show_system_notification` logs a warning and shows nothing.
+
+**Effect.** The Linux app is 2.2 MB smaller. Windows is unchanged.
+
+**Drop when.** `gpui_platform_linux` makes both optional, or uses one zbus for everything.

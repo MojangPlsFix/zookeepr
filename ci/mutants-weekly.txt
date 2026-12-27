@@ -1,0 +1,18 @@
+# What the weekly run (mutants-weekly.yml) tests whole besides ci/mutants-critical.txt: terminals, connections and updates
+# (user, 2026-12-27). Of every other module it tests a third, another each week. A pull request is not gated on these.
+# One glob per line, as there; `just mutants-scope-check` fails on one that names no mutated file.
+
+# Terminals: input, output, size, shell and environment.
+crates/zookeepr/src/term/coalesce.rs
+crates/zookeepr/src/term/flow.rs
+crates/zookeepr/src/term/owner.rs
+crates/zookeepr/src/term/queue.rs
+crates/zookeepr/src/term/spawn.rs
+
+# Connections: the app's side of every environment, and how a core is started and found.
+crates/zookeepr-app/src/conn/**/*.rs
+crates/zookeepr/src/ipc/bridge_plan.rs
+crates/zookeepr/src/ipc/launch/**/*.rs
+
+# Updates.
+crates/zookeepr-app/src/vm/update.rs

@@ -15,7 +15,7 @@ default = ["gui"]
 # The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
 # gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
 # (`.cargo/mutants.toml`).
-gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:zbus", "dep:windows", "dep:rustix"]
+gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:rustix"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:gpui_platform_windows"]
@@ -52,8 +52,8 @@ toml_edit = "0.25"
 unicode-segmentation = "1"
 
 # vm/edit.rs (M2.U5, AC-MODAL-15): inflates the embedded Symbols Nerd Font glyph-name table on the first Custom icon
-# search. Already in the tree through GPUI's `png`/`image` (same 0.8 line), so nothing new is vendored.
-miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+# search, and the pictures of programs. Already in the tree through `flate2` (same 0.9 line), so nothing new is vendored.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 # The app state dir (`ui.json`, M1.U3) from the shared instance layout (D52); pure, no I/O (D14). Read by `ui/window.rs`.
 # Also `vm/config.rs` (`Config::core_settings` → the `core.settings` wire type), so it is not behind `gui`.
@@ -97,9 +97,11 @@ futures = { version = "0.3.34", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # UI harness (`ui-test` only): the embedded-fonts-only text system (`new_without_system_fonts`, TEST-PLAN §1.2 rule 1).
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"], optional = true }
-# The StatusNotifierItem tray (M1.U23, `tray_sys/linux.rs`) in blocking mode: already in the tree through GPUI's
-# accesskit (same version, same `async-io` executor); `ksni` was not taken because it pulls tokio by default.
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"], optional = true }
+# The StatusNotifierItem tray (M1.U23, `tray_sys/linux.rs`) and the notifications, through `zbus::block_on`. A second zbus
+# beside the 5 of GPUI's accesskit and ashpd, for the fix of RUSTSEC-2026-0724 (DECISIONS "A second D-Bus library for a fix").
+# `ksni` was not taken because it pulls tokio by default. `futures-lite` (in the tree already): the next item of zbus's stream.
+futures-lite = { version = "2", default-features = false, optional = true }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"], optional = true }
 # `watch_sys.rs`: inotify, so a saved `config.toml` applies while the window has focus. Already in the tree (the core
 # and GPUI use this version), so nothing new is vendored; `notify` would add a crate family for one folder.
 # `wake_sys.rs` too: a timer the kernel cancels when the wall clock jumps after a suspend (`time`) and the netlink
@@ -122,7 +124,7 @@ x11rb = { version = "0.13", default-features = false }
 # new address, so that a server is tried at once when the network is back.
 # `System_Console` + `Storage_FileSystem` (D13, `main.rs`): the GUI-subsystem app attaches to its parent's console
 # for `--version` and usage errors. `Storage_FileSystem` also has the folder notifications of `watch_sys.rs`.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 # Toasts (M3.U9, `notify_sys/windows.rs`): the WinRT `ToastNotificationManager`, `XmlDocument` and the `Activated`
 # handler. windows-sys has no WinRT projection; this is the version GPUI's Windows platform already builds with these
 # features, so no crate enters the tree.

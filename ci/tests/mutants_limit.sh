@@ -25,9 +25,16 @@ if MUTANTS_TEST_MEM_KIB=262144 "$run" python3 -c 'bytearray(1 << 30)' 2>/dev/nul
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
-printf '#!/usr/bin/env bash\n[[ -x ${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:-/nonexistent} ]] && echo "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER" > "$STUB_OUT"\nexit 0\n' >"$work/bin/cargo"
+cat >"$work/bin/cargo" <<'S'
+#!/usr/bin/env bash
+[[ " $* " != *" --list "* ]] || { echo "x.rs:1:1: a mutant"; exit 0; }
+[[ -x ${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:-/nonexistent} ]] && echo "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER" >"$STUB_OUT"
+exit 0
+S
 chmod +x "$work/bin/cargo"
-(cd "$work" && PATH="$work/bin:$PATH" STUB_OUT="$work/runner" MUTANTS_SKIP_VT_LIB=1 MUTANTS_OUTPUT="$work/o" MUTANTS_TMPDIR="$work/tmp" "$root/ci/mutants-gate.sh" shard >/dev/null 2>&1)
+cp "$work/bin/cargo" "$work/bin/cargo-mutants"
+echo "diff --git a/x b/x" >"$work/diff"
+(cd "$work" && PATH="$work/bin:$PATH" STUB_OUT="$work/runner" MUTANTS_SKIP_VT_LIB=1 MUTANTS_OUTPUT="$work/o" MUTANTS_TMPDIR="$work/tmp" "$root/ci/mutants-gate.sh" pr diff >/dev/null 2>&1)
 [[ $(cat "$work/runner" 2>/dev/null) == "$run" ]] || check "the gate does not install ci/mutants-limit-mem.sh as the target runner"
 
 [[ $fail -eq 0 ]] && echo "mutants_limit: ok"

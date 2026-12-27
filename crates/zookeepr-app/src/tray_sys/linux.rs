@@ -1,19 +1,21 @@
 //! StatusNotifierItem over D-Bus (M1.U23, D12): `org.kde.StatusNotifierItem` at `/StatusNotifierItem` with a
 //! `com.canonical.dbusmenu` menu at `/MenuBar`, registered with `org.kde.StatusNotifierWatcher`.
 //!
-//! IO shell: the menu, icon and lifecycle decisions are `vm/tray.rs`. zbus runs in blocking mode on its own
-//! executor thread (no tokio, no second runtime of ours); method calls arrive there and go to the [`Sink`]. A new
+//! IO shell: the menu, icon and lifecycle decisions are `vm/tray.rs`. zbus works inside `zbus::block_on`, and on a helper
+//! thread of its own while nobody is in there (no tokio, no runtime of ours); method calls arrive there and go to the
+//! [`Sink`]. A new
 //! [`View`] is announced by the signal of what changed (`LayoutUpdated`, `NewIcon`, `NewToolTip`), and the host reads
 //! it again when it needs it.
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use zbus::blocking::{Connection, MessageIterator, connection};
+use futures_lite::StreamExt as _;
 use zbus::message::Type as MessageType;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Structure, Value};
-use zbus::{MatchRule, fdo, interface};
+use zbus::{Connection, MatchRule, MessageStream, connection, fdo, interface};
+use zbus::{OwnedObjectPath, OwnedVariant, Structure, Variant as Value};
 
 use super::{Icon, Sink, TrayEvent};
 use crate::vm::close::{TrayCommand, TrayHost};
@@ -163,13 +165,13 @@ struct Menu {
 }
 
 /// `(ia{sv}av)` of one menu node.
-type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+type Node = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
 
-fn owned(value: Value<'_>) -> fdo::Result<OwnedValue> {
+fn owned(value: Value<'_>) -> fdo::Result<OwnedVariant> {
     value.try_to_owned().map_err(|e| fdo::Error::Failed(e.to_string()))
 }
 
-type Properties = HashMap<String, OwnedValue>;
+type Properties = HashMap<String, OwnedVariant>;
 
 /// The properties of the menu itself (node 0).
 fn root_properties() -> fdo::Result<Properties> {
@@ -241,11 +243,11 @@ impl Menu {
             .collect()
     }
 
-    fn get_property(&self, id: i32, name: &str) -> fdo::Result<OwnedValue> {
+    fn get_property(&self, id: i32, name: &str) -> fdo::Result<OwnedVariant> {
         let props = properties(&self.shown.get().view, id).ok_or_else(|| no_item(id))??;
         props
             .get(name)
-            .map(OwnedValue::try_clone)
+            .map(OwnedVariant::try_clone)
             .transpose()
             .map_err(|e| fdo::Error::Failed(e.to_string()))?
             .ok_or_else(|| fdo::Error::InvalidArgs(format!("no property {name}")))
@@ -257,7 +259,7 @@ impl Menu {
         }
     }
 
-    fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
+    fn event_group(&self, events: Vec<(i32, String, OwnedVariant, u32)>) -> Vec<i32> {
         for (id, event_id, _, _) in &events {
             if event_id == "clicked" {
                 (self.sink)(TrayEvent::Menu(*id));
@@ -336,10 +338,10 @@ impl Icon for Tray {
 
 impl Tray {
     fn announce(&self, menu: Option<u32>, tooltip: bool, icon: bool) -> zbus::Result<()> {
-        let item = SignalEmitter::new(self.conn.inner(), ITEM_PATH)?;
+        let item = SignalEmitter::new(&self.conn, ITEM_PATH)?;
         zbus::block_on(async {
             if let Some(revision) = menu {
-                let menu = SignalEmitter::new(self.conn.inner(), MENU_PATH)?;
+                let menu = SignalEmitter::new(&self.conn, MENU_PATH)?;
                 Menu::layout_updated(&menu, revision, 0).await?;
             }
             if icon {
@@ -355,19 +357,19 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        let _ = self.conn.release_name(self.name.as_str());
+        let _ = zbus::block_on(self.conn.release_name(self.name.as_str()));
     }
 }
 
 /// Whether a StatusNotifierWatcher with a registered host is on the bus.
-fn host(conn: &Connection) -> TrayHost {
-    let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(conn) else {
+async fn host(conn: &Connection) -> TrayHost {
+    let Ok(dbus) = fdo::DBusProxy::new(conn).await else {
         return TrayHost::Absent;
     };
     let Ok(watcher) = zbus::names::BusName::try_from(WATCHER) else {
         return TrayHost::Absent;
     };
-    if !dbus.name_has_owner(watcher).unwrap_or(false) {
+    if !dbus.name_has_owner(watcher).await.unwrap_or(false) {
         return TrayHost::Absent;
     }
     let registered = conn
@@ -378,7 +380,8 @@ fn host(conn: &Connection) -> TrayHost {
             "Get",
             &(WATCHER, HOST_PROPERTY),
         )
-        .and_then(|reply| reply.body().deserialize::<OwnedValue>())
+        .await
+        .and_then(|reply| reply.body().deserialize::<OwnedVariant>())
         .is_ok_and(|value| bool::try_from(value).unwrap_or(false));
     if registered {
         TrayHost::Present
@@ -387,7 +390,7 @@ fn host(conn: &Connection) -> TrayHost {
     }
 }
 
-fn register(conn: &Connection, name: &str) -> zbus::Result<()> {
+async fn register(conn: &Connection, name: &str) -> zbus::Result<()> {
     conn.call_method(
         Some(WATCHER),
         WATCHER_PATH,
@@ -395,6 +398,7 @@ fn register(conn: &Connection, name: &str) -> zbus::Result<()> {
         "RegisterStatusNotifierItem",
         &(name,),
     )
+    .await
     .map(|_| ())
 }
 
@@ -407,8 +411,7 @@ pub fn start(address: Option<&str>, mark: DevMark, sink: Sink) -> Result<Option<
     let builder = match address {
         Some(address) => connection::Builder::address(address),
         None => connection::Builder::session(),
-    }
-    .map_err(|e| format!("session bus: {e}"))?;
+    };
     let shown = Shared(Arc::new(Mutex::new(Shown {
         view: Content::default().view().clone(),
         revision: 1,
@@ -424,35 +427,43 @@ pub fn start(address: Option<&str>, mark: DevMark, sink: Sink) -> Result<Option<
         shown: shown.clone(),
         sink: sink.clone(),
     };
-    let conn = builder
-        .serve_at(ITEM_PATH, item)
-        .and_then(|b| b.serve_at(MENU_PATH, menu))
-        .and_then(|b| b.build())
-        .map_err(|e| format!("session bus: {e}"))?;
-    if host(&conn) == TrayHost::Absent {
-        return Ok(None);
-    }
-    conn.request_name(name.as_str()).map_err(|e| format!("{name}: {e}"))?;
-    register(&conn, &name).map_err(|e| format!("{WATCHER}: {e}"))?;
-    watch_host(&conn, name.clone(), sink).map_err(|e| format!("watching {WATCHER}: {e}"))?;
-    Ok(Some(Tray { conn, name, shown }))
+    let conn = zbus::block_on(async {
+        let conn = builder
+            .serve_at(ITEM_PATH, item)
+            .serve_at(MENU_PATH, menu)
+            .build()
+            .await
+            .map_err(|e| format!("session bus: {e}"))?;
+        if host(&conn).await == TrayHost::Absent {
+            return Ok(None);
+        }
+        conn.request_name(name.as_str())
+            .await
+            .map_err(|e| format!("{name}: {e}"))?;
+        register(&conn, &name).await.map_err(|e| format!("{WATCHER}: {e}"))?;
+        watch_host(&conn, name.clone(), sink)
+            .await
+            .map_err(|e| format!("watching {WATCHER}: {e}"))?;
+        Ok::<_, String>(Some(conn))
+    })?;
+    Ok(conn.map(|conn| Tray { conn, name, shown }))
 }
 
-/// Follows the watcher's owner and host registrations on a parked thread.
-fn watch_host(conn: &Connection, name: String, sink: Sink) -> zbus::Result<()> {
+/// Follows the watcher's owner and host registrations on two parked threads.
+async fn watch_host(conn: &Connection, name: String, sink: Sink) -> zbus::Result<()> {
     let owner = MatchRule::builder()
         .msg_type(MessageType::Signal)
-        .sender("org.freedesktop.DBus")?
-        .member("NameOwnerChanged")?
-        .arg(0, WATCHER)?
-        .build();
+        .sender("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, WATCHER)
+        .build()?;
     let hosts = MatchRule::builder()
         .msg_type(MessageType::Signal)
-        .interface(WATCHER)?
-        .member("StatusNotifierHostRegistered")?
-        .build();
-    let owner_iter = MessageIterator::for_match_rule(owner, conn, Some(8))?;
-    let hosts_iter = MessageIterator::for_match_rule(hosts, conn, Some(8))?;
+        .interface(WATCHER)
+        .member("StatusNotifierHostRegistered")
+        .build()?;
+    let mut owners = MessageStream::for_match_rule(owner, conn, NonZeroUsize::new(8)).await?;
+    let mut hosts = MessageStream::for_match_rule(hosts, conn, NonZeroUsize::new(8)).await?;
     let conn = conn.clone();
     let last = Mutex::new(TrayHost::Present);
     let report = Arc::new(move |host: TrayHost| {
@@ -468,27 +479,34 @@ fn watch_host(conn: &Connection, name: String, sink: Sink) -> zbus::Result<()> {
     std::thread::Builder::new()
         .name("tray-host".into())
         .spawn(move || {
-            for message in owner_iter.flatten() {
-                let gained = message
-                    .body()
-                    .deserialize::<(String, String, String)>()
-                    .is_ok_and(|(_, _, new_owner)| !new_owner.is_empty());
-                if gained && host(&owner_conn) == TrayHost::Present {
-                    let _ = register(&owner_conn, &owner_name);
-                    on_owner(TrayHost::Present);
-                } else if !gained {
-                    on_owner(TrayHost::Absent);
+            zbus::block_on(async {
+                while let Some(message) = owners.next().await {
+                    let Ok(message) = message else { continue };
+                    let gained = message
+                        .body()
+                        .deserialize::<(String, String, String)>()
+                        .is_ok_and(|(_, _, new_owner)| !new_owner.is_empty());
+                    if gained && host(&owner_conn).await == TrayHost::Present {
+                        let _ = register(&owner_conn, &owner_name).await;
+                        on_owner(TrayHost::Present);
+                    } else if !gained {
+                        on_owner(TrayHost::Absent);
+                    }
                 }
-            }
+            });
         })
         .map_err(|e| zbus::Error::Failure(e.to_string()))?;
     std::thread::Builder::new()
         .name("tray-host-registered".into())
         .spawn(move || {
-            for _ in hosts_iter.flatten() {
-                let _ = register(&conn, &name);
-                report(TrayHost::Present);
-            }
+            zbus::block_on(async {
+                while let Some(message) = hosts.next().await {
+                    if message.is_ok() {
+                        let _ = register(&conn, &name).await;
+                        report(TrayHost::Present);
+                    }
+                }
+            });
         })
         .map_err(|e| zbus::Error::Failure(e.to_string()))?;
     Ok(())
