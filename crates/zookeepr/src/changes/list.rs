@@ -1,5 +1,6 @@
-//! `changes.list`: git's `--raw` names the files and their kinds; `--numstat` counts them without line endings, and
-//! once with them, so that a file whose endings changed is known. Only such a file is read whole, to say how.
+//! `changes.list`: git's `--raw` names the files and their kinds; `--numstat` counts them with their line endings and
+//! again without, so that a file whose endings changed is known. Only such a file is read whole, to say how. Comparing
+//! without endings reads the files, so only that run leaves out what merely looks changed to the index.
 
 use std::collections::{HashMap, HashSet};
 use std::thread;
@@ -8,16 +9,13 @@ use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::files::{Against, Change, ChangeGroup, ChangeKind, Changes, EndingChange};
 use zookeepr_proto::model::LineCount;
 
-use super::parse::{self, Num, Raw, UNMERGED};
+use super::parse::{self, Num, Raw, Records, UNMERGED};
 use super::{MAX_CHANGES, Range, new_lines, patch, runs, untracked};
-use crate::git::view::{DIFF, View, succeeded};
+use crate::git::view::View;
 
 /// The largest new file whose lines are counted, and what is read of all of them together.
 const COUNT_FILE: usize = 4 * 1024 * 1024;
 const COUNT_ALL: usize = 32 * 1024 * 1024;
-/// The same for [`total`], which the status refresh runs.
-const TOTAL_FILES: usize = 200;
-const TOTAL_ALL: usize = 4 * 1024 * 1024;
 /// Every line of a file.
 const WHOLE: &str = "-U1000000000";
 
@@ -64,16 +62,19 @@ fn counted(change: &mut Change, lines: Option<(u32, u32)>) {
     change.removed = lines.map(|(_, removed)| removed);
 }
 
-/// The entries of one comparison. `plain` counts endings too, `eol` does not, `shown` also not the spacing where that
-/// is left out; a path one of them says nothing about has no line that differs for it.
+/// The entries of one comparison. `plain` counts endings too, `eol` does not and names the files that differ without
+/// them, `shown` also not the spacing where that is left out; a path one of them says nothing about has no line that
+/// differs for it.
 fn assemble(
     group: ChangeGroup,
     raw: &[Raw<'_>],
     plain: &Counts<'_>,
-    eol: &Counts<'_>,
+    eol: &Records<'_>,
     shown: Option<&Counts<'_>>,
     into: &mut Vec<(Change, Open)>,
 ) {
+    let differ: HashSet<&str> = eol.raw.iter().map(|record| record.path).collect();
+    let eol = by_path(&eol.num);
     let unmerged: HashSet<&str> = raw.iter().filter(|r| r.status == UNMERGED).map(|r| r.path).collect();
     for record in raw {
         if unmerged.contains(record.path) {
@@ -84,9 +85,13 @@ fn assemble(
         }
         let of = |counts: &Counts<'_>| counts.get(record.path).copied().unwrap_or(Some((0, 0)));
         let with_endings = of(plain);
-        let without = with_endings.and(of(eol));
+        let without = with_endings.and(of(&eol));
         let lines = without.and(shown.map_or(without, of));
         let endings = with_endings != without;
+        // Written again with the same content: not a change.
+        if record.status == b'M' && !endings && !differ.contains(record.path) {
+            continue;
+        }
         // Spacing left out, and nothing else differs: not a change. A new mode is one.
         if shown.is_some()
             && record.status == b'M'
@@ -109,10 +114,9 @@ fn by_path<'a>(num: &[Num<'a>]) -> Counts<'a> {
 
 /// The `--numstat` of `range` with `flags`, of `paths` or of all.
 fn numstat(view: &View<'_>, range: &Range, flags: &[&str], paths: &[&str]) -> Result<(String, bool), ErrorBody> {
-    let mut head = DIFF.to_vec();
-    head.extend(["--no-color", "--numstat", "-z"]);
-    head.extend_from_slice(flags);
-    view.read(&range.command(&head, paths))
+    let mut options = vec!["--no-color", "--numstat", "-z"];
+    options.extend_from_slice(flags);
+    view.read(&range.command(&options, paths))
 }
 
 /// Adds what `range` finds to `into`; `true` where git's list was cut.
@@ -125,7 +129,7 @@ fn compare(
     // Each is a diff of every file: they run side by side, as far as the runner lets them.
     let (plain, eol, shown) = thread::scope(|scope| {
         let pass = |flags: &'static [&str]| scope.spawn(move || numstat(view, range, flags, &[]));
-        let eol = pass(&["--ignore-cr-at-eol"]);
+        let eol = pass(&["--raw", "--ignore-cr-at-eol"]);
         let shown = ignore_spacing.then(|| pass(&["--ignore-cr-at-eol", "-w"]));
         let joined = |pass: thread::ScopedJoinHandle<'_, _>| {
             pass.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
@@ -139,7 +143,7 @@ fn compare(
         range.group,
         &records.raw,
         &by_path(&records.num),
-        &by_path(&parse::records(&eol).num),
+        &parse::records(&eol),
         shown
             .as_ref()
             .map(|(out, _)| by_path(&parse::records(out).num))
@@ -156,10 +160,7 @@ fn count_conflicts(view: &View<'_>, entries: &mut [(Change, Open)]) -> Result<()
         .filter(|(_, open)| *open == Open::Conflict)
         .map(|(change, _)| change.path.as_str())
         .collect();
-    let head = Range {
-        group: ChangeGroup::Unstaged,
-        args: Some("HEAD".into()),
-    };
+    let head = Range::with(ChangeGroup::Unstaged, "HEAD".into());
     let mut outputs = Vec::new();
     for run in runs(&paths) {
         outputs.push(numstat(view, &head, &["--ignore-cr-at-eol"], run)?.0);
@@ -188,9 +189,7 @@ fn find_endings(view: &View<'_>, range: &Range, entries: &mut [(Change, Open)]) 
     }
     let mut found: HashMap<String, EndingChange> = HashMap::new();
     for run in runs(&paths) {
-        let mut head = DIFF.to_vec();
-        head.extend(["--no-color", "--raw", "-z", "-p", WHOLE]);
-        let (out, _) = view.read(&range.command(&head, run))?;
+        let (out, _) = view.read(&range.command(&["--no-color", "--raw", "-z", "-p", WHOLE], run))?;
         let records = parse::records(&out);
         let mut sections = patch::endings(records.patch).into_iter();
         for record in &records.raw {
@@ -285,44 +284,14 @@ pub fn list(view: &View<'_>, against: &Against, ignore_spacing: bool) -> Result<
     })
 }
 
-/// The lines of the files against the last commit, new files included; binary ones count for nothing.
+/// What `list` against the last commit adds up to, staged and unstaged together: the number of the strip's button.
 ///
 /// # Errors
 /// git's.
-pub fn total(view: &View<'_>, new_files: bool) -> Result<LineCount, ErrorBody> {
-    let range = |args: Option<&str>| Range {
-        group: ChangeGroup::Unstaged,
-        args: args.map(str::to_owned),
-    };
-    let mut outputs = Vec::new();
-    let mut head = DIFF.to_vec();
-    head.extend(["--no-color", "--numstat", "-z", "--ignore-cr-at-eol"]);
-    let out = view.git(&range(Some("HEAD")).command(&head, &[]))?;
-    if out.code == Some(0) {
-        outputs.push(succeeded("diff", out)?.0);
-    } else {
-        // A branch without a commit: what is in the index, and what differs from it.
-        for args in [Some("--cached"), None] {
-            outputs.push(view.read(&range(args).command(&head, &[]))?.0);
-        }
-    }
-    let mut total = LineCount::default();
-    for (added, removed) in outputs
-        .iter()
-        .flat_map(|out| parse::records(out).num)
-        .filter_map(|num| num.lines)
-    {
-        total.added = total.added.saturating_add(added);
-        total.removed = total.removed.saturating_add(removed);
-    }
-    if new_files {
-        let (names, _) = untracked(view, &[])?;
-        let (mut bytes, mut budget) = (Vec::new(), TOTAL_ALL);
-        for name in names.iter().take(TOTAL_FILES) {
-            let lines = new_lines(view, name, budget, &mut bytes);
-            budget = budget.saturating_sub(bytes.len());
-            total.added = total.added.saturating_add(lines.unwrap_or(0));
-        }
-    }
-    Ok(total)
+pub fn total(view: &View<'_>) -> Result<LineCount, ErrorBody> {
+    let listed = list(view, &Against::Commit, false)?;
+    Ok(listed.files.iter().fold(LineCount::default(), |sum, file| LineCount {
+        added: sum.added.saturating_add(file.added.unwrap_or(0)),
+        removed: sum.removed.saturating_add(file.removed.unwrap_or(0)),
+    }))
 }

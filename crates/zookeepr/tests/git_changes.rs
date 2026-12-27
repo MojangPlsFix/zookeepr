@@ -4,7 +4,8 @@
 
 mod view_repo;
 
-use std::fs;
+use std::fs::{self, File};
+use std::time::{Duration, SystemTime};
 
 use view_repo::Repo;
 use zookeepr::changes;
@@ -70,6 +71,32 @@ fn text(diff: &FileDiff) -> Vec<String> {
             format!("{sign}{moved}{}{end}", line.text)
         })
         .collect()
+}
+
+/// git's porcelain rewrites the index to remember what it read, and takes its lock from an agent's git for that.
+#[test]
+fn comparing_writes_no_index() {
+    let repo = Repo::with(&[("same", "a\n"), ("blob", "\0x"), ("real", "b\n")]);
+    // Written again with the same content: the index alone takes them for changed.
+    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for file in ["same", "blob"] {
+        let file = File::options().write(true).open(repo.path(file)).unwrap();
+        file.set_modified(long_ago).unwrap();
+    }
+    repo.write("real", "c\n");
+    let index = fs::read(repo.path(".git/index")).unwrap();
+    for against in [Against::Commit, Against::Branch("main".into())] {
+        for ignore_spacing in [false, true] {
+            let found = changes::list(&repo.view(), &against, ignore_spacing).unwrap();
+            assert_eq!(rows(&found.files)[0].1, "real", "{against:?}");
+            assert_eq!(found.files.len(), 1, "{against:?} {:?}", rows(&found.files));
+        }
+    }
+    let diff = &diff_of(&repo, Against::Commit, &[(Unstaged, "same"), (Unstaged, "real")]);
+    assert!(diff[0].hunks.is_empty());
+    assert_eq!(text(&diff[1]), ["-b", "+c"]);
+    assert_eq!(changes::total(&repo.view()).unwrap().added, 1);
+    assert_eq!(fs::read(repo.path(".git/index")).unwrap(), index);
 }
 
 #[test]
@@ -144,7 +171,7 @@ fn an_unborn_branch_has_everything_new() {
         text(&diff_of(&repo, Against::Commit, &[(Staged, "in")])[0]),
         ["+a", "+b"]
     );
-    let total = changes::total(&repo.view(), true).unwrap();
+    let total = changes::total(&repo.view()).unwrap();
     assert_eq!((total.added, total.removed), (4, 0));
 }
 

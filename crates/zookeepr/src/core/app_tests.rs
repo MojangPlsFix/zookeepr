@@ -144,6 +144,7 @@ fn status_follows_the_last_view() {
         visible: true,
         focused: true,
         selected_project: Some(ProjectId::from_u32(1)),
+        selected_worktree: None,
         visible_terminal: Some(t.clone()),
     };
     let viewed = AppConn {
