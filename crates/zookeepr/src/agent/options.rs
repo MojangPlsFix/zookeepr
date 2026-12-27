@@ -256,6 +256,7 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
         if token == "--" {
             break;
         }
+        // A prompt, or a value that its option below already took.
         if !token.starts_with('-') {
             continue;
         }
@@ -301,13 +302,11 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
                     out.push(token.clone());
                     out.extend(values.into_iter().cloned());
                 }
-                at += taken;
             }
             (_, None) => {
                 let Some(value) = args.get(at).filter(|value| !value.starts_with('-')) else {
                     continue;
                 };
-                at += 1;
                 if kept(arg, value, is_dir) && room(&out, 2) {
                     out.extend([token.clone(), value.clone()]);
                 } else if takes_access(flag, arg, value) {

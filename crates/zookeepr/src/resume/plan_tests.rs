@@ -535,6 +535,24 @@ fn hand_typed_agent_resumes_inside_its_shell_in_the_last_cwd() {
     assert_eq!(held.stops, vec![(id(1), SAFE_MODE)]);
 }
 
+/// An agent whose restrictions cannot all be repeated does not come back; its shell does, and its record stays until the
+/// shell has said so.
+#[test]
+fn an_agent_left_out_for_a_restriction_stays_on_the_record() {
+    let mut left_out = typed_shell(1, "claude", U, 0);
+    if let Some(typed) = left_out.typed_agent.as_mut() {
+        typed.options = typed_argv(&[crate::agent::options::RESTRICTION_LOST]);
+    }
+    let unknown = typed_shell(2, "vim", U, 0);
+    let plan = plan(&[left_out, unknown], Gate::Resume, false, &Fake::new(&["/w", "/w/sub"]));
+    assert_eq!((plan.shells, plan.agents), (vec![id(1), id(2)], vec![]));
+    assert_eq!(
+        plan.forget,
+        [id(2)],
+        "nothing is said of one that cannot be resumed at all"
+    );
+}
+
 /// A folder an option names is looked up from the shell's directory, and one that is gone is left out.
 #[test]
 fn a_typed_agents_folders_are_those_still_there_from_its_cwd() {

@@ -59,7 +59,7 @@ fn tab(id: &str) -> TerminalInfo {
     serde_json::from_value(json!({
         "id": id, "title": "sh", "env": "native", "cwd": "/src/a", "worktree": "/src/a",
         "kind": "shell", "running": true, "persistence": "durable", "foreground": "sleep",
-        "resumable": true, "jobs": ["npm"],
+        "resumable": true, "jobs": ["npm"], "held": ["Claude Code"],
     }))
     .expect("tab")
 }
@@ -160,8 +160,8 @@ fn capture_keeps_identity_tree_and_tabs_without_git_facts() {
     assert!(
         c.tabs
             .iter()
-            .all(|t| t.foreground.is_none() && t.jobs.is_empty() && !t.resumable),
-        "the foreground program is live state"
+            .all(|t| t.foreground.is_none() && t.jobs.is_empty() && !t.resumable && t.held.is_empty()),
+        "the foreground program and the messages that wait are live state"
     );
     let text = String::from_utf8(to_bytes_of(&c)).expect("utf-8");
     for counter in [

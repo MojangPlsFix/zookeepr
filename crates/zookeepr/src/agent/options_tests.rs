@@ -97,12 +97,27 @@ fn a_secret_never_comes_back() {
         "arn:aws:bedrock:us-east-1:123456789012:inference-profile/eu.anthropic.claude-opus-4",
         "opus[1m]",
         "risk-free",
+        "claude-opus-4-5@20251101",
+        "hf://org/model",
     ] {
         assert_eq!(
             kept(Harness::Claude, &["--model", model]),
             s(&["--model", model]),
             "{model}"
         );
+    }
+}
+
+/// A value nobody would type is a prompt or worse: neither a line break nor a text reaches the command line again.
+#[test]
+fn a_value_that_is_no_name_never_comes_back() {
+    let long = "m".repeat(MAX_VALUE + 1);
+    for model in ["opus\nrm", "opus\x1b[2J", &long] {
+        assert!(kept(Harness::Claude, &["--model", model]).is_empty(), "{model:?}");
+    }
+    let long = "h".repeat(MAX_WORD + 1);
+    for effort in ["high;x", "high low", "", &long, "sk-123"] {
+        assert!(kept(Harness::Claude, &["--effort", effort]).is_empty(), "{effort:?}");
     }
 }
 
@@ -254,6 +269,12 @@ fn a_restriction_that_would_shrink_ends_the_resume() {
     }
     assert_eq!(keep(Harness::Claude, &lost, &folders), lost);
     assert_eq!(kept(Harness::Pi, &["-xt", key_like]), lost);
+    // As many tools as fit with their option, and one more.
+    let mut tools = vec!["--disallowedTools"];
+    tools.resize(MAX_ARGS, "Bash");
+    assert_eq!(kept(Harness::Claude, &tools), s(&tools));
+    tools.push("Edit");
+    assert_eq!(kept(Harness::Claude, &tools), lost);
     let whole = ["--disallowedTools", "Bash(rm:*)", "--model", "opus"];
     assert_eq!(kept(Harness::Claude, &whole), s(&whole));
 }

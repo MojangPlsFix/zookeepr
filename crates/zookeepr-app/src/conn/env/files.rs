@@ -27,7 +27,7 @@ impl EnvConn {
 
     /// Sends `ask`, answered as [`Update::Files`] unless the connection ends before. False (nothing sent) without a live one.
     pub fn ask_files(&mut self, ask: Ask) -> bool {
-        self.shows_files() && self.live_request(ask.method(), ask.params(), Pending::Files(ask))
+        self.live_request(ask.method(), ask.params(), Pending::Files(ask))
     }
 }
 

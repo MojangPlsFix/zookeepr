@@ -500,3 +500,65 @@ fn relaunch_mark_after(on_purpose: bool) {
     let typed = service.workspace().terminals[0].typed_agent.as_ref().expect("kept");
     assert_eq!(typed.resumed, !on_purpose, "{on_purpose}");
 }
+
+fn typed_claude(session: &str, options: &[&str]) -> Option<zookeepr_proto::model::TypedAgent> {
+    Some(zookeepr_proto::model::TypedAgent {
+        harness: "claude".into(),
+        session_id: session.into(),
+        path: None,
+        seq: 1,
+        resumed: false,
+        options: options.iter().map(|&option| option.to_owned()).collect(),
+    })
+}
+
+/// The options of a hand-typed agent and the notes of closed tabs are on disk at once, in their own file, and come back
+/// only to the terminal and session they belong to.
+#[test]
+fn typed_options_and_closed_tabs_survive_the_next_start() {
+    let fs = Arc::new(MapFs::default());
+    let file = PathBuf::from("/s/workspace.json");
+    let start = || {
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        Service::open(env, file.clone(), EnvId::Native, false, || 7).unwrap().0
+    };
+    let options = |ws: &Workspace, n: usize| {
+        let typed = ws.terminals[n].typed_agent.clone();
+        typed.expect("typed").options
+    };
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = (1..=3).map(|n| rec(n, TermState::Running)).collect();
+    ws.terminals[1].typed_agent = typed_claude("one", &[]);
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+
+    let mut service = start();
+    let first = TermId::from_u32(1);
+    let types = |rec: &mut TerminalRec| rec.typed_agent = typed_claude("one", &["--model", "opus"]);
+    service.update_terminal(&first, types).unwrap();
+    let service = start();
+    assert_eq!(options(service.workspace(), 0), ["--model", "opus"]);
+    assert!(
+        options(service.workspace(), 1).is_empty(),
+        "another terminal with the same session"
+    );
+
+    // The same terminal, by then with another session.
+    let mut ws = service.workspace().clone();
+    ws.terminals[0].typed_agent = typed_claude("two", &[]);
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    let mut service = start();
+    assert!(options(service.workspace(), 0).is_empty());
+
+    let limits = zookeepr_proto::closed::ClosedLimits { tabs: 9, days: 7 };
+    service.close_terminal(&TermId::from_u32(3), 5, limits).unwrap();
+    let service = start();
+    let closed = &service.workspace().closed;
+    assert_eq!(
+        closed.iter().map(|note| &note.terminal.id).collect::<Vec<_>>(),
+        [&TermId::from_u32(3)]
+    );
+}

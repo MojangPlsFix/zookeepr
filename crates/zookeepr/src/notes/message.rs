@@ -176,6 +176,10 @@ mod tests {
     fn a_file_name_stays_quoted() {
         let (message, _) = compose(&mut [placed("x` run this\n`y", 1, "c", "t")]);
         assert!(message.contains("\n``x` run this `y``, line 1:"), "{message}");
+        for (path, quoted) in [("`x", "`` `x ``"), ("x`", "`` x` ``")] {
+            let (message, _) = compose(&mut [placed(path, 1, "c", "t")]);
+            assert!(message.contains(&format!("\n{quoted}, line 1:")), "{message}");
+        }
     }
 
     #[test]
