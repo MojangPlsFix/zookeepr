@@ -65,7 +65,7 @@ impl RootView {
 
     /// Whether something of his is open over the terminal, or he writes beside it: a command does not take that away, however
     /// long he thinks.
-    fn is_his(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(super) fn is_his(&self, window: &Window, cx: &gpui::App) -> bool {
         self.covered()
             || self.overlay_focus(cx).is_some()
             || self.finding(window, cx)

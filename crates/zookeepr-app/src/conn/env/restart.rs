@@ -19,6 +19,7 @@ impl EnvConn {
         }
         // The bar stays until the link ends: a terminal that grew into its place would send the draining core a
         // resize, which alpha 6's core passes on after it has handed the screen over.
+        self.state.restarting();
         self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire(CORE_RESTART))
     }
 
