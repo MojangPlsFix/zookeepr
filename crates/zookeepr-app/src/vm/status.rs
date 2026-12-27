@@ -544,6 +544,7 @@ mod tests {
             focused: true,
             selected_env: "wsl:Ubuntu",
             selected_project: Some("p_1"),
+            selected_worktree: None,
             visible_terminal: Some("t_done"),
         };
         let seen_by = |input: &ViewInput<'_>| {

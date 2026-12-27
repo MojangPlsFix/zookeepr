@@ -45,6 +45,8 @@ impl RootView {
                     s.mirrors.picture(env, key, part.as_ref(), cx);
                 }
             }
+            // The sidebar asks with a window; it asks again when one is shown.
+            Update::Files { ask, result } => self.files_answered(env, ask, result, cx),
             // An upload goes on and ends without a window too.
             Update::PartPut { terminal, result } => self.part_put(env, &terminal, result, cx),
             Update::Terminals | Update::Projects => {

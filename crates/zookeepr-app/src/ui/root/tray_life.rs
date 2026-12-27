@@ -95,7 +95,11 @@ impl RootView {
                 this.push_views(window, cx)
             }));
             // Minimized or hidden: the working glyph stops turning (AC-PERF-02).
-            subs.push(cx.observe_window_visibility(window, |this, _, window, cx| this.sync_spinner(window, cx)));
+            subs.push(cx.observe_window_visibility(window, |this, _, window, cx| {
+                this.sync_spinner(window, cx);
+                this.sync_files(window, cx);
+            }));
+            subs.push(self.files_subscription(window, cx));
         }
         subs.extend(self.lists_subscriptions(window, cx));
         self.window_subs = subs;
@@ -140,6 +144,7 @@ impl RootView {
         }
         self.dialog = None;
         self.take_settings(cx);
+        self.hide_files(cx);
         self.skills = None;
         self.passing = None;
         self.errors.close();

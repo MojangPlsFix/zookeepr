@@ -1,0 +1,317 @@
+use serde_json::{Value, json};
+use zookeepr_proto::files::{Change, ChangeGroup, Changes};
+
+use super::super::block::NOT_UTF8;
+use super::super::changes::tests::change;
+use super::super::pace::POLL_MS;
+use super::*;
+
+const TREE: Showing = Showing {
+    list: Some(Side::Files),
+    page: false,
+};
+const LIST: Showing = Showing {
+    list: Some(Side::Changes),
+    page: false,
+};
+const PAGE: Showing = Showing {
+    list: Some(Side::Changes),
+    page: true,
+};
+
+fn status(checked_at_ms: u64, working: bool) -> Status {
+    Status {
+        git: true,
+        checked_at_ms,
+        lines: None,
+        working,
+    }
+}
+
+/// A connected worktree under git of which `showing` is on the screen.
+fn files(showing: Showing) -> Files {
+    let mut files = Files::new("w1", []);
+    files.set_status(status(1, false), 0);
+    files.set_live(true, 0);
+    files.show(showing, 0);
+    files.changes.set_size(files.changes.metrics(), 400.0);
+    files
+}
+
+/// The questions that go now, by what they ask for.
+fn sent(files: &mut Files) -> (Vec<String>, Vec<Ask>) {
+    let asks = files.take_asks();
+    let name = |ask: &Ask| match &ask.call {
+        Call::List(dir) => format!("dir {dir}"),
+        Call::Read(path) => format!("file {path}"),
+        Call::Find(text) => format!("find {text}"),
+        Call::Changes(of) => format!("list {:?}", of.against),
+        Call::Diff { files, .. } => format!("diff {}", files.len()),
+        Call::Bases => "bases".to_owned(),
+        Call::Stage { stage, .. } => format!("stage {stage}"),
+    };
+    (asks.iter().map(name).collect(), asks)
+}
+
+fn answer(files: &mut Files, ask: &Ask, value: Value, now: u64) -> Option<String> {
+    files.answer(ask, Reply::of(ask, Ok(value)), now)
+}
+
+fn listed(paths: &[(&str, ChangeKind)]) -> Value {
+    let of = |(path, kind): &(&str, ChangeKind)| -> Change { change(ChangeGroup::Unstaged, path, *kind, 1, 0) };
+    serde_json::to_value(Changes {
+        files: paths.iter().map(of).collect(),
+        more: false,
+    })
+    .expect("json")
+}
+
+fn folder(names: &[&str]) -> Value {
+    let of = |name: &&str| json!({ "name": name.trim_end_matches('/'), "kind": if name.ends_with('/') { "dir" } else { "file" } });
+    json!({ "entries": names.iter().map(of).collect::<Vec<_>>() })
+}
+
+fn diff_of(ask: &Ask) -> Value {
+    let Call::Diff { files, .. } = &ask.call else {
+        panic!("{ask:?}")
+    };
+    let of = |id: &ChangeId| json!({ "id": id, "hunks": [{ "old_start": 1, "new_start": 1, "lines": [{ "kind": "added", "text": id.path }] }] });
+    files.iter().map(of).collect()
+}
+
+#[test]
+fn a_closed_sidebar_asks_nothing() {
+    let mut files = files(Showing::default());
+    files.set_status(status(2, true), 5);
+    files.poll(10_000);
+    assert_eq!((files.due(), sent(&mut files).0.len()), (None, 0));
+    files.show(TREE, 10_000);
+    assert_eq!(sent(&mut files).0, ["list Commit", "dir "]);
+}
+
+/// While an agent works, what is shown is asked for 3 s after the last answer; a move of the status alone does not hurry it.
+/// Without one the status moves are all there is.
+#[test]
+fn an_agent_at_work_keeps_the_list_current() {
+    let mut files = files(LIST);
+    let (names, asks) = sent(&mut files);
+    assert_eq!(names, ["list Commit", "bases"]);
+    answer(&mut files, &asks[0], listed(&[("a", ChangeKind::Modified)]), 100);
+    assert_eq!(files.due(), None);
+    files.set_status(status(2, true), 200);
+    assert_eq!((sent(&mut files).0.len(), files.due()), (0, Some(100 + POLL_MS)));
+    files.poll(100 + POLL_MS);
+    let (names, asks) = sent(&mut files);
+    assert_eq!((names, files.due()), (vec!["list Commit".to_owned()], None));
+    answer(&mut files, &asks[0], listed(&[]), 4_000);
+    files.set_status(status(3, false), 4_001);
+    assert_eq!(sent(&mut files).0, ["list Commit"]);
+}
+
+/// Another comparison is chosen while the answer to the first is on its way.
+#[test]
+fn the_answer_to_another_comparison_is_not_shown() {
+    let mut files = files(PAGE);
+    files.open_changes(None, 0);
+    let (_, first) = sent(&mut files);
+    let main = Against::Branch("main".into());
+    files.compare_with(main.clone(), 1);
+    let (names, second) = sent(&mut files);
+    assert_eq!(names, [format!("list {main:?}")]);
+    answer(&mut files, &second[0], listed(&[("new", ChangeKind::Modified)]), 5);
+    answer(&mut files, &first[0], listed(&[("old", ChangeKind::Modified)]), 9);
+    assert_eq!(files.list.files()[0].path, "new");
+    // And the diff of a file with the same name in both.
+    let (_, diffs) = sent(&mut files);
+    files.compare_with(Against::Commit, 10);
+    let (_, list) = sent(&mut files);
+    answer(&mut files, &list[0], listed(&[("new", ChangeKind::Modified)]), 11);
+    answer(&mut files, &diffs[0], diff_of(&diffs[0]), 12);
+    assert!(files.changes.blocks[0].doc.is_none());
+}
+
+/// Staging changes the list: it is asked for at once, and once more when an older question was on its way.
+#[test]
+fn staging_asks_for_the_list_again() {
+    let mut files = files(LIST);
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], listed(&[("a", ChangeKind::Modified)]), 1);
+    files.set_status(status(2, false), 2);
+    let (_, before) = sent(&mut files);
+    files.stage(vec!["a".into()], true);
+    let (names, stage) = sent(&mut files);
+    assert_eq!(names, ["stage true"]);
+    assert_eq!(answer(&mut files, &stage[0], json!({}), 3), None);
+    assert_eq!(sent(&mut files).0.len(), 0, "one at a time");
+    answer(&mut files, &before[0], listed(&[("a", ChangeKind::Modified)]), 4);
+    assert_eq!(sent(&mut files).0, ["list Commit"]);
+    let refused = files.answer(&stage[0], Err("index.lock exists".into()), 5);
+    assert_eq!(refused.as_deref(), Some("index.lock exists"));
+}
+
+/// A new file shows in the folder it is in, or in the first read folder around it; one that only changed reads nothing.
+#[test]
+fn a_new_file_reads_its_folder_again() {
+    let mut files = files(TREE);
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], listed(&[]), 1);
+    answer(&mut files, &asks[1], folder(&["src/", "a"]), 1);
+    files.toggle_dir("src", 2);
+    let (names, asks) = sent(&mut files);
+    assert_eq!(names, ["dir src"]);
+    answer(&mut files, &asks[0], folder(&["b"]), 3);
+    for (at, change, want) in [
+        (2, ("a", ChangeKind::Modified), vec![]),
+        (3, ("src/new/x", ChangeKind::Added), vec!["dir src".to_owned()]),
+        (4, ("src/new/x", ChangeKind::Added), vec![]),
+        (
+            5,
+            ("a", ChangeKind::Deleted),
+            vec!["dir ".to_owned(), "dir src".to_owned()],
+        ),
+    ] {
+        files.set_status(status(at, false), at);
+        let (_, asks) = sent(&mut files);
+        answer(&mut files, &asks[0], listed(&[change]), at);
+        let (names, asks) = sent(&mut files);
+        assert_eq!(names, want, "{change:?}");
+        for ask in &asks {
+            answer(&mut files, ask, folder(&["src/", "a"]), at);
+        }
+    }
+}
+
+/// Without git nothing says what changed: the open folders are read again while an agent works.
+#[test]
+fn without_git_the_folders_are_read_again() {
+    let mut files = Files::new("w1", ["src".to_owned()]);
+    files.set_live(true, 0);
+    files.set_status(
+        Status {
+            working: true,
+            ..Status::default()
+        },
+        0,
+    );
+    files.show(TREE, 0);
+    let (names, asks) = sent(&mut files);
+    assert_eq!(names, ["dir "]);
+    answer(&mut files, &asks[0], folder(&["src/"]), 10);
+    let (names, asks) = sent(&mut files);
+    assert_eq!(names, ["dir src"]);
+    answer(&mut files, &asks[0], folder(&["b"]), 20);
+    assert_eq!(files.due(), Some(10 + POLL_MS));
+    files.poll(10 + POLL_MS);
+    assert_eq!(sent(&mut files).0, ["dir ", "dir src"]);
+}
+
+/// Diffs are asked for while the tab is on the screen, one question at a time, and the file a click named is gone to as
+/// soon as the list knows it.
+#[test]
+fn a_click_leads_to_the_file() {
+    let mut files = files(LIST);
+    let (_, asks) = sent(&mut files);
+    let id = |path: &str| ChangeId {
+        group: ChangeGroup::Unstaged,
+        path: path.to_owned(),
+    };
+    files.open_changes(Some((id("b"), true)), 1);
+    files.show(PAGE, 1);
+    files.changes.set_size(files.changes.metrics(), 40.0);
+    assert_eq!(files.changes.blocks.len(), 0);
+    let many = [
+        ("a", ChangeKind::Modified),
+        ("b", ChangeKind::Modified),
+        ("c", ChangeKind::Modified),
+    ];
+    answer(&mut files, &asks[0], listed(&many), 2);
+    assert_eq!(files.changes.sticky().map(|(at, _)| at), Some(1));
+    let (names, _) = sent(&mut files);
+    assert!(names.contains(&"diff 3".to_owned()), "{names:?}");
+    assert_eq!(files.list.cursor(), Some(&changes::Key::File(id("b"))));
+}
+
+#[test]
+fn a_file_opens_at_a_line_and_the_next_one_replaces_it() {
+    let mut files = files(PAGE);
+    sent(&mut files);
+    let text = |of: &str| json!({ "kind": "text", "size": 1, "text": format!("{of}\n").repeat(100) });
+    files.open_file("a", Some(50), 1);
+    let (names, first) = sent(&mut files);
+    assert_eq!(names, ["file a"]);
+    files.open_file("b", None, 2);
+    let (_, second) = sent(&mut files);
+    answer(&mut files, &second[0], text("b"), 3);
+    answer(&mut files, &first[0], text("a"), 4);
+    let shown = files.file.blocks[0].doc.as_ref().expect("the file");
+    assert_eq!((shown.text(0), files.file.position()), ("b", 0.0));
+    files.open_file("b", Some(50), 5);
+    assert!(files.file.position() > 0.0);
+    files.close();
+    assert_eq!((files.page(), files.file.blocks.len()), (None, 0));
+}
+
+/// The connection goes while everything is on its way: nothing waits for ever, and it is asked for again.
+#[test]
+fn a_lost_connection_asks_again_when_it_is_back() {
+    let mut files = files(PAGE);
+    files.open_changes(None, 0);
+    let (_, asks) = sent(&mut files);
+    answer(&mut files, &asks[0], listed(&[("a", ChangeKind::Modified)]), 1);
+    assert_eq!(sent(&mut files).0, ["diff 1"]);
+    files.set_live(false, 2);
+    files.refresh(3);
+    assert_eq!(sent(&mut files).0.len(), 0);
+    files.set_live(true, 4);
+    assert_eq!(sent(&mut files).0, ["list Commit", "bases", "diff 1"]);
+}
+
+/// The numbers of the button: what the core counted by itself, else the list; nothing without git.
+#[test]
+fn the_button_counts_since_the_last_commit() {
+    let mut files = files(LIST);
+    let (_, asks) = sent(&mut files);
+    answer(
+        &mut files,
+        &asks[0],
+        listed(&[("a", ChangeKind::Modified), ("b", ChangeKind::Modified)]),
+        1,
+    );
+    assert_eq!(files.lines().added, 2);
+    let counted = LineCount { added: 13, removed: 6 };
+    let new = Status {
+        lines: Some(counted),
+        ..status(1, false)
+    };
+    files.set_status(new, 2);
+    assert_eq!(files.lines(), counted);
+    files.set_status(Status { git: false, ..new }, 3);
+    assert_eq!(files.lines(), LineCount::default());
+}
+
+/// The core lists a file whose name is not UTF-8 with marks in it, and then knows no such file.
+#[test]
+fn a_name_that_is_not_utf8_is_said_to_be_the_reason() {
+    let mut files = files(PAGE);
+    let odd = "caf\u{fffd}.txt";
+    files.open_file(odd, None, 0);
+    let (_, asks) = sent(&mut files);
+    let read = asks
+        .iter()
+        .find(|ask| matches!(ask.call, Call::Read(_)))
+        .expect("a question");
+    files.answer(read, no_such_file(read), 1);
+    assert_eq!(files.view().expect("the file").blocks[0].notes, [NOT_UTF8]);
+
+    files.stage(vec![odd.to_owned()], true);
+    let (_, asks) = sent(&mut files);
+    let stage = asks
+        .iter()
+        .find(|ask| matches!(ask.call, Call::Stage { .. }))
+        .expect("a question");
+    assert_eq!(files.answer(stage, no_such_file(stage), 2).as_deref(), Some(NOT_UTF8));
+}
+
+fn no_such_file(ask: &Ask) -> Result<Reply, String> {
+    Reply::of(ask, Err("there is no such file".to_owned()))
+}

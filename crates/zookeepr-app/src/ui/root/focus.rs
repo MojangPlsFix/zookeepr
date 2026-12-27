@@ -27,6 +27,15 @@ impl Focus {
         }
     }
 
+    pub(super) fn worktree(env: usize, worktree: &str) -> Focus {
+        Focus {
+            env,
+            project: None,
+            worktree: Some(worktree.to_owned()),
+            terminal: None,
+        }
+    }
+
     /// The tab `terminal` of environment `env`.
     pub(super) fn tab(env: usize, terminal: TerminalId) -> Focus {
         Focus {

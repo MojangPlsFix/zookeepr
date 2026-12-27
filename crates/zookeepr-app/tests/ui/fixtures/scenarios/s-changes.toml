@@ -1,0 +1,16 @@
+# docs/ui/FIXTURES.md `s-changes`: every change that is not committed, in the tab over the terminal, and their list.
+id = "s-changes"
+available = "M5"
+base = "s-files"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.side.changes"
+
+[[step]]
+click = "changes.row:staged/src/cart/promo.ts"

@@ -329,6 +329,8 @@ impl Seeding<'_> {
             screens,
             pictures,
         };
+        let dirty = worktrees.iter().filter(|w| w.git.dirty || w.files.is_some());
+        let dirty = dirty.map(|w| seed.ids[&w.id].clone()).collect();
         Seeded {
             core: EnvCore {
                 home,
@@ -336,6 +338,7 @@ impl Seeding<'_> {
                 launch,
                 expect,
                 selection,
+                dirty,
             },
             ids: seed.ids,
             collapsed: seed.collapsed,

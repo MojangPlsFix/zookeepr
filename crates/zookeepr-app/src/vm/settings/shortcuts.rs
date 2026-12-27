@@ -15,7 +15,7 @@ pub const PROGRAMS: &str = "Your programs";
 pub const RECORDING: &str = "Press the keys";
 
 /// `copy.settings_groups`, each with its actions in the page's order. An action without a place here fails `fast_settings`.
-pub const GROUPS: [(&str, &[&str]); 8] = [
+pub const GROUPS: [(&str, &[&str]); 9] = [
     (
         "Tabs",
         &[
@@ -82,6 +82,27 @@ pub const GROUPS: [(&str, &[&str]); 8] = [
             "panel.search",
             "panel.reset_width",
             "panel.reset_sections",
+        ],
+    ),
+    (
+        "Files and changes",
+        &[
+            "files.toggle",
+            "files.find",
+            "changes.show",
+            "change.next",
+            "change.prev",
+            "changes.base",
+            "changes.split",
+            "changes.spacing",
+            "file.show",
+            "changes.stage",
+            "changes.unstage",
+            "file.give",
+            "file.copy_path",
+            "file.copy_relative_path",
+            "file.open_editor",
+            "file.reveal",
         ],
     ),
     (

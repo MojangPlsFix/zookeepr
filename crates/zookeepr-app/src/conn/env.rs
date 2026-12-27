@@ -34,6 +34,7 @@ use super::{Item, Launch, Link, StreamFrame, Wire};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
+use crate::vm::files::ask::Ask;
 use crate::vm::harness_versions::HarnessVersions;
 use crate::vm::remove::{Notice, RemoveWorktree};
 use crate::vm::server::Destination;
@@ -51,6 +52,7 @@ mod asks;
 mod closed;
 mod exited;
 mod features;
+mod files;
 mod harnesses;
 mod incoming;
 mod kept;
@@ -195,6 +197,8 @@ enum Pending {
     },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
+    /// Answered as [`Update::Files`].
+    Files(Ask),
     /// The named method, whose result is not used.
     Fire(&'static str),
 }
@@ -345,6 +349,11 @@ pub enum Update {
     Picture {
         key: PictureKey,
         part: Option<PicturePart>,
+    },
+    /// The core's answer to what the sidebar asked, or why there is none.
+    Files {
+        ask: Ask,
+        result: Result<Value, String>,
     },
     /// What the user asked for was refused or failed; the notice says why.
     Refused(Notice),
@@ -658,6 +667,7 @@ impl EnvConn {
             let mut params = json!({ "visible": view.visible, "focused": view.focused });
             for (key, value) in [
                 ("selected_project", view.selected_project),
+                ("selected_worktree", view.selected_worktree),
                 ("visible_terminal", view.visible_terminal),
             ] {
                 if let Some(value) = value {

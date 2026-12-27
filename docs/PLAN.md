@@ -617,7 +617,13 @@ Scrollback 10,000 lines / 8 MiB per terminal in the daemon; pictures within the 
 
 ### Layout
 
-Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal, or the settings page in its place (AC-CONFIG-07); on Windows the tab strip doubles as titlebar. No splits or right panel. Panel width and visibility are persisted; the rail remains when the panel collapses.
+Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal, or the settings page in its place (AC-CONFIG-07); on Windows the tab strip doubles as titlebar. No splits. At its right edge the sidebar "Files and changes" opens over the full height below the strip (below). Panel width and visibility are persisted; the rail remains when the panel collapses.
+
+### Files and changes (DECISIONS 2026-12-27)
+
+The button at the right end of the strip (`+13 −6`, `Ctrl+Shift+G`) opens a sidebar right of the terminal, 320 px (300–640, dragged at its left edge; width, side and open folders in `ui.json`). In a window without room for the panel, 304 px of terminal and it, it is gone until there is. Its sides are **Files** (a tree read folder by folder, `Find a file`) and **Changes** (not committed: Staged and Not staged; or against a branch). What is read, a file or all changes in one scroll, stands in one tab, last in the strip, that is no terminal: the core never hears of it, and while it is in front no terminal counts as seen or gets a key.
+
+`vm/files/` decides everything without gpui: what to ask (`ask.rs`), when again (`pace.rs`), the tree, the list, a diff's rows (`doc.rs`), the scroll with its headers, selection and steps (`view.rs`), colours (`code.rs`: `syntect` on a background thread, per file, up to 20,000 lines) and changed words (`words.rs`: `similar`). `ui/files/hub.rs` holds it for the current worktree and carries questions to its core (`files.*`, `changes.*`); one question of a kind is on its way at a time, and an answer to a replaced one is dropped. `ui/files/code.rs` paints the lines in sight; the place is kept by the line at the top, so what changes above does not move it. Small comparisons are asked for whole, so that moved lines are found among all files; from 100 files or 5,000 lines on, eight files near the view at a time.
 
 ### Panel and rail (D26, D30b, D31)
 
@@ -675,6 +681,8 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `sidebar.focus` / `agents.focus` | `Ctrl+Shift+E` / `Ctrl+Shift+A` | list keys: ↑↓ ←→ Enter Esc, `[`/`]` env, Delete remove |
 | `sidebar.toggle` | `Ctrl+Shift+B` | layout C |
 | `project.move_up` / `project.move_down`, `worktree.move_up` / `worktree.move_down` | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` in a focused list | persisted user order (D26) |
+| `files.toggle` | `Ctrl+Shift+G` | user, 2026-12-27: opens the sidebar "Files and changes" with the keyboard in it, and closes it |
+| `change.next` / `change.prev` | `Ctrl+Shift+.` / `Ctrl+Shift+,` | the next change and the one before; from a terminal they show the changes first |
 | `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) | no right-click copy/paste; `Shift+Insert`/`Ctrl+Insert` follow the actions; `Ctrl+V` is a D29 exception (user, 2026-12-18) like Windows Terminal: `"edit.paste" = "none"` or `"Ctrl+Shift+V"` gives `^V` back to programs; a paste chord pastes text, else copied files (quoted, WSL paths translated), else the image as a file put on the terminal's core and its path pasted (`^V` with nothing pasteable or an older core); dropped files paste like copied ones; a middle click pastes when the program does not take the mouse (DECISIONS 2026-12-19) |
 | `scroll.page_up` / `scroll.page_down` / `scroll.top` / `scroll.bottom` | `Ctrl+Shift+PageUp` / `PageDown` / `Home` / `End` | the visible terminal's scrollback by a page (height less one line) or to an end; nothing is sent to the program. The alternate screen has no scrollback: its program gets plain `PageUp` / `PageDown` / `Ctrl+Home` / `Ctrl+End`. Rebind or `"none"` to give a program the chord itself |
 | `scroll.prompt_prev` / `scroll.prompt_next` | palette only | the previous / next OSC 133 prompt |
@@ -1218,8 +1226,9 @@ A wrong value falls back alone, to the one in force before; it and an unknown ke
   "display": { "fg": "#d0d0d0", "bg": "#000000", "cursor": "#d0d0d0", "cell": [8, 17], "grid": [130, 48] } }
 
 // ui.json (app, D9)
-{ "version": 1, "window": { "x": 120, "y": 80, "w": 1280, "h": 800, "maximized": false },
+{ "version": 3, "window": { "x": 120, "y": 80, "w": 1280, "h": 800, "maximized": false },
   "panel": { "width": 220, "visible": true, "agents_collapsed": false, "attention_height": null, "agents_height": null },
+  "files": { "width": 320, "visible": true, "side": "changes", "split": false, "open": { "wsl:Ubuntu": { "w_5d1c9a07": ["src"] } } },
   "env_order": ["native", "wsl:Ubuntu", "wsl:Arch"], "selected_env": "wsl:Ubuntu",
   "selection": { "wsl:Ubuntu": { "project": "p_9f0c11aa", "worktree": "w_5d1c9a07",
                                  "tab_per_worktree": { "w_5d1c9a07": "t_7a01c3e2" } } },
@@ -1247,7 +1256,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
 | `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
 | `notes.json` (+`.bak`) | 1 | core → next core | starts without notes, keeps new ones in memory and never writes the file | ladder |
-| `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
+| `ui.json` (+`.bak`) | 3 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 
 **A newer file** has a higher `version`, or, at the reader's own version, an enum value the reader does not have, or a key or value that reading it and writing it back would drop. It is never renamed, rewritten or replaced with defaults, as the primary or as the `.bak`. Refusing rather than carrying unknown records along is what loses nothing when two builds take turns: a build that cannot interpret a record would still prune, reorder or reconcile the records around it. So **every change of what a file holds raises its version**, adds the ladder rung and a new fixture, and leaves the old fixtures; the unknown-value and unknown-key rules only catch a change that forgot to.
