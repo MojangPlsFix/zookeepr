@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
-use windows_sys::Win32::System::Console::{COORD, HPCON, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::Console::{COORD, HPCON, PSEUDOCONSOLE_INHERIT_CURSOR, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::IO::CancelSynchronousIo;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -174,10 +174,17 @@ struct Console {
 }
 
 impl Console {
-    fn create(api: &'static ConPty, size: Size, input: &OwnedHandle, output: &OwnedHandle) -> io::Result<Console> {
+    fn create(
+        api: &'static ConPty,
+        size: Size,
+        below: bool,
+        input: &OwnedHandle,
+        output: &OwnedHandle,
+    ) -> io::Result<Console> {
         let mut hpc: HPCON = 0;
+        let flags = if below { PSEUDOCONSOLE_INHERIT_CURSOR } else { 0 };
         // SAFETY: both pipe ends are valid for the call (the console host duplicates them) and `hpc` is writable.
-        let result = unsafe { (api.create)(coord(size), raw(input), raw(output), 0, &raw mut hpc) };
+        let result = unsafe { (api.create)(coord(size), raw(input), raw(output), flags, &raw mut hpc) };
         if result < 0 {
             return Err(io::Error::other(format!(
                 "CreatePseudoConsole failed: HRESULT {result:#010x}"
@@ -264,6 +271,19 @@ impl Pty {
         I: IntoIterator + Send + 'static,
         I::Item: AsRef<[u8]>,
     {
+        Pty::spawn_at(spec, false, output, exited, input)
+    }
+
+    /// [`Pty::spawn`] for a terminal that shows something already (`below`): the console host then asks where the
+    /// cursor is and starts its own screen there. Without that it takes the first row for its own, and what a shell
+    /// draws by position (a typed line) lands a row too high.
+    pub fn spawn_at<O, E, I>(spec: &Spawn, below: bool, output: O, exited: E, input: I) -> io::Result<Pty>
+    where
+        O: FnMut(&[u8]) + Send + 'static,
+        E: FnOnce(Exit) + Send + 'static,
+        I: IntoIterator + Send + 'static,
+        I::Item: AsRef<[u8]>,
+    {
         let Some((program, args)) = spec.argv.split_first() else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty argv"));
         };
@@ -274,7 +294,7 @@ impl Pty {
         accept_ctrl_c();
         let (in_read, in_write) = pipe()?;
         let (out_read, out_write) = pipe()?;
-        let console = Console::create(api, spec.size, &in_read, &out_write)?;
+        let console = Console::create(api, spec.size, below, &in_read, &out_write)?;
         // The console host holds its own duplicates: from here on its end of each pipe is the only one.
         drop((in_read, out_write));
         let (process, pid, job) = start(&console, &application, &mut line, &block, &cwd)?;

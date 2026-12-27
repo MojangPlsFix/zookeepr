@@ -104,6 +104,9 @@ pub struct Finder {
     matched: usize,
     strip: Strip,
     found: bool,
+    /// The lines of what was sent last that hold the needle: the terminal shows them back, which is not the program
+    /// saying it. With any, only the screen is looked at, without them.
+    echo: Vec<String>,
 }
 
 impl Finder {
@@ -125,14 +128,34 @@ impl Finder {
             matched: 0,
             strip: Strip::Text,
             found: false,
+            echo: Vec::new(),
         }
     }
 
-    /// Whether `text`, plain screen text, holds the needle.
-    pub fn in_text(&self, text: &str) -> bool {
+    /// `sent` was typed into the terminal before this wait: where it shows, its text does not count.
+    pub fn typed(&mut self, sent: &str) {
+        let holding = sent.lines().map(str::trim_end).filter(|line| self.contains(line));
+        self.echo = holding.map(str::to_owned).collect();
+    }
+
+    fn contains(&self, text: &str) -> bool {
         text.as_bytes()
             .windows(self.needle.len())
             .any(|part| part == self.needle)
+    }
+
+    /// Whether `text`, plain screen text (wrapped rows joined), holds the needle.
+    pub fn in_text(&self, text: &str) -> bool {
+        let mut left = std::borrow::Cow::Borrowed(text);
+        for line in &self.echo {
+            // A line that is only the text waited for is shown back once; the program may say it again.
+            left = if line.as_bytes() == self.needle {
+                left.replacen(line.as_str(), "\n", 1).into()
+            } else {
+                left.replace(line.as_str(), "\n").into()
+            };
+        }
+        self.contains(&left)
     }
 
     /// The text was found, in the output or on the screen.
@@ -145,6 +168,10 @@ impl Finder {
     }
 
     pub fn output(&mut self, bytes: &[u8]) {
+        // The stream cannot tell the echo from the answer.
+        if !self.echo.is_empty() {
+            return;
+        }
         for &byte in bytes {
             if self.found {
                 return;

@@ -481,8 +481,8 @@ pub fn takers(agents: Vec<(TerminalId, String, Stands)>) -> Vec<Taker> {
         match stands {
             Stands::Free => vec![row("Now", Some(SendWhen::Now))],
             Stands::Works => vec![
-                row("Works · when it is done", Some(SendWhen::Idle)),
-                row("Works · now", Some(SendWhen::Now)),
+                row("Working · when it is done", Some(SendWhen::Idle)),
+                row("Working · now", Some(SendWhen::Now)),
             ],
             Stands::Asks => vec![row("Waits for your answer", None)],
         }

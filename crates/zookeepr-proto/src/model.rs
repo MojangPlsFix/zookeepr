@@ -603,8 +603,8 @@ pub struct TypedAgent {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumed: bool,
     /// The options it was typed with that come back with it, as typed: those its harness lists as safe to repeat.
-    /// Filtered again before anything is launched.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Filtered again before anything is launched. Kept in `tabs.json`, not with the record.
+    #[serde(skip)]
     pub options: Vec<String>,
 }
 

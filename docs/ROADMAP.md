@@ -721,8 +721,8 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
     to learn that the released program is gone, which a dropped PTY no longer reports.
   - [x] A picture that cannot be made holds up the next large one for good (over 96 MiB of pixels in one view).
   - [x] Of more than four pictures of the same size, cell and depth the lowest are lost, though the program named them.
-- [ ] **Typing into a restored Windows tab before its prompt.** What is typed lands inside the "Previous command … ended" line and
-  overwrites a part of it. Seen in a test on native Windows with PowerShell (2026-12-26); the cause is not looked for yet.
+- [x] **Typing into a restored Windows tab before its prompt.** What was typed landed inside the "Previous command … ended"
+  line: the console host did not know of the line and took the first row for its own. It now asks where the cursor is.
 - [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5
   had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
   Find what grew; only the user raises a budget. (DECISIONS, same name.)

@@ -32,7 +32,8 @@ pub struct Workspace {
     #[serde(default)]
     pub terminals: Vec<TerminalRec>,
     /// The tabs closed lately, the last closed last ([`super::closed`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Kept in `tabs.json` ([`super::tabs_file`]).
+    #[serde(skip)]
     pub closed: Vec<ClosedRec>,
     /// Whether paths are Windows syntax; a property of the host, never persisted.
     #[serde(skip, default)]

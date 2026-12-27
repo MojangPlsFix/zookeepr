@@ -402,7 +402,7 @@ fn spawn_answered(
         size: Size::new(80, 24),
     };
     let started = with_failing_start(fail, || {
-        Remote::spawn(holders, "t_new", &spec, |_| {}, exited, Vec::new())
+        Remote::spawn(holders, "t_new", &spec, false, |_| {}, exited, Vec::new())
     });
     let (holder, id) = answer.join().expect("answer");
     (started, holder, id)

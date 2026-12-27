@@ -422,6 +422,7 @@ Crate `zookeepr-proto`; one protocol for the app, the CLI, the keepalive and the
 | 6 | PAINT_BEGIN | daemon→app | ≠ 0 | `{paint_seq, cols, rows, history_lines, recovery:bool}` |
 | 7 | PAINT_END | daemon→app | ≠ 0 | `{paint_seq}`; input to this stream is accepted again after it |
 | 8 | SIZE_APPLIED | daemon→app | ≠ 0 | `u32 seq, u16 cols, u16 rows`; ordered before any post-resize DATA |
+| 9 | WHEEL | app→daemon | ≠ 0 | bytes for the program that are not the user's typing: the wheel as arrow keys |
 
 ### Handshake and versioning
 
@@ -1258,6 +1259,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
 | `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
 | `notes.json` (+`.bak`) | 1 | core → next core | starts without notes, keeps new ones in memory and never writes the file | ladder |
+| `tabs.json` (+`.bak`) | 1 | core → next core | starts without closed tabs and typed options and never writes the file | ladder |
 | `ui.json` (+`.bak`) | 3 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 

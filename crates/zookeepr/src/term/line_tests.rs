@@ -127,3 +127,13 @@ fn win32_records() {
     assert!(!unfinished(&[a[0], "\x1b[8;14;8;1;0;1_"]));
     assert!(unfinished(&["\x1b[38;72;0;1;256;1_"]));
 }
+
+/// Down, however it is encoded, leaves an empty line empty; what Up brought back stays in it.
+#[test]
+fn down_in_an_empty_line_types_nothing() {
+    for down in ["\x1b[B", "\x1bOB", "\x0e", "\x1b[1;1B", "\x1b[40;80;0;1;256;1_"] {
+        assert!(!unfinished(&[down, down]), "{down:?}");
+        assert!(unfinished(&["\x1b[A", down]), "{down:?}");
+        assert!(unfinished(&["a", down, "\x7f"]), "{down:?}");
+    }
+}
