@@ -119,12 +119,14 @@ pub(crate) fn perform(shared: &Shared, op: FilesOp, caller: &Caller) -> Result<V
             let at = at(&params.worktree)?;
             value(changes::bases(&at.need_view(&run)?)?)
         }
-        // Never the whole file for a part of it.
-        FilesOp::Stage(params) if params.part.is_some() => Err(ErrorBody::bad_request("parts cannot be staged yet")),
         FilesOp::Stage(params) => {
             let at = at(&params.worktree)?;
             let view = at.need_view(&run)?;
-            let done = changes::stage(&view, &params.paths, params.stage);
+            let done = match (&params.part, params.paths.as_slice()) {
+                (None, paths) => changes::stage(&view, paths, params.stage),
+                (Some(part), [path]) => changes::stage_part(&view, path, part, params.stage),
+                (Some(_), _) => Err(ErrorBody::bad_request("a part is of one file")),
+            };
             // Also after a failure: git may have done a part of it.
             if let Some(root) = &at.git_root {
                 shared.git.refresh_worktree(root, at.root());

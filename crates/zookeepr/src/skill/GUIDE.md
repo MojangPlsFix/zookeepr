@@ -63,6 +63,7 @@ More commands:
     zookeepr changes list [--against BRANCH]     the changed files and their lines; `changes bases` lists the branches
     zookeepr changes show [PATH…] [--against BRANCH]  the changed lines as hunks, of every changed file without a path
     zookeepr changes stage|unstage PATH…         whole files or folders into the index or out; no file changes
+    zookeepr changes stage|unstage PATH --hunk N      only the Nth block (from 1) that `changes show PATH` lists
     zookeepr changes open [PATH] [--against BRANCH]   show the user what changed
     zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
     zookeepr project move P PLACE  |  project remove P [--force]

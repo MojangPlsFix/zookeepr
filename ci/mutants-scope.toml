@@ -22,6 +22,7 @@ must_include = [
   "crates/zookeepr/src/files/rank.rs",
   "crates/zookeepr/src/changes/parse.rs",
   "crates/zookeepr/src/changes/patch.rs",
+  "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
   "crates/zookeepr/src/worktree/**/*.rs",
   "crates/zookeepr/src/cli/**/*.rs",
   "crates/zookeepr-app/src/vm/**/*.rs",

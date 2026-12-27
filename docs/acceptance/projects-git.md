@@ -666,6 +666,13 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** DECISIONS "Files and changes" (user; agent, 2026-12-27)
 - **Milestone:** M5
 
+#### AC-GIT-29 · Lines of a file into the index and out
+- **Statement:** `changes.stage` with a `part` moves the chosen changed lines of one file into the index, or out of it, by `git apply --cached` of a patch made from git's bytes of a fresh diff: CRLF, a missing final newline and bytes that are no UTF-8 stay as the file has them, a new, deleted or renamed file in part; no file on disk changes. A diff that no longer fits the file is `conflict` with `stale_diff`; lines beside a difference the view left out (spacing, line endings), and binary files, links and submodules, are refused. `FileDiff.stamp` is absent where nothing can be taken alone.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/git_parts.rs`; `crates/zookeepr/src/changes/part.rs::tests`
+- **Source:** DECISIONS "Files and changes" (user: `+` and `−`, in a second step one block)
+- **Milestone:** M5
+
 ---
 
 ## WTREE — worktree create, reuse, remove, inertness
@@ -1031,7 +1038,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 |---|---|---|
 | D31 | PROJ-05, 07, 09, 11–30, 33; GIT-07, 10; WTREE-13 | "Renaming happens in a small modal", the icon/colour picker, colour tinting and row contents are UI → `docs/ui/`. |
 | D32 | GIT-01–09, 11, 13, 17, 19–21, 24; PROJ-32 | — |
-| "Files and changes in a sidebar" (core) | GIT-22–28 | The sidebar itself is UI → `docs/ui/`; the CLI is in `agents-cli.md`. |
+| "Files and changes in a sidebar" (core) | GIT-22–29 | The sidebar itself is UI → `docs/ui/`; the CLI is in `agents-cli.md`. |
 | D33 | WTREE-01–09, 30; GIT-10 | "same as VS Code's default" is informational and has no criterion. |
 | D33a | WTREE-01, 04, 10–14, 16 | Palette source chooser is UI → `docs/ui/`. |
 | D34 | WTREE-16, 17; GIT-18 | Git hooks enabled by the user's own git config run inside git. They are out of scope, as stated in WTREE-17. |
@@ -1065,6 +1072,7 @@ Every decision in scope has at least one automated criterion. None was left unte
 | `crates/zookeepr/tests/git_status.rs` | GIT-02, 10, 11, 16 | M2.G4, M2.G6 |
 | `crates/zookeepr/tests/git_changes.rs`, `crates/zookeepr/tests/git_files.rs`, `crates/zookeepr/src/{changes,files}/` (unit `tests` modules) | GIT-22–27 | Alpha 7 |
 | `crates/zookeepr/tests/cli_changes.rs`, `crates/zookeepr/src/ipc/server/git/lines.rs` (unit) | GIT-28 | Alpha 7 |
+| `crates/zookeepr/tests/git_parts.rs`, `crates/zookeepr/src/changes/part.rs` (unit) | GIT-29 | Alpha 7 |
 | `crates/zookeepr/tests/git_refresh_e2e.rs` | GIT-14, 15, 18 | M2.G5 |
 | `crates/zookeepr/tests/no_fs_watchers.rs` + `deny.toml` `[bans]` | GIT-17 | M2.G5; bans in M0.B7 |
 | `crates/zookeepr/tests/git_windows.rs` (windows-2025 only) | PROJ-06; GIT-11, 19, 20 | M2.G4, M2.P7 |

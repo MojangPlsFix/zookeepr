@@ -6,8 +6,9 @@ use clap::{Args, Subcommand};
 use zookeepr_proto::app_ask::AppOp;
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::files::{
-    Against, CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, Change, ChangeId, Changes, ChangesBases,
-    ChangesDiff, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FilesFind, FilesList,
+    Against, Block, CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, Change, ChangeGroup, ChangeId, Changes,
+    ChangesBases, ChangesDiff, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FileDiff, FilesFind, FilesList, Hunk,
+    LineKind, Part,
 };
 
 use super::args::{Call, Plan, to_value};
@@ -90,17 +91,25 @@ pub enum ChangesCmd {
         #[command(flatten)]
         tree: Tree,
     },
-    /// Stage whole files or folders (`git add -A`). No file is changed.
+    /// Stage whole files or folders (`git add -A`), or with --hunk blocks of one file. No file is changed.
     Stage {
         #[arg(required = true)]
         paths: Vec<String>,
+        /// Only this block of the one file: its place, from 1, among the hunks `changes show <path>` lists under
+        /// `unstaged`. Can be given more than once.
+        #[arg(long, value_name = "N", value_parser = RangedU64ValueParser::<u32>::new().range(1..))]
+        hunk: Vec<u32>,
         #[command(flatten)]
         tree: Tree,
     },
-    /// Take whole files or folders out of the index again (`git reset`). No file is changed.
+    /// Take whole files or folders out of the index again (`git reset`), or with --hunk blocks of one file. No file is
+    /// changed.
     Unstage {
         #[arg(required = true)]
         paths: Vec<String>,
+        /// As for `stage`, among the hunks under `staged`.
+        #[arg(long, value_name = "N", value_parser = RangedU64ValueParser::<u32>::new().range(1..))]
+        hunk: Vec<u32>,
         #[command(flatten)]
         tree: Tree,
     },
@@ -123,6 +132,103 @@ pub struct Show {
     pub list: ChangesList,
     pub paths: Vec<String>,
     pub context: Option<u32>,
+}
+
+/// `changes stage|unstage --hunk`: the file's diff first, for what it is and where its blocks are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunks {
+    pub worktree: String,
+    pub paths: Vec<String>,
+    pub stage: bool,
+    pub hunks: Vec<u32>,
+}
+
+impl Hunks {
+    fn group(&self) -> ChangeGroup {
+        if self.stage {
+            ChangeGroup::Unstaged
+        } else {
+            ChangeGroup::Staged
+        }
+    }
+
+    /// `changes.diff` of the file, in the group its blocks are moved out of.
+    ///
+    /// # Errors
+    /// `bad_request` for more than one file.
+    pub(super) fn diff_call(&self) -> Result<Call, ErrorBody> {
+        let [path] = self.paths.as_slice() else {
+            return Err(ErrorBody::bad_request("--hunk takes one file"));
+        };
+        Ok(Call {
+            method: CHANGES_DIFF,
+            params: to_value(&ChangesDiff {
+                worktree: self.worktree.clone(),
+                against: Against::Commit,
+                ignore_spacing: false,
+                files: vec![ChangeId {
+                    group: self.group(),
+                    path: path.clone(),
+                }],
+                context: None,
+            }),
+        })
+    }
+
+    /// `changes.stage` of the blocks asked for of `diffs`, the diff's answer.
+    ///
+    /// # Errors
+    /// `bad_request` for a file whose blocks cannot be moved alone, or a hunk it has not.
+    pub(super) fn stage_call(self, diffs: &[FileDiff]) -> Result<Call, ErrorBody> {
+        let Some(diff) = diffs.first().filter(|diff| !diff.hunks.is_empty()) else {
+            return Err(ErrorBody::bad_request("nothing changed there: take the whole file"));
+        };
+        let Some(stamp) = diff.stamp.clone() else {
+            return Err(ErrorBody::bad_request(
+                "this file has no blocks to take one by one: take the whole file",
+            ));
+        };
+        let blocks = self
+            .hunks
+            .iter()
+            .map(|&number| {
+                let hunk = usize::try_from(number - 1).ok().and_then(|at| diff.hunks.get(at));
+                hunk.map(block).ok_or_else(|| {
+                    ErrorBody::bad_request(format!("there is no hunk {number}: the file has {}", diff.hunks.len()))
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Call {
+            method: CHANGES_STAGE,
+            params: to_value(&ChangesStage {
+                worktree: self.worktree,
+                paths: self.paths,
+                stage: self.stage,
+                part: Some(Part {
+                    stamp,
+                    ignore_spacing: false,
+                    blocks,
+                }),
+            }),
+        })
+    }
+}
+
+/// Every changed line of `hunk`.
+fn block(hunk: &Hunk) -> Block {
+    let (mut old, mut new) = (hunk.old_start, hunk.new_start);
+    let mut block = Block::default();
+    let widen = |span: &mut Option<(u32, u32)>, line| *span = Some((span.map_or(line, |span| span.0), line));
+    for line in &hunk.lines {
+        match line.kind {
+            LineKind::Removed => widen(&mut block.old, old),
+            LineKind::Added => widen(&mut block.new, new),
+            LineKind::Same => {}
+        }
+        old += u32::from(line.kind != LineKind::Added);
+        new += u32::from(line.kind != LineKind::Removed);
+    }
+    block
 }
 
 /// `path` as the core takes it: without a leading `./`, and on Windows with `/` for `\`.
@@ -178,7 +284,15 @@ pub(super) fn files(cmd: FilesCmd) -> Plan {
     }
 }
 
-fn stage(paths: Vec<String>, tree: Tree, stage: bool) -> Plan {
+fn stage(paths: Vec<String>, hunks: Vec<u32>, tree: Tree, stage: bool) -> Plan {
+    if !hunks.is_empty() {
+        return Plan::Hunks(Hunks {
+            worktree: tree.worktree,
+            paths: paths.into_iter().map(relative).collect(),
+            stage,
+            hunks,
+        });
+    }
     wire(
         CHANGES_STAGE,
         &ChangesStage {
@@ -225,8 +339,8 @@ pub(super) fn changes(cmd: ChangesCmd) -> Plan {
                 worktree: tree.worktree,
             },
         ),
-        ChangesCmd::Stage { paths, tree } => stage(paths, tree, true),
-        ChangesCmd::Unstage { paths, tree } => stage(paths, tree, false),
+        ChangesCmd::Stage { paths, hunk, tree } => stage(paths, hunk, tree, true),
+        ChangesCmd::Unstage { paths, hunk, tree } => stage(paths, hunk, tree, false),
         ChangesCmd::Open {
             path,
             compare,
@@ -368,6 +482,35 @@ mod tests {
             let argv = std::iter::once("zookeepr").chain(wrong.split(' '));
             assert!(Cli::try_parse_from(argv).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_hunk_is_every_changed_line_of_it() {
+        let diffs: Vec<FileDiff> =
+            serde_json::from_value(json!([{"id": {"group": "staged", "path": "a"}, "stamp": "s",
+            "hunks": [
+                {"old_start": 1, "new_start": 1, "lines": [{"kind": "added", "text": "x"}]},
+                {"old_start": 7, "new_start": 9, "lines": [
+                    {"kind": "same", "text": "a"}, {"kind": "removed", "text": "b"}, {"kind": "removed", "text": "c"},
+                    {"kind": "added", "text": "d"}, {"kind": "same", "text": "e"}, {"kind": "added", "text": "f"}]},
+            ]}]))
+            .unwrap();
+        let hunks = |argv: &str| match planned(argv) {
+            Plan::Hunks(hunks) => hunks,
+            other => panic!("{argv} planned {other:?}"),
+        };
+        let unstage = hunks("changes unstage a --hunk 2");
+        assert_eq!(
+            unstage.diff_call().unwrap().params["files"],
+            json!([{"group": "staged", "path": "a"}])
+        );
+        assert_eq!(
+            unstage.stage_call(&diffs).unwrap().params,
+            json!({"worktree": "current", "paths": ["a"], "stage": false,
+                "part": {"stamp": "s", "blocks": [{"old": [8, 9], "new": [10, 12]}]}})
+        );
+        assert!(hunks("changes stage a --hunk 3").stage_call(&diffs).is_err());
+        assert!(hunks("changes stage a b --hunk 1").diff_call().is_err());
     }
 
     #[test]

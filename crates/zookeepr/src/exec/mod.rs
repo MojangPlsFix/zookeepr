@@ -37,6 +37,8 @@ pub struct ExecRequest {
     pub env: Vec<(String, String)>,
     /// Variables removed from the child's environment (applied before `env`).
     pub env_remove: Vec<String>,
+    /// Keep stdout's bytes too ([`ExecOutput::bytes`]): its text replaces what is not UTF-8.
+    pub keep_bytes: bool,
 }
 
 impl ExecRequest {
@@ -54,7 +56,15 @@ impl ExecRequest {
             max_output: DEFAULT_MAX_OUTPUT,
             env: Vec::new(),
             env_remove: Vec::new(),
+            keep_bytes: false,
         }
+    }
+
+    /// Keep stdout as bytes as well.
+    #[must_use]
+    pub fn keep_bytes(mut self) -> Self {
+        self.keep_bytes = true;
+        self
     }
 
     /// Remove `key` from the child's inherited environment.
@@ -104,6 +114,8 @@ pub struct ExecOutput {
     pub stderr: String,
     pub stdout_truncated: bool,
     pub stderr_truncated: bool,
+    /// Stdout as it came, up to the cap, where [`ExecRequest::keep_bytes`] asked for it; else empty.
+    pub bytes: Vec<u8>,
     /// Wall time from spawn to exit; time queued for a worker or a permit is not included.
     pub elapsed: Duration,
 }

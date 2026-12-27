@@ -2,13 +2,15 @@
 //! moved between two of them is known. A second, coloured run says which lines moved.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{ChangeGroup, ChangeId, ChangesDiff, DiffLine, FileDiff, Hunk, LineKind};
 
 use super::parse::{self, Raw, UNMERGED};
 use super::patch::{self, Budget, Section};
-use super::{MAX_CHANGES, New, Range, read_new, runs, untracked, wrong_group};
+use super::{MAX_CHANGES, New, Range, new_stamp, read_new, runs, stamp, untracked, wrong_group};
 use crate::files::path;
 use crate::git::view::{View, succeeded};
 
@@ -21,17 +23,17 @@ const MAX_CONTEXT: u32 = 1_000_000;
 
 type Found = HashMap<ChangeId, FileDiff>;
 
-fn file_diff(group: ChangeGroup, path: &str, section: Section) -> (ChangeId, FileDiff) {
+fn file_diff(group: ChangeGroup, path: &str, section: Section, stamp: Option<String>) -> (ChangeId, FileDiff) {
     let id = ChangeId {
         group,
         path: path.to_owned(),
     };
     let diff = FileDiff {
         id: id.clone(),
+        stamp: stamp.filter(|_| !section.binary && !section.hunks.is_empty()),
         hunks: section.hunks,
         binary: section.binary,
         more: section.more,
-        stamp: None,
     };
     (id, diff)
 }
@@ -111,7 +113,8 @@ impl Patch<'_> {
                 section.binary |= second.binary;
                 section.more |= second.more;
             }
-            let (id, diff) = file_diff(group, record.path, section);
+            let stamped = self.range.stages().then(|| stamp(record)).flatten();
+            let (id, diff) = file_diff(group, record.path, section, stamped);
             into.insert(id, diff);
             answered += 1;
         }
@@ -133,7 +136,7 @@ impl Patch<'_> {
                 more: true,
                 ..Section::default()
             };
-            let (id, diff) = file_diff(group, record.path, section);
+            let (id, diff) = file_diff(group, record.path, section, None);
             into.insert(id, diff);
         }
         Ok(())
@@ -182,6 +185,28 @@ fn added(view: &View<'_>, path: &str, budget: &mut Budget, bytes: &mut Vec<u8>) 
         });
     }
     section
+}
+
+/// The ids git would give the content of the new files `paths`, its filters applied; none for a link, or for a name git
+/// cannot be handed on a line.
+fn content_ids<'a>(view: &View<'_>, paths: &'a [String]) -> Result<HashMap<&'a str, String>, ErrorBody> {
+    let files: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| {
+            !path.contains('\n')
+                && fs::symlink_metadata(Path::new(view.root).join(path)).is_ok_and(|meta| meta.is_file())
+        })
+        .collect();
+    if files.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let names: String = files.iter().flat_map(|path| [path, "\n"]).collect();
+    let request = view
+        .request(view.root, &[], &["hash-object", "--stdin-paths"])?
+        .stdin(names);
+    let (ids, _) = succeeded("hash-object", view.call("hash-object", request)?)?;
+    Ok(files.into_iter().zip(ids.lines().map(str::to_owned)).collect())
 }
 
 /// The diffs of `params.files`, in their order. A file that did not change has no hunks.
@@ -265,15 +290,22 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
             }
         }
         if range.group != ChangeGroup::Staged {
+            let mut new = Vec::new();
             for paths in runs(&other) {
-                for name in untracked(view, paths)?.0 {
-                    // A folder asked for names its files, which were not asked for.
-                    if paths.contains(&name.as_str()) {
-                        let section = added(view, &name, &mut budget, &mut bytes);
-                        let (id, diff) = file_diff(range.group, &name, section);
-                        found.insert(id, diff);
-                    }
-                }
+                // A folder asked for names its files, which were not asked for.
+                let names = untracked(view, paths)?.0;
+                new.extend(names.into_iter().filter(|name| paths.contains(&name.as_str())));
+            }
+            let mut ids = if range.group == ChangeGroup::Unstaged {
+                content_ids(view, &new)?
+            } else {
+                HashMap::new()
+            };
+            for name in &new {
+                let section = added(view, name, &mut budget, &mut bytes);
+                let stamped = ids.remove(name.as_str()).map(|id| new_stamp(&id));
+                let (id, diff) = file_diff(range.group, name, section, stamped);
+                found.insert(id, diff);
             }
         }
     }

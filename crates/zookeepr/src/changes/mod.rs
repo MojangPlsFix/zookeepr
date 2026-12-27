@@ -5,6 +5,7 @@ mod bases;
 mod diff;
 mod list;
 pub mod parse;
+pub mod part;
 pub mod patch;
 mod stage;
 
@@ -15,10 +16,12 @@ use std::path::Path;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{Against, ChangeGroup};
 
+use self::parse::{Raw, UNMERGED};
+
 pub use bases::bases;
 pub use diff::diff;
 pub use list::{list, total};
-pub use stage::stage;
+pub use stage::{stage, stage_part};
 
 use crate::files;
 use crate::git::view::{DIFF, View, succeeded};
@@ -27,6 +30,28 @@ use crate::git::view::{DIFF, View, succeeded};
 pub const MAX_CHANGES: usize = 5000;
 /// Paths on one command line, in bytes: Windows takes 32,767 characters.
 const ARGS: usize = 24 * 1024;
+
+/// The id of a tree with nothing in it, which git knows without having it.
+fn empty_tree(view: &View<'_>) -> Result<&'static str, ErrorBody> {
+    let (format, _) = view.read(&["rev-parse", "--show-object-format"])?;
+    Ok(match format.trim() {
+        "sha256" => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+        _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    })
+}
+
+/// [`FileDiff::stamp`](zookeepr_proto::files::FileDiff::stamp) of a file git compared: none where lines of it cannot be
+/// moved alone (unmerged, a link, a submodule).
+fn stamp(record: &Raw<'_>) -> Option<String> {
+    let text = |mode: &str| matches!(mode, "000000" | "100644" | "100755");
+    (record.status != UNMERGED && text(record.old_mode) && text(record.new_mode))
+        .then(|| format!("{}.{}", record.old_id, record.new_id))
+}
+
+/// [`stamp`] of the new file git does not know whose content has the id `id`.
+fn new_stamp(id: &str) -> String {
+    format!("new.{id}")
+}
 
 /// The commit `branch` names and where `HEAD` left it: the merge base, else the commit itself.
 ///
@@ -70,18 +95,18 @@ impl Range {
         })
     }
 
+    /// Whether it is a side of the index, whose lines can be moved into it or out of it.
+    fn stages(&self) -> bool {
+        self.cached || self.command == "diff-files"
+    }
+
     /// The last commit against the index; a branch without one has the empty tree there.
     fn staged(view: &View<'_>) -> Result<Range, ErrorBody> {
         let head = view.git(&["rev-parse", "--verify", "--quiet", "HEAD"])?;
         let commit = if head.code == Some(0) {
             head.stdout.trim().to_owned()
         } else {
-            let (format, _) = view.read(&["rev-parse", "--show-object-format"])?;
-            match format.trim() {
-                "sha256" => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
-                _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-            }
-            .to_owned()
+            empty_tree(view)?.to_owned()
         };
         Ok(Range {
             cached: true,
