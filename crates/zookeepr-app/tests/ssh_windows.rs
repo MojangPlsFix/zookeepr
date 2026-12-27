@@ -354,12 +354,15 @@ fn files_and_folders_are_its_own() {
     );
     // It is the user's alone, so a program of his reads it.
     assert!(std::fs::read(path).is_err());
-    let reads = format!("type \"{path}\" & ping -n 900 127.0.0.1 >nul");
+    let reads = format!("type {path} & ping -n 900 127.0.0.1 >nul");
     let reader = app.run(&pc, &["cmd", "/c", &reads]);
-    eventually("the text of the file", PATIENCE, || {
-        let text = app.ask("terminal.read", json!({"id": reader})).to_string();
-        text.contains("hello")
-    });
+    let mut text = String::new();
+    let start = Instant::now();
+    while !text.contains("hello") {
+        assert!(start.elapsed() < PATIENCE, "{text}");
+        text = app.ask("terminal.read", json!({"id": reader})).to_string();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 
     let folder = pc.home().join("Straße").join("zookeepr app");
     std::fs::create_dir_all(&folder).expect("a folder there");
