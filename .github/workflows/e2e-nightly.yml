@@ -188,7 +188,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     env:
-      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston
+      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston,previous-release
       ZOOKEEPR_TEST_SCALE: nightly
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
     steps:
@@ -210,6 +210,13 @@ jobs:
         with:
           name: test-bins-linux
           path: test-bins
+      # `tests/going_back.rs`: the released core has to start on the state this build writes.
+      - name: the release before this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(ci/previous-release.sh previous-release)
+          echo "ZOOKEEPR_PREVIOUS_BIN=$previous" >>"$GITHUB_ENV"
       - name: int shard ${{ matrix.shard }}/4 (nightly scale)
         run: ci/as-user.sh zk ci/nightly-run.sh int-linux-full-${{ matrix.shard }} test-int --partition "hash:${{ matrix.shard }}/4"
       # AC-SEC-03: a peer of another uid, refused by SO_PEERCRED; only root can connect as one.

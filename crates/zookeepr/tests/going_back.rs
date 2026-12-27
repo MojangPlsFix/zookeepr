@@ -30,8 +30,7 @@ fn count(rows: &Value) -> usize {
 fn the_released_build_starts_on_this_builds_state_and_nothing_is_lost() {
     // AC-PERSIST-36
     let Some(previous) = std::env::var_os("ZOOKEEPR_PREVIOUS_BIN") else {
-        eprintln!("skipped(previous-release): ZOOKEEPR_PREVIOUS_BIN names no released zookeepr");
-        return;
+        return zookeepr_testkit::skip_without("previous-release", "ZOOKEEPR_PREVIOUS_BIN names no released zookeepr");
     };
     let previous = previous.to_str().expect("a UTF-8 path").to_owned();
     let inst = Instance::builder().fake_harnesses(&["claude"]).build();
