@@ -387,6 +387,7 @@ fn agent_sessions_are_durable_and_never_shared() {
     // What its hook reported stays while it is the same session and is over with the next one.
     let reports = |svc: &mut Service<_>, id: &TermId, session: &str| {
         let typed = zookeepr_proto::model::TypedAgent {
+            options: Vec::new(),
             harness: "codex".to_owned(),
             session_id: session.to_owned(),
             path: None,

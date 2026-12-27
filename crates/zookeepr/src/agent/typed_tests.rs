@@ -17,6 +17,7 @@ fn report(harness: &str, id: Option<&str>, path: Option<&str>, seq: u64) -> Sess
 
 fn typed(harness: &str, id: &str, path: Option<&str>, seq: u64) -> TypedAgent {
     TypedAgent {
+        options: Vec::new(),
         harness: harness.to_owned(),
         session_id: id.to_owned(),
         path: path.map(str::to_owned),
@@ -105,15 +106,21 @@ fn a_new_session_replaces_the_record_and_a_stale_one_is_refused() {
     let current = typed("claude", U, None, 10);
     // `/clear` or a fork: another session, newer.
     assert_eq!(
-        accept(Some(&current), typed("claude", V, None, 11)),
+        accept(Some(&current), typed("claude", V, None, 11), None),
         Ok(typed("claude", V, None, 11))
     );
     assert_eq!(
-        accept(Some(&current), typed("claude", V, None, 10)),
+        accept(Some(&current), typed("claude", V, None, 10), None),
         Err(Refused::Stale)
     );
-    assert_eq!(accept(Some(&current), typed("claude", V, None, 9)), Err(Refused::Stale));
-    assert_eq!(accept(None, typed("codex", V, None, 1)), Ok(typed("codex", V, None, 1)));
+    assert_eq!(
+        accept(Some(&current), typed("claude", V, None, 9), None),
+        Err(Refused::Stale)
+    );
+    assert_eq!(
+        accept(None, typed("codex", V, None, 1), None),
+        Ok(typed("codex", V, None, 1))
+    );
 }
 
 #[test]
@@ -122,16 +129,28 @@ fn the_resumed_mark_survives_only_the_same_session() {
         resumed: true,
         ..typed("claude", U, None, 10)
     };
-    let again = accept(Some(&resumed), typed("claude", U, None, 11)).unwrap();
+    let again = accept(Some(&resumed), typed("claude", U, None, 11), None).unwrap();
     assert!(again.resumed, "the resumed agent reports its own session again");
-    assert!(!accept(Some(&resumed), typed("claude", V, None, 11)).unwrap().resumed);
-    assert!(!accept(Some(&resumed), typed("codex", U, None, 11)).unwrap().resumed);
     assert!(
-        !accept(Some(&resumed), typed("claude", U, Some("/t.jsonl"), 11))
+        !accept(Some(&resumed), typed("claude", V, None, 11), None)
             .unwrap()
             .resumed
     );
-    assert!(!accept(None, typed("claude", U, None, 1)).unwrap().resumed);
+    assert!(
+        !accept(Some(&resumed), typed("codex", U, None, 11), None)
+            .unwrap()
+            .resumed
+    );
+    assert!(
+        !accept(Some(&resumed), typed("claude", U, Some("/t.jsonl"), 11), None)
+            .unwrap()
+            .resumed
+    );
+    assert!(!accept(None, typed("claude", U, None, 1), None).unwrap().resumed);
+}
+
+fn resume(typed: &TypedAgent) -> Option<(Harness, Vec<String>, Option<&str>)> {
+    resume_argv(typed, &|_| true)
 }
 
 #[test]
@@ -139,23 +158,23 @@ fn resume_argv_comes_from_the_table() {
     let s = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let t = "/t/s.jsonl";
     assert_eq!(
-        resume_argv(&typed("claude", U, Some(t), 1)),
+        resume(&typed("claude", U, Some(t), 1)),
         Some((Harness::Claude, s(&["claude", "--resume", U]), Some(t)))
     );
     assert_eq!(
-        resume_argv(&typed("codex", U, None, 1)),
+        resume(&typed("codex", U, None, 1)),
         Some((Harness::Codex, s(&["codex", "resume", U]), None))
     );
     assert_eq!(
-        resume_argv(&typed("omp", "abc", Some(t), 1)),
+        resume(&typed("omp", "abc", Some(t), 1)),
         Some((Harness::Omp, s(&["omp", "--resume=/t/s.jsonl"]), Some(t)))
     );
     assert_eq!(
-        resume_argv(&typed("omp", "abc", None, 1)),
+        resume(&typed("omp", "abc", None, 1)),
         Some((Harness::Omp, s(&["omp", "--resume=abc"]), None))
     );
     assert_eq!(
-        resume_argv(&typed("pi", "", Some(t), 1)),
+        resume(&typed("pi", "", Some(t), 1)),
         Some((Harness::Pi, s(&["pi", "--session", t]), Some(t)))
     );
     // Validated again: a record edited on disk launches nothing.
@@ -166,12 +185,61 @@ fn resume_argv_comes_from_the_table() {
         typed("pi", "", Some("rel"), 1),
         typed("vim", U, None, 1),
     ] {
-        assert_eq!(resume_argv(&bad), None, "{bad:?}");
+        assert_eq!(resume(&bad), None, "{bad:?}");
     }
     // An unclean path is ignored, the id still resumes.
     assert_eq!(
-        resume_argv(&typed("claude", U, Some("rel"), 1)),
+        resume(&typed("claude", U, Some("rel"), 1)),
         Some((Harness::Claude, s(&["claude", "--resume", U]), None))
+    );
+}
+
+#[test]
+fn the_options_follow_the_table_argv_and_are_filtered_again() {
+    // AC-RESUME-44
+    let held = TypedAgent {
+        // As a record edited on disk could hold them: only what the table lists comes back.
+        options: [
+            "--model",
+            "opus",
+            "--continue",
+            "--add-dir",
+            "/gone",
+            "--mcp-config",
+            "x",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        ..typed("claude", U, None, 1)
+    };
+    let (_, argv, _) = resume_argv(&held, &|folder| folder != "/gone").unwrap();
+    assert_eq!(argv, ["claude", "--resume", U, "--model", "opus"]);
+}
+
+/// The options of the reporting process replace the held ones; where it was not found, those of the same harness stay.
+#[test]
+fn the_options_are_those_of_the_reporting_process() {
+    let with = |options: &[&str], seq| TypedAgent {
+        options: options.iter().map(|word| (*word).to_owned()).collect(),
+        ..typed("claude", U, None, seq)
+    };
+    let held = with(&["--model", "a"], 1);
+    let options = |found: Option<&[&str]>, new| {
+        let found = found.map(|words| words.iter().map(|word| (*word).to_owned()).collect());
+        accept(Some(&held), new, found).unwrap().options
+    };
+    assert_eq!(options(None, typed("claude", V, None, 2)), held.options);
+    assert_eq!(
+        options(Some(&["--model", "b"]), typed("claude", V, None, 2)),
+        ["--model", "b"]
+    );
+    assert!(
+        options(Some(&[]), typed("claude", V, None, 2)).is_empty(),
+        "started again without any"
+    );
+    assert!(
+        options(None, typed("codex", V, None, 2)).is_empty(),
+        "another harness has its own"
     );
 }
 
