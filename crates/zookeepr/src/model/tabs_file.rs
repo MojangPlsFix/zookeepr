@@ -1,6 +1,6 @@
-//! `tabs.json` beside `workspace.json`: the notes of closed tabs and the options agents typed by hand came with. They
-//! are not in `workspace.json`, so that the build released before them still reads that one and starts; it leaves this
-//! file alone.
+//! `tabs.json` beside `workspace.json`: the notes of closed tabs, the options agents typed by hand came with and the
+//! terminals whose line was half typed when the core handed them over. They are not in `workspace.json`, so that the
+//! build released before them still reads that one and starts; it leaves this file alone.
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::closed::ClosedRec;
@@ -22,6 +22,8 @@ pub struct Tabs {
     /// Of the terminals and of the closed tabs alike.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     options: Vec<Options>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unfinished: Vec<TermId>,
 }
 
 /// What the agent typed into terminal `id` came with, while its record holds the same session.
@@ -44,12 +46,18 @@ fn typed(ws: &Workspace) -> impl Iterator<Item = (&TermId, &TypedAgent)> {
     })
 }
 
+fn unfinished(ws: &Workspace) -> impl Iterator<Item = &TermId> {
+    ws.terminals.iter().filter(|rec| rec.line_unfinished).map(|rec| &rec.id)
+}
+
 /// Whether the file of `next` differs from that of `before`.
 pub(super) fn changed(before: &Workspace, next: &Workspace) -> bool {
     fn key<'a>((id, typed): (&'a TermId, &'a TypedAgent)) -> (&'a TermId, &'a str, &'a str, &'a [String]) {
         (id, &typed.harness, &typed.session_id, &typed.options)
     }
-    before.closed != next.closed || !typed(before).map(key).eq(typed(next).map(key))
+    before.closed != next.closed
+        || !typed(before).map(key).eq(typed(next).map(key))
+        || !unfinished(before).eq(unfinished(next))
 }
 
 impl Tabs {
@@ -65,12 +73,16 @@ impl Tabs {
             version: SCHEMA.current,
             closed: ws.closed.clone(),
             options: options.collect(),
+            unfinished: unfinished(ws).cloned().collect(),
         }
     }
 
     /// Puts what the file held into `ws`, as read from `workspace.json`.
     pub(super) fn give(self, ws: &mut Workspace) {
         ws.closed = self.closed;
+        for rec in &mut ws.terminals {
+            rec.line_unfinished = self.unfinished.contains(&rec.id);
+        }
         let notes = ws.closed.iter_mut().map(|note| &mut note.terminal);
         for rec in ws.terminals.iter_mut().chain(notes) {
             let Some(typed) = &mut rec.typed_agent else { continue };

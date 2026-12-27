@@ -3249,3 +3249,9 @@ Codex both give resets). Amends D48, D50, PLAN §Usage, AC-USE-11 and AC-USE-15.
 - **Every environment's core reads for itself** (D49, unchanged): the app shows the selected environment's reading and
   never mixes them. Another core may still hold the number from before a reset until it polls, when its environment is
   selected and its reading is 5 min old, or with the reload button.
+
+## Going back after a restart with a half-typed line (agent, 2026-12-27)
+
+The word that a terminal's line is half typed at a hand-over is kept in `tabs.json`, not in `workspace.json`: the
+release before refuses a record with a field it does not know and does not start. `tests/going_back.rs` hands its
+terminals over to the released core, not only stops and starts it. The app's own files are not part of it.
