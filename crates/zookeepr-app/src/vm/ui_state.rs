@@ -757,4 +757,6 @@ impl<D: Document> Store<D> {
 #[cfg(test)]
 mod compat_tests;
 #[cfg(test)]
+mod files_tests;
+#[cfg(test)]
 pub(crate) mod tests;
