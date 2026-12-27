@@ -12,7 +12,7 @@
 //! here and performed by the workspace model; `worktree.branches` (M2.P9) is answered by the git service. The long
 //! operations `worktree.create`, `worktree.remove` (M2.P1, P6) and `agent.update` are decoded into a [`LongOp`] the IO shell runs
 //! off the connection, and `op.result` reads their state. The wire `status` and `notify` (M3.C1) are completed and
-//! routed by the IO shell. Feature methods join the table as their modules land.
+//! routed by the IO shell, as are `files.*` and `changes.*` ([`FilesOp`]). Feature methods join the table as their modules land.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -24,6 +24,9 @@ use zookeepr_proto::agent::{
 use zookeepr_proto::app_ask::{APP_ANSWER, APP_ASK};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
+use zookeepr_proto::files::{
+    CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_LIST, FILES_READ,
+};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
 use zookeepr_proto::linger::CORE_LINGER;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP, CoreStatusParams};
@@ -66,6 +69,7 @@ pub const TEST_CLOCK: &str = "test.clock";
 mod admission;
 mod ask;
 mod errors;
+mod files;
 mod known;
 mod long;
 mod replies;
@@ -77,9 +81,11 @@ mod workspace;
 pub use admission::Admission;
 pub use ask::AskOp;
 pub use errors::ErrorsOp;
+pub use files::FilesOp;
 pub use long::LongOp;
 pub use replies::*;
 pub use setup::SetupOp;
+pub use stop::StopKind;
 pub use usage::UsageOp;
 pub use workspace::ProjectOp;
 
@@ -213,10 +219,12 @@ pub enum Method {
     AgentVersions,
     AgentUpdate,
     AgentSessionUpdate,
+    /// Every `files.*` and `changes.*`.
+    Files,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 69] = [
+pub const METHODS: [(&str, Method); 76] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -286,6 +294,13 @@ pub const METHODS: [(&str, Method); 69] = [
     (AGENT_VERSIONS, Method::AgentVersions),
     (AGENT_UPDATE, Method::AgentUpdate),
     (AGENT_SESSION_UPDATE, Method::AgentSessionUpdate),
+    (FILES_LIST, Method::Files),
+    (FILES_READ, Method::Files),
+    (FILES_FIND, Method::Files),
+    (CHANGES_LIST, Method::Files),
+    (CHANGES_DIFF, Method::Files),
+    (CHANGES_BASES, Method::Files),
+    (CHANGES_STAGE, Method::Files),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -309,25 +324,6 @@ impl Method {
             .find(|(wire, _)| *wire == name)
             .map(|&(_, method)| method)
     }
-}
-
-/// Why the daemon ends (PLAN §Autostart 5); see `core::lifecycle` for what each does to the records.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StopKind {
-    /// `core.stop`: every program ends; terminals become `Stopped{user}`, or `Lost` to `resume` with the next daemon.
-    /// `for_good`: the other apps are told, so that none starts the next one by itself; `removed`: and that zookeepr
-    /// leaves this computer.
-    Stop {
-        resume: bool,
-        for_good: bool,
-        removed: bool,
-    },
-    /// `core.restart` (also an accepted `if_idle`): terminals become `Lost` and are resumed by the next daemon.
-    Restart,
-    /// SIGTERM: a planned resumable shutdown, like a restart; not `core.stop`.
-    Signal,
-    /// 60 s idle: nothing is live.
-    Idle,
 }
 
 /// One connection's dispatch state.
@@ -487,6 +483,8 @@ pub enum Action {
         id: u64,
         prefix: String,
     },
+    /// Perform the request about a worktree's files off the connection; its selector resolves against the caller.
+    Files(u64, Box<FilesOp>, Caller),
     /// Start `op` as a long operation: answer request `id` with its op id now and with its result when it ends.
     Long {
         id: u64,
@@ -808,6 +806,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::SetupInstall => setup::install(req),
         Method::SetupRemove => setup::remove(req),
         Method::SetupAnswer => setup::answer(req),
+        Method::Files => files::on_request(conn, req),
     }
 }
 

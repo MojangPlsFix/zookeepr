@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use zookeepr_proto::app_ask::{AppAnswer, AppAsk, AppOp};
 use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::Request;
 
@@ -17,6 +18,8 @@ pub enum AskOp {
         by: Option<TerminalId>,
         op: AppOp,
         wait: Duration,
+        /// Against whom a worktree the question names is resolved.
+        caller: Caller,
     },
     Answer(AppAnswer),
 }
@@ -27,11 +30,15 @@ pub(super) fn on_request(method: Method, conn: &Conn, req: &Request) -> Action {
             let wait = Duration::from_secs(ask.wait_s());
             match ask.op {
                 AppOp::Unknown => Err(ErrorBody::bad_request("unknown op")),
-                op => Ok(AskOp::Ask {
-                    by: caller(conn).terminal,
-                    op,
-                    wait,
-                }),
+                op => {
+                    let caller = caller(conn);
+                    Ok(AskOp::Ask {
+                        by: caller.terminal.clone(),
+                        op,
+                        wait,
+                        caller,
+                    })
+                }
             }
         })
     } else if app::may_view(conn.role()) {
