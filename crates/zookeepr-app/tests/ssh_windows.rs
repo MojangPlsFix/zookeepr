@@ -24,7 +24,10 @@ const ADMIN: &str = "admin";
 struct Pc {
     config: PathBuf,
     login: &'static str,
+    /// Below the user's home; empty: where zookeepr belongs.
     root: String,
+    /// The app was connected there before and only connects again.
+    known: bool,
     /// Stands for the program for Linux, which goes nowhere.
     linux: PathBuf,
     /// The folder of the program for Windows.
@@ -40,6 +43,7 @@ impl Pc {
             config,
             login,
             root: format!(".zookeepr-home/zt{}{case}", std::process::id()),
+            known: false,
             linux,
             program: bin_dir(),
         })
@@ -60,7 +64,8 @@ impl Pc {
             bundle: self.linux.clone(),
             windows: Some(self.program.join("zookeepr.exe")),
             root: self.root.clone(),
-            isolated: true,
+            isolated: !self.root.is_empty(),
+            known: self.known,
             ..ssh.clone()
         };
         launch
@@ -68,7 +73,11 @@ impl Pc {
 
     /// Its folder, as this elevated test sees it.
     fn home(&self) -> PathBuf {
-        PathBuf::from(format!(r"C:\Users\zk{}", self.login)).join(self.root.replace('/', "\\"))
+        let user = PathBuf::from(format!(r"C:\Users\zk{}", self.login));
+        user.join(match self.root.as_str() {
+            "" => r"AppData\Local\zookeepr".to_owned(),
+            root => root.replace('/', "\\"),
+        })
     }
 
     fn core_names(&self) -> Vec<String> {
@@ -88,6 +97,7 @@ impl Pc {
 
 impl Drop for Pc {
     fn drop(&mut self) {
+        self.known = false;
         if self.home().join("run").exists()
             && let Ok(mut app) = App::connect(&self.launch())
         {
@@ -221,7 +231,7 @@ fn a_damaged_or_cut_program_gets_no_place() {
     let mut pc = pc!(PLAIN, "b");
     // The hashes are read once, so a byte that changes afterwards is one that changed on its way.
     let program = pc.linux.with_extension("program");
-    copy_tree(&pc.program, &program);
+    copy_program(&pc.program, &program);
     pc.program = program.clone();
     let other = format!("{}x", pc.root);
     let root = std::mem::replace(&mut pc.root, other);
@@ -263,7 +273,7 @@ fn a_damaged_or_cut_program_gets_no_place() {
     let _ = std::fs::remove_dir_all(program);
 }
 
-fn copy_tree(from: &Path, to: &Path) {
+fn copy_program(from: &Path, to: &Path) {
     std::fs::create_dir_all(to.join("conpty/x64")).expect("a folder");
     for file in [
         "zookeepr.exe",
@@ -273,6 +283,42 @@ fn copy_tree(from: &Path, to: &Path) {
     ] {
         std::fs::copy(from.join(file), to.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
     }
+}
+
+/// AC-SSH-93: without a test's folder of its own it goes where an installed zookeepr has its copies, too.
+#[test]
+fn it_goes_into_the_users_own_programs() {
+    let mut pc = pc!(PLAIN, "e");
+    pc.root = String::new();
+    let mut app = pc.connect();
+    assert_eq!(pc.core_names(), [pc.key().as_str(), "newest"]);
+    app.stop();
+}
+
+/// AC-SSH-83, AC-SSH-25: what was removed there stays away until the user connects, and an older app runs the newer program.
+#[test]
+fn a_removed_program_stays_away_and_a_newer_one_stays() {
+    let mut pc = pc!(PLAIN, "f");
+    pc.known = true;
+    assert_eq!(App::connect(&pc.launch()).err(), Some(End::Gone));
+    assert!(!pc.home().exists());
+    pc.known = false;
+    pc.connect().stop();
+
+    let newer = pc.key();
+    let core = pc.home().join("core");
+    std::fs::write(core.join("newest"), format!("999999999999999999 {newer}\n")).expect("a newer version");
+    let program = pc.linux.with_extension("older");
+    copy_program(&pc.program, &program);
+    pc.program = program.clone();
+    let mut exe = std::fs::read(program.join("zookeepr.exe")).expect("the program");
+    exe.push(0);
+    std::fs::write(program.join("zookeepr.exe"), exe).expect("another build");
+    let mut app = pc.connect();
+    assert_eq!(app.installing, [0; 0]);
+    assert_eq!(pc.core_names(), [newer.as_str(), "newest"]);
+    app.stop();
+    let _ = std::fs::remove_dir_all(program);
 }
 
 /// AC-SSH-92: whatever shell `sshd` starts there. The setting is the machine's, so this is one test.
