@@ -21,7 +21,6 @@ use zookeepr_proto::worktree::{
 };
 
 use super::{Git, Scope, folders, lock};
-use crate::core::app;
 use crate::core::dispatch::LongOp;
 use crate::core::list_order::RecordReply;
 use crate::exec::{ExecError, ExecOutput, ExecRequest};

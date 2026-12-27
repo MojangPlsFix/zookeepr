@@ -178,8 +178,11 @@ impl Hub {
                     outcome,
                 }
             }
-            // It has the question and may still act on it.
-            Some(Err(err)) if err.code == ErrorCode::Timeout => Focused::default(),
+            // It has the question and acts on it later: asked, and no more is known.
+            Some(Err(err)) if err.code == ErrorCode::Timeout => Focused {
+                focused: self.lock().app().is_some_and(|app| app.view.is_some()),
+                outcome: None,
+            },
             _ => {
                 let Activate {
                     project,

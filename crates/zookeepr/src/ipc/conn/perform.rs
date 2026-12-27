@@ -15,7 +15,6 @@ use zookeepr_proto::workspace::PROJECT_LIST;
 
 use super::projects::project;
 use super::{CLIENT_STACK, ClientQueue, encode};
-use crate::core::app;
 use crate::core::dispatch::{
     Action, AskOp, Outbound, ProjectOp, StopKind, TermOp, activate_reply, clock_reply, done, notify_reply, prefs_reply,
     result, snapshot,

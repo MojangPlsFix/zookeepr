@@ -218,6 +218,9 @@ pub enum FocusOutcome {
     Waits,
     /// Only a mark on its tab: something is open over the terminal, or the window may not take it.
     Marked,
+    /// What a newer app says.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `app.view` params: what the app shows on this connection's environment (PLAN §Requests). `visible` is true

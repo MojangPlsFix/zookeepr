@@ -127,7 +127,7 @@ work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in 
 
 - Never pass `--focus` unless the user asked you to show a tab; new tabs never take focus on their own. The result says
   what became of it: `focused` (the tab is in front) and `focus`: `shown`, `waits` (he types; it comes when he stops) or
-  `marked` (only a mark on the tab, something of his is open).
+  `marked` (only a mark on the tab, something of his is open). Without `focus`, the app was only asked.
 - Never answer another agent's permission prompt or question. A `blocked` agent is the user's to answer: tell the
   user, and do not `agent send` or `send-key` into it (zookeepr refuses with `target_blocked`; `--force` is not yours to use).
 - Use `agent wait` and `terminal wait`, never a sleep loop.

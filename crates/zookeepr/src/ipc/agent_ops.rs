@@ -20,7 +20,6 @@ use crate::agent::harness::Harness;
 use crate::agent::launch::{Kind, Plan};
 use crate::agent::prompt::{self, PromptError, UNIX_ARG_LIMIT};
 use crate::agent::sys::{Request, launch_settings};
-use crate::core::app;
 
 /// The prompt text: `prompt`, or the UTF-8 contents of `prompt_file`.
 fn prompt(params: &AgentSpawn) -> Result<Option<String>, ErrorBody> {

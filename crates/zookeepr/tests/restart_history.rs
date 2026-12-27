@@ -95,7 +95,7 @@ fn round(previous: Option<&str>, random: &mut u64, name: &str) {
             }
             5 => app.input(stream, b"typed\r"),
             6 => {
-                let of = if rows % 2 == 0 { &quiet } else { &full };
+                let of = if rows.is_multiple_of(2) { &quiet } else { &full };
                 let attach = json!({"id": of, "cols": 90, "rows": rows, "owner": true});
                 let _ = admin.send("terminal.attach", attach);
             }
