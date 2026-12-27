@@ -185,6 +185,7 @@ fn stage(paths: Vec<String>, tree: Tree, stage: bool) -> Plan {
             worktree: tree.worktree,
             paths: paths.into_iter().map(relative).collect(),
             stage,
+            part: None,
         },
     )
 }

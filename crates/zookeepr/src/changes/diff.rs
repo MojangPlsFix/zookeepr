@@ -31,6 +31,7 @@ fn file_diff(group: ChangeGroup, path: &str, section: Section) -> (ChangeId, Fil
         hunks: section.hunks,
         binary: section.binary,
         more: section.more,
+        stamp: None,
     };
     (id, diff)
 }
@@ -285,6 +286,7 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
                 hunks: Vec::new(),
                 binary: false,
                 more: false,
+                stamp: None,
             })
         })
         .collect())

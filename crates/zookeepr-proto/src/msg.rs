@@ -153,6 +153,8 @@ pub enum EventBody {
     /// The kept errors changed; app-only. The app reads them with `errors.list`.
     #[serde(rename = "errors")]
     Errors(ErrorsChanged),
+    #[serde(rename = "notes")]
+    Notes { worktree: WorktreeId },
     /// An event this build does not know (additive within a `proto`); receivers ignore it. Never sent.
     #[serde(other, skip_serializing)]
     Unknown,

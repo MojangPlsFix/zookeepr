@@ -119,6 +119,8 @@ pub(crate) fn perform(shared: &Shared, op: FilesOp, caller: &Caller) -> Result<V
             let at = at(&params.worktree)?;
             value(changes::bases(&at.need_view(&run)?)?)
         }
+        // Never the whole file for a part of it.
+        FilesOp::Stage(params) if params.part.is_some() => Err(ErrorBody::bad_request("parts cannot be staged yet")),
         FilesOp::Stage(params) => {
             let at = at(&params.worktree)?;
             let view = at.need_view(&run)?;
