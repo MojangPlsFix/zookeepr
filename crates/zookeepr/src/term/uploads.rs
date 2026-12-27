@@ -12,8 +12,10 @@ use zookeepr_proto::ids::TerminalId;
 use super::files::{self, PutError};
 use crate::ipc::platform;
 
-/// Uploads by connection and terminal; a part being written keeps its own alive.
-pub type Uploads = HashMap<(u64, TerminalId), Arc<Mutex<Upload>>>;
+/// One that its parts share: each keeps it alive while it is written.
+pub type SharedUpload = Arc<Mutex<Upload>>;
+/// Uploads by connection and terminal.
+pub type Uploads = HashMap<(u64, TerminalId), SharedUpload>;
 
 /// The files of one upload, for one terminal.
 #[derive(Debug)]

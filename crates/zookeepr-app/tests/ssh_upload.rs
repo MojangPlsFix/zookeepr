@@ -19,6 +19,7 @@ const WAY: Duration = Duration::from_millis(50);
 /// A key is typed this often.
 const TYPED: Duration = Duration::from_millis(130);
 const KEYS: usize = 25;
+/// The number of an upload's parts; each upload has its own, as the last part of the one before may still be answered.
 const PART: u64 = 1000;
 
 fn launch(sshd: &Sshd) -> Launch {
@@ -43,6 +44,7 @@ struct App {
     inbox: Inbox,
     stream: u32,
     next: u64,
+    part: u64,
 }
 
 impl App {
@@ -78,6 +80,7 @@ impl App {
 
     /// How long each of [`KEYS`] keys takes until its echo is here, while `files` go to `terminal`.
     fn echoes(&mut self, terminal: &str, mut files: Option<Outgoing>) -> (Vec<Duration>, u64) {
+        self.part += 1;
         let (mut pace, mut asked) = (Pace::default(), None);
         let mut took = Vec::new();
         let (mut typed, mut wait) = (Instant::now(), false);
@@ -95,7 +98,7 @@ impl App {
             }
             for item in self.next_item().into_iter().flatten() {
                 match item {
-                    Item::Msg(DaemonMsg::Response(answer)) if answer.id == PART => {
+                    Item::Msg(DaemonMsg::Response(answer)) if answer.id == self.part => {
                         assert!(matches!(answer.reply, Reply::Ok(_)), "{answer:?}");
                         pace.answered(asked.take().map_or(Duration::ZERO, |asked: Instant| asked.elapsed()));
                     }
@@ -125,7 +128,7 @@ impl App {
             params["total"] = total.into();
             params["name"] = json!(part.name);
         }
-        self.link.wire.request(PART, "terminal.put_part", params);
+        self.link.wire.request(self.part, "terminal.put_part", params);
     }
 }
 
@@ -150,6 +153,7 @@ fn a_key_waits_less_than_100_ms_behind_an_upload() {
         inbox,
         stream: 0,
         next: 1,
+        part: PART,
     };
     app.link.wire.hello_app("ssh:box");
     let project = sshd.home().join("project");

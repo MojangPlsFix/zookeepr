@@ -157,8 +157,8 @@ fn part(id: &TerminalId, total: Option<u64>, name: Option<&str>, bytes: &[u8], l
 /// Every part as connection `conn` sends it; the last answer.
 fn send(f: &Fixture, conn: u64, parts: &[TerminalPutPart]) -> Result<Vec<String>, ErrorBody> {
     parts.iter().try_fold(Vec::new(), |_, part| {
-        f.terms.start_upload(conn, part);
-        f.terms.put_part(conn, part).map(|put| put.paths)
+        let upload = f.terms.upload_of(conn, part);
+        f.terms.put_part(conn, upload, part).map(|put| put.paths)
     })
 }
 
@@ -199,6 +199,29 @@ fn files_in_parts_become_the_terminals_together() {
     assert_eq!(again.code, ErrorCode::BadRequest);
     f.terms.close(&target(id)).expect("closed");
     assert!(!dir.exists(), "the files go with the terminal");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// AC-SSH-58: what is still to be written of an upload that was given up, a part of it or the word that ends it, neither
+/// gets into the next one nor ends it.
+#[test]
+fn a_late_part_stays_out_of_the_next_upload() {
+    let one = earlier(1, TermKind::Shell, &["/bin/bash"], TermState::Lost);
+    let f = fixture(vec![one.clone()], None);
+    let root = f.terms.facts.files.clone().expect("files root");
+    let id = &one.id;
+    send(&f, 1, &[part(id, Some(9), Some("a"), b"abc", false)]).expect("open");
+    let mut end = part(id, None, None, b"", false);
+    end.data = "-".to_owned();
+    let late = [part(id, None, None, b"OLD", false), end];
+    let of_late = late.each_ref().map(|part| f.terms.upload_of(1, part));
+    send(&f, 1, &[part(id, Some(6), Some("b"), b"new", false)]).expect("the next");
+    for (part, upload) in late.iter().zip(of_late) {
+        assert!(f.terms.put_part(1, upload, part).is_err());
+    }
+    let paths = send(&f, 1, &[part(id, None, None, b"est", true)]).expect("put");
+    assert_eq!(std::fs::read(&paths[0]).expect("read"), b"newest");
+    assert_eq!(staged(&root), 0);
     let _ = std::fs::remove_dir_all(&root);
 }
 
