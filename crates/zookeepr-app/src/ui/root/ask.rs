@@ -310,6 +310,12 @@ impl RootView {
         open.into_iter().chain(selected).chain(others).find_map(of)
     }
 
+    /// Whether something is asked, shown or not.
+    #[cfg(feature = "ui-test")]
+    pub fn is_asked(&self) -> bool {
+        self.asks_now().is_some()
+    }
+
     /// After every change of the root: the dialog shows what is asked now.
     pub(super) fn follow_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = self.asks_now();
@@ -321,7 +327,7 @@ impl RootView {
             self.close_question(window, cx);
             return;
         };
-        if self.covered_for_question() {
+        if self.covered_for_question() || (self.asking.open.is_none() && self.is_typing(window, cx)) {
             return;
         }
         // One dialog after another keeps its place and the focus to return to.

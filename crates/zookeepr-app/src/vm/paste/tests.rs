@@ -366,3 +366,29 @@ fn a_refused_multi_line_paste_asks_first() {
     assert_eq!(confirm_dialog("t_1", "a\rb\r\rc".into()).title, "Paste 3 lines?");
     assert_eq!(confirm_dialog("t_1", "\r".into()).title, "Paste 2 lines?");
 }
+
+#[test]
+fn a_word_goes_on_until_a_space_or_enter() {
+    for typed in ["a", "fix ä", "\x1b[200~x y\x1b[201~", "\x1b[97u", "\x1b[65;2u"] {
+        assert!(super::in_word(typed.as_bytes(), false), "{typed:?}");
+    }
+    for typed in [
+        "a ",
+        "\r",
+        "\x03",
+        "\x15",
+        "\x1b\r",
+        "\x1b[13u",
+        "\x1b[13;2u",
+        "\x1b[200~x \x1b[201~",
+        "\x1b[32u",
+    ] {
+        assert!(!super::in_word(typed.as_bytes(), true), "{typed:?}");
+    }
+    for typed in ["\x7f", "\x1b[C", "\x1b[127u", "\x1b[57442u", "", "\x1bb"] {
+        assert!(
+            super::in_word(typed.as_bytes(), true) && !super::in_word(typed.as_bytes(), false),
+            "{typed:?}"
+        );
+    }
+}

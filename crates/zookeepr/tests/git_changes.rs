@@ -95,7 +95,7 @@ fn comparing_writes_no_index() {
     let diff = &diff_of(&repo, Against::Commit, &[(Unstaged, "same"), (Unstaged, "real")]);
     assert!(diff[0].hunks.is_empty());
     assert_eq!(text(&diff[1]), ["-b", "+c"]);
-    assert_eq!(changes::total(&repo.view()).unwrap().added, 1);
+    assert_eq!(changes::total(&repo.view()).unwrap().unwrap().added, 1);
     assert_eq!(fs::read(repo.path(".git/index")).unwrap(), index);
 }
 
@@ -171,7 +171,7 @@ fn an_unborn_branch_has_everything_new() {
         text(&diff_of(&repo, Against::Commit, &[(Staged, "in")])[0]),
         ["+a", "+b"]
     );
-    let total = changes::total(&repo.view()).unwrap();
+    let total = changes::total(&repo.view()).unwrap().expect("whole");
     assert_eq!((total.added, total.removed), (4, 0));
 }
 
@@ -517,4 +517,15 @@ fn what_it_can_be_compared_with() {
         (behind.branch.as_str(), behind.of.as_str(), behind.count),
         ("trunk", "origin/trunk", 1)
     );
+}
+
+/// More files than the list takes have no sum: a part of it would be a wrong number.
+#[test]
+fn a_cut_list_has_no_total() {
+    let repo = Repo::with(&[("f", "1\n")]);
+    for at in 0..5_001 {
+        repo.write(&format!("n{at}"), "");
+    }
+    assert!(list(&repo, &Against::Commit).more);
+    assert_eq!(changes::total(&repo.view()).unwrap(), None);
 }

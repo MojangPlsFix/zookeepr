@@ -628,6 +628,7 @@ fn ac_modal_29_e_a_session_switch_cancels_the_dialog() {
             ask_close(&mut app);
             // Re-adding the project returns it unchanged (AC-CLI-19); the new tab opens in its worktree.
             let work = crate::conn::add_work_project(&home.env());
+            app.driver.advance(std::time::Duration::from_secs(2));
             cli(&home, &["terminal", "new", "--focus", "--cwd", &work]);
             app.wait("the focused new tab", |a| {
                 a.read(|r, _| r.active_tab().is_some_and(|id| id != tab))

@@ -675,6 +675,8 @@ fn ac_term_10_ctrl_v_with_an_image_only_clipboard_reaches_the_program() {
                 "text: Ctrl+V pastes"
             );
 
+            t.driver.keys("enter");
+            t.take_sent();
             t.set_target(paste::wsl(false));
             t.set_clipboard_item(ClipboardItem {
                 entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(

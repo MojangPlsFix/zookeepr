@@ -67,6 +67,7 @@ fn a_server_takes_the_focus_only_while_it_is_selected() {
     let (mut app, _native, server) = open(false);
     let work = crate::conn::add_work_project(&server.env());
     app.new_tab_and_run("echo mine", "mine");
+    app.driver.advance(std::time::Duration::from_secs(2));
     let before = shown(&mut app);
     let asked = server.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]);
     assert_eq!(asked["focused"], true, "the app was asked");
@@ -79,6 +80,7 @@ fn a_server_takes_the_focus_only_while_it_is_selected() {
         a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "still-mine"))
     });
 
+    app.driver.advance(std::time::Duration::from_secs(2));
     // The user goes there: the tray leads to a server that has a question.
     let update = json!([{"harness": "claude", "round": 1, "name": "Claude Code", "phase": "asking", "sessions": 1}]);
     let core = json!({"ev": "core", "seq": 1, "safe_mode": false, "persistence": "durable", "updates": update});

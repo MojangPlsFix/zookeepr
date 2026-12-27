@@ -9,7 +9,6 @@
 use gpui::{Context, FocusHandle, Focusable as _, KeyDownEvent, MouseDownEvent, Window};
 
 use super::RootView;
-use crate::vm::stray::Last;
 
 impl RootView {
     /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
@@ -50,11 +49,12 @@ impl RootView {
             self.files.page.update(cx, |page, cx| page.refocus(window, cx));
             return;
         }
-        let boxed = self.files.page.read(cx).writes(window, cx);
+        let now = cx.background_executor().now();
         let terminal = self.session.as_ref().is_some_and(|s| {
             let Some(id) = s.active.as_deref() else { return false };
-            if !s.mirrors.is_focused(id, window, cx) && self.last.missed(id, boxed) {
+            if !s.mirrors.is_focused(id, window, cx) && self.front.hands.missed(id, now) {
                 s.mirrors.drop_strays(id, cx);
+                self.front.told = false;
             }
             s.mirrors.focus(id, window, cx)
         });
@@ -64,38 +64,39 @@ impl RootView {
     }
 
     /// Before anything takes the key: whether he writes or does something ([`crate::vm::stray`]).
-    pub(super) fn note_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &gpui::App) {
+    pub(super) fn note_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
         let m = stroke.modifiers;
-        let active = self.active_tab().zip(self.session.as_ref());
+        let chord = crate::ui::actions::chord_from_keystroke(stroke);
+        if chord.and_then(|chord| self.keymap.action_for(chord)).is_some() {
+            self.acted(cx);
+            return;
+        }
+        let active = self.active_tab().map(str::to_owned).zip(self.session.as_ref());
         let terminal = active.filter(|(id, s)| s.mirrors.is_focused(id, window, cx));
-        let page = self.files.page.read(cx);
-        let boxed = page.writes(window, cx);
-        let acts = if m.control || m.alt || m.platform {
-            let chord = crate::ui::actions::chord_from_keystroke(stroke);
-            if terminal.is_none() && chord.and_then(|chord| self.keymap.action_for(chord)).is_none() {
-                return;
-            }
-            true
-        } else {
-            match stroke.key.as_str() {
-                "escape" => true,
-                "enter" => !boxed,
-                "space" => !boxed && terminal.is_none(),
-                _ => false,
-            }
-        };
-        self.last = match (acts, boxed) {
-            (true, true) => Last::ActedBoxed,
-            (true, false) => Last::Acted,
-            (false, _) => Last::Wrote(terminal.map(|(id, _)| id.to_owned())),
-        };
+        let terminal = terminal.map(|(id, _)| id);
+        let boxed = self.files.page.read(cx).writes(window, cx);
+        let chorded = m.control || m.alt || m.platform;
+        // Over the page he answers something and writes no line.
+        if (chorded && terminal.is_none()) || self.overlay_focus(cx).is_some() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let hands = &mut self.front.hands;
+        match stroke.key.as_str() {
+            _ if chorded => hands.entered(now),
+            "escape" => hands.acted(),
+            "enter" if terminal.is_some() => hands.entered(now),
+            "enter" | "space" if !boxed && terminal.is_none() => hands.acted(),
+            _ => hands.wrote(now, terminal.as_deref()),
+        }
     }
 
     /// Likewise for a press of the pointer: one on the page of the files goes on with what is there.
     pub(super) fn note_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let page = self.files_page_shown() && self.files.page.read(cx).covers(event.position);
-        self.last = if page { Last::Wrote(None) } else { Last::Acted };
+        if !(self.files_page_shown() && self.files.page.read(cx).covers(event.position)) {
+            self.acted(cx);
+        }
     }
 
     /// Focus back to `invoker` (AC-TERM-08, AC-KEY-07) while it is still drawn and nothing else is open, else to what is

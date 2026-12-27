@@ -1,0 +1,322 @@
+//! What a command brings to the front while the user types (AC-FILES-39): it waits until he stops. What else
+//! changes the terminal in front amid his typing, and what is his own doing, stands in [`TABLE`].
+
+use std::time::Duration;
+
+use serde_json::json;
+use zookeepr_app::conn::Item;
+use zookeepr_app::ui::root::{Errand, RootView};
+use zookeepr_app::vm::tray::menu::Action;
+use zookeepr_proto::msg::DaemonMsg;
+
+use super::live::Repo;
+use crate::conn::{App, Home};
+
+fn active(a: &mut App) -> Option<String> {
+    a.read(|r, _| r.active_tab().map(str::to_owned))
+}
+
+fn notice(a: &mut App) -> Option<String> {
+    a.read(|r, _| r.notice().map(|notice| notice.text.clone()))
+}
+
+fn front(a: &mut App) -> bool {
+    a.read(|r, _| r.files_page_shown())
+}
+
+/// A shell in front, and its id.
+fn shell(repo: &mut Repo) -> String {
+    repo.app.new_tab_and_run("echo hi", "hi");
+    active(&mut repo.app).expect("a tab")
+}
+
+fn runs(repo: &mut Repo, says: &str) {
+    repo.app.wait(says, |a| {
+        a.screen()
+            .is_some_and(|screen| screen.lines().any(|line| line.trim() == says))
+    });
+}
+
+/// The keys of a page do things: a comment, a stage, the end of a draft.
+#[test]
+fn a_page_waits_for_the_end_of_a_sentence() {
+    let mut repo = Repo::start(true);
+    let shell = shell(&mut repo);
+    repo.app.driver.type_text("echo one n");
+    let said = repo.run(&shell, &["changes", "open", "--focus", "a.txt"]);
+    assert_eq!(said["ok"], true, "{said}");
+    assert!(!front(&mut repo.app), "he types");
+    repo.app.driver.type_text("c +d").keys("enter");
+    runs(&mut repo, "one nc +d");
+    assert!(!front(&mut repo.app), "nor right after Enter");
+
+    repo.app.driver.advance(Duration::from_millis(1_100));
+    repo.wait("the changes", |a| {
+        front(a) && a.driver.layout().has_id("page.file:unstaged/a.txt")
+    });
+    repo.app.driver.keys("n c");
+    assert!(
+        repo.app
+            .read(|r, cx| r.files_hub().read(cx).files().comments.open().is_some()),
+        "now they are the page's"
+    );
+}
+
+/// The next command belongs to the tab it was meant for, not to the one that came after his Enter.
+#[test]
+fn a_tab_waits_for_the_next_command() {
+    let mut repo = Repo::start(true);
+    let mine = shell(&mut repo);
+    let dir = repo.dir.to_str().expect("UTF-8").to_owned();
+    repo.app.driver.type_text("echo first").keys("enter");
+    let said = repo.run(&mine, &["terminal", "new", "--focus", "--cwd", &dir]);
+    assert!(said.get("error").is_none(), "{said}");
+    repo.app.wait("the tab", |a| a.read(|r, _| r.terminals().len() == 2));
+    let other = repo
+        .app
+        .read(|r, _| {
+            r.terminals()
+                .iter()
+                .map(|t| t.id.as_str().to_owned())
+                .find(|id| *id != mine)
+        })
+        .expect("the other");
+    assert_eq!(active(&mut repo.app), Some(mine.clone()));
+    repo.app.driver.type_text("echo second").keys("enter");
+    runs(&mut repo, "second");
+    assert_eq!(active(&mut repo.app), Some(mine));
+
+    repo.app.driver.advance(Duration::from_millis(1_100));
+    repo.app.wait("the other tab", |a| active(a).as_ref() == Some(&other));
+    repo.app.driver.type_text("echo fourth").keys("enter");
+    runs(&mut repo, "fourth");
+    let screen = repo.app.screen().expect("a screen");
+    assert!(!screen.contains("second"), "{screen}");
+}
+
+/// Who types on and on is not interrupted; the tab has a mark.
+#[test]
+fn a_tab_that_waited_too_long_is_marked() {
+    let mut repo = Repo::start(true);
+    let mine = shell(&mut repo);
+    let dir = repo.dir.to_str().expect("UTF-8").to_owned();
+    repo.app.driver.type_text("e");
+    repo.run(&mine, &["terminal", "new", "--focus", "--cwd", &dir]);
+    repo.app.wait("the tab", |a| a.read(|r, _| r.terminals().len() == 2));
+    for _ in 0..40 {
+        repo.app.driver.type_text("x").advance(Duration::from_millis(300));
+    }
+    repo.app.driver.advance(Duration::from_secs(2));
+    assert_eq!(active(&mut repo.app), Some(mine.clone()));
+    assert!(repo.app.read(|r, _| {
+        let other = r.terminals().iter().find(|t| t.id.as_str() != mine);
+        other.is_some_and(|other| r.is_marked(0, other.id.as_str()))
+    }));
+}
+
+/// AC-FILES-11: with one agent there is nothing to choose, and the row says so; half a line and the path stay two words.
+#[test]
+fn a_path_stands_apart_from_a_half_typed_word() {
+    let home = Home::new();
+    home.fake_claude_launch(
+        "print up\nemit 7501 state=working app=claude\nwait input look at /\nprint given\nwait ctl\n",
+    );
+    let mut repo = Repo::start_in(home, true);
+    let dir = repo.dir.to_str().expect("UTF-8").to_owned();
+    repo.home
+        .cli(&["agent", "spawn", "claude", "--focus", "--cwd", &dir], &[]);
+    repo.app.wait("the agent", |a| {
+        a.read(|r, _| r.terminals().iter().any(|t| t.status.is_some())) && a.screen().is_some_and(|s| s.contains("up"))
+    });
+    repo.app.driver.advance(Duration::from_secs(2));
+    repo.app.driver.type_text("look at");
+    repo.app.driver.click("files.tree.row:a.txt");
+    repo.wait("the file", |a| a.driver.layout().has_id("page.more"));
+    repo.app.driver.click("page.more");
+    let title = repo.app.read(|r, cx| {
+        let palette = r.palette().expect("the menu").read(cx).palette();
+        let row = palette.items().iter().find(|item| item.id == "file.give");
+        row.expect("a row").title.to_string()
+    });
+    assert!(title.starts_with("Give file to ") && !title.contains('…'), "{title}");
+    repo.app.driver.type_text("give file").keys("enter");
+    // It says so once it read the words with the path behind them.
+    repo.app.wait("the path after a space", |a| {
+        a.screen().is_some_and(|s| s.contains("given"))
+    });
+}
+
+/// What brings another terminal to the front while he is typing: its name, whether it is his doing, and how.
+type Way = (&'static str, bool, fn(&mut Repo, &Tabs));
+
+struct Tabs {
+    /// The one he types in.
+    here: String,
+    /// The one that comes.
+    there: String,
+    /// One in another project.
+    far: String,
+    /// The project of `here` and `there`.
+    project: String,
+}
+
+fn root<R>(
+    repo: &mut Repo,
+    act: impl FnOnce(&mut RootView, &mut gpui::Window, &mut gpui::Context<RootView>) -> R,
+) -> R {
+    let (root, window) = (repo.app.root.clone(), repo.app.driver.window);
+    let done = repo
+        .app
+        .driver
+        .cx
+        .update_window(window, |_, window, cx| root.update(cx, |r, cx| act(r, window, cx)));
+    repo.app.driver.cx.run_until_parked();
+    done.expect("the window")
+}
+
+fn there(repo: &mut Repo, tabs: &Tabs) -> Option<Errand> {
+    let tab = Action::Tab {
+        env: "native".to_owned(),
+        tab: tabs.there.clone(),
+    };
+    repo.app.read(|r, cx| r.tray_errand(tab, cx))
+}
+
+fn errand(repo: &mut Repo, tabs: &Tabs) {
+    let there = there(repo, tabs).expect("a tab");
+    root(repo, |r, window, cx| r.run_errand(there, window, cx));
+}
+
+fn deliver(repo: &mut Repo, event: serde_json::Value) {
+    let event = Item::Msg(DaemonMsg::Event(serde_json::from_value(event).expect("an event")));
+    root(repo, |r, _, _| r.deliver(0, event));
+}
+
+const TABLE: [Way; 14] = [
+    ("a click on a notification or a row of the tray", true, errand),
+    (
+        "the window he comes back to, by the taskbar or Alt-Tab",
+        true,
+        |repo, tabs| {
+            // The harness' window has no focus yet: the tab goes while he is elsewhere.
+            removed(repo, tabs);
+            crate::stat::focus(&mut repo.app.driver);
+        },
+    ),
+    ("a second start of the app", true, |repo, tabs| {
+        deliver(repo, json!({"ev": "app.activate", "seq": 1, "terminal": tabs.there}));
+    }),
+    ("the window shown again from the tray", true, |repo, tabs| {
+        root(repo, |r, _, cx| r.detach_window(cx));
+        let there = there(repo, tabs);
+        root(repo, |r, window, cx| {
+            r.queue_errand(there);
+            r.attach_window(window, cx);
+        });
+    }),
+    ("the shortcut of the other tab", true, |repo, _| {
+        repo.app.driver.keys("ctrl-shift-tab");
+    }),
+    ("a click on the tab", true, |repo, tabs| {
+        repo.app.driver.click(&format!("tabs.tab:{}", tabs.there));
+    }),
+    ("the search of sessions", true, |repo, _| {
+        repo.app.driver.keys("ctrl-shift-o").type_text("beside").keys("enter");
+    }),
+    ("the end of his own shell", true, |repo, tabs| {
+        repo.app.driver.keys("ctrl-u").type_text("exit").keys("enter");
+        gone(repo, tabs);
+    }),
+    ("the tab he closes", true, |repo, tabs| {
+        repo.app.driver.keys("ctrl-shift-w");
+        repo.app.wait("the other tab in front", |a| {
+            if a.read(|r, cx| r.dialog(cx).is_some()) {
+                a.driver.keys("tab enter");
+            }
+            active(a).as_ref() == Some(&tabs.there)
+        });
+    }),
+    ("a command with --focus, which waits for him", true, |repo, tabs| {
+        deliver(
+            repo,
+            json!({"ev": "focus_requested", "seq": 1, "env": "native", "terminal": tabs.there}),
+        );
+        assert_eq!(active(&mut repo.app).as_ref(), Some(&tabs.here), "not amid his typing");
+        repo.app.driver.advance(Duration::from_millis(1_100));
+    }),
+    ("a core that connects again, with the same tab", true, |repo, tabs| {
+        let pid = repo.app.read(|r, _| r.core_pid());
+        repo.home.restart_core();
+        repo.app.wait("the new core", |a| {
+            a.read(|r, _| r.core_pid().is_some() && r.core_pid() != pid)
+        });
+        repo.home.pids.extend(repo.app.read(|r, _| r.core_pid()));
+        assert_eq!(active(&mut repo.app).as_ref(), Some(&tabs.here));
+    }),
+    ("a worktree that goes after he stopped", true, |repo, tabs| {
+        repo.app.driver.advance(Duration::from_secs(2));
+        removed(repo, tabs);
+    }),
+    ("a tab that a command closes", false, |repo, tabs| {
+        repo.home.cli(&["terminal", "close", &tabs.here, "--force"], &[]);
+        gone(repo, tabs);
+    }),
+    ("a worktree that a command removes", false, removed),
+];
+
+fn removed(repo: &mut Repo, tabs: &Tabs) {
+    repo.home.cli(&["project", "remove", &tabs.project, "--force"], &[]);
+    repo.app
+        .wait("the other project", |a| active(a).as_ref() == Some(&tabs.far));
+}
+
+fn gone(repo: &mut Repo, tabs: &Tabs) {
+    repo.app
+        .wait("the other tab in front", |a| active(a).as_ref() == Some(&tabs.there));
+}
+
+/// AC-FILES-35: keys are dropped only when something else brought the terminal forward while he typed, and he is told.
+#[test]
+fn keys_are_dropped_only_when_the_terminal_came_without_him() {
+    for (name, his, way) in TABLE {
+        let mut repo = Repo::start(true);
+        let dir = repo.dir.to_str().expect("UTF-8").to_owned();
+        let project = repo.home.cli(&["project", "list"], &[])[0]["id"]
+            .as_str()
+            .map(str::to_owned);
+        let other = repo.dir.with_file_name("other");
+        std::fs::create_dir_all(&other).expect("a folder");
+        let other = other.to_str().expect("UTF-8").to_owned();
+        repo.home.cli(&["project", "add", "--folder", &other], &[]);
+        let new = |repo: &Repo, dir: &str, title: &str| {
+            let made = repo.home.cli(&["terminal", "new", "--cwd", dir, "--title", title], &[]);
+            made["id"].as_str().expect("an id").to_owned()
+        };
+        let far = new(&repo, &other, "far");
+        let there = new(&repo, &dir, "beside");
+        let here = new(&repo, &dir, "here");
+        repo.app.wait("the tabs", |a| {
+            a.read(|r, _| r.terminals().len() == 3) && a.driver.layout().has_id(&format!("tabs.tab:{here}"))
+        });
+        repo.app.driver.click(&format!("tabs.tab:{here}"));
+        repo.app
+            .wait("a prompt", |a| a.screen().is_some_and(|s| !s.trim().is_empty()));
+        repo.app.driver.type_text("half a li");
+        let tabs = Tabs {
+            here,
+            there,
+            far,
+            project: project.expect("a project"),
+        };
+        way(&mut repo, &tabs);
+        let front = active(&mut repo.app).expect("a tab");
+        repo.app.driver.type_text("z");
+        let dropped = notice(&mut repo.app).is_some_and(|told| told.contains("were not used"));
+        assert_eq!(dropped, !his, "{name}");
+        if his {
+            repo.app.wait(name, |a| {
+                active(a).as_ref() == Some(&front) && a.screen().is_some_and(|s| s.contains('z'))
+            });
+        }
+    }
+}

@@ -9,6 +9,8 @@ use crate::vm::remove::HostOs;
 use crate::vm::wsl_id;
 use crate::wsl;
 
+pub const EXPLORER: &str = "explorer.exe";
+
 /// Whether opening a folder of environment `env` is offered at all: not for a server, nor for an id this build does not
 /// know.
 pub fn offered(env: &str) -> bool {
@@ -21,11 +23,11 @@ pub fn offered(env: &str) -> bool {
 pub fn reveal(host: HostOs, env: &str, path: &str, automount_root: Option<&str>) -> Result<Start, String> {
     let id = env.parse().map_err(|e| format!("cannot open {path} of {env}: {e}"))?;
     match (host, id) {
-        (HostOs::Windows, EnvId::Native) => Ok(Start::new("explorer.exe", path)),
+        (HostOs::Windows, EnvId::Native) => Ok(Start::new(EXPLORER, path)),
         (HostOs::Windows, EnvId::Wsl(distro)) => {
             let root = automount_root.unwrap_or(wsl_id::DEFAULT_AUTOMOUNT_ROOT);
             wsl::linux_to_windows(path, &distro, root)
-                .map(|windows| Start::new("explorer.exe", windows))
+                .map(|windows| Start::new(EXPLORER, windows))
                 .map_err(|e| format!("cannot open {path} of {env}: {e}"))
         }
         (HostOs::Linux, EnvId::Native) => Ok(Start::new("xdg-open", path)),

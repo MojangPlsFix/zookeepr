@@ -75,6 +75,7 @@ impl RootView {
 
     /// Shows what `errand` asks for, the terminal focused when it is a tab.
     pub fn run_errand(&mut self, errand: Errand, window: &mut Window, cx: &mut Context<Self>) {
+        self.came(cx);
         match errand {
             Errand::Tab(target) => {
                 self.close_pages(cx);

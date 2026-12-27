@@ -39,13 +39,17 @@ fn open(start: &Start) -> io::Result<()> {
     }
     // Set when the app was started from an editor's own terminal, it would make a script runner of that editor.
     command.env_remove("ELECTRON_RUN_AS_NODE");
+    #[cfg(windows)]
+    if let Some(line) = crate::open_plan::explorer_line(start) {
+        use std::os::windows::process::CommandExt as _;
+        command.raw_arg(line.map_err(io::Error::other)?);
+    } else {
+        command.args(&start.args);
+    }
+    #[cfg(not(windows))]
+    command.args(&start.args);
     let null = Stdio::null;
-    let mut child = command
-        .args(&start.args)
-        .stdin(null())
-        .stdout(null())
-        .stderr(null())
-        .spawn()?;
+    let mut child = command.stdin(null()).stdout(null()).stderr(null()).spawn()?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }

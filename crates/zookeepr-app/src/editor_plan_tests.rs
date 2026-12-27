@@ -107,6 +107,11 @@ fn nothing_comes_from_the_folder_the_app_runs_in() {
 fn a_service_is_no_editor() {
     let vars = [("PATH", "/usr/sbin:/sbin/:/usr/bin")];
     assert_eq!(on(HostOs::Linux, "", &vars, &["/usr/sbin/zed", "/sbin//zed"]), Ok(None));
+    let arch = |programs: &[&str]| linux("", &[], programs);
+    assert_eq!(arch(&["/usr/bin/zed", "/usr/bin/zpool"]), Ok(None));
+    let both = ["/usr/bin/zed", "/usr/bin/zpool", "/usr/bin/zeditor"];
+    assert_eq!(found(arch(&both)), pair("Zed", "/usr/bin/zeditor"));
+    assert_eq!(found(arch(&["/usr/bin/zed"])).0, "Zed");
 }
 
 #[test]
@@ -212,6 +217,7 @@ fn odd_names_stay_what_they_are() {
     }
     // An editor would take the number for a line of another file.
     assert_eq!(code.start("/s/a:12", Some(3)).args, ["/s/a:12"]);
+    assert_eq!(code.start("/é/a:12", Some(3)).args, ["/é/a:12"]);
     assert_eq!(code.start("/s/a:12/b.ts", Some(3)).args, ["/s/a:12/b.ts"]);
     assert_eq!(code.start(r"C:\s\a.ts", Some(3)).args, ["-g", r"C:\s\a.ts:3"]);
 }

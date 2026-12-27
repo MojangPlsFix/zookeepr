@@ -27,6 +27,15 @@ impl Focus {
         }
     }
 
+    /// The environment it is about.
+    pub(super) fn env(&self) -> usize {
+        self.env
+    }
+
+    pub(super) fn at(self, env: usize) -> Focus {
+        Focus { env, ..self }
+    }
+
     pub(super) fn worktree(env: usize, worktree: &str) -> Focus {
         Focus {
             env,
@@ -95,6 +104,18 @@ impl RootView {
             cx.notify();
         }
         asked
+    }
+
+    /// The tab `focus` names gets a mark: it is not shown.
+    pub(super) fn sign(&mut self, focus: &Focus, cx: &mut Context<Self>) {
+        let conn = self.session.as_mut().and_then(|s| s.envs.get_mut(focus.env));
+        let marked = conn
+            .zip(focus.terminal.as_deref())
+            .is_some_and(|(conn, tab)| conn.mark(tab));
+        if marked {
+            self.refresh_rail(cx);
+            cx.notify();
+        }
     }
 
     /// Whether tab `terminal` of environment `env` has the mark of one that asked to be shown.

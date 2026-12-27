@@ -7,7 +7,7 @@ use zookeepr_proto::files::{Change, ChangeGroup, ChangeId, ChangeKind};
 use super::changes;
 use super::code::Dress;
 use super::comments::Remark;
-use super::doc::{Doc, Row, Side};
+use super::doc::{Doc, Line, Row, Side};
 
 /// Unchanged lines around a change: at first, then more with every opened gap.
 pub const CONTEXT: [u32; 4] = [3, 25, 200, 1_000_000];
@@ -269,6 +269,13 @@ impl Block {
         } else {
             (Side::Old, line.old)
         })
+    }
+
+    /// The line that `row` shows on `side`, else on the other.
+    pub fn line(&self, row: usize, side: Side) -> Option<&Line> {
+        let (doc, row) = (self.doc.as_ref()?, *self.rows.get(row)?);
+        let line = Doc::line_of(row, side).or(Doc::line_of(row, Side::Old))?;
+        doc.lines.get(line as usize)
     }
 
     /// The row of line `number` of `side`, or of the last line before it that is shown.

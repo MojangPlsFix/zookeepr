@@ -110,6 +110,7 @@ impl RootView {
     /// first (palette → global → query field); otherwise the visible tab's view takes its keys.
     pub(super) fn capture_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.note_key(event, window, cx);
+        self.tell_dropped(event, window, cx);
         if self.ask_key(event, window, cx) {
             return;
         }

@@ -69,6 +69,17 @@ pub fn for_editor(path: &str) -> bool {
     !DOCUMENTS.contains(&ending.as_str()) && !PROGRAMS.contains(&ending.as_str())
 }
 
+/// The Explorer's one argument as its command line has it, quoted always: it takes a comma for the end of a path, and
+/// what stands before one may be a program. `None` for any other program, whose arguments are quoted as usual. No path of
+/// Windows holds a quote; an error where one claims to.
+pub fn explorer_line(start: &Start) -> Option<Result<String, String>> {
+    let [path] = start.args.as_slice() else { return None };
+    (start.program == reveal_plan::EXPLORER).then(|| match path.contains('"') {
+        true => Err(format!("{path} is no path of Windows")),
+        false => Ok(format!("\"{path}\"")),
+    })
+}
+
 /// What opens file `path` of environment `env`, in `editor` at `line` where that is for it.
 pub fn open(
     host: HostOs,
@@ -153,6 +164,19 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn the_explorer_gets_a_comma_in_quotes() {
+        let line = |start: Result<Start, String>| explorer_line(&start.expect("opens"));
+        for path in [r"C:\s\chart,v2.png", r"C:\s\x.cmd,.png", r"\\wsl.localhost\A\a b,c.pdf"] {
+            let picture = open(HostOs::Windows, "native", path, None, None, None);
+            assert_eq!(line(picture), Some(Ok(format!("\"{path}\""))));
+        }
+        let folder = reveal_plan::reveal(HostOs::Windows, "native", r"C:\a,b", None);
+        assert_eq!(line(folder), Some(Ok(r#""C:\a,b""#.to_owned())));
+        assert!(explorer_line(&Start::new("explorer.exe", "a\" b")).is_some_and(|line| line.is_err()));
+        assert_eq!(explorer_line(&Start::new("notepad.exe", "a,b")), None);
     }
 
     #[test]

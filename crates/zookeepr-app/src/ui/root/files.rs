@@ -54,6 +54,9 @@ pub(super) struct FilesUi {
     editor_for: Option<String>,
 }
 
+/// Said when the sidebar is asked for without room.
+pub(super) const NARROW: &str = "This window is too narrow for the sidebar";
+
 /// `[files] editor`. The smoke run's window has no settings.
 pub(super) fn editor_setting(cx: &gpui::App) -> &str {
     let config = cx.try_global::<AppConfig>();
@@ -164,6 +167,9 @@ impl RootView {
             self.files.resize.cancel();
         }
         self.files.room = room;
+        if room.is_some() && self.files.told.as_deref() == Some(NARROW) {
+            self.files_told_over(cx);
+        }
         if self.files.editor_for.as_deref() != Some(editor_setting(cx)) {
             self.look_for_editor(cx);
         }
@@ -238,7 +244,7 @@ impl RootView {
         (env, worktree): (usize, &str),
         against: Option<&Against>,
         focus: bool,
-        open: impl FnOnce(&mut Files, u64),
+        open: impl FnOnce(&mut Files, u64) + 'static,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> Result<(), ErrorBody> {
@@ -268,34 +274,57 @@ impl RootView {
                 return Err(app_asks::reads("another comparison"));
             }
         }
+        let changes = against.is_some();
+        let Some(window) = window else {
+            self.open_there(&place, open, cx);
+            if focus {
+                self.on_side(changes, cx);
+                self.files.wanted = Some(place);
+                self.focus_asked(Focus::worktree(env, worktree), None, cx);
+            }
+            return Ok(());
+        };
+        if !focus {
+            self.open_there(&place, open, cx);
+            self.files_page_changed(window, cx);
+            return Ok(());
+        }
+        let come = move |this: &mut Self, front: bool, window: &mut Window, cx: &mut Context<Self>| {
+            let Some(env) = this.env_index(&place.env) else { return };
+            // What he reads now stays.
+            if !front && this.files.shown && this.files.hub.read(cx).place() == Some(&place) {
+                return;
+            }
+            this.open_there(&place, open, cx);
+            if !front {
+                this.files_page_changed(window, cx);
+                return;
+            }
+            this.on_side(changes, cx);
+            this.activate(Focus::worktree(env, &place.worktree), window, cx);
+            // Only now: going to the worktree puts its terminal in front.
+            this.files.wanted = Some(place);
+            this.refresh_tabs(window, cx);
+            // A server's may only wait there until the user comes.
+            this.files.wanted = None;
+        };
+        self.bring(Box::new(come), window, cx);
+        Ok(())
+    }
+
+    fn open_there(&mut self, place: &Place, open: impl FnOnce(&mut Files, u64), cx: &mut Context<Self>) {
         let ui = &self.ui.files;
         self.files.hub.update(cx, |hub, cx| {
             hub.act_on(place.clone(), |place| ui.open_in(&place.env, &place.worktree), cx, open);
         });
-        let shown = Focus::worktree(env, worktree);
-        if !focus {
-            if let Some(window) = window {
-                self.files_page_changed(window, cx);
-            }
-            return Ok(());
-        }
-        if against.is_some() {
+    }
+
+    fn on_side(&mut self, changes: bool, cx: &mut Context<Self>) {
+        if changes {
             self.ui.files.side = Side::Changes;
             self.files.list.update(cx, |list, cx| list.set_side(Side::Changes, cx));
             self.changed(cx);
         }
-        let Some(window) = window else {
-            self.files.wanted = Some(place);
-            self.focus_asked(shown, None, cx);
-            return Ok(());
-        };
-        self.activate(shown, window, cx);
-        // Only now: going to the worktree puts its terminal in front.
-        self.files.wanted = Some(place);
-        self.refresh_tabs(window, cx);
-        // A server's may only wait there until the user comes.
-        self.files.wanted = None;
-        Ok(())
     }
 
     /// What of the files is on the screen: the core is asked for nothing else.

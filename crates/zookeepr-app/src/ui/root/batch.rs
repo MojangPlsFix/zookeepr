@@ -179,6 +179,8 @@ impl Changes {
 pub(super) struct Drawn {
     /// The visible tab's bar.
     bar: Option<Bar>,
+    /// Whose messages wait for the line typed in it.
+    held: Vec<String>,
     /// The panel has its search row.
     searchable: bool,
 }
@@ -189,6 +191,7 @@ impl Drawn {
         let visible = visible.and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
         Drawn {
             bar: visible.and_then(resume::bar),
+            held: visible.map(|t| t.held.clone()).unwrap_or_default(),
             searchable: searchable(s, cx),
         }
     }

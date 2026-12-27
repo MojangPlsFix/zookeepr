@@ -90,6 +90,7 @@ impl RootView {
                 // while the last record says `active=false`.
                 tracing::info!(target: "zookeepr::perf", active = window.is_window_active(), "window activation");
                 if window.is_window_active() {
+                    this.came(cx);
                     this.hurry_servers(cx);
                 }
                 this.push_views(window, cx)
@@ -207,7 +208,23 @@ impl RootView {
     /// The window shows `focus`. Without one it is asked for, unless only the tab gets a mark ([`RootView::heed`]).
     pub(super) fn focus_asked(&mut self, focus: Focus, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if let Some(window) = window {
-            self.activate(focus, window, cx);
+            let conn = self.session.as_ref().and_then(|s| s.envs.get(focus.env()));
+            let Some(id) = conn.map(|conn| conn.spec.id.clone()) else {
+                return;
+            };
+            let come = move |this: &mut Self, front: bool, window: &mut Window, cx: &mut Context<Self>| {
+                // The others may have moved up meanwhile.
+                let Some(focus) = this.env_index(&id).map(|env| focus.at(env)) else {
+                    return;
+                };
+                if front {
+                    this.activate(focus, window, cx);
+                } else {
+                    this.sign(&focus, cx);
+                    this.refresh_tabs(window, cx);
+                }
+            };
+            self.bring(Box::new(come), window, cx);
             return;
         }
         if self.heed(&focus, false, cx) == Asked::Show {

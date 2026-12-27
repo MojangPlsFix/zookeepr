@@ -175,7 +175,7 @@ impl RootView {
     pub(super) fn run_file(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             TOGGLE if self.files.room.is_none() => {
-                self.files_notice("This window is too narrow for the sidebar".to_owned(), cx);
+                self.files_notice(super::files::NARROW.to_owned(), cx);
             }
             TOGGLE => {
                 let open = self.files_open(cx);
@@ -342,6 +342,13 @@ impl RootView {
             super::comment_actions::DONE => self.comment_is_done(cx),
             _ => false,
         });
+        if let [(_, agent)] = self.takers(cx).0.as_slice()
+            && let Some(item) = items.iter_mut().find(|item| item.id == GIVE)
+        {
+            // Without a choice it goes there at once.
+            item.title = format!("Give file to {}", crate::ui::files::plain(agent)).into();
+            item.keywords = Some("agent".into());
+        }
         let texts = self
             .file_target(cx)
             .is_some_and(|path| crate::open_plan::for_editor(&path));

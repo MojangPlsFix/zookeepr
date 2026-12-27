@@ -435,11 +435,15 @@ fn a_waiting_message_is_named_over_the_terminal() {
                 .unwrap_or_else(|| tab("wsl:Ubuntu", &visible, &here));
             d.capture().assert_absent("term.held");
             shown.held = vec!["claude".to_owned()];
+            d.app_draws();
             d.deliver(upsert(&shown));
+            assert!(d.app_draws() > 0, "it shows without anything else happening");
             let shot = d.capture();
             shot.assert_inside("term.held", "term");
             shown.held.clear();
+            d.app_draws();
             d.deliver(upsert(&shown));
+            assert!(d.app_draws() > 0, "and goes");
             d.capture().assert_absent("term.held");
         },
     );

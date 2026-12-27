@@ -173,6 +173,8 @@ pub struct TerminalView {
     input_hold: InputHold<HeldKey>,
     /// The keyboard came here without the user.
     deaf: Deaf,
+    /// The last byte typed was part of a word.
+    in_word: bool,
     /// The terminal the host's text input belongs to, shared by the host's views ([`TerminalView::set_input_owner`]).
     owner: Option<InputOwner>,
     /// What a paste needs to know about this terminal ([`TerminalView::set_paste_target`]).
@@ -344,6 +346,7 @@ impl TerminalView {
             free_render: None,
             input_hold: InputHold::default(),
             deaf: Deaf::default(),
+            in_word: false,
             owner: None,
             paste_target: None,
             _focus_subscriptions: [gained, lost],
@@ -423,6 +426,10 @@ impl TerminalView {
     /// The keyboard came here without the user: what he types now was meant for something else ([`crate::vm::stray`]).
     pub fn drop_strays(&mut self, cx: &App) {
         self.deaf.begin(cx.background_executor().now());
+    }
+
+    pub fn hear(&mut self) {
+        self.deaf.end();
     }
 
     /// Whether what is typed now would be dropped as meant for something else.
@@ -593,6 +600,7 @@ impl TerminalView {
             return Ok(());
         }
         self.sink.send(bytes);
+        self.in_word = crate::vm::paste::in_word(bytes, self.in_word);
         let at = self.term.scrollbar()?;
         if self.term.selection()?.is_some() || at.offset + at.len < at.total {
             cx.notify();

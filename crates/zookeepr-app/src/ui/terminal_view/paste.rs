@@ -195,6 +195,8 @@ impl TerminalView {
         };
         let text = match kind {
             PasteKind::Text => paste::sanitize_text(&text, bracketed),
+            // A path behind half a word would be one word with it.
+            PasteKind::Paths if self.in_word => format!(" {text}"),
             PasteKind::Paths => text,
         };
         if text.is_empty() && !bracketed {

@@ -11,6 +11,7 @@ use zookeepr_proto::notes::{Author, Note, NoteState, PlacedNote};
 use super::super::look;
 use super::{FilesPage, Measure, TITLE_WEIGHT};
 use crate::icons::Icon;
+use crate::ui::files::code;
 use crate::ui::fonts::{mono_text_font, ui_font};
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
@@ -500,11 +501,8 @@ impl FilesPage {
             .id("page.comment_add")
             .role(Role::Button)
             .aria_label("Comment on this line")
-            .absolute()
-            .top(px(y))
-            .left(px(left))
             .w(px(look::NUMBER_PADDING + look::CODE_PADDING))
-            .h(px(m.line))
+            .h_full()
             .flex()
             .items_center()
             .justify_center()
@@ -512,7 +510,16 @@ impl FilesPage {
             .child(icon(Icon::Add, look::ICON_SMALL, theme::BG))
             .tooltip(|_, cx| tooltip("Comment  C", cx))
             .on_click(cx.listener(|_, _: &ClickEvent, _, _| ()));
-        Some(ui_id(button, "page.comment_add").into_any_element())
+        // In the place of the number, which would show in part beside it.
+        let place = div()
+            .absolute()
+            .top(px(y))
+            .left(px(left))
+            .w(px(m.numbers()))
+            .h(px(m.line))
+            .bg(view.blocks[block].line(row, side).map_or(theme::BG, code::behind))
+            .child(ui_id(button, "page.comment_add"));
+        Some(place.into_any_element())
     }
 
     // The pointer in the numbers.
