@@ -47,7 +47,7 @@ fn frames_for(origin: Origin, max: usize) -> impl Strategy<Value = Vec<Frame>> {
 fn near_stream(origin: Origin) -> impl Strategy<Value = Vec<u8>> {
     let near = (
         prop_oneof![Just(0u32), Just(1u32), any::<u32>()],
-        0u8..=9,
+        0u8..=10,
         0u32..16,
         proptest::collection::vec(any::<u8>(), 0..16),
     )
@@ -84,7 +84,7 @@ fn decode(origin: Origin, chunks: &[&[u8]]) -> Result<Vec<Frame>, FrameError> {
 
 /// The rules of PLAN §Frames, restated independently of the codec.
 fn header_ok(stream: u32, kind: u8, len: u32, origin: Origin) -> bool {
-    let client_only = matches!(kind, 2 | 4 | 5);
+    let client_only = matches!(kind, 2 | 4 | 5 | 9);
     let daemon_only = matches!(kind, 6..=8);
     let fixed = match kind {
         2 => Some(4),
@@ -92,7 +92,7 @@ fn header_ok(stream: u32, kind: u8, len: u32, origin: Origin) -> bool {
         5 => Some(1),
         _ => None,
     };
-    kind <= 8
+    kind <= 9
         && len as usize <= MAX_PAYLOAD
         && (kind == 0) == (stream == 0)
         && !(origin == Origin::Daemon && client_only)

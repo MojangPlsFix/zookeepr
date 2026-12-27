@@ -425,6 +425,11 @@ impl TestHome {
         self.json("workspace.json")
     }
 
+    /// `<state>/tabs.json`: closed tabs and the options of agents typed by hand.
+    pub fn tabs_json(&self) -> Option<Value> {
+        self.json("tabs.json")
+    }
+
     /// `<state>/core.log`.
     pub fn core_log(&self) -> String {
         fs::read_to_string(self.0.layout.core_log()).unwrap_or_default()

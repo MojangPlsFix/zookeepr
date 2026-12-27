@@ -14,6 +14,7 @@ mod migrate;
 mod names;
 mod path;
 mod service;
+pub mod tabs_file;
 mod workspace;
 mod worktrees;
 

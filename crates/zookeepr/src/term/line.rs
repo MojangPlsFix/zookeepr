@@ -23,6 +23,8 @@ enum Edit {
     Backspace,
     /// History, yank, an image from the clipboard: the line holds text nobody here counts.
     Recall,
+    /// Down, towards newer history: an empty line has nothing newer and stays empty.
+    Newer,
     /// The cursor left the end: backspaces no longer say when the line is empty.
     Left,
     /// Any other key.
@@ -73,8 +75,10 @@ impl Line {
                 0x03 | 0x15 => (Some(Edit::Clear), 1),
                 0x7f => (Some(Edit::Backspace), 1),
                 0x01 | 0x02 => (Some(Edit::Left), 1),
-                // Ctrl+N, Ctrl+P, Ctrl+R (history), Ctrl+V (an image), Ctrl+Y (yank).
-                0x0e | 0x10 | 0x12 | 0x16 | 0x19 => (Some(Edit::Recall), 1),
+                // Ctrl+P, Ctrl+R (history), Ctrl+V (an image), Ctrl+Y (yank).
+                0x10 | 0x12 | 0x16 | 0x19 => (Some(Edit::Recall), 1),
+                // Ctrl+N.
+                0x0e => (Some(Edit::Newer), 1),
                 0x00..0x20 => (Some(Edit::Other), 1),
                 // A character's later bytes add nothing.
                 0x80..0xc0 => (None, 1),
@@ -99,6 +103,7 @@ impl Line {
             Edit::Escape if escaped => self.clear(),
             Edit::Backspace if !self.blind => self.chars = self.chars.saturating_sub(1),
             Edit::Recall => self.blind = true,
+            Edit::Newer => self.blind = self.unfinished(),
             Edit::Left => self.blind |= self.chars > 0,
             Edit::Escape | Edit::Backspace | Edit::Other => {}
         }
@@ -128,7 +133,8 @@ impl Line {
             Some(b'[') if bytes.len() > 2 => self.csi(bytes),
             Some(b'O') if bytes.len() > 2 => {
                 let edit = match bytes[2] {
-                    b'A' | b'B' => Edit::Recall,
+                    b'A' => Edit::Recall,
+                    b'B' => Edit::Newer,
                     b'D' | b'H' => Edit::Left,
                     b'M' => Edit::Submit,
                     _ => Edit::Other,
@@ -183,7 +189,8 @@ impl Line {
                 Some(1 | 7) => Edit::Left,
                 _ => Edit::Other,
             },
-            b'A' | b'B' => Edit::Recall,
+            b'A' => Edit::Recall,
+            b'B' => Edit::Newer,
             b'D' | b'H' => Edit::Left,
             _ => Edit::Other,
         };
@@ -226,7 +233,8 @@ fn key(code: u32, mods: u32) -> Edit {
         127 if held == 0 => Edit::Backspace,
         _ if ctrl => match char::from_u32(code) {
             Some('c' | 'u') => Edit::Clear,
-            Some('n' | 'p' | 'r' | 'v' | 'y') => Edit::Recall,
+            Some('p' | 'r' | 'v' | 'y') => Edit::Recall,
+            Some('n') => Edit::Newer,
             Some('a' | 'b') => Edit::Left,
             _ => Edit::Other,
         },
@@ -255,9 +263,11 @@ fn win32(params: &[u8]) -> Option<Edit> {
         (27, _) => Edit::Escape,
         (8, _) if !(ctrl || alt) => Edit::Backspace,
         (36 | 37, _) => Edit::Left,
-        (38 | 40, _) => Edit::Recall,
+        (38, _) => Edit::Recall,
+        (40, _) => Edit::Newer,
         (_, 3 | 21) => Edit::Clear,
-        (_, 14 | 16 | 18 | 22 | 25) => Edit::Recall,
+        (_, 16 | 18 | 22 | 25) => Edit::Recall,
+        (_, 14) => Edit::Newer,
         (_, 1 | 2) => Edit::Left,
         // The second half of a surrogate pair adds nothing.
         (_, 0xdc00..=0xdfff) => return None,
