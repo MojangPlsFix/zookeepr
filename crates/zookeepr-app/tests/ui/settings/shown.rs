@@ -520,3 +520,15 @@ fn ac_config_20_the_cross_shows_at_its_row_alone() {
         },
     );
 }
+
+/// AC-CONFIG-20: every action has its place in one group of the shortcuts.
+#[test]
+fn every_action_is_in_one_group() {
+    let listed: Vec<&str> = zookeepr_app::vm::settings::shortcuts::GROUPS
+        .iter()
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect();
+    let known: std::collections::BTreeSet<&str> = zookeepr_app::ui::actions::ids().collect();
+    assert_eq!(listed.iter().copied().collect::<std::collections::BTreeSet<_>>(), known);
+    assert_eq!(listed.len(), known.len(), "none twice");
+}

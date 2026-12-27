@@ -1160,9 +1160,10 @@ boundary-check:
 
 # `zookeepr-app`'s view models (`src/vm/`), its client engine (`src/conn/`) and everything they import stay free of GPUI
 # and `ui/`: without the `gui` feature neither exists, so the compiler rejects any path to them (ui/TEST-PLAN.md §2.1).
+# So do the tests that need no `gui`, which the mutation gate builds that way.
 [group('check')]
 vm-boundary:
-    cargo clippy --locked -p zookeepr-app --no-default-features --lib --profile test -- -D warnings
+    cargo clippy --locked -p zookeepr-app --no-default-features --lib --tests --profile test -- -D warnings
 
 # Regenerate assets/icons/ from docs/mockups/logo/*.svg (M5.B5; stdlib Python, no rasterizer needed).
 [group('release')]
