@@ -73,11 +73,13 @@ impl RootView {
             },
             // What it names is shown once the window it asks for is bound.
             Update::Activate(target) => {
+                let focus = Focus::activate(env, target);
                 // The user started the app again; a server only says so.
-                if !self.session.as_ref().is_some_and(|s| is_server(&s.envs[env].spec.id)) {
-                    self.came(cx);
+                if self.session.as_ref().is_some_and(|s| is_server(&s.envs[env].spec.id)) {
+                    self.focus_asked(focus, window, cx);
+                } else {
+                    self.started_again(focus, window, cx);
                 }
-                self.focus_asked(Focus::activate(env, target), window, cx);
             }
             Update::FocusRequested(target) => {
                 self.focus_asked(Focus::requested(env, target), window, cx);
@@ -154,6 +156,9 @@ impl RootView {
     /// Environment `env`'s link ended; the mirrors of the hidden tabs `freed` go.
     fn link_lost(&mut self, env: usize, freed: &[String], mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.sending_lost(env, cx);
+        let Some(s) = self.session.as_mut() else { return };
+        let id = s.envs[env].spec.id.clone();
+        self.files.hub.update(cx, |hub, cx| hub.lost(&id, cx));
         let Some(s) = self.session.as_mut() else { return };
         s.mirrors.drop_ids(freed);
         s.mirrors.pictures_lost(env, cx);

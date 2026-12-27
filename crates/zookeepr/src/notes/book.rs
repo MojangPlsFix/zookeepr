@@ -183,6 +183,8 @@ mod tests {
             first: 1,
             last: 1,
             code: vec!["x".into()],
+            before: Vec::new(),
+            after: Vec::new(),
             text: words.into(),
             author,
             created_ms: 0,

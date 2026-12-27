@@ -13,6 +13,7 @@ use zookeepr_proto::notes::{
     CHANGES_SEND_NOTES, Explain, NoteAdd, NoteEdit, NoteMark, NoteRemove, NoteState, Notes, NotesList, PlacedNote,
     SendNotes, SendWhen, Side,
 };
+use zookeepr_proto::quote::Quote;
 
 use super::comments::{Anchor, Message};
 use super::doc;
@@ -50,6 +51,8 @@ pub enum Call {
     AddComment {
         of: u32,
         anchor: Anchor,
+        /// How those lines read to him.
+        quote: Quote,
         against: Against,
         text: String,
     },
@@ -153,7 +156,11 @@ impl Ask {
             }),
             Call::Comments => json(NotesList { worktree }),
             Call::AddComment {
-                anchor, against, text, ..
+                anchor,
+                quote,
+                against,
+                text,
+                ..
             } => json(NoteAdd {
                 worktree,
                 path: anchor.path,
@@ -166,6 +173,7 @@ impl Ask {
                 first: anchor.first,
                 last: anchor.last,
                 text,
+                quote: (!quote.code.is_empty()).then_some(quote),
             }),
             Call::EditComment { id, text, .. } => json(NoteEdit { worktree, id, text }),
             Call::RemoveComment(id) => json(NoteRemove { worktree, id }),

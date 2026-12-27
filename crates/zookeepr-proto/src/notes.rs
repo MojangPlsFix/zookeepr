@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::{Against, ChangeGroup};
 use crate::ids::TerminalId;
+use crate::quote::Quote;
 
 /// `changes.notes` [`NotesList`] → [`Notes`].
 pub const CHANGES_NOTES: &str = "changes.notes";
@@ -86,6 +87,11 @@ pub struct Note {
     pub last: u32,
     /// Those lines then, without endings; a long range only as far as is kept.
     pub code: Vec<String>,
+    /// The lines beside them then, by which they are told from others that read the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
     pub text: String,
     pub author: Author,
     pub created_ms: u64,
@@ -115,8 +121,13 @@ pub struct Notes {
     pub notes: Vec<PlacedNote>,
 }
 
-/// `changes.note_add` params: the lines `first..=last` of one side of a file as `changes.diff` shows it. The core reads
-/// the code of those lines itself, and takes the author from the connection.
+/// `changes.note_add` params: the lines `first..=last` of one side of a file as `changes.diff` shows it. The core takes
+/// the author from the connection.
+///
+/// `quote` says how the lines read to who writes: the file may have changed since. The core finds them by it, and a note
+/// whose lines are gone is `outdated` from the start, with the code of `quote`. Without it, and in a core that does not know
+/// the field and ignores it (only builds before alpha 7 had `changes.notes` without it), the note is on whatever stands at
+/// `first..=last` when it is made.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteAdd {
     pub worktree: String,
@@ -129,6 +140,8 @@ pub struct NoteAdd {
     pub first: u32,
     pub last: u32,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<Quote>,
 }
 
 /// `changes.note_edit` params.

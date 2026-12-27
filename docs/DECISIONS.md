@@ -3201,6 +3201,10 @@ From the second review: what an agent brought to the front took the user's next 
   takes nothing away and brings nothing: its tab has the mark. He may think for longer than a second in the middle of a name (third review).
 - **What cannot wait** (a tab that is closed, a worktree that is removed) takes no keys for a second and until he stops, and says so.
 - A click on a notification or in the tray, a second start of the app and going to its window are his doing like a click inside it.
+- **A second start always brings the window**, also with something of his open, which stays as it is (fourth review: it did nothing then).
+- **A comment is on the lines he saw** (fourth review: it was saved on others when an agent changed the file while he wrote). `changes.note_add`
+  carries how they read and the two lines on each side; the core finds them by that, and a line that reads like others only with something of
+  what stood beside it. When they are gone the comment is outdated from the start, with the old code: never on whatever stands at the number.
 - **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.
 - A list of more than 5,000 changed files has no line count anywhere: a part of it was shown as the whole.
 

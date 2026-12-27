@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::files::{Against, Bases, ChangeId, ChangeKind, FileEntries, FoundFiles};
 use zookeepr_proto::model::LineCount;
+use zookeepr_proto::notes::SendWhen;
 
 use super::ask::{Ask, Call, Comparison};
 use super::block::{Key, reason};
@@ -105,9 +106,9 @@ pub struct Files {
     pub comments: Comments,
     commenting: Topic,
     /// What the comments were placed for: theirs and the views' revisions.
-    placed: (u64, u64, u64),
+    placed: (u64, u64, u64, bool),
     /// A message that is on its way into an agent.
-    sending: Option<(u64, Message)>,
+    sending: Option<(u64, Message, SendWhen)>,
     /// Lines given to git, until the diff they are from was read again; whether git took them.
     parts: Vec<(Taken, bool)>,
     /// Since git took a file or lines, the list and the page are still to be read anew.
@@ -247,7 +248,7 @@ impl Files {
 
     /// The message `serial` arrived, or was refused.
     pub fn sent(&mut self, serial: u64) {
-        self.sending.take_if(|(of, _)| *of == serial);
+        self.sending.take_if(|(of, _, _)| *of == serial);
     }
 
     pub fn set_live(&mut self, live: bool, now: u64) {

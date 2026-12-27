@@ -3,8 +3,8 @@
 //! [`TOOLTIP_MAX_WIDTH`].
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, HighlightStyle, IntoElement, ParentElement as _, Render, Styled as _,
-    StyledText, Window, div, prelude::FluentBuilder as _, px,
+    AnyView, App, AppContext as _, Context, Global, HighlightStyle, IntoElement, ParentElement as _, Pixels, Point,
+    Render, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::theme::Hairlines as _;
@@ -42,11 +42,26 @@ pub(crate) fn link_tooltip(address: Option<String>, hint: String, cx: &mut App) 
     tab_tooltip(Tooltip { title, note }, cx)
 }
 
+/// Where the pointer was when something opened over the window, until it closes.
+struct Covered(Option<Point<Pixels>>);
+
+impl Global for Covered {}
+
+/// Something opened over the window (`true`) or closed. A tooltip that comes while the pointer still rests where it was then
+/// is one of the button that opened it, and would stand over it.
+pub(crate) fn cover(open: bool, window: &Window, cx: &mut App) {
+    cx.set_global(Covered(open.then(|| window.mouse_position())));
+}
+
 /// The hover surface; the second field is the width its text wraps at.
-pub(super) struct StripTooltip(pub(super) Tooltip, pub(super) Option<f32>);
+pub(super) struct StripTooltip(Tooltip, Option<f32>);
 
 impl Render for StripTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let covered = cx.try_global::<Covered>().and_then(|covered| covered.0);
+        if covered == Some(window.mouse_position()) {
+            return div().into_any_element();
+        }
         let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
             (
                 range,
@@ -79,5 +94,6 @@ impl Render for StripTooltip {
                 .hairline_frame(theme::LINE_STRONG, window),
             "tooltip",
         )
+        .into_any_element()
     }
 }

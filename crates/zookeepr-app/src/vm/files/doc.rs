@@ -198,6 +198,19 @@ impl Doc {
         found.map(|at| at as u32)
     }
 
+    /// The lines of `side` by their number less one; `None` for those that are not here.
+    pub fn numbered(&self, side: Side) -> Vec<Option<&str>> {
+        let mut lines = Vec::new();
+        for (at, line) in (0..).zip(&self.lines) {
+            let number = if side == Side::Old { line.old } else { line.new } as usize;
+            if number > 0 {
+                lines.resize(lines.len().max(number), None);
+                lines[number - 1] = Some(self.text(at));
+            }
+        }
+        lines
+    }
+
     /// Whether line `number` of `side` is among the lines here.
     pub fn shows(&self, side: Side, number: u32) -> bool {
         let line = self.at(side, number).map(|line| &self.lines[line as usize]);

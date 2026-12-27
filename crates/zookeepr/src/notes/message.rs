@@ -148,6 +148,8 @@ mod tests {
                 first: at,
                 last: at,
                 code: vec![code.into()],
+                before: Vec::new(),
+                after: Vec::new(),
                 text: text.into(),
                 author: Author::User,
                 created_ms: 0,

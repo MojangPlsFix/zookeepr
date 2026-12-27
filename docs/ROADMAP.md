@@ -772,6 +772,9 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - With `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, `status` still reports `~/.config` and `~/.local/share`.
   - A frozen holder or core fails or delays calls until it runs again.
   - On a disk that is full at start, the error names the socket, not the program copy that could not be written.
+  - The first `+` or `Ctrl+Shift+T` after a restart of the core opens a plain shell until the login `PATH` is known.
+  - Keys typed while the core restarts are lost, as AC-STATE-08 says; with quick typing that is two or three characters.
+  - An app with a core from before alpha 7's comments kept their text saves them by their line numbers alone; only unreleased builds are such.
   - Each file with a note on its old side costs one `diff --raw` of the repository per `changes.notes`.
   - nushell and tcsh give no login `PATH`: each needs a probe of its own, and tcsh has no login run with a command.
   - A wrapped wide character after a gap leaves one cell without background, underline or link after a repaint.

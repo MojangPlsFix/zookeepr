@@ -18,6 +18,8 @@ use crate::vm::files::view::CodeView;
 /// Worktrees whose files are kept while another is current: with a file or the changes in their tab, where they were.
 const AWAY_MAX: usize = 8;
 
+const UNSENT: &str = "Not sent: the core stopped before the agent was done. Send it again";
+
 /// A worktree: its environment's id and its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
@@ -162,6 +164,19 @@ impl Hub {
     pub fn forget(&mut self, env: &str, listed: impl Fn(&str) -> bool) {
         self.away
             .retain(|(place, _)| place.env != env || listed(&place.worktree));
+    }
+
+    /// The core of `env` is gone. A message that waited there for the end of an agent's turn went with it, which he has to
+    /// know: he may have gone on in the belief that the agent gets it.
+    pub fn lost(&mut self, env: &str, cx: &mut Context<Self>) {
+        let here = self.place.as_ref().is_some_and(|place| place.env == env);
+        let mut lost = here && self.files.lose_message();
+        for (_, files) in self.away.iter_mut().filter(|(place, _)| place.env == env) {
+            lost |= files.lose_message();
+        }
+        if lost {
+            cx.emit(HubEvent::Say(UNSENT.to_owned()));
+        }
     }
 
     /// Changes what is known of the files at the present time, then does what follows from it.

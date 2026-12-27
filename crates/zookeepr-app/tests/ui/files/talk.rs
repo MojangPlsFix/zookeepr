@@ -283,3 +283,132 @@ fn a_comment_box_stays_over_a_core_restart() {
     repo.wait("the comment", |a| comments(a) == 1 && open_box(a).is_none());
     assert_eq!(kept(&repo), [users("draft", "half a thought")]);
 }
+
+/// Line 6 of `a.txt` with the box open on it and `words` in it, and the file as it is then.
+fn writing(words: &str) -> (Repo, std::path::PathBuf, String) {
+    let mut repo = repo(Home::new());
+    let sixth = number(&mut repo, 6);
+    repo.app.driver.click_at(sixth);
+    repo.app.driver.type_text(words);
+    let file = repo.dir.join("a.txt");
+    let text = std::fs::read_to_string(&file).expect("the file");
+    (repo, file, text)
+}
+
+/// The place and the code of the only comment, once it is there.
+fn saved(repo: &mut Repo) -> (Option<(u32, u32)>, Vec<String>) {
+    repo.app.driver.keys("enter");
+    repo.wait("the comment", |a| comments(a) == 1 && open_box(a).is_none());
+    repo.app.read(|r, cx| {
+        let files = r.files_hub().read(cx).files();
+        let placed = &files.comments.notes()[0];
+        (placed.at, placed.note.code.clone())
+    })
+}
+
+fn line(text: &str, number: usize) -> String {
+    text.lines().nth(number - 1).expect("a line").to_owned()
+}
+
+/// AC-FILES-22: an agent changes the file while he writes. The box stays on the lines he chose, and so does the comment;
+/// also when the file changes right before he saves it, before the app read it again.
+#[test]
+fn a_comment_stays_on_its_lines_while_the_file_changes() {
+    let (mut repo, file, text) = writing("abc");
+    std::fs::write(&file, format!("new 1\nnew 2\n{text}")).expect("written");
+    repo.refresh();
+    repo.wait("the box on the line again", |a| {
+        open_box(a) == Some(((8, 8), "abc".to_owned()))
+    });
+    repo.app.driver.type_text("def");
+    std::fs::write(&file, format!("new 0\nnew 1\nnew 2\n{text}")).expect("written");
+    assert_eq!(saved(&mut repo), (Some((9, 9)), vec![line(&text, 6)]));
+    repo.wait("the comment under its line", |a| {
+        a.read(|r, cx| {
+            let view = &r.files_hub().read(cx).files().changes;
+            view.remarks().next().is_some_and(|remark| remark.under.is_ok())
+        })
+    });
+    assert_eq!(kept(&repo), [users("draft", "abcdef")]);
+}
+
+/// AC-FILES-22: the lines are gone: the box says so and keeps his words, and the comment has the code it was about. Where
+/// so much is gone that the app cannot tell, the core does.
+#[test]
+fn a_comment_whose_lines_go_while_he_writes_is_on_no_others() {
+    use zookeepr_app::vm::files::comments::Apart;
+    let without = |text: &str, gone: std::ops::RangeInclusive<usize>| -> String {
+        let lines = (1..).zip(text.lines()).filter(|(number, _)| !gone.contains(number));
+        lines.map(|(_, line)| format!("{line}\n")).collect()
+    };
+    for (gone, apart) in [(6..=6, Apart::Outdated), (1..=6, Apart::Hidden)] {
+        let (mut repo, file, text) = writing("abc");
+        std::fs::write(&file, without(&text, gone)).expect("written");
+        repo.refresh();
+        repo.wait("the box apart", |a| {
+            a.read(|r, cx| {
+                let view = &r.files_hub().read(cx).files().changes;
+                view.remarks().next().map(|remark| remark.under) == Some(Err(apart))
+            })
+        });
+        repo.app.driver.type_text("def");
+        assert_eq!(open_box(&mut repo.app).map(|open| open.1).as_deref(), Some("abcdef"));
+        assert_eq!(saved(&mut repo), (None, vec![line(&text, 6)]));
+        assert_eq!(kept(&repo), [users("draft", "abcdef")]);
+    }
+}
+
+/// AC-FILES-23: a message that waits for the end of an agent's turn goes with its core: he is told, and the comments are
+/// there to be sent again.
+#[test]
+fn a_message_that_a_restart_of_the_core_drops_is_told() {
+    let home = Home::new();
+    home.fake_claude_launch("print up\nemit 7501 state=working app=claude\nwait ctl\n");
+    let mut repo = Repo::start_in(home, true);
+    let dir = repo.dir.to_str().expect("UTF-8").to_owned();
+    repo.home
+        .cli(&["agent", "spawn", "claude", "--focus", "--cwd", &dir], &[]);
+    repo.app.wait("the agent at work", |a| {
+        a.read(|r, _| {
+            let mut states = r.terminals().iter().filter_map(|t| t.status.as_ref()?.state);
+            states.any(|state| state == zookeepr_proto::model::Shown::Working)
+        })
+    });
+    repo.changes();
+    repo.app.driver.click("changes.row:unstaged/a.txt");
+    repo.wait("the diff", |a| a.driver.layout().has_id("page.gap:unstaged/a.txt:0"));
+    let sixth = number(&mut repo, 6);
+    repo.app.driver.click_at(sixth);
+    repo.app.driver.type_text("my words").keys("enter");
+    repo.wait("the comment", |a| comments(a) == 1);
+    repo.app.driver.click("page.send").keys("enter");
+    repo.wait("it waits", |a| a.driver.layout().has_id("page.sending"));
+
+    let pid = repo.app.read(|r, _| r.core_pid());
+    repo.home.restart_core();
+    repo.app.wait("the new core", |a| {
+        a.read(|r, _| r.core_pid().is_some() && r.core_pid() != pid)
+    });
+    repo.home.pids.extend(repo.app.read(|r, _| r.core_pid()));
+    let told = repo.app.read(|r, _| r.notice().map(|notice| notice.text.clone()));
+    assert!(
+        told.as_deref().is_some_and(|told| told.starts_with("Not sent")),
+        "{told:?}"
+    );
+    repo.wait("the button again", |a| a.driver.layout().has_id("page.send"));
+    assert_eq!(kept(&repo), [users("draft", "my words")]);
+}
+
+/// The tooltip of a button does not come over what the button opened while the pointer rests where it pressed; what is
+/// open has its own.
+#[test]
+fn a_tooltip_does_not_come_over_what_its_button_opened() {
+    let mut repo = repo(Home::new());
+    let d = &mut repo.app.driver;
+    let second = std::time::Duration::from_secs(1);
+    d.hover("page.menu").click("page.menu").advance(second);
+    assert!(!d.layout().has_id("tooltip"));
+    d.keys("escape");
+    d.hover("page.split").hover("page.menu").advance(second);
+    assert!(d.layout().has_id("tooltip"), "again once it is closed");
+}

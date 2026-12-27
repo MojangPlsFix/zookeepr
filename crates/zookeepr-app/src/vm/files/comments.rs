@@ -7,6 +7,8 @@ use zookeepr_proto::files::{Against, ChangeGroup};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::notes::{self, Author, Note, NoteState, PlacedNote, SendWhen};
 
+use zookeepr_proto::quote::Quote;
+
 use super::block::Key;
 use super::doc::{Doc, Side};
 
@@ -28,6 +30,10 @@ pub struct Anchor {
 pub struct Writing {
     pub id: u32,
     pub anchor: Anchor,
+    /// How its lines read when they were chosen: the file may change under the box, and these are the ones he means.
+    pub quote: Quote,
+    /// They are not in the file any more.
+    pub gone: bool,
     /// The comment whose text this is to become; a new one without.
     pub note: Option<String>,
     pub text: String,
@@ -239,15 +245,42 @@ impl Comments {
         waits.map(|placed| placed.note.path.as_str()).collect()
     }
 
+    pub(super) fn writings(&self) -> impl Iterator<Item = &Writing> + '_ {
+        self.writings.iter()
+    }
+
+    /// The boxes go with their lines, whose places `now` has by the box's id: `None` as far as cannot be told. A comment
+    /// being changed goes with the core's word for it.
+    pub(super) fn follow(&mut self, now: Vec<(u32, Option<Now>)>) {
+        for (id, now) in now {
+            let Some(writing) = self.writings.iter_mut().find(|of| of.id == id && of.note.is_none()) else {
+                continue;
+            };
+            match now {
+                Some(Now::At((first, last), quote)) => {
+                    (writing.anchor.first, writing.anchor.last) = (first, last);
+                    writing.gone = false;
+                    // Nothing is forgotten because less is shown.
+                    let known = |quote: &Quote| quote.before.len() + quote.after.len();
+                    if known(&quote) >= known(&writing.quote) {
+                        writing.quote = quote;
+                    }
+                }
+                Some(Now::Gone) => writing.gone = true,
+                None => {}
+            }
+        }
+    }
+
     // Writing.
 
-    /// Opens the box for `anchor`, with what was left standing there; `note` is the comment to be changed.
-    pub(super) fn write(&mut self, anchor: Anchor, note: Option<&str>) -> u32 {
+    /// Opens the box for `anchor`, whose lines read `quote`, with what was left standing there; `note` is the comment to be changed.
+    pub(super) fn write(&mut self, anchor: Anchor, quote: Quote, note: Option<&str>) -> u32 {
         self.close();
         self.revision += 1;
         let same = |writing: &&mut Writing| match note {
             Some(note) => writing.note.as_deref() == Some(note),
-            None => writing.note.is_none() && writing.anchor == anchor,
+            None => writing.note.is_none() && writing.anchor == anchor && !writing.gone,
         };
         if let Some(writing) = self.writings.iter_mut().find(same) {
             writing.open = true;
@@ -259,6 +292,8 @@ impl Comments {
         self.writings.push(Writing {
             id: self.last,
             anchor,
+            quote,
+            gone: false,
             note: note.map(str::to_owned),
             text: text.unwrap_or_default(),
             open: true,
@@ -342,6 +377,7 @@ impl Comments {
             let kept = writing.note.as_deref().and_then(|note| self.note(note));
             let under = match kept {
                 Some(placed) => place(placed, of),
+                None if writing.gone => Err(Apart::Outdated),
                 None => {
                     let Anchor {
                         group,
@@ -361,6 +397,52 @@ impl Comments {
         }
         remarks
     }
+}
+
+/// Where the lines of a box are now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Now {
+    /// With how they read there.
+    At((u32, u32), Quote),
+    Gone,
+}
+
+impl Writing {
+    /// Where its lines are in `of`; `None` when those are not shown there.
+    pub(super) fn now(&self, of: &Shown<'_>) -> Option<Now> {
+        let Anchor {
+            path,
+            group,
+            side,
+            first,
+            last,
+        } = &self.anchor;
+        if of.key.path() != path || self.quote.code.is_empty() {
+            return None;
+        }
+        let side = side_of(state(*group, *side), of)?;
+        let lines = of.doc?.numbered(side);
+        let at = |(first, last)| Now::At((first, last), Quote::of(&lines, first, last));
+        if let Some(found) = self.quote.find(*first, *last, &lines) {
+            return Some(at(found));
+        }
+        lines.get(*first as usize - 1).copied().flatten()?;
+        // What stood beside them may only be out of sight.
+        let here = Quote::of(&lines, *first, *last);
+        let same = here.before.is_empty() && here.after.is_empty() && here.code == self.quote.code;
+        Some(if same { at((*first, *last)) } else { Now::Gone })
+    }
+}
+
+/// The side of `of` that shows the lines of `state`.
+fn side_of(of_state: State, of: &Shown<'_>) -> Option<Side> {
+    let sides: &[(Side, State)] = &match of.key {
+        Key::File(id) => [Side::New, Side::Old].map(|side| (side, state(id.group, side))),
+        // The file itself has one side.
+        Key::Plain(_) | Key::Endings(_) => [(Side::New, State::Files), (Side::New, State::Files)],
+    };
+    let shown = sides.iter().find(|(_, shown)| alike(of_state, *shown, of.groups));
+    shown.map(|(side, _)| *side)
 }
 
 /// Where `placed` stands in `of`.
@@ -396,21 +478,16 @@ fn under(
     of: &Shown<'_>,
     reads: impl Fn(u32, &str) -> bool,
 ) -> Result<(Side, u32), Apart> {
-    let sides: &[(Side, State)] = &match of.key {
-        Key::File(id) => [Side::New, Side::Old].map(|side| (side, state(id.group, side))),
-        // The file itself has one side.
-        Key::Plain(_) | Key::Endings(_) => [(Side::New, State::Files), (Side::New, State::Files)],
-    };
-    let Some((side, _)) = sides.iter().find(|(_, shown)| alike(of_state, *shown, of.groups)) else {
+    let Some(side) = side_of(of_state, of) else {
         return Err(Apart::Elsewhere);
     };
     let Some(doc) = of.doc else { return Err(Apart::Hidden) };
-    let line = doc.at(*side, at.1).map(|line| (line, &doc.lines[line as usize]));
-    let number = |line: &super::doc::Line| if *side == Side::Old { line.old } else { line.new };
+    let line = doc.at(side, at.1).map(|line| (line, &doc.lines[line as usize]));
+    let number = |line: &super::doc::Line| if side == Side::Old { line.old } else { line.new };
     match line {
         Some((index, line)) if number(line) >= at.0 && number(line) <= at.1 => {
             if reads(number(line), doc.text(index)) {
-                Ok((*side, number(line)))
+                Ok((side, number(line)))
             } else {
                 Err(Apart::Hidden)
             }

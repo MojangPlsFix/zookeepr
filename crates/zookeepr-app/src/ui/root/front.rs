@@ -7,6 +7,7 @@ use std::time::Instant;
 use gpui::{Context, KeyDownEvent, Task, Window};
 
 use super::RootView;
+use super::focus::Focus;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::stray::{Hands, Turn};
 use crate::vm::trust::Asked;
@@ -60,6 +61,22 @@ impl RootView {
             }
             Turn::Never => come(self, false, window, cx),
             Turn::Now => come(self, true, window, cx),
+        }
+    }
+
+    /// The user started the app again: its window comes whatever is open in it, and that stays open. A tab the start names
+    /// comes when nothing is; else it gets its mark.
+    pub(super) fn started_again(&mut self, focus: Focus, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.came(cx);
+        match window {
+            Some(window) if self.is_his(window, cx) => {
+                self.raise(window);
+                self.sign(&focus, cx);
+                self.refresh_tabs(window, cx);
+            }
+            window => {
+                self.focus_asked(focus, window, cx);
+            }
         }
     }
 
