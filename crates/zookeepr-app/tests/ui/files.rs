@@ -71,15 +71,6 @@ fn root<R>(d: &mut Driver, read: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
     .expect("window open")
 }
 
-fn act(d: &mut Driver, id: &'static str) {
-    d.cx.update_window(d.window, |view, window, cx| {
-        let root = view.downcast::<RootView>().expect("the root");
-        root.update(cx, |root, cx| root.run_action(id, window, cx));
-    })
-    .expect("window open");
-    d.cx.run_until_parked();
-}
-
 #[test]
 fn ac_files_01_the_button_opens_and_closes_the_sidebar() {
     interact(
@@ -272,15 +263,15 @@ fn ac_files_07_the_list_and_the_keys_go_through_the_changes() {
                     (view.position(), view.current())
                 })
             };
-            act(d, "change.next");
+            d.keys("ctrl-shift-.");
             let first = place(d).1.expect("a change");
-            act(d, "change.next");
+            d.keys("ctrl-shift-.");
             let second = place(d).1.expect("a change");
             assert!(
                 second.0 == first.0 && second.1.start > first.1.start,
                 "{first:?} {second:?}"
             );
-            act(d, "change.prev");
+            d.keys("ctrl-shift-,");
             assert_eq!(place(d).1, Some(first));
         },
     );

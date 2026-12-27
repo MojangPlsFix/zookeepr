@@ -42,6 +42,7 @@ pub(crate) fn large(files: usize, lines: usize, backend: Backend) -> (App, Home)
     app.connected(&mut home);
     untimed(|| home.cli(&["project", "add", dir.to_str().expect("UTF-8")], &[]));
     app.wait("the worktree", |a| a.read(crate::conn::has_worktree));
+    app.wait("git's answer", |a| a.read(|r, cx| r.files_hub().read(cx).files().git()));
     app.driver.keys("ctrl-shift-.");
     app.wait("the first diff", |a| {
         a.read(|r, cx| {

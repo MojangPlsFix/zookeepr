@@ -14,7 +14,17 @@ pub const CONTEXT: [u32; 4] = [3, 25, 200, 1_000_000];
 pub const LOADING: &str = "Loading…";
 pub const BINARY: &str = "Binary file";
 pub const NO_LINES: &str = "No lines changed";
+/// Such a name is known only with marks for what it holds: nobody can ask for that file.
+pub const NOT_UTF8: &str = "The name of this file is not UTF-8, so it cannot be opened or staged here";
 pub const CUT: &str = "The file is too large to show whole";
+
+/// Why `path` could not be read or staged, or `why` where its name is not the reason.
+pub(super) fn reason(path: &str, why: String) -> String {
+    match path.contains(char::REPLACEMENT_CHARACTER) {
+        true => NOT_UTF8.to_owned(),
+        false => why,
+    }
+}
 
 /// Logical px: a line of code, a line about it, a file's header.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use zookeepr_proto::files::ChangeId;
 
-use super::block::{Block, CONTEXT, Key, Metrics, NO_LINES};
+use super::block::{Block, CONTEXT, Key, Metrics, NO_LINES, reason};
 use super::changes::{self, ChangeList, Part};
 use super::code::Dress;
 use super::doc::{Doc, Side};
@@ -528,7 +528,7 @@ impl CodeView {
                         view.put(at, doc);
                     }
                     // What was read before stays; without it the reason stands there.
-                    None if block.doc.is_none() => block.say(why.unwrap_or(NO_LINES).to_owned()),
+                    None if block.doc.is_none() => block.say(reason(&id.path, why.unwrap_or(NO_LINES).to_owned())),
                     None => {}
                 }
             }

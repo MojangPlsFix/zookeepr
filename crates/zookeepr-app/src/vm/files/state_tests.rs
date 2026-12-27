@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use zookeepr_proto::files::{Change, ChangeGroup, Changes};
 
+use super::super::block::NOT_UTF8;
 use super::super::changes::tests::change;
 use super::super::pace::POLL_MS;
 use super::*;
@@ -286,4 +287,31 @@ fn the_button_counts_since_the_last_commit() {
     assert_eq!(files.lines(), counted);
     files.set_status(Status { git: false, ..new }, 3);
     assert_eq!(files.lines(), LineCount::default());
+}
+
+/// The core lists a file whose name is not UTF-8 with marks in it, and then knows no such file.
+#[test]
+fn a_name_that_is_not_utf8_is_said_to_be_the_reason() {
+    let mut files = files(PAGE);
+    let odd = "caf\u{fffd}.txt";
+    files.open_file(odd, None, 0);
+    let (_, asks) = sent(&mut files);
+    let read = asks
+        .iter()
+        .find(|ask| matches!(ask.call, Call::Read(_)))
+        .expect("a question");
+    files.answer(read, no_such_file(read), 1);
+    assert_eq!(files.view().expect("the file").blocks[0].notes, [NOT_UTF8]);
+
+    files.stage(vec![odd.to_owned()], true);
+    let (_, asks) = sent(&mut files);
+    let stage = asks
+        .iter()
+        .find(|ask| matches!(ask.call, Call::Stage { .. }))
+        .expect("a question");
+    assert_eq!(files.answer(stage, no_such_file(stage), 2).as_deref(), Some(NOT_UTF8));
+}
+
+fn no_such_file(ask: &Ask) -> Result<Reply, String> {
+    Reply::of(ask, Err("there is no such file".to_owned()))
 }

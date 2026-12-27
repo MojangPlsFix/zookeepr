@@ -9,7 +9,7 @@ use zookeepr_proto::files::{Against, Bases, ChangeId, ChangeKind, FileEntries, F
 use zookeepr_proto::model::LineCount;
 
 use super::ask::{Ask, Call, Comparison};
-use super::block::Key;
+use super::block::{Key, reason};
 use super::changes::{self, ChangeList};
 use super::code::Dress;
 use super::doc::Doc;
@@ -389,7 +389,7 @@ impl Files {
                 }
                 self.pump();
             }
-            (Call::Read(_), reply) => {
+            (Call::Read(path), reply) => {
                 let Heard::Fresh { again } = self.reading.answered(ask.serial, now) else {
                     return None;
                 };
@@ -405,7 +405,8 @@ impl Files {
                         self.file.read(Err(String::new()));
                         self.picture = Some(data);
                     }
-                    Ok(Reply::Read(Content::Note(why))) | Err(why) => self.file.read(Err(why)),
+                    Ok(Reply::Read(Content::Note(why))) => self.file.read(Err(why)),
+                    Err(why) => self.file.read(Err(reason(path, why))),
                     Ok(_) => {}
                 }
                 if again {
@@ -418,9 +419,9 @@ impl Files {
                     self.bases = Some(bases);
                 }
             }
-            (Call::Stage { .. }, reply) => {
+            (Call::Stage { paths, .. }, reply) => {
                 self.want_list(now);
-                return reply.err();
+                return reply.err().map(|why| reason(&paths.concat(), why));
             }
             _ => {}
         }
