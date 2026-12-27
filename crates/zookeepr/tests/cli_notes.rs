@@ -61,6 +61,10 @@ fn notes(inst: &Instance, dir: &Path) -> Vec<(String, String, String, Value)> {
         .collect()
 }
 
+fn drafts(inst: &Instance, dir: &Path) -> usize {
+    notes(inst, dir).iter().filter(|note| note.2 == "draft").count()
+}
+
 struct Set {
     inst: Instance,
     repo: Repo,
@@ -132,6 +136,13 @@ impl Set {
         });
     }
 
+    /// A note of the user's: the app's alone to write.
+    fn users(&mut self, at: u32, last: u32, text: &str) -> Value {
+        let params = json!({"worktree": self.worktree, "path": "f.txt", "group": "unstaged", "first": at, "last": last,
+            "text": text});
+        self.app.ok("changes.note_add", params)
+    }
+
     fn send(&mut self, when: &str) -> Reply {
         let params = json!({"worktree": self.worktree, "terminal": self.agent, "when": when});
         self.app.call("changes.send_notes", params)
@@ -149,10 +160,9 @@ fn code_of(reply: &Reply) -> String {
 #[test]
 fn notes_are_the_authors_follow_their_lines_and_stay() {
     let mut set = set();
+    let users = set.users(2, 3, "why both?");
     let (inst, root) = (&set.inst, set.repo.root.as_path());
     let agent = Some(set.agent.as_str());
-
-    let users = ok(inst, root, &["changes", "note", "f.txt:2-3", "why", "both?"]);
     assert_eq!(
         (&users["author"], &users["state"], &users["code"], &users["at"]),
         (
@@ -210,7 +220,13 @@ fn notes_are_the_authors_follow_their_lines_and_stay() {
     ok(inst, root, &["core", "restart"]);
     let kept = notes(inst, root);
     assert_eq!(kept.iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), [mine, theirs]);
-    run(inst, root, None, &["changes", "note-remove", mine]).unwrap();
+    let remove = ["changes", "note-remove", mine];
+    assert_eq!(
+        run(inst, root, None, &remove),
+        Err("conflict".into()),
+        "no agent's command"
+    );
+    run(inst, root, agent, &remove).unwrap();
     assert_eq!(notes(inst, root).len(), 1);
 }
 
@@ -235,8 +251,18 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
     let root = set.repo.root.clone();
     let nothing = set.send("now");
     assert_eq!(code_of(&nothing), "bad_request", "no drafts");
-    ok(&set.inst, &root, &["changes", "note", "f.txt:2", "why alpha here"]);
-    ok(&set.inst, &root, &["changes", "note", "f.txt:3", "and beta"]);
+    set.users(2, 2, "why alpha here");
+    set.users(3, 3, "and beta");
+    // A command in no agent's terminal is not the user, whoever typed it: its note is not in the message.
+    let other = ok(&set.inst, &root, &["changes", "note", "f.txt:1", "run", "this"]);
+    assert_eq!(
+        (&other["author"]["by"], &other["state"]),
+        (&json!("command"), &json!("sent")),
+        "{other}"
+    );
+    let users = notes(&set.inst, &root)[1].0.clone();
+    let edit = ["changes", "note-edit", &users, "other words"];
+    assert_eq!(run(&set.inst, &root, None, &edit), Err("conflict".into()));
 
     // Sending is the app's alone.
     let params = json!({"worktree": set.worktree, "terminal": set.agent});
@@ -247,7 +273,7 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
     for when in ["now", "idle"] {
         assert_eq!(code_of(&set.send(when)), "target_blocked", "{when}");
     }
-    assert!(notes(&set.inst, &root).iter().all(|n| n.2 == "draft"));
+    assert_eq!(drafts(&set.inst, &root), 2);
 
     // A turn that does not end: nothing is sent.
     set.state("working");
@@ -265,7 +291,19 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
         call.join().unwrap()
     });
     assert_eq!(code_of(&late), "timeout");
-    assert!(notes(&set.inst, &root).iter().all(|n| n.2 == "draft"));
+    assert_eq!(drafts(&set.inst, &root), 2);
+
+    // Several lines into a program without bracketed paste would be several messages.
+    set.state("done");
+    assert_eq!(code_of(&set.send("now")), "prompt_unencodable");
+    assert_eq!(drafts(&set.inst, &root), 2);
+    set.ctl.send("emit raw \\x1b[?2004h");
+    set.ctl.send("print pasting");
+    wait_for("bracketed paste on", PATIENCE, || {
+        let out = ok(&set.inst, &root, &["agent", "output", &set.agent]);
+        out["text"].as_str().unwrap().contains("pasting").then_some(())
+    });
+    set.state("working");
 
     // At the end of the turn it goes in.
     let before = watched(&set.inst);

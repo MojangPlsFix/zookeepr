@@ -1,5 +1,6 @@
-//! The notes of an environment's worktrees, `notes.json`: how many are kept, and who may change which. The user may
-//! change any; an agent edits and removes its own only, and marks the user's `done`. Pure.
+//! The notes of an environment's worktrees, `notes.json`: how many are kept, and who may change which. The user, who
+//! writes through the app, may change any; a command, an agent's or another, edits and removes its own only, and marks
+//! the user's `done`. Pure.
 
 use std::collections::BTreeMap;
 
@@ -56,12 +57,16 @@ pub fn text(text: &str) -> Result<String, ErrorBody> {
 }
 
 fn not_yours(what: &str) -> ErrorBody {
-    ErrorBody::new(ErrorCode::Conflict, format!("an agent {what}"))
+    ErrorBody::new(ErrorCode::Conflict, format!("a command {what}"))
 }
 
 /// Whether `by` wrote `note`.
 fn wrote(by: &Author, note: &Note) -> bool {
-    matches!((by, &note.author), (Author::Agent { terminal: a, .. }, Author::Agent { terminal: b, .. }) if a == b)
+    match (by, &note.author) {
+        (Author::Agent { terminal: a, .. }, Author::Agent { terminal: b, .. }) => a == b,
+        (Author::Command { terminal: a }, Author::Command { terminal: b }) => a == b,
+        _ => false,
+    }
 }
 
 impl Book {
@@ -209,6 +214,21 @@ mod tests {
             .collect();
         assert_eq!(left, [("u", NoteState::Done)]);
         assert!(book.forget("w") && !book.forget("w"));
+    }
+
+    #[test]
+    fn a_command_that_is_no_agent_is_not_the_user() {
+        let mut book = Book::default();
+        let users = book.add("w", note(Author::User, "u")).unwrap().id;
+        let shell = Author::Command {
+            terminal: Some("t_1".parse().unwrap()),
+        };
+        let mine = book.add("w", note(shell.clone(), "c")).unwrap().id;
+        assert!(book.edit("w", &users, "planted".into(), &shell).is_err());
+        assert!(book.remove("w", &users, &shell).is_err());
+        assert!(book.remove("w", &mine, &Author::Command { terminal: None }).is_err());
+        assert!(book.remove("w", &mine, &agent("t_1")).is_err());
+        book.remove("w", &mine, &shell).unwrap();
     }
 
     #[test]

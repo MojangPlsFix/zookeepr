@@ -55,8 +55,7 @@ fn stamp(record: &Raw<'_>, content: Option<&str>) -> Option<String> {
         .then(|| format!("{}.{new_id}", record.old_id))
 }
 
-/// The ids git would give the content of the worktree's files and links among `paths`, its filters applied; none for a
-/// name git cannot be handed on a line.
+/// The ids git would give the content of the worktree's files and links among `paths`, its filters applied.
 fn content_ids<'a>(view: &View<'_>, paths: &[&'a str]) -> Result<HashMap<&'a str, String>, ErrorBody> {
     let mut ids = HashMap::new();
     let mut files = Vec::new();
@@ -65,7 +64,7 @@ fn content_ids<'a>(view: &View<'_>, paths: &[&'a str]) -> Result<HashMap<&'a str
         let Ok(meta) = fs::symlink_metadata(&full) else {
             continue;
         };
-        if meta.is_file() && !path.contains('\n') {
+        if meta.is_file() {
             files.push(path);
         } else if meta.is_symlink()
             && let Ok(target) = fs::read_link(&full)
@@ -78,13 +77,11 @@ fn content_ids<'a>(view: &View<'_>, paths: &[&'a str]) -> Result<HashMap<&'a str
             ids.insert(path, id.trim().to_owned());
         }
     }
-    if !files.is_empty() {
-        let names: String = files.iter().flat_map(|path| [path, "\n"]).collect();
-        let request = view
-            .request(view.root, &[], &["hash-object", "--stdin-paths"])?
-            .stdin(names);
-        let (found, _) = succeeded("hash-object", view.call("hash-object", request)?)?;
-        ids.extend(files.into_iter().zip(found.lines().map(str::to_owned)));
+    // As arguments: a list on stdin takes a name that begins with `"` for a quoted one and drops a CR at its end.
+    for run in runs(&files) {
+        let args: Vec<&str> = ["hash-object", "--"].into_iter().chain(run.iter().copied()).collect();
+        let (found, _) = view.read(&args)?;
+        ids.extend(run.iter().copied().zip(found.lines().map(str::to_owned)));
     }
     Ok(ids)
 }
@@ -180,7 +177,10 @@ impl Range {
         args.push(self.command);
         args.extend_from_slice(&DIFF);
         args.extend_from_slice(options);
-        args.extend(self.cached.then_some("--cached"));
+        // A file added with `git add -N` has nothing in the index yet: it is an unstaged one alone.
+        if self.cached {
+            args.extend(["--cached", "--ita-invisible-in-index"]);
+        }
         args.extend(self.commit.as_deref());
         args.push("--");
         args.extend_from_slice(paths);

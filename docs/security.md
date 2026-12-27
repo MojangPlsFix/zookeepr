@@ -62,7 +62,7 @@ On Windows the core refuses to run elevated (as Administrator). A core run that 
 | What | Linux (and inside WSL) | Windows |
 |---|---|---|
 | Socket `core.sock` | `$ZOOKEEPR_SOCKET`, else `$XDG_RUNTIME_DIR/zookeepr/` if that folder is yours with mode `0700` and not under `/mnt/wslg` (WSLg shares it between distros), else `~/.local/state/zookeepr/run/` (checked the same way). In an SSH login the order of the last two is the other way round, because `$XDG_RUNTIME_DIR` is deleted at logout; not with linger, nor where the home is on a network drive. A core that runs stays where it is | `%LOCALAPPDATA%\zookeepr\run\` |
-| State: `workspace.json`, `core.json`, `usage.json`, `agent-versions.json`, `setup.json`, `ui.json`, `errors.json`, `app-errors.json`, `envs\`, locks, logs | `$XDG_STATE_HOME/zookeepr/` (`~/.local/state/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
+| State: `workspace.json`, `core.json`, `notes.json`, `usage.json`, `agent-versions.json`, `setup.json`, `ui.json`, `errors.json`, `app-errors.json`, `envs\`, locks, logs | `$XDG_STATE_HOME/zookeepr/` (`~/.local/state/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
 | Settings `config.toml` | `$XDG_CONFIG_HOME/zookeepr/` (`~/.config/zookeepr/`) | `%APPDATA%\zookeepr\` |
 | Core programs `core/<version>-<hash>/` | `$XDG_DATA_HOME/zookeepr/` (`~/.local/share/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
 | Agent setup, only after you agree: the skill | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | the same under `%USERPROFILE%` |
@@ -95,6 +95,12 @@ zookeepr keeps its own errors and crashes in `errors.json` and `app-errors.json`
 **Never written:** screen contents, scrollback, the text you type, terminal environment variables, and provider credentials or tokens. Scrollback (10,000 lines or 8 MiB per terminal by default) lives in the core's memory and goes away with it. After a restart, a resumed terminal starts fresh.
 
 Files are replaced atomically (temp file, sync, rename), with a `.bak` of the previous version for `workspace.json` and `core.json`. On Linux the folder is yours alone (mode `0700`), whatever the rest of your home allows, unless you named it yourself with `ZOOKEEPR_STATE_DIR` or made it a link; on Windows it is as private as the rest of your profile. zookeepr does not encrypt the files.
+
+## Files and changes
+
+- The Files and Changes views and `zookeepr files` / `zookeepr changes` read your worktrees as you. A link in a worktree is followed, also out of it: what it leads to is shown as that file or folder. Whoever can ask could read it anyway.
+- Comparing and staging run git in the worktree. Hooks, external diff and text conversion programs do not run for it; the repository's `clean` filters do, as for any `git status`.
+- `notes.json` holds the notes on changes: their text and the lines of your files they quote, until you remove them or the worktree is gone.
 
 ## Credentials and tokens
 

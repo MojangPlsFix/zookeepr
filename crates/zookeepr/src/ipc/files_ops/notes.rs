@@ -1,5 +1,6 @@
 //! `changes.note*`, `changes.send_notes` and `changes.explain`: the notes of a worktree, and their way into an agent.
-//! The author is the caller: an agent when it asks from an agent's terminal, else the user.
+//! The author is the user for the app alone; else the caller: an agent when it asks from an agent's terminal, else a
+//! command.
 
 use std::collections::HashMap;
 
@@ -24,7 +25,10 @@ use crate::ipc::hub::ClientId;
 use crate::ipc::server::Shared;
 use crate::notes::{book, message, place as lines};
 
-fn author(shared: &Shared, caller: &Caller) -> Author {
+fn author(shared: &Shared, caller: &Caller, app: bool) -> Author {
+    if app {
+        return Author::User;
+    }
     let agent = caller.terminal.as_ref().and_then(|terminal| {
         let state = shared.terminals.agent_state(terminal).ok()?;
         Some(Author::Agent {
@@ -32,7 +36,9 @@ fn author(shared: &Shared, caller: &Caller) -> Author {
             harness: state.harness,
         })
     });
-    agent.unwrap_or(Author::User)
+    agent.unwrap_or_else(|| Author::Command {
+        terminal: caller.terminal.clone(),
+    })
 }
 
 fn changed(shared: &Shared, worktree: &WorktreeId) {
@@ -105,7 +111,7 @@ fn deliver(shared: &Shared, terminal: &TerminalId, text: String) -> Result<(), E
         enter: true,
         force: false,
     };
-    agent_verbs::send(shared, &message, true).map(drop)
+    shared.terminals.send_whole(&message).map(drop)
 }
 
 fn ready(shared: &Shared, client: ClientId, terminal: &TerminalId, when: SendWhen) -> Result<(), ErrorBody> {
@@ -157,7 +163,13 @@ fn plain(name: &str) -> bool {
     !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c))
 }
 
-pub(super) fn perform(shared: &Shared, client: ClientId, op: NoteOp, caller: &Caller) -> Result<Value, ErrorBody> {
+pub(super) fn perform(
+    shared: &Shared,
+    client: ClientId,
+    op: NoteOp,
+    app: bool,
+    caller: &Caller,
+) -> Result<Value, ErrorBody> {
     let run = shared.git.runner();
     let shelf = &shared.projects.notes;
     match op {
@@ -174,7 +186,7 @@ pub(super) fn perform(shared: &Shared, client: ClientId, op: NoteOp, caller: &Ca
         NoteOp::Add(params) => {
             let at = place(shared, &params.worktree, caller)?;
             let view = at.need_view(&run)?;
-            let note = made(&view, params, author(shared, caller), shared.clock.wall_ms())?;
+            let note = made(&view, params, author(shared, caller, app), shared.clock.wall_ms())?;
             let at_lines = Some((note.first, note.last));
             let note = shelf.change(|book| book.add(at.record.id.as_str(), note))?;
             changed(shared, &at.record.id);
@@ -182,21 +194,21 @@ pub(super) fn perform(shared: &Shared, client: ClientId, op: NoteOp, caller: &Ca
         }
         NoteOp::Edit(params) => {
             let at = place(shared, &params.worktree, caller)?;
-            let (text, by) = (book::text(&params.text)?, author(shared, caller));
+            let (text, by) = (book::text(&params.text)?, author(shared, caller, app));
             shelf.change(|book| book.edit(at.record.id.as_str(), &params.id, text, &by))?;
             changed(shared, &at.record.id);
             Ok(json!({}))
         }
         NoteOp::Remove(params) => {
             let at = place(shared, &params.worktree, caller)?;
-            let by = author(shared, caller);
+            let by = author(shared, caller, app);
             shelf.change(|book| book.remove(at.record.id.as_str(), &params.id, &by))?;
             changed(shared, &at.record.id);
             Ok(json!({}))
         }
         NoteOp::Mark(params) => {
             let at = place(shared, &params.worktree, caller)?;
-            let by = author(shared, caller);
+            let by = author(shared, caller, app);
             shelf.change(|book| book.mark(at.record.id.as_str(), &params.id, params.state, &by))?;
             changed(shared, &at.record.id);
             Ok(json!({}))

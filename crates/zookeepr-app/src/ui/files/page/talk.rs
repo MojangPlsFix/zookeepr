@@ -28,6 +28,7 @@ use crate::vm::tabs::Harness;
 
 const YOU: &str = "You";
 const AGENT: &str = "An agent";
+const COMMAND: &str = "A command";
 const NOT_SAVED: &str = "Not saved";
 const SAVE: &str = "Save";
 /// The box is so many lines high at least.
@@ -126,6 +127,7 @@ fn author(note: &Note) -> (Option<Icon>, SharedString) {
             Some(harness) => (Some(harness.icon()), harness.name().into()),
             None => (Some(Icon::Shell), AGENT.into()),
         },
+        Author::Command { .. } => (Some(Icon::Shell), COMMAND.into()),
         Author::Unknown => (None, AGENT.into()),
     }
 }
