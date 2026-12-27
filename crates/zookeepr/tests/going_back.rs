@@ -5,7 +5,12 @@
 
 use std::process::Stdio;
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use zookeepr::core::dispatch::METHODS;
+use zookeepr_proto::frame::Kind;
+use zookeepr_proto::msg::Reply;
+use zookeepr_proto::since;
+use zookeepr_testkit::wire::RawConn;
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
 fn ok(inst: &Instance, args: &[&str]) -> Value {
@@ -91,4 +96,50 @@ fn the_released_build_starts_on_this_builds_state_and_nothing_is_lost() {
     assert_eq!(inst.tabs_json().unwrap()["options"][0]["options"][1], "opus");
     let notes = in_repo(&["changes", "notes"]).to_string();
     assert!(notes.contains("remember"), "{notes}");
+}
+
+/// The methods of this build that the released core does not have and the app never sends: the command line's alone.
+const COMMAND_LINE_ONLY: [&str; 2] = ["terminal.send_key", "terminal.wait"];
+
+#[test]
+fn whatever_is_new_for_the_released_core_is_listed() {
+    // AC-PERSIST-37
+    let Some(previous) = std::env::var_os("ZOOKEEPR_PREVIOUS_BIN") else {
+        return zookeepr_testkit::skip_without("previous-release", "ZOOKEEPR_PREVIOUS_BIN names no released zookeepr");
+    };
+    let previous = previous.to_str().expect("a UTF-8 path").to_owned();
+    let inst = Instance::builder().build();
+    old(&inst, &previous, &["terminal", "list"]);
+    let mut conn = RawConn::connect(inst.socket()).expect("the released core");
+    // The verbs that act on the whole core take no parameters to refuse; they are as old as the protocol.
+    for (method, _) in METHODS.iter().filter(|(method, _)| !method.starts_with("core.")) {
+        // Not an object: a method the core knows refuses it before it does anything.
+        let Reply::Err(err) = conn.call(method, json!(7)).expect("an answer") else {
+            continue;
+        };
+        if !err.message.contains("unknown method") {
+            continue;
+        }
+        assert!(
+            since::feature(method).is_some() || COMMAND_LINE_ONLY.contains(method),
+            "{method} is new: list it in zookeepr_proto::since with the feature the app must see first, or here"
+        );
+    }
+    for (method, _) in since::METHODS {
+        let Reply::Err(err) = conn.call(method, json!(7)).expect("an answer") else {
+            panic!("{method}: the released core took it");
+        };
+        assert!(
+            err.message.contains("unknown method"),
+            "{method} is not new: {}",
+            err.message
+        );
+    }
+    // A frame kind it does not know ends the connection. Those after its last one need a feature of their own.
+    assert_eq!(
+        &Kind::ALL[9..],
+        [Kind::Wheel],
+        "gate a new frame kind as `since::WHEEL` does"
+    );
+    old(&inst, &previous, &["core", "stop"]);
 }

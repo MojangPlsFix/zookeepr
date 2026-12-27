@@ -3140,3 +3140,20 @@ From the review of this wave.
 - **`terminal wait`** for a command still ends with the first command that ends. Telling a second command sent ahead
   from an answer to a running program is not possible from shell marks, and a guess could hang.
 - **`send-key ctrl+j`** counts as Enter.
+
+## A new app on the core of the release before (agent, 2026-12-27)
+
+After an update the core runs on until it is restarted. A wheel frame it did not know ended the connection.
+
+- **What the app sends that alpha 6 does not have** is listed in `zookeepr_proto::since` with the feature of
+  `welcome.features` it needs: files and changes, comments, closed tabs, the wheel frame. Without the feature it is not
+  sent and not offered; the wheel goes as plain input, as alpha 6's app sent it.
+- **Checked nightly** against the released binary: every method it does not know must be in that list or be the
+  command line's alone, a new frame kind fails a test, and the app's connection is run on the released core.
+
+## A restriction is repeated whole or not at all (agent, 2026-12-27)
+
+From the review. Where a value of an option that takes access away (claude `--disallowedTools` and `--tools`, pi and omp
+`--tools`, `-t`, `-xt`, a codex sandbox or approval option) cannot be kept, because it reads like a key or there are too
+many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
+within ten seconds of a resume does not count as that resume being lost.

@@ -496,3 +496,39 @@ fn stored_plain(inst: &Instance, t: &str) {
         (status["app"].is_null() && status["word"].is_null()).then_some(())
     });
 }
+
+/// A restriction that cannot be repeated: the shell comes back alone and says why, never an agent with more access.
+#[test]
+fn an_agent_whose_restriction_would_shrink_is_not_resumed() {
+    // AC-RESUME-45
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    inst.fake().script(
+        "typed.zkfake",
+        &format!("session hook {U}\nemit 7501 state=working app=claude-code\nwait ctl\n"),
+    );
+    inst.start_daemon_direct();
+    TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let line = format!(
+        "'{}' --disallowedTools 'Bash(rm:*)' 'WebFetch(domain:abcdefghij0123456789xyz.example)'",
+        inst.path("fakebin/claude").display()
+    );
+    ok(&inst, &["terminal", "send", &t, &line]);
+    wait_for("the agent on the record", PATIENCE, || {
+        (record(&inst, &t)["typed_agent"]["session_id"] == U && kept_options(&inst, &t).is_array()).then_some(())
+    });
+
+    lose(&inst);
+    wait_for("the shell back, saying why", PATIENCE, || {
+        let read = inst.cli().args(["terminal", "read", &t]).run();
+        let text = read.envelope.as_ref()?["result"]["text"].as_str()?.to_owned();
+        text.contains("was not resumed").then_some(())
+    });
+    assert_eq!(launches(&inst, &t).len(), 1, "no agent was started");
+}

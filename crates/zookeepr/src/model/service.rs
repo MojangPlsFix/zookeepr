@@ -393,6 +393,10 @@ impl<I: FnMut() -> u32> Service<I> {
             if rec.state == TermState::Running {
                 let at = rec.status.since_ms;
                 crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
+                // Ended on purpose, not lost in its early window: the next start resumes it.
+                if let Some(typed) = &mut rec.typed_agent {
+                    typed.resumed = false;
+                }
             }
             rec.state = state;
             true

@@ -15,11 +15,12 @@
 //! `[resume] enabled = false` stop everything.
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
+use zookeepr_proto::model::{TermKind, TermState, TerminalRec, TypedAgent};
 
 use super::program::{Identity, codex_thread};
 use crate::agent::harness::{Harness, Unrecorded};
 use crate::agent::launch::Kind;
+use crate::agent::options;
 use crate::agent::typed::{self, Session};
 
 /// `stopped` reasons of terminals that do not come back.
@@ -185,6 +186,11 @@ fn typed(rec: &TerminalRec, world: &dyn World, cwd: &str) -> Option<(Harness, Ve
     let (harness, argv, path) = typed::resume_argv(typed, &is_dir)?;
     let there = |path| world.transcript(harness, path) == Some(true);
     path.is_none_or(there).then_some((harness, argv))
+}
+
+/// Whether `typed`'s restrictions can all be repeated ([`options::restriction_lost`]).
+fn resumes_whole(typed: &TypedAgent) -> bool {
+    !options::restriction_lost(&typed.options)
 }
 
 /// What makes two hand-typed agents one session: harness, id and file, and the cwd the shell comes back in.
@@ -473,7 +479,8 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
             Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, respawn)),
-            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.is_some() => {
+            // One left out for a restriction stays on the record until its shell has said so.
+            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.as_ref().is_some_and(resumes_whole) => {
                 plan.shells.push(rec.id.clone());
                 plan.forget.push(rec.id.clone());
             }

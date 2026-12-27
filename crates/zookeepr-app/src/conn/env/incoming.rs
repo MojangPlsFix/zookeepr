@@ -156,7 +156,7 @@ impl EnvConn {
                 self.state.welcomed(welcome.persistence != Persistence::Durable);
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
-                self.state.set_features(&welcome.features);
+                self.welcome_features(&welcome.features);
                 self.moving = false;
                 let network = welcome.warnings.iter().any(|w| w == network_login::CODE);
                 let windows_server = self.on_server() && welcome.env.uid.is_none();
