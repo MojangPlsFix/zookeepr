@@ -127,6 +127,12 @@ fn unix_find_walks_path_in_order_skipping_empty_relative_and_windows_dirs() {
         Some("/mnt/c/bin/claude")
     );
     assert_eq!(unix_find("claude", "/x", None, is_file), None);
+    // Below the automount root only the one-letter folders are Windows drives: WSL's own and a disk of Linux stay.
+    for kept in ["/mnt/wsl/bin", "/mnt/data/bin"] {
+        let program = format!("{kept}/claude");
+        let found = unix_find("claude", kept, Some("/mnt/"), |file| file == program);
+        assert_eq!(found.as_deref(), Some(program.as_str()));
+    }
 }
 
 /// The install folders come after the login PATH, so its own order wins; nvm versions newest first by number,

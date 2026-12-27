@@ -4,7 +4,7 @@
 use std::fs;
 use std::io::{self, BufRead as _, BufReader};
 use std::os::unix::fs::MetadataExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -89,15 +89,32 @@ pub fn sys_login_unit(pid: u32) -> Option<Unit> {
     })
 }
 
+/// The processes of the control group at `dir` and of every group below it: a rootless container with cgroupfs puts
+/// what it runs into groups of its own there.
+fn procs_below(dir: &Path, found: &mut Vec<u32>) {
+    let listed = fs::read_to_string(dir.join("cgroup.procs")).unwrap_or_default();
+    found.extend(listed.lines().filter_map(|pid| pid.parse::<u32>().ok()));
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+    {
+        procs_below(&entry.path(), found);
+    }
+}
+
 /// The processes of the systemd unit of process `pid`, when its name begins with `prefix`; none otherwise.
 pub fn sys_unit_processes(pid: u32, prefix: &str) -> Vec<u32> {
     let cgroup = cgroup(&pid.to_string());
     let Some(unit) = detach::own_unit(&cgroup, prefix) else {
         return Vec::new();
     };
-    let read = |root: &&str| fs::read_to_string(format!("{root}{unit}/cgroup.procs")).ok();
-    let listed = CGROUPS.iter().find_map(read).unwrap_or_default();
-    listed.lines().filter_map(|pid| pid.parse().ok()).collect()
+    let dirs = CGROUPS.iter().map(|root| format!("{root}{unit}"));
+    let mut found = Vec::new();
+    if let Some(dir) = dirs.map(PathBuf::from).find(|dir| dir.join("cgroup.procs").exists()) {
+        procs_below(&dir, &mut found);
+    }
+    found
 }
 
 /// Whether `unit` ended: its cgroup is gone, or a later login has one of the same name.
@@ -316,5 +333,26 @@ impl Scope {
 impl Drop for Scope {
     fn drop(&mut self) {
         self.end();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What runs in a group below a unit's own ends with the unit, so it is one of its processes.
+    #[test]
+    fn a_units_processes_include_the_groups_below_it() {
+        let unit = std::env::temp_dir().join(format!("zk-cgroup-{}", std::process::id()));
+        let below = unit.join("libpod/conmon");
+        fs::create_dir_all(&below).unwrap();
+        fs::write(unit.join("cgroup.procs"), "7\n8\n").unwrap();
+        fs::write(unit.join("libpod/cgroup.procs"), "").unwrap();
+        fs::write(below.join("cgroup.procs"), "9\n").unwrap();
+        let mut found = Vec::new();
+        procs_below(&unit, &mut found);
+        fs::remove_dir_all(&unit).unwrap();
+        found.sort_unstable();
+        assert_eq!(found, [7, 8, 9]);
     }
 }
