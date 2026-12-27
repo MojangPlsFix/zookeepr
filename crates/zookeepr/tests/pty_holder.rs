@@ -585,6 +585,28 @@ fn floods_keep_their_order_across_a_restart_and_a_killed_core() {
     assert_flooded(&inst, &floods, &printed, &ticker_t);
 }
 
+/// A program that never stops prints more than the holder keeps while no core runs: what stood there before is still there, and
+/// so is what it printed last.
+#[cfg(unix)]
+#[test]
+fn a_busy_program_keeps_its_scrollback_across_a_restart() {
+    // AC-CORE-66.
+    let (inst, cwd) = instance();
+    let busy = "seq -f 'before %g' 300; yes '| busy |' | tr '\\n' '\\r'";
+    let t = new_terminal(&inst, &cwd, &["sh", "-c", busy]);
+    wait_for("the bar", PATIENCE, || {
+        text(&inst, &t).contains("| busy |").then_some(())
+    });
+    let mut old = inst.daemon();
+    ok(&inst, &["core", "restart"]);
+    old.wait_exit(PATIENCE);
+    let _ = inst.daemon();
+    let screen = text(&inst, &t);
+    for line in ["before 1\n", "before 300\n", "| busy |"] {
+        assert!(screen.contains(line), "{line:?} in {screen}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn the_first_core_of_a_boot_starts_nothing_beside_a_running_program() {

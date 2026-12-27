@@ -67,9 +67,10 @@ impl EnvConn {
         trust::is_server(&self.spec.id)
     }
 
-    /// Whether request `id` asked for a part of a picture.
-    fn is_picture(&self, id: u64) -> bool {
-        matches!(self.pending.get(&id), Some(Pending::Picture { .. }))
+    /// Whether what request `id` asked for is held to its limits where it is read: a part of a picture, and the files and
+    /// changes of a worktree, whose names lead back to them.
+    fn is_content(&self, id: u64) -> bool {
+        matches!(self.pending.get(&id), Some(Pending::Picture { .. } | Pending::Files(_)))
     }
 
     /// [`EnvConn::on_item`], within a server's limits. `taken` says whether another environment has a terminal of this
@@ -103,8 +104,8 @@ impl EnvConn {
             _ => {}
         }
         let item = match item {
-            // Pixels, which `vm/pictures.rs` holds to their size and never takes for text.
-            Item::Msg(DaemonMsg::Response(response)) if self.is_picture(response.id) => {
+            // `vm/pictures.rs`, `vm/files/reply.rs`.
+            Item::Msg(DaemonMsg::Response(response)) if self.is_content(response.id) => {
                 Item::Msg(DaemonMsg::Response(response))
             }
             Item::Msg(msg) => Item::Msg(self.limits.tame(msg)),

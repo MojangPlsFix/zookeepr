@@ -19,6 +19,7 @@ use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST, Work
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
 use super::features::{self, LINK_ENDED};
+use super::files;
 use super::refusal::{log_refusal, refused};
 use super::{EnvConn, Item, Pending, StreamFrame, TAB_UPDATE_IDS, Update, params};
 use crate::vm::close::StopResult;
@@ -284,6 +285,7 @@ impl EnvConn {
                         vec![Update::PartPut { terminal, result }]
                     }
                     Pending::Picture { key } => vec![Update::Picture { key, part: None }],
+                    Pending::Files(ask) => vec![files::answered(ask, Err(err))],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -388,6 +390,7 @@ impl EnvConn {
                 key,
                 part: serde_json::from_value(value).ok(),
             }],
+            Pending::Files(ask) => vec![files::answered(ask, Ok(value))],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {

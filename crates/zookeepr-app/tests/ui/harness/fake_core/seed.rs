@@ -116,6 +116,9 @@ pub(super) struct FixtureWorktree {
     pub(super) alias: bool,
     #[serde(default)]
     pub(super) git: git_fixture::State,
+    /// The files of `fixtures/files/<name>` and what changed in them ([`git_fixture::Checkout::files`]).
+    #[serde(default)]
+    pub(super) files: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -246,6 +249,10 @@ impl Seed<'_> {
                 path: (self.expand)(&w.path),
                 branch: w.branch.clone().unwrap_or_else(|| panic!("{}: no branch", w.id)),
                 state: w.git,
+                files: w
+                    .files
+                    .as_ref()
+                    .map(|name| crate::harness::ui_dir().join("fixtures/files").join(name)),
             };
             let main = worktrees
                 .iter()

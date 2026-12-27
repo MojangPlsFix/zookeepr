@@ -187,12 +187,12 @@ fn ac_type_12_neutral_text_has_no_hue() {
             ] {
                 let shot = Scenario::new(scenario).render();
                 // Hued by design (AC-STAT-03): the status glyphs, swatch-tinted project and group icons (their glyph
-                // overhangs the box by a pixel) and a collapsed project's blocked count.
+                // overhangs the box by a pixel), a collapsed project's blocked count and the changed lines in the strip.
                 let mut exempt: Vec<_> = glyph_ids(&shot)
                     .iter()
                     .map(|id| shot.device_rect(shot.bounds_of(id)))
                     .collect();
-                for prefix in ["panel.tree.row.icon:", "panel.tree.row.count:"] {
+                for prefix in ["panel.tree.row.icon:", "panel.tree.row.count:", "tabs.files"] {
                     exempt.extend(
                         shot.ids_matching(prefix)
                             .iter()

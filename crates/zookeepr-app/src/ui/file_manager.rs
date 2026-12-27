@@ -20,8 +20,19 @@ pub fn install(cx: &mut App, open: Open) {
 /// Opens `path` of environment `env` (`native`, `wsl:<distro>`, whose drives are mounted under `automount_root`); an
 /// error names why the path cannot be shown or what could not start.
 pub fn open(cx: &App, env: &str, path: &str, automount_root: Option<&str>) -> Result<(), String> {
-    let host = crate::vm::remove::HostOs::from_os(std::env::consts::OS);
-    let (program, arg) = crate::reveal_plan::reveal(host, env, path, automount_root)?;
+    start(cx, crate::reveal_plan::reveal(host(), env, path, automount_root)?)
+}
+
+/// Opens the file `path` in the program the system has for it ([`crate::open_plan`]).
+pub fn open_file(cx: &App, env: &str, path: &str, automount_root: Option<&str>) -> Result<(), String> {
+    start(cx, crate::open_plan::editor(host(), env, path, automount_root)?)
+}
+
+fn host() -> crate::vm::remove::HostOs {
+    crate::vm::remove::HostOs::from_os(std::env::consts::OS)
+}
+
+fn start(cx: &App, (program, arg): (&'static str, String)) -> Result<(), String> {
     let manager = cx
         .try_global::<FileManager>()
         .ok_or("this app was given no file manager")?;

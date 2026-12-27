@@ -34,8 +34,8 @@ impl RootView {
             .or_else(|| of(self.usage_popover()?.focus_handle(cx)))
     }
 
-    /// The focus to what the user has in front: the topmost thing open, else the settings page, else the visible
-    /// terminal, else the window itself, where the shortcuts work.
+    /// The focus to what the user has in front: the topmost thing open, else the settings page, else the page of the
+    /// files, else the visible terminal, else the window itself, where the shortcuts work.
     pub(super) fn focus_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handle) = self.overlay_focus(cx) {
             window.focus(&handle, cx);
@@ -43,6 +43,10 @@ impl RootView {
         }
         if let Some(page) = self.settings().cloned() {
             page.update(cx, |page, cx| page.refocus(window, cx));
+            return;
+        }
+        if self.files_page_shown() {
+            window.focus(&self.files.page.focus_handle(cx), cx);
             return;
         }
         let terminal = self.session.as_ref().is_some_and(|s| {

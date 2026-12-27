@@ -1,8 +1,10 @@
 //! The text of `git diff -p`: one section per file (two where its kind changed), in the order of the `--raw` records,
-//! with its hunks. A moved line is known by the colour git gave it in a second run, whose lines answer to these one for
+//! with its hunks. An older git records a file that only looks changed and gives it none, so a section says whose it is. A moved line is known by the colour git gave it in a second run, whose lines answer to these one for
 //! one; only the first escape of a line is read, which is git's own, so text with escapes in it is text. Pure.
 
 use zookeepr_proto::files::{DiffLine, Hunk, LineEnding, LineKind};
+
+use crate::git::porcelain::unquote_c;
 
 /// The colours the second run is given, and how git writes them at the start of a moved line.
 pub const COLORS: [&str; 9] = [
@@ -28,6 +30,29 @@ pub struct Section {
     pub binary: bool,
     /// Not all of its lines are here.
     pub more: bool,
+    /// What the line that begins it says after `diff --git `: the two names.
+    pub name: String,
+}
+
+impl Section {
+    /// Whether it is the section of the file `path`, by its new name (of a deleted one, its only name).
+    #[must_use]
+    pub fn names(&self, path: &str) -> bool {
+        let Some(before) = self.name.strip_suffix(path) else {
+            // A name git has to quote, or the path of an unmerged file alone.
+            let quoted = self.name.rfind(" \"b/").map(|at| &self.name.as_bytes()[at + 1..]);
+            return quoted.is_some_and(|name| unquote_c(name).strip_prefix("b/") == Some(path));
+        };
+        before.is_empty() || before.ends_with(" b/")
+    }
+}
+
+/// The names of a line that [`starts_section`].
+fn names_of(line: &str) -> &str {
+    ["diff --git ", "diff --cc ", "* Unmerged path "]
+        .iter()
+        .find_map(|start| line.strip_prefix(start))
+        .unwrap_or(line)
 }
 
 /// What may still be answered: of one file, and of all of them, in bytes of text and [`LINE_COST`] a line.
@@ -87,7 +112,10 @@ pub fn sections(patch: &str, colored: &str, budget: &mut Budget) -> Vec<Section>
         kept = false;
         if old == 0 && new == 0 {
             if starts_section(line) {
-                sections.push(Section::default());
+                sections.push(Section {
+                    name: names_of(line).to_owned(),
+                    ..Section::default()
+                });
                 file = budget.file;
             }
             let Some(section) = sections.last_mut() else { continue };
@@ -194,6 +222,24 @@ pub fn endings(patch: &str) -> Vec<(LineEnding, LineEnding)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_section_is_of_the_file_its_line_names() {
+        let named = |name: &str, path: &str| {
+            Section {
+                name: name.into(),
+                ..Section::default()
+            }
+            .names(path)
+        };
+        assert!(named("a/x b/y b/x b/y", "x b/y"));
+        assert!(named("a/old b/new", "new"));
+        assert!(!named("a/new b/newer", "new"));
+        assert!(!named("a/b/x b/b/x", "a/b/x"));
+        assert!(named("\"a/t\\tb\" \"b/t\\tb\"", "t\tb"));
+        assert!(named("a/o \"b/\\303\\251\"", "é"));
+        assert!(named("u", "u"), "an unmerged path");
+    }
+
     const ROOMY: Budget = Budget {
         file: 1 << 20,
         answer: 1 << 20,
@@ -245,7 +291,7 @@ mod tests {
         let found = sections(patch, "", &mut ROOMY.clone());
         assert_eq!(found.len(), 4);
         assert!(found[0].binary && found[0].hunks.is_empty());
-        assert_eq!(found[1], Section::default());
+        assert!(found[1].hunks.is_empty() && !found[1].binary && found[1].names("m"));
         assert!(found[2].hunks[0].lines[0].no_newline);
         assert_eq!(found[3].hunks[0].lines[0].text, "y");
     }

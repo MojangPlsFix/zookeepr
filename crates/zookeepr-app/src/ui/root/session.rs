@@ -64,6 +64,8 @@ impl RootView {
             .is_some()
             .then(|| cx.observe_global::<AppConfig>(Self::config_changed));
         let lists = super::agents::Lists::new(&projects, cx);
+        ui.files.width = crate::vm::files::bar::restore(ui.files.width);
+        let files = super::files::FilesUi::new(&ui, &keymap, cx);
         let root = cx.weak_entity();
         let key_layout = cx.on_keyboard_layout_change(move |cx| {
             let layout = actions::platform_key_layout(cx);
@@ -85,6 +87,7 @@ impl RootView {
             errors: super::errors::Errors::watch(cx),
             servers: Default::default(),
             app_asks: Default::default(),
+            files,
             settings: None,
             settings_category: None,
             setup_run: None,

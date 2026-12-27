@@ -83,6 +83,7 @@ impl RootView {
                         "visible": v.visible,
                         "focused": v.focused,
                         "selected_project": v.selected_project,
+                        "selected_worktree": v.selected_worktree,
                         "visible_terminal": v.visible_terminal,
                     })),
                 })

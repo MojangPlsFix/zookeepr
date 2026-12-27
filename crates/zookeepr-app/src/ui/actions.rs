@@ -107,6 +107,32 @@ pub const ACTIONS: &[ActionDef] = &[
     def("project.move_down", "Move project down", Ctx::List),
     def("worktree.move_up", "Move worktree up", Ctx::List),
     def("worktree.move_down", "Move worktree down", Ctx::List),
+    def("files.toggle", "Toggle files and changes", Ctx::Global),
+    def("files.find", "Find a file", Ctx::Global),
+    def("changes.show", "Show changes", Ctx::Global),
+    def("change.next", "Next change", Ctx::Global),
+    def("change.prev", "Previous change", Ctx::Global),
+    def("changes.base", "Compare changes with…", Ctx::Palette),
+    def("changes.split", "Show changes side by side", Ctx::Global),
+    def("changes.spacing", "Hide spacing changes", Ctx::Global),
+    def("file.show", "Open file", Ctx::List),
+    def("changes.stage", "Stage file", Ctx::List),
+    def("changes.unstage", "Unstage file", Ctx::List),
+    def("changes.stage_part", "Stage change or selected lines", Ctx::Global),
+    def("changes.unstage_part", "Unstage change or selected lines", Ctx::Global),
+    def("file.give", "Give file to agent…", Ctx::List),
+    def("file.copy_path", "Copy path of file", Ctx::List),
+    def("file.copy_relative_path", "Copy relative path of file", Ctx::List),
+    def("file.open_editor", "Open file in editor", Ctx::List),
+    def(
+        "file.reveal",
+        if cfg!(windows) {
+            "Show file in Explorer"
+        } else {
+            "Show file in file manager"
+        },
+        Ctx::List,
+    ),
     def("edit.copy", "Copy", Ctx::Terminal),
     def("edit.paste", "Paste", Ctx::Terminal),
     def("edit.find", "Find in terminal", Ctx::Terminal),

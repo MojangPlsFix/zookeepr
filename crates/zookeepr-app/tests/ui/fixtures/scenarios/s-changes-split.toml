@@ -1,0 +1,19 @@
+# docs/ui/FIXTURES.md `s-changes-split`: `s-changes` with the old lines beside the new ones.
+id = "s-changes-split"
+available = "M5"
+base = "s-files"
+scene = "app-root"
+size = [1600.0, 900.0]
+scales = [1.0]
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.side.changes"
+
+[[step]]
+click = "changes.row:unstaged/src/api/client.ts"
+
+[[step]]
+click = "page.split"

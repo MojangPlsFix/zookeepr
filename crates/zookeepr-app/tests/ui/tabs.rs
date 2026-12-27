@@ -714,6 +714,7 @@ fn ac_tabs_09_drawn_regions_match_the_hit_test_map() {
                 add: true,
                 label_width: None,
                 zoom_width: None,
+                files: Default::default(),
                 content,
                 active: None,
             }
