@@ -21,6 +21,7 @@ use crate::harness::scenario::Fixture;
 // -----------------------------------------------------------------------------------------------------------
 // Through the real root and a real core.
 
+mod no_git;
 mod wt_reuse;
 
 fn with_root<R>(app: &mut App, f: impl FnOnce(&mut RootView, &mut Window, &mut Context<RootView>) -> R) -> R {
@@ -239,23 +240,11 @@ fn m2_u2_jump_search_and_new_worktree() {
     assert_eq!(listed(&mut app).len(), 1, "{:?}", listed(&mut app));
     app.driver.keys("enter");
     assert_eq!(current(&mut app).as_deref(), Some("beta"));
-    // AC-WT-01: the chord opens the step for the current project. A folder has no branches, so the core names no
-    // base and the Create row names none either.
+    // AC-STATE-29: a folder has no branches, so the chord opens no step for it and says why.
     app.driver.keys("ctrl-shift-n");
-    let p = palette_of(&mut app).expect("the new-worktree step");
-    assert_eq!(p.mode().path().as_deref(), Some("New worktree ›"));
-    app.driver.type_text("login-fix");
-    assert_eq!(listed(&mut app), ["create:login-fix", "create_from:login-fix"]);
-    let title = palette_of(&mut app).and_then(|p| p.selected().map(|i| i.title.to_string()));
-    assert_eq!(title.as_deref(), Some("Create branch login-fix"));
-    // Enter is held for the base; the core has none for a folder, so the step shows its refusal.
-    app.driver.keys("enter");
-    app.wait("the refusal", |a| {
-        palette_of(a).is_some_and(|p| p.error().is_some() && p.pending().is_none())
-    });
-    assert!(app.driver.capture().has_id("palette.error"));
-    app.driver.keys("escape");
     assert!(palette_of(&mut app).is_none());
+    let why = app.read(|r, _| r.notice().map(|n| n.text.clone()));
+    assert!(why.is_some_and(|why| why.contains("git init")));
 }
 
 /// FlowsU3's bug: a repository without `origin` creates from the base the core names (its local default), never

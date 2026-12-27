@@ -41,6 +41,7 @@ use crate::{Must, POLL, artifacts, fnv64, journey};
 
 pub mod boot;
 mod create;
+mod git;
 
 /// The sentinel directories of the fake HOME (AC-ENV-11).
 pub const SENTINELS: [&str; 5] = [".claude", ".agents", ".codex", ".config", ".local"];
@@ -424,17 +425,6 @@ impl TestHome {
         self.json("workspace.json")
     }
 
-    /// The `git-shim.log` lines, one JSON object per git invocation of a [`InstanceBuilder::git_shim`] daemon. A
-    /// last line still being written (a background refresh's git) is not a line yet.
-    pub fn git_shim_log(&self) -> Vec<Value> {
-        fs::read_to_string(self.path("git-shim.log"))
-            .unwrap_or_default()
-            .split_inclusive('\n')
-            .filter_map(|line| line.strip_suffix('\n'))
-            .map(|line| serde_json::from_str(line.trim_end_matches('\r')).must(format!("git-shim.log line {line:?}")))
-            .collect()
-    }
-
     /// `<state>/core.log`.
     pub fn core_log(&self) -> String {
         fs::read_to_string(self.0.layout.core_log()).unwrap_or_default()
@@ -495,6 +485,7 @@ impl TestHome {
 pub struct InstanceBuilder {
     virtual_clock: bool,
     git_shim: bool,
+    without_git: bool,
     bootstrap: Vec<(String, String)>,
     home_name: Option<String>,
     test: Option<String>,
@@ -514,14 +505,6 @@ impl InstanceBuilder {
     /// The daemon runs on the virtual clock (E2E.md §2.8), starting at [`VIRTUAL_EPOCH_MS`].
     pub fn virtual_clock(mut self) -> Self {
         self.virtual_clock = true;
-        self
-    }
-
-    /// The daemon's `git` is `git-shim` (logging to `<h>/git-shim.log`, then running the real git of the test's
-    /// `PATH`), first on its `PATH` in `<h>/gitbin`. Its repository discovery stops at the instance roots, so a
-    /// directory of the instance is outside every repository unless the test makes one.
-    pub fn git_shim(mut self) -> Self {
-        self.git_shim = true;
         self
     }
 
@@ -565,6 +548,7 @@ impl InstanceBuilder {
             self.bootstrap,
             self.virtual_clock,
             self.git_shim,
+            self.without_git,
             self.boot_id.as_deref(),
         );
         let test = self

@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use zookeepr_proto::model::{GitStatus, Icon, ProjectView, Worktree};
 
 use crate::vm::filter::{self, Marks};
+use crate::vm::folder;
 use crate::vm::keymap::ListKey;
 
 /// Which row: a project, a group of a project, or a worktree.
@@ -165,9 +166,10 @@ pub fn tint(color: Option<&str>, swatches: &[(&str, u32)]) -> Option<u32> {
 }
 
 /// The palette actions `⋯` lists for a row (AC-TREE-12, D29): those that act on the tree's cursor row of its kind,
-/// in registry order once the host filters them. `New worktree…` does what the row's `+` does (user, 2026-12-26).
-pub fn row_actions(key: &RowKey) -> &'static [&'static str] {
-    match key {
+/// in registry order once the host filters them. `New worktree…` does what the row's `+` does (user, 2026-12-26), so a folder
+/// project (`worktrees` is false) has neither.
+pub fn row_actions(key: &RowKey, worktrees: bool) -> &'static [&'static str] {
+    let all: &[&str] = match key {
         RowKey::Project(_) => &[
             "worktree.create",
             "project.rename",
@@ -186,7 +188,8 @@ pub fn row_actions(key: &RowKey) -> &'static [&'static str] {
             "worktree.move_down",
             "worktree.remove",
         ],
-    }
+    };
+    if worktrees { all } else { &all[1..] }
 }
 
 /// The tree's state.
@@ -316,6 +319,13 @@ impl Tree {
                 .find(|w| w.id.as_str() == id)
                 .map(|w| w.project.as_str()),
         }
+    }
+
+    /// Whether worktrees can be made in the project of `key`.
+    pub fn has_worktrees(&self, key: &RowKey) -> bool {
+        let id = self.project_of(key);
+        let project = self.projects.iter().find(|p| Some(p.project.id.as_str()) == id);
+        project.is_some_and(|p| folder::has_worktrees(&p.project))
     }
 
     /// The folded projects and groups, by [`RowKey::ui_key`] (`ui.json` `collapsed_projects`).

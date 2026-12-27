@@ -103,7 +103,8 @@ pub enum Noun {
 #[derive(Debug, Subcommand)]
 pub enum ProjectCmd {
     /// Add a git repository (a path inside it, or inside a linked worktree, adds its main checkout) or, with
-    /// --folder, a plain folder.
+    /// --folder, a plain folder. Where git is missing or too old, every directory is added as a folder: `waits_for` in the
+    /// answer says what it needs to become a git project by itself.
     Add {
         path: String,
         #[arg(long)]

@@ -101,6 +101,7 @@ status reports. Other programs still run in terminals.
 
 - Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
 - The Linux app needs a Vulkan driver and `libxkbcommon-x11`, also on Wayland.
+- Git is optional: every folder can be a project. Worktrees need git 2.31 or newer where the project is (Windows, the distro or the server).
 - Screen contents are not saved: a resumed agent redraws its own history.
 - Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, a chat view, diff review. Deferred past v1: saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
 

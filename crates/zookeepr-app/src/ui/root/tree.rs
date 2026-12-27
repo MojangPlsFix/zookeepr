@@ -103,7 +103,8 @@ impl RootView {
 
     /// A row's `⋯` (AC-TREE-12): the palette of the actions that run on that row now (the tree's cursor is on it).
     fn open_row_actions(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
-        let items = actions::listed_items(row_actions(key), &self.keymap, &|id| self.handles(id, cx));
+        let worktrees = self.projects.read(cx).tree().has_worktrees(key);
+        let items = actions::listed_items(row_actions(key, worktrees), &self.keymap, &|id| self.handles(id, cx));
         if !items.is_empty() {
             self.open_palette(Palette::open(Mode::Commands, items), window, cx);
             self.menu_project = self.projects.read(cx).tree().project_of(key).map(str::to_owned);

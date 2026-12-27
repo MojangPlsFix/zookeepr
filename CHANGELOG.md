@@ -40,6 +40,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Git is no longer needed: any folder can be a project, also on a server without git. Only worktrees need git, and zookeepr says so in plain words.
+- A folder project becomes a git project by itself once you run `git init` there or install git.
+- Adding a folder inside a home folder that is itself a git repository adds that folder, not all of home.
 - The margins around the terminal are smaller, so more text fits.
 - On Linux, terminals started from an SSH session keep running after you log out.
 - A new version no longer raises a system notification; the rail, the settings page and the tray menu show it.
