@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "last": 3,
+  "worktrees": {
+    "w_1a2b3c": [
+      {
+        "id": "n1",
+        "path": "src/lib.rs",
+        "group": "unstaged",
+        "against": "commit",
+        "side": "new",
+        "first": 3,
+        "last": 4,
+        "code": [
+          "fn main() {",
+          "}"
+        ],
+        "text": "why is this empty?",
+        "author": {
+          "by": "user"
+        },
+        "created_ms": 1766412000000,
+        "state": "draft"
+      },
+      {
+        "id": "n3",
+        "path": "src/new.rs",
+        "old_path": "src/old.rs",
+        "group": "branch",
+        "against": {
+          "branch": "main"
+        },
+        "side": "old",
+        "first": 1,
+        "last": 1,
+        "code": [
+          "mod old;"
+        ],
+        "text": "moved because of the cycle",
+        "author": {
+          "by": "agent",
+          "terminal": "t_1",
+          "harness": "claude"
+        },
+        "created_ms": 1766412000001,
+        "state": "sent"
+      }
+    ]
+  }
+}

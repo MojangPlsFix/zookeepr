@@ -10,6 +10,10 @@ use zookeepr_proto::files::{
     ChangesBases, ChangesDiff, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FileDiff, FilesFind, FilesList, Hunk,
     LineKind, Part,
 };
+use zookeepr_proto::notes::{
+    CHANGES_NOTE_ADD, CHANGES_NOTE_EDIT, CHANGES_NOTE_MARK, CHANGES_NOTE_REMOVE, CHANGES_NOTES, NoteAdd, NoteEdit,
+    NoteMark, NoteRemove, NoteState, NotesList, Side,
+};
 
 use super::args::{Call, Plan, to_value};
 use super::env;
@@ -58,6 +62,27 @@ pub enum FilesCmd {
         #[command(flatten)]
         tree: Tree,
     },
+}
+
+/// `PATH:LINE` or `PATH:FIRST-LAST`, lines from 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lines {
+    pub path: String,
+    pub first: u32,
+    pub last: u32,
+}
+
+fn lines(value: &str) -> Result<Lines, String> {
+    let parsed = value.rsplit_once(':').and_then(|(path, range)| {
+        let (first, last) = range.split_once('-').unwrap_or((range, range));
+        let (first, last) = (first.parse().ok()?, last.parse().ok()?);
+        (!path.is_empty() && first >= 1 && last >= first).then(|| Lines {
+            path: path.to_owned(),
+            first,
+            last,
+        })
+    });
+    parsed.ok_or_else(|| "expected PATH:LINE or PATH:FIRST-LAST, lines from 1".into())
 }
 
 /// Paths are those `changes list` prints: from the worktree's root.
@@ -110,6 +135,50 @@ pub enum ChangesCmd {
         /// As for `stage`, among the hunks under `staged`.
         #[arg(long, value_name = "N", value_parser = RangedU64ValueParser::<u32>::new().range(1..))]
         hunk: Vec<u32>,
+        #[command(flatten)]
+        tree: Tree,
+    },
+    /// Leave a note on lines of a changed file. From an agent's terminal it is the agent's note, which the user reads
+    /// beside the diff; anywhere else it is the user's, kept as a draft until he sends it.
+    Note {
+        /// PATH:LINE or PATH:FIRST-LAST, lines from 1, of the file as it is now.
+        #[arg(value_name = "PATH:LINES", value_parser = lines)]
+        at: Lines,
+        #[arg(required = true)]
+        text: Vec<String>,
+        /// The lines are of the file as it was.
+        #[arg(long)]
+        old: bool,
+        /// The note is on the staged change: the lines are of the index (with --old, of the last commit).
+        #[arg(long, conflicts_with = "against")]
+        staged: bool,
+        #[command(flatten)]
+        compare: Compare,
+        #[command(flatten)]
+        tree: Tree,
+    },
+    /// The notes of the worktree with where their lines are now; without `at`, the lines are gone (outdated).
+    Notes {
+        #[command(flatten)]
+        tree: Tree,
+    },
+    /// Change the text of a note; an agent only of its own.
+    NoteEdit {
+        id: String,
+        #[arg(required = true)]
+        text: Vec<String>,
+        #[command(flatten)]
+        tree: Tree,
+    },
+    /// Remove a note; an agent only one of its own.
+    NoteRemove {
+        id: String,
+        #[command(flatten)]
+        tree: Tree,
+    },
+    /// Mark a note as dealt with, after doing what it asks for.
+    NoteDone {
+        id: String,
         #[command(flatten)]
         tree: Tree,
     },
@@ -339,6 +408,63 @@ pub(super) fn changes(cmd: ChangesCmd) -> Plan {
                 worktree: tree.worktree,
             },
         ),
+        ChangesCmd::Note {
+            at,
+            text,
+            old,
+            staged,
+            compare,
+            tree,
+        } => {
+            let against = against(compare);
+            let group = match (&against, staged) {
+                (Against::Commit, true) => ChangeGroup::Staged,
+                (Against::Commit, false) => ChangeGroup::Unstaged,
+                _ => ChangeGroup::Branch,
+            };
+            wire(
+                CHANGES_NOTE_ADD,
+                &NoteAdd {
+                    worktree: tree.worktree,
+                    path: relative(at.path),
+                    group,
+                    against,
+                    side: if old { Side::Old } else { Side::New },
+                    first: at.first,
+                    last: at.last,
+                    text: text.join(" "),
+                },
+            )
+        }
+        ChangesCmd::Notes { tree } => wire(
+            CHANGES_NOTES,
+            &NotesList {
+                worktree: tree.worktree,
+            },
+        ),
+        ChangesCmd::NoteEdit { id, text, tree } => wire(
+            CHANGES_NOTE_EDIT,
+            &NoteEdit {
+                worktree: tree.worktree,
+                id,
+                text: text.join(" "),
+            },
+        ),
+        ChangesCmd::NoteRemove { id, tree } => wire(
+            CHANGES_NOTE_REMOVE,
+            &NoteRemove {
+                worktree: tree.worktree,
+                id,
+            },
+        ),
+        ChangesCmd::NoteDone { id, tree } => wire(
+            CHANGES_NOTE_MARK,
+            &NoteMark {
+                worktree: tree.worktree,
+                id,
+                state: NoteState::Done,
+            },
+        ),
         ChangesCmd::Stage { paths, hunk, tree } => stage(paths, hunk, tree, true),
         ChangesCmd::Unstage { paths, hunk, tree } => stage(paths, hunk, tree, false),
         ChangesCmd::Open {
@@ -481,6 +607,28 @@ mod tests {
         for wrong in ["changes stage", "files open a --line 0", "files open"] {
             let argv = std::iter::once("zookeepr").chain(wrong.split(' '));
             assert!(Cli::try_parse_from(argv).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_note_names_its_lines_and_what_they_are_compared_with() {
+        let params = |argv: &str| match planned(argv) {
+            Plan::Wire(call) => call.params,
+            other => panic!("{argv} planned {other:?}"),
+        };
+        assert_eq!(
+            params("changes note ./a:b:3-7 two words"),
+            json!({"worktree": "current", "path": "a:b", "group": "unstaged", "against": "commit", "side": "new",
+                "first": 3, "last": 7, "text": "two words"})
+        );
+        let old = params("changes note a:3 x --old --against main");
+        assert_eq!(
+            (&old["group"], &old["side"], &old["last"]),
+            (&json!("branch"), &json!("old"), &json!(3))
+        );
+        assert_eq!(params("changes note a:3 x --staged")["group"], "staged");
+        for bad in ["a", "a:0", "a:3-2", ":3", "a:x"] {
+            assert!(lines(bad).is_err(), "{bad}");
         }
     }
 

@@ -37,6 +37,7 @@ use zookeepr_proto::msg::{
     StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ,
     TERMINAL_RESUME, decode_client_msg,
 };
+use zookeepr_proto::notes;
 use zookeepr_proto::notify::{NOTIFY, Notify};
 use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
@@ -82,7 +83,7 @@ mod workspace;
 pub use admission::Admission;
 pub use ask::AskOp;
 pub use errors::ErrorsOp;
-pub use files::FilesOp;
+pub use files::{FilesOp, NoteOp};
 pub use long::LongOp;
 pub use replies::*;
 pub use setup::SetupOp;
@@ -228,7 +229,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 78] = [
+pub const METHODS: [(&str, Method); 85] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -307,6 +308,13 @@ pub const METHODS: [(&str, Method); 78] = [
     (CHANGES_DIFF, Method::Files),
     (CHANGES_BASES, Method::Files),
     (CHANGES_STAGE, Method::Files),
+    (notes::CHANGES_NOTES, Method::Files),
+    (notes::CHANGES_NOTE_ADD, Method::Files),
+    (notes::CHANGES_NOTE_EDIT, Method::Files),
+    (notes::CHANGES_NOTE_REMOVE, Method::Files),
+    (notes::CHANGES_NOTE_MARK, Method::Files),
+    (notes::CHANGES_SEND_NOTES, Method::Files),
+    (notes::CHANGES_EXPLAIN, Method::Files),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).

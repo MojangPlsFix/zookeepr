@@ -65,6 +65,12 @@ More commands:
     zookeepr changes stage|unstage PATH…         whole files or folders into the index or out; no file changes
     zookeepr changes stage|unstage PATH --hunk N      only the Nth block (from 1) that `changes show PATH` lists
     zookeepr changes open [PATH] [--against BRANCH]   show the user what changed
+    zookeepr changes note PATH:LINE[-LAST] TEXT  a short note on lines of a change, shown to the user beside the diff;
+                                          `--old` for lines as they were, `--staged` or `--against B` as in the list
+    zookeepr changes notes                the notes of your worktree with where their lines are now (`at` absent:
+                                          those lines are gone). The user's are what he wants from you
+    zookeepr changes note-done ID         mark a note of the user's done once you have dealt with it
+    zookeepr changes note-edit ID TEXT  |  changes note-remove ID      your own notes only
     zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
     zookeepr project move P PLACE  |  project remove P [--force]
     zookeepr env add user@server [--name N]      add a Linux server and connect it; `user@server:2222` for a port

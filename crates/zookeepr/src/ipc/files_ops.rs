@@ -14,7 +14,10 @@ use zookeepr_proto::files::Against;
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::model::{ProjectKind, Worktree};
 
+use super::hub::ClientId;
 use super::server::Shared;
+
+mod notes;
 use crate::changes;
 use crate::core::dispatch::FilesOp;
 use crate::files;
@@ -83,8 +86,8 @@ fn value<T: Serialize>(answer: T) -> Result<Value, ErrorBody> {
     serde_json::to_value(answer).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))
 }
 
-/// Carries out a `files.*` or `changes.*` request.
-pub(crate) fn perform(shared: &Shared, op: FilesOp, caller: &Caller) -> Result<Value, ErrorBody> {
+/// Carries out a `files.*` or `changes.*` request of connection `client`.
+pub(crate) fn perform(shared: &Shared, client: ClientId, op: FilesOp, caller: &Caller) -> Result<Value, ErrorBody> {
     let run = shared.git.runner();
     let at = |selector: &str| place(shared, selector, caller);
     match op {
@@ -119,6 +122,7 @@ pub(crate) fn perform(shared: &Shared, op: FilesOp, caller: &Caller) -> Result<V
             let at = at(&params.worktree)?;
             value(changes::bases(&at.need_view(&run)?)?)
         }
+        FilesOp::Note(op) => notes::perform(shared, client, op, caller),
         FilesOp::Stage(params) => {
             let at = at(&params.worktree)?;
             let view = at.need_view(&run)?;

@@ -7,6 +7,7 @@ mod list;
 pub mod parse;
 pub mod part;
 pub mod patch;
+mod side;
 mod stage;
 
 use std::fs;
@@ -21,6 +22,7 @@ use self::parse::{Raw, UNMERGED};
 pub use bases::bases;
 pub use diff::diff;
 pub use list::{list, total};
+pub use side::{Sides, content};
 pub use stage::{stage, stage_part};
 
 use crate::files;

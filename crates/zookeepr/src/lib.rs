@@ -13,6 +13,7 @@ pub mod ipc;
 pub mod layout;
 pub mod log;
 pub mod model;
+pub mod notes;
 pub mod pty;
 pub mod resume;
 pub mod serving;

@@ -23,6 +23,9 @@ must_include = [
   "crates/zookeepr/src/changes/parse.rs",
   "crates/zookeepr/src/changes/patch.rs",
   "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
+  "crates/zookeepr/src/notes/book.rs",
+  "crates/zookeepr/src/notes/place.rs",
+  "crates/zookeepr/src/notes/message.rs",
   "crates/zookeepr/src/worktree/**/*.rs",
   "crates/zookeepr/src/cli/**/*.rs",
   "crates/zookeepr-app/src/vm/**/*.rs",
@@ -129,6 +132,9 @@ must_exclude = [
   "crates/zookeepr/src/changes/diff.rs",   # IO shell; the patch is read in changes/patch.rs
   "crates/zookeepr/src/changes/stage.rs",  # IO shell: `git add`/`git reset`
   "crates/zookeepr/src/changes/bases.rs",  # IO shell: `git for-each-ref`
+  "crates/zookeepr/src/changes/side.rs",   # IO shell: one side of a file from git or disk
+  "crates/zookeepr/src/notes/mod.rs",      # module declarations only
+  "crates/zookeepr/src/notes/shelf.rs",    # IO shell: notes.json; rules in notes/book.rs
   "crates/zookeepr/src/ssh_ask/sys.rs",    # IO shell: the socket, a thread per caller, stdio
   "crates/zookeepr/src/skill/sys.rs",      # IO shell: SKILL.md read, write, delete
   "crates/zookeepr/src/usage/shell.rs",    # IO shell: sequences usage/ decisions, publishes, writes usage.json; decisions live in usage/{merge,manual,state,persist}.rs

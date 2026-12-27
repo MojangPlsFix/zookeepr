@@ -53,6 +53,9 @@ crates/zookeepr/src/agent/hooks/**/*.rs
 crates/zookeepr/src/files/path.rs
 # Writes the index: a wrong patch puts lines into a commit that nobody chose.
 crates/zookeepr/src/changes/part.rs
+# Who may change the user's words, and what of a file's text reaches an agent beside them.
+crates/zookeepr/src/notes/book.rs
+crates/zookeepr/src/notes/message.rs
 crates/zookeepr-app/src/vm/ssh_args.rs
 crates/zookeepr-app/src/vm/ssh_deploy.rs
 crates/zookeepr-app/src/vm/trust.rs
