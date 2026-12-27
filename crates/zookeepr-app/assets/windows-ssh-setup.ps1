@@ -42,5 +42,7 @@
         Write-Host 'This PC is in no private network now, so nobody gets in. If the network is yours, set it to private in Settings.'
     }
     Write-Host 'Where you run programs that you do not trust, sign in as a user who is no administrator.'
+    $mark = "$env:ProgramData\ssh\ssh_host_ed25519_key.pub"
+    if (Test-Path $mark) { Write-Host "Your other computer shows this fingerprint when it first connects: $((ssh-keygen -lf $mark).Split(' ')[1])" }
     Write-Host "Ready. Add this server on your other computer: $env:USERNAME@$env:COMPUTERNAME"
 }
