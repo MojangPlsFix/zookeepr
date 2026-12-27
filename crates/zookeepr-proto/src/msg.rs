@@ -686,10 +686,13 @@ pub enum Lost<'a> {
 }
 
 impl TerminalInfo {
-    /// The harness of the agent that runs in it: the record's, or the one of the program that reports its status.
+    /// The harness of the agent that runs in it: the record's, or the one of the program that reports its status. A
+    /// shell's is the record's alone: the status of an agent that ended there stays until somebody saw it.
     pub fn agent(&self) -> Option<&str> {
-        let reported = self.status.as_ref().and_then(|s| s.status.harness.as_deref());
-        self.harness.as_deref().or(reported)
+        let reported = self.status.as_ref().filter(|_| self.kind != TerminalKind::Shell);
+        self.harness
+            .as_deref()
+            .or(reported.and_then(|s| s.status.harness.as_deref()))
     }
 
     /// What does not come back at the next start when its core stops, beside its [`TerminalInfo::jobs`]; `resumes`: that
