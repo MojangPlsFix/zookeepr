@@ -19,11 +19,6 @@ line = "0.14"
 why = "GPUI 0.3.0's Linux backend uses x11rb 0.13; ours is only the tests' input client"
 
 [[held]]
-name = "zbus"
-line = "6"
-why = "accesskit_unix 0.22, ashpd 0.13 and atspi use zbus 5: the app would hold two D-Bus stacks"
-
-[[held]]
 name = "just"
 line = "1.60"
 why = "install-action 2.91.5, the newest that is old enough, has no checksum for it"
@@ -32,3 +27,16 @@ why = "install-action 2.91.5, the newest that is old enough, has no checksum for
 name = "sccache"
 line = "0.22"
 why = "install-action 2.91.5, the newest that is old enough, has no checksum for it"
+
+# Taken before it was `global-min-publish-age` old, which only the fix of a named flaw may be, after its diff was read. Until
+# then a bare `cargo update` stops at it (`cargo update <crate>` works for the others), and the check says when to remove this.
+
+[[early]]
+name = "zbus"
+version = "6.9.0"
+why = "RUSTSEC-2026-0724: one message with an unknown header field cut our tray and notifications off; 6.8 to 6.9 is that fix and one small addition"
+
+[[early]]
+name = "zbus_macros"
+version = "6.9.0"
+why = "zbus 6.9.0 needs it; the same code as 6.8.0"

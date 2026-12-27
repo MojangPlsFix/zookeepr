@@ -3082,7 +3082,20 @@ speed", AC-BUILD-25.)
 
 - **A new major is not taken for its number.** It stays out if the tree would then hold a second version of the crate, or if a program grows by
   it. The reason stands in `ci/deps-held.toml`; `just deps-check` lists it beside the version and says when an entry holds nothing back.
-- Out for this: `jiff` 1, `windows` 0.101, `x11rb` 0.14 (GPUI 0.3.0 uses the older line of each) and `zbus` 6 (accesskit, ashpd and atspi
-  use 5). They come with the next GPUI.
+- Out for this: `jiff` 1, `windows` 0.101 and `x11rb` 0.14: GPUI 0.3.0 uses the older line of each. They come with the next GPUI. `zbus` 6 is in
+  all the same, for a fix (next section).
 - In: `miniz_oxide` 0.9 and `windows-sys` 0.101, whose lines were in the tree already. Their older lines stay for `png` and for `rustix`
   and others.
+
+## A second D-Bus library for a fix (agent, 2026-12-27)
+
+- **RUSTSEC-2026-0724**: zbus before 6.9.0 stops reading at a message with an unknown header field, so any program of the same user can cut
+  another off the bus. No data and no rights are at risk. Without the bus our tray icon ignores clicks and no notification appears until
+  the app is started again.
+- **Our own use is on zbus 6.9.0**, one day after its release and against the seven days: only the fix of a named flaw may be taken early,
+  after its diff was read, and it stands in `ci/deps-held.toml` until it is old enough. A bare `cargo update` stops at it until 2027-01-02;
+  `cargo update <crate>` works.
+- **zbus 5 stays beside it** for GPUI's accesskit, atspi and ashpd: screen readers, the desktop's dark mode, file dialogs. There is no 5.x with the
+  fix. `deny.toml` ignores the advisory for them with that reason, to be looked at again by 2027-01-31. A fork was not made.
+- **It costs 0.8 MB in the Linux app**, which had 0.8 left. The code for Wayland and X11 messages is now built for size too, and 0.05 MB are left.
+- zbus 6 has no blocking calls any more: ours go through `zbus::block_on`, and a helper thread of zbus serves the tray's calls while nobody is in there.

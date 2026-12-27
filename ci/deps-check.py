@@ -7,7 +7,8 @@
 Covers the direct crates (vendored ones included), what `cargo update` would change in Cargo.lock, the Rust toolchain,
 Zig, libghostty-vt, ConPTY, the bundled fonts, the GitHub Actions, the pinned CI tools and the CI images with their
 pinned git and shells. A release younger than `global-min-publish-age` (.cargo/config.toml) is listed as waiting and
-is not to be taken yet; one that ci/deps-held.toml holds back is listed with its reason. It changes nothing and exits 0 whatever it lists; it fails when a source cannot be read.
+is not to be taken yet; one that ci/deps-held.toml holds back, or that was
+taken early, is listed with its reason. It changes nothing and exits 0 whatever it lists; it fails when a source cannot be read.
 Needs the network, cargo and `gh` signed in.
 """
 import json
@@ -137,10 +138,15 @@ def direct_crates(root: Path) -> list[tuple[str, str]]:
     return sorted({(packages[i]["name"], packages[i]["version"]) for i in ids - members})
 
 
-def lock_changes(root: Path) -> list[str]:
-    """What `cargo update` would change now: compatible updates, and locked versions that are still too young."""
+def lock_changes(root: Path, early: set[str]) -> list[str]:
+    """What `cargo update` would change now: compatible updates, and locked versions that are still too young. The crates
+    of `early` are left as they are: a manifest asks for them, and cargo takes back no version that is too young."""
+    specs = []
+    if early:
+        locked = tomllib.loads(read(root, "Cargo.lock"))["package"]
+        specs = [f"{p['name']}@{p['version']}" for p in locked if "source" in p and p["name"] not in early]
     out = subprocess.run(
-        ["cargo", "update", "--dry-run", "--color", "never"], cwd=root, capture_output=True, text=True, check=True
+        ["cargo", "update", "--dry-run", "--color", "never", *specs], cwd=root, capture_output=True, text=True, check=True
     )
     verbs = ("Updating ", "Downgrading ", "Adding ", "Removing ")
     return [
@@ -241,9 +247,11 @@ def report(root: Path) -> None:
     wanted = pins(root)
     with ThreadPoolExecutor(8) as pool:
         released = list(pool.map(lambda p: p[4](), wanted))
-    held = tomllib.loads(read(root, "ci/deps-held.toml"))["held"]
+    kept = tomllib.loads(read(root, "ci/deps-held.toml"))
+    held, early = kept.get("held", []), kept.get("early", [])
     idle = {(h["name"], h["line"]) for h in held}
     rows, waiting, back, current = [], [], [], 0
+    fresh = {e["name"]: dict(crate_versions(e["name"]))[e["version"]] + age > now for e in early}
     for (area, name, pinned, cargo, _), versions in zip(wanted, released):
         for h in (h for h in held if h["name"] == name):
             versions, newest = split_held(versions, pinned, [h["line"]])
@@ -273,8 +281,14 @@ def report(root: Path) -> None:
     table("Held back (ci/deps-held.toml)", back)
     for name, line in sorted(idle):
         print(f"  {name} {line} holds nothing back any more: remove it from ci/deps-held.toml")
+    if early:
+        print("\nTaken early (ci/deps-held.toml)")
+    for e in early:
+        print(f"  {e['name']} {e['version']}  {e['why']}")
+        if not fresh[e["name"]]:
+            print("    old enough now: remove it from ci/deps-held.toml")
     print("\nCargo.lock, what `cargo update` would change (compatible versions; a downgrade is a locked one too young):")
-    for line in lock_changes(root) or ["nothing"]:
+    for line in lock_changes(root, {name for name, is_fresh in fresh.items() if is_fresh}) or ["nothing"]:
         print("  " + line)
     print(f"\n{current} of {len(wanted)} pins have nothing newer.")
 

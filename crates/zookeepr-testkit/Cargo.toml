@@ -36,9 +36,9 @@ rustix = { version = "1.1", features = ["fs", "net", "process", "pty", "termios"
 signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 
 # `FakeSessionBus` (`src/bus.rs`, testing/E2E.md §2.1): the fake StatusNotifierWatcher and the tray-menu clicks on a
-# private session bus, blocking (no async runtime); the same zbus and features as the app's tray (already in the tree).
+# private session bus, through `zbus::block_on` (no async runtime); the same zbus and features as the app's tray.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 # `zk-probe`'s Windows console (`src/probe/windows.rs`): console modes, key-event reads under a deadline and raw
 # writes; the kit's process table, identity, termination, socket files and named pipes (`src/sys_windows.rs`); the

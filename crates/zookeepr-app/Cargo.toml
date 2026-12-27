@@ -15,7 +15,7 @@ default = ["gui"]
 # The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
 # gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
 # (`.cargo/mutants.toml`).
-gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:zbus", "dep:windows", "dep:rustix"]
+gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:rustix"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:gpui_platform_windows"]
@@ -97,9 +97,11 @@ futures = { version = "0.3.34", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # UI harness (`ui-test` only): the embedded-fonts-only text system (`new_without_system_fonts`, TEST-PLAN §1.2 rule 1).
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"], optional = true }
-# The StatusNotifierItem tray (M1.U23, `tray_sys/linux.rs`) in blocking mode: already in the tree through GPUI's
-# accesskit (same version, same `async-io` executor); `ksni` was not taken because it pulls tokio by default.
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"], optional = true }
+# The StatusNotifierItem tray (M1.U23, `tray_sys/linux.rs`) and the notifications, through `zbus::block_on`. A second zbus
+# beside the 5 of GPUI's accesskit and ashpd, for the fix of RUSTSEC-2026-0724 (DECISIONS "A second D-Bus library for a fix").
+# `ksni` was not taken because it pulls tokio by default. `futures-lite` (in the tree already): the next item of zbus's stream.
+futures-lite = { version = "2", default-features = false, optional = true }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"], optional = true }
 # `watch_sys.rs`: inotify, so a saved `config.toml` applies while the window has focus. Already in the tree (the core
 # and GPUI use this version), so nothing new is vendored; `notify` would add a crate family for one folder.
 # `wake_sys.rs` too: a timer the kernel cancels when the wall clock jumps after a suspend (`time`) and the netlink

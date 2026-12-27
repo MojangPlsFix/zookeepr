@@ -28,9 +28,10 @@ ROOT = Path(__file__).resolve().parent.parent
 WHOLE = ("ci/mutants-critical.txt", "ci/mutants-weekly.txt")
 CONFIG = ROOT / ".cargo/mutants.toml"
 
-# Seconds of one of two workers on a hosted runner: per mutant, and for a crate's first build in a shard. Only the ratios matter.
-SECONDS = {"zookeepr": 12, "zookeepr-app": 9, "zookeepr-proto": 4}
-FIRST_BUILD = {"zookeepr": 420, "zookeepr-app": 300, "zookeepr-proto": 60}
+# Seconds of one of four workers on a hosted runner (run 52108335417): per mutant, and for a crate's first build in a shard. Only
+# the ratios matter.
+SECONDS = {"zookeepr": 20, "zookeepr-app": 19, "zookeepr-proto": 9}
+FIRST_BUILD = {"zookeepr": 600, "zookeepr-app": 600, "zookeepr-proto": 200}
 
 
 def glob_regex(glob: str) -> str:

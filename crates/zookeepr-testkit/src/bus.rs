@@ -14,9 +14,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use zbus::blocking::{Connection, connection};
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedValue, Structure, Value};
+use zbus::{Connection, OwnedVariant, Structure, Variant, connection};
 
 use crate::Must;
 
@@ -77,7 +76,7 @@ impl Notifications {
         summary: &str,
         body: &str,
         actions: Vec<String>,
-        _hints: HashMap<String, OwnedValue>,
+        _hints: HashMap<String, OwnedVariant>,
         _expire_timeout: i32,
     ) -> u32 {
         let id = {
@@ -154,13 +153,13 @@ impl Watcher {
 
 /// Sends `org.freedesktop.Notifications.ActionInvoked(id, action)` from `conn` at `path`.
 fn emit_action(conn: &Connection, path: &str, id: u32, action: &str) {
-    conn.emit_signal(
+    zbus::block_on(conn.emit_signal(
         None::<()>,
         path,
         "org.freedesktop.Notifications",
         "ActionInvoked",
         &(id, action),
-    )
+    ))
     .must("ActionInvoked");
 }
 
@@ -180,8 +179,7 @@ impl FakeSessionBus {
             .read_line(&mut line)
             .must("the bus address");
         let address = line.trim().to_owned();
-        let client = connection::Builder::address(address.as_str())
-            .and_then(|b| b.build())
+        let client = zbus::block_on(connection::Builder::address(address.as_str()).build())
             .must("a client connection to the private bus");
         let notified = Arc::<Mutex<Vec<NotifyCall>>>::default();
         let knobs = Arc::new(ServerKnobs {
@@ -193,10 +191,10 @@ impl FakeSessionBus {
             knobs: knobs.clone(),
         };
         let notifications = connection::Builder::address(address.as_str())
-            .and_then(|b| b.serve_at("/org/freedesktop/Notifications", server))
-            .and_then(|b| b.name("org.freedesktop.Notifications"))
-            .and_then(|b| b.build())
-            .must("the fake notification server");
+            .serve_at("/org/freedesktop/Notifications", server)
+            .name("org.freedesktop.Notifications")
+            .build();
+        let notifications = zbus::block_on(notifications).must("the fake notification server");
         let mut bus = FakeSessionBus {
             child,
             address,
@@ -229,10 +227,10 @@ impl FakeSessionBus {
             items: self.items.clone(),
         };
         let conn = connection::Builder::address(self.address.as_str())
-            .and_then(|b| b.serve_at("/StatusNotifierWatcher", watcher))
-            .and_then(|b| b.name("org.kde.StatusNotifierWatcher"))
-            .and_then(|b| b.build())
-            .must("the fake StatusNotifierWatcher");
+            .serve_at("/StatusNotifierWatcher", watcher)
+            .name("org.kde.StatusNotifierWatcher")
+            .build();
+        let conn = zbus::block_on(conn).must("the fake StatusNotifierWatcher");
         self.watcher = Some(conn);
     }
 
@@ -260,9 +258,8 @@ impl FakeSessionBus {
     /// Another peer on the bus (not the notification server) sends `ActionInvoked(id, action)` from the service's
     /// object path.
     pub fn invoke_action_from_peer(&self, id: u32, action: &str) {
-        let peer = connection::Builder::address(self.address.as_str())
-            .and_then(|b| b.build())
-            .must("a peer connection");
+        let peer =
+            zbus::block_on(connection::Builder::address(self.address.as_str()).build()).must("a peer connection");
         emit_action(&peer, "/org/freedesktop/Notifications", id, action);
     }
 
@@ -293,29 +290,31 @@ impl FakeSessionBus {
 
     /// Whether `name` (an item's bus name) has an owner: false once the app removed its icon.
     pub fn has_owner(&self, name: &str) -> bool {
-        let dbus = zbus::blocking::fdo::DBusProxy::new(&self.client).must("the bus proxy");
         let name = zbus::names::BusName::try_from(name).must("a bus name");
-        dbus.name_has_owner(name).unwrap_or(false)
+        zbus::block_on(async {
+            let dbus = zbus::fdo::DBusProxy::new(&self.client).await.must("the bus proxy");
+            dbus.name_has_owner(name).await.unwrap_or(false)
+        })
     }
 
     /// The menu of item `name`, top to bottom: `(id, label)`, a separator's label being `None`.
     pub fn menu(&self, name: &str) -> Vec<(i32, Option<String>)> {
-        type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+        type Node = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
         let (_, (_, _, children)): (u32, Node) = self
-            .client
-            .call_method(
-                Some(name),
+            .call(
+                name,
                 "/MenuBar",
-                Some(MENU),
+                MENU,
                 "GetLayout",
                 &(0i32, -1i32, Vec::<String>::new()),
             )
-            .and_then(|reply| reply.body().deserialize())
+            .body()
+            .deserialize()
             .must("GetLayout");
         children
             .into_iter()
             .map(|child| {
-                let structure: Structure<'_> = Value::from(child).try_into().must("a menu node");
+                let structure: Structure<'_> = Variant::from(child).try_into().must("a menu node");
                 let (id, props, _): Node = structure.try_into().must("a menu node");
                 let label = props
                     .get("label")
@@ -334,22 +333,26 @@ impl FakeSessionBus {
             .iter()
             .find(|(_, l)| l.as_deref() == Some(label))
             .must(format!("no menu row {label:?} in {menu:?}"));
-        self.client
-            .call_method(
-                Some(name),
-                "/MenuBar",
-                Some(MENU),
-                "Event",
-                &(*id, "clicked", Value::from(0i32), 0u32),
-            )
-            .must("menu Event");
+        self.call(
+            name,
+            "/MenuBar",
+            MENU,
+            "Event",
+            &(*id, "clicked", Variant::from(0i32), 0u32),
+        );
     }
 
     /// A left click on the icon of item `name` (`Activate`).
     pub fn activate(&self, name: &str) {
-        self.client
-            .call_method(Some(name), "/StatusNotifierItem", Some(ITEM), "Activate", &(0i32, 0i32))
-            .must("Activate");
+        self.call(name, "/StatusNotifierItem", ITEM, "Activate", &(0i32, 0i32));
+    }
+
+    /// The app's reply to one call on item `name`.
+    fn call<B>(&self, name: &str, path: &str, interface: &str, method: &str, body: &B) -> zbus::Message
+    where
+        B: zbus::export::serde::Serialize + zbus::DynamicType,
+    {
+        zbus::block_on(self.client.call_method(Some(name), path, Some(interface), method, body)).must(method)
     }
 }
 
