@@ -263,7 +263,8 @@ impl Git {
     /// dropped. Checked under the model lock, which that listing is applied under too.
     fn apply(&self, shared: &Shared, root: &str, outcome: &Outcome, asked: u64) {
         let facts = list::facts(outcome, shared.clock.wall_ms());
-        let selected = shared.hub.focused_worktrees();
+        // A number on screen stays on screen; only a focused window has it counted.
+        let (shown, focused) = (shared.hub.visible_worktrees(), shared.hub.focused_worktrees());
         let mut to_count = Vec::new();
         let mut guard = shared.projects.lock();
         let Some(model) = guard.as_mut() else { return };
@@ -305,7 +306,7 @@ impl Git {
             let Ok(path) = normalize(style, &path) else { continue };
             let wt = worktree_id(&env, &EnvPath(path.clone()));
             if let Some(status) = &mut status
-                && selected.contains(&wt)
+                && shown.contains(&wt)
                 && lines::dirty(status)
                 && self.counts_lines(root)
             {
@@ -314,7 +315,9 @@ impl Git {
                     .workspace()
                     .worktree_status(wt.as_str())
                     .and_then(|before| before.lines);
-                to_count.push((wt.clone(), path));
+                if focused.contains(&wt) {
+                    to_count.push((wt.clone(), path));
+                }
             }
             // A worktree the model does not know (listing failed or raced) keeps nothing.
             if let Ok(done) = model.set_worktree_status(wt.as_str(), status) {
