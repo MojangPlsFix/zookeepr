@@ -159,7 +159,7 @@ fn with_an_old_git_a_repository_is_a_folder() {
 fn a_folder_in_a_home_that_is_a_repository_is_itself() {
     for builder in [Instance::builder().git_shim(), Instance::builder().without_git()] {
         let inst = git_fixture::serve(builder);
-        let (home, notes) = (inst.path("home"), inst.path("home/notes"));
+        let (home, notes) = (inst.path("home"), inst.path("home").join("notes"));
         fs::create_dir_all(&notes).unwrap();
         git_fixture::git(&home, &home, &["init", "-q"]);
         let git = inst
