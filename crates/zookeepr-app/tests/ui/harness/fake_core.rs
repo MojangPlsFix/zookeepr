@@ -275,12 +275,12 @@ impl FakeCore {
     }
 
     /// Every case begins with the changed lines counted, whether or not its window or that of the case before has the
-    /// focus.
-    fn count_lines(&self) {
+    /// focus. What is returned keeps the count until the case's own window shows the worktree.
+    fn count_lines(&self) -> Option<Client> {
         let core = self.selected_core();
-        if !core.dirty.is_empty() {
-            Client::count_lines(&core.launch, core.home.join("state/core.log"), &core.dirty);
-        }
+        let log = core.home.join("state/core.log");
+        let current = core.expect.current.as_deref();
+        (!core.dirty.is_empty()).then(|| Client::count_lines(&core.launch, log, &core.dirty, current))
     }
 }
 
@@ -316,7 +316,7 @@ pub fn connect(driver: &mut Driver, base: &str) {
     if let (_, Some(scenario)) = split_key(base) {
         super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));
     }
-    super::report::untimed(|| core.count_lines());
+    let counted = super::report::untimed(|| core.count_lines());
     let specs = core.specs();
     let root = driver
         .cx
@@ -362,6 +362,7 @@ pub fn connect(driver: &mut Driver, base: &str) {
         _turn: turn,
     });
     settle(driver);
+    drop(counted);
     show_usage(driver);
 }
 

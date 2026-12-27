@@ -68,8 +68,9 @@ impl Client {
     }
 
     /// Has the core count the changed lines of `worktrees` that have no count: it counts the one selected in a focused
-    /// window, so each is, for a moment, in one that is not there.
-    pub(super) fn count_lines(launch: &Launch, log: PathBuf, worktrees: &[String]) {
+    /// window, so each is, for a moment, in one that is not there. That one shows `current` until it is dropped: the
+    /// core forgets the count of a worktree no window shows.
+    pub(super) fn count_lines(launch: &Launch, log: PathBuf, worktrees: &[String], current: Option<&str>) -> Client {
         let mut app = Client::open_as(Role::App, launch, log);
         for id in worktrees {
             let start = Instant::now();
@@ -85,6 +86,11 @@ impl Client {
                 std::thread::sleep(POLL);
             }
         }
+        app.call(
+            "app.view",
+            json!({ "visible": true, "focused": false, "selected_worktree": current }),
+        );
+        app
     }
 
     fn counted(&mut self, worktree: &str) -> bool {
