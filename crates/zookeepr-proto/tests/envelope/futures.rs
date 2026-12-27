@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use zookeepr_proto::agent::{Agent, AgentList, AgentSpawned, AgentWait};
 use zookeepr_proto::app_ask::{AppAsk, EnvRow, UpdateChecked};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::files::{Changes, ChangesList, FileContent, FileDiff, FileEntries};
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Hello, Refused, Welcome};
 use zookeepr_proto::linger::LingerResult;
@@ -18,6 +19,7 @@ use zookeepr_proto::msg::{DaemonMsg, Event, Reply, Settings, StatusResult, Termi
 use zookeepr_proto::picture::PicturePart;
 use zookeepr_proto::setup::{SetupAnswer, SetupStatus};
 use zookeepr_proto::skill::{SkillParams, SkillStatus};
+use zookeepr_proto::terminal::TerminalWaited;
 use zookeepr_proto::update::{AgentUpdated, AgentVersions, SessionUpdate, SessionUpdateParams};
 use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
 use zookeepr_proto::worktree::WorktreeRemoved;
@@ -176,6 +178,10 @@ fn table() -> Vec<Message> {
         ),
         message::<AgentList>(json!({"state":"idle"}), &[("Shown", "/state")]),
         message::<AgentWait>(json!({"ids":["t_1"],"until":"turn-end"}), &[("Until", "/until")]),
+        message::<TerminalWaited>(
+            json!({"terminal":"t_1","reason":"exit","timed_out":false}),
+            &[("WaitedFor", "/reason")],
+        ),
         message::<ProjectView>(
             json!({"env":"native","id":"p_1","name":"z","root":"/z","kind":"git","order":0,"icon":{"nf":"U+F000"},
                 "groups":[{"name":"g","icon":{"image":"/i.png"}}]}),
@@ -246,6 +252,29 @@ fn table() -> Vec<Message> {
             json!({"op":"start","harnesses":[{"harness":"x","round":1}]}),
             &[("SessionUpdateOp", "/op")],
         ),
+        message::<FileEntries>(
+            json!({"entries":[{"name":"a","kind":"file"}]}),
+            &[("EntryKind", "/entries/0/kind")],
+        ),
+        message::<FileContent>(json!({"kind":"binary","size":1}), &[("FileContent", "/kind")]),
+        message::<ChangesList>(
+            json!({"worktree":"w","against":{"branch":"main"}}),
+            &[("Against", "/against")],
+        ),
+        message::<Changes>(
+            json!({"files":[{"group":"staged","path":"a","kind":"added","endings":["lf","crlf"]}]}),
+            &[
+                ("ChangeGroup", "/files/0/group"),
+                ("ChangeKind", "/files/0/kind"),
+                ("LineEnding", "/files/0/endings/0"),
+                ("LineEnding", "/files/0/endings/1"),
+            ],
+        ),
+        message::<FileDiff>(
+            json!({"id":{"group":"staged","path":"a"},
+                "hunks":[{"old_start":1,"new_start":1,"lines":[{"kind":"same","text":"x"}]}]}),
+            &[("LineKind", "/hunks/0/lines/0/kind")],
+        ),
         message::<AppAsk>(json!({"op":{"do":"env_list"}}), &[("AppOp", "/op/do")]),
         event(
             json!({"ev":"app.asked","seq":1,"ask":1,"op":{"do":"env_list"}}),
@@ -281,7 +310,7 @@ fn a_future_value_in_every_enum_position_still_decodes() {
         for (name, pointer) in positions {
             // The variants that carry data may arrive as a map too.
             let mut futures = vec![json!("zz_future")];
-            if matches!(name, "Icon" | "WinKind") {
+            if matches!(name, "Icon" | "WinKind" | "Against") {
                 futures.push(json!({"zz_future": {"n": 1}}));
             }
             for future in futures {

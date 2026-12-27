@@ -66,6 +66,7 @@ impl Range {
                 range(ChangeGroup::Unstaged, None),
             ],
             Against::Branch(branch) => vec![range(ChangeGroup::Branch, Some(base(view, branch)?))],
+            Against::Unknown(_) => return Err(unknown_against()),
         })
     }
 
@@ -161,6 +162,11 @@ fn new_lines(view: &View<'_>, rel: &str, cap: usize, bytes: &mut Vec<u8>) -> Opt
         }
         New::Text { cut: true } | New::Binary | New::Nothing => None,
     }
+}
+
+/// A comparison only a newer build knows.
+pub(crate) fn unknown_against() -> ErrorBody {
+    ErrorBody::bad_request("this core cannot compare with that: it is older than the one asking")
 }
 
 /// `changes.diff` asked for a group that `against` has not.

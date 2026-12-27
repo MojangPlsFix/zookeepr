@@ -246,7 +246,8 @@ pub fn list(view: &View<'_>, against: &Against, ignore_spacing: bool) -> Result<
             entries.retain(|(change, open)| *open != Open::Conflict || change.group == ChangeGroup::Unstaged);
             more |= add_untracked(view, ChangeGroup::Unstaged, &mut entries)?;
         }
-        Against::Branch(_) => {
+        // A branch: the ranges of anything else were refused.
+        _ => {
             more |= add_untracked(view, ChangeGroup::Branch, &mut entries)?;
             let (unmerged, _) = view.read(&["ls-files", "-u", "-z"])?;
             let unmerged: HashSet<&str> = unmerged

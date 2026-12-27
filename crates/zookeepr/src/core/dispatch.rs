@@ -35,15 +35,15 @@ use zookeepr_proto::msg::{
     APP_ACTIVATE, APP_VIEW, Activate, AppView, BadMessage, CORE_RESUME_ALL, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
     Display, EVENTS_SUBSCRIBE, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller,
     StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ,
-    TERMINAL_RESUME, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
+    TERMINAL_RESUME, decode_client_msg,
 };
 use zookeepr_proto::notify::{NOTIFY, Notify};
-use zookeepr_proto::picture::{TERMINAL_PICTURE, TerminalPicture};
+use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_DETACHED, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_UPDATE, TerminalClose,
-    TerminalNewAt, TerminalPutFile, TerminalPutPart, TerminalScope, TerminalSend, TerminalUpdate,
+    TERMINAL_DETACHED, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_SEND_KEY, TERMINAL_UPDATE,
+    TERMINAL_WAIT, TerminalNewAt, TerminalScope,
 };
 use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
@@ -76,6 +76,7 @@ mod replies;
 mod report;
 mod setup;
 mod stop;
+mod term_op;
 mod usage;
 mod workspace;
 pub use admission::Admission;
@@ -86,6 +87,7 @@ pub use long::LongOp;
 pub use replies::*;
 pub use setup::SetupOp;
 pub use stop::StopKind;
+pub use term_op::TermOp;
 pub use usage::UsageOp;
 pub use workspace::ProjectOp;
 
@@ -170,6 +172,8 @@ pub enum Method {
     TerminalAttach,
     TerminalUpdate,
     TerminalSend,
+    TerminalSendKey,
+    TerminalWait,
     TerminalPutFile,
     TerminalPutPart,
     TerminalPicture,
@@ -224,7 +228,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 76] = [
+pub const METHODS: [(&str, Method); 78] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -245,6 +249,8 @@ pub const METHODS: [(&str, Method); 76] = [
     (TERMINAL_ATTACH, Method::TerminalAttach),
     (TERMINAL_UPDATE, Method::TerminalUpdate),
     (TERMINAL_SEND, Method::TerminalSend),
+    (TERMINAL_SEND_KEY, Method::TerminalSendKey),
+    (TERMINAL_WAIT, Method::TerminalWait),
     (TERMINAL_PUT_FILE, Method::TerminalPutFile),
     (TERMINAL_PUT_PART, Method::TerminalPutPart),
     (TERMINAL_PICTURE, Method::TerminalPicture),
@@ -378,52 +384,6 @@ pub struct Ctx<'a> {
 pub enum Outbound {
     Handshake(Handshake),
     Response(Response),
-}
-
-/// A decoded `terminal.*` request for the terminal registry. Selectors (`terminal.new --worktree`,
-/// `terminal.list`'s scope) resolve against the connection's `hello` caller.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TermOp {
-    New {
-        params: TerminalNew,
-        by: Creator,
-        /// A worktree selector to start in, resolved against `caller`.
-        worktree: Option<String>,
-        caller: Caller,
-    },
-    List(TerminalScope, Caller),
-    Detached,
-    Read(TerminalRead),
-    Kill(TerminalTarget),
-    Close(TerminalClose),
-    Send(TerminalSend),
-    PutFile(TerminalPutFile),
-    PutPart(TerminalPutPart),
-    Picture(TerminalPicture),
-    /// `agent.spawn` by `by`; selectors resolve against `caller`.
-    Spawn {
-        params: AgentSpawn,
-        by: Creator,
-        caller: Caller,
-    },
-    /// `agent.list`; the scope's selectors resolve against `caller`.
-    AgentList(AgentList, Caller),
-    /// `agent.send`: `terminal.send` for agents.
-    AgentSend(TerminalSend),
-    /// `agent.output`: `terminal.read` for agents.
-    AgentOutput(TerminalRead),
-    /// `agent.wait --until turn-end`.
-    AgentWait(AgentWait),
-    /// `agent.mark_unread`.
-    MarkUnread(TerminalTarget),
-    Attach(TerminalAttach),
-    Update(TerminalUpdate),
-    /// `terminal.resume`.
-    Resume(TerminalTarget),
-    /// `core.resume_all`.
-    ResumeAll,
-    /// `core.linger`.
-    Linger,
 }
 
 /// What the IO shell does with a decided message.
@@ -699,6 +659,8 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(err) => send(req.id, Err(err)),
         },
         Method::TerminalSend => terminal(req, TermOp::Send),
+        Method::TerminalSendKey => terminal(req, TermOp::SendKey),
+        Method::TerminalWait => terminal(req, TermOp::Wait),
         Method::TerminalPutFile => terminal(req, TermOp::PutFile),
         Method::TerminalPutPart => terminal(req, TermOp::PutPart),
         Method::TerminalPicture => terminal(req, TermOp::Picture),

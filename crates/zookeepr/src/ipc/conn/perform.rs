@@ -21,7 +21,7 @@ use crate::core::fs_complete;
 use crate::core::list_order::{List, RecordReply};
 use crate::ipc::hub::{ClientId, Work};
 use crate::ipc::server::Shared;
-use crate::ipc::{agent_ops, agent_update, agent_verbs, files_ops, fs_list, term_ops};
+use crate::ipc::{agent_ops, agent_update, agent_verbs, files_ops, fs_list, term_ops, term_waits};
 use crate::term::attach::Outlet;
 
 fn reply(queue: &ClientQueue, response: Response) -> bool {
@@ -313,8 +313,20 @@ fn terminal(
             drop(work);
             shared.reply_record(id, RecordReply::SpawnedAgent, spawned, None);
         }),
+        // Off the reader: a message waits while the user has an unfinished line there.
         TermOp::Send(params) => offload((id, request), queue, shared, work, move |shared| {
-            result(request, term_ops::send(shared, &params))
+            let app = role == Some(Role::App);
+            let sent = term_waits::deliver(shared, id, &params.id, || term_ops::send(shared, &params, app));
+            result(request, sent)
+        }),
+        TermOp::SendKey(params) => offload((id, request), queue, shared, work, move |shared| {
+            let app = role == Some(Role::App);
+            let sent = term_waits::deliver(shared, id, &params.id, || term_ops::send_key(shared, &params, app));
+            result(request, sent)
+        }),
+        // Off the reader, as `agent wait`.
+        TermOp::Wait(params) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, term_waits::wait(shared, id, &params))
         }),
         // Off the reader: up to 8 MiB decoded and written.
         TermOp::PutFile(params) => offload((id, request), queue, shared, work, move |shared| {
@@ -337,7 +349,9 @@ fn terminal(
             })
         }
         TermOp::AgentSend(params) => offload((id, request), queue, shared, work, move |shared| {
-            result(request, agent_verbs::send(shared, &params))
+            let app = role == Some(Role::App);
+            let sent = term_waits::deliver(shared, id, &params.id, || agent_verbs::send(shared, &params, app));
+            result(request, sent)
         }),
         TermOp::AgentOutput(params) => reply(queue, result(request, agent_verbs::output(shared, &params))),
         // Off the reader: a waiter blocks until the turn ends, its timeout or its client leaves.

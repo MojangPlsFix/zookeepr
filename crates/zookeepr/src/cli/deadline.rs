@@ -9,6 +9,7 @@ use zookeepr_proto::app_ask::{APP_ASK, ASK_TIMEOUT_MAX_S};
 use zookeepr_proto::files::{
     CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_LIST, FILES_READ,
 };
+use zookeepr_proto::terminal::SEND_HOLD_S;
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 
 use super::args::{Call, WAIT_TIMEOUT_S};
@@ -30,7 +31,7 @@ const LOOKUP: Duration = Duration::from_secs(120);
 
 /// The CLI deadline of `call`. `worktree create`: fetch 10 s + add 600 s and margin; `worktree remove`: dirty check
 /// 30 s + terminal exit 10 s + remove 600 s + branch 10 s and margin; `core restart` 30 s; `agent wait`: its
-/// `--timeout` (at most the daemon's cap) + 5 s.
+/// `--timeout` (at most the daemon's cap) + 5 s, as `terminal wait`; a send: the longest wait for the user's line + 10 s.
 pub fn deadline_for(call: &Call) -> Duration {
     match call.method {
         "worktree.create" => Duration::from_secs(900),
@@ -40,7 +41,9 @@ pub fn deadline_for(call: &Call) -> Duration {
         // The login shell, then git for at most 30 s, and after a stage the status.
         FILES_LIST | FILES_READ | FILES_FIND | CHANGES_LIST | CHANGES_DIFF | CHANGES_BASES | CHANGES_STAGE => LOOKUP,
         "core.restart" => Duration::from_secs(30),
-        "agent.wait" => {
+        // A message waits for the line the user is typing.
+        "terminal.send" | "terminal.send_key" | "agent.send" => Duration::from_secs(SEND_HOLD_S) + DEFAULT_DEADLINE,
+        "agent.wait" | "terminal.wait" => {
             let wait = call.params["timeout_s"].as_u64().unwrap_or(WAIT_TIMEOUT_S);
             Duration::from_secs(wait.min(WAIT_TIMEOUT_MAX_S) + 5)
         }

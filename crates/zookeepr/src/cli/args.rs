@@ -13,7 +13,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
 use zookeepr_proto::msg::TERMINAL_NEW;
-use zookeepr_proto::terminal::TERMINAL_UPDATE;
+use zookeepr_proto::terminal::{TERMINAL_SEND_KEY, TERMINAL_UPDATE, TERMINAL_WAIT};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS, UpdateParams, VersionsParams};
 use zookeepr_proto::workspace::{
     PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_UPDATE, ProjectAdd, ProjectRemove, WORKTREE_UPDATE,
@@ -266,7 +266,7 @@ pub struct SendArgs {
     /// Do not press Enter after the text.
     #[arg(long)]
     pub no_enter: bool,
-    /// Send even to a blocked agent.
+    /// Send at once: even to a blocked agent, or while the user has an unfinished line there.
     #[arg(long)]
     pub force: bool,
 }
@@ -294,6 +294,25 @@ pub enum TerminalCmd {
     },
     /// Type text into a terminal (bracketed paste), then Enter.
     Send(SendArgs),
+    /// Press keys in a terminal, as the program there reads them: ctrl+c, esc, up, enter, shift+tab, f5, y.
+    SendKey {
+        terminal: String,
+        #[arg(required = true)]
+        keys: Vec<String>,
+        /// Press them even in a blocked agent, or Enter into a line the user has not finished.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Wait until the command running in a terminal ends, or until a text appears in it.
+    Wait {
+        terminal: String,
+        /// Wait for this text: on the screen already, or in the output from now on.
+        #[arg(long = "for", value_name = "TEXT")]
+        text: Option<String>,
+        /// Seconds before returning `timed_out:true` (at most 600).
+        #[arg(long, default_value_t = WAIT_TIMEOUT_S)]
+        timeout: u64,
+    },
     /// Read a terminal's screen and recent scrollback.
     Read {
         terminal: String,
@@ -742,6 +761,21 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
         }
         TerminalCmd::List { scope: within } => wire("terminal.list", fields(scope(within))),
         TerminalCmd::Send(args) => send("terminal.send", args),
+        TerminalCmd::SendKey { terminal, keys, force } => {
+            wire(TERMINAL_SEND_KEY, json!({"id": terminal, "keys": keys, "force": force}))
+        }
+        TerminalCmd::Wait {
+            terminal,
+            text: wanted,
+            timeout,
+        } => wire(
+            TERMINAL_WAIT,
+            fields([
+                ("id", Some(Value::String(terminal))),
+                ("text", text(wanted)),
+                ("timeout_s", Some(Value::from(timeout))),
+            ]),
+        ),
         TerminalCmd::Read { terminal, lines } => read("terminal.read", terminal, lines),
         TerminalCmd::Rename { terminal, name } => wire(TERMINAL_UPDATE, json!({"id": terminal, "title": name})),
         TerminalCmd::Move { terminal, order } => wire(TERMINAL_UPDATE, json!({"id": terminal, "order": order})),

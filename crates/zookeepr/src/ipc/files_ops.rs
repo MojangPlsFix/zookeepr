@@ -169,8 +169,10 @@ pub(crate) fn for_the_app(shared: &Shared, op: AppOp, caller: &Caller) -> Result
             if let Some(path) = &path {
                 files::inside(at.root(), path)?;
             }
-            if let Against::Branch(branch) = &against {
-                changes::base(&view, branch)?;
+            match &against {
+                Against::Commit => {}
+                Against::Branch(branch) => drop(changes::base(&view, branch)?),
+                Against::Unknown(_) => return Err(changes::unknown_against()),
             }
             Ok(AppOp::ChangesOpen {
                 worktree: at.record.id.as_str().to_owned(),
