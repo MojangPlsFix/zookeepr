@@ -96,6 +96,12 @@ impl Commands {
         self.ready && !self.running
     }
 
+    /// Whether what is typed goes to a shell that marks its prompts, now or once its next one is drawn: no program
+    /// runs that would read it.
+    pub fn shell_reads(&self) -> bool {
+        self.shown && !self.running
+    }
+
     /// Whether no prompt of the shell took input yet: a wait that began so is over with the first one, when nothing
     /// was entered.
     pub fn starting(&self) -> bool {

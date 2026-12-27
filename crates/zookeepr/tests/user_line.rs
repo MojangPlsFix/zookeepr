@@ -12,7 +12,7 @@ use std::thread;
 use serde_json::{Value, json};
 use zookeepr_proto::msg::Reply;
 use zookeepr_testkit::wire::RawConn;
-use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
+use zookeepr_testkit::{Instance, InstanceBuilder, PATIENCE, TestApp, wait_for};
 
 const HELD: &str = "message held for the user's line";
 const WATCHING: &str = "terminal wait watching";
@@ -79,16 +79,34 @@ impl Drop for Scratch {
 
 /// A core whose terminals run `shell`, on the virtual clock, with a project.
 fn instance(shell: &Path) -> Rig {
+    build(shell, Instance::builder().virtual_clock(), None)
+}
+
+/// As [`instance`] on the real clock, with `rc` as the shell's prompt setup.
+fn real_instance(shell: &Path, rc: &str) -> Rig {
+    build(shell, Instance::builder(), Some(rc))
+}
+
+fn build(shell: &Path, builder: InstanceBuilder, rc: Option<&str>) -> Rig {
     static N: AtomicU32 = AtomicU32::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
     let config = std::env::temp_dir().join(format!("zk-user-line-{}-{n}", std::process::id()));
-    let inst = Instance::builder()
-        .virtual_clock()
+    let inst = builder
         .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::term_waits=debug")
         .bootstrap_env("XDG_CONFIG_HOME", config.to_str().unwrap())
         .bootstrap_env("XDG_DATA_HOME", config.to_str().unwrap())
         .build();
     startup(&inst, &config);
+    if let Some(rc) = rc {
+        let home = inst.path("home");
+        for file in [
+            home.join(".bashrc"),
+            home.join(".zshrc"),
+            config.join("fish/config.fish"),
+        ] {
+            fs::write(file, format!("{rc}\n")).unwrap();
+        }
+    }
     inst.start_daemon_direct();
     inst.project();
     // The passwd shell is the default: each shell is named, so that each really runs.
@@ -438,5 +456,158 @@ fn keys_in_an_agents_empty_composer_hold_a_message_only_where_they_put_text_ther
             is_held(&inst, &t);
             app.input(stream, b"\x15");
         }
+    }
+}
+
+/// How a shell's prompt is set up, per shell: `name` to its startup file. The integration's own startup is first.
+fn setups(shell: &str) -> Vec<(&'static str, &'static str)> {
+    match shell {
+        "bash" => vec![
+            ("plain", "PS1='$ '"),
+            ("two lines", r"PS1='\[\e[32m\]╭ proj\[\e[0m\]\n❯ '"),
+            (
+                "clock on the right",
+                "PS1='$ '; PROMPT_COMMAND='printf \"%*s\\r\" \"$COLUMNS\" \"[r]\"'",
+            ),
+            ("slow", "PS1='$ '; PROMPT_COMMAND='sleep 0.09'"),
+        ],
+        "zsh" => vec![
+            ("plain", "PS1='$ '"),
+            ("two lines", r"PS1=$'%F{green}╭ proj%f\n❯ '"),
+            ("right prompt", "PS1='$ '; RPROMPT='[r]'"),
+            (
+                "transient",
+                "PS1=$'proj\\n❯ '\nzle-line-finish() { PS1='> '; zle reset-prompt; }\nzle -N zle-line-finish\nprecmd() { PS1=$'proj\\n❯ '; }",
+            ),
+            ("slow", "PS1='$ '; precmd() { sleep 0.09; }"),
+        ],
+        _ => vec![
+            ("plain", "function fish_prompt; echo -n '$ '; end"),
+            ("two lines", "function fish_prompt; echo '╭ proj'; echo -n '❯ '; end"),
+            (
+                "right prompt",
+                "function fish_prompt; echo -n '$ '; end\nfunction fish_right_prompt; echo '[r]'; end",
+            ),
+            (
+                "transient",
+                "function fish_prompt; echo '╭ proj'; echo -n '❯ '; end\nfunction __t; commandline -f repaint; commandline -f execute; end\nbind \\r __t",
+            ),
+            ("slow", "function fish_prompt; sleep 0.09; echo -n '$ '; end"),
+        ],
+    }
+}
+
+/// Random numbers that a failing run's message can repeat (`ZOOKEEPR_TEST_SEED`).
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
+}
+
+/// One shell and setup: messages and waits back to back, with long lines and resizes between; a line typed ahead and
+/// one continued over several lines hold a message until thrown away.
+fn table_of(shell: &Path, rounds: u64) {
+    let name = shell.file_name().unwrap().to_str().unwrap();
+    let seed = zookeepr_testkit::seed(&format!("user_line table {name}"));
+    let mut random = Random(seed.max(1));
+    for (setup, rc) in setups(name) {
+        let what = format!("{name}, {setup}, ZOOKEEPR_TEST_SEED={seed}");
+        let inst = real_instance(shell, rc);
+        let t = new_terminal(&inst);
+        let (mut app, stream) = user(&inst, &t);
+        let mut seq = 0;
+        let mut resize = |app: &mut TestApp, random: &mut Random| {
+            seq += 1;
+            let cols = 40 + u16::try_from(random.below(90)).unwrap();
+            app.resize(stream, seq, cols, 30);
+        };
+        for round in 0..rounds {
+            if random.below(3) == 0 {
+                resize(&mut app, &mut random);
+            }
+            let pad = "a".repeat(usize::try_from(random.below(130)).unwrap());
+            let sleep = if random.below(2) == 0 { "sleep 0.05; " } else { "" };
+            let command = format!("true {pad}; {sleep}printf 'r%s\\n' {round}{round}x");
+            ok(&inst, &["terminal", "send", &t, &command]);
+            if random.below(3) == 0 {
+                resize(&mut app, &mut random);
+            }
+            let out = ok(&inst, &["terminal", "wait", &t, "--timeout", "10"]);
+            let shown = screen(&inst, &t).replace('\n', "");
+            assert!(
+                out["reason"] == "command" && out["exit_code"] == 0 && shown.contains(&format!("r{round}{round}x")),
+                "{what}, round {round}: {out}\n{shown}"
+            );
+        }
+
+        // Continued over several lines: it is his until he throws it away.
+        app.input(stream, b"echo \"abc\r");
+        app.input(stream, b"def\r");
+        held_until_thrown_away(&inst, &t, &mut app, stream, "continued", &what);
+
+        // Typed ahead while a command runs: still in the line at the next prompt.
+        let (command, pipe) = blocked(&inst, "ahead", "true");
+        ok(&inst, &["terminal", "send", &t, &command]);
+        wait_for("the command running", PATIENCE, || {
+            (foreground(&inst, &t) == "zk-test-block").then_some(())
+        });
+        app.input(stream, b"echo half");
+        release(&pipe);
+        held_until_thrown_away(&inst, &t, &mut app, stream, "ahead", &what);
+
+        // Looked around and completion on an empty line: nothing is there, and a message goes in by itself.
+        app.input(stream, b"\x1b[C\x05\x1b[B\t\x7f");
+        ok(&inst, &["terminal", "send", &t, "printf 'end%s\\n' 7"]);
+        shows(&inst, &t, "end7");
+    }
+}
+
+/// A message does not go in while the line stands, and does once Ctrl+C threw it away.
+fn held_until_thrown_away(inst: &Instance, t: &str, app: &mut TestApp, stream: u32, tag: &str, what: &str) {
+    let message = format!("printf 'MSG%s\\n' {tag}");
+    let call = waiting(inst, &["terminal", "send", t, &message], HELD);
+    assert!(
+        !screen(inst, t).contains(&message),
+        "{what}, {tag}: {}",
+        screen(inst, t)
+    );
+    app.input(stream, b"\x03");
+    let out = call.join().unwrap();
+    assert_eq!(out["ok"], true, "{what}, {tag}: {out}");
+    ok(inst, &["terminal", "wait", t, "--timeout", "10"]);
+    shows(inst, t, &format!("MSG{tag}"));
+}
+
+fn foreground(inst: &Instance, t: &str) -> String {
+    let rows = ok(inst, &["terminal", "list"]);
+    let row = rows.as_array().unwrap().iter().find(|r| r["id"] == t);
+    row.and_then(|r| r["foreground"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn bash_messages_and_waits_hold_in_every_setup() {
+    for shell in shells().iter().filter(|shell| shell.ends_with("bash")) {
+        table_of(shell, 25);
+    }
+}
+
+#[test]
+fn zsh_messages_and_waits_hold_in_every_setup() {
+    for shell in shells().iter().filter(|shell| shell.ends_with("zsh")) {
+        table_of(shell, 25);
+    }
+}
+
+#[test]
+fn fish_messages_and_waits_hold_in_every_setup() {
+    for shell in shells().iter().filter(|shell| shell.ends_with("fish")) {
+        table_of(shell, 25);
     }
 }

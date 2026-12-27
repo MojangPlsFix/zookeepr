@@ -3242,8 +3242,9 @@ keys are always known.
 1. Keys make a line unfinished: text, or a key that can put text there. Which keys can put text into an empty input
    differs between a shell and each agent's composer.
 2. It ends with Ctrl+C or Ctrl+U (Ctrl+U not where the input holds several lines). In an agent's composer and in a
-   running program also with Enter, in a composer also with Esc twice. At a shell's marked prompt neither ends it: only
-   the shell running something (`C`) does, since Enter may only continue the line (an open quote, `for`).
+   running program also with Enter, in a composer also with Esc twice. Where a shell that marks its prompts reads (at a
+   prompt, and between a command's end and the next one) neither ends it: only the shell running something (`C`) does,
+   since Enter may only continue the line (an open quote, `for`).
 3. At a marked prompt, an input area the screen shows empty ends it, once neither a key nor output came for 2 s. The
    screen never begins a line: a shell that draws its prompt again may write it where input goes.
 

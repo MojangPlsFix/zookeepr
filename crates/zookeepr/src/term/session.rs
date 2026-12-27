@@ -67,8 +67,11 @@ pub trait Sink: Send + Sync {
     fn event(&self, terminal: &TerminalId, event: VtEvent);
     /// A coalesced change is pending: call [`Session::flush`] at or after `at`. Called once per opened window.
     fn flush_at(&self, terminal: &TerminalId, at: Instant);
-    /// The daemon's wall clock: what the user's line and a shell's prompt are timed by.
-    fn now_ms(&self) -> u64;
+    /// The daemon's wall clock, which the user's line and a shell's prompt are timed by; the system's where there is
+    /// no daemon.
+    fn now_ms(&self) -> u64 {
+        crate::ipc::clock::real_wall_ms()
+    }
     /// Something a wait looks for changed ([`Signals`]). Called only while someone waits; from the reader thread it
     /// holds the VT.
     fn changed(&self) {}
@@ -556,7 +559,7 @@ impl Session {
         state.commands.settle(now);
         let mut line = state.line;
         let composer = Composer {
-            keeps: composer.shell && state.commands.at_prompt(),
+            keeps: composer.shell && state.commands.shell_reads(),
             ..composer
         };
         let submitted = !answering && signals.has_line(!composer.shell) && line.typed(&bytes, composer);

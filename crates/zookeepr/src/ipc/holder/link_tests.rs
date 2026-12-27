@@ -652,9 +652,6 @@ impl Sink for Exits {
     }
     fn event(&self, _terminal: &TerminalId, _event: VtEvent) {}
     fn flush_at(&self, _terminal: &TerminalId, _at: Instant) {}
-    fn now_ms(&self) -> u64 {
-        0
-    }
 }
 
 #[test]
