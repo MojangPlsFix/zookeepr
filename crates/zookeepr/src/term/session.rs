@@ -559,8 +559,10 @@ impl Session {
     pub fn flush(&self, now: Instant) {
         let (changes, next) = {
             let mut state = self.reporter.lock();
+            // A flush before anything is due asks for nothing again: the time asked for still stands.
+            let due = state.coalescer.deadline().is_some_and(|due| due <= now);
             let changes = state.coalescer.flush(now);
-            (changes, state.coalescer.deadline())
+            (changes, state.coalescer.deadline().filter(|_| due))
         };
         for change in changes {
             let event = match change {
