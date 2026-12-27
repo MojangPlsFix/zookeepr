@@ -51,6 +51,18 @@ pub fn letter(kind: ChangeKind) -> Div {
         .child(changes::letter(kind))
 }
 
+/// Something in the folder changed: where a file has its letter.
+pub fn dot() -> Div {
+    let dot = div().size(px(look::DOT)).rounded_full().bg(theme::MUTED);
+    div()
+        .w(px(look::LEAD))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(dot)
+}
+
 /// At a file with comments that wait.
 pub fn comment_mark() -> Div {
     div()

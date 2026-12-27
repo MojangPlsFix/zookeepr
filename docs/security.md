@@ -70,6 +70,8 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 - `Copy the setup for a Windows PC` puts a text on your clipboard, with your public key if `~/.ssh` has one. You paste it into PowerShell as administrator on the other PC. It installs Windows' own OpenSSH server where it is missing, starts it now and with every start of Windows, adds your key to `C:\ProgramData\ssh\administrators_authorized_keys` and gives that file to Administrators and SYSTEM alone. It changes no `sshd_config`, no user and no group.
 - `Set up this PC as a server` runs the same text here without a key, after Windows asked you for administrator rights. Where that question is switched off, the click is all it takes.
 
+It ends with the fingerprint that your other computer shows when it first connects, so you can compare the two.
+
 What this opens, and the text says so when it ends:
 
 - **Port 22, for private networks.** Where the SSH server did not start with Windows before, the text limits Windows' own firewall rule (`OpenSSH-Server-In-TCP`) to networks that are set to private; some versions of Windows have it for all. Where it did, somebody set it up already, and the rule stays as it is.

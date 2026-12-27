@@ -434,9 +434,13 @@ impl FilesPage {
                 .hover(|s| s.bg(theme::FILL_SELECTED))
                 .child(icon(glyph, look::ICON_SMALL, theme::MUTED))
                 .tooltip(move |_, cx| tooltip(label, cx))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     let paths = vec![path.clone()];
-                    this.hub.update(cx, |hub, cx| hub.stage(paths, stage, cx));
+                    this.hub.update(cx, |hub, cx| {
+                        if hub.means(event, cx) {
+                            hub.stage(paths, stage, cx);
+                        }
+                    });
                 }));
             ui_id(button, id)
         });

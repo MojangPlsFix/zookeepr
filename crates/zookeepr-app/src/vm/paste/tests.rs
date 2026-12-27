@@ -369,7 +369,14 @@ fn a_refused_multi_line_paste_asks_first() {
 
 #[test]
 fn a_word_goes_on_until_a_space_or_enter() {
-    for typed in ["a", "fix ä", "\x1b[200~x y\x1b[201~", "\x1b[97u", "\x1b[65;2u"] {
+    for typed in [
+        "a",
+        "fix ä",
+        "\x1b[200~x y\x1b[201~",
+        "\x1b[97u",
+        "\x1b[65;2u",
+        "\x1b[84;20;116;1;0;1_",
+    ] {
         assert!(super::in_word(typed.as_bytes(), false), "{typed:?}");
     }
     for typed in [
@@ -382,10 +389,22 @@ fn a_word_goes_on_until_a_space_or_enter() {
         "\x1b[13;2u",
         "\x1b[200~x \x1b[201~",
         "\x1b[32u",
+        "\x1b[32;57;32;1;0;1_",
+        "\x1b[13;28;13;1;0;1_",
+        "\x1b[85;22;21;1;8;1_",
     ] {
         assert!(!super::in_word(typed.as_bytes(), true), "{typed:?}");
     }
-    for typed in ["\x7f", "\x1b[C", "\x1b[127u", "\x1b[57442u", "", "\x1bb"] {
+    for typed in [
+        "\x7f",
+        "\x1b[C",
+        "\x1b[127u",
+        "\x1b[57442u",
+        "",
+        "\x1bb",
+        "\x1b[37;75;0;1;0;1_",
+        "\x1b[8;14;8;1;0;1_",
+    ] {
         assert!(
             super::in_word(typed.as_bytes(), true) && !super::in_word(typed.as_bytes(), false),
             "{typed:?}"

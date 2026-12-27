@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, EventEmitter, RenderImage, Task};
+use gpui::{ClickEvent, Context, EventEmitter, RenderImage, Task};
 use serde_json::Value;
 use zookeepr_proto::files::ChangeId;
 
@@ -178,6 +178,12 @@ impl Hub {
         if let Some(why) = self.act(cx, |files, _| files.stage(paths, stage)) {
             cx.emit(HubEvent::Say(why.to_owned()));
         }
+    }
+
+    /// Whether the press on a stage button means what is under it now ([`Files::means`]).
+    pub fn means(&mut self, press: &ClickEvent, cx: &mut Context<Self>) -> bool {
+        let at = press.position();
+        self.act(cx, |files, now| files.means((f32::from(at.x), f32::from(at.y)), now))
     }
 
     /// Changes how the page's view is laid out, in the frame that draws it, and asks for what came near by that.

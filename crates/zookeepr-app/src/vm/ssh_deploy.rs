@@ -245,7 +245,13 @@ pub fn next(sent: bool, answer: Answer, bytes: u64) -> Step {
         Answer::Unsupported(system) => Step::End(End::Unsupported(system)),
         Answer::Gone if !sent => Step::End(End::Gone),
         Answer::Damaged { bytes: got } => failed(format!("The copy arrived damaged ({got} of {bytes} bytes).")),
-        Answer::CannotRun { root } => failed(format!("The server runs no programs from {root}.")),
+        Answer::CannotRun { root } if root.starts_with('/') => {
+            failed(format!("The server runs no programs from {root}."))
+        }
+        // zookeepr is not signed: Smart App Control lets nothing run that it does not know.
+        Answer::CannotRun { .. } => {
+            failed("Windows does not let zookeepr run. Smart App Control does that, or a company's rule.".into())
+        }
         other => failed(format!("Unexpected answer: {other:?}")),
     }
 }
@@ -480,6 +486,13 @@ mod tests {
         assert_eq!(
             end(Answer::CannotRun { root: "/h/r".into() }),
             "The server runs no programs from /h/r."
+        );
+        // Seen on Windows 11 with Smart App Control on (2026-12-27).
+        assert_eq!(
+            end(Answer::CannotRun {
+                root: r"C:\Users\zoë\AppData\Local\zookeepr".into()
+            }),
+            "Windows does not let zookeepr run. Smart App Control does that, or a company's rule."
         );
         assert_eq!(
             next(false, Answer::Unsupported("Linux aarch64".into()), 5),
