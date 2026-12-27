@@ -44,6 +44,12 @@ impl Deaf {
         self.0 = None;
     }
 
+    /// Whether it takes no keys at `now`, and nobody typed.
+    #[must_use]
+    pub fn lasts(self, now: Instant) -> bool {
+        self.0.is_some_and(|until| now < until)
+    }
+
     /// Whether a key typed at `now` is dropped.
     pub fn drops(&mut self, now: Instant) -> bool {
         let Some(until) = self.0.filter(|until| now < *until) else {

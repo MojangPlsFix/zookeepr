@@ -425,6 +425,11 @@ impl TerminalView {
         self.deaf.begin(cx.background_executor().now());
     }
 
+    /// Whether what is typed now would be dropped as meant for something else.
+    pub fn is_deaf(&self, cx: &App) -> bool {
+        self.deaf.lasts(cx.background_executor().now())
+    }
+
     fn strays(&mut self, cx: &App) -> bool {
         self.deaf.drops(cx.background_executor().now())
     }
