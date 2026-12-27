@@ -203,6 +203,7 @@ fn redraws_itself(update: &Update) -> bool {
             | Update::Usage
             | Update::Errors(_)
             | Update::ErrorsCleared
+            | Update::Clipboard(_)
             | Update::Notify(_)
             | Update::Attention(_)
     )

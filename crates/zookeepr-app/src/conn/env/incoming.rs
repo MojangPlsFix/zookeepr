@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use zookeepr_proto::agent::AgentSpawned;
+use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
 use zookeepr_proto::handshake::{PROTO, Persistence};
@@ -292,6 +293,7 @@ impl EnvConn {
                     // The project list waited for this one: the tree shows the projects without their worktrees.
                     Pending::WorktreeList { project: None } => vec![Update::Projects],
                     Pending::Close { .. } => refused(TERMINAL_CLOSE, &err),
+                    Pending::ClosedTabs => refused(TERMINAL_CLOSED, &err),
                     Pending::ResumeAll => refused(CORE_RESUME_ALL, &err),
                     Pending::Linger => self.lingers(Err(&err)),
                     Pending::Fire(CORE_RESTART) => self.restart_refused(&err),
@@ -483,6 +485,7 @@ impl EnvConn {
             Pending::StopReady => self.send_stop(),
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
             Pending::Linger => self.lingers(Ok(value)),
+            Pending::ClosedTabs => self.closed_listed(value),
             Pending::WorktreeCreate { branch } => match self.read::<WorktreeCreated>(value) {
                 Ok(done) => {
                     self.upsert_worktree(done.worktree.clone());
@@ -628,6 +631,7 @@ impl EnvConn {
             EventBody::AppAsked(asked) => self.app_asked(asked),
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
+            EventBody::Clipboard(write) => vec![Update::Clipboard(write.text)],
             EventBody::CoreStopped { removed } => self.stopped_elsewhere(removed),
             EventBody::OpDone(done) => self.on_op_done(done),
             EventBody::Errors(changed) => {

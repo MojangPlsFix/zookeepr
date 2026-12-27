@@ -37,7 +37,7 @@ pub fn deadline_for(call: &Call) -> Duration {
         "worktree.create" => Duration::from_secs(900),
         "worktree.remove" => Duration::from_secs(760),
         "project.add" | "worktree.list" | "worktree.rename" | "worktree.move" | "worktree.hide" | "worktree.update"
-        | "terminal.new" | "terminal.list" | "agent.spawn" | "agent.list" => LOOKUP,
+        | "terminal.new" | "terminal.reopen" | "terminal.list" | "agent.spawn" | "agent.list" => LOOKUP,
         // The login shell, then git for at most 30 s, and after a stage the status.
         FILES_LIST | FILES_READ | FILES_FIND | CHANGES_LIST | CHANGES_DIFF | CHANGES_BASES | CHANGES_STAGE => LOOKUP,
         "core.restart" => Duration::from_secs(30),
@@ -99,6 +99,7 @@ mod tests {
             "worktree.hide",
             "worktree.update",
             "terminal.new",
+            "terminal.reopen",
             "terminal.list",
             "agent.spawn",
             "agent.list",

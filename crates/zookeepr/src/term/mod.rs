@@ -47,6 +47,9 @@ pub trait Host: Send + Sync {
     fn publish(&self, body: &EventBody);
     /// Sends the app-only event `body` to every attached app; dropped when none is attached. Returns whether one got it.
     fn to_apps(&self, body: &EventBody) -> bool;
+    /// Sends the app-only event `body` to the current app ([`crate::core::app::current`]); dropped when none is
+    /// attached.
+    fn to_current_app(&self, body: &EventBody);
     /// The live-terminal count `running` changed: the host records it read under its own lock, so of concurrent
     /// changes (a start and an exit) the last to record it records the final count, never a stale one.
     fn set_live(&self, running: &AtomicU32);
@@ -76,6 +79,9 @@ pub trait Records: Send + Sync {
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody>;
     /// Forgets a closed terminal; durable.
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody>;
+    /// [`Records::remove`] of a tab that is closed at `now_ms`, a note of which is kept ([`crate::model::closed`]);
+    /// durable.
+    fn close(&self, id: &TermId, now_ms: u64) -> Result<(), ErrorBody>;
     /// A running terminal ended (exit, kill) and its record takes `state`; durable. A record that is no longer
     /// running keeps its state.
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody>;

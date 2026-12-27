@@ -86,9 +86,10 @@ impl RootView {
         s.retry.insert(env, task);
     }
 
-    /// The user is back (the window has the focus, or he selected another environment): servers that are away are tried
-    /// now, not when their long wait is over. A computer that slept or had no network finds them so.
-    pub(super) fn hurry_servers(&mut self, cx: &mut Context<Self>) {
+    /// The user is back (the window has the focus, or he selected another environment), or the computer woke up or got
+    /// a network address: servers that are away are tried now, once, not when their wait is over; after that attempt the
+    /// backoff's steps follow from the start.
+    pub fn hurry_servers(&mut self, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         let away: Vec<usize> = (0..s.envs.len())

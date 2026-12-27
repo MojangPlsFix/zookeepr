@@ -259,6 +259,10 @@ impl TrayApp {
                 self.send(errand, cx);
                 Event::Activate
             }
+            TrayEvent::SystemBack => {
+                self.root.update(cx, |root, cx| root.hurry_servers(cx));
+                return;
+            }
             TrayEvent::Menu(id) => match self.root.read(cx).tray_action(id) {
                 None => return,
                 Some(Action::Command(command)) => Event::Tray(command),

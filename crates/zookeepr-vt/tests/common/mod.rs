@@ -21,6 +21,7 @@ pub enum Event {
         terminator: OscTerminator,
     },
     Reset,
+    Clipboard(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +113,8 @@ impl Recorder {
         };
         let r = self.clone();
         let reset = move || r.push(Event::Reset);
+        let r = self.clone();
+        let clipboard = move |text: &str| r.push(Event::Clipboard(text.to_owned()));
         Hooks::new()
             .on_write_pty(pty)
             .on_title(title)
@@ -121,6 +124,7 @@ impl Recorder {
             .on_notification(notify)
             .on_unknown_osc(unknown)
             .on_reset(reset)
+            .on_clipboard(clipboard)
     }
 }
 

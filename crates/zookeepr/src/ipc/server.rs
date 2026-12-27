@@ -418,6 +418,7 @@ impl Server {
             shared.core_file = Some(core);
         }
         *shared.projects.lock() = projects;
+        shared.projects.keep_closed(shared.prefs_now().0.closed);
         shared.hub.arm_keeper(keeper.deadline());
         shared.keeper = keeper;
         let shared = Arc::new(shared);

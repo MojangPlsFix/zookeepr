@@ -11,6 +11,7 @@ use std::path::Path;
 use clap::builder::PossibleValuesParser;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
+use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
 use zookeepr_proto::msg::TERMINAL_NEW;
 use zookeepr_proto::terminal::{TERMINAL_SEND_KEY, TERMINAL_UPDATE, TERMINAL_WAIT};
@@ -333,6 +334,15 @@ pub enum TerminalCmd {
         terminal: String,
         #[arg(long)]
         force: bool,
+    },
+    /// List the closed tabs that can be opened again, the last closed first.
+    Closed,
+    /// Open a closed tab again: an agent with its conversation, a shell in its folder.
+    Reopen {
+        /// The id `terminal closed` lists; without one, the last closed tab.
+        terminal: Option<String>,
+        #[arg(long)]
+        focus: bool,
     },
 }
 
@@ -780,6 +790,11 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
         TerminalCmd::Rename { terminal, name } => wire(TERMINAL_UPDATE, json!({"id": terminal, "title": name})),
         TerminalCmd::Move { terminal, order } => wire(TERMINAL_UPDATE, json!({"id": terminal, "order": order})),
         TerminalCmd::Close { terminal, force } => wire("terminal.close", json!({"id": terminal, "force": force})),
+        TerminalCmd::Closed => wire(TERMINAL_CLOSED, json!({})),
+        TerminalCmd::Reopen { terminal, focus } => wire(
+            TERMINAL_REOPEN,
+            fields([("id", text(terminal)), ("focus", Some(Value::Bool(focus)))]),
+        ),
     }
 }
 

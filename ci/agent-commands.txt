@@ -12,6 +12,8 @@ tab.new_omp = agent spawn
 tab.new_pi = agent spawn
 tab.new_opencode = agent spawn
 tab.close = terminal close
+tab.reopen = terminal reopen
+tab.closed = terminal closed
 tab.next - the user's view: `terminal new --focus` and `agent spawn --focus` show a tab he asked for
 tab.prev - as tab.next
 tab.rename = terminal rename

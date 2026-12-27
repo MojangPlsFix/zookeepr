@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{AgentStatus, EnvPath, ProjectEvent, TermId, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, RecordKind, Reply, Response};
@@ -82,6 +83,8 @@ pub(crate) struct Model {
     hub: Arc<Hub>,
     /// Told about the terminal events that trigger a git refresh (M2.G5).
     git: Arc<Git>,
+    /// `core.settings` `closed`: how many closed tabs are kept, and how long.
+    closed: Mutex<ClosedLimits>,
 }
 
 #[derive(Default)]
@@ -99,7 +102,21 @@ impl Model {
             slot: Mutex::default(),
             hub,
             git,
+            closed: Mutex::default(),
         }
+    }
+
+    /// Drops the note of the closed tab `id` that was opened again.
+    pub(crate) fn forget_closed(&self, id: &TermId) -> Result<(), ErrorBody> {
+        self.change(|model| model.forget_closed(id)).unwrap_or(Ok(()))
+    }
+
+    pub(crate) fn keep_closed(&self, limits: ClosedLimits) {
+        *self.closed.lock().unwrap_or_else(PoisonError::into_inner) = limits;
+    }
+
+    pub(crate) fn closed_limits(&self) -> ClosedLimits {
+        *self.closed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn lock(&self) -> Held<'_> {
@@ -283,6 +300,12 @@ impl Records for Model {
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
         self.change(|model| model.forget_terminal(id)).unwrap_or(Ok(()))
+    }
+
+    fn close(&self, id: &TermId, now_ms: u64) -> Result<(), ErrorBody> {
+        let limits = self.closed_limits();
+        self.change(|model| model.close_terminal(id, now_ms, limits))
+            .unwrap_or(Ok(()))
     }
 
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
