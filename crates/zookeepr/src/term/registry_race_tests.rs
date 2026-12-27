@@ -88,7 +88,7 @@ fn a_blocked_report_lands_before_a_sends_check_or_after_its_admission() {
         force: false,
     };
     let mut landed = false;
-    let sent = f.terms.send_checked(&send, false, |entry| {
+    let sent = f.terms.send_checked(&send, false, false, |entry| {
         if let Some(_vt) = entry.session.try_vt() {
             lock(&entry.info).status = blocked.clone();
             landed = true;

@@ -9,6 +9,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{ChangeGroup, ChangeId, ChangesDiff, DiffLine, FileDiff, Hunk, LineKind};
 
 use super::ends;
+use super::list::is_special;
 use super::parse::{self, Raw, UNMERGED};
 use super::patch::{self, Budget, Section};
 use super::{MAX_CHANGES, New, Range, content_ids, new_stamp, read_new, runs, stamp, untracked, wrong_group};
@@ -60,6 +61,8 @@ struct Patch<'a> {
     view: View<'a>,
     range: &'a Range,
     ignore_spacing: bool,
+    /// Line endings count: for the file whose newline at the end is all that changed.
+    exact: bool,
     /// How many unchanged lines stand around a change.
     context: u32,
 }
@@ -70,8 +73,11 @@ impl Patch<'_> {
         let context = format!("-U{}", self.context);
         let between = format!("--inter-hunk-context={}", ends::GAP);
         let mut args = head.to_vec();
-        args.extend(["-p", &context, &between, "--ignore-cr-at-eol"]);
-        if self.ignore_spacing {
+        args.extend(["-p", &context, &between]);
+        if !self.exact {
+            args.push("--ignore-cr-at-eol");
+        }
+        if self.ignore_spacing && !self.exact {
             args.push("-w");
         }
         let args = self.range.command(&args, paths);
@@ -255,6 +261,18 @@ fn added(view: &View<'_>, path: &str, budget: &mut Budget, bytes: &mut Vec<u8>) 
     section
 }
 
+/// Whether all that changed is the newline at the file's end: one line out, the same one in, one of them without it.
+fn newline_alone(diff: &FileDiff) -> bool {
+    let lines = || diff.hunks.iter().flat_map(|hunk| &hunk.lines);
+    let of = |kind| {
+        let mut side = lines().filter(move |line| line.kind == kind);
+        side.next().filter(|_| side.next().is_none())
+    };
+    of(LineKind::Removed)
+        .zip(of(LineKind::Added))
+        .is_some_and(|(old, new)| old.text == new.text && old.no_newline != new.no_newline)
+}
+
 /// The diffs of `params.files`, in their order. A file that did not change has no hunks.
 ///
 /// # Errors
@@ -309,6 +327,10 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
         let old_of: HashMap<&str, Option<&str>> = listed.iter().map(|record| (record.path, record.old_path)).collect();
         let (mut tracked, mut conflicted, mut other) = (Vec::new(), Vec::new(), Vec::new());
         for path in wanted {
+            // git reads no FIFO, and would fail the whole run.
+            if !range.cached && is_special(view, path) {
+                continue;
+            }
             if unmerged.contains(path) {
                 conflicted.push(path);
             } else if let Some(&old) = old_of.get(path) {
@@ -323,9 +345,32 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
             range: &range,
             ignore_spacing: params.ignore_spacing,
             context,
+            exact: false,
         };
         for paths in runs(&tracked) {
             patch.read(paths, range.group, &mut budget, &mut found)?;
+        }
+        // Ignoring line endings also ignores a newline that was added to or taken from the end: a file that shows
+        // nothing for that is read again as it is.
+        let silent: Vec<&str> = tracked
+            .iter()
+            .copied()
+            .filter(|path| {
+                let id = ChangeId {
+                    group: range.group,
+                    path: (*path).to_owned(),
+                };
+                found
+                    .get(&id)
+                    .is_none_or(|diff| diff.hunks.is_empty() && !diff.binary && !diff.more)
+            })
+            .flat_map(|path| std::iter::once(path).chain(old_of.get(path).copied().flatten()))
+            .collect();
+        for paths in runs(&silent) {
+            let mut exact = Found::new();
+            let patch = Patch { exact: true, ..patch };
+            patch.read(paths, range.group, &mut budget, &mut exact)?;
+            found.extend(exact.into_iter().filter(|(_, diff)| newline_alone(diff)));
         }
         // Git's own state of a merge is no diff: the file with its markers against the last commit is.
         if range.group == ChangeGroup::Unstaged && !conflicted.is_empty() {

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::thread;
 
 use zookeepr_proto::error::ErrorBody;
-use zookeepr_proto::files::{Against, Change, ChangeGroup, ChangeKind, Changes, EndingChange};
+use zookeepr_proto::files::{Against, Change, ChangeGroup, ChangeKind, Changes, EndingChange, Only};
 use zookeepr_proto::model::LineCount;
 
 use super::parse::{self, Num, Raw, Records, UNMERGED};
@@ -54,6 +54,7 @@ fn change(group: ChangeGroup, path: &str, kind: ChangeKind) -> Change {
         added: None,
         removed: None,
         endings: None,
+        only: None,
     }
 }
 
@@ -105,6 +106,9 @@ fn assemble(
         let mut entry = change(group, record.path, kind(record.status));
         entry.old_path = record.old_path.map(str::to_owned);
         counted(&mut entry, lines);
+        if record.status == b'M' && lines == Some((0, 0)) && !endings && record.old_mode != record.new_mode {
+            entry.only = Some(Only::Mode);
+        }
         into.push((entry, if endings { Open::Endings } else { Open::Nothing }));
     }
 }
@@ -120,6 +124,41 @@ fn numstat(view: &View<'_>, range: &Range, flags: &[&str], paths: &[&str]) -> Re
     view.read(&range.command(&options, paths))
 }
 
+/// What git says of one comparison: with line endings, without them, and without spacing where that is left out.
+#[derive(Default)]
+struct Passes {
+    plain: String,
+    cut: bool,
+    eol: String,
+    shown: Option<(String, bool)>,
+}
+
+/// Each is a diff of every file: they run side by side, as far as the runner lets them.
+fn passes(view: &View<'_>, range: &Range, ignore_spacing: bool, paths: &[&str]) -> Result<Passes, ErrorBody> {
+    let (plain, eol, shown) = thread::scope(|scope| {
+        let pass = |flags: &'static [&str]| scope.spawn(move || numstat(view, range, flags, paths));
+        let eol = pass(&["--raw", "--ignore-cr-at-eol"]);
+        let shown = ignore_spacing.then(|| pass(&["--ignore-cr-at-eol", "-w"]));
+        let joined = |pass: thread::ScopedJoinHandle<'_, _>| {
+            pass.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        };
+        (numstat(view, range, &["--raw"], paths), joined(eol), shown.map(joined))
+    });
+    let ((plain, cut), (eol, _)) = (plain?, eol?);
+    Ok(Passes {
+        plain,
+        cut,
+        eol,
+        shown: shown.transpose()?,
+    })
+}
+
+/// Whether what stands at `path` is something whose content cannot be read as a file's.
+pub(super) fn is_special(view: &View<'_>, path: &str) -> bool {
+    std::fs::symlink_metadata(std::path::Path::new(view.root).join(path))
+        .is_ok_and(|meta| !(meta.is_file() || meta.is_dir() || meta.is_symlink()))
+}
+
 /// Adds what `range` finds to `into`; `true` where git's list was cut.
 fn compare(
     view: &View<'_>,
@@ -127,18 +166,31 @@ fn compare(
     ignore_spacing: bool,
     into: &mut Vec<(Change, Open)>,
 ) -> Result<bool, ErrorBody> {
-    // Each is a diff of every file: they run side by side, as far as the runner lets them.
-    let (plain, eol, shown) = thread::scope(|scope| {
-        let pass = |flags: &'static [&str]| scope.spawn(move || numstat(view, range, flags, &[]));
-        let eol = pass(&["--raw", "--ignore-cr-at-eol"]);
-        let shown = ignore_spacing.then(|| pass(&["--ignore-cr-at-eol", "-w"]));
-        let joined = |pass: thread::ScopedJoinHandle<'_, _>| {
-            pass.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        };
-        (numstat(view, range, &["--raw"], &[]), joined(eol), shown.map(joined))
-    });
-    let ((plain, cut), (eol, _)) = (plain?, eol?);
-    let shown = shown.transpose()?;
+    // git reads no FIFO and no socket: one in the place of a tracked file fails a whole comparison.
+    let (mut special, mut found) = (Vec::new(), passes(view, range, ignore_spacing, &[]));
+    if !range.cached && found.as_ref().is_err_and(|err| err.message.contains("cannot hash")) {
+        let options = ["--no-color", "--raw", "-z", "--no-renames"];
+        let (listing, _) = view.read(&range.command(&options, &[]))?;
+        let listed = parse::records(&listing).raw;
+        let (odd, rest): (Vec<&str>, Vec<&str>) = listed
+            .iter()
+            .map(|record| record.path)
+            .partition(|path| is_special(view, path));
+        if !odd.is_empty() && runs(&rest).count() <= 1 {
+            special = odd.into_iter().map(str::to_owned).collect();
+            found = if rest.is_empty() {
+                Ok(Passes::default())
+            } else {
+                passes(view, range, ignore_spacing, &rest)
+            };
+        }
+    }
+    let Passes { plain, cut, eol, shown } = found?;
+    into.extend(
+        special
+            .iter()
+            .map(|path| (change(range.group, path, ChangeKind::Changed), Open::Nothing)),
+    );
     let records = parse::records(&plain);
     let (counts, eol) = (by_path(&records.num), parse::records(&eol));
     let unchanged = unchanged(view, &records.raw, &counts, &eol.raw)?;
@@ -219,24 +271,32 @@ fn find_endings(view: &View<'_>, range: &Range, entries: &mut [(Change, Open)]) 
             paths.extend(change.old_path.as_deref());
         }
     }
-    let mut found: HashMap<String, EndingChange> = HashMap::new();
+    let mut found: HashMap<String, (EndingChange, bool)> = HashMap::new();
     for run in runs(&paths) {
         let (out, _) = view.read(&range.command(&["--no-color", "--raw", "-z", "-p", WHOLE], run))?;
         let records = parse::records(&out);
         let mut sections = patch::endings(records.patch).into_iter();
         for record in &records.raw {
-            let Some((old, new)) = sections.next() else { break };
+            let Some((old, new, newline)) = sections.next() else {
+                break;
+            };
             // A file that became a link has two, and no line endings to compare.
             if record.status == b'T' {
                 sections.next();
             } else {
-                found.insert(record.path.to_owned(), EndingChange(old, new));
+                found.insert(record.path.to_owned(), (EndingChange(old, new), newline));
             }
         }
     }
     for (change, open) in entries {
         if change.group == range.group && *open == Open::Endings {
-            change.endings = found.get(&change.path).copied();
+            let found = found.get(&change.path).copied();
+            // The same ending before and after, and one line that only gained or lost it.
+            if found.is_some_and(|(EndingChange(old, new), newline)| newline && old == new) {
+                change.only = Some(Only::Newline);
+            } else {
+                change.endings = found.map(|(endings, _)| endings);
+            }
         }
     }
     Ok(())

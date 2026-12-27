@@ -96,6 +96,12 @@ zookeepr keeps its own errors and crashes in `errors.json` and `app-errors.json`
 
 Files are replaced atomically (temp file, sync, rename), with a `.bak` of the previous version for `workspace.json` and `core.json`. On Linux the folder is yours alone (mode `0700`), whatever the rest of your home allows, unless you named it yourself with `ZOOKEEPR_STATE_DIR` or made it a link; on Windows it is as private as the rest of your profile. zookeepr does not encrypt the files.
 
+## Files and changes
+
+- The Files and Changes views and `zookeepr files` / `zookeepr changes` read your worktrees as you. A link in a worktree is followed, also out of it: what it leads to is shown as that file or folder. Whoever can ask could read it anyway.
+- Comparing and staging run git in the worktree. Hooks, external diff and text conversion programs do not run for it; the repository's `clean` filters do, as for any `git status`.
+- `notes.json` holds the notes on changes: their text and the lines of your files they quote, until you remove them or the worktree is gone.
+
 ## Credentials and tokens
 
 - Usage display reads the sign-in files that Claude Code, Codex and GitHub Copilot already keep in the environment's home. The core never refreshes, stores or logs a token; error messages leave the value out.
