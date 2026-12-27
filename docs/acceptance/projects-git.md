@@ -655,7 +655,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-GIT-27 · The files of a worktree
 - **Statement:** `files.list` gives one folder, folders first, without `.git`, with what git ignores marked. `files.read` gives text, a picture or says binary, cuts a large file with `more`, and refuses a FIFO, a device and a path out of the worktree without waiting. `files.find` gives at most 100 of the tracked and new files git does not ignore, a match in the name first, and walks a folder without git.
 - **Verify:** integration; unit
-- **Test:** `crates/zookeepr/tests/git_files.rs`; `crates/zookeepr/src/files/{path,rank}.rs::tests`
+- **Test:** `crates/zookeepr/tests/git_files.rs`; `crates/zookeepr/src/files/path.rs::tests`; `crates/zookeepr/src/files/rank.rs::tests`
 - **Source:** DECISIONS "Files and changes"
 - **Milestone:** M5
 
