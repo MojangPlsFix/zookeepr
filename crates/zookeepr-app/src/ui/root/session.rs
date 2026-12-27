@@ -72,6 +72,7 @@ impl RootView {
             root.update(cx, |root, cx| root.set_key_layout(layout, cx)).ok();
         });
         Self {
+            last: crate::vm::stray::Last::default(),
             saved: ui.clone(),
             resize: panel_vm::Resize::default(),
             projects,

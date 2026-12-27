@@ -141,7 +141,9 @@ impl RootView {
         let (here, git) = (hub.place().is_some(), hub.files().git());
         let target = || self.file_target(cx);
         match id {
-            TOGGLE | FIND => here && self.files.room.is_some(),
+            // Without room it says so.
+            TOGGLE => here,
+            FIND => here && self.files.room.is_some(),
             SHOW_CHANGES | BASE | page::NEXT | page::PREV | page::SPACING => here && git,
             page::SPLIT => here && git && self.files.shown,
             STAGE_PART | UNSTAGE_PART => {
@@ -172,6 +174,9 @@ impl RootView {
 
     pub(super) fn run_file(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
+            TOGGLE if self.files.room.is_none() => {
+                self.files_notice("This window is too narrow for the sidebar".to_owned(), cx);
+            }
             TOGGLE => {
                 let open = self.files_open(cx);
                 self.toggle_files(window, cx);

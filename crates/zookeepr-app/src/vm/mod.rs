@@ -78,6 +78,7 @@ pub mod ssh_remove;
 pub mod ssh_windows;
 pub mod status;
 pub mod status_pace;
+pub mod stray;
 pub mod tabs;
 pub mod terminal_input;
 pub mod text_edit;

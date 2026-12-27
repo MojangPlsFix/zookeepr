@@ -109,6 +109,7 @@ impl RootView {
     /// An open dialog takes its keys and swallows every other chord; while the palette is open its keys come
     /// first (palette → global → query field); otherwise the visible tab's view takes its keys.
     pub(super) fn capture_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_key(event, window, cx);
         if self.ask_key(event, window, cx) {
             return;
         }

@@ -269,6 +269,12 @@ impl FilesList {
         let muted = |text: SharedString| name(text).text_color(theme::MUTED);
         let (cells, end, label, tip): (Vec<AnyElement>, _, String, Option<Tooltip>) = match &of.kind {
             Kind::Group { count } => {
+                // The groups that follow one that was cut are not here at all.
+                let count = if self.hub.read(cx).files().list.more() {
+                    format!("{count}+")
+                } else {
+                    count.to_string()
+                };
                 let title = changes::group_title(of.key.group());
                 let cells = div()
                     .flex()
@@ -277,7 +283,7 @@ impl FilesList {
                     .text_size(small)
                     .text_color(theme::MUTED)
                     .child(title)
-                    .child(count.to_string());
+                    .child(count.clone());
                 (vec![cells.into_any_element()], None, format!("{title}, {count}"), None)
             }
             Kind::Folder { open } => {

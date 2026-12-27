@@ -223,3 +223,56 @@ fn a_message_goes_once() {
     );
     assert_eq!(files.sending(), None);
 }
+
+/// It is on its way while he looks at another worktree, and is over when its answer comes there; a connection that ends
+/// ends it too.
+#[test]
+fn a_message_stays_on_its_way_while_he_is_elsewhere() {
+    let agent: TerminalId = "t_1".parse().expect("an id");
+    let mut files = files(vec![note("n1", ChangeGroup::Unstaged, 12, "new")]);
+    files.send(Message::Explain, agent.clone(), SendWhen::Idle);
+    let serial = files.take_asks()[0].serial;
+    files.leave(2);
+    files.set_live(true, 3);
+    assert_eq!(files.sending(), Some(&Message::Explain));
+    files.send(Message::Explain, agent.clone(), SendWhen::Idle);
+    assert!(
+        !files
+            .take_asks()
+            .iter()
+            .any(|ask| matches!(ask.call, Call::Send { .. }))
+    );
+    files.sent(serial + 100);
+    assert!(files.sending().is_some(), "the answer to another one");
+    files.sent(serial);
+    assert_eq!(files.sending(), None);
+
+    files.send(Message::Explain, agent, SendWhen::Idle);
+    files.set_live(false, 4);
+    assert_eq!(files.sending(), None);
+}
+
+/// `Delete` asks nothing: what an agent wrote, and what it was sent, is done with and stays.
+#[test]
+fn delete_takes_only_his_own_draft_away() {
+    let agent = json!({ "by": "agent", "terminal": "t_1", "harness": "codex" });
+    let mut theirs = note("n1", ChangeGroup::Unstaged, 12, "new");
+    theirs.note.author = serde_json::from_value(agent).expect("an author");
+    theirs.note.state = NoteState::Sent;
+    let mut sent = note("n2", ChangeGroup::Unstaged, 12, "new");
+    sent.note.state = NoteState::Sent;
+    let mut files = files(vec![theirs, sent, note("n3", ChangeGroup::Unstaged, 12, "new")]);
+    files.take_asks();
+    for id in ["n1", "n2", "n3"] {
+        files.put_away(&Item::Note(id.into()));
+    }
+    let calls: Vec<Call> = files.take_asks().into_iter().map(|ask| ask.call).collect();
+    assert_eq!(
+        calls,
+        [
+            Call::MarkComment("n1".into(), NoteState::Done),
+            Call::MarkComment("n2".into(), NoteState::Done),
+            Call::RemoveComment("n3".into()),
+        ]
+    );
+}

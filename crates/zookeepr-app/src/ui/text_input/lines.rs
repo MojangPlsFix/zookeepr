@@ -4,8 +4,8 @@
 use gpui::{
     App, Bounds, Context, DispatchPhase, Div, Element, ElementId, ElementInputHandler, Entity, Font, GlobalElementId,
     Hsla, InspectorElementId, InteractiveElement as _, KeyDownEvent, LayoutId, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, SharedString, Stateful, Style, TextAlign, TextRun, UnderlineStyle,
-    Window, WrappedLine, fill, point, px, relative, size,
+    MouseUpEvent, ParentElement as _, Pixels, Point, SharedString, Stateful, Style, Styled as _, TextAlign, TextRun,
+    UnderlineStyle, Window, WrappedLine, fill, point, px, relative, size,
 };
 
 use super::{Motion, TextInput};
@@ -76,6 +76,10 @@ impl Wrapped {
         let line = self.placed().take_while(|(_, top, _)| *top <= at.y.max(px(0.0))).last();
         line.map_or(0, |(first, top, line)| {
             let within = point(at.x.max(px(0.0)), (at.y - top).max(px(0.0)));
+            // Below the last line is the end of the text.
+            if within.y >= self.height * (line.wrap_boundaries().len() + 1) as f32 {
+                return first + line.len();
+            }
             let (Ok(index) | Err(index)) = line.closest_index_for_position(within, self.height);
             first + index.min(line.len())
         })
@@ -144,7 +148,9 @@ impl TextInput {
 
     /// `Up`, `Down` and `Shift+Enter`, which only a field of several lines has.
     pub(super) fn with_lines_keys(&self, field: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        // As high as its place: a press below the text is one on it.
         field
+            .size_full()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let m = event.keystroke.modifiers;
                 if m.control || m.alt || m.platform {

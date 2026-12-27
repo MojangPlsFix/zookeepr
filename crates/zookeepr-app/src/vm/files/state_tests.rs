@@ -21,6 +21,7 @@ const PAGE: Showing = Showing {
 
 fn status(checked_at_ms: u64, working: bool) -> Status {
     Status {
+        focused: false,
         git: true,
         checked_at_ms,
         lines: None,
@@ -110,6 +111,39 @@ fn an_agent_at_work_keeps_the_list_current() {
     answer(&mut files, &asks[0], listed(&[]), 4_000);
     files.set_status(status(3, false), 4_001);
     assert_eq!(sent(&mut files).0, ["list Commit"]);
+}
+
+/// What an editor writes nobody tells of: with the user at the window it is looked for every ten seconds, not for a tenth of
+/// the time a slow answer takes, and not while he is elsewhere.
+#[test]
+fn at_rest_it_is_looked_at_now_and_then() {
+    let mut files = files(LIST);
+    let (_, asks) = sent(&mut files);
+    let at_the_window = |focused, checked| Status {
+        focused,
+        ..status(checked, false)
+    };
+    files.set_status(at_the_window(true, 1), 0);
+    answer(&mut files, &asks[0], listed(&[]), 100);
+    assert_eq!(files.due(), Some(100 + IDLE_POLL_MS));
+    files.poll(100 + IDLE_POLL_MS);
+    let (names, asks) = sent(&mut files);
+    assert_eq!(names, ["list Commit"]);
+    answer(&mut files, &asks[0], listed(&[]), 13_100);
+    assert_eq!(files.due(), Some(13_100 + 30_000), "it took 3 s");
+    files.set_status(at_the_window(false, 1), 14_000);
+    assert_eq!(files.due(), None);
+}
+
+/// A list that was cut knows no sums.
+#[test]
+fn a_cut_list_gives_no_lines() {
+    let mut files = files(LIST);
+    let (_, asks) = sent(&mut files);
+    let mut cut = listed(&[("a", ChangeKind::Modified)]);
+    cut["more"] = json!(true);
+    answer(&mut files, &asks[0], cut, 1);
+    assert_eq!(files.lines(), LineCount::default());
 }
 
 /// Another comparison is chosen while the answer to the first is on its way.

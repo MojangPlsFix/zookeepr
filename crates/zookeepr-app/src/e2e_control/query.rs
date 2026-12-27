@@ -98,7 +98,11 @@ impl Driver {
                 .as_ref()
                 .and_then(|v| v.read(cx).text(SCREEN_LINES).ok())
                 .map(|text| screen_lines(&text));
-            let input_held = view.as_ref().map(|v| v.read(cx).input_held());
+            // A driver types once the terminal takes it, as a user does who sees which one is there.
+            let input_held = view.as_ref().map(|v| {
+                let view = v.read(cx);
+                view.input_held() || view.is_deaf(cx)
+            });
             let selection = view.as_ref().and_then(|v| v.read(cx).selection_text().ok().flatten());
             let palette = r.palette().map(|p| {
                 let p = p.read(cx).palette();

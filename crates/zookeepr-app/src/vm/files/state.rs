@@ -15,7 +15,7 @@ use super::code::Dress;
 use super::comments::{Comments, Message};
 use super::doc::Doc;
 use super::find::Find;
-use super::pace::{Heard, Topic};
+use super::pace::{Heard, IDLE_POLL_MS, Topic};
 use super::reply::{Content, Reply};
 use super::tree::{self, FileTree};
 use super::view::{CodeView, Taken};
@@ -54,6 +54,8 @@ pub struct Status {
     pub lines: Option<LineCount>,
     /// An agent works in it.
     pub working: bool,
+    /// The user is at the window.
+    pub focused: bool,
     /// The core keeps comments.
     pub comments: bool,
 }
@@ -187,7 +189,9 @@ impl Files {
 
     /// Lines since the last commit, for the button in the tab strip.
     pub fn lines(&self) -> LineCount {
-        let own = || (self.of.against == Against::Commit).then(|| self.list.lines());
+        // A list that was cut has not all of them: no number rather than a wrong one.
+        let whole = self.of.against == Against::Commit && !self.list.more();
+        let own = || whole.then(|| self.list.lines());
         self.status
             .lines
             .or_else(own)
@@ -220,6 +224,18 @@ impl Files {
     }
 
     // What happens to it.
+
+    /// Another worktree is looked at. What is on its way to an agent stays on its way.
+    pub fn leave(&mut self, now: u64) {
+        let sending = self.sending.take();
+        self.set_live(false, now);
+        self.sending = sending;
+    }
+
+    /// The message `serial` arrived, or was refused.
+    pub fn sent(&mut self, serial: u64) {
+        self.sending.take_if(|(of, _)| *of == serial);
+    }
 
     pub fn set_live(&mut self, live: bool, now: u64) {
         if self.live == live {
@@ -269,7 +285,7 @@ impl Files {
             self.refresh(now);
         } else if before.checked_at_ms != status.checked_at_ms {
             // While an agent works it changes all the time, and the poll knows how long an answer takes.
-            let waits = status.working && self.listing.due().is_none_or(|due| due > now);
+            let waits = status.working && self.listing.due(self.least()).is_none_or(|due| due > now);
             if !waits {
                 self.want_list(now);
             }
@@ -297,16 +313,22 @@ impl Files {
     }
 
     /// When what is shown is to be asked for again: only while an agent works on it.
+    /// How long at least between two looks at what nobody tells of.
+    fn least(&self) -> u64 {
+        if self.status.working { 0 } else { IDLE_POLL_MS }
+    }
+
     pub fn due(&self) -> Option<u64> {
-        if !self.live || !self.status.working {
+        if !self.live || !(self.status.working || self.status.focused) {
             return None;
         }
-        let list = self.list_shown().then(|| self.listing.due()).flatten();
+        let least = self.least();
+        let list = self.list_shown().then(|| self.listing.due(least)).flatten();
         let tree = (!self.status.git && self.showing.list == Some(Side::Files))
-            .then(|| self.tree.due())
+            .then(|| self.tree.due(least))
             .flatten();
         let file = (self.showing.page && matches!(self.page, Some(Page::File(_))))
-            .then(|| self.reading.due())
+            .then(|| self.reading.due(least))
             .flatten();
         [list, tree, file].into_iter().flatten().min()
     }
@@ -317,13 +339,13 @@ impl Files {
             return;
         }
         let is = |due: Option<u64>| due.is_some_and(|due| due <= now);
-        if is(self.listing.due()) {
+        if is(self.listing.due(self.least())) {
             self.want_list(now);
         }
-        if !self.status.git && self.showing.list == Some(Side::Files) && is(self.tree.due()) {
+        if !self.status.git && self.showing.list == Some(Side::Files) && is(self.tree.due(self.least())) {
             self.want_dirs(self.tree.read(), now);
         }
-        if self.showing.page && matches!(self.page, Some(Page::File(_))) && is(self.reading.due()) {
+        if self.showing.page && matches!(self.page, Some(Page::File(_))) && is(self.reading.due(self.least())) {
             self.want_file(now);
         }
     }

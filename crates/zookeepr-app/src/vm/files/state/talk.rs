@@ -240,6 +240,25 @@ impl Files {
         }
     }
 
+    /// `Delete` on a comment, which asks nothing: only his own that nobody has read yet goes, any other is done with.
+    pub fn put_away(&mut self, item: &Item) {
+        let note = match item {
+            Item::Note(id) => self.comments.note(id).map(|placed| &placed.note),
+            Item::Writing(_) => None,
+        };
+        let own = |note: &zookeepr_proto::notes::Note| {
+            note.author == zookeepr_proto::notes::Author::User && note.state == NoteState::Draft
+        };
+        match (item, note) {
+            (Item::Note(id), Some(note)) if !own(note) => {
+                if note.state != NoteState::Done {
+                    self.mark(&id.clone());
+                }
+            }
+            _ => self.remove(item),
+        }
+    }
+
     /// Done with a comment, or not after all.
     pub fn mark(&mut self, id: &str) {
         let Some(placed) = self.comments.note(id).filter(|_| self.live) else {
@@ -366,9 +385,7 @@ impl Files {
                 why
             }
             (Call::Send { .. }, reply) => {
-                if self.sending.as_ref().is_some_and(|(serial, _)| *serial == ask.serial) {
-                    self.sending = None;
-                }
+                self.sent(ask.serial);
                 self.want_comments(now);
                 reply.err()
             }
