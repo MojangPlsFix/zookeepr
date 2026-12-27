@@ -1,0 +1,211 @@
+//! What `terminal wait` waits for: the end of the command running in a terminal (OSC 133, else the program's
+//! end), or a text in the output. Pure.
+
+use super::session::Mark;
+use crate::pty::Exit;
+
+/// The commands a terminal's shell marked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Commands {
+    /// The shell marks its prompts.
+    marked: bool,
+    /// Between `C` and the next `D` or prompt.
+    running: bool,
+    /// Enter was pressed and no command ended since: whether a prompt had been shown by then.
+    submitted: Option<bool>,
+    /// Commands that ended.
+    ended: u64,
+    /// The exit code of the last one, when the shell said it.
+    code: Option<i32>,
+}
+
+impl Commands {
+    /// Enter went into the terminal: a command may be about to run, though the shell has not said so yet.
+    pub fn submitted(&mut self) {
+        self.submitted = Some(self.marked);
+    }
+
+    pub fn mark(&mut self, mark: Mark) {
+        self.marked = true;
+        match mark {
+            Mark::OutputStart => self.running = true,
+            Mark::CommandEnd { exit_code } => self.end(exit_code),
+            // A prompt with no `D`: an empty line was entered, or the command never ran. The first prompt of a
+            // shell ends nothing that was typed ahead of it.
+            Mark::PromptStart if self.running || self.submitted == Some(true) => self.end(None),
+            Mark::PromptStart => self.submitted = self.submitted.map(|_| true),
+            Mark::InputStart => {}
+        }
+    }
+
+    fn end(&mut self, code: Option<i32>) {
+        self.ended += 1;
+        self.code = code;
+        self.running = false;
+        self.submitted = None;
+    }
+
+    /// How many commands ended so far.
+    pub fn ended(&self) -> u64 {
+        self.ended
+    }
+}
+
+/// Why a wait is over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// The command running there ended.
+    Command(Option<i32>),
+    /// The shell is at its prompt and nothing was entered: the code of the last command.
+    Idle(Option<i32>),
+    /// The terminal's program ended.
+    Exit(Exit),
+    /// The text appeared.
+    Text,
+}
+
+/// Whether a wait for the command is over at once: at a prompt with nothing entered. `None` while one runs or
+/// where the shell marks nothing.
+pub fn idle(commands: &Commands) -> Option<Over> {
+    (commands.marked && !commands.running && commands.submitted.is_none()).then_some(Over::Idle(commands.code))
+}
+
+/// Whether a wait for the command that began when `base` commands had ended is over.
+pub fn command_over(commands: &Commands, base: u64, exit: Option<Exit>) -> Option<Over> {
+    if commands.ended > base {
+        Some(Over::Command(commands.code))
+    } else {
+        exit.map(Over::Exit)
+    }
+}
+
+/// Where the output stripper is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Strip {
+    #[default]
+    Text,
+    Escape,
+    /// The number of its first parameter.
+    Csi(u16),
+    /// Only its final byte counts now.
+    CsiRest(u16),
+    /// OSC, DCS, APC, PM: up to BEL or ST.
+    String,
+    StringEscape,
+}
+
+/// Looks for a text in a program's output as it comes, across chunks, with escape sequences taken out. Cursor
+/// moves to the right count as spaces and jumps as new lines, as terminals and the console host write them.
+#[derive(Debug)]
+pub struct Finder {
+    needle: Vec<u8>,
+    /// Knuth-Morris-Pratt: the longest proper prefix of the needle that ends each of its prefixes.
+    back: Vec<usize>,
+    matched: usize,
+    strip: Strip,
+    found: bool,
+}
+
+impl Finder {
+    /// `needle` is not empty.
+    pub fn new(needle: &str) -> Finder {
+        let needle = needle.as_bytes().to_vec();
+        let mut back = vec![0; needle.len()];
+        let mut len = 0;
+        for at in 1..needle.len() {
+            while len > 0 && needle[at] != needle[len] {
+                len = back[len - 1];
+            }
+            len += usize::from(needle[at] == needle[len]);
+            back[at] = len;
+        }
+        Finder {
+            needle,
+            back,
+            matched: 0,
+            strip: Strip::Text,
+            found: false,
+        }
+    }
+
+    /// Whether `text`, plain screen text, holds the needle.
+    pub fn in_text(&self, text: &str) -> bool {
+        text.as_bytes()
+            .windows(self.needle.len())
+            .any(|part| part == self.needle)
+    }
+
+    /// The text was found, in the output or on the screen.
+    pub fn found(&self) -> bool {
+        self.found
+    }
+
+    pub fn set_found(&mut self) {
+        self.found = true;
+    }
+
+    pub fn output(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            if self.found {
+                return;
+            }
+            self.strip = match self.strip {
+                Strip::Text => match byte {
+                    0x1b => Strip::Escape,
+                    b'\r' => Strip::Text,
+                    _ => {
+                        self.plain(byte);
+                        Strip::Text
+                    }
+                },
+                Strip::Escape => match byte {
+                    b'[' => Strip::Csi(0),
+                    b']' | b'P' | b'_' | b'^' => Strip::String,
+                    // An intermediate, as of a character set designation: its final byte follows.
+                    0x20..=0x2f => Strip::Escape,
+                    _ => Strip::Text,
+                },
+                Strip::Csi(n) | Strip::CsiRest(n) => match byte {
+                    b'0'..=b'9' if matches!(self.strip, Strip::Csi(_)) => {
+                        Strip::Csi(n.saturating_mul(10).saturating_add(u16::from(byte - b'0')))
+                    }
+                    0x40..=0x7e => {
+                        self.csi(byte, n);
+                        Strip::Text
+                    }
+                    _ => Strip::CsiRest(n),
+                },
+                Strip::String => match byte {
+                    0x07 => Strip::Text,
+                    0x1b => Strip::StringEscape,
+                    _ => Strip::String,
+                },
+                Strip::StringEscape if byte == b'\\' => Strip::Text,
+                Strip::StringEscape => Strip::String,
+            };
+        }
+    }
+
+    fn csi(&mut self, last: u8, n: u16) {
+        match last {
+            b'C' => (0..n.clamp(1, 500)).for_each(|_| self.plain(b' ')),
+            b'H' | b'f' | b'E' | b'B' => self.plain(b'\n'),
+            _ => {}
+        }
+    }
+
+    fn plain(&mut self, byte: u8) {
+        if self.found {
+            return;
+        }
+        while self.matched > 0 && self.needle[self.matched] != byte {
+            self.matched = self.back[self.matched - 1];
+        }
+        self.matched += usize::from(self.needle[self.matched] == byte);
+        self.found = self.matched == self.needle.len();
+    }
+}
+
+#[cfg(test)]
+#[path = "waiting_tests.rs"]
+mod tests;

@@ -63,9 +63,9 @@ pub fn list(shared: &Shared, list: &AgentList, caller: &Caller) -> Result<Vec<Ag
 }
 
 /// `agent.send`: `terminal.send` to an agent.
-pub fn send(shared: &Shared, params: &TerminalSend) -> Result<serde_json::Value, ErrorBody> {
+pub fn send(shared: &Shared, params: &TerminalSend, app: bool) -> Result<serde_json::Value, ErrorBody> {
     shared.terminals.agent_state(&params.id)?;
-    term_ops::send(shared, params)
+    term_ops::send(shared, params, app)
 }
 
 /// `agent.output`: `terminal.read` of an agent.

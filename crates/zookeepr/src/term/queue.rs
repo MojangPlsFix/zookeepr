@@ -48,10 +48,10 @@ enum Lane {
     Reply,
 }
 
-/// The later part of an input, written `delay` after its head was.
+/// The later parts of an input, each written `delay` after the one before it was.
 #[derive(Debug)]
 struct Tail {
-    bytes: Vec<u8>,
+    parts: VecDeque<Vec<u8>>,
     delay: Duration,
 }
 
@@ -60,8 +60,8 @@ struct Tail {
 enum Held {
     /// The head is being written; the delay starts once the writer asks for the next item.
     Writing(Tail),
-    /// Due at this time.
-    Due(Vec<u8>, Instant),
+    /// Its next part is due at this time.
+    Due(Tail, Instant),
 }
 
 /// One terminal's input queue.
@@ -93,7 +93,15 @@ impl Queue {
     /// Admits one logical input of `bytes`, then `tail` written `delay` after `bytes` were (with no other input
     /// between them), whole or refused whole with nothing queued.
     pub fn admit_then(&mut self, bytes: Vec<u8>, tail: Vec<u8>, delay: Duration) -> Result<(), RejectReason> {
-        self.push(bytes, Some(Tail { bytes: tail, delay }))
+        self.admit_parts(vec![bytes, tail], delay)
+    }
+
+    /// [`Queue::admit_then`] of any number of parts, each `delay` after the one before it.
+    pub fn admit_parts(&mut self, parts: Vec<Vec<u8>>, delay: Duration) -> Result<(), RejectReason> {
+        let mut parts = VecDeque::from(parts);
+        let head = parts.pop_front().unwrap_or_default();
+        let tail = (!parts.is_empty()).then_some(Tail { parts, delay });
+        self.push(head, tail)
     }
 
     fn push(&mut self, bytes: Vec<u8>, tail: Option<Tail>) -> Result<(), RejectReason> {
@@ -103,7 +111,7 @@ impl Queue {
         if bytes.len() > MAX_INPUT {
             return Err(RejectReason::TooLarge);
         }
-        let len = bytes.len() + tail.as_ref().map_or(0, |tail| tail.bytes.len());
+        let len = bytes.len() + tail.as_ref().map_or(0, |tail| tail.parts.iter().map(Vec::len).sum());
         if len > INPUT_CAP - self.input_bytes {
             return Err(RejectReason::Overflow);
         }
@@ -138,7 +146,10 @@ impl Queue {
             return Next::End;
         }
         self.held = match self.held.take() {
-            Some(Held::Writing(tail)) => Some(Held::Due(tail.bytes, now + tail.delay)),
+            Some(Held::Writing(tail)) => {
+                let at = now + tail.delay;
+                Some(Held::Due(tail, at))
+            }
             held => held,
         };
         if let Some(reply) = self.replies.pop_front() {
@@ -146,7 +157,13 @@ impl Queue {
             return Next::Write(reply);
         }
         let item = match self.held.take() {
-            Some(Held::Due(tail, at)) if now >= at => tail,
+            Some(Held::Due(mut tail, at)) if now >= at => {
+                let part = tail.parts.pop_front().unwrap_or_default();
+                if !tail.parts.is_empty() {
+                    self.held = Some(Held::Writing(tail));
+                }
+                part
+            }
             Some(held @ Held::Due(_, at)) => {
                 self.held = Some(held);
                 return Next::Until(at);

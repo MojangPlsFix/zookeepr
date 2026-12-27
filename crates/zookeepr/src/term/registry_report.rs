@@ -266,6 +266,10 @@ pub(super) fn status_changed(id: &TerminalId, status: &AgentStatus, host: &dyn H
 }
 
 impl Sink for Report {
+    fn changed(&self) {
+        self.host.wake();
+    }
+
     fn input_rejected(&self, rejected: InputRejected) {
         self.host.publish(&EventBody::InputRejected(rejected));
     }

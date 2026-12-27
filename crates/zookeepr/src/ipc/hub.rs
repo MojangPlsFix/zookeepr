@@ -774,6 +774,10 @@ impl Host for Hub {
         self.arm(Deadline::Flush(key), at);
     }
 
+    fn wake(&self) {
+        self.pulse.bump();
+    }
+
     fn wall_ms(&self) -> u64 {
         let clock = self.lock().idle.as_ref().map(|idle| Arc::clone(&idle.hook.clock));
         clock.map_or_else(super::clock::real_wall_ms, |clock| clock.wall_ms())

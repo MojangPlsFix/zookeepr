@@ -25,6 +25,12 @@ pub fn send_refusal(shown: Option<Shown>, force: bool) -> Option<ErrorBody> {
     })
 }
 
+/// A message that would be glued to the line the user is typing is not sent; `force` sends it anyway.
+pub fn held_refusal() -> ErrorBody {
+    ErrorBody::new(ErrorCode::Busy, "the user has an unfinished line in this terminal")
+        .with_hint("nothing was sent: it waits a while for him to send or clear it; try again later, or --force")
+}
+
 /// `terminal.close` of an agent displaying `working` or `blocked` is refused unless `force`.
 pub fn close_refusal(shown: Option<Shown>, force: bool) -> Option<ErrorBody> {
     (matches!(shown, Some(Shown::Working | Shown::Blocked)) && !force).then(|| {

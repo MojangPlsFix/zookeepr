@@ -1,55 +1,223 @@
-//! `terminal.send` and the guarded `terminal.close` (M3.C2): the registry's side; the decisions are
-//! `term::control`'s.
+//! `terminal.send`, `terminal.send_key`, `terminal.wait` and the guarded `terminal.close` (M3.C2): the registry's
+//! side; the decisions are `term::control`'s, `term::keys`' and `term::waiting`'s.
+
+use std::sync::Arc;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::msg::TerminalClosed;
-use zookeepr_proto::terminal::{TerminalClose, TerminalSend};
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::{Shown, TermState};
+use zookeepr_proto::msg::{RejectReason, TerminalClosed};
+use zookeepr_proto::terminal::{TerminalClose, TerminalSend, TerminalSendKey, TerminalWait};
 
 use super::{Entry, Terminals, lock, not_running};
+use crate::pty::Exit;
 use crate::status;
-use crate::term::control;
 use crate::term::queue::send_error;
+use crate::term::signals::{Signals, Watching};
+use crate::term::waiting::{self, Over};
+use crate::term::{control, keys};
+
+/// A `terminal.wait` under way.
+pub struct Wait {
+    over: Option<Over>,
+    watching: Option<Watching>,
+    /// The commands that had ended when it began.
+    base: u64,
+    /// It waits for a text.
+    text: bool,
+}
+
+impl Wait {
+    /// Why it is over; `None` while it goes on.
+    pub fn over(&self) -> Option<Over> {
+        if self.over.is_some() {
+            return self.over;
+        }
+        let watching = self.watching.as_ref()?;
+        if watching.found() {
+            return Some(Over::Text);
+        }
+        let state = watching.signals().lock();
+        if self.text {
+            state.exit.map(Over::Exit)
+        } else {
+            waiting::command_over(&state.commands, self.base, state.exit)
+        }
+    }
+}
+
+/// The agent state terminal `entry` shows, and whether an agent runs in it.
+fn shown_agent(entry: &Entry) -> (Option<Shown>, bool) {
+    let info = lock(&entry.info);
+    (status::shown(&info.status), info.harness.is_some())
+}
+
+fn refused_input(entry: &Entry, reason: RejectReason) -> ErrorBody {
+    ErrorBody::new(send_error(reason), format!("terminal {} refused the input", entry.id))
+}
 
 impl Terminals {
-    /// `terminal.send`: refused for a terminal that is not running and (unless `force`) a program
-    /// (agent) displaying `blocked`; else the text is typed (a bracketed paste in mode 2004) as one logical input, admitted
-    /// whole or refused whole (`input_overflow`). With `enter`, Enter follows [`control::ENTER_DELAY`] after the
-    /// text reached the PTY, in the same admission: the terminal's writer writes both in order with no other input
-    /// (send, keystroke) between them. Returns once admitted, with the bytes it writes.
+    /// `terminal.send` by command: refused for a terminal that is not running and (unless `force`) a program
+    /// (agent) displaying `blocked`, or, with `enter`, while the user has an unfinished line there
+    /// ([`control::held_refusal`]); else the text is typed (a bracketed paste in mode 2004) as one logical input,
+    /// admitted whole or refused whole (`input_overflow`). With `enter`, Enter follows [`control::ENTER_DELAY`]
+    /// after the text reached the PTY, in the same admission: the terminal's writer writes both in order with no
+    /// other input (send, keystroke) between them. Returns once admitted, with the bytes it writes.
     pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
-        self.send_checked(params, |_| ())
+        self.send_from(params, false)
     }
 
-    /// [`Terminals::send`], running `checked` between the status check and the admission (a test seam). Both
-    /// happen under the VT lock, taken before the status like the reader takes it before it applies a report
-    /// (VT → info): a report lands before the check or after the admission, never in between.
-    pub(super) fn send_checked(&self, params: &TerminalSend, checked: impl FnOnce(&Entry)) -> Result<usize, ErrorBody> {
-        let entry = match self.find(&params.id) {
-            Ok(entry) => entry,
-            Err(err) => return Err(self.persisted(&params.id).map_or(err, |_| not_running(&params.id))),
-        };
-        if entry.session.exit().is_some() {
-            return Err(not_running(&entry.id));
-        }
+    /// [`Terminals::send`], `app` when the app itself sends: that text is the user's, so it never waits for his
+    /// line and, without Enter, is part of it.
+    pub fn send_from(&self, params: &TerminalSend, app: bool) -> Result<usize, ErrorBody> {
+        self.send_checked(params, app, |_| ())
+    }
+
+    /// [`Terminals::send_from`]. `checked` runs between the status check and the admission (a test
+    /// seam). Both happen under the VT lock, taken before the status like the reader takes it before it applies a
+    /// report (VT → info): a report lands before the check or after the admission, never in between.
+    pub(super) fn send_checked(
+        &self,
+        params: &TerminalSend,
+        app: bool,
+        checked: impl FnOnce(&Entry),
+    ) -> Result<usize, ErrorBody> {
+        let entry = self.running_entry(&params.id)?;
         let vt = entry.session.vt();
         let bracketed = vt
             .mode(zookeepr_vt::input::BRACKETED_PASTE)
             .map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
         let bytes = control::paste(&params.text, bracketed)?;
-        let shown = status::shown(&lock(&entry.info).status);
+        let (shown, agent) = shown_agent(&entry);
         if let Some(refused) = control::send_refusal(shown, params.force) {
             return Err(refused);
         }
         checked(&entry);
         let len = bytes.len();
+        let signals = entry.session.signals();
+        let has_line = signals.has_line(agent);
+        let mut state = signals.lock();
+        if params.enter && !params.force && !app && has_line && state.line.unfinished() {
+            return Err(control::held_refusal());
+        }
         let sent = if params.enter {
             entry.session.send_then(bytes, control::ENTER, control::ENTER_DELAY)
         } else {
             entry.session.send(bytes)
         };
+        if sent.is_ok() {
+            if params.enter {
+                state.line.clear();
+                state.commands.submitted();
+            } else if app && has_line {
+                state.line.text(params.text.chars().count());
+            }
+        }
+        drop(state);
         drop(vt);
-        sent.map_err(|reason| ErrorBody::new(send_error(reason), format!("terminal {} refused the input", entry.id)))?;
+        sent.map_err(|reason| refused_input(&entry, reason))?;
+        if params.enter {
+            entry.session.poke();
+        }
         Ok(len)
+    }
+
+    /// `terminal.send_key`: the named keys as the terminal's modes encode them. Refused like [`Terminals::send`];
+    /// an Enter waits for the user's line as a message does.
+    pub fn send_key(&self, params: &TerminalSendKey, app: bool) -> Result<usize, ErrorBody> {
+        let presses = keys::parse_all(&params.keys)?;
+        let effect = keys::effect(&presses);
+        let entry = self.running_entry(&params.id)?;
+        let vt = entry.session.vt();
+        let parts = keys::encode(&vt, &presses)?;
+        let (shown, agent) = shown_agent(&entry);
+        if let Some(refused) = control::send_refusal(shown, params.force) {
+            return Err(refused);
+        }
+        let len = parts.iter().map(Vec::len).sum();
+        let signals = entry.session.signals();
+        let mut state = signals.lock();
+        if effect.submits && !params.force && !app && signals.has_line(agent) && state.line.unfinished() {
+            return Err(control::held_refusal());
+        }
+        let sent = entry.session.send_parts(parts, control::ENTER_DELAY);
+        if sent.is_ok() {
+            if effect.submits || effect.clears {
+                state.line.clear();
+            }
+            if effect.submits {
+                state.commands.submitted();
+            }
+        }
+        drop(state);
+        drop(vt);
+        sent.map_err(|reason| refused_input(&entry, reason))?;
+        entry.session.poke();
+        Ok(len)
+    }
+
+    /// The terminal `id` whose program runs.
+    fn running_entry(&self, id: &TerminalId) -> Result<Arc<Entry>, ErrorBody> {
+        let entry = match self.find(id) {
+            Ok(entry) => entry,
+            Err(err) => return Err(self.persisted(id).map_or(err, |_| not_running(id))),
+        };
+        if entry.session.exit().is_some() {
+            return Err(not_running(&entry.id));
+        }
+        Ok(entry)
+    }
+
+    /// Whether the user has an unfinished line in terminal `id`; `false` when it does not run.
+    pub fn unfinished_line(&self, id: &TerminalId) -> bool {
+        self.running_entry(id)
+            .is_ok_and(|entry| entry.session.signals().unfinished(shown_agent(&entry).1))
+    }
+
+    /// The signals of running terminal `id`, to wait on.
+    pub fn signals(&self, id: &TerminalId) -> Result<Arc<Signals>, ErrorBody> {
+        self.running_entry(id).map(|entry| Arc::clone(entry.session.signals()))
+    }
+
+    /// Begins a `terminal.wait`: what it is over with already, else what tells when it is. A terminal of an earlier
+    /// run that exited is over with that exit.
+    pub fn start_wait(&self, params: &TerminalWait) -> Result<Wait, ErrorBody> {
+        let text = params.text.as_deref();
+        if text == Some("") {
+            return Err(ErrorBody::bad_request("the text to wait for is empty"));
+        }
+        let entry = match self.find(&params.id) {
+            Ok(entry) => entry,
+            Err(err) => {
+                return match self.persisted(&params.id).map(|rec| rec.state) {
+                    Some(TermState::Exited { code }) => Ok(Wait {
+                        over: Some(Over::Exit(Exit { code, signal: None })),
+                        watching: None,
+                        base: 0,
+                        text: false,
+                    }),
+                    Some(_) => Err(not_running(&params.id)),
+                    None => Err(err),
+                };
+            }
+        };
+        let signals = entry.session.signals();
+        let vt = entry.session.vt();
+        let watching = signals.watch(text.map(|text| (&*vt, text)));
+        drop(vt);
+        let state = signals.lock();
+        let base = state.commands.ended();
+        let over = match text {
+            Some(_) => None,
+            None => state.exit.map(Over::Exit).or_else(|| waiting::idle(&state.commands)),
+        };
+        drop(state);
+        Ok(Wait {
+            over,
+            watching: Some(watching),
+            base,
+            text: text.is_some(),
+        })
     }
 
     /// `terminal.close` with its guard: a program (agent) displaying `working` or `blocked` is `busy` unless `force`,
