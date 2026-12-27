@@ -57,7 +57,7 @@ pub(crate) fn large(files: usize, lines: usize, backend: Backend) -> (App, Home)
     (app, home)
 }
 
-fn git(home: &Home, dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(home: &Home, dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"])
         .args(args)

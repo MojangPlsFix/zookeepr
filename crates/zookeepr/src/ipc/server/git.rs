@@ -12,6 +12,7 @@ pub(super) mod worktree;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
@@ -19,12 +20,12 @@ use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::model::{EnvPath, ProjectKind, ProjectView, TermId, worktree_id};
 
 use super::Shared;
-use crate::exec::{self, ExecRequest};
+use crate::exec::{self, ExecError, ExecOutput, ExecRequest};
 use crate::git::porcelain::Worktree;
 use crate::git::refresh::{Due, Focus, Outcome, Scope, Triggers};
 use crate::git::search::Search;
-use crate::git::{Mode, Refresher, Runner, find, list, resolve, script};
-use crate::model::{GitRoot, Outcome as Changed, PathStyle, Workspace, contains, normalize};
+use crate::git::{First, Mode, Refresher, Runner, find, list, resolve, script};
+use crate::model::{GitRoot, Listed, Outcome as Changed, PathStyle, Workspace, contains, normalize};
 use crate::term::ExitWait;
 
 /// How long `project.remove` waits for the programs of the terminals it closes to exit.
@@ -46,6 +47,8 @@ pub(crate) struct Git {
     shared: OnceLock<Weak<Shared>>,
     search: Arc<Search>,
     run: Runner,
+    /// The same git for what somebody waits for ([`exec::run_first`]).
+    waited: Runner,
     refresher: Refresher,
     triggers: Mutex<Triggers>,
     /// Roots of the git projects this daemon run has listed successfully.
@@ -67,21 +70,25 @@ impl Git {
     /// `timed`: how long git takes says whether a project is slow. Under a test's clock none is: the PC may be busy.
     pub(super) fn new(search: Search, timed: bool) -> Git {
         let search = Arc::new(search);
-        let found = Arc::clone(&search);
         // Every git the daemon runs goes through here (AC-GIT-15: none while the app is unfocused).
-        let run: Runner = Arc::new(move |req: ExecRequest| {
-            tracing::debug!(argv = ?req.argv, "git run");
-            let mut out = found.run(req, exec::run)?;
-            if !timed {
-                out.elapsed = Duration::ZERO;
-            }
-            Ok(out)
-        });
+        let runner = |exec: fn(ExecRequest) -> Result<ExecOutput, ExecError>| -> Runner {
+            let found = Arc::clone(&search);
+            Arc::new(move |req: ExecRequest| {
+                tracing::debug!(argv = ?req.argv, "git run");
+                let mut out = found.run(req, exec)?;
+                if !timed {
+                    out.elapsed = Duration::ZERO;
+                }
+                Ok(out)
+            })
+        };
+        let (run, waited) = (runner(exec::run), runner(exec::run_first));
         Git {
             shared: OnceLock::new(),
-            search,
             refresher: Refresher::new(Mode::native(), Arc::clone(&run)),
+            search,
             run,
+            waited,
             triggers: Mutex::new(Triggers::default()),
             listed: Mutex::new(HashSet::new()),
             asked: Mutex::default(),
@@ -96,15 +103,38 @@ impl Git {
     pub(super) fn bind(&self, shared: &Arc<Shared>) {
         // A second bind is the same server.
         let _ = self.shared.set(Arc::downgrade(shared));
+        let (one, other) = (Arc::downgrade(shared), Arc::downgrade(shared));
+        self.refresher.set_first(First {
+            worktree: Box::new(move |root| Self::looked_at(&*one.upgrade()?, root)),
+            done: Box::new(move |root, outcome| {
+                if let Some(shared) = other.upgrade() {
+                    shared.git.apply(&shared, root, outcome, shared.git.adoptions(root));
+                }
+            }),
+            run: Arc::clone(&self.waited),
+        });
     }
 
     fn shared(&self) -> Option<Arc<Shared>> {
         self.shared.get()?.upgrade()
     }
 
-    /// The git the core found, for what reads a worktree outside the refresh.
+    /// The worktree of the project at `root` that a window shows, when it has others too.
+    fn looked_at(shared: &Shared, root: &str) -> Option<String> {
+        let shown = shared.hub.visible_worktrees();
+        let guard = shared.projects.lock();
+        let ws = guard.as_ref()?.workspace();
+        shown.iter().find_map(|id| {
+            let (project, worktree) = ws.resolve_worktree(id.as_str()).ok()?;
+            let project = &ws.projects[project];
+            let path = project.worktrees[worktree].path.as_str();
+            (project.root.as_str() == root && project.worktrees.len() > 1).then(|| path.to_owned())
+        })
+    }
+
+    /// The git the core found, for what reads a worktree outside the refresh: somebody waits for that.
     pub(crate) fn runner(&self) -> Runner {
-        Arc::clone(&self.run)
+        Arc::clone(&self.waited)
     }
 
     /// Refreshes one worktree of the project at `root` and returns once its status is applied, or after a while.
@@ -304,6 +334,8 @@ impl Git {
                     false
                 }
             },
+            // One status ahead of the others.
+            None if outcome.batch.refs.is_none() && !facts.statuses.is_empty() => false,
             None => {
                 tracing::warn!(%root, "git worktree list failed; the worktrees stay as they were");
                 false
@@ -382,9 +414,48 @@ impl Git {
         }
     }
 
+    /// Applies what git listed of the project at `root`, asked for when `asked` creates and removes had been applied.
+    fn apply_listing(&self, shared: &Shared, root: &str, listed: &[Listed], asked: u64) {
+        let mut guard = shared.projects.lock();
+        let Some(model) = guard.as_mut().filter(|_| self.adoptions(root) == asked) else {
+            return;
+        };
+        let id = |p: &&zookeepr_proto::model::Project| p.kind == ProjectKind::Git && p.root.as_str() == root;
+        let id = model.workspace().projects.iter().find(id).map(|p| p.id.clone());
+        let Some(Ok(synced)) = id.map(|id| model.sync_worktrees(id.as_str(), listed)) else {
+            return;
+        };
+        shared.projects.publish(&synced.events);
+        drop(guard);
+        shared.terminals.discard(&synced.value, ExitWait::real(Duration::ZERO));
+    }
+
+    /// Git lists the projects at `roots`, each on its own: their worktrees and branches are known before the statuses of all
+    /// of them, which can take long, and those of one do not wait for another's.
+    fn list_soon(&self, roots: Vec<String>) {
+        let Some(weak) = self.shared.get() else { return };
+        for root in roots {
+            let (weak, asked, at) = (weak.clone(), self.adoptions(&root), root.clone());
+            let spawned = thread::Builder::new().name("git-list".into()).spawn(move || {
+                let Some(shared) = weak.upgrade() else { return };
+                let listed = (shared.git.waited)(script::list_request(&at));
+                let mut worktrees = listed.ok().and_then(|out| script::list_result(&out));
+                if let Some(listing) = &mut worktrees {
+                    list::name_main(listing, &at);
+                    shared.git.apply_listing(&shared, &at, &list::listed(listing), asked);
+                }
+            });
+            if let Err(err) = spawned {
+                tracing::warn!(%root, %err, "cannot list a project ahead of its refresh");
+            }
+            self.refresh(&root, Scope::Project, None);
+        }
+    }
+
     /// Before `worktree.list`: with `refresh`, every covered git project is refreshed (an explicit request,
-    /// focused or not); otherwise only those this run has not listed yet (G3 on load).
-    pub(crate) fn before_list(&self, shared: &Shared, project: Option<&str>, refresh: bool) {
+    /// focused or not); otherwise only those this run has not listed yet (G3 on load). The `app` does not wait for that: it has
+    /// the lists of its last run, and what git says comes to it as events.
+    pub(crate) fn before_list(&self, shared: &Shared, project: Option<&str>, refresh: bool, app: bool) {
         if refresh {
             self.settle(shared, &folders::waiting(shared, project));
         }
@@ -393,6 +464,10 @@ impl Git {
             let listed = lock(&self.listed);
             roots.retain(|root| !listed.contains(root));
             drop(listed);
+            if app {
+                self.list_soon(roots);
+                return;
+            }
             // The list does not wait for a slow login shell; what git says comes as events.
             if !self.search.is_ready() {
                 for root in &roots {

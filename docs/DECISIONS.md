@@ -3259,3 +3259,15 @@ Codex both give resets). Amends D48, D50, PLAN §Usage, AC-USE-11 and AC-USE-15.
 The word that a terminal's line is half typed at a hand-over is kept in `tabs.json`, not in `workspace.json`: the
 release before refuses a record with a field it does not know and does not start. `tests/going_back.rs` hands its
 terminals over to the released core, not only stops and starts it. The app's own files are not part of it.
+
+## The start with the sidebar open (user, 2026-12-28)
+
+From the user: "diff is still not working at the start. I needed to click a branch first even though it was selected. Also the branches were not loaded at first."
+
+- **The cause**, since the sidebar exists: to a core of another build the app says one thing first, whether it can restart, and sends nothing
+  else until that is answered. The sidebar took it for connected and asked at once; the app itself refused these questions, and nobody asked
+  again. So it was after every update with terminals open. It asks now once the core takes requests.
+- **From the first frame** the sidebar shows what the user left, of a core of this computer that is still to answer too, and says that it loads.
+- **What he looks at comes first**: the status of his worktree before those of the others, and beside the two git processes that refresh
+  projects two more for what somebody waits for. Two slow repositories held back every question of the sidebar.
+- The app does not wait for git to list its projects: it has the lists of its last run. The branches in them stay until git names others.
