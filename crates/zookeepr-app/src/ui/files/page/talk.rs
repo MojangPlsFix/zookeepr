@@ -30,6 +30,7 @@ use crate::vm::tabs::Harness;
 const YOU: &str = "You";
 const AGENT: &str = "An agent";
 const COMMAND: &str = "A command";
+const OUTDATED: &str = "Outdated: these lines are gone";
 const NOT_SAVED: &str = "Not saved";
 const SAVE: &str = "Save";
 /// The box is so many lines high at least.
@@ -108,7 +109,7 @@ fn told(remark: &Remark, placed: &PlacedNote) -> String {
     let place = match remark.under {
         Ok(_) if at.0 == at.1 => None,
         Ok(_) | Err(Apart::Hidden) => Some(lines(at)),
-        Err(Apart::Outdated) => Some("Outdated: these lines are gone".to_owned()),
+        Err(Apart::Outdated) => Some(OUTDATED.to_owned()),
         Err(Apart::Elsewhere) => Some(format!("{} in another comparison", lines(at))),
     };
     let state = match (&note.author, note.state) {
@@ -216,7 +217,7 @@ impl FilesPage {
             Item::Writing(of) => {
                 let writing = files.comments.writing(*of)?;
                 if writing.open {
-                    self.writing(frame, &id, writing, &room, m, cx)
+                    self.writing(frame, &id, remark, writing, &room, m, cx)
                 } else {
                     self.standing(frame, &id, writing, &room, m, cx)
                 }
@@ -371,10 +372,12 @@ impl FilesPage {
     }
 
     /// The box, open.
+    #[expect(clippy::too_many_arguments, reason = "what a comment is drawn from")]
     fn writing(
         &self,
         frame: Stateful<Div>,
         id: &str,
+        remark: &Remark,
         writing: &Writing,
         room: &Room,
         m: &Measure,
@@ -401,6 +404,12 @@ impl FilesPage {
                 cx.stop_propagation();
                 this.write_with(window, cx, Files::save_writing);
             }));
+        let at = lines((first, last));
+        let place = match remark.under {
+            Err(Apart::Outdated) => OUTDATED.to_owned(),
+            Err(Apart::Hidden) => format!("{at}, not shown here"),
+            Ok(_) | Err(Apart::Elsewhere) => at,
+        };
         let of = Item::Writing(writing.id);
         let head = div()
             .h(px(room.line))
@@ -408,7 +417,7 @@ impl FilesPage {
             .items_center()
             .gap(px(look::CODE_PADDING))
             .text_color(theme::MUTED)
-            .child(div().flex_1().child(lines((first, last))))
+            .child(div().flex_1().min_w_0().truncate().child(place.clone()))
             .child(ui_id(button, save))
             .child(
                 self.small(format!("{id}.discard"), Icon::Close, "Discard", cx, move |files| {
@@ -425,7 +434,10 @@ impl FilesPage {
                     window.prevent_default();
                 }),
             )
-            .aria_label(format!("Comment on {}", lines((first, last)).to_lowercase()))
+            .aria_label(match writing.gone {
+                true => format!("Comment. {place}"),
+                false => format!("Comment on {}", place.to_lowercase()),
+            })
             .child(
                 beside(m)
                     .py(px(look::COMMENT_PADDING))

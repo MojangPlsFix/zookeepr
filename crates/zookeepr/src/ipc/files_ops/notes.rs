@@ -140,7 +140,12 @@ fn made(view: &View<'_>, params: NoteAdd, by: Author, now_ms: u64) -> Result<Pla
         created_ms: now_ms,
         path,
     };
-    Ok(PlacedNote { note, at })
+    if at.is_some() {
+        return Ok(PlacedNote { note, at });
+    }
+    // Staged or unstaged since.
+    let mut elsewhere = placed(view, vec![note]);
+    Ok(elsewhere.remove(0))
 }
 
 /// Types `text` into the agent `terminal` and submits it, when `when` says to: the user's click, so it does not wait

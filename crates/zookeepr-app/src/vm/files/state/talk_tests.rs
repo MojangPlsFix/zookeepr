@@ -104,6 +104,8 @@ fn a_comment_from_writing_to_removing() {
         ),
         (&json!("a"), &json!(12), &json!(12), &json!("why?"), &json!("new"))
     );
+    let quote = json!({ "code": ["new"], "before": ["ten", "eleven"], "after": ["thirteen", "fourteen"] });
+    assert_eq!(sent["quote"], quote, "which lines he means");
     assert!(!files.save_writing(), "it is on its way");
     assert_eq!(
         answer(&mut files, &ask, Err("too long".into())).as_deref(),
@@ -199,6 +201,8 @@ fn the_box_takes_more_lines_or_fewer() {
         files.stretch(begin, down);
         files.pump();
         assert_eq!(lines(&files), want);
+        let open = files.comments.open().expect("a box");
+        assert_eq!(open.quote.code.len() as u32, want.1 - want.0 + 1, "with their text");
     }
     assert_eq!(rows(&files)[5], "#box", "under the last line");
 }
@@ -382,4 +386,17 @@ fn comments_find_their_lines_whatever_comes_first() {
         answer(&mut files, &ask, Ok(diff));
         assert_eq!(rows(&files), ["...", "eleven", "new", "#n3"]);
     }
+}
+
+/// AC-FILES-24: with nothing to go on to, the comment gone to last comes back in sight, once.
+#[test]
+fn the_only_comment_is_found_again_after_scrolling() {
+    let mut files = files(vec![note("n1", ChangeGroup::Unstaged, 14, "fourteen")]);
+    files.changes.set_size(files.changes.metrics(), 60.0);
+    assert!(files.step_comment(true, 0));
+    let there = files.changes.position();
+    assert!(!files.step_comment(true, 0), "it is in sight");
+    files.changes.scroll_to(0.0);
+    assert!(there > 0.0 && files.step_comment(true, 0));
+    assert_eq!(files.changes.position(), there);
 }

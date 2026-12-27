@@ -124,6 +124,13 @@ impl RootView {
         self.session.as_ref().is_some_and(|s| s.envs[env].is_marked(terminal))
     }
 
+    pub(super) fn raise(&mut self, window: &Window) {
+        if let Some(s) = self.session.as_mut() {
+            s.activations += 1;
+        }
+        window.activate_window();
+    }
+
     pub(super) fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.heed(&focus, self.covered(), cx);
         self.front.came_as = Some(asked);
@@ -132,10 +139,7 @@ impl RootView {
             self.refresh_tabs(window, cx);
             return;
         }
-        if let Some(s) = self.session.as_mut() {
-            s.activations += 1;
-        }
-        window.activate_window();
+        self.raise(window);
         self.show_focus(focus, window, cx);
         self.push_views(window, cx);
     }

@@ -56,7 +56,7 @@ use crate::vm::tabs::DragEnd;
 pub use crate::vm::tabs::TabsEvent;
 pub use files::FilesStrip;
 use tooltip::tab_tooltip;
-pub(crate) use tooltip::{link_tooltip, note_tooltip, tooltip};
+pub(crate) use tooltip::{cover, link_tooltip, note_tooltip, tooltip};
 
 mod files;
 mod label;

@@ -384,3 +384,87 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
     set.app.ok("changes.explain", params);
     set.reads("zookeepr changes show --against main");
 }
+
+/// What the app sends of `lines` as they read to the user.
+fn quote(code: &[&str], before: &[&str], after: &[&str]) -> Value {
+    json!({"code": code, "before": before, "after": after})
+}
+
+/// AC-FILES-22: the file changed between the user's look and his saving: the note is on the lines he saw, wherever they
+/// are, and on none when they are gone, whatever stands at their numbers now.
+#[test]
+fn a_note_is_on_the_lines_its_writer_saw() {
+    let mut set = set();
+    let file = set.repo.root.join("f.txt");
+    let add = |set: &mut Set, at: u32, group: &str, side: &str, quote: Value| {
+        let params = json!({"worktree": set.worktree, "path": "f.txt", "group": group, "side": side, "first": at,
+            "last": at, "text": "words", "quote": quote});
+        set.app.ok("changes.note_add", params)
+    };
+    let new = |set: &mut Set, at: u32, quote: Value| add(set, at, "unstaged", "new", quote);
+    // Of the file `2, alpha, beta`.
+    let alpha = quote(&["alpha"], &["2"], &["beta"]);
+
+    fs::write(&file, "one\ntwo\n2\nalpha\nbeta\n").unwrap();
+    let moved = new(&mut set, 2, alpha.clone());
+    assert_eq!(
+        (&moved["at"], &moved["code"]),
+        (&json!([4, 4]), &json!(["alpha"])),
+        "{moved}"
+    );
+    fs::write(&file, "2\nbeta\ngamma\n").unwrap();
+    let gone = new(&mut set, 2, alpha.clone());
+    assert_eq!(
+        (&gone["at"], &gone["code"]),
+        (&Value::Null, &json!(["alpha"])),
+        "{gone}"
+    );
+    fs::remove_file(&file).unwrap();
+    let gone = new(&mut set, 2, alpha);
+    assert_eq!(
+        (&gone["at"], &gone["code"]),
+        (&Value::Null, &json!(["alpha"])),
+        "{gone}"
+    );
+
+    // A line like others is known by what stands beside it.
+    let end = quote(&["}"], &["  two();"], &[]);
+    fs::write(&file, "a {\n  one();\n}\nb {\n  two();\n}\n").unwrap();
+    assert_eq!(new(&mut set, 3, end.clone())["at"], json!([6, 6]));
+    fs::write(&file, "a {\n  one();\n}\nc {\n  three();\n}\n").unwrap();
+    assert_eq!(new(&mut set, 6, end)["at"], Value::Null, "another at its number");
+
+    // The committed side too, and a quote that is none of the lines it names.
+    let old = add(&mut set, 5, "unstaged", "old", quote(&["2"], &[], &[]));
+    assert_eq!(old["at"], json!([1, 1]), "{old}");
+    let params = json!({"worktree": set.worktree, "path": "f.txt", "group": "unstaged", "first": 1, "last": 1,
+        "text": "words", "quote": {"code": ["a", "b"]}});
+    assert_eq!(code_of(&set.app.call("changes.note_add", params)), "bad_request");
+}
+
+/// Staging and unstaging take a line from one state of the file to another: a note on it goes along.
+#[test]
+fn a_note_goes_with_a_line_that_is_staged_and_unstaged() {
+    let mut set = set();
+    let root = set.repo.root.clone();
+    set.repo.git(&root, &["add", "f.txt"]);
+    let quote = quote(&["alpha"], &["2"], &["beta"]);
+    let params = json!({"worktree": set.worktree, "path": "f.txt", "group": "staged", "first": 2, "last": 2,
+        "text": "staged", "quote": quote});
+    assert_eq!(set.app.ok("changes.note_add", params.clone())["at"], json!([2, 2]));
+    let place = |set: &Set| {
+        let listed = ok(&set.inst, &root, &["changes", "notes"]);
+        let note = &listed["notes"][0];
+        (note["group"].clone(), note["at"].clone())
+    };
+    set.repo.git(&root, &["reset", "-q"]);
+    assert_eq!(place(&set), (json!("unstaged"), json!([2, 2])));
+    let late = set.app.ok("changes.note_add", params);
+    assert_eq!(
+        (&late["group"], &late["at"]),
+        (&json!("unstaged"), &json!([2, 2])),
+        "saved after it"
+    );
+    set.repo.git(&root, &["add", "f.txt"]);
+    assert_eq!(place(&set), (json!("staged"), json!([2, 2])));
+}

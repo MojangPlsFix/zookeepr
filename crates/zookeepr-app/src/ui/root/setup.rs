@@ -165,7 +165,11 @@ impl RootView {
         self.follow_unstopped(window, cx);
         self.follow_question(window, cx);
         let covered = self.covered();
-        if std::mem::replace(&mut self.was_covered, covered) && !covered {
+        let was = std::mem::replace(&mut self.was_covered, covered);
+        if covered && !was {
+            tabs::cover(cx);
+        }
+        if was && !covered {
             cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
         }
     }

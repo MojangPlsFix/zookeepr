@@ -3,11 +3,12 @@
 use zookeepr_proto::files::{Against, ChangeGroup};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::notes::{NoteState, SendWhen};
+use zookeepr_proto::quote::Quote;
 
 use super::{Files, Page};
 use crate::vm::files::ask::{Ask, Call};
-use crate::vm::files::block::Key;
-use crate::vm::files::comments::{Anchor, Comments, Item, Message, Shown, Writing};
+use crate::vm::files::block::{Block, Key};
+use crate::vm::files::comments::{Anchor, Comments, Item, Message, Now, Shown, Writing};
 use crate::vm::files::reply::Reply;
 use crate::vm::files::view::CodeView;
 
@@ -41,11 +42,17 @@ impl Files {
 
     /// Puts the comments under their lines, after either changed.
     pub(super) fn place_comments(&mut self) {
-        let now = (self.comments.revision(), self.changes.revision(), self.file.revision());
+        let now = (
+            self.comments.revision(),
+            self.changes.revision(),
+            self.file.revision(),
+            self.page == Some(Page::Changes),
+        );
         if self.placed == now {
             return;
         }
         self.placed = now;
+        self.follow_lines();
         let groups = |path: &str| -> Vec<ChangeGroup> {
             let files = self.list.files().iter().filter(|file| file.path == path);
             files.map(|file| file.group).collect()
@@ -79,6 +86,43 @@ impl Files {
         });
     }
 
+    /// The boxes go with their lines in what he looks at.
+    fn follow_lines(&mut self) {
+        let Some(view) = self.view().filter(|_| !self.comments.is_empty()) else {
+            return;
+        };
+        let committed = self.of.against == Against::Commit;
+        let now = |writing: &Writing| {
+            let path = &writing.anchor.path;
+            let files = self.list.files().iter().filter(|file| file.path == *path);
+            let groups: Vec<ChangeGroup> = files.map(|file| file.group).collect();
+            let own = |block: &&Block| match &block.key {
+                Key::File(id) => id.path == *path && block_of(&groups, writing.anchor.group) == Some(id.group),
+                Key::Plain(_) | Key::Endings(_) => block.path() == path,
+            };
+            let block = view.blocks.iter().find(own)?;
+            writing.now(&Shown {
+                key: &block.key,
+                doc: block.doc.as_deref(),
+                against: &self.of.against,
+                groups: committed.then_some(&groups),
+            })
+        };
+        let found: Vec<(u32, Option<Now>)> = self.comments.writings().map(|of| (of.id, now(of))).collect();
+        self.comments.follow(found);
+    }
+
+    /// How the lines `anchor` read in what he looks at, `None` when its ends are not both shown.
+    fn quoted(&self, anchor: &Anchor) -> Option<Quote> {
+        let of = |block: &&Block| {
+            let group = block.id().map_or(ChangeGroup::Unstaged, |id| id.group);
+            block.path() == anchor.path && group == anchor.group
+        };
+        let doc = self.view()?.blocks.iter().find(of)?.doc.as_ref()?;
+        let shown = doc.shows(anchor.side, anchor.first) && doc.shows(anchor.side, anchor.last);
+        shown.then(|| Quote::of(&doc.numbered(anchor.side), anchor.first, anchor.last))
+    }
+
     /// The box of the comment that was opened last is in sight.
     fn show_current(&mut self) {
         self.place_comments();
@@ -96,7 +140,8 @@ impl Files {
     /// Opens the box under the lines `anchor`.
     pub fn comment_on(&mut self, anchor: Anchor) {
         if self.commentable() {
-            self.comments.write(anchor, None);
+            let quote = self.quoted(&anchor).unwrap_or_default();
+            self.comments.write(anchor, quote, None);
             self.show_current();
         }
     }
@@ -124,22 +169,17 @@ impl Files {
 
     /// The lines of the open box begin (`begin`) or end one line further down, or up.
     pub fn stretch(&mut self, begin: bool, down: bool) {
-        let Some(open) = self.comments.open().filter(|open| open.note.is_none()) else {
+        let Some(open) = self.comments.open().filter(|open| open.note.is_none() && !open.gone) else {
             return;
         };
         let mut anchor = open.anchor.clone();
         let line = if begin { &mut anchor.first } else { &mut anchor.last };
         *line = if down { *line + 1 } else { line.saturating_sub(1).max(1) };
-        let there = |view: &CodeView| {
-            let of = |block: &&crate::vm::files::block::Block| block.path() == anchor.path;
-            let mut docs = view.blocks.iter().filter(of).filter_map(|block| block.doc.as_ref());
-            docs.any(|doc| doc.shows(anchor.side, anchor.first) && doc.shows(anchor.side, anchor.last))
-        };
         if anchor.first <= anchor.last
-            && self.view().is_some_and(there)
+            && let Some(quote) = self.quoted(&anchor)
             && let Some(open) = self.comments.open_mut()
         {
-            open.anchor = anchor;
+            (open.anchor, open.quote) = (anchor, quote);
         }
     }
 
@@ -156,6 +196,7 @@ impl Files {
         let Writing {
             id: of,
             anchor,
+            quote,
             note,
             text,
             ..
@@ -173,6 +214,7 @@ impl Files {
                     _ => Against::Commit,
                 },
                 anchor,
+                quote,
                 text,
             },
         });
@@ -197,7 +239,13 @@ impl Files {
                     first,
                     last,
                 };
-                self.comments.write(anchor, Some(id));
+                let quote = Quote {
+                    code: note.code.clone(),
+                    before: note.before.clone(),
+                    after: note.after.clone(),
+                };
+                let id = id.clone();
+                self.comments.write(anchor, quote, Some(&id));
             }
         }
         self.show_current();
@@ -205,16 +253,22 @@ impl Files {
 
     /// The lines of the open box go on to `line`, on the same side of the same file; else a new box opens there.
     pub fn reach(&mut self, line: &Anchor) {
-        let Some(open) = self.comments.open().filter(|open| open.note.is_none()) else {
+        let Some(open) = self.comments.open().filter(|open| open.note.is_none() && !open.gone) else {
             return self.comment_on(line.clone());
         };
         let of = &open.anchor;
         if (&of.path, of.group, of.side) != (&line.path, line.group, line.side) {
             return self.comment_on(line.clone());
         }
-        let (first, last) = (of.first.min(line.first), line.last.max(of.first));
-        if let Some(open) = self.comments.open_mut() {
-            (open.anchor.first, open.anchor.last) = (first, last);
+        let anchor = Anchor {
+            first: of.first.min(line.first),
+            last: line.last.max(of.first),
+            ..of.clone()
+        };
+        if let Some(quote) = self.quoted(&anchor)
+            && let Some(open) = self.comments.open_mut()
+        {
+            (open.anchor, open.quote) = (anchor, quote);
         }
         self.show_current();
     }
@@ -314,7 +368,12 @@ impl Files {
             (None, true) => all.first(),
             (None, false) => all.last(),
         };
-        let Some(item) = next.cloned() else { return false };
+        let Some(item) = next.cloned() else {
+            // The last one may be out of sight.
+            let before = self.view().map(CodeView::position);
+            self.show_current();
+            return here.is_some() && self.view().map(CodeView::position) != before;
+        };
         let there = self.view().is_some_and(|view| view.find_remark(&item).is_some());
         if !there {
             let Item::Note(id) = &item else { return false };
@@ -333,7 +392,7 @@ impl Files {
 
     /// A message is on its way: it may wait for the end of the agent's turn.
     pub fn sending(&self) -> Option<&Message> {
-        self.sending.as_ref().map(|(_, message)| message)
+        self.sending.as_ref().map(|(_, message, _)| message)
     }
 
     pub fn send(&mut self, message: Message, terminal: TerminalId, when: SendWhen) {
@@ -346,7 +405,12 @@ impl Files {
             when,
             against: self.of.against.clone(),
         });
-        self.sending = Some((serial, message));
+        self.sending = Some((serial, message, when));
+    }
+
+    /// The core is gone with what was on its way; whether that was a message still waiting for the end of the agent's turn.
+    pub fn lose_message(&mut self) -> bool {
+        matches!(self.sending.take(), Some((_, _, SendWhen::Idle)))
     }
 
     /// The answers to what is asked here.

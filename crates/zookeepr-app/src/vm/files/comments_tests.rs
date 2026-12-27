@@ -150,7 +150,7 @@ fn a_closed_box_keeps_its_text() {
         first,
         last: first,
     };
-    let first = comments.write(anchor(1), None);
+    let first = comments.write(anchor(1), Quote::default(), None);
     comments.open_mut().expect("a box").text = "half a".to_owned();
     comments.close();
     assert_eq!(
@@ -158,15 +158,15 @@ fn a_closed_box_keeps_its_text() {
         Some((false, "half a"))
     );
     // An empty one leaves nothing, the same lines bring the text back.
-    let second = comments.write(anchor(2), None);
+    let second = comments.write(anchor(2), Quote::default(), None);
     comments.close();
     assert_eq!(comments.writing(second), None);
-    assert_eq!(comments.write(anchor(1), None), first);
+    assert_eq!(comments.write(anchor(1), Quote::default(), None), first);
     assert_eq!(comments.open().expect("a box").text, "half a");
 
     // One that was opened to be changed and was not is the comment again.
     comments.set(vec![note("n1", ChangeGroup::Unstaged, 5, "x")]);
-    let third = comments.write(anchor(5), Some("n1"));
+    let third = comments.write(anchor(5), Quote::default(), Some("n1"));
     assert_eq!(comments.open().expect("a box").text, "about n1");
     comments.close();
     assert_eq!(
@@ -271,7 +271,7 @@ fn what_is_not_saved_outlives_other_comments() {
         first: 1,
         last: 1,
     };
-    let kept = comments.write(anchor, None);
+    let kept = comments.write(anchor, Quote::default(), None);
     comments.open_mut().expect("a box").text = "mine".to_owned();
     comments.close();
     let mut elsewhere = note("n1", ChangeGroup::Unstaged, 1, "x");
@@ -330,4 +330,60 @@ fn lines_and_comments_are_named_in_words() {
         (lines((4, 4)), lines((4, 7))),
         ("Line 4".to_owned(), "Lines 4–7".to_owned())
     );
+}
+
+/// AC-FILES-22: the box is on the lines he chose, wherever they are by now; once they are gone it says so and keeps his words.
+#[test]
+fn a_box_goes_with_its_lines() {
+    let key = Key::Plain("a".to_owned());
+    let mut comments = Comments::default();
+    let anchor = |first, last| Anchor {
+        path: "a".to_owned(),
+        group: ChangeGroup::Unstaged,
+        side: Side::New,
+        first,
+        last,
+    };
+    let was = Doc::plain("fn a() {\n  one();\n}\nfn b() {\n  two();\n}\n", false);
+    let id = comments.write(anchor(5, 6), Quote::of(&was.numbered(Side::New), 5, 6), None);
+    comments.open_mut().expect("a box").text = "words".to_owned();
+    let mut look = |doc: Option<&Doc>| {
+        let shown = Shown {
+            key: &key,
+            doc,
+            against: &Against::Commit,
+            groups: Some(&[]),
+        };
+        let now = comments.writing(id).expect("the box").now(&shown);
+        comments.follow(vec![(id, now)]);
+        let of = comments.writing(id).expect("the box");
+        assert_eq!(of.text, "words");
+        let under = comments.remarks(&shown, |_| true)[0].under;
+        ((of.anchor.first, of.anchor.last), of.gone, under)
+    };
+    let plain = |text: &str| Doc::plain(text, false);
+    let moved = plain("new\nfn a() {\n  one();\n}\nfn b() {\n  two();\n}\n");
+    assert_eq!(look(Some(&moved)), ((6, 7), false, Ok((Side::New, 7))));
+    assert_eq!(look(None).0, (6, 7), "the file is being read");
+    let gone = plain("fn a() {\n  one();\n}\nfn c() {\n  three();\n}\nfn d() {}\n");
+    assert_eq!(look(Some(&gone)), ((6, 7), true, Err(Apart::Outdated)));
+    assert_eq!(look(Some(&was)), ((5, 6), false, Ok((Side::New, 6))), "back again");
+}
+
+/// Another box on the numbers of one whose lines are gone is another box.
+#[test]
+fn a_box_whose_lines_are_gone_is_not_opened_for_others() {
+    let mut comments = Comments::default();
+    let anchor = Anchor {
+        path: "a".to_owned(),
+        group: ChangeGroup::Unstaged,
+        side: Side::New,
+        first: 1,
+        last: 1,
+    };
+    let first = comments.write(anchor.clone(), Quote::default(), None);
+    comments.open_mut().expect("a box").text = "words".to_owned();
+    comments.follow(vec![(first, Some(Now::Gone))]);
+    assert_ne!(comments.write(anchor, Quote::default(), None), first);
+    assert_eq!(comments.writing(first).map(|of| of.text.as_str()), Some("words"));
 }

@@ -471,6 +471,48 @@ fn a_command_takes_nothing_from_him_that_is_open() {
     }
 }
 
+/// AC-FILES-39: a second start of the app is the user's own doing: the window comes whatever is open in it, a tab it names
+/// gets its mark, and what is open stays with what he wrote there.
+#[test]
+fn a_second_start_raises_the_window_over_what_is_open() {
+    for (name, open, wrote) in OVERLAYS {
+        let (mut repo, tabs) = tabs();
+        open(&mut repo);
+        repo.app.driver.type_text("abc");
+        let raised = |repo: &mut Repo| repo.app.read(|r, _| r.activations());
+        let before = raised(&mut repo);
+        deliver(&mut repo, json!({"ev": "app.activate", "seq": 1}));
+        assert_eq!(raised(&mut repo), before + 1, "{name}: the window did not come");
+        deliver(
+            &mut repo,
+            json!({"ev": "app.activate", "seq": 2, "terminal": tabs.there}),
+        );
+        assert_eq!(raised(&mut repo), before + 2, "{name}: nor for a tab");
+        repo.app.driver.type_text("def");
+        let text = repo.app.read(wrote);
+        assert!(
+            text.as_deref().is_some_and(|text| text.ends_with("abcdef")),
+            "{name}: {text:?}"
+        );
+        assert_eq!(active(&mut repo.app).as_ref(), Some(&tabs.here), "{name}");
+        assert!(repo.app.read(|r, _| r.is_marked(0, &tabs.there)), "{name}: no mark");
+    }
+}
+
+/// A click on a notification or a tab in the tray asks for that tab: it comes whatever is open, and hears him.
+#[test]
+fn a_click_on_a_notification_shows_its_tab_over_what_is_open() {
+    for (name, open, _) in OVERLAYS {
+        let (mut repo, tabs) = tabs();
+        open(&mut repo);
+        errand(&mut repo, &tabs);
+        assert_eq!(active(&mut repo.app).as_ref(), Some(&tabs.there), "{name}");
+        repo.app.driver.type_text("z");
+        repo.app
+            .wait(name, |a| a.screen().is_some_and(|screen| screen.contains('z')));
+    }
+}
+
 /// The tab under an open palette goes by a command: what he goes on typing is not for the terminal behind it.
 #[test]
 fn what_he_wrote_over_a_tab_that_goes_reaches_no_terminal() {
