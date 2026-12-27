@@ -5,18 +5,23 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Stream, sys_shutdown, sys_try_clone};
+use super::{Stream, sys_accept, sys_bind_owner_only, sys_connect, sys_shutdown, sys_try_clone};
 
 /// Pairs whose ends meet a waiting call at every moment of its begin, on more threads than there are cores.
 const THREADS: usize = 16;
 const ROUNDS: usize = 50;
 
 /// Runs `wait` on one end of a fresh pair while `end` ends the connection, [`ROUNDS`] times on each thread: `wait` returns.
-/// What `end` returns stays open until then.
+/// What `end` returns stays open until then. The pairs of a thread are made over one listener: `Stream::pair` makes a
+/// folder for each on Windows, which refused one among the hundreds.
 fn always_ends(wait: fn(Stream), end: fn(&Stream, Stream) -> Option<Stream>) {
+    let dir = std::env::temp_dir().join(format!("zk-pairs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
     let running: Vec<_> = (0..THREADS)
-        .map(|_| {
+        .map(|n| {
+            let path = dir.join(n.to_string());
             thread::spawn(move || {
+                let listener = sys_bind_owner_only(&path).expect("a listener");
                 let (hand, streams) = mpsc::channel::<Stream>();
                 let (over, ended) = mpsc::channel();
                 thread::spawn(move || {
@@ -29,7 +34,8 @@ fn always_ends(wait: fn(Stream), end: fn(&Stream, Stream) -> Option<Stream>) {
                 });
                 let mut lost = 0;
                 for _ in 0..ROUNDS {
-                    let (own, peer) = Stream::pair().expect("a pair");
+                    let own = sys_connect(&path).expect("connect");
+                    let peer = sys_accept(&listener).expect("accept");
                     hand.send(sys_try_clone(&own).expect("clone")).expect("the waiter");
                     let _open = end(&own, peer);
                     if ended.recv_timeout(Duration::from_secs(10)) == Err(RecvTimeoutError::Timeout) {
@@ -42,6 +48,7 @@ fn always_ends(wait: fn(Stream), end: fn(&Stream, Stream) -> Option<Stream>) {
         })
         .collect();
     let lost: usize = running.into_iter().map(|t| t.join().expect("a thread")).sum();
+    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(lost, 0, "threads that wait on a connection that is over");
 }
 
