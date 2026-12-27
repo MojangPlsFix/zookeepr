@@ -22,7 +22,9 @@ const KINDS: [&str; 7] = [
 pub fn public_key(file: &str) -> Option<String> {
     let mut words = file.lines().next()?.split_whitespace();
     let (kind, key) = (words.next()?, words.next()?);
-    let known = KINDS.contains(&kind) && base64::decode(key).is_some_and(|key| key.len() > 16);
+    // A key names its kind once more, behind four bytes with the length.
+    let names_kind = |key: Vec<u8>| key.get(4..).is_some_and(|rest| rest.starts_with(kind.as_bytes()));
+    let known = KINDS.contains(&kind) && base64::decode(key).is_some_and(names_kind);
     known.then(|| format!("{kind} {key}"))
 }
 
@@ -66,6 +68,7 @@ mod tests {
             "ssh-ed25519 ';calc;'",
             "ssh-ed25519 AAAA",
             &format!("ssh-dss {KEY}"),
+            &format!("ssh-rsa {KEY}"),
             &format!("';calc;' {KEY}"),
             "-----BEGIN OPENSSH PRIVATE KEY-----\nabc",
         ] {

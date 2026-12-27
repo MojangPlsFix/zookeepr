@@ -165,6 +165,16 @@ mod tests {
         }
     }
 
+    /// A test installation is removed as one, and the user's never.
+    #[test]
+    fn the_removal_knows_which_installation_goes() {
+        for (isolated, said) in [(true, "$isolated = 1\n"), (false, "$isolated = 0\n")] {
+            let script = remove_script("a1", ".zk/x", isolated);
+            let settings = script.strip_suffix(REMOVE_SCRIPT).expect("the script itself");
+            assert_eq!(settings, format!("$id = 'a1'\n$root = '.zk/x'\n{said}"));
+        }
+    }
+
     #[test]
     fn what_ssh_says_of_a_failure_is_no_debug_line() {
         for debug in [
