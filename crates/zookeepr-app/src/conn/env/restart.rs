@@ -17,7 +17,8 @@ impl EnvConn {
         if self.upgrade != Upgrade::Mismatch && !self.upgrade.confirm() {
             return false;
         }
-        self.state.set_update(None);
+        // The bar stays until the link ends: a terminal that grew into its place would send the draining core a
+        // resize, which alpha 6's core passes on after it has handed the screen over.
         self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire(CORE_RESTART))
     }
 

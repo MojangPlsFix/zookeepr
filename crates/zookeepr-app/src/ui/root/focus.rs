@@ -125,7 +125,9 @@ impl RootView {
     }
 
     pub(super) fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
-        if self.heed(&focus, self.covered(), cx) == Asked::Mark {
+        let asked = self.heed(&focus, self.covered(), cx);
+        self.front.came_as = Some(asked);
+        if asked == Asked::Mark {
             // The strip of the selected server shows the mark.
             self.refresh_tabs(window, cx);
             return;

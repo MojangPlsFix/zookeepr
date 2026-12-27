@@ -73,6 +73,7 @@ fn after_timeout(op: &AppOp) -> &'static str {
         | AppOp::ConfigGet { .. }
         | AppOp::FileOpen { .. }
         | AppOp::ChangesOpen { .. }
+        | AppOp::Show(_)
         | AppOp::Unknown => {
             "nothing was changed: run it again, and if that does not help, the user has to look at the zookeepr window"
         }

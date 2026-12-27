@@ -192,7 +192,11 @@ mod tests {
             assert!(c.restart_core(), "{what}: the confirmation sends");
             assert!(!c.restart_core(), "{what}: once");
             assert_eq!(restarts(&requests(&rx)), [json!(false)], "{what}");
-            assert_eq!(c.state.banner(3, "Linux"), None, "{what}: the banner is gone");
+            // A terminal that grew into the bar's place would send the draining core a resize.
+            assert!(
+                c.state.banner(3, "Linux").is_some(),
+                "{what}: the banner stays until the link ends"
+            );
         }
 
         // 0 live terminals and nothing pending: `ok`, the core drains; its end reconnects at once to the app's build.

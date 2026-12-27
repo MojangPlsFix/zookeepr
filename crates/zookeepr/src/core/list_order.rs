@@ -114,10 +114,14 @@ impl RecordReply {
     }
 }
 
-/// Puts the record `now` in a reply's `slot`, keeping `focused`, the one field a reply adds to its record.
+/// Puts the record `now` in a reply's `slot`, keeping `focused` and `focus`, what a reply adds to its record.
 pub fn splice(slot: &mut Value, mut now: Value) {
-    if let (Some(focused), Some(fields)) = (slot.get("focused"), now.as_object_mut()) {
-        fields.insert("focused".to_owned(), focused.clone());
+    if let Some(fields) = now.as_object_mut() {
+        for key in ["focused", "focus"] {
+            if let Some(added) = slot.get(key) {
+                fields.insert(key.to_owned(), added.clone());
+            }
+        }
     }
     *slot = now;
 }
@@ -295,6 +299,9 @@ mod tests {
         assert_eq!(slot, json!({"id": "a", "title": "new", "focused": true}));
         splice(&mut slot, json!({"id": "a"}));
         assert_eq!(slot, json!({"id": "a", "focused": true}));
+        let mut asked = json!({"id": "a", "focused": false, "focus": "waits"});
+        splice(&mut asked, json!({"id": "a"}));
+        assert_eq!(asked, json!({"id": "a", "focused": false, "focus": "waits"}));
         let mut plain = json!({"id": "a"});
         splice(&mut plain, json!({"id": "b"}));
         assert_eq!(plain, json!({"id": "b"}));
