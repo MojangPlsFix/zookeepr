@@ -16,7 +16,7 @@ function Invoke-Checked($what, [scriptblock]$run) {
 New-Item -ItemType Directory -Force $Dir | Out-Null
 $Dir = (Resolve-Path -LiteralPath $Dir).Path
 $key = Join-Path $Dir 'key'
-Invoke-Checked 'ssh-keygen' { & "$ssh\ssh-keygen.exe" -q -t ed25519 -N '""' -f $key }
+Invoke-Checked 'ssh-keygen' { & "$ssh\ssh-keygen.exe" -q -t ed25519 -N '' -f $key }
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 Invoke-Checked 'icacls on the key' { icacls $key /inheritance:r /grant "*${me}:F" }
 

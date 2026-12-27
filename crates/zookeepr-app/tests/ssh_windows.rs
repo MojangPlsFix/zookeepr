@@ -298,12 +298,31 @@ fn every_default_shell_takes_the_command() {
     assert!(failed.is_empty(), "{failed:?}");
 }
 
-/// AC-SSH-94.
+/// AC-SSH-94: an administrator's login over SSH has all his rights. The core it starts has none of them, nor has what runs in
+/// it, and the next such login finds that core.
 #[test]
 fn a_core_never_runs_with_administrator_rights() {
     let pc = pc!(ADMIN, "d");
-    let Err(End::NotInstalled(why)) = App::connect(&pc.launch()) else {
-        panic!("an elevated core")
-    };
-    assert!(why.contains("elevated"), "{why}");
+    let mut app = pc.connect();
+    let pid = app.welcome.pid;
+    // The integrity level: 8192 is any program's, 12288 an administrator's.
+    let levels = "whoami /groups | findstr S-1-16- & ping -n 900 127.0.0.1 >nul";
+    let terminal = app.run(&pc, &["cmd", "/c", levels]);
+    let mut text = String::new();
+    eventually("the groups of a program in it", PATIENCE, || {
+        text = app.ask("terminal.read", json!({"id": terminal})).to_string();
+        text.contains("S-1-16-")
+    });
+    assert!(text.contains("S-1-16-8192"), "{text}");
+    drop(app);
+
+    let mut again = pc.connect();
+    assert_eq!(again.welcome.pid, pid, "the same core");
+    // One that starts now, for a login with all rights.
+    let terminal = again.run(&pc, &["cmd", "/c", "net session & ping -n 900 127.0.0.1 >nul"]);
+    eventually("the answer to what only an administrator may ask", PATIENCE, || {
+        let text = again.ask("terminal.read", json!({"id": terminal})).to_string();
+        // `net` answers in the system's language; the number of the error is the same in all.
+        text.contains("System error 5")
+    });
 }
