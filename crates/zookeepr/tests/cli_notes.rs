@@ -74,6 +74,7 @@ struct Set {
 fn set() -> Set {
     let inst = git_fixture::serve(
         Instance::builder()
+            .git_shim()
             .fake_harnesses(&["claude"])
             .virtual_clock()
             .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::agent_verbs=debug"),
