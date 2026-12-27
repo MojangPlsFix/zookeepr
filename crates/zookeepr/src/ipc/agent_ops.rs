@@ -3,8 +3,10 @@
 //! command line cannot carry) creates no terminal. `worktree create --agent` (M3.A12) plans before it touches git
 //! and starts the agent in the worktree after.
 
+use crate::ipc::hub::{ClientId, Focused};
 use std::fs::File;
 use std::io::{self, Read};
+use zookeepr_proto::msg::Activate;
 
 use zookeepr_proto::agent::{AgentSpawn, AgentSpawned};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
@@ -18,7 +20,6 @@ use crate::agent::harness::Harness;
 use crate::agent::launch::{Kind, Plan};
 use crate::agent::prompt::{self, PromptError, UNIX_ARG_LIMIT};
 use crate::agent::sys::{Request, launch_settings};
-use crate::core::app;
 
 /// The prompt text: `prompt`, or the UTF-8 contents of `prompt_file`.
 fn prompt(params: &AgentSpawn) -> Result<Option<String>, ErrorBody> {
@@ -107,8 +108,14 @@ pub fn start(
         .create_agent(new, kind, quiet, by, &settings, display.as_ref())
 }
 
-/// `agent.spawn` for connection `by`, whose `hello` caller is `caller`.
-pub fn spawn(shared: &Shared, params: AgentSpawn, by: Creator, caller: &Caller) -> Result<AgentSpawned, ErrorBody> {
+/// `agent.spawn` of connection `from` for `by`, whose `hello` caller is `caller`.
+pub(crate) fn spawn(
+    shared: &Shared,
+    params: AgentSpawn,
+    from: ClientId,
+    by: Creator,
+    caller: &Caller,
+) -> Result<AgentSpawned, ErrorBody> {
     if Harness::from_key(&params.harness).is_none() {
         return Err(ErrorBody::bad_request(format!("unknown harness {}", params.harness)));
     }
@@ -132,19 +139,22 @@ pub fn spawn(shared: &Shared, params: AgentSpawn, by: Creator, caller: &Caller) 
         new.cwd.as_deref(),
     )?;
     let terminal = start(shared, harness, &plan, new, params.quiet, by)?;
-    let focused = params.focus
-        && shared.hub.ask_focus(&app::focus_requested(
-            &shared.info.env.id,
-            None,
-            None,
-            Some(terminal.id.clone()),
-        ));
+    let focused = if params.focus {
+        let target = Activate {
+            terminal: Some(terminal.id.clone()),
+            ..Activate::default()
+        };
+        shared.hub.focus(from, &shared.info.env.id, target)
+    } else {
+        Focused::default()
+    };
     Ok(AgentSpawned {
         persistence: terminal.persistence,
         terminal,
         harness: harness.key().to_owned(),
         session_id: plan.session_id,
         prompt: plan.prompt,
-        focused,
+        focused: focused.focused,
+        focus: focused.outcome,
     })
 }

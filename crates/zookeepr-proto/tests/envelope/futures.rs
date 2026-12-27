@@ -160,8 +160,9 @@ fn table() -> Vec<Message> {
             ],
         ),
         message::<AgentSpawned>(
-            json!({"terminal":terminal,"harness":"claude","prompt":"argv","persistence":"durable"}),
+            json!({"terminal":terminal,"harness":"claude","prompt":"argv","persistence":"durable","focus":"shown"}),
             &[
+                ("FocusOutcome", "/focus"),
                 ("PromptDelivery", "/prompt"),
                 ("Persistence", "/persistence"),
                 ("TerminalKind", "/terminal/kind"),

@@ -79,7 +79,9 @@ impl RootView {
                 }
                 self.focus_asked(Focus::activate(env, target), window, cx);
             }
-            Update::FocusRequested(target) => self.focus_asked(Focus::requested(env, target), window, cx),
+            Update::FocusRequested(target) => {
+                self.focus_asked(Focus::requested(env, target), window, cx);
+            }
             update @ (Update::WorktreeCreated { .. }
             | Update::WorktreeCreateFailed { .. }
             | Update::WorktreeRemoved { .. }

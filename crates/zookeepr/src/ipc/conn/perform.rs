@@ -1,8 +1,11 @@
 //! What a connection's decided [`Action`]s do: the IO behind `core::dispatch`, on the reader thread or, where it waits, on a
 //! [`worker`]. The `project.*`, `worktree.*` and `group.*` requests are in [`super::projects`].
 
+use crate::ipc::hub::Focused;
 use std::sync::{Arc, PoisonError};
 use std::thread;
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::msg::Activate;
 
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
@@ -12,7 +15,6 @@ use zookeepr_proto::workspace::PROJECT_LIST;
 
 use super::projects::project;
 use super::{CLIENT_STACK, ClientQueue, encode};
-use crate::core::app;
 use crate::core::dispatch::{
     Action, AskOp, Outbound, ProjectOp, StopKind, TermOp, activate_reply, clock_reply, done, notify_reply, prefs_reply,
     result, snapshot,
@@ -269,6 +271,14 @@ pub(super) fn perform(
 }
 
 /// Performs a `terminal.*` request of connection `id` on the registry, its admitted `work` pending until done.
+/// The `--focus` target of a tab.
+fn show_tab(terminal: TerminalId) -> Activate {
+    Activate {
+        terminal: Some(terminal),
+        ..Activate::default()
+    }
+}
+
 fn terminal(
     (id, request): (ClientId, u64),
     role: Option<Role>,
@@ -291,16 +301,15 @@ fn terminal(
                 .and_then(|params| terminals.create(params, by, &settings, display.as_ref()));
             // The result carries `focused`: whether the attached app was asked to show the tab (D44).
             let created = created.and_then(|info| {
-                let focused = focus
-                    && shared.hub.ask_focus(&app::focus_requested(
-                        &shared.info.env.id,
-                        None,
-                        None,
-                        Some(info.id.clone()),
-                    ));
+                let target = show_tab(info.id.clone());
+                let focused = if focus {
+                    shared.hub.focus(id, &shared.info.env.id, target)
+                } else {
+                    Focused::default()
+                };
                 let mut value =
                     serde_json::to_value(info).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
-                value["focused"] = Value::Bool(focused);
+                focused.write(&mut value);
                 Ok(value)
             });
             shared.reply_record(id, RecordReply::NewTerminal, result(request, created), None)
@@ -309,7 +318,7 @@ fn terminal(
         TermOp::List(scope, caller) => term_ops::list(shared, (id, request), &scope, &caller),
         // Off the reader: the plan may wait for the login shell's PATH and run `codex --help` once.
         TermOp::Spawn { params, by, caller } => worker((id, request), queue, shared, move |shared, _| {
-            let spawned = result(request, agent_ops::spawn(shared, params, by, &caller));
+            let spawned = result(request, agent_ops::spawn(shared, params, id, by, &caller));
             drop(work);
             shared.reply_record(id, RecordReply::SpawnedAgent, spawned, None);
         }),
@@ -374,16 +383,14 @@ fn terminal(
         TermOp::Reopen(params) => offload((id, request), queue, shared, work, move |shared| {
             let reopened = shared.resumer.reopen(shared, &params).and_then(|info| {
                 // As `terminal.new`: `focused` says whether the app was asked to show the tab.
-                let focused = params.focus
-                    && shared.hub.ask_focus(&app::focus_requested(
-                        &shared.info.env.id,
-                        None,
-                        None,
-                        Some(info.id.clone()),
-                    ));
+                let focused = if params.focus {
+                    shared.hub.focus(id, &shared.info.env.id, show_tab(info.id.clone()))
+                } else {
+                    Focused::default()
+                };
                 let mut value =
                     serde_json::to_value(info).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
-                value["focused"] = Value::Bool(focused);
+                focused.write(&mut value);
                 Ok(value)
             });
             result(request, reopened)

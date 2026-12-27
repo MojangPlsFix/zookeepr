@@ -484,3 +484,31 @@ fn what_he_wrote_over_a_tab_that_goes_reaches_no_terminal() {
     let told = notice(&mut repo.app).is_some_and(|told| told.contains("were not used"));
     assert!(kept || told);
 }
+
+/// AC-FILES-35: a command that asks for its tab is told at once what became of it: in front, waiting for him to stop, or
+/// only marked because something of his is open.
+#[test]
+fn a_command_with_focus_is_told_whether_its_tab_came() {
+    let mut repo = Repo::start(true);
+    let dir = repo.dir.to_str().expect("UTF-8").to_owned();
+    repo.home.cli(&["terminal", "new", "--cwd", &dir], &[]);
+    repo.app
+        .wait("a prompt", |a| a.screen().is_some_and(|s| !s.trim().is_empty()));
+    for (focus, typing, open) in [("shown", false, false), ("waits", true, false), ("marked", false, true)] {
+        if typing {
+            repo.app.driver.type_text("half a li");
+        }
+        if open {
+            repo.app.driver.advance(Duration::from_secs(2));
+            run(&mut repo, "palette.open");
+        }
+        let Repo { app, home, .. } = &mut repo;
+        let answer = std::thread::scope(|scope| {
+            let asked = scope.spawn(|| home.cli(&["terminal", "new", "--cwd", &dir, "--focus"], &[]));
+            app.wait("the command's answer", |_| asked.is_finished());
+            asked.join().expect("the command")
+        });
+        assert_eq!(answer["focus"], focus, "{answer}");
+        assert_eq!(answer["focused"], focus == "shown", "{answer}");
+    }
+}
