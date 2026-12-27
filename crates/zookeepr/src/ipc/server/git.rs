@@ -88,7 +88,7 @@ impl Git {
             mutations: Mutex::default(),
             adopted: Mutex::default(),
             relisting: Mutex::default(),
-            counting: Arc::new(Mutex::new(lines::Counting::new(timed))),
+            counting: Arc::default(),
         }
     }
 

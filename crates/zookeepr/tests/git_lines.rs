@@ -5,7 +5,6 @@
 mod git_fixture;
 
 use std::fs;
-use std::thread;
 use std::time::Duration;
 
 use git_fixture::{Repo, s};
@@ -56,7 +55,12 @@ fn a_window_that_comes_during_a_refresh_gets_the_count() {
 /// A count that took longer than a quick one is as right as any: it is shown, and stays through the refreshes of the pause.
 #[test]
 fn a_slow_count_is_shown_and_stays() {
-    let inst = git_fixture::serve(Instance::builder().git_shim().bootstrap_env("SHIM_GATE", "test/gate"));
+    let inst = git_fixture::serve(
+        Instance::builder()
+            .git_shim()
+            .virtual_clock()
+            .bootstrap_env("SHIM_GATE", "test/gate"),
+    );
     let repo = Repo::new(&inst.path("t").join("a"));
     let mut hold = Hold::new(inst.home());
     let gate = inst.path("test").join("gate");
@@ -70,7 +74,7 @@ fn a_slow_count_is_shown_and_stays() {
     hold.wait_reached();
     fs::remove_file(&gate).unwrap();
     // Longer than a quick count, shorter than its limit.
-    thread::sleep(Duration::from_millis(1700));
+    inst.clock().advance(Duration::from_millis(1700));
     hold.release();
     let one = json!({"added": 1, "removed": 0});
     wait_for("the count", PATIENCE, || (lines(&mut app) == one).then_some(()));

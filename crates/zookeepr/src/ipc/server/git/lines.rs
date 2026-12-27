@@ -19,36 +19,31 @@ use crate::git::view::View;
 /// No git of a count runs past this.
 const LIMIT: Duration = Duration::from_secs(4);
 
+fn ms(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// The counts in flight and the projects too slow to count.
 #[derive(Default)]
 pub(super) struct Counting {
     /// Worktree paths being counted; `true` once asked again meanwhile.
     running: HashMap<String, bool>,
-    /// By project root: until when it is not counted, after a count of it took too long.
-    slow: HashMap<String, Instant>,
-    /// No project is slow ([`Git::new`]).
-    untimed: bool,
+    /// By project root: until when, in ms of the core's clock, it is not counted, after a count of it took too long.
+    slow: HashMap<String, u64>,
     stopped: bool,
 }
 
 impl Counting {
-    pub(super) fn new(timed: bool) -> Counting {
-        Counting {
-            untimed: !timed,
-            ..Counting::default()
-        }
-    }
-
     pub(super) fn stop(&mut self) {
         self.stopped = true;
     }
 
-    fn paused(&self, root: &str, now: Instant) -> bool {
+    fn paused(&self, root: &str, now: u64) -> bool {
         self.slow.get(root).is_some_and(|&until| now < until)
     }
 
     /// Whether a count of the worktree at `path` of the project at `root` is to be started now.
-    fn begin(&mut self, root: &str, path: &str, now: Instant) -> bool {
+    fn begin(&mut self, root: &str, path: &str, now: u64) -> bool {
         if self.stopped || self.paused(root, now) {
             return false;
         }
@@ -61,16 +56,16 @@ impl Counting {
     }
 
     /// A count that took `took` ended.
-    fn ended(&mut self, root: &str, took: Duration, now: Instant) {
-        if took <= SLOW_STATUS || self.untimed {
+    fn ended(&mut self, root: &str, took: Duration, now: u64) {
+        if took <= SLOW_STATUS {
             self.slow.remove(root);
         } else {
-            self.slow.insert(root.to_owned(), now + retry_after(took));
+            self.slow.insert(root.to_owned(), now + ms(retry_after(took)));
         }
     }
 
     /// Whether the worktree at `path` is counted once more, for what was asked meanwhile.
-    fn again(&mut self, root: &str, path: &str, now: Instant) -> bool {
+    fn again(&mut self, root: &str, path: &str, now: u64) -> bool {
         let again = !self.stopped && !self.paused(root, now) && self.running.get(path) == Some(&true);
         if again {
             self.running.insert(path.to_owned(), false);
@@ -96,27 +91,31 @@ impl Git {
     /// Counts the worktree `id` at `path` of the project at `root` in the background and puts the number into its status.
     pub(super) fn count_lines(&self, root: &str, id: WorktreeId, path: String) {
         let Some(weak) = self.shared.get().cloned() else { return };
-        if !lock(&self.counting).begin(root, &path, Instant::now()) {
+        let Some(clock) = weak.upgrade().map(|shared| Arc::clone(&shared.clock)) else {
+            return;
+        };
+        if !lock(&self.counting).begin(root, &path, clock.mono_ms()) {
             return;
         }
         let (run, counting, root) = (Arc::clone(&self.run), Arc::clone(&self.counting), root.to_owned());
         let at = path.clone();
         let spawned = thread::Builder::new().name("git-lines".into()).spawn(move || {
             loop {
-                let started = Instant::now();
+                let started = clock.mono_ms();
                 let view = View {
                     run: &*run,
                     root: &at,
-                    until: started + LIMIT,
+                    until: Instant::now() + LIMIT,
                 };
                 let lines = changes::total(&view)
                     .inspect_err(|err| tracing::debug!(worktree = %at, error = %err.message, "cannot count lines"))
                     .ok();
-                lock(&counting).ended(&root, started.elapsed(), Instant::now());
+                let now = clock.mono_ms();
+                lock(&counting).ended(&root, Duration::from_millis(now.saturating_sub(started)), now);
                 if let Some(shared) = weak.upgrade() {
                     shared.git.set_lines(&shared, &id, lines);
                 }
-                if !lock(&counting).again(&root, &at, Instant::now()) {
+                if !lock(&counting).again(&root, &at, clock.mono_ms()) {
                     return;
                 }
             }
@@ -180,7 +179,7 @@ mod tests {
     #[test]
     fn a_slow_project_is_left_alone_for_a_pause() {
         let mut counting = Counting::default();
-        let now = Instant::now();
+        let now = 1_000;
         assert!(counting.begin("/p", "/p/w", now));
         assert!(!counting.begin("/p", "/p/w", now), "already at it");
         assert!(counting.again("/p", "/p/w", now));
@@ -190,8 +189,8 @@ mod tests {
         let took = SLOW_STATUS + Duration::from_millis(100);
         counting.ended("/p", took, now);
         assert!(!counting.again("/p", "/p/w", now), "also not for what came meanwhile");
-        let later = now + retry_after(took);
-        assert!(!counting.begin("/p", "/p/other", later - Duration::from_millis(1)));
+        let later = now + ms(retry_after(took));
+        assert!(!counting.begin("/p", "/p/other", later - 1));
         assert!(counting.begin("/q", "/q", now));
         counting.ended("/q", SLOW_STATUS, now);
         assert!(counting.begin("/p", "/p/w", later), "tried again");
