@@ -1220,7 +1220,7 @@ job blocks the release.
     goes when a tab, a worktree or an environment is shown; results under it do not count as seen. `Open settings`
     (`settings.open`) is a palette action without a default chord. `Reset` shows while the value is not the default or is
     wrong. Memory is in MiB. Leaving a field saves a right value. A clash is refused, not swapped: the other action is set
-    to `None` first.
+    to `None` first (since 2026-12-27: its shortcut is removed first).
   - What a control asks for is worked out on the file as it is at the write, and again when another program saves in
     between, also while Windows waits for one that holds the file (agent): hiding a distro changes the list as it is then,
     a clash of shortcuts is looked for there, and an edit from outside applies even when the page's own is refused. Distros
@@ -2228,7 +2228,7 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   system, the clipboard it was pasted from and `ssh` keep is theirs.
 - **An answer belongs to one question id**, which is never used again. A question that ends while the user has it in front of
   him turns into "*name* is no longer waiting" with a Close button, so what he types on reaches no other question.
-- **A question shows only while its server is the selected environment** and nothing else is open; it waits otherwise, also
+- **A question shows only while its server is the selected environment**, or over the settings page (2026-12-27), and nothing else is open; it waits otherwise, also
   while the window is closed to the tray. A dialog that came over another server or terminal would take keys meant for that one.
   Several servers can ask at once, each on its own page.
 - **Cancel ends the connection**: `ssh` is killed before it could send an empty password, and nothing is tried again. A wrong
@@ -2365,6 +2365,7 @@ On 2026-12-25, after a Windows notification of a new version: annoying. Amends "
 
 (The user: a footer with the version info, in gray, as other apps have. AC-CONFIG-19. The rest is the agent's.)
 
+- **Its place** is below the list of pages since 2026-12-27 ("The settings page has a grid"), no longer the foot of the page.
 - **Its shape** **[user, 2026-12-25]** ("new footer looks shit", of a line below the rows with an underlined link, which grew with
   every core of another version): as in Discord, two small quiet lines at the foot of the categories' column, `zookeepr <version>` and
   `<build> · <system>`, and nothing else. A click copies the whole text as before. `What's new` is a quiet button in the version's
@@ -2823,3 +2824,31 @@ stands against ideas 7 and 11.
   core, which rebuilds them from the output tail as after a crash; if not, they are lost and resume.
 - **Not done:** a lost record does not take back a program that still runs in a holder. `core stop` and Quit leave the same record when the core
   dies before it ended the programs, and those are to end.
+
+## The settings page has a grid (user and agent, 2026-12-27)
+
+(The user, with a picture of the shortcuts in a wide window: margins and footer are ugly, "think how we can improve it"; the version needs
+a better place; "the hover effect is weird"; "if I connect in settings to a server I get moved away from the settings page". The values
+are the agent's. AC-CONFIG-12, 13, 19 to 21, AC-SSH-91. Amends "The settings page says which zookeepr this is".)
+
+- **One grid for every page:** a list of 176 px, 32 px of room, and a content of at most 600 px, centred together. Fills and the search
+  field's line are as wide as the list and start 8 px before its text, so title, search, pages and version have one left edge. All values
+  end on one line, below the close button. What takes a value away (`Reset`, `Remove`, a shortcut's cross) hangs in the margin behind
+  that line, whose room is always there, so nothing moves when it comes.
+- **In a smaller window** first the outer margins go, then the content narrows to 440 px, then the list goes above it, as before. There
+  a control stays beside its name while it fits.
+- **The version** **[user]** no longer stands at the window's foot but directly below the list, after 16 px and a hairline, and moves with
+  it. A window too low for both scrolls the column; the smallest one is not. In a narrow page it still ends the rows.
+- **Shortcuts in groups** **[user]**: Tabs, Worktrees, Projects and groups, Agents and attention, Panel, Terminal, Environments and servers, App,
+  Your programs. The order is a table in `vm/settings/shortcuts.rs`; a test fails for an action without a place. A search finds a group's
+  name too.
+- **One frame around the keys, no keycaps:** three small boxes in each of sixty rows are more to look at than one. `None` has no frame. The
+  second word `None`, which removed the shortcut, is a cross with the name "Remove shortcut of …"; it shows with the pointer or the focus on
+  its row.
+- **Hover is a fill and nothing else** **[user]**, as on the panel's rows. The page also turned texts white, and GPUI decides that by the last
+  move of the pointer: after a click or a scroll a text stayed white that nobody pointed at. What is chosen has the stronger fill, under
+  the pointer too.
+- **What is done to a server on the page leaves the user on the page** **[user]**, with the focus where it was. Its row tells the progress and
+  the end in the words of the banner. The questions of `ssh` open over the page for every server, since the user started them there. Only
+  the rail, the palette and `Show it` go to the server. That a hidden or removed environment was the shown one no longer closes the page
+  either. Nothing else on it did: distros are only shown and hidden there, and an update tells in its row.

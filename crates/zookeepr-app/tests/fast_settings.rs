@@ -9,7 +9,7 @@ use zookeepr_app::vm::about::{About, COPIED, COPY, Core, NEWS, OLD_CORE, OTHER_C
 use zookeepr_app::vm::config::{Config, Edit, Environments, Unparsable, check, keys::SETTINGS};
 use zookeepr_app::vm::keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap};
 use zookeepr_app::vm::settings::catalog::{Item, SECTIONS};
-use zookeepr_app::vm::settings::shortcuts::{RECORDING, Shortcuts};
+use zookeepr_app::vm::settings::shortcuts::{GROUPS, PROGRAMS, RECORDING, REMOVE_LABEL, Shortcuts, grouped};
 use zookeepr_app::vm::settings::shown::{SEARCH_PLACEHOLDER, Shown};
 use zookeepr_app::vm::settings::{
     Act, Cell, Input, Look, Page, Row, ServerRow, Step, TITLE, cut_middle, entered, typed,
@@ -19,6 +19,8 @@ use zookeepr_app::vm::update::{self, Line};
 
 #[path = "fast_settings/servers.rs"]
 mod servers;
+#[path = "fast_settings/shortcuts.rs"]
+mod shortcuts;
 #[path = "fast_settings/version.rs"]
 mod version;
 
@@ -121,6 +123,9 @@ fn the_page_says_what_the_spec_says() {
     let copy = |key: &str| spec["copy"][key].clone();
     assert_eq!(copy("settings_title"), Value::from(TITLE));
     assert_eq!(copy("settings_recording"), Value::from(RECORDING));
+    assert_eq!(copy("settings_remove_shortcut"), Value::from(REMOVE_LABEL));
+    let groups: Vec<_> = GROUPS.iter().map(|(title, _)| *title).chain([PROGRAMS]).collect();
+    assert_eq!(copy("settings_groups"), Value::from(groups));
     assert_eq!(copy("settings_search"), Value::from(SEARCH_PLACEHOLDER));
     assert_eq!(copy("settings_news"), Value::from(NEWS));
     assert_eq!(copy("settings_copied"), Value::from(COPIED));
@@ -606,7 +611,7 @@ fn the_keys_move_by_line_and_within_one() {
         ("Terminal", reset, font),
         (
             "Keyboard shortcuts",
-            "settings.none:keys.tab.new",
+            "settings.unbind:keys.tab.new",
             "settings.control:keys.tab.new",
         ),
         (
@@ -683,121 +688,4 @@ fn a_long_path_is_cut_in_its_middle() {
     assert_eq!(cut_middle("/bin/bash", 8), "/b…/bash");
     assert_eq!(cut_middle("C:\\äöü\\ßßß\\pwsh.exe", 13), "C:\\ä…pwsh.exe");
     assert_eq!(cut_middle("abc", 0), "…");
-}
-
-#[test]
-fn shortcuts_show_their_chords_and_what_was_the_default() {
-    let page =
-        page("[keys]\n\"tab.new\" = \"Ctrl+Shift+Y\"\n\"tab.close\" = \"none\"\n\"edit.paste\" = \"Ctrl+Shift+V\"\n");
-    let of = |action: &str| {
-        let row = row(&page, &format!("keys.{action}"));
-        (
-            labels(row).join("|"),
-            row.about.clone().unwrap_or_default(),
-            row.reset.is_some(),
-        )
-    };
-    let is = |label: &str, about: &str, reset| (label.to_owned(), about.to_owned(), reset);
-    assert_eq!(of("tab.new"), is("Ctrl+Shift+Y|None", "Default: Ctrl+Shift+T.", true));
-    assert_eq!(of("tab.close"), is("None", "Default: Ctrl+Shift+W.", true));
-    assert_eq!(
-        of("edit.paste"),
-        is("Ctrl+Shift+V|None", "Default: Ctrl+Shift+V, Ctrl+V.", true)
-    );
-    assert_eq!(of("project.add"), is("None", "", false));
-    assert_eq!(of("zoom.in"), is("Ctrl+=, Ctrl++|None", "", false));
-    let new_tab = row(&page, "keys.tab.new");
-    assert_eq!(new_tab.title, "New tab");
-    assert_eq!(new_tab.cells[0].name, "New tab: Ctrl+Shift+Y");
-    assert_eq!(new_tab.cells[0].act, Some(Act::Record("tab.new")));
-    assert_eq!(new_tab.cells[1].act, set("keys.tab.new", "none"));
-    assert_eq!(row(&page, "keys.tab.close").cells[0].name, "Close tab: no shortcut");
-}
-
-/// Ctrl+Shift with a digit or a symbol as US keys and German ones arrive.
-fn layout() -> KeyLayout {
-    KeyLayout::new([
-        ('1', Chord::ctrl(Key::Char('!'))),
-        ('0', Chord::ctrl(Key::Char('='))),
-        ('-', Chord::ctrl(Key::Char('_'))),
-    ])
-}
-
-fn chord(text: &str) -> Chord {
-    Chord::parse(text).expect(text)
-}
-
-#[test]
-fn a_pressed_chord_is_checked_before_it_is_saved() {
-    let mut keys = BTreeMap::from([("project.add".to_owned(), "Ctrl+Shift+Y".to_owned())]);
-    let layout = layout();
-    let press = |keys: &BTreeMap<String, String>, action: &str, arrived: &str| {
-        let shortcuts = Shortcuts {
-            keys,
-            layout: &layout,
-            actions: &ACTIONS,
-        };
-        shortcuts.pressed(action, chord(arrived))
-    };
-    let ok = |text: &str| Ok(Some(text.to_owned()));
-    assert_eq!(press(&keys, "tab.new", "Ctrl+Shift+J"), ok("Ctrl+Shift+J"));
-    // Its own already.
-    assert_eq!(press(&keys, "project.add", "Ctrl+Shift+Y"), Ok(None));
-    // One of its two chords: that one alone from now on.
-    assert_eq!(press(&keys, "edit.paste", "Ctrl+V"), ok("Ctrl+V"));
-
-    for refused in ["Alt+F", "Ctrl+J", "Enter", "Ctrl+_"] {
-        let error = press(&keys, "tab.new", refused).expect_err(refused);
-        assert!(
-            error.ends_with("cannot be a shortcut: only Ctrl+Shift with a key, Ctrl+Tab and the zoom keys can"),
-            "{error}"
-        );
-    }
-    assert!(press(&keys, "tab.new", "Ctrl+_").is_err_and(|e| e.starts_with("Ctrl+Shift+- ")));
-
-    // Another action's default, its own setting, and the zoom key a German Ctrl+Shift+0 is.
-    for (arrived, error) in [
-        (
-            "Ctrl+Shift+W",
-            "Ctrl+Shift+W is the shortcut of Close tab. Press another one, or set that one to None first",
-        ),
-        (
-            "Ctrl+Shift+Y",
-            "Ctrl+Shift+Y is the shortcut of Add project. Press another one, or set that one to None first",
-        ),
-        // The key as it is written, not as the layout types it.
-        (
-            "Ctrl+!",
-            "Ctrl+Shift+1 is the shortcut of tab.new_shell. Press another one, or set that one to None first",
-        ),
-        (
-            "Ctrl+=",
-            "Ctrl+= is the shortcut of Zoom in. Press another one, or set that one to None first",
-        ),
-    ] {
-        assert_eq!(press(&keys, "tab.new", arrived), Err(error.to_owned()));
-    }
-    keys.insert("tab.close".to_owned(), "none".to_owned());
-    assert_eq!(press(&keys, "tab.new", "Ctrl+Shift+W"), ok("Ctrl+Shift+W"));
-}
-
-/// Back to a default that another action has taken meanwhile.
-#[test]
-fn a_reset_that_would_clash_is_refused() {
-    let keys = BTreeMap::from([
-        ("tab.new".to_owned(), "Ctrl+Shift+J".to_owned()),
-        ("tab.close".to_owned(), "Ctrl+Shift+T".to_owned()),
-    ]);
-    let layout = KeyLayout::default();
-    let shortcuts = Shortcuts {
-        keys: &keys,
-        layout: &layout,
-        actions: &ACTIONS,
-    };
-    assert_eq!(
-        shortcuts.reset_clash("tab.new").as_deref(),
-        Some("Its default is now the shortcut of Close tab. Change that one first")
-    );
-    assert_eq!(shortcuts.reset_clash("tab.close"), None);
-    assert!(DEFAULT_KEYS.iter().any(|(id, _)| *id == "tab.new"));
 }

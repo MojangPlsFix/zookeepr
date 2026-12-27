@@ -1,12 +1,12 @@
 //! The search field and the categories of the settings page (AC-CONFIG-15, AC-CONFIG-16): a column at its left with
-//! the version at its foot, in a narrow page a line of words above the rows that wraps.
+//! the version below them, in a narrow page a line of words above the rows that wraps.
 
 use gpui::{
     AnyElement, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::{BODY_SIZE, CELL_HEIGHT, COLUMN_GAP, PADDING, SIDE_WIDTH, SettingsView};
+use super::{BODY_SIZE, CELL_HEIGHT, COLUMN_GAP, CONTENT_WIDTH, FILL_INSET, PADDING, SIDE_WIDTH, SettingsView};
 use crate::ui::palette::NO_MATCHES;
 use crate::ui::tabs::keep_focus;
 use crate::ui::theme::Hairlines as _;
@@ -20,38 +20,37 @@ use crate::vm::settings::shown::{SEARCH_ID, category_id};
 const CATEGORIES: &str = "Categories";
 /// The project filter's line (`ui/panel_filter.rs`).
 pub(super) const SEARCH_HEIGHT: f32 = 28.0;
-const SEARCH_MARGIN: f32 = 4.0;
-/// How far the version reaches into the gap before the rows: `DEV` still fits.
-const INTO_GAP: f32 = 12.0;
+const SEARCH_MARGIN: f32 = 8.0;
 /// The version among the column's parts.
-pub(super) const FOOT: usize = 3;
+pub(super) const FOOT: usize = 2;
 
 impl SettingsView {
-    /// Its text starts where the title's does, its fills and the field's line a gap before that. The version may go on into
-    /// the gap before the rows. A window too low for the column scrolls it.
+    /// Its text starts where the title's does, its fills and the field's line [`FILL_INSET`] before that. The column is as wide as
+    /// its longest entry and the version need, which stands below the categories. A window too low for it scrolls it.
     pub(super) fn side(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let search = self.search_field(window, cx);
         let list = self.category_list(window, cx);
         let side = div().flex_none().flex().flex_col();
         if self.narrow {
+            let inside = div()
+                .w_full()
+                .max_w(px(CONTENT_WIDTH + 2.0 * FILL_INSET))
+                .mx_auto()
+                .child(search)
+                .child(list);
             return side
                 .w_full()
-                .px(px(PADDING - COLUMN_GAP))
+                .px(px(PADDING - FILL_INSET))
                 .pb(px(COLUMN_GAP))
-                .child(search)
-                .child(list)
+                .child(inside)
                 .into_any_element();
         }
-        let part = || div().flex_none().w(px(SIDE_WIDTH - PADDING + COLUMN_GAP));
         side.id("settings.side")
-            .w(px(SIDE_WIDTH - PADDING + COLUMN_GAP + INTO_GAP))
-            .ml(px(PADDING - COLUMN_GAP))
-            .mr(px(-INTO_GAP))
+            .w(px(SIDE_WIDTH))
             .overflow_y_scroll()
             .track_scroll(&self.side_scroll)
-            .child(part().child(search))
-            .child(part().child(list))
-            .child(div().flex_1().min_h(px(COLUMN_GAP)))
+            .child(div().flex_none().child(search))
+            .child(div().flex_none().child(list))
             .child(self.foot(window, cx))
             .into_any_element()
     }
@@ -111,8 +110,7 @@ impl SettingsView {
                 if chosen {
                     d.bg(theme::FILL_SELECTED).text_color(theme::FG_STRONG)
                 } else {
-                    d.text_color(theme::MUTED)
-                        .hover(|s| s.bg(theme::FILL_HOVER).text_color(theme::FG_STRONG))
+                    d.text_color(theme::MUTED).hover(|s| s.bg(theme::FILL_HOVER))
                 }
             })
             .max_w_full()

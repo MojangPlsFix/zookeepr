@@ -1,4 +1,4 @@
-//! The version on the settings page: its row with `Check now` (AC-CONFIG-18) and the foot of the page (AC-CONFIG-19), over
+//! The version on the settings page: its row with `Check now` (AC-CONFIG-18) and the version below the categories (AC-CONFIG-19), over
 //! checks the test answers (`crate::update`).
 
 use std::sync::atomic::Ordering;
@@ -172,14 +172,19 @@ fn copied(d: &mut Driver) -> Option<String> {
 }
 
 #[test]
-fn ac_config_19_the_version_stands_at_the_foot_of_the_categories() {
+fn ac_config_19_the_version_stands_below_the_categories() {
     case(
-        "ac_config_19_the_version_stands_at_the_foot_of_the_categories",
+        "ac_config_19_the_version_stands_below_the_categories",
         Some("AC-CONFIG-19"),
         "s-settings",
         "interact, layout, text",
         || {
-            for (size, scale) in [((1280.0, 800.0), 1.0), ((1280.0, 800.0), 1.5), ((1017.0, 360.0), 1.0)] {
+            for (size, scale) in [
+                ((1280.0, 800.0), 1.0),
+                ((1280.0, 800.0), 1.5),
+                ((1280.0, 700.0), 2.0),
+                ((1029.0, 360.0), 1.0),
+            ] {
                 let mut d = Scenario::new("s-settings")
                     .size(size.0, size.1)
                     .scale(scale)
@@ -190,14 +195,16 @@ fn ac_config_19_the_version_stands_at_the_foot_of_the_categories() {
                 let (version, page) = (shot.bounds_of(VERSION), shot.bounds_of("settings.page"));
                 let (list, body) = (shot.bounds_of("settings.categories"), shot.bounds_of("settings.body"));
                 assert!(
-                    version.y >= list.bottom() && version.right() < body.x + 16.0,
-                    "{what}: {version:?}"
+                    version.right() <= list.right() + 0.5 && list.right() <= body.x + 0.5,
+                    "{what}: {version:?} {list:?}"
                 );
                 let tol = shot.layout_tolerance();
+                // Below the list, after a gap and a hairline, whatever the window's height.
                 assert!(
-                    (page.bottom() - version.bottom() - 12.0).abs() <= tol,
-                    "{what}: {version:?}"
+                    (version.y - list.bottom() - 25.0).abs() <= tol + 0.5,
+                    "{what}: {version:?} {list:?}"
                 );
+                assert!(version.bottom() <= page.bottom(), "{what}: {version:?}");
                 assert!((version.x - list.x).abs() <= tol, "{what}: {version:?} {list:?}");
                 // Whole, in the narrow column too.
                 let text = d.text_dump();
@@ -236,7 +243,7 @@ fn ac_config_19_the_version_of_a_dev_build_is_whole() {
         "interact, layout, text",
         || {
             let mut d = Scenario::new("s-settings-broken")
-                .size(1017.0, 360.0)
+                .size(1029.0, 360.0)
                 .backend(Backend::NoGpu)
                 .open();
             d.cx.update(|cx| cx.set_global(zookeepr_app::vm::dev_mark::DevMark(true)));

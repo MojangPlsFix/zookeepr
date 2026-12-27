@@ -29,7 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Your own programs in the new-tab menu and the palette: add them as [[programs]] with a name and a command in config.toml.
 - Agents can start your own programs by name with `zookeepr terminal new --program`.
 - When a server is away, zookeepr says why, keeps trying, and shows its projects meanwhile. Nothing you type is sent late.
-- The settings page shows zookeepr's version, build and system at the bottom left; a click copies them for a bug report.
+- The settings page shows zookeepr's version, build and system below its list of pages; a click copies them for a bug report.
 - When you connect to a server, zookeepr shows its password question and its fingerprint in the window.
 - Use a server from two computers: a terminal moves to where you open it, and what you stop on one is not started by the other.
 - zookeepr looks for a new version every hour, and at once with Check now on the settings page or Check for updates in the palette.
@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The margins around the terminal are smaller, so more text fits.
+- The settings are easier to read: everything stands in clear columns, and the keyboard shortcuts are in groups.
 - On Linux, terminals started from an SSH session keep running after you log out.
 - A new version no longer raises a system notification; the rail, the settings page and the tray menu show it.
 - One Quit: it stops this computer's terminals, and they come back at the next start, as after `zookeepr core stop`. It asks when something would be lost.
@@ -51,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A big picture as the icon of a project or an environment is clear at its small size.
 - A click on a tab still counts when the pointer moves a little before you release it.
 - Terminals whose core crashed are found again when you come back through another kind of login.
+- When you connect, add, edit or remove a server in the settings, you stay there, and its row shows the progress and what went wrong.
 - After you click the gear or a usage icon and close it again, typing goes to the terminal.
 - On Linux, other users of the computer can no longer read zookeepr's state files and logs.
 - Shortcuts such as Ctrl+Shift+T work right after you add the first project with the mouse, without another click.

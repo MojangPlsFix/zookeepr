@@ -1,6 +1,8 @@
 //! The rows of the Linux servers.
 
 use zookeepr_app::vm::rail::EnvState;
+use zookeepr_app::vm::server_state::{Act as Step, ServerBanner};
+use zookeepr_app::vm::settings::shown::Shown;
 use zookeepr_app::vm::settings::{Act, ServerAct, ServerRow};
 
 use super::{labels, page_with, row};
@@ -14,6 +16,8 @@ fn servers_have_their_rows_below_the_one_that_adds_them() {
         name: format!("The {key}"),
         address: format!("dev@{key}"),
         state,
+        installing: None,
+        banner: None,
     };
     let servers = [
         server("a", EnvState::Connected),
@@ -84,7 +88,7 @@ fn servers_have_their_rows_below_the_one_that_adds_them() {
     let b = row(&page, "server.add:ssh:b");
     assert_eq!(
         (b.about.as_deref(), labels(b)[0]),
-        (Some("dev@b. Connecting."), "Disconnect")
+        (Some("dev@b. Connecting to The b…"), "Cancel")
     );
     let c = row(&page, "server.add:ssh:c");
     assert_eq!(
@@ -105,4 +109,88 @@ fn servers_have_their_rows_below_the_one_that_adds_them() {
     let c = row(&broken, "server.add:ssh:c");
     assert_eq!(c.cells[0].act, act("ssh:c", ServerAct::Connect));
     assert!(c.cells[1].act.is_none() && c.reset.as_ref().is_some_and(|cell| cell.act.is_none()));
+}
+
+/// AC-SSH-91: how far a connection is and why there is none stand in the row, with the next step first.
+#[test]
+fn a_servers_row_says_how_its_connection_goes() {
+    let text = "[servers.a]\ndestination = \"dev@a\"\n";
+    let page = |state, installing, banner: Option<(&str, &[(&'static str, Step)])>| {
+        let server = ServerRow {
+            id: "ssh:a".to_owned(),
+            name: "Bee".to_owned(),
+            address: "dev@a".to_owned(),
+            state,
+            installing,
+            banner: banner.map(|(text, actions)| ServerBanner {
+                key: "server_any",
+                text: text.to_owned(),
+                actions: actions.to_vec(),
+            }),
+        };
+        page_with(text, &[server])
+    };
+    let told = |page: &super::Page| {
+        let row = row(page, "server.add:ssh:a");
+        let cells = row.cells.iter().map(|cell| (cell.label.clone(), cell.id.clone()));
+        let cells: Vec<_> = cells.filter(|(_, id)| id.starts_with("settings.server.")).collect();
+        (row.about.clone().unwrap_or_default(), row.failed.clone(), cells)
+    };
+    let buttons = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        let id = |key: &str| format!("settings.server.{key}:ssh:a");
+        list.iter().map(|(label, key)| ((*label).to_owned(), id(key))).collect()
+    };
+    let edit = ("Edit", "edit");
+    assert_eq!(
+        told(&page(EnvState::Starting, Some(40), None)),
+        (
+            "dev@a. Installing zookeepr on Bee, 40 %…".to_owned(),
+            None,
+            buttons(&[("Cancel", "disconnect"), edit])
+        )
+    );
+    let why = "Bee did not accept the sign-in.";
+    let failed = page(EnvState::Stopped, None, Some((why, &[("Try again", Step::Connect)])));
+    assert_eq!(
+        told(&failed),
+        (
+            "dev@a".to_owned(),
+            Some(why.to_owned()),
+            buttons(&[("Try again", "connect"), edit])
+        )
+    );
+    assert_eq!(row(&failed, "server.add:ssh:a").problem, None, "the file is right");
+    // zookeepr keeps trying, which can be ended.
+    let away = page(EnvState::Away, None, Some((why, &[("Try now", Step::Connect)])));
+    let both = [("Try now", "connect"), ("Disconnect", "disconnect"), edit];
+    assert_eq!(told(&away).2, buttons(&both));
+    let changed = [("Show details", Step::Details), ("Try again", Step::Connect)];
+    let changed = page(EnvState::Stopped, None, Some((why, &changed)));
+    let both = [("Show details", "details"), ("Try again", "connect"), edit];
+    assert_eq!(told(&changed).2, buttons(&both));
+    // Another entry for the core of `wsl:Arch`; the row has its own `Remove`.
+    let same = [
+        ("Show it", Step::Show("wsl:Arch".to_owned())),
+        ("Remove server", Step::Remove),
+    ];
+    let same = page(EnvState::Stopped, None, Some((why, &same)));
+    assert_eq!(told(&same).2, buttons(&[("Show it", "show"), edit]));
+    assert_eq!(
+        row(&same, "server.add:ssh:a").cells[0].act,
+        Some(Act::Server {
+            id: "wsl:Arch".to_owned(),
+            what: ServerAct::Show
+        })
+    );
+
+    // The focus of a button that went is on what took its place; of a server that went, on the row that adds one.
+    let shown = |page| Shown::new(page, Some("Environments"));
+    let connect = "settings.server.connect:ssh:a";
+    let cancel = shown(page(EnvState::Starting, None, None));
+    assert_eq!(cancel.stand_in(connect), Some("settings.server.disconnect:ssh:a"));
+    let gone = shown(page_with("", &[]));
+    assert_eq!(
+        gone.stand_in("settings.server.remove:ssh:a"),
+        Some("settings.control:server.add")
+    );
 }

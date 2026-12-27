@@ -1,5 +1,6 @@
-//! Which zookeepr this is (AC-CONFIG-19), in small quiet text that a click copies in full: two lines at the foot of the
-//! categories' column, in a narrow page one centred line that ends the rows.
+//! Which zookeepr this is (AC-CONFIG-19), in small quiet text that a click copies in full: two lines below the
+//! categories, a hairline between them, inside their column and moving with it; in a narrow page one centred line that ends
+//! the rows.
 
 use std::time::Duration;
 
@@ -8,7 +9,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::{COLUMN_GAP, PADDING, ROW_PADDING, SECTION_GAP, SMALL_LINE_HEIGHT, SettingsView};
+use super::{COLUMN_GAP, FILL_INSET, ROW_PADDING, SMALL_LINE_HEIGHT, SPACE, SettingsView};
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{fonts::tabular_font, tabs, theme};
 use crate::vm::about::{COPIED, COPY};
 
@@ -17,8 +19,8 @@ const COPIED_MS: u64 = 2000;
 const SIZE: f32 = 11.0;
 
 impl SettingsView {
-    /// The version below the categories, whose words it starts with, or below the rows of a narrow page. Its size stays
-    /// when `Copied` takes the place of its first line.
+    /// The version below the categories, whose words it starts with, or below the rows of a narrow page.
+    /// Its size stays when `Copied` takes the place of its first line.
     pub(super) fn foot(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let foot = &self.page().foot;
         let [first, second] = &foot.lines;
@@ -41,24 +43,26 @@ impl SettingsView {
             .line_height(px(SMALL_LINE_HEIGHT))
             .text_color(theme::MUTED)
             .font(tabular_font(400))
-            .hover(|s| s.text_color(theme::FG))
+            .hover(|s| s.bg(theme::FILL_HOVER))
             .tooltip(|_, cx| tabs::tooltip(COPY, cx))
             .map(|d| {
                 if self.narrow {
                     d.text_center()
                 } else {
-                    d.pl(px(COLUMN_GAP))
+                    d.px(px(FILL_INSET))
                 }
             })
             .child(line(first.to_owned()))
             .children(second.map(line));
         let text = self.control(text, &foot.cell, true, window, cx);
-        // Its last line is as far from the page's end as the last row can be.
         let place = div().flex_none().w_full();
         if self.narrow {
-            place.pt(px(SECTION_GAP - ROW_PADDING))
+            place.pt(px(SPACE - ROW_PADDING))
         } else {
-            place.pb(px(PADDING - ROW_PADDING))
+            place
+                .mt(px(SPACE))
+                .pt(px(COLUMN_GAP))
+                .hairlines(theme::Sides::TOP, theme::LINE, window)
         }
         .child(text)
         .into_any_element()

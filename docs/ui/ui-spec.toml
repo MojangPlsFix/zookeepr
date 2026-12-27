@@ -127,7 +127,7 @@ fixture_custom = "#7fb4ca"  # custom colour used by scenario c3-edit-custom-colo
 [metrics]
 spacing = [4, 8, 12, 16, 24]   # R0 "Spacing: 4 / 8 / 12 / 16 / 24 px"; Do/Don't
 # Composite offsets that are not free paddings (allowed by the spacing audit, AC-TOK-12):
-spacing_exceptions = [0, 1, 2, 22, 28, 44]  # 1 hairline overlap (c3:100); 2 badge inset (c3:45); 22 = 14 icon + 8 gap (c3:139, c3:120); 28/44 indent levels 1/2 (12 + 16n; f3:46)
+spacing_exceptions = [0, 1, 2, 22, 28, 32, 44]  # 1 hairline overlap (c3:100); 2 badge inset (c3:45); 22 = 14 icon + 8 gap (c3:139, c3:120); 28/44 indent levels 1/2 (12 + 16n; f3:46); 32 between the list and the content of the settings (user, 2026-12-27)
 hairline = 1                # D27 "1 px hairlines"; R0
 radius_max = 2              # R12 "no radius beyond 2 px"; c3:41, c3:114, c3:129; f3:69
 row_height = 24             # R0 "Rows are 24 px"; c3:75
@@ -423,7 +423,7 @@ default = 100
 # status.<name>.color for "blocked" and "error" (the same rule applies to colors.text_tokens_state).
 [type.roles]
 rail_number = { size = 11, weight = 500, family = "ui", color = "blocked", tabular = true }       # R0; c3:45 badge
-settings_version = { size = 11, weight = 400, family = "ui", color = "muted", tabular = true, line_height = 16 }  # user, 2026-12-25: the version at the foot of the settings page; fg under the pointer (AC-CONFIG-19)
+settings_version = { size = 11, weight = 400, family = "ui", color = "muted", tabular = true, line_height = 16 }  # user, 2026-12-27: the version below the list of the settings' pages; under the pointer it keeps its colour and gets fill_hover (AC-CONFIG-19)
 rail_usage_value = { size = 11, weight = 400, family = "ui", color = "muted", tabular = true }    # c3:49; muted below 80 % confirmed by the user (f3:31's fg superseded)
 secondary = { size = 12, weight = 400, family = "ui", color = "muted" }                          # R0 secondary text, hints; c3:71-72
 section_header = { size = 12, weight = 500, family = "ui", color = "muted", letter_spacing = 0 } # R9; c3:65; sentence case confirmed by the user 2026-12-14 (DECISIONS: Zed, Linear, Orca, Herdr)
@@ -918,6 +918,8 @@ settings_title = "Settings"                    # agent, 2026-12-22: heading of t
 settings_search = "Search settings"            # user, 2026-12-23: the search field over the categories (AC-CONFIG-16)
 settings_actions = [["Version", "Check now"], ["Config file", "Open"], ["Linux servers", "Add"], ["Agents page", "Open"], ["Errors", "Show"], ["Logs folder", "Open"]]  # agent, 2026-12-23: rows of the settings page that run an action, with their button (AC-RAIL-15)
 settings_servers = ["Connect", "Disconnect", "Edit", "Remove"]  # agent, 2026-12-24: the buttons on a server's row (AC-SSH-66)
+settings_groups = ["Tabs", "Worktrees", "Projects and groups", "Agents and attention", "Panel", "Terminal", "Environments and servers", "App", "Your programs"]  # user (groups) and agent (names), 2026-12-27: the headings of the shortcuts (AC-CONFIG-20)
+settings_remove_shortcut = "Remove shortcut"   # agent, 2026-12-27: the tooltip of the cross beside a shortcut; its accessible name goes on with "of <action>" (AC-CONFIG-12)
 server_title = "Add server"                    # agent, 2026-12-24: the server dialog (AC-SSH-40), and the tooltip of rail.add too (AC-RAIL-26)
 server_fields = ["Address", "Name (optional)"] # agent, 2026-12-24: its labels
 server_address_placeholder = "user@server"     # agent, 2026-12-24
@@ -941,7 +943,7 @@ server_logout = ["Programs on {name} end when you disconnect.", "Changing {name}
 server_actions = ["Try now", "Try again", "Remove server", "Keep them running", "Copy command", "Show details", "Show it"]  # agent, 2026-12-24: the buttons of these banners, beside Connect
 settings_news = "What's new"                   # user, 2026-12-24: the page of the running version's release; a quiet button in the version's row (user, 2026-12-25; AC-CONFIG-18)
 settings_copied = "Copied"                     # user, 2026-12-24: in place of the version's first line for 2 s after a click copied it (AC-CONFIG-19)
-settings_copy_version = "Copy version info"    # user, 2026-12-25: the tooltip of the version at the foot of the settings page
+settings_copy_version = "Copy version info"    # user, 2026-12-25: the tooltip of the version below the list of the settings' pages
 settings_other_core = ["Runs zookeepr {version}.", "Runs zookeepr {version} until Restart core."]  # user, 2026-12-25: in its environment's row under Environments; the second while the restart is offered
 agent_servers = ["{who} added the server “{name}” ({address}).", "{who} removed the server “{name}”.", "{who} changed the address of “{name}” to {address}."]  # agent, 2026-12-25 (AC-CLI-48): the notice after `zookeepr env …`; each stays until it is dismissed, with copy.tray_more for the ones behind it
 agent_settings = ["{who} changed the setting “{title}” from {old} to {new}.", "{who} changed the shortcut of “{title}” from {old} to {new}."]  # agent, 2026-12-28 (AC-CLI-53): the notice after `zookeepr config set` and `reset`, which stays like those of agent_servers

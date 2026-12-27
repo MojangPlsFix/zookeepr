@@ -203,6 +203,11 @@ pub fn stopped_banner(server: &Server) -> ServerBanner {
     }
 }
 
+/// [`connecting`] as a sentence of its own.
+pub fn progress(name: &str, installing: Option<u8>) -> String {
+    format!("{}…", connecting(name, installing).trim_end_matches('…'))
+}
+
 /// `copy.server_connecting`, or how much of the program is there.
 fn connecting(name: &str, installing: Option<u8>) -> String {
     match installing {

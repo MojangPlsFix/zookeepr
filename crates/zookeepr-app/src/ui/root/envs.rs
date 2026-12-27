@@ -112,7 +112,8 @@ impl RootView {
         let Some(s) = self.session.as_ref() else { return };
         if launch.is_none() && env == s.selected {
             match window.as_deref_mut() {
-                Some(window) => self.rail_action(RailAction::SelectEnv(NATIVE_ID.to_owned()), window, cx),
+                // The settings page stays: it is where the environment was hidden or removed.
+                Some(window) => self.go_to_env(NATIVE_ID, window, cx),
                 None => {
                     if let Some(native) = s.envs.iter().position(|e| e.spec.id == NATIVE_ID) {
                         self.switch_env(native, cx);
@@ -210,20 +211,7 @@ impl RootView {
                     return;
                 }
                 self.leave_settings(window, cx);
-                self.lists.jump.moved_to(&id);
-                let Some(s) = self.session.as_mut() else { return };
-                if let Some(i) = s.envs.iter().position(|e| e.spec.id == id)
-                    && i != s.selected
-                {
-                    // What the old environment had open goes with it: dialogs, the Edit modal and the palette
-                    // close as Cancel, and its notice is cleared, so nothing confirms against the new one.
-                    let dismissed = self.dismiss_overlays(cx);
-                    self.show_env_at(i, window, cx);
-                    if dismissed {
-                        self.focus_shown(window, cx);
-                    }
-                    self.hurry_servers(cx);
-                }
+                self.go_to_env(&id, window, cx);
             }
             RailAction::AddServer => {
                 self.run_action(super::servers::SERVER_ADD, window, cx);
@@ -236,6 +224,23 @@ impl RootView {
             RailAction::OpenSearch => self.open_search(window, cx),
             RailAction::OpenUsage(provider) => self.toggle_usage(provider, window, cx),
             RailAction::OpenUpdate => self.toggle_update(window, cx),
+        }
+    }
+
+    /// Selects environment `id`, unless it is selected. What the old one had open goes with it: dialogs, the Edit modal and
+    /// the palette close as Cancel, and its notice is cleared, so nothing confirms against the new one.
+    fn go_to_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.lists.jump.moved_to(id);
+        let Some(s) = self.session.as_ref() else { return };
+        if let Some(i) = s.envs.iter().position(|e| e.spec.id == id)
+            && i != s.selected
+        {
+            let dismissed = self.dismiss_overlays(cx);
+            self.show_env_at(i, window, cx);
+            if dismissed {
+                self.focus_shown(window, cx);
+            }
+            self.hurry_servers(cx);
         }
     }
 

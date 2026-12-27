@@ -13,11 +13,13 @@ use std::collections::BTreeMap;
 use toml::Value;
 
 use crate::vm::about::{About, COPY, NEWS};
+use crate::vm::close::CANCEL;
 use crate::vm::config::keys::{self, Kind, Word};
 use crate::vm::config::{Config, Problem, Section as Table, keys_path, same_env, servers};
 use crate::vm::env_chooser::CONNECT;
 use crate::vm::keymap::Keymap;
 use crate::vm::rail::EnvState;
+use crate::vm::server_state::{self, ServerBanner};
 use crate::vm::update::{self, Line};
 use crate::vm::wsl_id;
 use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT};
@@ -70,6 +72,24 @@ pub enum ServerAct {
     Disconnect,
     Edit,
     Remove,
+    /// The dialog about its changed identity.
+    Details,
+    /// Select this environment, which leaves the page.
+    Show,
+}
+
+impl ServerAct {
+    /// Its button's part of the element id: what it does, whatever it is called now.
+    fn key(self) -> &'static str {
+        match self {
+            ServerAct::Connect => "connect",
+            ServerAct::Disconnect => "disconnect",
+            ServerAct::Edit => "edit",
+            ServerAct::Remove => "remove",
+            ServerAct::Details => "details",
+            ServerAct::Show => "show",
+        }
+    }
 }
 
 /// `copy.server_disconnect` and the other words on a server's row.
@@ -85,6 +105,10 @@ pub struct ServerRow {
     pub name: String,
     pub address: String,
     pub state: EnvState,
+    /// How much of zookeepr was sent there, where it has to be.
+    pub installing: Option<u8>,
+    /// Why it is not connected, and the next step.
+    pub banner: Option<ServerBanner>,
 }
 
 /// What a control asks for.
@@ -137,10 +161,14 @@ pub enum Look {
     Field {
         set: bool,
     },
+    /// In the place of a value there is none of: a word without a frame.
+    Unset,
     /// Runs an action, in the place of a value.
     Action,
-    /// Belongs to another control: `Reset`, `None`.
+    /// Belongs to another control: `Reset`.
     Button,
+    /// Takes the value away: a small cross that shows with the pointer or the focus on its row.
+    Remove,
 }
 
 /// One control: a focus stop with element id `id`.
@@ -157,21 +185,33 @@ pub struct Cell {
 }
 
 /// One setting, environment or action.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     /// The dotted path of its key; for an environment that of the list, with the id behind it; for an action its id.
     pub id: String,
     pub title: String,
     pub about: Option<String>,
+    /// The group of a shortcut.
+    pub group: Option<&'static str>,
     /// The chords of a shortcut.
     pub keys: Option<String>,
     /// What is wrong with the key in the file.
     pub problem: Option<String>,
+    /// Why a server is not connected.
+    pub failed: Option<String>,
     pub cells: Vec<Cell>,
     pub reset: Option<Cell>,
 }
 
 impl Row {
+    /// Whether it is an entry of a list whose own row stands above: a distro or a server.
+    pub fn entry(&self) -> bool {
+        [HIDDEN, SERVER_ADD].iter().any(|list| {
+            let entry = self.id.strip_prefix(list);
+            entry.is_some_and(|rest| rest.starts_with(':'))
+        })
+    }
+
     /// Its focus stops, from left to right.
     fn stops(&self) -> impl Iterator<Item = &Cell> {
         self.cells.iter().chain(&self.reset).filter(|cell| cell.act.is_some())
@@ -369,10 +409,9 @@ impl Page {
         sections.push(Section {
             title: SHORTCUTS,
             about: Some(SHORTCUTS_ABOUT),
-            rows: input
-                .actions
-                .iter()
-                .map(|(id, title)| builder.shortcut(id, title))
+            rows: shortcuts::grouped(input.actions)
+                .into_iter()
+                .map(|(group, id, title)| builder.shortcut(group, id, title))
                 .collect(),
         });
         Page {
@@ -434,10 +473,8 @@ fn action_row(action: &Action) -> Row {
         id: action.id.to_owned(),
         title: action.title.to_owned(),
         about: Some(action.about.to_owned()),
-        keys: None,
-        problem: None,
         cells: vec![action_cell(action)],
-        reset: None,
+        ..Row::default()
     }
 }
 
@@ -502,10 +539,10 @@ impl Builder<'_> {
             id: path.to_owned(),
             title: entry.title.to_owned(),
             about: Some(format!("{} Default: {default_text}.{}", entry.about, entry.from.text())),
-            keys: None,
             problem: self.problems.get(path).cloned(),
             cells: self.cells(entry, setting.kind, &value),
             reset: self.reset(path, entry.title, value != default),
+            ..Row::default()
         };
         let mut rows = vec![row];
         if setting.kind == Kind::Environments {
@@ -549,7 +586,7 @@ impl Builder<'_> {
     fn server(&self, server: &ServerRow) -> Row {
         let ServerRow { id, name, address, .. } = server;
         let cell = |what: ServerAct, label: &str, live: bool| Cell {
-            id: format!("settings.server.{}:{id}", label.to_lowercase()),
+            id: format!("settings.server.{}:{id}", what.key()),
             label: label.to_owned(),
             name: format!("{label} {name}"),
             look: Look::Button,
@@ -558,27 +595,69 @@ impl Builder<'_> {
                 .or_else(|| self.act(Act::Server { id: id.clone(), what })),
         };
         let hidden = self.input.config.environments.is_hidden(id);
-        let (state, link) = match server.state {
-            _ if hidden => ("Hidden", None),
-            EnvState::Connected => ("Connected", Some((ServerAct::Disconnect, DISCONNECT))),
-            EnvState::Starting => ("Connecting", Some((ServerAct::Disconnect, DISCONNECT))),
-            EnvState::Stopped => ("Not connected", Some((ServerAct::Connect, CONNECT))),
-            EnvState::Away => ("Does not answer", Some((ServerAct::Disconnect, DISCONNECT))),
+        let banner = server.banner.as_ref().filter(|_| !hidden);
+        let mut failed = None;
+        let (state, links) = match server.state {
+            _ if hidden => ("Hidden.".to_owned(), Vec::new()),
+            EnvState::Connected => (
+                "Connected.".to_owned(),
+                vec![cell(ServerAct::Disconnect, DISCONNECT, true)],
+            ),
+            EnvState::Starting => (
+                server_state::progress(name, server.installing),
+                vec![cell(ServerAct::Disconnect, CANCEL, true)],
+            ),
+            EnvState::Stopped | EnvState::Away => match banner {
+                None => (
+                    "Not connected.".to_owned(),
+                    vec![cell(ServerAct::Connect, CONNECT, true)],
+                ),
+                Some(banner) => {
+                    failed = Some(banner.text.clone());
+                    let steps = banner.actions.iter().filter_map(|(label, act)| {
+                        Some(match act {
+                            server_state::Act::Connect => cell(ServerAct::Connect, label, true),
+                            server_state::Act::Details => cell(ServerAct::Details, label, true),
+                            server_state::Act::Show(other) => Cell {
+                                act: Some(Act::Server {
+                                    id: other.clone(),
+                                    what: ServerAct::Show,
+                                }),
+                                ..cell(ServerAct::Show, label, true)
+                            },
+                            // The row has them, or they are about a connected server.
+                            server_state::Act::Remove
+                            | server_state::Act::Disconnect
+                            | server_state::Act::KeepRunning
+                            | server_state::Act::Copy(_) => return None,
+                        })
+                    });
+                    // zookeepr keeps trying: that can be ended too.
+                    let away = server.state == EnvState::Away;
+                    let end = away.then(|| cell(ServerAct::Disconnect, DISCONNECT, true));
+                    (String::new(), steps.chain(end).collect())
+                }
+            },
         };
-        let link = link.map(|(what, label)| cell(what, label, true));
+        let about = if state.is_empty() {
+            address.clone()
+        } else {
+            format!("{address}. {state}")
+        };
         let shown = self.shown_switch(id, name, hidden);
         let key = id.split_once(':').map_or(id.as_str(), |(_, key)| key);
         Row {
             id: format!("{SERVER_ADD}:{id}"),
             title: name.clone(),
-            about: Some(self.with_core(id, format!("{address}. {state}."))),
-            keys: None,
+            about: Some(self.with_core(id, about)),
             problem: self.problems.get(servers::path(key).as_str()).cloned(),
-            cells: link
+            failed,
+            cells: links
                 .into_iter()
                 .chain([cell(ServerAct::Edit, EDIT, false), shown])
                 .collect(),
             reset: Some(cell(ServerAct::Remove, REMOVE, false)),
+            ..Row::default()
         }
     }
 
@@ -599,11 +678,8 @@ impl Builder<'_> {
             (!listed(key)).then(|| Row {
                 id: format!("{SERVER_ADD}:{path}"),
                 title: key.to_owned(),
-                about: None,
-                keys: None,
                 problem: Some(problem.clone()),
-                cells: Vec::new(),
-                reset: None,
+                ..Row::default()
             })
         });
         problems.collect()
@@ -716,17 +792,16 @@ impl Builder<'_> {
                 Row {
                     id: format!("{HIDDEN}:{id}"),
                     about: (!about.is_empty()).then_some(about),
-                    keys: None,
                     problem: self.problems.get(servers::look_path(id).as_str()).cloned(),
                     cells: vec![self.shown_switch(id, &title, is_hidden)],
                     title,
-                    reset: None,
+                    ..Row::default()
                 }
             })
             .collect()
     }
 
-    fn shortcut(&self, action: &'static str, title: &str) -> Row {
+    fn shortcut(&self, group: &'static str, action: &'static str, title: &str) -> Row {
         let path = keys_path(action);
         let title = shortcuts::plain_title(title);
         let now = shortcuts::shown(self.input.keymap, action);
@@ -736,15 +811,19 @@ impl Builder<'_> {
             id: format!("settings.control:{path}"),
             label: now.clone().unwrap_or_else(|| shortcuts::NONE_LABEL.to_owned()),
             name: format!("{title}: {}", now.as_deref().unwrap_or("no shortcut")),
-            look: Look::Field { set: now.is_some() },
+            look: if now.is_some() {
+                Look::Field { set: true }
+            } else {
+                Look::Unset
+            },
             act: self.act(Act::Record(action)),
         }];
         if now.is_some() {
             cells.push(Cell {
-                id: format!("settings.none:{path}"),
-                label: shortcuts::NONE_LABEL.to_owned(),
-                name: format!("No shortcut for {title}"),
-                look: Look::Button,
+                id: format!("settings.unbind:{path}"),
+                label: shortcuts::REMOVE_LABEL.to_owned(),
+                name: format!("{} of {title}", shortcuts::REMOVE_LABEL),
+                look: Look::Remove,
                 act: self.set(&path, Value::String(crate::vm::keymap::NONE.to_owned())),
             });
         }
@@ -755,7 +834,9 @@ impl Builder<'_> {
             cells,
             reset: self.reset(&path, title, changed),
             title: title.to_owned(),
+            group: Some(group),
             id: path,
+            ..Row::default()
         }
     }
 }
