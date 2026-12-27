@@ -33,19 +33,29 @@ function Get-Hex($sha) { -join ($sha.Hash | ForEach-Object { $_.ToString('x2') }
 function Test-Whole($dir, [switch]$Hold) {
     if (-not [IO.Directory]::Exists($dir)) { return $false }
     $ours = $files | ForEach-Object { $_[0].Split('\')[0] }
-    if (Get-ChildItem -LiteralPath $dir -Force | Where-Object { $ours -notcontains $_.Name }) { return $false }
+    $others = @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $ours -notcontains $_.Name })
+    if ($others) {
+        Write-Line $err "Not of zookeepr's program: $($others.FullName -join ', ')"
+        return $false
+    }
     $share = if ($Hold) { 'Read' } else { 'Read, Delete' }
     $open = New-Object Collections.ArrayList
     $whole = $false
     try {
         foreach ($file in $files) {
             $path = Join-Path $dir $file[0]
-            if (-not [IO.File]::Exists($path) -or (New-Object IO.FileInfo $path).Length -ne $file[1]) { return $false }
+            if (-not [IO.File]::Exists($path) -or (New-Object IO.FileInfo $path).Length -ne $file[1]) {
+                Write-Line $err "Missing or cut: $path"
+                return $false
+            }
             $stream = [IO.File]::Open($path, 'Open', 'Read', $share)
             [void]$open.Add($stream)
             $sha = New-Object Security.Cryptography.SHA256CryptoServiceProvider
             [void]$sha.ComputeHash($stream)
-            if ((Get-Hex $sha) -ne $file[2]) { return $false }
+            if ((Get-Hex $sha) -ne $file[2]) {
+                Write-Line $err "Changed: $path"
+                return $false
+            }
         }
         $whole = $true
         return $true

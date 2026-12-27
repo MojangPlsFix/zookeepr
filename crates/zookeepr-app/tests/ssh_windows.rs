@@ -95,7 +95,10 @@ impl Pc {
     }
 
     fn connect(&self) -> App {
-        App::connect(&self.launch()).unwrap_or_else(|end| panic!("{end:?}"))
+        App::connect(&self.launch()).unwrap_or_else(|end| {
+            let program = self.home().join("core").join(self.key());
+            panic!("{end:?}; {:?} in {:?}", names(&program), self.core_names())
+        })
     }
 }
 
