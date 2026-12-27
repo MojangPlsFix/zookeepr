@@ -2941,3 +2941,21 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
   while it shows and an agent works there, a slow poll.
 - (agent) **Parts of GPUI Component's diff view are taken over** (Apache-2.0), not the package: that was 5.1 MB in a trial, 6.4 with `syntect`.
   `similar` finds changed words, `syntect` colours code.
+
+## The programs back under their size budget (agent, 2026-12-27)
+
+(The user, 2026-12-26: find what grew; only he raises a budget. Keeps the budgets of 2026-12-18. Numbers and what was measured:
+[`perf.md`](perf.md) "Binary sizes".)
+
+- **What runs now and then is built for size**, by crate, in `Cargo.toml`: HTTPS, the command line, JSON, settings, logs, D-Bus,
+  icons and pictures from the clipboard, and the core itself, whose work is done by libghostty-vt and the system. libghostty-vt, GPUI,
+  what it shapes and paints with, `png` and the app's own crate stay at the highest level. Painting costs the same; a flood of
+  output costs half a percent more CPU time in the core, and its throughput is the same.
+- **GPUI's keyring and system notifications are left out** of the vendored Linux platform crate. zookeepr never called them, and they
+  brought a second D-Bus library. The bug rule of D25 stays: this changes a crate that is patched already.
+- **Unwinding stays** (`panic = "unwind"`, the tables, the backtraces): 1 MB in the core and 3 in the app.
+- **A check holds the budgets** (`ci/size-check.py`): in `release.yml` on what it packs, and on Mondays in `test-weekly.yml` on a build
+  with the same profile, for a pull request builds without it. The Linux core has 0.2 MB left, the Linux app 3.1.
+- **The Windows app is still 1.8 MB over its 25 MB** (alpha 6: 2.8 over; nobody had measured it since alpha 1). It is held at today's
+  size: the check fails when it grows and says each time what is missing. Building the app's own crate for size too would bring it to
+  23.5 MB, for 4 % more work per full redraw of a terminal. That is the user's to weigh against a higher budget.

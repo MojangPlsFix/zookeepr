@@ -39,7 +39,7 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 
 | Job | Proves |
 |---|---|
-| `linux`, `windows` | `just dist`, `just no-test-hooks`, the artifact manifest; on Windows the import check and `--smoke` |
+| `linux`, `windows` | `just dist`, `just no-test-hooks`, the size budgets (`just size-check`; over budget: find what grew, only the user raises one), the artifact manifest; on Windows the import check and `--smoke` |
 | `smoke-linux` | The package runs on Ubuntu 22.04 with the documented packages |
 | `e2e-gate` | The tagged commit's nightly jobs are green (`e2e-*`, `int-*-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`; not `flake-hunt`), and a stable tag has its WSL2 record |
 | `mutation-gate` | The last weekly mutation run (of an ancestor of the tag, at most 10 days old) or one of the tagged commit: every shard job succeeded and has a result with a good baseline, at least 90 % of mutants are caught, plus the skips check |

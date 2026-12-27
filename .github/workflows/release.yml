@@ -113,6 +113,9 @@ jobs:
         run: just dist
       - name: no-test-hooks
         run: just no-test-hooks target/release/zookeepr-app target/x86_64-unknown-linux-musl/release/zookeepr
+      # AC-BUD-16; test-weekly.yml looks once a week, so that a release is not where it shows first.
+      - name: binary-size
+        run: python3 ci/size-check.py target/x86_64-unknown-linux-musl/release/zookeepr target/release/zookeepr-app
       - name: tarball-manifest
         run: python3 ci/dist-manifest.py "target/dist/zookeepr-$VERSION-linux-x86_64.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -227,6 +230,8 @@ jobs:
         run: unpacked/"zookeepr-$VERSION-windows-x86_64"/zookeepr-app.exe --smoke
       - name: no-test-hooks
         run: just no-test-hooks "unpacked/zookeepr-$VERSION-windows-x86_64/zookeepr.exe" "unpacked/zookeepr-$VERSION-windows-x86_64/zookeepr-app.exe"
+      - name: binary-size
+        run: python ci/size-check.py "unpacked/zookeepr-$VERSION-windows-x86_64/zookeepr-app.exe" "unpacked/zookeepr-$VERSION-windows-x86_64/linux/zookeepr"
       # AC-PKG-27, AC-PKG-28: the one-line install (`irm …/install.ps1 | iex`) in Windows PowerShell, fetching the zip
       # just built (ZOOKEEPR_RELEASE_URL), then the quiet uninstall its Installed apps entry runs; it also stops the app
       # the install started, with its core.

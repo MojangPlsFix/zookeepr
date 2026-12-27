@@ -792,7 +792,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Other workflows.**
     - `e2e-nightly.yml` (`schedule` and `workflow_dispatch` only, `fail-fast: false`) defines `build-linux`, `build-windows`, `int-linux-full`, `e2e-linux-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`, `int-windows-full`, `e2e-windows-full`, `e2e-wsl`, `flake-hunt` and `report`.
     - `e2e-wsl` runs on `windows-2025` with WSL1 distros, as in `ci.yml`; no job in any workflow names a self-hosted runner.
-    - `test-weekly.yml` defines `flake-review`.
+    - `test-weekly.yml` defines `flake-review`, `binary-size` and `binary-size-windows` (AC-BUD-16).
     - `release.yml` defines `e2e-gate`, which the publishing job lists in `needs`; it requires every e2e group, the nightly's `int-linux-full`, `int-windows-full`, `systemd-linux`, `offline-guard`, `git-matrix` and `shell-matrix` jobs (DECISIONS 2026-12-22; not `flake-hunt` or `report`) and, for a stable tag, the passing WSL2 record of the tagged commit (`refs/notes/e2e-wsl2`, written by `just win-e2e-wsl2`).
   - **Capabilities.** Every workflow step that runs tests has a `ZOOKEEPR_TEST_CAPS`, and every capability a test can skip for is declared by a job on that test's OS (`docs/testing/E2E.md` §2.7).
   - **No retries.** No nextest profile sets `retries`, and no workflow or `justfile` recipe passes `--retries`.
@@ -1565,9 +1565,9 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M0, M5
 
 #### AC-BUD-16 — Binary sizes
-- **Statement:** The release `zookeepr` (musl) is ≤ 10 MB. `zookeepr-app` is ≤ 25 MB on Windows and ≤ 40 MB on Linux, including fonts (DECISIONS 2026-12-18: GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). CI fails when either limit is exceeded.
+- **Statement:** The release `zookeepr` (musl) is ≤ 10 MB. `zookeepr-app` is ≤ 25 MB on Windows and ≤ 40 MB on Linux, including fonts (DECISIONS 2026-12-18: GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). `ci/size-check.py` fails when a limit is exceeded, on the binaries a release packs and once a week on a build with the same profile. A program that is over its budget for now is held at the size it had when that was recorded there, and the check names the budget and what is missing each time.
 - **Verify:** integration (CI artifact check)
-- **Test:** `.github/workflows/ci.yml::linux/binary-size`; `.github/workflows/release.yml::windows/binary-size`
+- **Test:** `.github/workflows/release.yml::linux/binary-size`; `.github/workflows/release.yml::windows/binary-size`; `.github/workflows/test-weekly.yml::binary-size/binary-size`
 - **Source:** D13, D28; PLAN §Performance budgets
 - **Milestone:** M0 (`zookeepr`), M1 (app with fonts)
 

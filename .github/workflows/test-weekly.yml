@@ -1,7 +1,9 @@
 # Weekly test review (ROADMAP M2.B1; testing/E2E.md §5.1, §5.6): `flake-review` builds flake-report.md from the last 7
 # days of e2e-nightly.yml runs and ci.yml runs on `main`, the `flaky` issues and the quarantine entries with their days
-# left (ci/flake-review.py), for the user's Monday review. `just ci-lint` guards this file's shape (rule
-# `test-weekly-shape`, ci/ci_lint_nightly.py).
+# left (ci/flake-review.py), for the user's Monday review. `binary-size` and `binary-size-windows` build the programs as a
+# release does and hold them to their size budgets (ci/size-check.py, AC-BUD-16), so that growth shows before a release: a
+# pull request builds without fat LTO. `just ci-lint` guards this file's shape (rule `test-weekly-shape`,
+# ci/ci_lint_nightly.py).
 name: test-weekly
 
 on:
@@ -15,6 +17,14 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # The same pins as ci.yml.
+  ZIG_VERSION: "0.17.1"
+  ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+  GHOSTTY_VT_VERSION: "1.1.0"
 
 defaults:
   run:
@@ -49,3 +59,50 @@ jobs:
           path: report
           retention-days: 90
           if-no-files-found: ignore
+
+  # As release.yml's `linux`: the pinned Ubuntu 22.04 image, no Rust cache, the real release profile.
+  binary-size:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:db96e2022e549d6e967479194e275c33263c30e26a6c857cdc29daf4259437f5
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --user root
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-zig
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          sha256: ${{ env.ZIG_SHA256 }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just@1.59.0
+      - name: fetch
+        run: just fetch
+      - name: binary-size
+        run: just size-check
+
+  binary-size-windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just@1.59.0
+      - name: fetch
+        run: just fetch
+      - name: binary-size
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p zookeepr-app
+          python ci/size-check.py target/release/zookeepr-app.exe

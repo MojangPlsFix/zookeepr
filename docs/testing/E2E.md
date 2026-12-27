@@ -1232,6 +1232,8 @@ These hold the integration criteria that no journey and no named suite above cov
 
 **`test-weekly.yml`** (Mondays 06:00 UTC):
 - `flake-review` builds `flake-report.md` from the last 7 nightlies and the `main` PR runs (§5.6).
+- `binary-size` and `binary-size-windows` build the programs with the release profile and hold them to their size budgets
+  (`ci/size-check.py`, AC-BUD-16), as `release.yml` does with what it packs.
 
 **`ci.yml`** also runs `e2e-wsl` (the same job, `pr` scale) on a pull request that is ready for review when `ci/affected.py` reports a WSL-relevant change (`wsl=true`: the app's WSL and connection code, the daemon's IPC, keeper, environment and layout code, the protocol, the WSL tests and `ci/wsl/`); `ci-passed` accepts its skip only then.
 

@@ -335,7 +335,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-05 · Static musl `zookeepr` ≤ 10 MB that runs on clean systems
 - **Statement:** The release `x86_64-unknown-linux-musl` `zookeepr` makes `ldd` print `not a dynamic executable`, is ≤ 10,485,760 bytes, and `zookeepr --version` exits 0 in a clean `ubuntu:22.04` container with no added packages. The same command exits 0 in a freshly installed WSL Ubuntu distro, with the binary copied in.
 - **Verify:** integration (CI `smoke-2204` job), plus wsl (manual) for the fresh distro
-- **Test:** `ci/smoke-2204.sh`; `.github/workflows/ci.yml::smoke-2204/cli-needs-no-packages` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `ci/smoke-2204.sh`; `.github/workflows/ci.yml::smoke-2204/cli-needs-no-packages`; `.github/workflows/release.yml::linux/binary-size` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D13, D16; ROADMAP S1 gate; PLAN §Performance budgets (Binaries)
 - **Milestone:** M0
 
