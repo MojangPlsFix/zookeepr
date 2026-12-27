@@ -120,7 +120,8 @@ pub fn command(script: &str) -> String {
 }
 
 /// What the server says when the script did not arrive as it was sent.
-const NOT_WHOLE: &str = "The script of zookeepr did not arrive whole. A login script there may read standard input.";
+pub(super) const NOT_WHOLE: &str =
+    "The script of zookeepr did not arrive whole. A login script there may read standard input.";
 
 /// An answer of the script.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,11 +196,16 @@ impl Listener {
     }
 }
 
+/// Whether `path` is a whole one, on Linux (`/…`) or on Windows (`C:\…`).
+fn is_full_path(path: &str) -> bool {
+    path.starts_with('/') || matches!(path.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
 fn answer(line: &str) -> Answer {
     let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
     let place = || {
         let (key, root) = rest.split_once(' ')?;
-        root.starts_with('/').then(|| (key.to_owned(), root.to_owned()))
+        is_full_path(root).then(|| (key.to_owned(), root.to_owned()))
     };
     match (word, place()) {
         ("ready", Some((key, root))) => Answer::Ready { key, root },
@@ -405,7 +411,14 @@ mod tests {
                 root: "/r".into()
             }
         );
-        for bad in ["", "k", "k relative"] {
+        assert_eq!(
+            place("k C:\\Users\\Zoë M\\AppData\\Local\\zookeepr"),
+            Answer::Installed {
+                key: "k".into(),
+                root: "C:\\Users\\Zoë M\\AppData\\Local\\zookeepr".into()
+            }
+        );
+        for bad in ["", "k", "k relative", "k C:", "k C:x", "k 1:\\x", "k \\x"] {
             assert!(matches!(place(bad), Answer::Unknown(_)), "{bad:?}");
         }
         assert_eq!(answer("missing"), Answer::Missing);

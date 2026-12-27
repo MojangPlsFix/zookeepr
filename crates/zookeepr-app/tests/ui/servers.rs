@@ -561,7 +561,7 @@ fn a_disconnected_server_stays_away_until_it_is_connected() {
     );
 }
 
-/// AC-SSH-92: a server that waits long for its next attempt is tried as soon as the computer woke up or has a network
+/// AC-SSH-95: a server that waits long for its next attempt is tried as soon as the computer woke up or has a network
 /// again, not when its wait is over.
 #[test]
 fn a_waiting_server_is_tried_at_once_when_the_computer_is_back() {

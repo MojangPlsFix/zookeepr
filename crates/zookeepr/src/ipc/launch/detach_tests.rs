@@ -258,11 +258,10 @@ fn ssh_env() -> Env {
 }
 
 #[test]
-fn only_an_ssh_login_to_a_linux_host_counts_and_what_it_starts_knows_it() {
-    assert!(from_ssh(Platform::Linux, &ssh_env()));
+fn only_an_ssh_login_to_the_host_counts_and_what_it_starts_knows_it() {
+    assert!(from_ssh(Platform::Linux, &ssh_env()) && from_ssh(Platform::Windows, &ssh_env()));
     assert!(!from_ssh(Platform::Linux, &caller_env()), "a local caller");
     assert!(!from_ssh(Platform::Wsl, &ssh_env()), "a distro's keeper decides");
-    assert!(!from_ssh(Platform::Windows, &ssh_env()));
 
     // The core and its holders, and a `core restart` in one of its terminals, whose environment is the core's.
     let started = |platform, caller: &Env| {
@@ -502,6 +501,12 @@ fn windows_daemon_env_keeps_the_session_essentials() {
             os("ZOOKEEPR_HOME", r"C:\h"),
         ],
         "everything inherited stays; an override replaces its name whatever the case"
+    );
+    let login = ["SSH_CLIENT", "SSH_CONNECTION", "SSH_AUTH_SOCK"].map(|key| os(key, "x"));
+    assert_eq!(
+        win::merge_env(login, &[]),
+        [os("SSH_AUTH_SOCK", "x")],
+        "the client's address goes nowhere"
     );
 }
 

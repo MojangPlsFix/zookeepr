@@ -21,6 +21,9 @@ use zookeepr_proto::msg::DaemonMsg;
 mod bed;
 #[path = "ssh_connect/real_server.rs"]
 mod real_server;
+#[cfg(target_os = "linux")]
+#[path = "ssh_connect/windows_server.rs"]
+mod windows_server;
 
 const PATIENCE: Duration = Duration::from_secs(60);
 const ROOT: &str = ".local/share/zookeepr";

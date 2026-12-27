@@ -56,4 +56,5 @@ crates/zookeepr/src/agent/hooks/**/*.rs
 crates/zookeepr/src/files/path.rs
 crates/zookeepr-app/src/vm/ssh_args.rs
 crates/zookeepr-app/src/vm/ssh_deploy.rs
+crates/zookeepr-app/src/vm/ssh_windows.rs
 crates/zookeepr-app/src/vm/trust.rs
