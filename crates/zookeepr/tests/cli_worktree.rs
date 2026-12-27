@@ -714,10 +714,7 @@ fn a_branch_names_its_worktree_right_after_the_core_started() {
     let (repo, _) = project(&inst, "a");
     let made = create(&inst, "feat-login", &["--branch", "feat/login"]);
     let fresh = || {
-        let mut daemon = inst.daemon();
-        daemon.sigterm();
-        daemon.wait_exit(PATIENCE);
-        inst.start_daemon_direct();
+        ok(&inst, &["core", "restart"]);
         inst.git_shim_log().len()
     };
     let lists = |since: usize| {

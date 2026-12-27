@@ -266,12 +266,12 @@ zk_journey! {
                 let argv = [block_exe.to_str().expect("UTF-8"), &block.arg()];
                 let ids = [wire.terminal(&argv, None), wire.terminal(&argv, None), tab.clone()];
                 drop(wire);
-                // The two programs end with the first stop and come back as shells.
+                // The two programs end with the first stop and come back as shells; for good, the agent ends too.
                 let block_name = format!("zk-test-block{}", std::env::consts::EXE_SUFFIX);
                 let programs = json!({"stopped": true, "terminals": 4, "ended": [block_name, block_name]});
                 for (flags, state, live, answer) in [
                     (&[][..], json!({"type": "lost"}), 4, programs),
-                    (&["--no-resume"], json!({"type": "stopped", "reason": "user"}), 0, json!({"stopped": true, "terminals": 4})),
+                    (&["--no-resume"], json!({"type": "stopped", "reason": "user"}), 0, json!({"stopped": true, "terminals": 4, "ended": ["claude"]})),
                 ] {
                     let mut core = inst.daemon();
                     let stopped = inst.cli().args(["core", "stop"]).args(flags.iter().copied()).run().assert_ok().clone();
