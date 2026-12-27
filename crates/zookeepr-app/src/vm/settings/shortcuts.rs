@@ -98,6 +98,8 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "file.show",
             "changes.stage",
             "changes.unstage",
+            "changes.stage_part",
+            "changes.unstage_part",
             "file.give",
             "file.copy_path",
             "file.copy_relative_path",

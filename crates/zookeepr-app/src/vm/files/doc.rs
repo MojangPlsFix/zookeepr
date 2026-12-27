@@ -71,6 +71,8 @@ pub struct Doc {
     pub binary: bool,
     /// Only the beginning is here.
     pub more: bool,
+    /// What the core knows this comparison by, where lines of it can be staged alone.
+    pub stamp: Option<String>,
 }
 
 impl Doc {
@@ -96,6 +98,7 @@ impl Doc {
         let mut doc = Doc {
             binary: diff.binary,
             more: diff.more,
+            stamp: diff.stamp.clone(),
             ..Doc::default()
         };
         let mut seen = 1;

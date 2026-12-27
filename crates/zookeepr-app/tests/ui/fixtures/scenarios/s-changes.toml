@@ -14,3 +14,6 @@ click = "files.side.changes"
 
 [[step]]
 click = "changes.row:staged/src/cart/promo.ts"
+
+[[step]]
+dispatch = "change.next"

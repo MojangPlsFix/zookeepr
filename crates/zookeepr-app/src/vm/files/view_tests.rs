@@ -11,7 +11,7 @@ const M: Metrics = Metrics {
     header: 20.0,
 };
 
-fn id(path: &str) -> ChangeId {
+pub(super) fn id(path: &str) -> ChangeId {
     ChangeId {
         group: ChangeGroup::Unstaged,
         path: path.to_owned(),
@@ -35,7 +35,7 @@ fn doc(path: &str, text: &str) -> (ChangeId, Arc<Doc>) {
 }
 
 /// The files `a`, `b` and `c` of so many changed lines, 100 px high, nothing of them here yet.
-fn three(lines: u32) -> CodeView {
+pub(super) fn three(lines: u32) -> CodeView {
     let files = ["a", "b", "c"].map(|path| change(ChangeGroup::Unstaged, path, ChangeKind::Modified, lines, 0));
     let mut view = CodeView::default();
     view.set_size(M, 100.0);
@@ -43,7 +43,7 @@ fn three(lines: u32) -> CodeView {
     view
 }
 
-fn arrive(view: &mut CodeView, path: &str, text: &str) {
+pub(super) fn arrive(view: &mut CodeView, path: &str, text: &str) {
     view.asked(&[id(path)], 1);
     view.compared(&[id(path)], 1, vec![doc(path, text)], None);
 }
@@ -54,6 +54,42 @@ fn top_line(view: &CodeView) -> String {
         return "-".into();
     };
     view.text_of(block, row, Side::New).unwrap_or("note").to_owned()
+}
+
+/// After a change was staged its lines are gone, and the next one is the next below it, not the first in sight.
+#[test]
+fn the_next_change_is_found_from_where_one_was() {
+    let mut view = three(3);
+    view.set_size(M, 1000.0);
+    let line = |at: u32, new: bool| format!("{}line {at}\n", if new { "+" } else { " " });
+    let of = |new: [bool; 3]| {
+        let lines = (1..30).map(|at| line(at, [5, 15, 25].iter().zip(new).any(|(of, new)| *of == at && new)));
+        format!("@@ 1 1\n{}", lines.collect::<String>())
+    };
+    arrive(&mut view, "a", &of([true, true, true]));
+    view.step(true);
+    view.step(true);
+    assert_eq!(view.current(), Some((0, 14..15)));
+    arrive(&mut view, "a", &of([true, false, true]));
+    assert_eq!(view.current(), None);
+    view.step(true);
+    assert_eq!(view.current(), Some((0, 24..25)));
+}
+
+/// The last file is too short to reach the top; from the list one goes on with its change, not with the first in sight.
+#[test]
+fn the_next_change_after_a_jump_is_the_files_own() {
+    let mut view = three(1);
+    view.set_size(M, 1000.0);
+    for path in ["a", "b", "c"] {
+        arrive(&mut view, path, "@@ 1 1\n+first\n same\n");
+    }
+    view.jump(&Key::File(id("b")), None);
+    assert_eq!(view.current(), None);
+    view.step(true);
+    assert_eq!(view.current(), Some((1, 0..1)));
+    view.step(true);
+    assert_eq!(view.current(), Some((2, 0..1)));
 }
 
 /// What arrives above the reader, and lines put in before the one he reads, leave him where he is.

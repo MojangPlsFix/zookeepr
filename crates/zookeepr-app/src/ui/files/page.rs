@@ -37,6 +37,8 @@ use crate::vm::files::{changes, tree};
 use crate::vm::keymap::Chord;
 use crate::vm::metrics::{CellMetrics, TerminalFont, ZoomStep};
 
+mod parts;
+
 pub const NEXT: &str = "change.next";
 pub const PREV: &str = "change.prev";
 pub const SPLIT: &str = "changes.split";
@@ -103,6 +105,8 @@ pub struct FilesPage {
     fits: bool,
     scroll: Scroll,
     measure: Option<Measure>,
+    /// Where the pointer is on the code.
+    pointer: Option<Point<Pixels>>,
     /// The button is down on the code: the selection follows the pointer.
     selecting: bool,
     /// The chords in the tooltips of the tools.
@@ -138,6 +142,7 @@ impl FilesPage {
             fits: true,
             scroll: Scroll::default(),
             measure: None,
+            pointer: None,
             selecting: false,
             chords: [None; 4],
         }
@@ -227,6 +232,16 @@ impl FilesPage {
             return;
         }
         if m.control || m.alt || m.platform {
+            return;
+        }
+        let stage = match event.keystroke.key_char.as_deref().unwrap_or(key) {
+            "+" => Some(true),
+            "-" => Some(false),
+            _ => None,
+        };
+        if let Some(stage) = stage {
+            self.stage_chosen(stage, cx);
+            cx.stop_propagation();
             return;
         }
         match key {
@@ -633,7 +648,10 @@ impl FilesPage {
             }
             headers.extend(sticky.and_then(|(at, up)| self.header(view, at, up, window, cx)));
         }
-        let notes = self.notes(view, &m, cx);
+        let mut notes = self.notes(view, &m, cx);
+        if changes {
+            notes.extend(self.part_buttons(view, &m, cx));
+        }
         div()
             .relative()
             .size_full()
@@ -694,6 +712,12 @@ impl FilesPage {
             .size_full()
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.point(Some(event.position), cx)))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !over {
+                    this.point(None, cx);
+                }
+            }))
             .child(code);
         ui_id(area, "page.code")
     }
