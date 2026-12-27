@@ -6,10 +6,14 @@ use zookeepr_proto::files::{Change, ChangeGroup, ChangeId};
 
 use super::changes;
 use super::code::Dress;
+use super::comments::Remark;
 use super::doc::{Doc, Row, Side};
 
 /// Unchanged lines around a change: at first, then more with every opened gap.
 pub const CONTEXT: [u32; 4] = [3, 25, 200, 1_000_000];
+
+/// A comment's height until the window measured it.
+const UNMEASURED: f32 = 64.0;
 
 pub const LOADING: &str = "Loading…";
 pub const BINARY: &str = "Binary file";
@@ -53,7 +57,7 @@ impl Key {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     pub key: Key,
     pub change: Option<Change>,
@@ -66,6 +70,10 @@ pub struct Block {
     pub rows: Vec<Row>,
     /// The rows that are [`Metrics::note`] high.
     pub(super) low: Vec<u32>,
+    /// The comments in it; [`Row::Remark`] names them.
+    pub remarks: Vec<Remark>,
+    /// The rows of comments, each with the height of all of them up to it.
+    tall: Vec<(u32, f32)>,
     /// The first row of each change.
     pub(super) stops: Vec<u32>,
     /// Lines it takes until its diff is here.
@@ -94,6 +102,8 @@ impl Block {
             notes: vec![LOADING.to_owned()],
             rows: vec![Row::Note(0)],
             low: vec![0],
+            remarks: Vec::new(),
+            tall: Vec::new(),
             stops: Vec::new(),
             guess: lines,
             asked: None,
@@ -118,7 +128,9 @@ impl Block {
     /// The distance of row `row` from the block's top.
     pub fn top(&self, row: usize, m: Metrics) -> f32 {
         let low = self.low.partition_point(|low| (*low as usize) < row);
-        self.header(m) + (row - low) as f32 * m.line + low as f32 * m.note
+        let tall = self.tall.partition_point(|(tall, _)| (*tall as usize) < row);
+        let above = tall.checked_sub(1).map_or(0.0, |last| self.tall[last].1);
+        self.header(m) + (row - low - tall) as f32 * m.line + low as f32 * m.note + above
     }
 
     pub(super) fn header(&self, m: Metrics) -> f32 {
@@ -160,8 +172,8 @@ impl Block {
         self.notes.clear();
         if let Some(say) = &self.say {
             self.notes.push(say.clone());
-            (self.rows, self.low) = (vec![Row::Note(0)], vec![0]);
-            self.stops.clear();
+            self.rows = vec![Row::Note(0)];
+            self.put_remarks();
             return;
         }
         if let Some(of) = &self.change
@@ -173,8 +185,7 @@ impl Block {
         let Some(doc) = &self.doc else {
             self.notes.push(LOADING.to_owned());
             self.rows = (0..self.notes.len() as u32).map(Row::Note).collect();
-            self.low = (0..self.notes.len() as u32).collect();
-            self.stops.clear();
+            self.put_remarks();
             return;
         };
         if doc.binary {
@@ -188,15 +199,51 @@ impl Block {
             self.rows.push(Row::Note(self.notes.len() as u32));
             self.notes.push(CUT.to_owned());
         }
+        self.put_remarks();
+    }
+
+    /// The comments into the rows, each under its line, and what follows from where the rows are.
+    fn put_remarks(&mut self) {
+        let head = self.rows.iter().take_while(|row| matches!(row, Row::Note(_))).count();
+        let place = |remark: &Remark| match remark.under {
+            Ok((side, number)) => self.row_of(side, number).map_or(head, |row| row + 1),
+            Err(_) => head,
+        };
+        let mut places: Vec<(usize, u32)> = (0..).zip(&self.remarks).map(|(at, of)| (place(of), at)).collect();
+        places.sort_unstable();
+        for (row, at) in places.into_iter().rev() {
+            self.rows.insert(row, Row::Remark(at));
+        }
+        self.measure_remarks();
         let low = |row: &Row| matches!(row, Row::Gap(_) | Row::Note(_));
         self.low = (0..self.rows.len() as u32)
             .filter(|at| low(&self.rows[*at as usize]))
             .collect();
-        let changed = |at: usize| doc.changed(self.rows[at]);
-        self.stops = (0..self.rows.len())
-            .filter(|at| changed(*at) && (*at == 0 || !changed(at - 1)))
-            .map(|at| at as u32)
-            .collect();
+        // A comment in the middle of a change does not make two of it.
+        let mut before = false;
+        self.stops.clear();
+        for (at, row) in (0..).zip(&self.rows) {
+            if matches!(row, Row::Remark(_)) {
+                continue;
+            }
+            let changed = self.doc.as_ref().is_some_and(|doc| doc.changed(*row));
+            if changed && !before {
+                self.stops.push(at);
+            }
+            before = changed;
+        }
+    }
+
+    /// The heights of the comments' rows after one of them changed.
+    pub(super) fn measure_remarks(&mut self) {
+        let mut sum = 0.0;
+        self.tall.clear();
+        for (at, row) in (0..).zip(&self.rows) {
+            if let Row::Remark(of) = row {
+                sum += self.remarks[*of as usize].height.unwrap_or(UNMEASURED);
+                self.tall.push((at, sum));
+            }
+        }
     }
 
     /// The line that `row` shows first, as a [`Spot`]'s side and number.

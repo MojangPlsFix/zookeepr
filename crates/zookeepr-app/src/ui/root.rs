@@ -81,6 +81,7 @@ mod batch;
 /// Opening a closed tab again.
 mod closed;
 mod commands;
+mod comment_actions;
 /// The banner about problems in `config.toml` (AC-CONFIG-01).
 mod config;
 /// WSL distros installed or unregistered while the app runs (D37).

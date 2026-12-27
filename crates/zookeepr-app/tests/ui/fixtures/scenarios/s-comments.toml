@@ -1,0 +1,43 @@
+# docs/ui/FIXTURES.md `s-comments`: comments on the changes, his and an agent's, one of them outdated.
+id = "s-comments"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+id = "w_ui_mockups"
+
+[delta.fields]
+files = "storefront"
+git = { dirty = false, ahead = 0, behind = 0 }
+
+[[delta.fields.comments]]
+path = "src/cart/promo.ts"
+first = 3
+code = ["  WINTER: 0.1,"]
+staged = true
+by = "codex"
+text = "Only for trying it out. Before the release the codes should come from the server: here everybody can read them."
+
+[[delta.fields.comments]]
+path = "src/api/client.ts"
+first = 10
+code = ["  if (response.status >= 500 && attempt < MAX_RETRIES)", "    return getJson(path, attempt + 1);"]
+text = "Why only from 500 on? A request that timed out has no status at all."
+
+[[delta.fields.comments]]
+path = "src/api/client.ts"
+first = 2
+code = ["const MAX_RETRIES = 5;"]
+text = "Is five not too much?"
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_promo_codes", worktree = "w_ui_mockups", kind = "agent", harness = "codex", title = "Promo codes", status = "working", since = "2026-12-13T14:28:00+00:00", screen = "blank" }
+
+[[step]]
+dispatch = "changes.show"

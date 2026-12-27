@@ -6,6 +6,15 @@ use zookeepr_proto::files::{
     ChangesDiff, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_READ, FileContent, FileDiff, FileEntries,
     FilesFind, FilesList, FilesRead, FoundFiles, Part,
 };
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::notes::{
+    CHANGES_EXPLAIN, CHANGES_NOTE_ADD, CHANGES_NOTE_EDIT, CHANGES_NOTE_MARK, CHANGES_NOTE_REMOVE, CHANGES_NOTES,
+    CHANGES_SEND_NOTES, Explain, NoteAdd, NoteEdit, NoteMark, NoteRemove, NoteState, Notes, NotesList, PlacedNote,
+    SendNotes, SendWhen, Side,
+};
+
+use super::comments::{Anchor, Message};
+use super::doc;
 
 /// What two states are compared, and how.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,6 +44,29 @@ pub enum Call {
         /// Of the one file in `paths` these lines alone.
         part: Option<Part>,
     },
+    Comments,
+    /// `of` is the box it was written in; the core makes a comment of `text` on `anchor`.
+    AddComment {
+        of: u32,
+        anchor: Anchor,
+        against: Against,
+        text: String,
+    },
+    /// The comment `id` reads `text`, as written in the box `of`.
+    EditComment {
+        of: u32,
+        id: String,
+        text: String,
+    },
+    RemoveComment(String),
+    MarkComment(String, NoteState),
+    /// His drafts, or the request to explain what is compared, into the agent `terminal`.
+    Send {
+        message: Message,
+        terminal: TerminalId,
+        when: SendWhen,
+        against: Against,
+    },
 }
 
 /// A question about `worktree` (its id). `serial` tells an answer to an older question of the same kind apart.
@@ -53,7 +85,10 @@ pub enum Answer {
     Changes(Changes),
     Diff(Vec<FileDiff>),
     Bases(Bases),
-    Staged,
+    Comments(Vec<PlacedNote>),
+    Comment(Box<PlacedNote>),
+    /// It is done; there is nothing more to it.
+    Done,
 }
 
 fn json(params: impl serde::Serialize) -> Value {
@@ -74,6 +109,19 @@ impl Ask {
             Call::Diff { .. } => CHANGES_DIFF,
             Call::Bases => CHANGES_BASES,
             Call::Stage { .. } => CHANGES_STAGE,
+            Call::Comments => CHANGES_NOTES,
+            Call::AddComment { .. } => CHANGES_NOTE_ADD,
+            Call::EditComment { .. } => CHANGES_NOTE_EDIT,
+            Call::RemoveComment(_) => CHANGES_NOTE_REMOVE,
+            Call::MarkComment(..) => CHANGES_NOTE_MARK,
+            Call::Send {
+                message: Message::Comments,
+                ..
+            } => CHANGES_SEND_NOTES,
+            Call::Send {
+                message: Message::Explain,
+                ..
+            } => CHANGES_EXPLAIN,
         }
     }
 
@@ -102,6 +150,46 @@ impl Ask {
                 stage,
                 part,
             }),
+            Call::Comments => json(NotesList { worktree }),
+            Call::AddComment {
+                anchor, against, text, ..
+            } => json(NoteAdd {
+                worktree,
+                path: anchor.path,
+                group: anchor.group,
+                against,
+                side: match anchor.side {
+                    doc::Side::Old => Side::Old,
+                    doc::Side::New => Side::New,
+                },
+                first: anchor.first,
+                last: anchor.last,
+                text,
+            }),
+            Call::EditComment { id, text, .. } => json(NoteEdit { worktree, id, text }),
+            Call::RemoveComment(id) => json(NoteRemove { worktree, id }),
+            Call::MarkComment(id, state) => json(NoteMark { worktree, id, state }),
+            Call::Send {
+                message: Message::Comments,
+                terminal,
+                when,
+                ..
+            } => json(SendNotes {
+                worktree,
+                terminal,
+                when,
+            }),
+            Call::Send {
+                message: Message::Explain,
+                terminal,
+                when,
+                against,
+            } => json(Explain {
+                worktree,
+                terminal,
+                when,
+                against,
+            }),
         }
     }
 
@@ -114,7 +202,13 @@ impl Ask {
             Call::Changes(_) => Answer::Changes(read(value)?),
             Call::Diff { .. } => Answer::Diff(read(value)?),
             Call::Bases => Answer::Bases(read(value)?),
-            Call::Stage { .. } => Answer::Staged,
+            Call::Comments => Answer::Comments(read::<Notes>(value)?.notes),
+            Call::AddComment { .. } => Answer::Comment(Box::new(read(value)?)),
+            Call::Stage { .. }
+            | Call::EditComment { .. }
+            | Call::RemoveComment(_)
+            | Call::MarkComment(..)
+            | Call::Send { .. } => Answer::Done,
         })
     }
 }

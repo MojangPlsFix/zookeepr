@@ -44,7 +44,8 @@ fn bare(line: &str, ignore_spacing: bool) -> impl Iterator<Item = char> + '_ {
 
 /// Adds to `hunks` the lines of `new`, the file's new side, that would be left out as one to [`GAP`] at an end. Nothing
 /// is added when `new` is not what the hunks are of (a filter of git's stands between them, or it changed meanwhile).
-pub fn close(hunks: &mut [Hunk], new: &str, ignore_spacing: bool) {
+/// Returns whether the last hunk goes to the end of the file.
+pub fn close(hunks: &mut [Hunk], new: &str, ignore_spacing: bool) -> bool {
     let lines: Vec<&str> = new.split_terminator('\n').collect();
     let total = u32::try_from(lines.len()).unwrap_or(u32::MAX);
     let at = |number: u32| lines.get((number as usize).checked_sub(1)?).copied();
@@ -64,7 +65,7 @@ pub fn close(hunks: &mut [Hunk], new: &str, ignore_spacing: bool) {
         no_newline: number == total && !new.ends_with('\n'),
     };
     if !fits {
-        return;
+        return false;
     }
     if let Some(hunk) = hunks.first_mut() {
         // Before the first change both sides have the same lines.
@@ -84,8 +85,11 @@ pub fn close(hunks: &mut [Hunk], new: &str, ignore_spacing: bool) {
             let old = side(hunk, hunk.old_start, LineKind::Added).0;
             (hunk.old_start, hunk.new_start) = (old, first);
             hunk.lines.extend((end + 1..=total).map(same));
+            return true;
         }
+        return below == 0;
     }
+    false
 }
 
 /// The blobs of `git cat-file --batch`, in the order asked; `None` for one git has not.
@@ -141,15 +145,16 @@ mod tests {
         // Lines 5 changed, one line of context: 3 above (4 is shown), 3 below after 6.
         let mut hunks = [hunk(4, 4, &[" 4", "-x", "+5", " 6"])];
         assert!(wanted(&hunks, 1));
-        close(&mut hunks, &numbered(9), false);
+        assert!(close(&mut hunks, &numbered(9), false));
         assert_eq!(
             shape(&hunks[0]),
             (1, 1, vec!["1", "2", "3", "4", "x", "5", "6", "7", "8", "9"])
         );
         // Four on either side stay out.
         let mut hunks = [hunk(5, 5, &[" 5", "-x", "+6", " 7"])];
-        close(&mut hunks, &numbered(11), false);
+        assert!(!close(&mut hunks, &numbered(11), false));
         assert_eq!(shape(&hunks[0]), (5, 5, vec!["5", "x", "6", "7"]));
+        assert!(close(&mut hunks, &numbered(7), false), "it ends there");
         assert!(
             !wanted(&[hunk(6, 6, &["-x", "+6"])], 1),
             "no context after it and none due above"
@@ -161,16 +166,16 @@ mod tests {
         // No context: line 3 of the old file is gone; new lines 1 and 2 precede, 3 and 4 follow.
         let mut hunks = [hunk(3, 2, &["-gone"])];
         assert!(wanted(&hunks, 0));
-        close(&mut hunks, "a\nb\nc\nd", false);
+        let _ = close(&mut hunks, "a\nb\nc\nd", false);
         assert_eq!(shape(&hunks[0]), (1, 1, vec!["a", "b", "gone", "c", "d"]));
         assert!(hunks[0].lines[4].no_newline && !hunks[0].lines[3].no_newline);
         // Only below: the old side's start is the removed line itself.
         let mut hunks = [hunk(9, 8, &["-gone"])];
-        close(&mut hunks, &numbered(10), false);
+        let _ = close(&mut hunks, &numbered(10), false);
         assert_eq!(shape(&hunks[0]), (9, 9, vec!["gone", "9", "10"]));
         // A line added with none removed: the old side had no line there.
         let mut hunks = [hunk(8, 9, &["+9"])];
-        close(&mut hunks, &numbered(10), false);
+        let _ = close(&mut hunks, &numbered(10), false);
         assert_eq!(shape(&hunks[0]), (9, 9, vec!["9", "10"]));
     }
 
@@ -178,10 +183,10 @@ mod tests {
     fn another_file_adds_nothing() {
         let before = hunk(2, 2, &["-x", "+other"]);
         let mut hunks = [before.clone()];
-        close(&mut hunks, &numbered(3), false);
+        let _ = close(&mut hunks, &numbered(3), false);
         assert_eq!(hunks[0], before);
         let mut hunks = [hunk(2, 2, &["-x", "+ 2 "])];
-        close(&mut hunks, &numbered(3), true);
+        let _ = close(&mut hunks, &numbered(3), true);
         assert_eq!(hunks[0].lines.len(), 4, "spacing aside it is the file");
     }
 

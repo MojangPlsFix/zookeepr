@@ -25,6 +25,7 @@ fn status(checked_at_ms: u64, working: bool) -> Status {
         checked_at_ms,
         lines: None,
         working,
+        comments: false,
     }
 }
 
@@ -51,6 +52,7 @@ fn sent(files: &mut Files) -> (Vec<String>, Vec<Ask>) {
         Call::Stage { stage, part, .. } => {
             format!("stage {stage}{}", if part.is_some() { " part" } else { "" })
         }
+        other => format!("{other:?}"),
     };
     (asks.iter().map(name).collect(), asks)
 }

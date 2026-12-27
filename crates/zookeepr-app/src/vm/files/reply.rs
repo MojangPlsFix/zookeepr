@@ -5,6 +5,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use zookeepr_proto::base64;
 use zookeepr_proto::files::{Bases, ChangeId, Changes, FileContent, FileEntries, FoundFiles};
+use zookeepr_proto::notes::PlacedNote;
+use zookeepr_proto::text::hidden;
 
 use super::ask::{Answer, Ask};
 use super::block::{BINARY, CONTEXT};
@@ -31,7 +33,23 @@ pub enum Reply {
     Changes(Changes),
     Diff(Vec<(ChangeId, Arc<Doc>)>),
     Bases(Bases),
-    Staged,
+    Comments(Vec<PlacedNote>),
+    Comment(Box<PlacedNote>),
+    Done,
+}
+
+/// More than a core keeps of one worktree.
+const COMMENTS_MAX: usize = 1_000;
+
+/// Nothing in the comment `placed` hides or turns the text around it.
+fn show(placed: &mut PlacedNote) {
+    let note = &mut placed.note;
+    for text in note.code.iter_mut().chain([&mut note.text]) {
+        let odd = |c: char| (c.is_control() && !matches!(c, '\n' | '\t')) || hidden(c);
+        if text.contains(odd) {
+            *text = text.replace(odd, "\u{fffd}");
+        }
+    }
 }
 
 /// 12345 → "12.1 KB".
@@ -67,7 +85,17 @@ impl Reply {
                 Reply::Changes(changes)
             }
             Answer::Bases(bases) => Reply::Bases(bases),
-            Answer::Staged => Reply::Staged,
+            Answer::Comments(mut notes) => {
+                notes.retain(|placed| within(&placed.note.path));
+                notes.truncate(COMMENTS_MAX);
+                notes.iter_mut().for_each(show);
+                Reply::Comments(notes)
+            }
+            Answer::Comment(mut placed) => {
+                show(&mut placed);
+                Reply::Comment(placed)
+            }
+            Answer::Done => Reply::Done,
             Answer::Diff(files) => {
                 let context = match &ask.call {
                     super::ask::Call::Diff { context, .. } => *context,

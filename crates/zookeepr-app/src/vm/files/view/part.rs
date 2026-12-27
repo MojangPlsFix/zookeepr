@@ -5,7 +5,7 @@ use std::ops::Range;
 use zookeepr_proto::files::{Block as Lines, ChangeGroup, ChangeId, LineKind, Part};
 
 use super::CodeView;
-use crate::vm::files::doc::{Doc, Side};
+use crate::vm::files::doc::{Doc, Row, Side};
 
 /// Lines of one file that go into the next commit, or out of it, without the others.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,8 +20,11 @@ impl CodeView {
         let block = self.blocks.get(at)?;
         let doc = block.doc.as_ref()?;
         let first = *block.stops.iter().rev().find(|stop| **stop as usize <= row)? as usize;
-        let rows = block.rows[first..].iter().take_while(|row| doc.changed(**row)).count();
-        Some(first..first + rows).filter(|rows| rows.contains(&row))
+        let of = |row: &&Row| doc.changed(**row) || matches!(row, Row::Remark(_));
+        let rows = block.rows[first..].iter().take_while(of);
+        // The comments behind its last line are not in it.
+        let last = rows.enumerate().filter(|(_, row)| doc.changed(**row)).last()?.0;
+        Some(first..first + last + 1).filter(|rows| rows.contains(&row))
     }
 
     /// Whether lines of block `at` can go into the next commit alone (true) or out of it (false).

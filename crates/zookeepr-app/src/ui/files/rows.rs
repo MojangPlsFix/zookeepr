@@ -51,6 +51,13 @@ pub fn letter(kind: ChangeKind) -> Div {
         .child(changes::letter(kind))
 }
 
+/// At a file with comments that wait.
+pub fn comment_mark() -> Div {
+    div()
+        .flex_none()
+        .child(icon(Icon::Comment, look::ICON_SMALL, theme::MUTED))
+}
+
 /// `+12 −3`; a side without lines is not there.
 pub fn counts(lines: LineCount, zoom: ZoomStep) -> Option<Div> {
     let side = |n: u32, sign: &str, color: Color| (n > 0).then(|| div().text_color(color).child(format!("{sign}{n}")));

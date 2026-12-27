@@ -33,7 +33,12 @@ impl FilesPage {
     }
 
     pub(super) fn point(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        let on = |page: &Self| page.pointed(page.hub.read(cx).files().view()?);
+        // The change, and the line for a comment.
+        let on = |page: &Self| {
+            let view = page.hub.read(cx).files().view()?;
+            let y = f32::from(page.pointer?.y - page.scroll.viewport().origin.y);
+            Some((page.pointed(view), view.hit(y), page.side_under(view)))
+        };
         let before = on(self);
         self.pointer = at;
         if on(self) != before {

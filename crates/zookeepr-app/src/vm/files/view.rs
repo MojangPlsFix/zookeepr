@@ -16,6 +16,7 @@ use super::code::Dress;
 use super::doc::{Doc, Side};
 
 mod part;
+mod remarks;
 mod select;
 pub use part::Taken;
 
@@ -85,8 +86,12 @@ pub struct CodeView {
     pub left: f32,
     split: bool,
     selection: Option<Selection>,
+    /// Changes with what comments are placed in.
+    revision: u64,
     /// The change the user went to last; with the number 0 the beginning of its file.
     current: Option<Spot>,
+    /// The file he went to, to stay at the top while the length of others is a guess: there may be no room for that yet.
+    aim: Option<Key>,
     /// The line at the top and how much of it is above, while blocks change ([`CodeView::keeping`]).
     reading: Option<(Spot, f32)>,
 }
@@ -107,7 +112,9 @@ impl Default for CodeView {
             left: 0.0,
             split: false,
             selection: None,
+            revision: 0,
             current: None,
+            aim: None,
             reading: None,
         }
     }
@@ -127,7 +134,8 @@ impl CodeView {
         let before = self.blocks.get(self.at).map(|block| block.key.clone());
         self.reading = self.blocks.get(self.at).and_then(|block| {
             let row = block.row_at(self.above as f32, self.metrics)?;
-            let (side, number) = block.line_at(row)?;
+            // In a gap or a comment it is the line before.
+            let (row, (side, number)) = (0..=row).rev().find_map(|row| Some((row, block.line_at(row)?)))?;
             let spot = Spot {
                 key: block.key.clone(),
                 side,
@@ -167,7 +175,8 @@ impl CodeView {
                 self.above = 0.0;
             }
         }
-        self.scroll_to(self.position());
+        self.place(self.position());
+        self.reach_aim();
         result
     }
 
@@ -178,6 +187,7 @@ impl CodeView {
         if block.doc.as_ref() == Some(&doc) {
             return;
         }
+        self.revision += 1;
         let old = block.doc.replace(Arc::clone(&doc));
         (block.dress, block.say) = (None, None);
         block.lay_out(split && !matches!(block.key, Key::Plain(_)));
@@ -229,6 +239,7 @@ impl CodeView {
         if self.blocks.iter().map(|block| &block.key).ne([&key]) {
             *self = CodeView {
                 blocks: vec![Block::new(key, None)],
+                revision: self.revision + 1,
                 metrics: self.metrics,
                 height: self.height,
                 ..CodeView::default()
@@ -240,6 +251,7 @@ impl CodeView {
     /// Shows the files of `list`. What is known of a file stays until its new diff is here, which is asked for once it is
     /// near.
     pub fn show_changes(&mut self, list: &ChangeList) {
+        self.revision += 1;
         self.keeping(|view| {
             let split = view.split;
             let mut old: HashMap<Key, Block> = std::mem::take(&mut view.blocks)
@@ -287,6 +299,7 @@ impl CodeView {
             metrics: old.metrics,
             height: old.height,
             split: old.split,
+            revision: old.revision + 1,
             ..CodeView::default()
         };
     }
@@ -318,6 +331,25 @@ impl CodeView {
     }
 
     pub fn scroll_to(&mut self, y: f64) {
+        self.aim = None;
+        self.place(y);
+    }
+
+    /// Brings the file of a jump to the top again, until the length of every file is known.
+    fn reach_aim(&mut self) {
+        let Some(key) = self.aim.take() else { return };
+        let Some(at) = self.blocks.iter().position(|block| block.key == key) else {
+            return;
+        };
+        self.place(self.tops[at]);
+        let guessed = self
+            .blocks
+            .iter()
+            .any(|block| block.doc.is_none() && block.say.is_none());
+        self.aim = guessed.then_some(key);
+    }
+
+    fn place(&mut self, y: f64) {
         let y = y.min(self.furthest()).max(0.0);
         self.at = self
             .tops
@@ -364,6 +396,10 @@ impl CodeView {
         let row = line.and_then(|line| block.row_of(Side::New, line));
         let within = row.map_or(0.0, |row| self.over_row(block, row));
         self.scroll_to(self.tops[at] + within);
+        if within == 0.0 {
+            self.aim = Some(key.clone());
+            self.reach_aim();
+        }
         // A short file near the end does not reach the top: its first change is the next one all the same.
         self.current = Some(Spot {
             key: key.clone(),
@@ -548,6 +584,7 @@ impl CodeView {
     /// The text of the file shown alone, or the line that stands for it.
     pub fn read(&mut self, content: Result<Arc<Doc>, String>) {
         self.keeping(|view| {
+            view.revision += 1;
             let Some(block) = view.blocks.first_mut() else { return };
             match content {
                 Ok(doc) => view.put(0, doc),

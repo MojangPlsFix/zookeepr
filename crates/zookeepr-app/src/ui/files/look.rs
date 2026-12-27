@@ -24,6 +24,9 @@ pub const HEADER: f32 = 32.0;
 pub const LEADING: f32 = 3.0;
 /// A line about the code between it: a gap, a note.
 pub const NOTE: f32 = 28.0;
+/// A line of a comment's text and of its head, and the room above and below.
+pub const COMMENT_LINE: f32 = 20.0;
+pub const COMMENT_PADDING: f32 = 8.0;
 /// Beside the numbers and before the code.
 pub const NUMBER_PADDING: f32 = 12.0;
 pub const CODE_PADDING: f32 = 8.0;
@@ -86,6 +89,8 @@ mod tests {
             ("header", HEADER),
             ("leading", LEADING),
             ("note", NOTE),
+            ("comment_line", COMMENT_LINE),
+            ("comment_padding", COMMENT_PADDING),
             ("number_padding", NUMBER_PADDING),
             ("code_padding", CODE_PADDING),
             ("split_min", SPLIT_MIN),

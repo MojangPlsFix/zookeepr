@@ -30,6 +30,8 @@ pub struct Section {
     pub binary: bool,
     /// Not all of its lines are here.
     pub more: bool,
+    /// The last hunk goes to the end of the file.
+    pub ended: bool,
     /// What the line that begins it says after `diff --git `: the two names.
     pub name: String,
 }
