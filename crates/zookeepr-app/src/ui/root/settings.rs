@@ -62,6 +62,7 @@ impl RootView {
             view.update(cx, |view, cx| view.refocus(window, cx));
             return;
         }
+        self.look_for_editor(cx);
         let Some(page) = self.build_settings(cx) else { return };
         let invoker = self.chrome_focus(window, cx);
         let last = self.settings_category;
@@ -204,6 +205,10 @@ impl RootView {
             keymap: &self.keymap,
             version: &self.version_line(cx),
             about: &self.about(cx),
+            editor: self
+                .editor()
+                .filter(|editor| editor.automatic)
+                .map(|editor| editor.name.as_str()),
         }))
     }
 

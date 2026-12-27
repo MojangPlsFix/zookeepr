@@ -15,13 +15,16 @@ use super::focus::Focus;
 use super::status::tab_status;
 use super::{RootView, Session, dim};
 use crate::conn::env::EnvConn;
+use crate::editor_plan::Editor;
 use crate::icons::Icon;
+use crate::ui::file_manager::{self, Found};
 use crate::ui::files::hub::{Hub, HubEvent, Place};
 use crate::ui::files::list::FilesList;
 use crate::ui::files::page::{self, FilesPage};
 use crate::ui::tabs::FilesStrip;
 use crate::ui::test_ids::ui_id;
 use crate::ui::titlebar;
+use crate::ui::window::AppConfig;
 use crate::vm::app_asks;
 use crate::vm::files::ask::Ask;
 use crate::vm::files::state::{Files, Page, Showing, Side, Status};
@@ -46,6 +49,15 @@ pub(super) struct FilesUi {
     told: Option<String>,
     /// The file whose menu is the open palette.
     pub(super) menu: Option<String>,
+    /// The editor files open in, or why there is none, and the setting it was looked up for.
+    editor: Found,
+    editor_for: Option<String>,
+}
+
+/// `[files] editor`. The smoke run's window has no settings.
+pub(super) fn editor_setting(cx: &gpui::App) -> &str {
+    let config = cx.try_global::<AppConfig>();
+    config.map_or("", |config| &config.config().files.editor)
 }
 
 impl FilesUi {
@@ -67,6 +79,8 @@ impl FilesUi {
             wanted: None,
             told: None,
             menu: None,
+            editor: Ok(None),
+            editor_for: None,
         }
     }
 
@@ -113,6 +127,35 @@ impl RootView {
         self.files.room.map_or(0, |room| width.min(room))
     }
 
+    /// The line of file `path` its editor would open at.
+    pub fn files_line(&self, path: &str, cx: &gpui::App) -> Option<u32> {
+        let line = self.files.page.read(cx).line_of(path, cx);
+        line.filter(|_| self.files.shown)
+    }
+
+    /// The editor files open in, if there is one.
+    pub(super) fn editor(&self) -> Option<&Editor> {
+        self.files.editor.as_ref().ok()?.as_ref()
+    }
+
+    /// Looks again for the editor of the settings: the user may have installed one.
+    pub(super) fn look_for_editor(&mut self, cx: &mut Context<Self>) {
+        let setting = editor_setting(cx).to_owned();
+        self.files.editor_for = Some(setting.clone());
+        let looked = file_manager::find(cx, setting.clone());
+        cx.spawn(async move |this, cx| {
+            let found = looked.await;
+            this.update(cx, |this, cx| {
+                if this.files.editor_for.as_ref() == Some(&setting) && this.files.editor != found {
+                    this.files.editor = found;
+                    this.sync_settings(cx);
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
+    }
+
     /// Before each frame and after every change of the lists: the sidebar follows the window, the current worktree and
     /// what its core says of it.
     pub(super) fn sync_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -121,6 +164,11 @@ impl RootView {
             self.files.resize.cancel();
         }
         self.files.room = room;
+        if self.files.editor_for.as_deref() != Some(editor_setting(cx)) {
+            self.look_for_editor(cx);
+        }
+        let covered = self.overlay_focus(cx).is_some();
+        self.files.page.update(cx, |page, _| page.covered = covered);
         let Some(s) = self.session.as_ref() else { return };
         let conn = s.env();
         let env = conn.spec.id.clone();

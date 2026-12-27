@@ -42,6 +42,7 @@ use crate::conn::Launch;
 use crate::conn::env::EnvSpec;
 use crate::conn::instance::{self, Instance};
 use crate::tray_sys::TrayEvent;
+use crate::ui::file_manager::Desktop;
 use crate::ui::fonts;
 use crate::ui::root::{RootView, Toasts};
 use crate::ui::test_ids::UiIdRecord;
@@ -363,10 +364,15 @@ impl Driver {
                     envs,
                     options: window::window_options,
                     icon: Some(Box::new(icon)),
-                    open: Box::new(move |program, arg| {
-                        opened.borrow_mut().push(json!({"open": [program, arg]}));
-                        Ok(())
-                    }),
+                    desktop: Desktop {
+                        open: Box::new(move |start| {
+                            let argv: Vec<&String> = std::iter::once(&start.program).chain(&start.args).collect();
+                            opened.borrow_mut().push(json!({"open": argv}));
+                            Ok(())
+                        }),
+                        // What is installed on the PC of whoever runs it is nothing a test may depend on.
+                        find: Arc::new(|_| Ok(None)),
+                    },
                     config,
                 },
             );

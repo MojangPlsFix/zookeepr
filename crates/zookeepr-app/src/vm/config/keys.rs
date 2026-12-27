@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 
 use toml::Value;
 
+use crate::editor_plan::words;
 use crate::vm::metrics::{LINE_HEIGHT_MAX, LINE_HEIGHT_MIN};
 
 /// One value of a [`Kind::Choice`].
@@ -39,6 +40,8 @@ pub enum Kind {
     Choice(&'static [Word]),
     /// `"auto"` or the path of a shell.
     Shell,
+    /// A program with its arguments, or nothing.
+    Program,
     /// Environment ids.
     Environments,
 }
@@ -72,7 +75,7 @@ const LINE_HEIGHT: (f64, f64) = (0.8, 2.0);
 const _: () = assert!(LINE_HEIGHT.0 as f32 == LINE_HEIGHT_MIN && LINE_HEIGHT.1 as f32 == LINE_HEIGHT_MAX);
 
 /// Every key, in file order.
-pub const SETTINGS: [Setting; 28] = [
+pub const SETTINGS: [Setting; 29] = [
     setting("app.start_at_login", Kind::Switch),
     setting("app.check_updates", Kind::Switch),
     setting("terminal.font_size", Kind::Whole { min: 6, max: 96 }),
@@ -98,6 +101,7 @@ pub const SETTINGS: [Setting; 28] = [
     setting("shell.unix", Kind::Shell),
     setting("shell_integration.enabled", Kind::Switch),
     setting("environments.hidden", Kind::Environments),
+    setting("files.editor", Kind::Program),
     setting("resume.enabled", Kind::Switch),
     setting("resume.max_parallel_agents", Kind::Whole { min: 1, max: 32 }),
     setting("resume.harness_hooks", Kind::Switch),
@@ -129,10 +133,11 @@ impl Kind {
     pub fn wrong(&self, value: Option<&Value>) -> Option<String> {
         let ok = match (self, value) {
             (Kind::Switch, Some(Value::Boolean(_))) | (Kind::Shell, Some(Value::String(_))) => true,
+            (Kind::Program, Some(Value::String(text))) => text.trim().is_empty() || words(text).is_ok(),
             (Kind::Whole { min, max }, Some(Value::Integer(n))) => (min..=max).contains(&n),
             (Kind::Decimal { .. }, Some(Value::Integer(_))) => true,
             (Kind::Decimal { .. }, Some(Value::Float(n))) => n.is_finite(),
-            (Kind::Choice(words), Some(value)) => words.iter().any(|w| w.value() == *value),
+            (Kind::Choice(all), Some(value)) => all.iter().any(|w| w.value() == *value),
             (Kind::Environments, Some(Value::Array(ids))) => ids.iter().all(Value::is_str),
             _ => false,
         };
@@ -144,8 +149,10 @@ impl Kind {
             (Kind::Whole { min, max }, None | Some(Value::Integer(_))) => format!("must be from {min} to {max}"),
             (Kind::Whole { .. }, Some(Value::Float(_))) => "must be a whole number".to_owned(),
             (Kind::Whole { .. } | Kind::Decimal { .. }, _) => "must be a number".to_owned(),
-            (Kind::Choice(words), _) => format!("must be {}", one_of(words)),
+            (Kind::Choice(all), _) => format!("must be {}", one_of(all)),
             (Kind::Shell, _) => "must be \"auto\" or a path in quotes".to_owned(),
+            (Kind::Program, Some(Value::String(text))) => words(text).err().unwrap_or_default().to_owned(),
+            (Kind::Program, _) => "must be a program in quotes".to_owned(),
             (Kind::Environments, _) => "must be a list such as [\"wsl:Arch\"]".to_owned(),
         })
     }

@@ -14,6 +14,7 @@ pub mod conn;
 pub mod dozen;
 #[cfg(feature = "test-hooks")]
 pub mod e2e_control;
+pub mod editor_plan;
 pub mod errors;
 pub mod font_files;
 pub mod icons;

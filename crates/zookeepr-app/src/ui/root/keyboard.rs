@@ -23,7 +23,7 @@ impl RootView {
     }
 
     /// Where the keys belong while something is open over the page: in the topmost of it, as it is drawn.
-    fn overlay_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
+    pub(super) fn overlay_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
         let of = |handle: FocusHandle| Some(handle);
         None.or_else(|| of(self.ask_view()?.focus_handle(cx)))
             .or_else(|| of(self.edit_modal()?.focus_handle(cx)))

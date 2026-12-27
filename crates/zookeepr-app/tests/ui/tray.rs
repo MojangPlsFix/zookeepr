@@ -23,6 +23,7 @@ use gpui::{
 use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::instance;
 use zookeepr_app::tray_sys::TrayEvent;
+use zookeepr_app::ui::file_manager;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::tray::{self, TrayApp};
 use zookeepr_app::ui::window::AppConfig;
@@ -157,7 +158,10 @@ impl Tray {
                     envs: vec![spec],
                     options,
                     icon: Some(Box::new(icon)),
-                    open: Box::new(|_, _| unreachable!("no case here opens a folder")),
+                    desktop: file_manager::Desktop {
+                        open: Box::new(|_| unreachable!("no case here opens a folder")),
+                        find: std::sync::Arc::new(|_| Ok(None)),
+                    },
                     config,
                 },
             )

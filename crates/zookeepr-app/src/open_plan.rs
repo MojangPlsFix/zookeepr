@@ -1,20 +1,25 @@
-//! What "Open in editor" starts: the program the user's system has for the file, found the way the file manager is
-//! ([`crate::reveal_plan`]), for the kinds of files that are only ever read. Any other opens in the plain text editor: many a
-//! system runs a script instead of showing it, no list of those is ever whole, and what an agent wrote must not start because
+//! What "Open in editor" starts. A picture or a document goes to the program the user's system has for it, found the way the
+//! file manager is ([`crate::reveal_plan`]); any other file to his editor ([`crate::editor_plan`]). Without one the kinds of
+//! files that are only ever read go to their own program. Any other then opens in the plain text editor: many a system
+//! runs a script instead of showing it, no list of those is ever whole, and what an agent wrote must not start because
 //! the user wanted to read it. Pure.
 
+use crate::editor_plan::{Editor, Start};
 use crate::reveal_plan;
 use crate::vm::remove::HostOs;
 
-/// Sources, texts, documents and pictures that no system runs when they are opened. Left out, though they look harmless:
+/// Documents and pictures, of which an editor for text shows nothing.
+const DOCUMENTS: &[&str] = &[
+    "avif", "bmp", "docx", "gif", "heic", "ico", "jpeg", "jpg", "odp", "ods", "odt", "pdf", "png", "pptx", "tif",
+    "tiff", "webp", "xlsx",
+];
+/// Sources and texts that no system runs when they are opened. Left out, though they look harmless:
 /// what a browser runs (`html`, `svg`), what a runtime does (`js`, `py`, `lua`, `rb`, `java`), a table (`csv`), whose cells
 /// Excel takes for formulas, and Office files with macros.
 const READ: &[&str] = &[
-    "adoc", "avif", "bmp", "c", "cc", "cpp", "cs", "css", "cts", "cxx", "diff", "docx", "gif", "go", "gql", "graphql",
-    "h", "heic", "hh", "hpp", "ico", "jpeg", "jpg", "json", "json5", "jsonc", "jsx", "kt", "less", "lock", "log",
-    "markdown", "md", "mdx", "mts", "odp", "ods", "odt", "patch", "pdf", "png", "pptx", "proto", "rs", "rst", "scss",
-    "sql", "svelte", "swift", "text", "tif", "tiff", "toml", "ts", "tsx", "txt", "vue", "webp", "xlsx", "yaml", "yml",
-    "zig",
+    "adoc", "c", "cc", "cpp", "cs", "css", "cts", "cxx", "diff", "go", "gql", "graphql", "h", "hh", "hpp", "json",
+    "json5", "jsonc", "jsx", "kt", "less", "lock", "log", "markdown", "md", "mdx", "mts", "patch", "proto", "rs",
+    "rst", "scss", "sql", "svelte", "swift", "text", "toml", "ts", "tsx", "txt", "vue", "yaml", "yml", "zig",
 ];
 /// What is no text and starts or installs something, so the plain editor has nothing to show of it.
 const PROGRAMS: &[&str] = &[
@@ -49,49 +54,74 @@ const PROGRAMS: &[&str] = &[
 const PLAIN_WINDOWS: &str = "notepad.exe";
 pub const PLAIN_LINUX: &str = "gtk-launch";
 
-/// The program and argument that open file `path` of environment `env`.
-pub fn editor(
+/// The ending that says what the file `path` is, in small letters, and its name.
+fn kind(path: &str) -> (&str, String) {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    // Windows drops dots and spaces at the end, and reads what is behind a colon as a stream of the file before it.
+    let name = name.split(':').next().unwrap_or(name).trim_end_matches(['.', ' ']);
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase());
+    (name, ending.unwrap_or_default())
+}
+
+/// Whether the file `path` is one for the user's editor.
+pub fn for_editor(path: &str) -> bool {
+    let (_, ending) = kind(path);
+    !DOCUMENTS.contains(&ending.as_str()) && !PROGRAMS.contains(&ending.as_str())
+}
+
+/// What opens file `path` of environment `env`, in `editor` at `line` where that is for it.
+pub fn open(
     host: HostOs,
     env: &str,
     path: &str,
     automount_root: Option<&str>,
-) -> Result<(&'static str, String), String> {
-    let (program, arg) = reveal_plan::reveal(host, env, path, automount_root)?;
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    // Windows drops dots and spaces at the end, and reads what is behind a colon as a stream of the file before it.
-    let name = name.split(':').next().unwrap_or(name).trim_end_matches(['.', ' ']);
-    let ending = name
-        .rsplit_once('.')
-        .map(|(_, ending)| ending.to_ascii_lowercase())
-        .unwrap_or_default();
+    editor: Option<&Editor>,
+    line: Option<u32>,
+) -> Result<Start, String> {
+    let system = reveal_plan::reveal(host, env, path, automount_root)?;
+    let [whole] = system.args.as_slice() else {
+        return Ok(system);
+    };
+    let (name, ending) = kind(path);
     if PROGRAMS.contains(&ending.as_str()) {
         return Err(format!("{name} is a program, which opening would start"));
     }
+    if DOCUMENTS.contains(&ending.as_str()) {
+        return Ok(system);
+    }
+    if let Some(editor) = editor {
+        return Ok(editor.start(whole, line));
+    }
     if READ.contains(&ending.as_str()) {
-        return Ok((program, arg));
+        return Ok(system);
     }
     let plain = if host == HostOs::Windows {
         PLAIN_WINDOWS
     } else {
         PLAIN_LINUX
     };
-    Ok((plain, arg))
+    Ok(Start::new(plain, whole))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor_plan::{Here, find};
 
     #[test]
     fn only_what_is_never_run_goes_to_its_own_program() {
-        let open = |host, path: &str| editor(host, "native", path, None).map(|(program, _)| program);
+        let opened = |host, path: &str| open(host, "native", path, None, None, None).map(|start| start.program);
         for read in ["a.ts", "README.MD", "a.png", "x.y.rs"] {
             assert_eq!(
-                open(HostOs::Windows, &format!(r"C:\src\{read}")),
-                Ok("explorer.exe"),
+                opened(HostOs::Windows, &format!(r"C:\src\{read}")),
+                Ok("explorer.exe".into()),
                 "{read}"
             );
-            assert_eq!(open(HostOs::Linux, &format!("/src/{read}")), Ok("xdg-open"), "{read}");
+            assert_eq!(
+                opened(HostOs::Linux, &format!("/src/{read}")),
+                Ok("xdg-open".into()),
+                "{read}"
+            );
         }
         let plain = [
             "a.PS1",
@@ -113,11 +143,15 @@ mod tests {
         ];
         for name in plain {
             assert_eq!(
-                open(HostOs::Windows, &format!(r"C:\src\{name}")),
-                Ok(PLAIN_WINDOWS),
+                opened(HostOs::Windows, &format!(r"C:\src\{name}")),
+                Ok(PLAIN_WINDOWS.into()),
                 "{name}"
             );
-            assert_eq!(open(HostOs::Linux, &format!("/src/{name}")), Ok(PLAIN_LINUX), "{name}");
+            assert_eq!(
+                opened(HostOs::Linux, &format!("/src/{name}")),
+                Ok(PLAIN_LINUX.into()),
+                "{name}"
+            );
         }
     }
 
@@ -130,12 +164,36 @@ mod tests {
             (HostOs::Windows, r"C:\src\__pycache__\a.pyc"),
             (HostOs::Linux, "/src/x.AppImage"),
         ] {
-            assert!(editor(host, "native", path, None).is_err(), "{path}");
+            assert!(open(host, "native", path, None, None, None).is_err(), "{path}");
         }
-        assert!(editor(HostOs::Windows, "wsl:Arch", "/home/n/x.exe", None).is_err());
+        assert!(open(HostOs::Windows, "wsl:Arch", "/home/n/x.exe", None, None, None).is_err());
         assert!(
-            editor(HostOs::Windows, "ssh:build", "/src/a.ts", None).is_err(),
+            open(HostOs::Windows, "ssh:build", "/src/a.ts", None, None, None).is_err(),
             "nothing of a server"
         );
+    }
+
+    /// With an editor every text goes to it, a script too, by the path this computer has for it; what it cannot show does not.
+    #[test]
+    fn the_editor_gets_the_texts() {
+        let here = Here {
+            host: HostOs::Windows,
+            var: &|_| None,
+            runs: &|_| true,
+        };
+        let code = find(r"C:\x\Code.exe", &here).expect("usable").expect("there");
+        let open = |env: &str, path: &str| open(HostOs::Windows, env, path, None, Some(&code), Some(4));
+        for name in ["a.ts", "a.ps1", "Makefile", "a.html"] {
+            let start = open("wsl:Arch", &format!("/home/n/{name}")).expect(name);
+            assert_eq!(start.program, r"C:\x\Code.exe", "{name}");
+            assert_eq!(start.args, ["-g", &format!(r"\\wsl.localhost\Arch\home\n\{name}:4")]);
+        }
+        assert_eq!(
+            open("native", r"C:\s\a.png"),
+            Ok(Start::new("explorer.exe", r"C:\s\a.png"))
+        );
+        assert!(open("native", r"C:\s\a.exe").is_err());
+        assert!(open("ssh:build", "/s/a.ts").is_err());
+        assert!(for_editor("a.ps1") && !for_editor("a.png") && !for_editor("a.exe"));
     }
 }

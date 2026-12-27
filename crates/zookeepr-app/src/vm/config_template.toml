@@ -61,6 +61,12 @@
 # name = "Dev server"
 # command = ["npm", "run", "dev"]
 
+[files]
+# The program files open in, with its options; "" takes VS Code, Cursor, Zed or Sublime Text if installed. It is a name or
+# a whole path, split at spaces ("quotes" keep a part together); no shell reads it. {path} and {line} stand for the file
+# and the line; without {path} the file comes last.
+#editor = ""
+
 [resume]
 # Resume agents after a core restart.
 #enabled = true

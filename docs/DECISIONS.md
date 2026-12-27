@@ -3141,6 +3141,18 @@ From the review of this wave.
   from an answer to a running program is not possible from shell marks, and a guess could hang.
 - **`send-key ctrl+j`** counts as Enter.
 
+## The editor for files (user, 2026-12-27)
+
+- **`[files] editor`**, on the settings page under "Files and changes", because code in Notepad helps nobody. Empty is automatic: VS Code,
+  Cursor, Zed or Sublime Text, whichever is installed first in this order; without one, documents open in their own program and
+  the rest in the plain text editor, as before. On Linux `$VISUAL` and `$EDITOR` come first when they name a program with a window.
+- **A program with arguments, never a shell.** On Windows `code` is a batch file, which reads a file's name as commands, so
+  `Code.exe` behind it is started; a batch file with no known program behind it is refused with the advice to name its `.exe`.
+- **Not from a repository**: no relative folder of `PATH`, nothing inside the worktree the file is in.
+- A file or folder whose name holds a colon opens without its line: the editors would read a number behind it as one.
+- Pictures, PDFs and Office files keep their own program (agent): an editor for text shows nothing of them.
+- It starts a program, so it is the user's alone to change.
+- What is opened goes on when the app ends (agent): the job that ends the app's helpers would have closed the plain editor too.
 ## A new app on the core of the release before (agent, 2026-12-27)
 
 After an update the core runs on until it is restarted. A wheel frame it did not know ended the connection.

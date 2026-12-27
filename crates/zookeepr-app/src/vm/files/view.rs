@@ -498,6 +498,20 @@ impl CodeView {
         Some(Hit::Row(block, self.blocks[block].row_at(within, self.metrics)?))
     }
 
+    /// The number of the first line that file `path` has now, `y` below the view's top or further down.
+    pub fn line_below(&self, path: &str, mut y: f32) -> Option<u32> {
+        while y < self.height {
+            if let Some(Hit::Row(block, row)) = self.hit(y)
+                && self.blocks[block].key.path() == path
+                && let Some((Side::New, line)) = self.blocks[block].line_at(row)
+            {
+                return Some(line);
+            }
+            y += self.metrics.line;
+        }
+        None
+    }
+
     // What to ask for.
 
     /// The files whose diff is to be asked for now, all with the same context, those in sight first: of a few changes
