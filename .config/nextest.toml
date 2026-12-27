@@ -44,3 +44,10 @@ wsl = { max-threads = 1 }
 filter = "binary(/^e2e_wsl$/) | binary(/^int_wsl_deploy$/)"
 test-group = "wsl"
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# It waits for a count of changed lines, which the core gives up for good after one that took over 1.5 s: beside a whole
+# area a git on Windows takes that long, so it runs alone.
+[[profile.default.overrides]]
+filter = "binary(/^cli_changes$/)"
+platform = 'cfg(windows)'
+threads-required = "num-test-threads"
