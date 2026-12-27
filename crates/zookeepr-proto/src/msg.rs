@@ -17,7 +17,7 @@ use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
 use crate::model::{StatusView, TermState};
-use crate::notify::{Attention, Notify};
+use crate::notify::{Attention, ClipboardWrite, Notify};
 use crate::update::SessionUpdate;
 
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
@@ -124,6 +124,9 @@ pub enum EventBody {
     /// An agent asks for the user (M3.A11); app-only, like `focus_requested`.
     #[serde(rename = "attention")]
     Attention(Attention),
+    /// A program wrote the clipboard (OSC 52); app-only, to the current app.
+    #[serde(rename = "clipboard")]
+    Clipboard(ClipboardWrite),
     /// Sent only to the current app connection; dropped when none is attached, never queued.
     #[serde(rename = "focus_requested")]
     FocusRequested(FocusRequested),

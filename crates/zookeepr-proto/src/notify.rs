@@ -20,6 +20,14 @@ pub struct Notify {
     pub body: String,
 }
 
+/// `clipboard`: text a program in `terminal` put on the clipboard (OSC 52), at most 1 MiB; app-only, sent to the
+/// current app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardWrite {
+    pub terminal: TerminalId,
+    pub text: String,
+}
+
 /// The `notify` result: whether an attached app was sent the event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotifyResult {

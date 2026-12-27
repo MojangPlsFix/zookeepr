@@ -596,14 +596,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** PLAN §Terminal environment (`ZOOKEEPR_ALLOW_ELEVATED`), Risk 15c; research/core-daemon.md §Open questions 8; M5.D2
 - **Milestone:** M5
 
-#### AC-SEC-10 — OSC 52 clipboard writes and reads are disabled
+#### AC-SEC-10 — A program can write the clipboard with OSC 52, never read it
 - **Statement:**
-  - **Write.** The raw-mode probe program writes `ESC ] 52 ; c ; aGVsbG8= BEL`, then an OSC 52 query `ESC ] 52 ; c ; ? BEL`, then DA1. The only bytes it reads back are the DA1 reply `CSI ? 62 ; 22 c`. Using DA1 as a fence means the test needs no wait.
-  - **No event.** No stream-0 event (`notify`, `bell` or any clipboard-like event) is emitted for the OSC 52 sequences.
-  - **Both modes.** This holds detached and with an app attached.
-- **Verify:** integration
-- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_and_read_ignored`; `crates/zookeepr-testkit/src/probe.rs::writes_are_the_query_then_its_fence`
-- **Source:** D44; PLAN §Security; M1.T1, M1.X1
+  - **Read.** The raw-mode probe program writes `ESC ] 52 ; c ; aGVsbG8= BEL`, then an OSC 52 query `ESC ] 52 ; c ; ? BEL`, then DA1. The only bytes it reads back are the DA1 reply `CSI ? 62 ; 22 c`. Using DA1 as a fence means the test needs no wait.
+  - **Write.** The one stream-0 event is `clipboard` with the text, detached and with an app attached, and only the current app gets it.
+  - **In the app** the text goes to the system's clipboard, from a background tab and a server too, with no notice; not with `[terminal] clipboard_write = false`, and never more than 1 MiB, whatever a server sends. An agent cannot change the setting.
+- **Verify:** integration; UI
+- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_reaches_the_app_and_read_is_ignored`; `crates/zookeepr-testkit/src/probe.rs::writes_are_the_query_then_its_fence`; `crates/zookeepr-app/tests/ui/servers.rs::a_program_of_a_server_writes_the_clipboard_unless_switched_off`
+- **Source:** D44 as amended (DECISIONS "Programs may write the clipboard"); M1.T1, M1.X1
 - **Milestone:** M1
 
 #### AC-SEC-11 — Credentials go only to the two provider hosts
@@ -637,7 +637,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - what is persisted (argv, cwd, titles, status `msg`) and that screens and scrollback are never written to disk;
   - the elevated-daemon refusal and `ZOOKEEPR_ALLOW_ELEVATED`;
   - token handling (read per request, never refreshed, stored, logged or sent to the app; hard-coded hosts; no redirects);
-  - OSC 52 is disabled.
+  - a program can write the clipboard with OSC 52 and never read it, the risk of that and the setting that stops it.
   
   Each item is ticked against the file.
 - **Verify:** manual (release checklist item "security.md"; status `human-pending` until recorded)

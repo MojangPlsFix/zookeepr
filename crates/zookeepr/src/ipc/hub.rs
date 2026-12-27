@@ -762,6 +762,10 @@ impl Host for Hub {
         self.to_apps_but(None, body)
     }
 
+    fn to_current_app(&self, body: &EventBody) {
+        self.to_app(body);
+    }
+
     fn set_live(&self, running: &AtomicU32) {
         Hub::set_live(self, running);
     }

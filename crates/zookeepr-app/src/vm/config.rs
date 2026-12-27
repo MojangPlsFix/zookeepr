@@ -154,6 +154,16 @@ pub struct Terminal {
     pub scrollback_lines: u32,
     /// D23, 8 MiB.
     pub scrollback_max_bytes: u64,
+    /// Whether programs in terminals may put text on the clipboard (OSC 52); they never read it.
+    pub clipboard_write: bool,
+}
+
+impl Terminal {
+    /// Whether `text`, which a program wrote, goes to the clipboard. The length is checked here too: what a server
+    /// sends is not trusted to keep the limit.
+    pub fn takes_clipboard(&self, text: &str) -> bool {
+        self.clipboard_write && !text.is_empty() && text.len() <= zookeepr_vt::CLIPBOARD_MAX
+    }
 }
 
 impl Default for Terminal {
@@ -163,6 +173,7 @@ impl Default for Terminal {
             line_height: LineHeight::DEFAULT,
             scrollback_lines: 10_000,
             scrollback_max_bytes: 8 * 1024 * 1024,
+            clipboard_write: true,
         }
     }
 }

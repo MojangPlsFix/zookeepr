@@ -42,6 +42,9 @@ pub trait Host: Send + Sync {
     fn publish(&self, body: &EventBody);
     /// Sends the app-only event `body` to every attached app; dropped when none is attached. Returns whether one got it.
     fn to_apps(&self, body: &EventBody) -> bool;
+    /// Sends the app-only event `body` to the current app ([`crate::core::app::current`]); dropped when none is
+    /// attached.
+    fn to_current_app(&self, body: &EventBody);
     /// The live-terminal count `running` changed: the host records it read under its own lock, so of concurrent
     /// changes (a start and an exit) the last to record it records the final count, never a stale one.
     fn set_live(&self, running: &AtomicU32);

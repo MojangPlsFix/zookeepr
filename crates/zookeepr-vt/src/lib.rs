@@ -16,8 +16,8 @@ pub mod text;
 mod wraps;
 
 pub use callbacks::{
-    Hooks, Notification, OscTerminator, ProgramStatus, PromptKind, ReportedCwd, SemanticPrompt, StatusKind,
-    StatusState, UNKNOWN_OSC_MAX_PAYLOAD, UnknownOsc,
+    CLIPBOARD_MAX, Hooks, Notification, OscTerminator, ProgramStatus, PromptKind, ReportedCwd, SemanticPrompt,
+    StatusKind, StatusState, UNKNOWN_OSC_MAX_PAYLOAD, UnknownOsc,
 };
 pub use graphics::{Output, Placed, Unfinished};
 pub use paint::Paint;

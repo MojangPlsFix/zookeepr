@@ -461,6 +461,8 @@ impl Host for Events {
         false
     }
 
+    fn to_current_app(&self, _: &EventBody) {}
+
     fn set_live(&self, _: &AtomicU32) {}
 
     fn flush_at(&self, _: u64, _: Instant) {}

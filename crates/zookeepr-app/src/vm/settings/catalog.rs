@@ -146,6 +146,11 @@ pub const SECTIONS: [Section; 6] = [
                 "Scrollback memory",
                 "The most memory the kept lines of a terminal take.",
             ),
+            entry(
+                "terminal.clipboard_write",
+                "Programs may copy",
+                "Lets a program in a terminal put text on the clipboard. None can read it.",
+            ),
             later(
                 From::NewTerminals,
                 "shell.windows",

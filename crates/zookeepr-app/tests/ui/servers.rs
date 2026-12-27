@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::Entity;
+use gpui::{ClipboardItem, Entity};
 use serde_json::json;
 use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
@@ -589,6 +589,42 @@ fn a_waiting_server_is_tried_at_once_when_the_computer_is_back() {
             app.d.cx.update(|cx| root.update(cx, |root, cx| root.hurry_servers(cx)));
             app.d.capture();
             assert!(trying(&mut app), "tried at once");
+        },
+    );
+}
+
+/// What a program copies reaches the clipboard, from a server that is not shown too and with no notice; with the
+/// setting off the clipboard keeps what it held. A server that does not keep the limit is not believed.
+#[test]
+fn a_program_of_a_server_writes_the_clipboard_unless_switched_off() {
+    case(
+        "a_program_of_a_server_writes_the_clipboard_unless_switched_off",
+        Some("AC-SEC-10"),
+        "s-servers",
+        "interact",
+        || {
+            for (setting, kept) in [
+                ("", "from a program"),
+                ("[terminal]\nclipboard_write = false\n", "mine"),
+            ] {
+                let mut app = App::start(&format!("{setting}{TWO}"));
+                app.d.click("rail.env:ssh:b");
+                app.welcome(1, 1000);
+                let read = |app: &mut App| app.d.cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
+                let told = |app: &mut App, text: String| {
+                    let event = json!({"seq": 1, "ev": "clipboard", "terminal": "t_00000001", "text": text});
+                    let event = serde_json::from_value(event).expect("an event");
+                    app.deliver(1, Item::Msg(DaemonMsg::Event(event)));
+                };
+                app.d
+                    .cx
+                    .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("mine".into())));
+                told(&mut app, "from a program".into());
+                assert_eq!(read(&mut app).as_deref(), Some(kept), "{setting:?}");
+                told(&mut app, "x".repeat((1 << 20) + 1));
+                assert_eq!(read(&mut app).as_deref(), Some(kept), "over the limit");
+                assert!(app.read(|root, _| root.notice().is_none()), "no notice");
+            }
         },
     );
 }

@@ -707,7 +707,8 @@ decision "Ctrl+V pastes in the terminal", AC-TERM-10 and PLAN §Keybindings.
   program's `^C`; it follows `edit.copy` (unbound, `Ctrl+C` is always `^C`). `Ctrl+Shift+C` and `Ctrl+Insert` keep
   copying without clearing. **OSC 52** stays
   off in both directions (D44), stricter than every audit point (write-only, capped, non-empty UTF-8, no queries,
-  coalesced, ignored during replay), so no setting is added. The decisions are `vm::paste`.
+  coalesced, ignored during replay), so no setting is added. (Writing is allowed since alpha 7: "Programs may write
+  the clipboard".) The decisions are `vm::paste`.
 - **Image paste per harness** (Main, user requirement "image paste works in every harness"): the route is chosen from
   the tab's harness (the agent tab's own, else its OSC 7501 `app`), and every supported harness takes the pasted path,
   so the path is the route wherever the core can hold the file (`vm::paste::image_route`):
@@ -2964,3 +2965,17 @@ The user's choice 9 of "What we take from Rex, Pi roam and Herdr".
   alone: `ssh`'s own keep-alive ends a dead link within seconds, and the first reconnect waits nothing.
 - **What the system says** is read, nothing is polled: Windows tells the tray's window; Linux cancels a timer on the wall
   clock when it jumps and reports addresses over netlink.
+
+## Programs may write the clipboard (agent, 2026-12-27)
+
+The user's choice 11 of "What we take from Rex, Pi roam and Herdr": write, never read. Amends D44 and the audit point of
+2026-12-18 on OSC 52. The values are the agent's.
+
+- **Write only.** `OSC 52 ; c` (and the kitty protocol's write) with 1 byte to 1 MiB of UTF-8. A query is never answered;
+  the other selections, an empty write and a longer one are ignored. No notice.
+- **From every tab**, also a background one, to the app whose window had the focus last: the core sends it, not the view.
+  After a quiet spell it goes at once, further writes of that terminal at most 4 times a second, the last one winning. A
+  replay after a restart of the core writes nothing.
+- **A setting** `[terminal] clipboard_write`, default on; an agent cannot change it. The risk, that any output can
+  replace what is in the clipboard, is in `docs/security.md`.
+- **A server's text is not cut** to 4096 bytes as its other texts are: a shortened copy is worse than none.

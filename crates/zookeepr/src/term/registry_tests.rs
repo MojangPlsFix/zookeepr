@@ -136,6 +136,10 @@ impl Host for Events {
         true
     }
 
+    fn to_current_app(&self, body: &EventBody) {
+        self.publish(body);
+    }
+
     fn set_live(&self, _running: &std::sync::atomic::AtomicU32) {}
 
     fn flush_at(&self, _key: u64, at: Instant) {

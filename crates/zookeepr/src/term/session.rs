@@ -40,7 +40,7 @@ use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_vt::{Hooks, Mode, Notification, ProgramStatus, ReportedCwd, SemanticPrompt, Terminal};
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
-use super::coalesce::{self, Change, Coalescer};
+use super::coalesce::{self, Change, Coalescer, Copy};
 use super::pictures::{self, Pictures};
 use super::program::Program;
 use super::{flow, owner};
@@ -80,6 +80,8 @@ pub enum VtEvent {
     Activity,
     /// An OSC 7501 program-status report (only with a `program_status` hook, which also answers the probe).
     Status(ProgramStatus<'static>),
+    /// Text a program put on the clipboard (OSC 52). At once after a quiet spell, else ≤ 4 Hz.
+    Clipboard(String),
 }
 
 /// One OSC 133 shell-integration mark.
@@ -527,14 +529,21 @@ impl Session {
     /// Emits the coalesced changes due at `now` (title before cwd). Called at the times [`Sink::flush_at`] asked
     /// for; an early call emits nothing.
     pub fn flush(&self, now: Instant) {
-        let changes = self.reporter.lock().coalescer.flush(now);
+        let (changes, next) = {
+            let mut state = self.reporter.lock();
+            let changes = state.coalescer.flush(now);
+            (changes, state.coalescer.deadline())
+        };
         for change in changes {
             let event = match change {
                 Change::Title(title) => VtEvent::Title(title),
                 Change::Cwd(cwd) => VtEvent::Cwd(cwd),
+                Change::Clipboard(text) => VtEvent::Clipboard(text),
             };
             self.reporter.emit(event);
         }
+        // What waits for a later time than this one is asked for again: the sink keeps one time a terminal.
+        self.reporter.schedule(next);
     }
 
     /// The working directory: the last one the shell reported, else the foreground process's, read from
@@ -731,6 +740,8 @@ impl Reporter {
             }));
         };
         let this = Arc::clone(self);
+        let clipboard = move |text: &str| this.copied(text);
+        let this = Arc::clone(self);
         let reset = move || {
             let now = this.clock.now();
             let due = {
@@ -741,11 +752,27 @@ impl Reporter {
             this.schedule(due);
         };
         hooks
+            .on_clipboard(clipboard)
             .on_title(title)
             .on_cwd(cwd)
             .on_semantic_prompt(mark)
             .on_notification(notify)
             .on_reset(reset)
+    }
+
+    /// A program's write of the clipboard. None of a replay: its time is long past, and the clipboard holds what came
+    /// after.
+    fn copied(&self, text: &str) {
+        if self.quiet.load(Ordering::Acquire) {
+            return;
+        }
+        let now = self.clock.now();
+        let copy = self.lock().coalescer.copy(text.to_owned(), now);
+        match copy {
+            Copy::Now(text) => self.emit(VtEvent::Clipboard(text)),
+            Copy::Due(at) => self.schedule(Some(at)),
+            Copy::Held => {}
+        }
     }
 
     fn cwd(&self, cwd: ReportedCwd) {

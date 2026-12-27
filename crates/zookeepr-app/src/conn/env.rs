@@ -202,6 +202,8 @@ enum Pending {
 pub enum Update {
     /// The phase, banner or persistence marker may have changed.
     Phase,
+    /// A program of this environment put text on the clipboard (OSC 52).
+    Clipboard(String),
     /// The harnesses on PATH were read again (`core.status`).
     Harnesses,
     /// The usage readings changed, or a `usage.refresh` was answered ([`EnvConn::usage`]).
