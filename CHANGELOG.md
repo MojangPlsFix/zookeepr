@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.1.0-alpha.6] - 2026-12-26
+## [0.1.0-alpha.6] - 2026-12-27
 
 ### In short
 
@@ -67,6 +67,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - With the window closed, zookeepr no longer starts a WSL distro again that you stopped, for example with `wsl --shutdown`.
 - A restart or an update of zookeepr no longer ends your running programs when one terminal's screen is too large to carry over.
 - On Windows, zookeepr could miss that a part of it in the background had ended, and terminals then stood still.
+- A long line that a program had partly erased could lose a letter or shift after a restart or in a newly opened window.
 - Shutting down the PC leaves no errors about lost terminals, and an agent that the shutdown ended comes back.
 - A worktree you create or delete is no longer shown as "Creating…" or "Deleting…" for good when you close the window meanwhile.
 - The tray menu is dark when Windows is.
