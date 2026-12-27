@@ -29,8 +29,8 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 - [ ] CI on `main` is green for the merge commit. Watch it too, not only the slow gates.
 - [ ] Then start the nightly on `main`: `gh workflow run e2e-nightly.yml --ref main`. The release reuses a run of the tagged
       commit.
-- [ ] The last Saturday's `mutants-weekly.yml` on `main` is green and at most 10 days old. If not, start it too: about an hour
-      on twelve of the twenty hosted runners.
+- [ ] The last Saturday's `mutants-weekly.yml` on `main` is green and at most 10 days old. If not, start it too: an hour and a
+      quarter to two hours on twelve of the twenty hosted runners.
 - [ ] Merge nothing until the tag is pushed, or tag the exact commit the nightly tested.
 - [ ] Green: tag that commit (annotated), push the tag, watch `release.yml`.
 - [ ] Verify what users get: the release is the latest, its files match `SHA256SUMS`, and both one-line install URLs

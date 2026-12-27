@@ -31,6 +31,8 @@ CONFIG = ROOT / ".cargo/mutants.toml"
 # Seconds of one of four workers on a hosted runner (run 52108335417): per mutant, and for a crate's first build in a shard. Only
 # the ratios matter.
 SECONDS = {"zookeepr": 20, "zookeepr-app": 19, "zookeepr-proto": 9}
+# Caught by no unit test, but by a target that is built for it first.
+SLOW_FILES = {"crates/zookeepr/src/usage/http.rs": 65, "crates/zookeepr/src/usage/creds.rs": 50}
 FIRST_BUILD = {"zookeepr": 600, "zookeepr-app": 600, "zookeepr-proto": 200}
 
 
@@ -56,6 +58,10 @@ def parts_of(mutants: list[dict], parts: int) -> list[int]:
     return out
 
 
+def seconds(mutant: dict) -> int:
+    return SLOW_FILES.get(mutant["file"]) or SECONDS.get(mutant["package"], 10)
+
+
 def cut(mutants: list[dict], shards: int) -> list[list[dict]]:
     """`mutants`, in their order, as `shards` runs of neighbours of about equal time."""
 
@@ -63,17 +69,17 @@ def cut(mutants: list[dict], shards: int) -> list[list[dict]]:
         runs, cost, crates = [[]], 0, set()
         for m in mutants:
             crate = m["package"]
-            more = SECONDS.get(crate, 10) + (0 if crate in crates else FIRST_BUILD.get(crate, 300))
+            more = seconds(m) + (0 if crate in crates else FIRST_BUILD.get(crate, 300))
             if runs[-1] and cost + more > limit:
                 runs.append([])
                 cost, crates = 0, set()
-                more = SECONDS.get(crate, 10) + FIRST_BUILD.get(crate, 300)
+                more = seconds(m) + FIRST_BUILD.get(crate, 300)
             runs[-1].append(m)
             crates.add(crate)
             cost += more
         return runs
 
-    low, high = 0, sum(SECONDS.get(m["package"], 10) for m in mutants) + 3 * max(FIRST_BUILD.values())
+    low, high = 0, sum(map(seconds, mutants)) + 3 * max(FIRST_BUILD.values())
     while high - low > 1:
         middle = (low + high) // 2
         low, high = (low, middle) if len(fill(middle)) <= shards else (middle, high)

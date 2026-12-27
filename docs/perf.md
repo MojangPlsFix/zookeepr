@@ -22,18 +22,18 @@ Over budget for real: the binaries (`zookeepr` 11.61 MB of 10, `zookeepr-app` 41
 ## Binary sizes (alpha 7, 2026-12-27)
 
 MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `Cargo.toml` and without GPUI's keyring and
-`notify-rust` (`PATCHES.md`); and that with the files and changes of alpha 7 in the core and in the app's sidebar. `just size-check` measures and judges.
+`notify-rust` (`PATCHES.md`); and that with the files and changes of alpha 7 in the core and in the app's sidebar, and with the second D-Bus library of the Linux app. `just size-check` measures and judges.
 
-| Program | Alpha 6 | Built for size | With the files | Budget |
+| Program | Alpha 6 | Built for size | With all of alpha 7 so far | Budget |
 |---|---|---|---|---|
-| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 9.94 | 10 |
-| `zookeepr-app`, Linux | 41.40 | 36.90 | 38.84 | 40 |
-| `zookeepr-app.exe` | 27.84 | 26.83 | 29.47 | 25, **4.47 over** |
-| `zookeepr.exe` | 11.00 | 7.69 | 8.46 | none |
+| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 9.96 | 10 |
+| `zookeepr-app`, Linux | 41.40 | 36.90 | 39.95 | 40 |
+| `zookeepr-app.exe` | 27.84 | 26.83 | 29.98 | 25, **4.98 over** |
+| `zookeepr.exe` | 11.00 | 7.69 | 8.50 | none |
 | Linux package, compressed | 23.93 | 21.27 | | none |
 
-The core's 9.39 is the measured 9.46 at `"z"` less the 0.07 of the unwind tables below. The sidebar is 1.9 MB of the Linux app and 2.4 of
-the Windows one.
+The core's 9.39 is the measured 9.46 at `"z"` less the 0.07 of the unwind tables below. The sidebar is 2.3 MB of the Linux app and
+3.0 of the Windows one, comments and Windows servers included. zbus 6.9 beside GPUI's zbus 5 is 0.8 of the Linux app.
 
 What took the space in alpha 6 (symbol sizes of an unstripped build, MB):
 
@@ -49,6 +49,7 @@ What took the space in alpha 6 (symbol sizes of an unstripped build, MB):
 | The core itself at `"z"` | −0.35 | |
 | No unwind tables for aws-lc's C code, which calls no Rust | −0.07 | |
 | No keyring, no `notify-rust`: 35 packages, the second zbus | | −2.21 |
+| The messages of Wayland and X11 at `"s"` | | −0.08 |
 
 Speed, alpha 6's profile against this one, alternating on a busy PC. Instructions and cycles are those in user space, counted by
 the CPU; instructions repeat within 1 %, cycles and times spread by 10 to 20 %:

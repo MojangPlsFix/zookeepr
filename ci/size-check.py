@@ -29,7 +29,7 @@ class Budget(NamedTuple):
 BUDGETS = {
     ("zookeepr", "ELF"): Budget("zookeepr (static musl)", 10 * MB),
     ("zookeepr-app", "ELF"): Budget("zookeepr-app (Linux)", 40 * MB),
-    ("zookeepr-app.exe", "PE"): Budget("zookeepr-app.exe (Windows)", 25 * MB, held=29_600_000),
+    ("zookeepr-app.exe", "PE"): Budget("zookeepr-app.exe (Windows)", 25 * MB, held=30_100_000),
 }
 
 

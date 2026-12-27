@@ -27,7 +27,9 @@ tests=("${args[@]}" --profile=mutants)
 case_() {
     local name=$1 file=$2 rc
     rm -rf "$work/tree" "$work/calls"
-    mkdir -p "$work/tree/crates/x/src/vm"
+    mkdir -p "$work/tree/crates/x/src/vm/config" "$work/tree/crates/x/tests"
+    touch "$work/tree/crates/x/tests/"{fast_config,fast_usage_http,fast_usage_creds,fast_tables,fast_log_layout,cli_http}.rs
+    mkdir -p "$work/tree/crates/x/src/usage"
     : >"$work/calls"
     printf '%s\n' "$3" >"$work/rules"
     [[ $file == - ]] || echo 'true /* ~ changed by cargo-mutants ~ */' >"$work/tree/crates/x/src/$file"
@@ -55,6 +57,18 @@ case_ "does not compile" vm/tabs.rs "101 *--no-run*" 101 - "$unit --no-run"
 case_ "a fast target does not compile" vm/tabs.rs "101 *--no-run*--bins*" 101 - "$rest"
 # nextest itself in trouble is no verdict: the test phase runs the whole suite.
 case_ "nextest fails" vm/tabs.rs "104 *-E*test(*" 0 0 "$rest"$'\n'"${tests[*]}"
+# The targets named after the module, before the rest is built.
+near() { echo "nextest run --verbose --package=x@0.1.0 --locked $* --profile=mutants"; }
+units() { echo "$unit --no-run"$'\n'"$unit --profile=mutants -E test(/^$1(::|\$)/)"$'\n'"$unit --profile=mutants -E not test(/^$1(::|\$)/)"; }
+case_ "caught by the target of its name" usage/http.rs "100 *--test=fast_usage_http --profile*" 0 100 \
+    "$(units usage::http)"$'\n'"$(near --test=fast_usage_http)"
+case_ "caught by the target of the module it is in" vm/config/load.rs "100 *--test=fast_config --profile*" 0 100 \
+    "$(units vm::config::load)"$'\n'"$(near --test=fast_config)"
+case_ "several targets, none catches it" usage/merge.rs "" 0 0 \
+    "$(units usage::merge)"$'\n'"$(near --test=fast_usage_creds --test=fast_usage_http)"$'\n'"${build[*]}"$'\n'"${tests[*]} -E not kind(lib)"
+case_ "the target of its name does not compile" log.rs "101 *--test=fast_log_layout*"$'\n'"101 *--no-run*--bins*" 101 - \
+    "$(units log)"$'\n'"$(near --test=fast_log_layout)"$'\n'"${build[*]}"
+
 case_ "the root of a module" vm/mod.rs "100 *-E test(/^vm(::|*" 0 100 "$unit --no-run"$'\n'"$unit --profile=mutants -E test(/^vm(::|\$)/)"
 case_ "the root of the crate" lib.rs "100 *-E all()" 0 100 "$unit --no-run"$'\n'"$unit --profile=mutants -E all()"
 

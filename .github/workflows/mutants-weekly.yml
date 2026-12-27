@@ -1,5 +1,5 @@
 # Weekly mutation run on `main` (ROADMAP M2.X2; PLAN §Mutation testing "CI", D18a; weekly since DECISIONS 2026-12-25
-# "Development speed", a part of the tree since 2026-12-27 "The mutation run in an hour"). A release uses the last good one
+# "Development speed", a part of the tree since 2026-12-27 "A shorter mutation run"). A release uses the last good one
 # (ci/release-gate.py); dispatch it by hand when that is too old.
 # Every mutant of the modules in ci/mutants-critical.txt and ci/mutants-weekly.txt and a third of the others, the next third each
 # week, in 12 shards of about equal time (ci/mutants-plan.py; `part` comes from the week, so all shards and a repeated one agree). Each shard uploads its
