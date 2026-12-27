@@ -543,10 +543,12 @@ impl Session {
         if admitted.is_ok() {
             if line != state.line {
                 signals.typed();
+                state.touched = true;
             }
             emptied = state.line.unfinished() && !line.unfinished();
             state.line = line;
             if submitted {
+                state.touched = false;
                 state.commands.submitted();
             }
         }
