@@ -9,6 +9,7 @@ pub mod atomic;
 pub mod base64;
 pub mod error;
 pub mod errors;
+pub mod files;
 pub mod frame;
 pub mod handshake;
 pub mod ids;

@@ -695,6 +695,11 @@ Both moved here on 2026-12-23 (user):
 
 The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). Alpha 7 is now:
 
+- [ ] **Files and changes in a sidebar** (user, 2026-12-27; DECISIONS "Files and changes in a sidebar"):
+  - [ ] The core: folders, files, finding, changes, diffs, staging, and the commands `zookeepr files` and `zookeepr changes`.
+  - [ ] The app: the sidebar, the tab for a file and for the changes, one column or side by side.
+  - [ ] `+` and `−` for one block.
+  - [ ] Comments in both directions.
 - [ ] **Windows PCs as servers**, before the web app (user, 2026-12-26). First the spike of "Remote servers over SSH" below, with
   what [Herdr's code](research/ideas-herdr.md) shows: join the core that the app on that PC runs, never start an elevated one.
 - [ ] **What was chosen from Rex and Herdr** (user, 2026-12-26; DECISIONS "What we take from Rex, Pi roam and Herdr"):

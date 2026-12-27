@@ -2914,3 +2914,30 @@ no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 a
   are formatted apart (`zookeepr-vt/src/wraps.rs`), since we link that library as it is released. The price: such a line does not
   become one again when the window gets wider.
 - **Insert mode is painted last**, as no wrapping is: it changes what the text before it does.
+
+## Files and changes in a sidebar (user, 2026-12-27)
+
+He wanted to see the files of the open folder and what changed in them, "simple, fast, not too much bloat", with "real UI", not a
+terminal editor. Planned with a clickable draft; he chose layout A. Amends D2 (no in-app diff) and D26 (no right panel). Comes in alpha 7,
+before Windows PCs as servers are released, together with what alpha 7 had already.
+
+- **A sidebar on the right (user)** beside the terminal, opened and closed by one button in the strip that shows `+13 −6`. Its two sides are
+  **Files** and **Changes**. A click opens a file in **one** tab of the strip that is used again; Esc goes back to the terminal.
+- **View only (user).** No editing, commit, push, discarding, history or pull requests: the agent or the user's editor does those.
+- **Files** works in every folder, with or without git: folders are read when opened, a file is found by its name, pictures show as pictures.
+  Marks of changed files and grey ignored ones need git. A file's menu copies the path, opens it in the editor, shows it in the file
+  manager, or gives it to the agent.
+- **Changes** needs git. Either **what is not committed**, in the groups Staged and Not staged (user), or **against a branch**: from where the
+  branch left it, so what others added to `main` since does not count. `+` and `−` stage a file (user) and, in a second step, one block.
+- **Reading:** one long scroll of all files, one column or side by side (user: a button), changed words, moved code in its own colour,
+  "Hide spacing changes", next and previous change, copying without `+` and `−`, current by itself while an agent works.
+- **Line endings** are neither hidden nor 500 red and green lines (user asked): a file that differs in them alone says so in one line, and
+  one that differs in more shows the rest with a note. Nothing repairs them.
+- **Comments in both directions (user), as the third step:** his go to the agent together as one message, the agent's stand beside the code.
+  Nothing is sent to an agent that asks something, and nothing without his click.
+- **Agents** do all of it by command too (`zookeepr files`, `zookeepr changes`).
+- (agent) **Git compares, the core reads its answer** where the files are, so WSL and servers work alike, and the app draws. No tool of its own, no
+  external diff, text conversion or file monitor a repository names runs for it. No file watcher (D36): the list follows the status refresh, and
+  while it shows and an agent works there, a slow poll.
+- (agent) **Parts of GPUI Component's diff view are taken over** (Apache-2.0), not the package: that was 5.1 MB in a trial, 6.4 with `syntect`.
+  `similar` finds changed words, `syntect` colours code.

@@ -1,0 +1,273 @@
+//! The files of a worktree and what changed in them, for the app's sidebar and `zookeepr files|changes` (DECISIONS "Files
+//! and changes"). A path is relative to the worktree's root, with `/`, never absolute and never with `..`. The core asks
+//! git and reads the files where they are; the app only draws.
+
+use serde::{Deserialize, Serialize};
+
+/// `files.list` [`FilesList`] → [`FileEntries`]: one folder, not what is below it.
+pub const FILES_LIST: &str = "files.list";
+/// `files.read` [`FilesRead`] → [`FileContent`].
+pub const FILES_READ: &str = "files.read";
+/// `files.find` [`FilesFind`] → [`FoundFiles`]: files whose path fits a typed text, the best first.
+pub const FILES_FIND: &str = "files.find";
+/// `changes.list` [`ChangesList`] → [`Changes`]: which files changed and by how many lines.
+pub const CHANGES_LIST: &str = "changes.list";
+/// `changes.diff` [`ChangesDiff`] → `[FileDiff]`, in the order asked for.
+pub const CHANGES_DIFF: &str = "changes.diff";
+/// `changes.bases` [`ChangesBases`] → [`Bases`]: what the worktree can be compared with.
+pub const CHANGES_BASES: &str = "changes.bases";
+/// `changes.stage` [`ChangesStage`] → `{}`: into the index or out of it. No file on disk changes.
+pub const CHANGES_STAGE: &str = "changes.stage";
+
+/// `files.list` params: `worktree` is a worktree selector, `dir` empty for its root.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesList {
+    pub worktree: String,
+    #[serde(default)]
+    pub dir: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    Dir,
+    File,
+    /// Neither: a socket, a device, a link to nothing.
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    /// Of what a link leads to.
+    pub kind: EntryKind,
+    /// Git ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignored: bool,
+}
+
+/// Folders first, each kind by name. `more` when the folder has more entries than one answer carries.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntries {
+    pub entries: Vec<FileEntry>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+/// `files.read` params.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesRead {
+    pub worktree: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FileContent {
+    /// UTF-8, what is not replaced; line endings as in the file. `more` when only its beginning is here.
+    Text {
+        text: String,
+        size: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
+    },
+    /// A picture the app can show, as base64.
+    Picture {
+        data: String,
+        size: u64,
+    },
+    Binary {
+        size: u64,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// `files.find` params.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesFind {
+    pub worktree: String,
+    pub text: String,
+}
+
+/// `partial` when the folder was too large to look through whole.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundFiles {
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
+}
+
+/// What the files are compared with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Against {
+    /// The last commit, in the two groups [`ChangeGroup::Staged`] and [`ChangeGroup::Unstaged`].
+    #[default]
+    Commit,
+    /// Where the branch left this one (its merge base): what the branch adds, committed or not.
+    Branch(String),
+}
+
+/// `changes.list` params.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangesList {
+    pub worktree: String,
+    #[serde(default)]
+    pub against: Against,
+    /// Leave out what differs only in spacing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_spacing: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeGroup {
+    /// The last commit against the index.
+    Staged,
+    /// The index against the files, and the new files git does not know.
+    Unstaged,
+    /// [`Against::Branch`], which knows no groups.
+    Branch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    /// Git stopped in a merge here.
+    Conflicted,
+    /// Of another kind now: a file that became a link.
+    #[serde(other)]
+    Changed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+    #[serde(other)]
+    Mixed,
+}
+
+/// From the first to the second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndingChange(pub LineEnding, pub LineEnding);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    pub group: ChangeGroup,
+    pub path: String,
+    /// Where a renamed file was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
+    /// Lines, not counting those that differ in their ending alone; both absent for a binary file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u32>,
+    /// The line endings changed. With `added` and `removed` 0 and the kind [`ChangeKind::Modified`], nothing else did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endings: Option<EndingChange>,
+}
+
+/// By group, then by path. `more` when there are more than one answer carries.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changes {
+    pub files: Vec<Change>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+/// A file of [`Changes`] by its group and path.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ChangeId {
+    pub group: ChangeGroup,
+    pub path: String,
+}
+
+/// `changes.diff` params: `against` and `ignore_spacing` as in the `changes.list` the files are from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangesDiff {
+    pub worktree: String,
+    #[serde(default)]
+    pub against: Against,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_spacing: bool,
+    pub files: Vec<ChangeId>,
+    /// Unchanged lines around a change; absent for the usual 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineKind {
+    Same,
+    Added,
+    Removed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffLine {
+    pub kind: LineKind,
+    /// Without its line ending.
+    pub text: String,
+    /// The same line stands elsewhere on the other side: moved, not written.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
+    /// The file ends here without a line ending.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_newline: bool,
+}
+
+/// A run of lines; the numbers of its first line on both sides count from 1.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hunk {
+    pub old_start: u32,
+    pub new_start: u32,
+    /// What git names it after: the function around it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileDiff {
+    pub id: ChangeId,
+    pub hunks: Vec<Hunk>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+    /// Too large: the hunks are its beginning.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+/// `changes.bases` params.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangesBases {
+    pub worktree: String,
+}
+
+/// `usual` is what a new branch most likely left: the remote's default branch, else `main` or `master`; absent where the
+/// worktree is on it itself. `branches` are the local ones, then those of the remotes, the latest commit first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bases {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usual: Option<String>,
+    pub branches: Vec<String>,
+}
+
+/// `changes.stage` params: whole files, into the index (`stage`) or back out of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangesStage {
+    pub worktree: String,
+    pub paths: Vec<String>,
+    pub stage: bool,
+}
