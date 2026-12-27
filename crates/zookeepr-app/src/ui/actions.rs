@@ -118,6 +118,8 @@ pub const ACTIONS: &[ActionDef] = &[
     def("file.show", "Open file", Ctx::List),
     def("changes.stage", "Stage file", Ctx::List),
     def("changes.unstage", "Unstage file", Ctx::List),
+    def("changes.stage_part", "Stage change or selected lines", Ctx::Global),
+    def("changes.unstage_part", "Unstage change or selected lines", Ctx::Global),
     def("file.give", "Give file to agent…", Ctx::List),
     def("file.copy_path", "Copy path of file", Ctx::List),
     def("file.copy_relative_path", "Copy relative path of file", Ctx::List),

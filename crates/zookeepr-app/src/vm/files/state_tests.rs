@@ -48,7 +48,9 @@ fn sent(files: &mut Files) -> (Vec<String>, Vec<Ask>) {
         Call::Changes(of) => format!("list {:?}", of.against),
         Call::Diff { files, .. } => format!("diff {}", files.len()),
         Call::Bases => "bases".to_owned(),
-        Call::Stage { stage, .. } => format!("stage {stage}"),
+        Call::Stage { stage, part, .. } => {
+            format!("stage {stage}{}", if part.is_some() { " part" } else { "" })
+        }
     };
     (asks.iter().map(name).collect(), asks)
 }

@@ -84,6 +84,14 @@ impl Repo {
         Repo::start_in(Home::new(), repository)
     }
 
+    /// [`Repo::start`] with `text` in `a.txt`.
+    fn start_with(text: &str) -> Repo {
+        let repo = Repo::start(true);
+        std::fs::write(repo.dir.join("a.txt"), text).expect("a file");
+        repo.refresh();
+        repo
+    }
+
     fn start_in(mut home: Home, repository: bool) -> Repo {
         let dir = home.root.join("fakehome").join("work");
         std::fs::create_dir_all(dir.join("src")).expect("the folder");
@@ -189,6 +197,44 @@ fn staging_from_the_list() {
         a.driver.layout().has_id("changes.row:unstaged/a.txt")
     });
     assert_eq!(repo.status(), " M a.txt\n M src/b.txt\n");
+}
+
+/// AC-FILES-19: one change of a file goes into the index by the button at its end and out again by the key, the other one
+/// stays; selected lines go alone.
+#[test]
+fn one_change_is_staged_alone() {
+    let mut repo = Repo::start_with(
+        &lines(1..30)
+            .replace("line 5\n", "line five\n")
+            .replace("line 25\n", "new 25\nnew 26\n"),
+    );
+    repo.changes();
+    repo.app.driver.click("changes.row:unstaged/a.txt");
+    repo.wait("the diff", |a| a.driver.layout().has_id("page.gap:unstaged/a.txt:0"));
+    let staged = |repo: &Repo| git(&repo.home, &repo.dir, &["diff", "--cached", "-U0", "--", "a.txt"]);
+    let has = |text: &str, line: &str| text.lines().any(|l| l == line);
+
+    repo.app.driver.keys("ctrl-shift-.");
+    let button = |repo: &mut Repo| {
+        let shot = repo.app.driver.layout();
+        let buttons = shot.ids_matching("page.change:");
+        assert_eq!(buttons.len(), 1, "{buttons:?}");
+        buttons[0].id.clone()
+    };
+    let id = button(&mut repo);
+    repo.app.driver.click(&id);
+    repo.wait("the staged change", |a| {
+        a.driver.layout().has_id("changes.row:staged/a.txt")
+    });
+    let index = staged(&repo);
+    assert!(has(&index, "+line five") && !has(&index, "+new 25"), "{index}");
+
+    // Out again, by the key, on the staged diff.
+    repo.app.driver.click("changes.row:staged/a.txt").keys("ctrl-shift-. -");
+    repo.wait("nothing staged", |a| {
+        !a.driver.layout().has_id("changes.row:staged/a.txt")
+    });
+    assert_eq!(staged(&repo), "");
 }
 
 /// AC-FILES-09: what an editor writes shows by itself, in the list, the open diff and the numbers; the place read stays.

@@ -2,9 +2,18 @@ use zookeepr_proto::files::{ChangeGroup, ChangeId, DiffLine, Hunk};
 
 use super::*;
 
+/// `text` for [`diff`] of a file whose lines can be staged alone.
+pub(crate) fn stamped(text: &str) -> String {
+    format!("!s\n{text}")
+}
+
 /// A diff from lines as git prints them; `@@ 5 7` starts a hunk, `>` is an added line that was moved here.
 pub(crate) fn diff(path: &str, text: &str) -> FileDiff {
     let mut hunks: Vec<Hunk> = Vec::new();
+    let (stamp, text) = match text.strip_prefix("!s\n") {
+        Some(text) => (Some("s".to_owned()), text),
+        None => (None, text),
+    };
     for line in text.lines() {
         if let Some(starts) = line.strip_prefix("@@ ") {
             let (old, new) = starts.split_once(' ').expect("two numbers");
@@ -36,7 +45,7 @@ pub(crate) fn diff(path: &str, text: &str) -> FileDiff {
         hunks,
         binary: false,
         more: false,
-        stamp: None,
+        stamp,
     }
 }
 

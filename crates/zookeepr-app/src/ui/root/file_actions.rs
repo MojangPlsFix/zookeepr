@@ -22,6 +22,8 @@ const SHOW_CHANGES: &str = "changes.show";
 const BASE: &str = crate::ui::files::changes_rows::CHOOSE_BASE;
 const STAGE: &str = "changes.stage";
 const UNSTAGE: &str = "changes.unstage";
+const STAGE_PART: &str = "changes.stage_part";
+const UNSTAGE_PART: &str = "changes.unstage_part";
 const SHOW: &str = "file.show";
 const COPY_PATH: &str = "file.copy_path";
 const COPY_RELATIVE: &str = "file.copy_relative_path";
@@ -57,6 +59,8 @@ pub(super) fn is_file(id: &str) -> bool {
         page::PREV,
         page::SPLIT,
         page::SPACING,
+        STAGE_PART,
+        UNSTAGE_PART,
     ]
     .contains(&id)
         || MENU.contains(&id)
@@ -140,6 +144,10 @@ impl RootView {
             TOGGLE | FIND => here && self.files.room.is_some(),
             SHOW_CHANGES | BASE | page::NEXT | page::PREV | page::SPACING => here && git,
             page::SPLIT => here && git && self.files.shown,
+            STAGE_PART | UNSTAGE_PART => {
+                let changes = self.files.shown && hub.files().page() == Some(&Page::Changes);
+                changes && !hub.files().changes.chosen(id == STAGE_PART, false).is_empty()
+            }
             STAGE => target().is_some_and(|path| self.in_group(&path, ChangeGroup::Unstaged, cx)),
             UNSTAGE => target().is_some_and(|path| self.in_group(&path, ChangeGroup::Staged, cx)),
             SHOW => target().is_some_and(|path| {
@@ -192,6 +200,11 @@ impl RootView {
                 let split = self.ui.files.split;
                 self.changed(cx);
                 self.files.page.update(cx, |page, cx| page.set_split(split, cx));
+            }
+            STAGE_PART | UNSTAGE_PART => {
+                self.files
+                    .page
+                    .update(cx, |page, cx| page.stage_chosen(id == STAGE_PART, cx));
             }
             page::SPACING => {
                 self.files.hub.update(cx, |hub, cx| {

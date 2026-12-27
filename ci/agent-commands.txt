@@ -56,6 +56,8 @@ changes.spacing - the user's view; `changes list --ignore-spacing` leaves them o
 file.show = files open
 changes.stage = changes stage
 changes.unstage = changes unstage
+changes.stage_part = changes stage
+changes.unstage_part = changes unstage
 file.give = terminal send
 file.copy_path - the user's clipboard
 file.copy_relative_path - the user's clipboard

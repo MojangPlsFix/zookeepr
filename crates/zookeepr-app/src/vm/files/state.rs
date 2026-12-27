@@ -17,7 +17,7 @@ use super::find::Find;
 use super::pace::{Heard, Topic};
 use super::reply::{Content, Reply};
 use super::tree::{self, FileTree};
-use super::view::CodeView;
+use super::view::{CodeView, Taken};
 
 /// The two sides of the sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -587,7 +587,22 @@ impl Files {
     /// Takes `paths` into the next commit, or out of it.
     pub fn stage(&mut self, paths: Vec<String>, stage: bool) {
         if self.live && !paths.is_empty() {
-            self.ask(Call::Stage { paths, stage });
+            self.ask(Call::Stage {
+                paths,
+                stage,
+                part: None,
+            });
+        }
+    }
+
+    /// As [`Files::stage`], some lines of a file.
+    pub fn stage_part(&mut self, taken: Taken, stage: bool) {
+        if self.live {
+            self.ask(Call::Stage {
+                paths: vec![taken.id.path],
+                stage,
+                part: Some(taken.part),
+            });
         }
     }
 

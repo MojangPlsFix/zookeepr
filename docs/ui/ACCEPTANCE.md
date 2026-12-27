@@ -725,6 +725,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-FILES-16 | Golden: s-changes-split matches its approved baseline. | `s-changes-split` | golden | AC-FILES-07 | M5 |
 | AC-FILES-17 | Golden: s-file matches its approved baseline. | `s-file` | golden | AC-FILES-04, 06 | M5 |
 | AC-FILES-18 | Golden: s-files-narrow matches its approved baseline. | `s-files-narrow` | golden | AC-FILES-01 | M5 |
+| AC-FILES-19 | On the change under the pointer, and on the one gone to with the keys, `page.change` at its right end stages it alone (`+`) or takes it back (`−`); so do the keys `+` and `-` on the page, which take the selected lines instead where there are some, and the palette. The next change is then the next below. Where lines cannot be staged alone (against a branch, a binary file) there is no button. A file that changed meanwhile is not staged: the core says so and the diff is read again. | `s-changes` | interact, unit | DECISIONS "Files and changes in a sidebar" (user, 2026-12-27) | M5 |
 
 ### PERF · UI idle and animation cost
 

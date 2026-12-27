@@ -4,7 +4,7 @@ use serde_json::Value;
 use zookeepr_proto::files::{
     Against, Bases, CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, ChangeId, Changes, ChangesBases,
     ChangesDiff, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_READ, FileContent, FileDiff, FileEntries,
-    FilesFind, FilesList, FilesRead, FoundFiles,
+    FilesFind, FilesList, FilesRead, FoundFiles, Part,
 };
 
 /// What two states are compared, and how.
@@ -32,6 +32,8 @@ pub enum Call {
     Stage {
         paths: Vec<String>,
         stage: bool,
+        /// Of the one file in `paths` these lines alone.
+        part: Option<Part>,
     },
 }
 
@@ -94,11 +96,11 @@ impl Ask {
                 context: Some(context),
             }),
             Call::Bases => json(ChangesBases { worktree }),
-            Call::Stage { paths, stage } => json(ChangesStage {
+            Call::Stage { paths, stage, part } => json(ChangesStage {
                 worktree,
                 paths,
                 stage,
-                part: None,
+                part,
             }),
         }
     }
