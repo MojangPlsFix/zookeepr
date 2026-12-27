@@ -21,6 +21,11 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/files/rank.rs",     # the order of found files
   "crates/zookeepr/src/changes/parse.rs",  # git's raw and numstat records
   "crates/zookeepr/src/changes/patch.rs",  # hunks, moved lines, bounds and line endings of a patch
+  "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
+  "crates/zookeepr/src/changes/ends.rs",   # the short gaps a diff closes
+  "crates/zookeepr/src/notes/book.rs",     # who may change which note
+  "crates/zookeepr/src/notes/place.rs",    # where a note's lines are now
+  "crates/zookeepr/src/notes/message.rs",  # what is typed into an agent, file text fenced and cleaned
   "crates/zookeepr/src/worktree/**/*.rs",  # create/reuse/remove decisions
   "crates/zookeepr/src/ssh_ask/**/*.rs",   # who may ask, which question an answer belongs to
   "crates/zookeepr/src/cli/**/*.rs",       # envelope and error mapping

@@ -108,7 +108,22 @@ fn guide_covers_verbs_codes_and_rules() {
     // AC-CLI-35.
     let verbs: [(&str, &[&str]); 15] = [
         ("files", &["list", "find", "open"]),
-        ("changes", &["list", "show", "bases", "stage", "unstage", "open"]),
+        (
+            "changes",
+            &[
+                "list",
+                "show",
+                "bases",
+                "stage",
+                "unstage",
+                "open",
+                "note ",
+                "notes",
+                "note-done",
+                "note-edit",
+                "note-remove",
+            ],
+        ),
         ("project", &["add", "list", "remove", "rename", "move"]),
         ("worktree", &["list", "current", "create", "rename", "move", "remove"]),
         ("group", &["create", "rename", "remove"]),

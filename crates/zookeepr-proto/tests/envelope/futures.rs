@@ -16,6 +16,7 @@ use zookeepr_proto::linger::LingerResult;
 use zookeepr_proto::mgmt::CoreStatus;
 use zookeepr_proto::model::{ProjectView, TerminalRec};
 use zookeepr_proto::msg::{DaemonMsg, Event, Reply, Settings, StatusResult, TerminalInfo, decode_daemon_msg};
+use zookeepr_proto::notes::{PlacedNote, SendNotes};
 use zookeepr_proto::picture::PicturePart;
 use zookeepr_proto::setup::{SetupAnswer, SetupStatus};
 use zookeepr_proto::skill::{SkillParams, SkillStatus};
@@ -274,6 +275,15 @@ fn table() -> Vec<Message> {
             json!({"id":{"group":"staged","path":"a"},
                 "hunks":[{"old_start":1,"new_start":1,"lines":[{"kind":"same","text":"x"}]}]}),
             &[("LineKind", "/hunks/0/lines/0/kind")],
+        ),
+        message::<PlacedNote>(
+            json!({"id":"n1","path":"a","group":"unstaged","side":"new","first":1,"last":1,"code":[],"text":"t",
+                "author":{"by":"user"},"created_ms":1,"state":"draft"}),
+            &[("Side", "/side"), ("NoteState", "/state"), ("Author", "/author/by")],
+        ),
+        message::<SendNotes>(
+            json!({"worktree":"w","terminal":"t_1","when":"idle"}),
+            &[("SendWhen", "/when")],
         ),
         message::<AppAsk>(json!({"op":{"do":"env_list"}}), &[("AppOp", "/op/do")]),
         event(

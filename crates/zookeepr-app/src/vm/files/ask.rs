@@ -94,7 +94,12 @@ impl Ask {
                 context: Some(context),
             }),
             Call::Bases => json(ChangesBases { worktree }),
-            Call::Stage { paths, stage } => json(ChangesStage { worktree, paths, stage }),
+            Call::Stage { paths, stage } => json(ChangesStage {
+                worktree,
+                paths,
+                stage,
+                part: None,
+            }),
         }
     }
 

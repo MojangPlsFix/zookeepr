@@ -241,6 +241,7 @@ Not covered here (owned by sibling files; referenced by area prefix only):
 |---|---|---|---|---|---|
 | AC-CLI-58 | `zookeepr files list\|find` and `changes list\|show\|bases\|stage\|unstage` answer for the caller's worktree unless `--worktree` names another, also from a folder below its root; paths are from the root. `show` gives the hunks of the changed files under its paths and refuses a path with no change (`bad_request`). A stage is in the worktree's status when the command returns. In a folder without git `files` works and `changes` is `not_a_repo`. | e2e; unit | `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`, `crates/zookeepr/src/cli/files.rs::tests::show_asks_for_the_changed_files_under_its_paths` | DECISIONS "Files and changes" | Alpha 7 |
 | AC-CLI-59 | `files open` and `changes open` ask the app with the worktree's id and take no focus without `--focus`. A file that is not there (`path_not_found`) or a path out of the worktree (`bad_request`) is refused before anything is asked. | e2e; unit | `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`, `crates/zookeepr/src/cli/files.rs::tests::verbs_ask_about_the_callers_worktree_unless_told` | DECISIONS "Files and changes" | Alpha 7 |
+| AC-CLI-60 | `zookeepr changes note`, `notes`, `note-edit`, `note-remove` and `note-done` work on the caller's worktree. A note from an agent's terminal is the agent's; it edits and removes its own only and marks the user's done (`conflict` otherwise). `changes.send_notes` and `changes.explain` are the app's alone. | e2e; unit | `crates/zookeepr/tests/cli_notes.rs::notes_are_the_authors_follow_their_lines_and_stay`, `crates/zookeepr/src/cli/files.rs::tests::a_note_names_its_lines_and_what_they_are_compared_with`, `crates/zookeepr/src/notes/book.rs::tests` | DECISIONS "Files and changes" | Alpha 7 |
 
 ---
 
@@ -359,6 +360,7 @@ All NOTIF unit tests drive `crates/zookeepr-app/src/vm/attention.rs` (a view-mod
 | `crates/zookeepr/tests/cli_worktree.rs` | AC-CLI-07, 10, 12, 13, 19 (git), 20, 51 | M2.C1 |
 | `crates/zookeepr/tests/cli_terminal.rs` | AC-CLI-21…25, 51, 55…57 | M3.C2 |
 | `crates/zookeepr/tests/cli_changes.rs`, `crates/zookeepr/src/cli/files.rs` (unit) | AC-CLI-58, 59 | Alpha 7 |
+| `crates/zookeepr/tests/cli_notes.rs`, `crates/zookeepr/src/notes/` (unit `tests` modules) | AC-CLI-60 | Alpha 7 |
 | `crates/zookeepr/src/term/{keys,line,waiting}_tests.rs` (unit) | AC-CLI-55…57 | M3.C2 |
 | `crates/zookeepr/tests/cli_agent.rs` | AC-AGENT-45, AC-RESUME-23, AC-CLI-26…29, 31, 32 | M3.C3, M3.C1, M3.A12 |
 | `crates/zookeepr/tests/cli_skill.rs` | AC-CLI-34, 35, AC-SKILL-17 | M3.C4, M3.A14 |

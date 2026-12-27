@@ -518,6 +518,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
 | `notify` | `{title?, body}` → `{shown}`; routed to every attached app as a `notify` event tagged with the caller's terminal; `shown:false` (dropped) with no app | CLI |
+| `changes.send_notes` / `changes.explain` | `{worktree, terminal, when:"now"\|"idle"}` → `{notes:[ids]}` / `{}` (`explain` also `against`): the user's draft notes as one message, or the request to leave notes, typed into the agent; `idle` waits for the end of its turn, at most 600 s. Notes become `sent` once delivered. `target_blocked`, `not_an_agent`, `not_running`, `timeout` | app |
 | `usage.show` / `usage.refresh` | `show` = cached readings; `refresh` = long operation, throttled | app (↻, palette), no CLI verb |
 | `usage.claude_statusline` | `{terminal, config_dir?, five_hour?, seven_day?}` → ok | reporter (D48) |
 
@@ -542,6 +543,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
 | `op.done` | `{op, ok\|err}` | final result of a long operation |
 | `usage.changed` | `{env, readings}` | only on change (1 % rounding) |
+| `notes` | `{worktree}`: its notes changed; read them with `changes.notes` | to apps |
 | `core` | `{safe_mode, resuming:[ids], persistence, warnings, updates?:[{harness, name, round, phase:"checking"\|"asking"\|"waiting"\|"updating"\|"failed", from?, to?, sessions?, waiting_for?:[{terminal, title, busy?, returns?, empty?, in_shell?}], error?}]}`; `updates`: the harnesses updated together with their sessions | banners; `Update agents before they resume?`; Agents page |
 
 ### Errors and backpressure
@@ -960,8 +962,11 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `changes list` | `[--against BRANCH] [--ignore-spacing] [--worktree W]` | `changes.list` → `{files:[{group:"staged"\|"unstaged"\|"branch", path, old_path?, kind, added?, removed?, endings?}], more?}` | `not_a_repo`, `bad_request` (no such branch) |
 | `changes show [<path>…]` | `[--against BRANCH] [--ignore-spacing] [--context N] [--worktree W]` | `changes.list`, then `changes.diff` of what the paths name → `[{id:{group, path}, hunks, binary?, more?}]` | `bad_request` (nothing changed at a path), `not_a_repo` |
 | `changes bases` | `[--worktree W]` | `changes.bases` → `{usual?, branches}` | `not_a_repo` |
-| `changes stage <path>…` / `changes unstage <path>…` | `[--worktree W]` | `changes.stage` → `{}`; whole files or folders, `git add -A` / `git reset`; no file on disk changes; the status is refreshed first | `bad_request` (nothing changed at a path), `not_a_repo`, `git_failed` |
+| `changes stage <path>…` / `changes unstage <path>…` | `[--hunk N]… [--worktree W]` | `changes.stage` → `{}`; whole files or folders, `git add -A` / `git reset`; with `--hunk` blocks of one file (`changes.diff`, then `git apply --cached` of those lines); no file on disk changes; the status is refreshed first | `bad_request` (nothing changed at a path, or lines that cannot be taken alone), `conflict` (`stale_diff`: the file changed), `not_a_repo`, `git_failed` |
 | `changes open [<path>]` | `[--against BRANCH] [--focus] [--worktree W]` | `{}` from the app (`app.ask`), which shows the changes | `not_a_repo`, `bad_request`, `not_available` |
+| `changes note <path>:<line>[-<last>] <text>…` | `[--old] [--staged \| --against BRANCH] [--worktree W]` | `changes.note_add` → the note `{id, path, group, side, first, last, code, text, author, state, at}`; the core reads the lines. From an agent's terminal it is the agent's (`sent`), else the user's `draft` | `bad_request` (no such lines, empty or too long text, 200 notes), `path_not_found`, `not_a_repo` |
+| `changes notes` | `[--worktree W]` | `changes.notes` → `{notes:[…]}` by file and line, `at` where the lines are now, absent when gone | `not_a_repo` |
+| `changes note-edit <id> <text>…` / `changes note-remove <id>` / `changes note-done <id>` | `[--worktree W]` | `changes.note_edit` / `changes.note_remove` / `changes.note_mark` → `{}`; an agent edits and removes its own only, and marks the user's `done` | `bad_request` (no such note), `conflict` (not the agent's) |
 | `terminal new` | `[--worktree W \| --cwd DIR] [--title T] [--focus] [--program NAME \| -- argv…]` | `Terminal {id, title, env, project?, worktree?, cwd, kind, harness?, running, exit_code?, persistence, focused}` (no argv = shell) | `worktree_not_found`, `spawn_failed` |
 | `terminal list` | `[--project P \| --worktree W]` | `[Terminal]` in tab order | — |
 | `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter 100 ms after the text reached the PTY (≥ 50 ms as the program sees it; 50 ms for delivery and scheduler jitter under load) . With Enter it waits while the user has an unfinished line in that terminal (at most 60 s; the app's own sends never wait) | `busy` (his line stayed unfinished; `--force` sends at once), `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
@@ -1107,7 +1112,7 @@ pub struct Reading {
 |---|---|---|---|---|
 | `config.toml` (app) | `$XDG_CONFIG_HOME/zookeepr/` | — | `%APPDATA%\zookeepr\` | `<h>/config/` |
 | `ui.json`, `app-errors.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
-| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `notes.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
 | `core.sock`, reporter stamps `sl-<terminal>` | `$ZOOKEEPR_SOCKET` › `$XDG_RUNTIME_DIR/zookeepr/` (owned by us, 0700, **not under `/mnt/wslg`**) › `$XDG_STATE_HOME/zookeepr/run/` (owner-checked 0700); a running core or PTY holder keeps the instance in the run dir it was started with (`core.json.run_dir`) | same rule; anything under `/mnt/wslg` is rejected even if owner/mode checks pass (D45) | `%LOCALAPPDATA%\zookeepr\run\` | `<h>/run/` |
 | versioned core | `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/` | `~/.local/share/zookeepr/core/<ver>-<hash8>/` + `bin/zookeepr` link (D54) | `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\` | `<h>/core/` (WSL: `$HOME/.zookeepr-home/<hash8 of full Windows path>/core/`) |
 | skill stubs (D47) | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | same, distro home | `%USERPROFILE%\.claude\…`, `%USERPROFILE%\.agents\…` | `<h>/skills/{claude,agents}/` |
@@ -1243,6 +1248,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `<run>/h-<key>.json` | 1 (none: 1) | the core that starts a holder → the holder and every later core | reads `token`, which never changes, and ignores the rest; never rewrites | the same |
 | `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
 | `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
+| `notes.json` (+`.bak`) | 1 | core → next core | starts without notes, keeps new ones in memory and never writes the file | ladder |
 | `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 

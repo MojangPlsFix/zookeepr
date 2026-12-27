@@ -161,7 +161,7 @@ pub(super) fn perform(
             })
         }
         Action::Files(request, op, caller) => offload((id, request), queue, shared, work, move |shared| {
-            result(request, files_ops::perform(shared, *op, &caller))
+            result(request, files_ops::perform(shared, id, *op, &caller))
         }),
         Action::Ask(request, AskOp::Answer(answer)) => {
             shared.hub.app_answered(id, answer);
