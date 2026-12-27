@@ -10,7 +10,7 @@ use super::parse::{self, Raw, UNMERGED};
 use super::patch::{self, Budget, Section};
 use super::{MAX_CHANGES, New, Range, read_new, runs, untracked, wrong_group};
 use crate::files::path;
-use crate::git::view::{DIFF, View, succeeded};
+use crate::git::view::{View, succeeded};
 
 /// What the lines of one file, and of all files of an answer, may take; far below a frame's 16 MiB.
 const MAX_FILE: usize = 1024 * 1024;
@@ -60,8 +60,7 @@ struct Patch<'a> {
 impl Patch<'_> {
     /// git's output for `paths` with `head` before the options of the comparison, and whether it was cut.
     fn run(&self, config: &[&str], head: &[&str], paths: &[&str], output: usize) -> Result<(String, bool), ErrorBody> {
-        let mut args = DIFF.to_vec();
-        args.extend_from_slice(head);
+        let mut args = head.to_vec();
         args.extend(["-p", self.context, "--inter-hunk-context=0", "--ignore-cr-at-eol"]);
         if self.ignore_spacing {
             args.push("-w");
@@ -218,11 +217,7 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
         }
         // The whole list: which paths are unmerged, and a renamed file's old name. Pairing renames reads files, so it is
         // asked for only where a path asked for looks new without it.
-        let list = |renames| {
-            let mut head = DIFF.to_vec();
-            head.extend(["--no-color", "--raw", "-z", renames]);
-            view.read(&range.command(&head, &[]))
-        };
+        let list = |renames| view.read(&range.command(&["--no-color", "--raw", "-z", renames], &[]));
         let (mut listing, _) = list("--no-renames")?;
         let looks_new: HashSet<&str> = parse::records(&listing)
             .raw
@@ -262,10 +257,7 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
         }
         // Git's own state of a merge is no diff: the file with its markers against the last commit is.
         if range.group == ChangeGroup::Unstaged && !conflicted.is_empty() {
-            let head = Range {
-                group: ChangeGroup::Unstaged,
-                args: Some("HEAD".into()),
-            };
+            let head = Range::with(ChangeGroup::Unstaged, "HEAD".into());
             let patch = Patch { range: &head, ..patch };
             for paths in runs(&conflicted) {
                 patch.read(paths, range.group, &mut budget, &mut found)?;

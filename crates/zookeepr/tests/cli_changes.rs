@@ -8,9 +8,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Stdio;
 
-use git_fixture::{Repo, output, s};
+use git_fixture::{Repo, output, s, subcommand};
 use serde_json::{Value, json};
-use zookeepr_testkit::{Instance, TestApp, procs};
+use zookeepr_testkit::{Instance, PATIENCE, TestApp, procs, wait_for};
 
 #[track_caller]
 fn run_in(inst: &Instance, dir: &Path, args: &[&str]) -> Value {
@@ -42,6 +42,22 @@ fn files_and_changes_of_the_callers_worktree() {
     let inst = git_fixture::serve(Instance::builder().git_shim());
     let repo = Repo::new(&inst.path("t").join("a"));
     let project = ok(&inst, &repo.base, &["project", "add", &s(&repo.root)])["id"].clone();
+    // An app with this worktree selected. Clean, it has no line count and nothing is asked about one.
+    let mut app = TestApp::connect_answering(&inst);
+    app.subscribe();
+    let worktree = ok(&inst, &repo.root, &["worktree", "current"])["id"].clone();
+    app.ok(
+        "app.view",
+        json!({"visible": true, "focused": true, "selected_project": project, "selected_worktree": worktree}),
+    );
+    ok(&inst, &repo.root, &["worktree", "list", "--refresh"]);
+    assert_eq!(status(&inst, &repo.root).get("lines"), None);
+    let counted = inst
+        .git_shim_log()
+        .iter()
+        .map(subcommand)
+        .any(|sub| sub.starts_with("diff"));
+    assert!(!counted, "a clean worktree is not counted");
     fs::create_dir(repo.root.join("src")).unwrap();
     fs::write(repo.root.join("src/new.rs"), "one\ntwo\n").unwrap();
     fs::write(repo.root.join("f.txt"), "2\nthree\n").unwrap();
@@ -71,15 +87,27 @@ fn files_and_changes_of_the_callers_worktree() {
         json!({"kind": "added", "text": "two"})
     );
 
-    // An app that looks at the project gets the lines with the status.
-    let mut app = TestApp::connect_answering(&inst);
-    app.subscribe();
-    app.ok(
-        "app.view",
-        json!({"visible": true, "focused": true, "selected_project": project}),
-    );
+    // The count of the status is what the list adds up to, staged and not: a line staged and taken out again is one
+    // added and one removed, though the file is as the last commit has it.
+    ok(&inst, &here, &["changes", "stage", "f.txt"]);
+    fs::write(repo.root.join("f.txt"), "2\n").unwrap();
+    let both = ok(&inst, &here, &["changes", "list"]);
+    let sum = |key: &str| -> u64 {
+        both["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f[key].as_u64())
+            .sum()
+    };
+    assert_eq!((sum("added"), sum("removed")), (3, 1), "{both}");
     ok(&inst, &here, &["worktree", "list", "--refresh"]);
-    assert_eq!(status(&inst, &here)["lines"], json!({"added": 3, "removed": 0}));
+    let lines = json!({"added": sum("added"), "removed": sum("removed")});
+    wait_for("the line count", PATIENCE, || {
+        (status(&inst, &here)["lines"] == lines).then_some(())
+    });
+    ok(&inst, &here, &["changes", "unstage", "f.txt"]);
+    fs::write(repo.root.join("f.txt"), "2\nthree\n").unwrap();
 
     // The stage is in the status when it answers.
     ok(&inst, &here, &["changes", "stage", "f.txt"]);
@@ -116,7 +144,6 @@ fn files_and_changes_of_the_callers_worktree() {
     };
     app.until("the question", |a| asked(a).is_some());
     let question = asked(&app).unwrap();
-    let worktree = ok(&inst, &here, &["worktree", "current"])["id"].clone();
     assert_eq!(
         question["op"],
         json!({"do": "file_open", "worktree": worktree, "path": "src/new.rs", "line": 2, "focus": false})

@@ -590,10 +590,10 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M2
 
 #### AC-GIT-18 · Refresh never mutates the repository
-- **Statement:** Over the whole `git_status.rs` and `git_refresh_e2e.rs` suites, the git subcommands invoked by refresh and listing paths are only `--version`, `rev-parse`, `worktree list`, `for-each-ref`, and `status`. These never appear: `fetch`, `gc`, `prune`, `worktree add`, `worktree remove`, `worktree prune`, `branch`, `checkout`, `reset`, `clean`, `stash`, `rev-list --left-right` and `config`.
+- **Statement:** Over the whole `git_status.rs` and `git_refresh_e2e.rs` suites, the git subcommands invoked by refresh and listing paths are only `--version`, `rev-parse`, `worktree list`, `for-each-ref`, and `status`, and for the line count of the dirty worktree selected in a focused window (AC-GIT-28) `diff-index`, `diff-files` and `ls-files`, each with `--no-optional-locks` and `core.fsmonitor=false`, the two comparisons with `--no-ext-diff` and `--no-textconv`. These never appear: `fetch`, `gc`, `prune`, `worktree add`, `worktree remove`, `worktree prune`, `branch`, `checkout`, `reset`, `clean`, `stash`, `rev-list --left-right` and `config`.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/git_refresh_e2e.rs::refresh_runs_read_only_commands`
-- **Source:** D35 (nothing automatic), D34; PLAN §Git command table
+- **Source:** D35 (nothing automatic), D34; PLAN §Git command table; DECISIONS "Files and changes" (agent, 2026-12-27)
 - **Milestone:** M2
 
 #### AC-GIT-19 · Windows: `CREATE_NO_WINDOW` and long paths
@@ -632,9 +632,9 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-24 · A repository's configuration starts nothing and changes nothing in what is read
-- **Statement:** With a file monitor, an external diff, a text conversion, hooks and settings for prefixes, renames, colours, context and order set in the repository, `changes.list|diff|stage` run none of those programs and answer as without them. A `clean` filter applies, as in the status refresh. A name with a newline, one that is not UTF-8 and one that looks like a pathspec pattern stay one file each.
+- **Statement:** With a file monitor, an external diff, a text conversion, hooks and settings for prefixes, renames, colours, context and order set in the repository, `changes.list|diff|stage` run none of those programs and answer as without them. Comparing writes no index, also where a file was written again with the same content, which is no change. A `clean` filter applies, as in the status refresh. A name with a newline, one that is not UTF-8 and one that looks like a pathspec pattern stay one file each.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/git_changes.rs::{a_repository_cannot_start_programs_or_change_the_output, a_clean_filter_still_applies, strange_names}`
+- **Test:** `crates/zookeepr/tests/git_changes.rs::{a_repository_cannot_start_programs_or_change_the_output, a_clean_filter_still_applies, strange_names, comparing_writes_no_index}`
 - **Source:** DECISIONS "Files and changes" (agent)
 - **Milestone:** M5
 
@@ -655,8 +655,15 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-GIT-27 · The files of a worktree
 - **Statement:** `files.list` gives one folder, folders first, without `.git`, with what git ignores marked. `files.read` gives text, a picture or says binary, cuts a large file with `more`, and refuses a FIFO, a device and a path out of the worktree without waiting. `files.find` gives at most 100 of the tracked and new files git does not ignore, a match in the name first, and walks a folder without git.
 - **Verify:** integration; unit
-- **Test:** `crates/zookeepr/tests/git_files.rs`; `crates/zookeepr/src/files/{path,rank}.rs::tests`
+- **Test:** `crates/zookeepr/tests/git_files.rs`; `crates/zookeepr/src/files/path.rs::tests`; `crates/zookeepr/src/files/rank.rs::tests`
 - **Source:** DECISIONS "Files and changes"
+- **Milestone:** M5
+
+#### AC-GIT-28 · The line count of a status
+- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. A clean worktree and one not selected have no `lines` and run no command for them. A project whose count took more than 1.5 s is not counted again while the core runs.
+- **Verify:** e2e; unit
+- **Test:** `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests`
+- **Source:** DECISIONS "Files and changes" (user; agent, 2026-12-27)
 - **Milestone:** M5
 
 ---
@@ -1024,7 +1031,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 |---|---|---|
 | D31 | PROJ-05, 07, 09, 11–30, 33; GIT-07, 10; WTREE-13 | "Renaming happens in a small modal", the icon/colour picker, colour tinting and row contents are UI → `docs/ui/`. |
 | D32 | GIT-01–09, 11, 13, 17, 19–21, 24; PROJ-32 | — |
-| "Files and changes in a sidebar" (core) | GIT-22–27 | The sidebar itself is UI → `docs/ui/`; the CLI is in `agents-cli.md`. |
+| "Files and changes in a sidebar" (core) | GIT-22–28 | The sidebar itself is UI → `docs/ui/`; the CLI is in `agents-cli.md`. |
 | D33 | WTREE-01–09, 30; GIT-10 | "same as VS Code's default" is informational and has no criterion. |
 | D33a | WTREE-01, 04, 10–14, 16 | Palette source chooser is UI → `docs/ui/`. |
 | D34 | WTREE-16, 17; GIT-18 | Git hooks enabled by the user's own git config run inside git. They are out of scope, as stated in WTREE-17. |
@@ -1057,6 +1064,7 @@ Every decision in scope has at least one automated criterion. None was left unte
 | `crates/zookeepr/tests/git_porcelain.rs` + `tests/fixtures/git/` | GIT-07, 08, 09 | M2.G1 |
 | `crates/zookeepr/tests/git_status.rs` | GIT-02, 10, 11, 16 | M2.G4, M2.G6 |
 | `crates/zookeepr/tests/git_changes.rs`, `crates/zookeepr/tests/git_files.rs`, `crates/zookeepr/src/{changes,files}/` (unit `tests` modules) | GIT-22–27 | Alpha 7 |
+| `crates/zookeepr/tests/cli_changes.rs`, `crates/zookeepr/src/ipc/server/git/lines.rs` (unit) | GIT-28 | Alpha 7 |
 | `crates/zookeepr/tests/git_refresh_e2e.rs` | GIT-14, 15, 18 | M2.G5 |
 | `crates/zookeepr/tests/no_fs_watchers.rs` + `deny.toml` `[bans]` | GIT-17 | M2.G5; bans in M0.B7 |
 | `crates/zookeepr/tests/git_windows.rs` (windows-2025 only) | PROJ-06; GIT-11, 19, 20 | M2.G4, M2.P7 |

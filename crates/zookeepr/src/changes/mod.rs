@@ -21,7 +21,7 @@ pub use list::{list, total};
 pub use stage::stage;
 
 use crate::files;
-use crate::git::view::{View, succeeded};
+use crate::git::view::{DIFF, View, succeeded};
 
 /// The most files one comparison answers.
 pub const MAX_CHANGES: usize = 5000;
@@ -50,31 +50,72 @@ pub(crate) fn base(view: &View<'_>, branch: &str) -> Result<String, ErrorBody> {
     })
 }
 
-/// One comparison and the group of what it finds.
+/// One comparison and the group of what it finds. Where the files are read it is git's plumbing: `git diff` writes the
+/// index to remember what it read, `--no-optional-locks` or not, and would take its lock from an agent's git.
 struct Range {
     group: ChangeGroup,
-    /// What git takes after its options: `--cached`, a commit, or nothing for the index against the files.
-    args: Option<String>,
+    /// `diff-files` (the index against the files) or `diff-index` (a commit against them, `--cached` against the index).
+    command: &'static str,
+    cached: bool,
+    /// The commit, none for the index.
+    commit: Option<String>,
 }
 
 impl Range {
     fn of(view: &View<'_>, against: &Against) -> Result<Vec<Range>, ErrorBody> {
-        let range = |group, args: Option<String>| Range { group, args };
         Ok(match against {
-            Against::Commit => vec![
-                range(ChangeGroup::Staged, Some("--cached".into())),
-                range(ChangeGroup::Unstaged, None),
-            ],
-            Against::Branch(branch) => vec![range(ChangeGroup::Branch, Some(base(view, branch)?))],
+            Against::Commit => vec![Range::staged(view)?, Range::unstaged()],
+            Against::Branch(branch) => vec![Range::with(ChangeGroup::Branch, base(view, branch)?)],
             Against::Unknown(_) => return Err(unknown_against()),
         })
     }
 
-    /// `head`, the range, `--`, `paths`.
-    fn command<'a>(&'a self, head: &[&'a str], paths: &[&'a str]) -> Vec<&'a str> {
-        let mut args = Vec::with_capacity(head.len() + paths.len() + 2);
-        args.extend_from_slice(head);
-        args.extend(self.args.as_deref());
+    /// The last commit against the index; a branch without one has the empty tree there.
+    fn staged(view: &View<'_>) -> Result<Range, ErrorBody> {
+        let head = view.git(&["rev-parse", "--verify", "--quiet", "HEAD"])?;
+        let commit = if head.code == Some(0) {
+            head.stdout.trim().to_owned()
+        } else {
+            let (format, _) = view.read(&["rev-parse", "--show-object-format"])?;
+            match format.trim() {
+                "sha256" => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+                _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+            }
+            .to_owned()
+        };
+        Ok(Range {
+            cached: true,
+            ..Range::with(ChangeGroup::Staged, commit)
+        })
+    }
+
+    fn unstaged() -> Range {
+        Range {
+            group: ChangeGroup::Unstaged,
+            command: "diff-files",
+            cached: false,
+            commit: None,
+        }
+    }
+
+    /// The files against `commit`.
+    fn with(group: ChangeGroup, commit: String) -> Range {
+        Range {
+            group,
+            command: "diff-index",
+            cached: false,
+            commit: Some(commit),
+        }
+    }
+
+    /// The git command of this comparison with `options`, of `paths` or of all.
+    fn command<'a>(&'a self, options: &[&'a str], paths: &[&'a str]) -> Vec<&'a str> {
+        let mut args = Vec::with_capacity(DIFF.len() + options.len() + paths.len() + 3);
+        args.push(self.command);
+        args.extend_from_slice(&DIFF);
+        args.extend_from_slice(options);
+        args.extend(self.cached.then_some("--cached"));
+        args.extend(self.commit.as_deref());
         args.push("--");
         args.extend_from_slice(paths);
         args

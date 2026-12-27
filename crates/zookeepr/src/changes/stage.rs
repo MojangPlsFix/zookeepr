@@ -6,11 +6,11 @@ use std::time::Duration;
 use zookeepr_proto::error::ErrorBody;
 
 use super::parse::{self, Raw, UNMERGED};
-use super::untracked;
+use super::{Range, untracked};
 use crate::exec::{ExecError, ExecOutput, ExecRequest};
 use crate::files::path;
 use crate::git::run::{GitIo, mutation};
-use crate::git::view::{DIFF, Run, View, succeeded};
+use crate::git::view::{Run, View, succeeded};
 
 struct Io<'a> {
     run: Run<'a>,
@@ -74,10 +74,9 @@ pub fn stage(view: &View<'_>, paths: &[String], stage: bool) -> Result<(), Error
         let path = path.strip_suffix('/').unwrap_or(path);
         asked.push(path::below(cfg!(windows), path)?);
     }
-    let mut head = DIFF.to_vec();
-    head.extend(["--no-color", "--raw", "-z"]);
-    let (index, _) = view.read(&[head.as_slice(), &["--cached", "--"]].concat())?;
-    let (files, _) = view.read(&[head.as_slice(), &["--"]].concat())?;
+    let options = ["--no-color", "--raw", "-z"];
+    let (index, _) = view.read(&Range::staged(view)?.command(&options, &[]))?;
+    let (files, _) = view.read(&Range::unstaged().command(&options, &[]))?;
     let (new, _) = untracked(view, &[])?;
     let index = parse::records(&index).raw;
     let files = parse::records(&files).raw;

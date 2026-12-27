@@ -1,6 +1,6 @@
 //! git as `files.*` and `changes.*` ask it: nothing a repository's configuration names is started for it (no file
 //! monitor, hook, external diff or text conversion; a `clean` filter runs, as in the status refresh), and no setting of
-//! it changes what is printed. The options of a `diff` that do the same are [`DIFF`].
+//! it changes what is printed. The options of a comparison that do the same are [`DIFF`].
 
 use std::time::Instant;
 
@@ -16,9 +16,8 @@ pub type Run<'a> = &'a (dyn Fn(ExecRequest) -> Result<ExecOutput, ExecError> + S
 /// Output kept of one call.
 pub const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 
-/// Every `diff`: no program of the repository's, its own order of the files, submodules as one line.
-pub const DIFF: [&str; 6] = [
-    "diff",
+/// The options of every comparison: no program of the repository's, git's own order of the files, submodules as one line.
+pub const DIFF: [&str; 5] = [
     "--no-ext-diff",
     "--no-textconv",
     "-O/dev/null",
@@ -27,11 +26,10 @@ pub const DIFF: [&str; 6] = [
 ];
 
 /// Settings forced over the repository's and the user's, for git and every git it starts itself.
-const CONFIG: [&str; 7] = [
+const CONFIG: [&str; 6] = [
     "core.longpaths=true",
     "core.fsmonitor=false",
     "core.hooksPath=/dev/null",
-    "diff.autoRefreshIndex=true",
     "diff.relative=false",
     "diff.suppressBlankEmpty=false",
     "submodule.recurse=false",
