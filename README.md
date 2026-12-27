@@ -104,14 +104,6 @@ status reports. Other programs still run in terminals.
 
 **Alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/).
 
-**In good company.** Great tools with their own ideas, and what zookeepr has learned from them:
-
-- [Orca](https://orca.dev/): projects and worktrees side by side, and comments right on the changes.
-- [Herdr](https://herdr.dev/): seeing at once which agent needs you, and terminals that keep running. Some of our terminal code is Herdr's. Thank you!
-- [Rex](https://www.superlogical.com/rex): agents that press keys and wait for a program, and come back with the options you started them with.
-
-Our way is to keep it simple: one clear layout, and the editing stays with your agent and your editor.
-
 - Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
 - The Linux app needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12), a Vulkan driver and `libxkbcommon-x11`, also on Wayland. The installer says what is missing.
 - The Windows build is not signed.
@@ -122,6 +114,16 @@ Our way is to keep it simple: one clear layout, and the editing stays with your 
 At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
 ![zookeepr at 900 × 700 with the panel hidden: the rail with the search on top, the worktree label in the tab strip and the terminal](docs/screenshots/zookeepr-900.png)
+
+## In good company
+
+Great tools with their own ideas, and what zookeepr has learned from them:
+
+- [Orca](https://orca.dev/): projects and worktrees side by side, and comments right on the changes.
+- [Herdr](https://herdr.dev/): seeing at once which agent needs you, and terminals that keep running. Some of our terminal code is Herdr's. Thank you!
+- [Rex](https://www.superlogical.com/rex): agents that press keys and wait for a program, and come back with the options you started them with.
+
+Our way is to keep it simple: one clear layout, and the editing stays with your agent and your editor.
 
 ## Install
 
