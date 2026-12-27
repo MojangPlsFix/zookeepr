@@ -389,3 +389,34 @@ fn a_name_that_is_not_utf8_is_said_to_be_the_reason() {
 fn no_such_file(ask: &Ask) -> Result<Reply, String> {
     Reply::of(ask, Err("there is no such file".to_owned()))
 }
+
+/// Two presses are one stage; once the diff was read again, or git refused, the same lines can be asked for anew.
+#[test]
+fn the_same_lines_are_staged_once() {
+    let mut files = files(PAGE);
+    sent(&mut files);
+    let taken = Taken {
+        id: ChangeId {
+            group: ChangeGroup::Unstaged,
+            path: "a".to_owned(),
+        },
+        part: zookeepr_proto::files::Part {
+            stamp: "s".to_owned(),
+            ignore_spacing: false,
+            blocks: Vec::new(),
+        },
+    };
+    let press = |files: &mut Files| {
+        files.stage_part(taken.clone(), true);
+        let (names, asks) = sent(files);
+        (names.iter().filter(|name| *name == "stage true part").count(), asks)
+    };
+    let (first, asks) = press(&mut files);
+    assert_eq!((first, press(&mut files).0), (1, 0));
+    let stage = asks
+        .iter()
+        .find(|ask| matches!(ask.call, Call::Stage { .. }))
+        .expect("it");
+    files.answer(stage, Reply::of(stage, Err("busy".to_owned())), 1);
+    assert_eq!(press(&mut files).0, 1, "refused");
+}

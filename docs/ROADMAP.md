@@ -774,6 +774,9 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A clock set back makes a Windows shell's children look older than it: closing still names them, as jobs.
   - A folder of more than 50,000 entries shows a part of them in the order the disk gives, and says that more are not shown.
   - The page of a worktree deleted on disk shows its last changes until the next look at it, about 45 s; staging there is refused.
+  - After a crash of the core a half-typed line is forgotten, so a message can join it; a clean restart keeps it.
+  - The tab of the changes or of a file is not there again after a restart of the app.
+  - A link in a repository that leads out of it shows what it leads to, as every editor does; the core reads it with the user's own rights.
   - Text of a comment that was not saved is gone after a restart of the app, and after nine other worktrees.
   - An agent at work costs the app frames for its spinner, with or without the sidebar: half a core under software drawing.
   - No test feeds the holder's log time to `errors::prepare`: it hands it on to `Keeper::keep`, and the service is process-wide.

@@ -3171,6 +3171,16 @@ From the review. Where a value of an option that takes access away (claude `--di
 many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
 within ten seconds of a resume does not count as that resume being lost.
 
+## Whose keys they are (user and agent, 2026-12-27)
+
+From the second review: what an agent brought to the front took the user's next command, and typing right after a click on a notification was lost.
+
+- **One rule**: keys are dropped only when something else changed the terminal in front while the user was typing. In doubt they go through: losing his words is as bad as sending them to the wrong place.
+- **What a command brings to the front waits** until he has not typed for a second, his Enter included. After 10 s it does not come any more; its tab has a mark. So a page of the files or a password field never gets half a sentence, and nothing needs to be dropped there.
+- **What cannot wait** (a tab that is closed, a worktree that is removed) takes no keys for a second and until he stops, and says so.
+- A click on a notification or in the tray, a second start of the app and going to its window are his doing like a click inside it.
+- **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.
+- A list of more than 5,000 changed files has no line count anywhere: a part of it was shown as the whole.
 ## Which forms of a restriction count (agent, 2026-12-27)
 
 Second review. Besides the tool and sandbox flags: codex `-c`/`--config` of a permission key (`sandbox_mode`,

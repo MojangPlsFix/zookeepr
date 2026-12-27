@@ -109,7 +109,8 @@ impl Git {
                 };
                 let lines = changes::total(&view)
                     .inspect_err(|err| tracing::debug!(worktree = %at, error = %err.message, "cannot count lines"))
-                    .ok();
+                    .ok()
+                    .flatten();
                 let now = clock.mono_ms();
                 lock(&counting).ended(&root, Duration::from_millis(now.saturating_sub(started)), now);
                 if let Some(shared) = weak.upgrade() {

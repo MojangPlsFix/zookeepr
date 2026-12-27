@@ -130,10 +130,11 @@ impl RootView {
         Some(open)
     }
 
-    /// Before each frame: the open page follows the work column's width.
+    /// Before each frame: the open page follows the width of the work column, which the files may share.
     pub(super) fn fit_settings(&self, window: &Window, cx: &mut Context<Self>) {
         let Some(view) = self.settings() else { return };
-        let width = panel::work_width(f32::from(window.viewport_size().width), self.panel_width());
+        let beside = self.panel_width() + self.files_width(cx);
+        let width = panel::work_width(f32::from(window.viewport_size().width), beside);
         view.update(cx, |view, cx| view.fit(width, cx));
     }
 

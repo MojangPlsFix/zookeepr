@@ -378,6 +378,48 @@ fn ac_config_13_every_control_is_whole_in_the_narrowest_page() {
     );
 }
 
+/// AC-CONFIG-13: the files take their part of the work column away from the page too. Every control stays whole beside them.
+#[test]
+fn ac_config_13_every_control_is_whole_beside_the_files() {
+    case(
+        "ac_config_13_every_control_is_whole_beside_the_files",
+        Some("AC-CONFIG-13"),
+        "s-files",
+        "layout",
+        || {
+            for size in [(1280.0, 800.0), (1440.0, 900.0), (870.0, 600.0)] {
+                let mut d = Scenario::new("s-files")
+                    .size(size.0, size.1)
+                    .backend(Backend::NoGpu)
+                    .open();
+                d.click("rail.config");
+                for title in [
+                    "General",
+                    "Terminal",
+                    "Files and changes",
+                    "Agents",
+                    "Keyboard shortcuts",
+                ] {
+                    show(&mut d, title);
+                    let shot = d.capture();
+                    let edge = shot.bounds_of("files").x;
+                    let ids = ["settings.control:", "settings.choice.", "settings.close"];
+                    let cells: Vec<_> = ids.iter().flat_map(|prefix| shot.ids_matching(prefix)).collect();
+                    assert!(cells.len() > 1, "{title} {size:?}");
+                    for cell in cells {
+                        assert!(
+                            cell.bounds.right() <= edge,
+                            "{title} {size:?}: {} at {:?}",
+                            cell.id,
+                            cell.bounds
+                        );
+                    }
+                }
+            }
+        },
+    );
+}
+
 /// The categories stand beside the rows while a row's controls fit beside its name.
 fn fits_wide_windows(scenario: &str) {
     fits(scenario, &[(1280.0, 800.0), (1029.0, 500.0), (1029.0, 360.0)], true);

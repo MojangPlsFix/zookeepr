@@ -75,5 +75,9 @@ fn host() -> crate::vm::remove::HostOs {
 
 fn start(cx: &App, start: &Start) -> Result<(), String> {
     let desktop = cx.try_global::<Desktop>().ok_or("this app was given no file manager")?;
-    (desktop.open)(start).map_err(|e| format!("{} {}: {e}", start.program, start.args.join(" ")))
+    (desktop.open)(start).map_err(|e| match e.kind() {
+        // The program is missing, not the file.
+        io::ErrorKind::NotFound => format!("{} is not installed on this computer", start.program),
+        _ => format!("{} {}: {e}", start.program, start.args.join(" ")),
+    })
 }

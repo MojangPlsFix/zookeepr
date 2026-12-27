@@ -8,6 +8,7 @@ use super::focus::Focus;
 use super::{RootView, Update};
 use crate::ui::pictures::Ask;
 use crate::ui::window::AppConfig;
+use crate::vm::trust::is_server;
 
 impl RootView {
     /// Applies `update` of environment `env`; `window` is `None` while the app is in the tray only.
@@ -71,7 +72,13 @@ impl RootView {
                 None => {}
             },
             // What it names is shown once the window it asks for is bound.
-            Update::Activate(target) => self.focus_asked(Focus::activate(env, target), window, cx),
+            Update::Activate(target) => {
+                // The user started the app again; a server only says so.
+                if !self.session.as_ref().is_some_and(|s| is_server(&s.envs[env].spec.id)) {
+                    self.came(cx);
+                }
+                self.focus_asked(Focus::activate(env, target), window, cx);
+            }
             Update::FocusRequested(target) => self.focus_asked(Focus::requested(env, target), window, cx),
             update @ (Update::WorktreeCreated { .. }
             | Update::WorktreeCreateFailed { .. }

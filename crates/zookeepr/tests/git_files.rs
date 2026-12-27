@@ -197,3 +197,18 @@ fn without_git_find_walks() {
     assert_eq!(found.paths, ["needle", "a/b/needle.txt"]);
     assert!(!found.partial);
 }
+
+/// The rights of a folder are no fault of zookeepr: containers leave folders of root in many a repository.
+#[cfg(unix)]
+#[test]
+fn a_folder_one_may_not_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let repo = Repo::with(&[("d/f", "x")]);
+    let rights = |mode| fs::set_permissions(repo.path("d"), fs::Permissions::from_mode(mode)).unwrap();
+    rights(0o000);
+    let refused = files::list(&repo.root, "d", None);
+    let read = files::read(&repo.root, "d/f");
+    rights(0o755);
+    assert_eq!(refused.unwrap_err().code, ErrorCode::NotAvailable);
+    assert_eq!(read.unwrap_err().code, ErrorCode::NotAvailable);
+}

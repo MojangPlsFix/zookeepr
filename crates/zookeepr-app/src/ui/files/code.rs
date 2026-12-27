@@ -38,6 +38,11 @@ pub struct Measure {
 }
 
 impl Measure {
+    /// How wide the numbers are.
+    pub fn numbers(&self) -> f32 {
+        self.numbers
+    }
+
     /// For a view `width` px wide of `digits` figures; `signs` when it compares.
     pub fn new(cell: &CellMetrics, width: f32, digits: usize, split: bool, signs: bool) -> Measure {
         let advance = cell.cell_width();
@@ -182,6 +187,16 @@ pub fn byte_at(doc: &Doc, line: u32, x: f32, m: &Measure, window: &Window) -> us
     let drawn = Drawn::of(doc.text(line));
     let shaped = shape_plain(drawn.text.clone(), theme::FG, m, window);
     drawn.byte(shaped.closest_index_for_x(px(x)))
+}
+
+/// What stands behind a line, for what covers a part of it.
+pub fn behind(line: &crate::vm::files::doc::Line) -> theme::Color {
+    match (line.kind, line.moved) {
+        (LineKind::Same, _) => theme::BG,
+        (_, true) => look::MOVED,
+        (LineKind::Added, false) => look::ADDED,
+        (LineKind::Removed, false) => look::REMOVED,
+    }
 }
 
 /// Paints `pieces` in `bounds`, the code scrolled `left` columns to the right.

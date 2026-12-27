@@ -199,7 +199,9 @@ impl RootView {
             if self.dialog(cx) != question.as_ref() {
                 self.withdraw_question(window, cx);
             }
-        } else if let Some(question) = question {
+        } else if let Some(question) = question
+            && !self.is_typing(window, cx)
+        {
             self.open_dialog(question, window, cx);
         }
     }

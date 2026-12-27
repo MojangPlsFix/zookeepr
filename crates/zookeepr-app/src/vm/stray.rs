@@ -1,6 +1,9 @@
-//! Keys that miss what they were typed for. The terminal in front can change without the user: a core connects again, a
-//! worktree is removed, an agent shows another one. What he goes on typing was not meant for the terminal that is there now,
-//! where a line runs or goes to an agent, so it takes none until he has seen it. Pure.
+//! Keys that miss what they were typed for. The terminal in front can change without the user while he types: a worktree is
+//! removed, an agent closes a tab. The rest of his sentence was not meant for the terminal that is there now, where a line
+//! runs or goes to an agent, so it takes none until he stops. Only then: his own click or chord, wherever it was, and a
+//! terminal that comes while he does not type are heard at once. In doubt his keys go through.
+//!
+//! What a command brings to the front comes when he does not type, so nothing is lost there. Pure.
 
 use std::time::{Duration, Instant};
 
@@ -8,25 +11,71 @@ use std::time::{Duration, Instant};
 const LEAST: Duration = Duration::from_millis(1_000);
 /// Nor before he stopped typing for this long.
 const QUIET: Duration = Duration::from_millis(700);
+/// He is typing until this long after his last key.
+const WHILE: Duration = Duration::from_millis(1_500);
+/// What a command brings to the front comes this long after his last key.
+const PAUSE: Duration = Duration::from_millis(1_000);
+/// And waits no longer than this for it.
+const PATIENCE: Duration = Duration::from_secs(10);
 
-/// What the user did last, by which a terminal that gets the keyboard knows whether he brought it there.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Last {
-    /// He pressed, chose or sent something; `boxed`: with the keyboard in a comment box.
-    #[default]
-    Acted,
-    ActedBoxed,
-    /// He was writing, in the terminal of this tab or outside the terminals.
-    Wrote(Option<String>),
+/// Whether what a command brings to the front may come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Now,
+    Wait,
+    Never,
 }
 
-impl Last {
-    /// Whether the terminal of tab `now` gets the keyboard without him; `boxed`: it was in a comment box until now.
-    pub fn missed(&self, now: &str, boxed: bool) -> bool {
-        match self {
-            Last::Wrote(tab) => tab.as_deref() != Some(now),
-            Last::Acted => boxed,
-            Last::ActedBoxed => false,
+/// What the user types, and where.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hands {
+    /// His last key in a line or a text, its Enter too.
+    typed: Option<Instant>,
+    /// What he is in the middle of: since when, and the terminal, or none for a text outside them. Whatever he does ends it.
+    amid: Option<(Instant, Option<String>)>,
+}
+
+impl Hands {
+    /// He wrote in the terminal of `tab`, or outside the terminals.
+    pub fn wrote(&mut self, now: Instant, tab: Option<&str>) {
+        self.typed = Some(now);
+        self.amid = Some((now, tab.map(str::to_owned)));
+    }
+
+    /// He ended a line, or gave a terminal a chord: more of that kind may follow, but whatever comes now comes of it.
+    pub fn entered(&mut self, now: Instant) {
+        self.typed = Some(now);
+        self.amid = None;
+    }
+
+    /// He pressed or chose something.
+    pub fn acted(&mut self) {
+        self.amid = None;
+    }
+
+    /// He comes from outside the window, by a click there or by going to it.
+    pub fn came(&mut self) {
+        *self = Hands::default();
+    }
+
+    /// Whether the terminal of `tab` gets the keyboard `now` in the middle of what he types elsewhere.
+    pub fn missed(&self, tab: &str, now: Instant) -> bool {
+        let amid = self.amid.as_ref().filter(|(at, _)| now < *at + WHILE);
+        amid.is_some_and(|(_, own)| own.as_deref() != Some(tab))
+    }
+
+    /// How long until he has stopped, if he types no more.
+    pub fn rest(&self, now: Instant) -> Option<Duration> {
+        let until = self.typed? + PAUSE;
+        (until > now).then(|| until - now)
+    }
+
+    /// Whether what waits `since` then may come to the front `now`.
+    pub fn turn(&self, since: Instant, now: Instant) -> Turn {
+        match self.rest(now) {
+            None => Turn::Now,
+            Some(_) if now >= since + PATIENCE => Turn::Never,
+            Some(_) => Turn::Wait,
         }
     }
 }
@@ -80,13 +129,38 @@ mod tests {
     }
 
     #[test]
-    fn a_terminal_he_went_to_himself_takes_his_keys() {
-        let wrote = |tab: Option<&str>| Last::Wrote(tab.map(str::to_owned));
-        assert!(wrote(None).missed("t_1", false), "from a page");
-        assert!(wrote(Some("t_2")).missed("t_1", false), "from another terminal");
-        assert!(!wrote(Some("t_1")).missed("t_1", false), "the same one again");
-        assert!(!Last::Acted.missed("t_1", false));
-        assert!(Last::Acted.missed("t_1", true), "the box opened, and went without him");
-        assert!(!Last::ActedBoxed.missed("t_1", true), "he left the box");
+    fn what_comes_waits_until_he_stops() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut hands = Hands::default();
+        assert_eq!((hands.turn(at(0), at(0)), hands.rest(at(0))), (Turn::Now, None));
+        hands.entered(at(100));
+        assert_eq!(hands.turn(at(200), at(200)), Turn::Wait);
+        assert_eq!(hands.rest(at(200)), Some(Duration::from_millis(900)));
+        assert_eq!(hands.turn(at(200), at(1_100)), Turn::Now);
+        hands.wrote(at(10_100), None);
+        assert_eq!(hands.turn(at(200), at(10_199)), Turn::Wait);
+        assert_eq!(hands.turn(at(200), at(10_200)), Turn::Never, "he goes on and on");
+        hands.came();
+        assert_eq!(hands.turn(at(200), at(10_200)), Turn::Now);
+    }
+
+    #[test]
+    fn only_a_terminal_that_comes_amid_his_typing_misses_it() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut hands = Hands::default();
+        assert!(!hands.missed("t_1", at(0)), "he did nothing yet");
+        hands.wrote(at(0), None);
+        assert!(hands.missed("t_1", at(1_499)), "amid a comment");
+        assert!(!hands.missed("t_1", at(1_500)), "he had stopped");
+        hands.wrote(at(0), Some("t_2"));
+        assert!(hands.missed("t_1", at(10)), "amid another terminal's line");
+        assert!(!hands.missed("t_2", at(10)), "the same one again");
+        hands.acted();
+        assert!(!hands.missed("t_1", at(10)), "he pressed something");
+        hands.wrote(at(0), None);
+        hands.entered(at(5));
+        assert!(!hands.missed("t_1", at(10)), "his command may have closed the tab");
     }
 }

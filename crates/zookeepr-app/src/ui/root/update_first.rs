@@ -82,7 +82,10 @@ impl RootView {
             Some(_) => {}
             // The core tells when it has read them.
             None if checking || self.covered() => {}
-            None => self.open_dialog(question, window, cx),
+            None if self.is_typing(window, cx) => {}
+            None => {
+                self.open_dialog(question, window, cx);
+            }
         }
     }
 

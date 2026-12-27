@@ -377,13 +377,15 @@ pub fn list(view: &View<'_>, against: &Against, ignore_spacing: bool) -> Result<
 }
 
 /// What `list` against the last commit adds up to, staged and unstaged together: the number of the strip's button.
+/// `None` when the list was cut: a part of it is no sum.
 ///
 /// # Errors
 /// git's.
-pub fn total(view: &View<'_>) -> Result<LineCount, ErrorBody> {
+pub fn total(view: &View<'_>) -> Result<Option<LineCount>, ErrorBody> {
     let listed = list(view, &Against::Commit, false)?;
-    Ok(listed.files.iter().fold(LineCount::default(), |sum, file| LineCount {
+    let sum = listed.files.iter().fold(LineCount::default(), |sum, file| LineCount {
         added: sum.added.saturating_add(file.added.unwrap_or(0)),
         removed: sum.removed.saturating_add(file.removed.unwrap_or(0)),
-    }))
+    });
+    Ok((!listed.more).then_some(sum))
 }

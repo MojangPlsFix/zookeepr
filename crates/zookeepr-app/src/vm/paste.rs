@@ -413,5 +413,27 @@ pub mod send;
 pub mod sends;
 pub mod uploads;
 
+/// Whether the text cursor stands behind a word, not a space, once `typed` went to the program; `before`: whether it did
+/// before. What a key without text does to the line is not known, so it stays as it was.
+pub fn in_word(typed: &[u8], before: bool) -> bool {
+    const PASTED: &[u8] = b"\x1b[201~";
+    let typed = typed.strip_suffix(PASTED).unwrap_or(typed);
+    let coded = typed.strip_prefix(b"\x1b[").and_then(|rest| rest.strip_suffix(b"u"));
+    if let Some(key) = coded {
+        let code = key.split(|b| matches!(b, b';' | b':')).next().unwrap_or_default();
+        return match std::str::from_utf8(code).ok().and_then(|code| code.parse::<u32>().ok()) {
+            Some(9 | 13 | 32) => false,
+            Some(code) if code > 32 && code != 127 && code < 57_344 => true,
+            _ => before,
+        };
+    }
+    match typed {
+        [0x1b, b'\r'] => false,
+        [0x1b, rest @ ..] if !rest.starts_with(b"[200~") => before,
+        [.., 0x7f | 0x08] | [] => before,
+        [.., last] => *last > b' ',
+    }
+}
+
 #[cfg(test)]
 mod tests;

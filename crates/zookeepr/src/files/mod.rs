@@ -57,6 +57,8 @@ pub fn inside(root: &str, rel: &str) -> Result<PathBuf, ErrorBody> {
 fn io_error(what: &str, err: &io::Error) -> ErrorBody {
     let code = match err.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => ErrorCode::PathNotFound,
+        // The rights of a folder are the user's affair, no fault of ours.
+        io::ErrorKind::PermissionDenied => ErrorCode::NotAvailable,
         _ => ErrorCode::Internal,
     };
     ErrorBody::new(code, format!("cannot read {what}: {err}"))

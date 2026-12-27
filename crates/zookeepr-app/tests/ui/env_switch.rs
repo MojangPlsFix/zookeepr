@@ -407,6 +407,8 @@ fn ac_key_12_a_focus_flag_selects_the_new_tab_and_raises_the_window() {
                 .map(|w| w.id.as_str().to_owned())
         })
         .expect("the other worktree is listed");
+    // He typed the last command a while ago.
+    app.driver.advance(std::time::Duration::from_secs(2));
     let made = spawn(&native, "s-focus-requested", &other);
     app.wait("the requested tab shown", |a| {
         a.read(|r, _| r.active_tab().map(str::to_owned)).as_deref() == Some(made.as_str())

@@ -83,7 +83,7 @@ const LISTED: [Known; 4] = [
     },
     Known {
         windows: &[(LOCAL, r"Programs\Zed\bin\zed.exe"), (ALL_USERS, r"Zed\bin\zed.exe")],
-        ..known("Zed", &["zed", "zeditor"], Form::Suffix)
+        ..known("Zed", &["zeditor", "zed"], Form::Suffix)
     },
     Known {
         windows: &[(ALL_USERS, r"Sublime Text\sublime_text.exe")],
@@ -251,6 +251,10 @@ impl Here<'_> {
             if windows {
                 return self.at(&format!(r"{dir}\{name}"));
             }
+            // The `zed` beside `zpool` is the service of a file system, also where `sbin` is the same folder.
+            if name == "zed" && (self.runs)(&format!("{dir}/zpool")) {
+                return None;
+            }
             let path = format!("{dir}/{name}");
             (self.runs)(&path).then_some(Ok(path))
         };
@@ -345,7 +349,8 @@ impl Editor {
         let mut args: Vec<String> = self.args.iter().map(|arg| filled(arg, path, line)).collect();
         if !own(PATH) {
             // An editor reads numbers behind a colon as a line, those of a name too.
-            let colon = path.get(2..).is_some_and(|rest| rest.contains(':'));
+            let rest = if on_a_drive(path) { &path[2..] } else { path };
+            let colon = rest.contains(':');
             match (self.form, line.filter(|_| !own(LINE))) {
                 (Some(Form::Goto), Some(line)) if !colon => {
                     args.extend(["-g".to_owned(), format!("{path}:{line}")]);

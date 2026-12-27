@@ -228,6 +228,7 @@ fn nothing_a_server_sends_touches_the_question() {
     });
     let tab = app.read(|r, _| r.active_tab().map(str::to_owned));
     let job = Job::start(&mut app, 0);
+    app.driver.advance(std::time::Duration::from_secs(2));
     let caller = job.ask("dev@build's password: ");
     wait_title(&mut app, "Build box asks:");
     app.driver.type_text("half");
@@ -250,6 +251,30 @@ fn nothing_a_server_sends_touches_the_question() {
     assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), tab);
     app.driver.type_text(" more").keys("enter");
     assert_eq!(got(caller), (Some(0), "half more\n".into()));
+    job.end(&mut app);
+}
+
+/// A question that opens by itself waits until he does not type, and then takes what he types.
+#[test]
+fn a_question_waits_for_the_end_of_a_sentence() {
+    let home = Home::new();
+    let mut core = Home::beside(&home);
+    let mut app = App::open_envs(vec![core.spec_as(BUILD, "Build box"), home.spec()], None);
+    app.connected(&mut core);
+    app.new_tab_and_run("echo mine", "mine");
+    let job = Job::start(&mut app, 0);
+    app.driver.type_text("echo se");
+    let caller = job.ask("dev@build's password: ");
+    app.wait("the question to be known", |a| a.read(|r, _| r.is_asked()));
+    app.driver.type_text("cond");
+    assert_eq!(title(&mut app), None);
+    app.driver.advance(std::time::Duration::from_millis(1_100));
+    wait_title(&mut app, "Build box asks:");
+    app.driver.type_text("right").keys("enter");
+    assert_eq!(got(caller), (Some(0), "right\n".into()));
+    app.wait("the whole word", |a| {
+        a.screen().is_some_and(|s| s.contains("echo second"))
+    });
     job.end(&mut app);
 }
 

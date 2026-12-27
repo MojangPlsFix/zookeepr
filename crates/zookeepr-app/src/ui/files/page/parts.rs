@@ -11,12 +11,13 @@ use gpui::{
 use super::super::look;
 use super::{FilesPage, Measure, ui_key};
 use crate::icons::Icon;
+use crate::ui::files::code;
 use crate::ui::icons::icon;
 use crate::ui::scrollbar::Scrolled as _;
 use crate::ui::tabs::tooltip;
 use crate::ui::test_ids::ui_id;
 use crate::ui::theme;
-use crate::vm::files::doc::Row;
+use crate::vm::files::doc::{Row, Side};
 use crate::vm::files::view::{CodeView, Hit};
 
 const STAGE: &str = "Stage this change";
@@ -77,6 +78,7 @@ impl FilesPage {
         }
         // Side by side a change that only took lines out ends in the left column.
         let old = matches!(block.rows[rows.start], Row::Both(Some(_), None));
+        let side = if old { Side::Old } else { Side::New };
         let right = if m.split && old { m.column } else { 0.0 };
         let (label, glyph) = if stage {
             (STAGE, Icon::Add)
@@ -101,6 +103,16 @@ impl FilesPage {
             .hover(|s| s.bg(theme::FILL_HOVER))
             .cursor_pointer()
             .occlude()
+            // A line that reaches here ends before the button.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-look::PADDING))
+                    .w(px(look::PADDING))
+                    .bg(block.line(rows.start, side).map_or(theme::BG, code::behind)),
+            )
             .child(icon(glyph, look::ICON_SMALL, theme::FG_STRONG))
             .tooltip(move |_, cx| tooltip(&format!("{label}  {key}"), cx))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

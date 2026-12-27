@@ -103,6 +103,8 @@ pub struct Files {
     placed: (u64, u64, u64),
     /// A message that is on its way into an agent.
     sending: Option<(u64, Message)>,
+    /// Lines given to git, until the diff they are from was read again; whether git took them.
+    parts: Vec<(Taken, bool)>,
 }
 
 impl Files {
@@ -453,6 +455,7 @@ impl Files {
                     return None;
                 }
                 self.comparing = None;
+                self.parts.retain(|(_, taken)| !taken);
                 match reply {
                     Ok(Reply::Diff(docs)) => self.changes.compared(files, ask.serial, docs, None),
                     Err(why) => self.changes.compared(files, ask.serial, Vec::new(), Some(&why)),
@@ -490,7 +493,13 @@ impl Files {
                     self.bases = Some(bases);
                 }
             }
-            (Call::Stage { paths, .. }, reply) => {
+            (Call::Stage { paths, part, .. }, reply) => {
+                for (taken, done) in &mut self.parts {
+                    *done |= Some(&taken.part) == part.as_ref();
+                }
+                if reply.is_err() {
+                    self.parts.retain(|(_, taken)| !taken);
+                }
                 self.want_list(now);
                 return reply.err().map(|why| reason(&paths.concat(), why));
             }
@@ -678,7 +687,9 @@ impl Files {
 
     /// As [`Files::stage`], some lines of a file.
     pub fn stage_part(&mut self, taken: Taken, stage: bool) {
-        if self.live {
+        // A second press before the answer means the same lines.
+        if self.live && !self.parts.iter().any(|(part, _)| *part == taken) {
+            self.parts.push((taken.clone(), false));
             self.ask(Call::Stage {
                 paths: vec![taken.id.path],
                 stage,
