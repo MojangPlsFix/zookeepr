@@ -27,6 +27,7 @@ pub mod reveal_plan;
 pub mod run_sys;
 pub mod signal;
 pub mod ssh_deploy;
+mod ssh_errand;
 pub mod ssh_hosts;
 pub mod ssh_remove;
 #[cfg(feature = "gui")]

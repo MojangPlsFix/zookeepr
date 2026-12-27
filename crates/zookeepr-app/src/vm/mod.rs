@@ -71,6 +71,7 @@ pub mod ssh_deploy;
 pub mod ssh_end;
 pub mod ssh_local;
 pub mod ssh_remove;
+pub mod ssh_windows;
 pub mod status;
 pub mod status_pace;
 pub mod tabs;

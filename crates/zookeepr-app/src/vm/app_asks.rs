@@ -170,7 +170,7 @@ pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
         ),
         End::Unsupported(_) => error(
             ErrorCode::NotConnected,
-            format!("{name} is no Linux x86_64 system, and zookeepr runs on no other server"),
+            format!("{name} runs a system that zookeepr does not run on"),
         ),
         End::Failed(_) => error(ErrorCode::NotConnected, unquoted(name, "was not connected")),
         End::NotInstalled(words) if !words.contains("No space left") => {

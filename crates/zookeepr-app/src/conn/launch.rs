@@ -138,7 +138,11 @@ impl Launch {
         let exe = std::env::current_exe().ok();
         let bundle = crate::wsl_deploy::bundled_core(exe.as_deref());
         let home = absolute_home(std::env::var_os("ZOOKEEPR_HOME"));
-        Launch::ssh(server, Ssh::new(server, asking, bundle, home.as_deref()))
+        let mut ssh = Ssh::new(server, asking, bundle, home.as_deref());
+        if cfg!(windows) {
+            ssh.windows = locate_zookeepr(exe.as_deref(), None);
+        }
+        Launch::ssh(server, ssh)
     }
 
     fn ssh(server: &Server, ssh: Ssh) -> Launch {
