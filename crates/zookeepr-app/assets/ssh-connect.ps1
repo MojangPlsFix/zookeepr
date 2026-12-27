@@ -29,11 +29,13 @@ function Say($text) { Write-Line $out "`n$id $text" }
 function Get-Hex($sha) { -join ($sha.Hash | ForEach-Object { $_.ToString('x2') }) }
 
 # Whether every file in the folder $dir is byte for byte the one the app has, with nothing beside the program: Windows would
-# load some libraries from there. With -Hold nobody can change or replace the files until this text ends.
+# load some libraries from there. The folder `shell` is the core's: its terminals read it. With -Hold nobody can change or replace the files until this text ends.
 function Test-Whole($dir, [switch]$Hold) {
     if (-not [IO.Directory]::Exists($dir)) { return $false }
     $ours = $files | ForEach-Object { $_[0].Split('\')[0] }
-    $others = @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $ours -notcontains $_.Name })
+    $others = @(Get-ChildItem -LiteralPath $dir -Force | Where-Object {
+        $ours -notcontains $_.Name -and -not ($_.PSIsContainer -and $_.Name -eq 'shell')
+    })
     if ($others) {
         Write-Line $err "Not of zookeepr's program: $($others.FullName -join ', ')"
         return $false
