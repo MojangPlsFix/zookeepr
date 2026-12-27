@@ -1,7 +1,9 @@
 //! A closed tab opened again, against real daemons: the note of a closed tab outlives the core, a shell comes back in
 //! its folder, an agent with its conversation, and a tab whose folder is gone does not come back. Helpers come from
 //! `just e2e-build`.
-#![cfg(all(feature = "test-hooks", target_os = "linux"))]
+#![cfg(feature = "test-hooks")]
+
+use std::path::Path;
 
 use serde_json::Value;
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
@@ -81,9 +83,8 @@ fn a_closed_tab_is_opened_again_over_a_restart_of_the_core() {
     assert_eq!(session(&argv, "--resume"), Some(started), "{argv:?}");
 
     let back = ok(&inst, &["terminal", "reopen", &shell]);
-    assert_eq!(
-        (back["cwd"].as_str(), back["running"].as_bool()),
-        (Some(cwd.as_str()), Some(true))
-    );
+    // As paths: on Windows the core writes a folder with one kind of separator.
+    let at = back["cwd"].as_str().map(Path::new);
+    assert_eq!((at, back["running"].as_bool()), (Some(Path::new(&cwd)), Some(true)));
     assert_eq!(closed_ids(&inst), Vec::<String>::new());
 }
