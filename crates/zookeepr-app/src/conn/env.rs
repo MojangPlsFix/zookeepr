@@ -22,6 +22,8 @@ use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
     APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH, TerminalInfo,
 };
+#[cfg(test)]
+use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME};
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
