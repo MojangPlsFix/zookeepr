@@ -139,11 +139,11 @@
         const asks = of.filter((t) => t.status === "blocked").length;
         return named(id, press(`rb${S.env === id ? ".on" : ""}`, `${ENVS[id].name}${asks ? `, ${asks} needs you` : ""}`, () => A.env(id),
           ENVS[id].icon ? icon(ENVS[id].icon) : h("span.srv", "BU"),
-          asks ? h("b.badge", String(asks)) : of.some((t) => t.status === "done") && h("span.ddot", "")), { title: ENVS[id].name, "aria-pressed": String(S.env === id) });
+          asks ? h("b.badge", String(asks)) : of.some((t) => t.status === "done") && h("span.ddot", "")), { "data-g": `env-${id}`, title: ENVS[id].name, "aria-pressed": String(S.env === id) });
       };
       const meter = (id) => {
         const used = LIMITS[id][2][0][1];
-        return named(id, press(`meter${used > 80 ? ".warn" : ""}${S.pop === id ? ".on" : ""}`, `${LIMITS[id][0]}, ${used} percent used`, () => A.pop(id), icon(id), h("span", `${used}%`)), { "aria-expanded": String(S.pop === id) });
+        return named(id, press(`meter${used > 80 ? ".warn" : ""}${S.pop === id ? ".on" : ""}`, `${LIMITS[id][0]}, ${used} percent used`, () => A.pop(id), icon(id), h("span", `${used}%`)), { "data-g": `pop-${id}`, "aria-expanded": String(S.pop === id) });
       };
       return [env("win"), env("wsl"), env("ssh"), h(".rb.off", icon("add")), h(".sp", ""), meter("claude"), meter("codex"), meter("copilot"), h(".rule", ""), h(".rb.off", icon("config"))];
     };
@@ -156,7 +156,7 @@
         const tabs = wt.tabs.map((id) => S.tabs[id]).filter((t) => t.kind !== "shell");
         const st = ["blocked", "done", "working"].find((s) => tabs.some((t) => t.status === s));
         return named(`w-${wt.id}`, press(`row${M.here().id === wt.id ? ".sel" : ""}`, `${wt.name}${st ? `, ${STATUS[st]}` : ""}`, () => A.go(wt.id),
-          h("span.lead", status(st)), h("span.name", wt.name), h("span.git", `${wt.files.length ? "* " : ""}${wt.marks}`)), { grow: "h", "data-wt": wt.id });
+          h("span.lead", status(st)), h("span.name", wt.name), h("span.git", `${wt.files.length ? "* " : ""}${wt.marks}`)), { grow: "h", "data-g": `w-${wt.id}` });
       };
       return [
         h(".phead", env.name, named("hide", press("tool", "Hide the panel", A.panel, icon("panel-toggle")))),
@@ -164,13 +164,13 @@
         h(".lists",
           waiting.length > 0 && h(".attn", { key: "attn", grow: "h" }, h(".sh", "Attention ", h("span", String(waiting.length))),
             waiting.map((t) => named(t.id, press(`att${M.shown(t) ? ".cur" : ""}`, `${M.label(t)}, ${STATUS[t.status]}: ${t.msg}`, () => A.reveal(t.id),
-              status(t.status), h("span.who", agentName(t, S.wt[t.wt].env !== S.env)), h("span.t", t.ago), h("span.msg", t.msg)), { grow: "h" }))),
+              status(t.status), h("span.who", agentName(t, S.wt[t.wt].env !== S.env)), h("span.t", t.ago), h("span.msg", t.msg)), { grow: "h", "data-g": `att-${t.id}` }))),
           h(".tree", { key: "tree" }, h(".sh", `Projects ${env.projects.length}`),
             env.projects.map(([name, ic, color]) => {
               const all = Object.values(S.wt).filter((w) => w.project === name);
               return [
                 named(name, press("row.project", `${name}, ${S.folded[name] ? "show" : "hide"} its worktrees`, () => A.fold(name),
-                  h("span.lead", icon(S.folded[name] ? "chevron-right" : "chevron-down")), icon(ic, `pico ${color}`), h("span.name", name)), { "aria-expanded": String(!S.folded[name]) }),
+                  h("span.lead", icon(S.folded[name] ? "chevron-right" : "chevron-down")), icon(ic, `pico ${color}`), h("span.name", name)), { "data-g": `p-${name}`, "aria-expanded": String(!S.folded[name]) }),
                 ...(S.folded[name] ? [] : all.map(rowOf)),
               ];
             }))),
@@ -180,19 +180,19 @@
       ];
     };
 
-    const caps = () => [h(".cap.off", icon("minimize")), h(".cap.off", icon("maximize")), press("cap.close", "Close the window", A.closeWindow, icon("window-close"))];
+    const caps = () => [h(".cap.off", icon("minimize")), h(".cap.off", icon("maximize")), named("close", press("cap.close", "Close the window", A.closeWindow, icon("window-close")), { "data-g": "close" })];
     const strip = () => {
       const wt = M.here();
       const one = (key, on, ic, title, st, pick) =>
-        h(`.tab${on ? ".on" : ""}`, { key }, press("tb", `Tab ${title}${st ? `, ${STATUS[st]}` : ""}`, pick, icon(ic), h("span.title", title), st !== "idle" && status(st)),
+        h(`.tab${on ? ".on" : ""}`, { key, "data-g": `tab-${key}` }, press("tb", `Tab ${title}${st ? `, ${STATUS[st]}` : ""}`, pick, icon(ic), h("span.title", title), st !== "idle" && status(st)),
           press("x", `Close the tab ${title}`, () => A.closeTab(key), icon("close")));
       return [
-        !S.panel && named("show", press("tool.lone", "Show the panel", A.panel, icon("panel-toggle"))),
+        !S.panel && named("show", press("tool.lone", "Show the panel", A.panel, icon("panel-toggle")), { "data-g": "panel" }),
         h(".tabsof", wt.tabs.map((id) => one(id, wt.tab === id, kindIcon(S.tabs[id].kind), S.tabs[id].title, S.tabs[id].status, () => A.tab(id))),
           wt.page && one("page", wt.tab === "page", wt.page.kind === "file" ? "file" : "diff", wt.page.kind === "file" ? base(wt.page.path) : "Changes", "", () => A.tab("page")),
-          named("add", press("add", "New tab", A.plus, icon("add")), { "aria-expanded": String(S.menu?.kind === "new") })),
+          named("add", press("add", "New tab", A.plus, icon("add")), { "data-g": "add", "aria-expanded": String(S.menu?.kind === "new") })),
         h(".drag", ""),
-        named("files", press(`diff${S.side ? ".open" : ""}`, `Files and changes, ${S.side ? "open" : "closed"}`, () => A.side(), icon("files"), wt.files.length > 0 && sum(M.count(wt.files))), { "aria-expanded": String(!!S.side) }),
+        named("files", press(`diff${S.side ? ".open" : ""}`, `Files and changes, ${S.side ? "open" : "closed"}`, () => A.side(), icon("files"), wt.files.length > 0 && sum(M.count(wt.files))), { "data-g": "files", "aria-expanded": String(!!S.side) }),
         ...(S.side && !M.small() ? [] : caps()),
       ];
     };
@@ -202,7 +202,7 @@
       t.ask && h(".ask", { key: "ask", grow: "f" },
         t.ask.box && h(".box", h("span.l", t.ask.title), h("span.l.dim", t.ask.box[0]), t.ask.box.slice(1).map((l) => h(`span.l.${l.includes(" - ") ? "del" : "plus"}`, l))),
         h("span.l", t.ask.question),
-        t.ask.options.map((o, i) => named(i, press(`opt${i ? "" : ".first"}`, `${i + 1}. ${o}`, () => A.answer(t, i), `${i ? " " : "›"} ${i + 1}. ${o}`)))),
+        t.ask.options.map((o, i) => named(i, press(`opt${i ? "" : ".first"}`, `${i + 1}. ${o}`, () => A.answer(t, i), `${i ? " " : "›"} ${i + 1}. ${o}`), { "data-g": `opt-${i}` }))),
     ];
 
     const noteOf = (wt, n) =>
@@ -210,7 +210,7 @@
         n.state === "draft" && press("ic", "Change the comment", () => A.editNote(n), icon("edit")), press("ic", "Remove the comment", () => A.dropNote(n), icon("close"))), h("p", n.text));
     const writing = () =>
       h(".note.write", { key: "write", grow: "h" }, h(".nh", h("span.mut", "Your comment"), h("span.push", ""),
-        h("button.btn", { does: A.save, disabled: !S.writing.text.trim(), "aria-label": "Save the comment" }, "Save"), press("ic", "Drop the comment", A.unwrite, icon("close"))),
+        h("button.btn", { "data-g": "save", does: A.save, disabled: !S.writing.text.trim(), "aria-label": "Save the comment" }, "Save"), named("drop", press("ic", "Drop the comment", A.unwrite, icon("close")), { "data-g": "drop" })),
         h("textarea", { key: "text", rows: 2, "aria-label": "Your comment", maxlength: 300, oninput: (e) => A.typed(e.target.value) }));
     const fileOf = (wt, f) => {
       let [was, is] = [0, 0];
@@ -222,7 +222,7 @@
           return [
             h(`.cl${r.sign === "+" ? ".ad" : r.sign === "-" ? ".rm" : ""}${S.writing?.row === r.id ? ".over" : ""}`, { key: r.id, grow: r.fresh ? "h" : null },
               h("span.no", String(r.sign === "-" ? was : is)), h("span.sg", r.sign || " "), h("code", coded(r.text)),
-              press("pl", `Comment on line ${r.sign === "-" ? was : is} of ${base(f.path)}`, () => A.write(f.path, r), icon("add"))),
+              named("pl", press("pl", `Comment on line ${r.sign === "-" ? was : is} of ${base(f.path)}`, () => A.write(f.path, r), icon("add")), { "data-g": `pl-${r.id}` })),
             ...wt.notes.filter((n) => n.row === r.id).map((n) => noteOf(wt, n)),
             S.writing?.row === r.id && writing(),
           ];
@@ -234,7 +234,7 @@
       const drafts = M.drafts(wt);
       return [
         h(".bar", h("b", "Not committed"), h("span.mut.far", `${wt.files.length} ${wt.files.length === 1 ? "file" : "files"}`), h("span.far", sum(M.count(wt.files))), h("span.push", ""),
-          drafts.length > 0 && named("send", press("btn", `Send ${drafts.length} ${drafts.length === 1 ? "comment" : "comments"}`, A.send, `Send ${drafts.length} ${drafts.length === 1 ? "comment" : "comments"}`))),
+          drafts.length > 0 && named("send", press("btn", `Send ${drafts.length} ${drafts.length === 1 ? "comment" : "comments"}`, A.send, `Send ${drafts.length} ${drafts.length === 1 ? "comment" : "comments"}`), { "data-g": "send" })),
         h(".code", { key: `c-${wt.id}`, keep: `c-${wt.id}` }, wt.files.length ? [...wt.files].sort((a, b) => b.staged - a.staged).map((f) => fileOf(wt, f)) : h(".none", "No changes.")),
       ];
     };
@@ -268,11 +268,11 @@
         list.length > 0 && h(".grp", { key: title, grow: "h" }, h(".sh", `${title} ${list.length}`), list.map((f) => {
           const talk = wt.notes.filter((n) => n.path === f.path).length;
           const mark = f.rows.every((r) => r.sign === "+") ? "A" : "M";
-          return named(f.path, press(`row${wt.tab === "page" && wt.page.kind === "changes" && wt.page.path === f.path ? ".sel" : ""}`, `Changes of ${f.path}`, () => A.changes(f.path), h(`span.lead.${mark}`, mark), h("span.name", base(f.path)), h("span.mut.where", dir(f.path)), h("span.git", talk > 0 && icon("comment"), sum(M.count([f])))), { grow: "h" });
+          return named(f.path, press(`row${wt.tab === "page" && wt.page.kind === "changes" && wt.page.path === f.path ? ".sel" : ""}`, `Changes of ${f.path}`, () => A.changes(f.path), h(`span.lead.${mark}`, mark), h("span.name", base(f.path)), h("span.mut.where", dir(f.path)), h("span.git", talk > 0 && icon("comment"), sum(M.count([f])))), { grow: "h", "data-g": `ch-${f.path}` });
         }));
       return h(".side", { key: "side", grow: M.small() ? null : "w" }, h(".in",
-        h(".shead", press(`sd${S.side === "files" ? ".on" : ""}`, "Files", () => S.side !== "files" && A.side("files"), "Files"), press(`sd${S.side === "changes" ? ".on" : ""}`, "Changes", () => S.side !== "changes" && A.side("changes"), "Changes ", h("i", String(wt.files.length))), h(".drag", ""),
-          M.small() ? press("cap", "Close the sidebar", () => A.side(), icon("close")) : caps()),
+        h(".shead", press(`sd${S.side === "files" ? ".on" : ""}`, "Files", () => S.side !== "files" && A.side("files"), "Files"), named("sd2", press(`sd${S.side === "changes" ? ".on" : ""}`, "Changes", () => S.side !== "changes" && A.side("changes"), "Changes ", h("i", String(wt.files.length))), { "data-g": "sd-changes" }), h(".drag", ""),
+          M.small() ? named("sx", press("cap", "Close the sidebar", () => A.side(), icon("close")), { "data-g": "side-x" }) : caps()),
         S.side === "files"
           ? h(".list", { key: `l-${wt.id}`, keep: `l-${wt.id}` }, tree(M.paths(wt), ""))
           : h(".list", { key: `g-${wt.id}`, keep: `g-${wt.id}` }, wt.files.length ? [group("Staged", files.filter((f) => f.staged)), group("Not staged", files.filter((f) => !f.staged))] : h(".none", "No changes."))));
@@ -281,17 +281,18 @@
     const over = () => {
       const m = S.menu;
       const t = m?.tab && S.tabs[m.tab];
+      const away = () => named("away", press("ic.push", "Close", A.dismiss, icon("close")), { "data-g": "dismiss" });
       const scrim = (...kids) => [h(".scrim", { key: "scrim", onclick: A.dismiss }, ""), ...kids];
       if (m?.kind === "confirm")
         return scrim(h(".dialog", { key: "confirm", grow: "f", role: "alertdialog", "aria-label": `Close a ${t.status} agent?` }, h("b", `Close a ${t.status} agent?`),
           h("p", t.status === "working" ? `${NAMES[t.kind]} is still working in ${M.label(t)}. Closing the tab stops it.` : `${NAMES[t.kind]} waits for your answer in ${M.label(t)}. Closing the tab stops it.`),
-          h(".two", press("btn.line", "Cancel", A.dismiss, "Cancel"), press("btn.line.red", "Close tab", A.confirm, "Close tab"))));
+          h(".two", named("no", press("btn.line", "Cancel", A.dismiss, "Cancel"), { "data-g": "dismiss" }), press("btn.line.red", "Close tab", A.confirm, "Close tab"))));
       if (m?.kind === "new")
-        return scrim(h(".picker", { key: "new", grow: "f", role: "group", "aria-label": "New tab" }, h(".q", "New tab"), Object.entries(NAMES).map(([kind, name]) => named(kind, press("row", name, () => A.newTab(kind), icon(kindIcon(kind), "harness"), h("span.name", name))))));
+        return scrim(h(".picker", { key: "new", grow: "f", role: "group", "aria-label": "New tab" }, h(".q", "New tab", away()), Object.entries(NAMES).map(([kind, name]) => named(kind, press("row", name, () => A.newTab(kind), icon(kindIcon(kind), "harness"), h("span.name", name)), { "data-g": `new-${kind}` }))));
       if (m?.kind === "send") {
         const all = M.here().tabs.map((id) => S.tabs[id]).filter((x) => x.kind !== "shell");
-        const row = (x, when, does) => named(`${x.id}${when}`, does ? press("row", `${x.title}, ${when}`, does, icon(x.kind, "harness"), h("span.name", x.title), h("span.git", when)) : h(".row.off", icon(x.kind, "harness"), h("span.name", x.title), h("span.git", when)));
-        return scrim(h(".picker", { key: "send", grow: "f", role: "group", "aria-label": "Send comments to" }, h(".q", all.length ? "Send comments to" : "No agent runs in this worktree"),
+        const row = (x, when, does) => named(`${x.id}${when}`, does ? press("row", `${x.title}, ${when}`, does, icon(x.kind, "harness"), h("span.name", x.title), h("span.git", when)) : h(".row.off", icon(x.kind, "harness"), h("span.name", x.title), h("span.git", when)), does && { "data-g": "to" });
+        return scrim(h(".picker", { key: "send", grow: "f", role: "group", "aria-label": "Send comments to" }, h(".q", all.length ? "Send comments to" : "No agent runs in this worktree", away()),
           all.flatMap((x) => (x.status === "blocked" ? [row(x, "Waits for your answer")] : x.status === "working" ? [row(x, "Working · when it is done", () => A.sendTo(x)), row(x, "Working · now", () => A.sendTo(x, true))] : [row(x, "Now", () => A.sendTo(x, true))]))));
       }
       if (!S.pop) return [];
@@ -304,10 +305,10 @@
       const all = M.agents();
       const n = (s) => all.filter((t) => t.status === s).length;
       const told = [["blocked", "blocked"], ["working", "working"], ["done", "done"]].filter(([s]) => n(s)).map(([s, w]) => `${n(s)} ${w}`).join(" · ");
-      return [h("p.told", "Your agents are still running."), h("p.mut", told), h(".taskbar", press("tray", "The zookeepr icon beside the clock: open the window", A.openWindow, h("img", { src: "assets/zookeepr-tray.svg", alt: "" }), n("blocked") > 0 && h("span.dot", "")), h("span", "14:32"))];
+      return [h("p.told", "Your agents are still running."), h("p.mut", told), h(".taskbar", named("tray", press("tray", "The zookeepr icon beside the clock: open the window", A.openWindow, h("img", { src: "assets/zookeepr-tray.svg", alt: "" }), n("blocked") > 0 && h("span.dot", "")), { "data-g": "tray" }), h("span", "14:32"))];
     };
     const toast = () =>
-      S.toast && [h(".toast", { key: S.toast.id, grow: "t" }, press("tm", `Notification: ${S.toast.title}. ${S.toast.body}`, () => A.reveal(S.toast.tab), h("span.hd", h("img", { src: "assets/zookeepr-tray.svg", alt: "" }), "zookeepr"), h("b", S.toast.title), h("span", S.toast.body), h("span.by", S.toast.by)), press("x", "Close the notification", A.untoast, icon("close")))];
+      S.toast && [h(".toast", { key: S.toast.id, grow: "t", "data-g": `toast-${S.toast.tab}` }, press("tm", `Notification: ${S.toast.title}. ${S.toast.body}`, () => A.reveal(S.toast.tab), h("span.hd", h("img", { src: "assets/zookeepr-tray.svg", alt: "" }), "zookeepr"), h("b", S.toast.title), h("span", S.toast.body), h("span.by", S.toast.by)), press("x", "Close the notification", A.untoast, icon("close")))];
 
     // Lists have one stop for Tab; the arrow keys go through them.
     const rove = (frame) => {
@@ -346,7 +347,7 @@
           S.goto = null;
         }
         if (S.show) {
-          const row = frame.querySelector(`[data-wt="${S.show}"]`);
+          const row = frame.querySelector(`[data-g="w-${S.show}"]`);
           const lists = row?.closest(".lists");
           // Only where it is out of sight, and never while a pointer is on the lists.
           if (lists && !lists.matches(":hover")) {

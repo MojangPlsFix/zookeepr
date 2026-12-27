@@ -134,15 +134,16 @@ At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
 ![zookeepr at 900 × 700 with the panel hidden: the rail with the search on top, the worktree label in the tab strip and the terminal](docs/screenshots/zookeepr-900.png)
 
-## In good company
+## Thank you
 
-Great tools with their own ideas, and what zookeepr has learned from them:
+zookeepr would not exist without these.
 
-- [Orca](https://orca.dev/): projects and worktrees side by side, and comments right on the changes.
-- [Herdr](https://herdr.dev/): seeing at once which agent needs you, and terminals that keep running. Some of our terminal code is Herdr's. Thank you!
-- [Rex](https://www.superlogical.com/rex): agents that press keys and wait for a program, and come back with the options you started them with.
+- [Herdr](https://herdr.dev/): showed us how much it helps to see who is waiting. Some of our terminal code comes from there.
+- [Orca](https://orca.dev/): showed us worktrees side by side, and comments right on a change.
+- [Rex](https://www.superlogical.com/rex): showed us how agents can use a terminal themselves.
 
-Our way is to keep it simple: one clear layout, and the editing stays with your agent and your editor.
+And [Ghostty](https://ghostty.org/), whose engine runs in every one of our terminals, and
+[tmux](https://github.com/tmux/tmux/wiki), which kept them running long before any of us.
 
 ## Install
 
