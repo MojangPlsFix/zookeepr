@@ -356,8 +356,9 @@ impl FilesList {
             .when_some(tip, |d, tip| d.tooltip(move |_, cx| note_tooltip(tip.clone(), cx)))
             .children(cells)
             .child(div().flex_1())
-            .children(commented.then(comment_mark))
-            .children(end)
+            // The buttons take their place, however wide they are.
+            .children(commented.then(|| comment_mark().when(shows, |d| d.invisible())))
+            .children(end.map(|end| end.when(shows, |d| d.invisible())))
             .children(actions)
             .children(cursor(state, window))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.change_click(&click, window, cx)))
@@ -403,9 +404,11 @@ impl FilesList {
                 .justify_center()
                 .child(icon(glyph, look::ICON_SMALL, theme::FG))
                 .tooltip(move |_, cx| tooltip(label, cx))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    this.stage(&key, stage, cx);
+                    if this.hub.update(cx, |hub, cx| hub.means(event, cx)) {
+                        this.stage(&key, stage, cx);
+                    }
                 }));
             ui_id(button, id).into_any_element()
         });

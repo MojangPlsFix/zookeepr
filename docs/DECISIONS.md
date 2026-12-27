@@ -3183,6 +3183,8 @@ From the second review: what an agent brought to the front took the user's next 
 
 - **One rule**: keys are dropped only when something else changed the terminal in front while the user was typing. In doubt they go through: losing his words is as bad as sending them to the wrong place.
 - **What a command brings to the front waits** until he has not typed for a second, his Enter included. After 10 s it does not come any more; its tab has a mark. So a page of the files or a password field never gets half a sentence, and nothing needs to be dropped there.
+- **While something of his is open** (palette, search, a dialog or its password field, the settings, the find line, a comment, a filter) a command
+  takes nothing away and brings nothing: its tab has the mark. He may think for longer than a second in the middle of a name (third review).
 - **What cannot wait** (a tab that is closed, a worktree that is removed) takes no keys for a second and until he stops, and says so.
 - A click on a notification or in the tray, a second start of the app and going to its window are his doing like a click inside it.
 - **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.

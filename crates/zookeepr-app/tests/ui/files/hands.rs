@@ -421,3 +421,37 @@ fn a_double_click_stages_once() {
     });
     assert!(repo.app.read(|r, _| r.notice().is_none()));
 }
+
+/// AC-FILES-39: a second press on the same place, where another row stands by then, was meant for the first.
+#[test]
+fn a_second_press_does_not_take_the_row_that_moved_there() {
+    let mut repo = Repo::start(true);
+    repo.changes();
+    repo.app.driver.hover("changes.row:unstaged/a.txt");
+    let shot = repo.app.driver.layout();
+    // Where the button of a file and that of a heading, which has no `⋯` behind it, both are.
+    let plus = shot.bounds_of("changes.row:unstaged/a.txt.stage");
+    let plus = (plus.right() - 2.0, plus.center().1);
+    let press = |repo: &mut Repo| {
+        crate::splitter::move_to(&mut repo.app.driver, plus, false);
+        repo.app.driver.layout();
+        crate::splitter::press(&mut repo.app.driver, plus);
+        crate::splitter::release(&mut repo.app.driver, plus);
+        repo.wait("git", |_| true);
+    };
+    let staged = |a: &mut App, file: &str| a.driver.layout().has_id(&format!("changes.row:staged/{file}"));
+    press(&mut repo);
+    repo.wait("the staged file", |a| staged(a, "a.txt"));
+    // The heading of what is not staged has come under the pointer, with the button that stages all of it.
+    press(&mut repo);
+    // The core answers in order: a stage asked for before is in the list that another file brings.
+    std::fs::write(repo.dir.join("new.txt"), "new").expect("a file");
+    repo.refresh();
+    repo.wait("the new file", |a| {
+        a.driver.layout().has_id("changes.row:unstaged/new.txt") || staged(a, "new.txt")
+    });
+    assert!(!staged(&mut repo.app, "src/b.txt"), "too soon to be meant for it");
+    repo.app.driver.advance(std::time::Duration::from_millis(600));
+    press(&mut repo);
+    repo.wait("its own press", |a| staged(a, "src/b.txt"));
+}
