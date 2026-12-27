@@ -13,7 +13,7 @@ use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::{RootView, set_test_native_os};
 use zookeepr_app::vm::conn_state::Banner;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
-use zookeepr_app::vm::server::End;
+use zookeepr_app::vm::server::{End, Server};
 use zookeepr_app::vm::server_dialog::SETUP_TOLD;
 use zookeepr_app::windows_setup::Setup;
 use zookeepr_proto::msg::{DaemonMsg, Settings};
@@ -81,6 +81,11 @@ impl App {
     }
 
     pub(crate) fn start_with(text: &str, distros: Vec<Distro>) -> App {
+        App::launching(text, distros, |server| silent(server.destination.as_str(), None))
+    }
+
+    /// Servers are connected with what `launch` makes for them.
+    pub(crate) fn launching(text: &str, distros: Vec<Distro>, launch: impl Fn(&Server) -> Launch + 'static) -> App {
         let file = MemConfig::new(text);
         let mut app_config = config(&file, distros);
         let attempts = Attempts::default();
@@ -89,7 +94,7 @@ impl App {
             if asking {
                 made.borrow_mut().push((server.destination.as_str().to_owned(), true));
             }
-            let mut launch = silent(server.destination.as_str(), None);
+            let mut launch = launch(server);
             if asking {
                 launch.env.push(("ZK_ASKING".into(), "1".into()));
             }
