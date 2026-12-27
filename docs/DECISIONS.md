@@ -3029,4 +3029,6 @@ The roadmap asked for a measurement first. Built, because it pays for the core a
   at a time (2.5 to 5 ms for a full tab). A core without terminals is not woken for it.
 - **What it costs on return**: reading a whole full history takes 1 to 5 ms longer (a paint of 10 ms became 11 ms at
   80 columns, 4.5 ms became 10 ms at 200).
-- Not measured on Windows; where the library cannot give memory back it does nothing.
+- **Windows** (native, 10 tabs): the core's physical memory (private working set) goes from 73 MB to 16 MB, its
+  working set from 98 MB to 41 MB. Its committed memory (private bytes) does not shrink: 76 MB full, 85 MB quiet. The
+  pages are handed back as unused, not decommitted, and the compressed copy is new.
