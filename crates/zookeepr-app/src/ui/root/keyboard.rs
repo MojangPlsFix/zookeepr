@@ -6,9 +6,10 @@
 //! gives a button of the chrome no focus (`ui::tabs::keep_focus`), so what it opened returns the keys to where they were;
 //! only a button reached with the keyboard gets them back.
 
-use gpui::{Context, FocusHandle, Focusable as _, Window};
+use gpui::{Context, FocusHandle, Focusable as _, KeyDownEvent, MouseDownEvent, Window};
 
 use super::RootView;
+use crate::vm::stray::Last;
 
 impl RootView {
     /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
@@ -46,16 +47,55 @@ impl RootView {
             return;
         }
         if self.files_page_shown() {
-            window.focus(&self.files.page.focus_handle(cx), cx);
+            self.files.page.update(cx, |page, cx| page.refocus(window, cx));
             return;
         }
+        let boxed = self.files.page.read(cx).writes(window, cx);
         let terminal = self.session.as_ref().is_some_and(|s| {
-            let active = s.active.as_deref();
-            active.is_some_and(|id| s.mirrors.focus(id, window, cx))
+            let Some(id) = s.active.as_deref() else { return false };
+            if !s.mirrors.is_focused(id, window, cx) && self.last.missed(id, boxed) {
+                s.mirrors.drop_strays(id, cx);
+            }
+            s.mirrors.focus(id, window, cx)
         });
         if !terminal {
             window.focus(&self.focus, cx);
         }
+    }
+
+    /// Before anything takes the key: whether he writes or does something ([`crate::vm::stray`]).
+    pub(super) fn note_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &gpui::App) {
+        let stroke = &event.keystroke;
+        let m = stroke.modifiers;
+        let active = self.active_tab().zip(self.session.as_ref());
+        let terminal = active.filter(|(id, s)| s.mirrors.is_focused(id, window, cx));
+        let page = self.files.page.read(cx);
+        let boxed = page.writes(window, cx);
+        let acts = if m.control || m.alt || m.platform {
+            let chord = crate::ui::actions::chord_from_keystroke(stroke);
+            if terminal.is_none() && chord.and_then(|chord| self.keymap.action_for(chord)).is_none() {
+                return;
+            }
+            true
+        } else {
+            match stroke.key.as_str() {
+                "escape" => true,
+                "enter" => !boxed,
+                "space" => !boxed && terminal.is_none(),
+                _ => false,
+            }
+        };
+        self.last = match (acts, boxed) {
+            (true, true) => Last::ActedBoxed,
+            (true, false) => Last::Acted,
+            (false, _) => Last::Wrote(terminal.map(|(id, _)| id.to_owned())),
+        };
+    }
+
+    /// Likewise for a press of the pointer: one on the page of the files goes on with what is there.
+    pub(super) fn note_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let page = self.files_page_shown() && self.files.page.read(cx).covers(event.position);
+        self.last = if page { Last::Wrote(None) } else { Last::Acted };
     }
 
     /// Focus back to `invoker` (AC-TERM-08, AC-KEY-07) while it is still drawn and nothing else is open, else to what is

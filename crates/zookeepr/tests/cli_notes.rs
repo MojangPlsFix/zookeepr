@@ -305,13 +305,15 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
     });
     set.state("working");
 
-    // At the end of the turn it goes in.
+    // At the end of the turn it goes in; asked for again meanwhile, it waits once.
+    let mut again = TestApp::connect_answering(&set.inst);
     let before = watched(&set.inst);
     let (app, inst, ctl) = (&mut set.app, &set.inst, &set.ctl);
     let sent = thread::scope(|scope| {
         let call = scope.spawn(|| app.call("changes.send_notes", params.clone()));
         wait_for("the send waiting", PATIENCE, || (watched(inst) > before).then_some(()));
         assert!(!call.is_finished(), "sent into a turn");
+        assert_eq!(code_of(&again.call("changes.send_notes", params.clone())), "conflict");
         ctl.send("emit 7501 state=done app=claude-code");
         call.join().unwrap()
     });
@@ -322,6 +324,30 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
     set.reads("why alpha here");
     set.reads("and beta");
     assert!(notes(&set.inst, &root).iter().all(|n| n.2 == "sent"));
+
+    // Explain that waits is not sent a second time once it was sent at once.
+    set.state("working");
+    let explain = |when: &str| json!({"worktree": set.worktree, "terminal": set.agent, "when": when});
+    let (waits, now) = (explain("idle"), explain("now"));
+    let before = watched(&set.inst);
+    let asked = |inst: &Instance| {
+        let out = ok(inst, &root, &["agent", "output", &set.agent]);
+        out["text"].as_str().unwrap().matches("Explain your changes").count()
+    };
+    let (app, inst, ctl) = (&mut set.app, &set.inst, &set.ctl);
+    let late = thread::scope(|scope| {
+        let call = scope.spawn(|| app.call("changes.explain", waits.clone()));
+        wait_for("the request waiting", PATIENCE, || {
+            (watched(inst) > before).then_some(())
+        });
+        assert_eq!(code_of(&again.call("changes.explain", waits.clone())), "conflict");
+        again.ok("changes.explain", now.clone());
+        wait_for("the request", PATIENCE, || (asked(inst) > 0).then_some(()));
+        ctl.send("emit 7501 state=done app=claude-code");
+        call.join().unwrap()
+    });
+    assert!(matches!(late, Reply::Ok(_)), "{late:?}");
+    assert_eq!(asked(inst), 1);
 
     // Explain: a request the agent can follow, through the same way.
     let params = json!({"worktree": set.worktree, "terminal": set.agent, "against": {"branch": "main"}});

@@ -179,6 +179,11 @@ impl FilesList {
     fn head(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let files = self.hub.read(cx).files();
         let (changed, waiting) = (files.list.count(), files.comments.waiting());
+        let told = if files.list.more() {
+            format!("{changed}+")
+        } else {
+            changed.to_string()
+        };
         let title = |side| match side {
             Side::Files => ("files.side.files", "Files"),
             Side::Changes => ("files.side.changes", "Changes"),
@@ -203,7 +208,7 @@ impl FilesList {
                     div()
                         .text_color(theme::MUTED)
                         .text_size(px(zoom.scaled(look::SMALL_TEXT)))
-                        .child(changed.to_string())
+                        .child(told.clone())
                 });
                 let tab = keep_focus(div().id(id))
                     .role(Role::Tab)

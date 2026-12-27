@@ -216,6 +216,10 @@ fn comments_go_to_an_agent_and_come_from_it() {
     repo.app.driver.keys("enter");
     repo.wait("the message", |a| folded(a, "my words") == Some(true));
     assert!(kept(&repo).contains(&users("sent", "my words")));
+    assert!(
+        repo.app.read(|r, _| r.notice().is_none()),
+        "what was said of the refusal is over"
+    );
     assert!(!repo.app.driver.layout().has_id("page.send"), "nothing is left to send");
 
     // Next comment is the agent's; done, it is one line.

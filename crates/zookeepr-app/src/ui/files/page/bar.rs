@@ -85,7 +85,10 @@ impl FilesPage {
             }
             Page::Changes => {
                 let count = files.list.count();
-                let told = if count == 1 {
+                let more = files.list.more();
+                let told = if more {
+                    format!("{count}+ files")
+                } else if count == 1 {
                     "1 file".to_owned()
                 } else {
                     format!("{count} files")
@@ -153,7 +156,7 @@ impl FilesPage {
                 let bar = bar
                     .child(ui_id(div().min_w_0().truncate().child(title), "page.title"))
                     .children((count > 0).then(|| muted(told.into()).flex_none()))
-                    .children(counts(files.list.lines(), zoom))
+                    .children(counts(files.list.lines(), zoom).filter(|_| !more))
                     .children(moved)
                     .child(div().flex_1())
                     .children(send)

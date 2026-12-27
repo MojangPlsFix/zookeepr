@@ -3,6 +3,8 @@
 
 /// While an agent works, what is shown is asked for again this long after the last answer.
 pub const POLL_MS: u64 = 3_000;
+/// Without one, while the user is at the window: what an editor or another program wrote is told by nobody.
+pub const IDLE_POLL_MS: u64 = 10_000;
 /// The longest wait of [`poll_after`].
 const POLL_MAX_MS: u64 = 60_000;
 
@@ -65,10 +67,10 @@ impl Topic {
         self.flight.is_some()
     }
 
-    /// When a poll of it is due; `None` while one is on its way or before the first answer.
-    pub fn due(&self) -> Option<u64> {
+    /// When a poll of it is due, `least` after the last answer; `None` while one is on its way or before the first.
+    pub fn due(&self, least: u64) -> Option<u64> {
         let (at, took) = self.heard.filter(|_| self.flight.is_none())?;
-        Some(at + poll_after(took))
+        Some(at + poll_after(took).max(least))
     }
 }
 
@@ -105,10 +107,10 @@ mod tests {
         assert_eq!((poll_after(0), poll_after(300), poll_after(900)), (3_000, 3_000, 9_000));
         assert_eq!(poll_after(u64::MAX), 60_000);
         let mut topic = Topic::default();
-        assert_eq!(topic.due(), None);
+        assert_eq!(topic.due(0), None);
         topic.sent(1, 100);
-        assert_eq!(topic.due(), None);
+        assert_eq!(topic.due(0), None);
         topic.answered(1, 1_100);
-        assert_eq!(topic.due(), Some(11_100));
+        assert_eq!(topic.due(0), Some(11_100));
     }
 }

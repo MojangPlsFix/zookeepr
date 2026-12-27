@@ -513,6 +513,8 @@ pub struct RootView {
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::remove::Notice>,
+    /// What the user did last: whether a terminal that gets the keyboard now has it from him.
+    last: crate::vm::stray::Last,
     /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.
     agent_notices: Vec<crate::vm::remove::Notice>,
     /// The notice that goes by itself, and the timer that ends it, while it shows.
