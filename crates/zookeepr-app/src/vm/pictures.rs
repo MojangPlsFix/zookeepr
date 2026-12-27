@@ -8,9 +8,10 @@
 //!
 //! **What is asked for next, the viewer's half of the rule at [`zookeepr_proto::picture::layers_gone`]: a picture of which
 //! something came goes on; else the place that waits longest has its turn with its highest picture, or, when the last one it
-//! asked for was gone before the question arrived, with its lowest. What is above the picture that shows and what lies under
-//! it are two places, and one whose last picture is not made yet waits for that.** So an animation shows something on a link of
-//! any speed, and holds up neither another one nor a still picture (`pictures/play_tests.rs` plays it through).
+//! asked for was gone before the question arrived, with its lowest. Pixels are made in the order of those turns. What is above
+//! the picture that shows and what lies under it are two places, and one whose last picture is not made yet waits for that.**
+//! So an animation shows something on a link and a computer of any speed, and holds up neither another one nor a still picture
+//! (`pictures/play_tests.rs` plays it through).
 //!
 //! GPUI-free: `I` is what the UI draws, held here and nowhere else.
 
@@ -398,13 +399,15 @@ impl<I: Clone> Pictures<I> {
             return None;
         }
         let room = self.room();
-        let mut ready = self.wanted.iter().filter_map(|w| match self.files.get(&w.id) {
+        let ready = self.wanted.iter().filter_map(|w| match self.files.get(&w.id) {
             Some(Kept::Here { file, .. }) if bytes(w.size) <= room && !self.pixels.contains_key(&(w.id, w.size)) => {
                 Some((w, file))
             }
             _ => None,
         });
-        let job = ready.next().map(|(w, file)| Job {
+        // The place that had its turn longest ago, as for the next question: the highest of all would always be the same.
+        let turn = |w: &Wanted| self.spots.get(&(w.id.env, w.spot, w.under)).map(|turns| turns.last);
+        let job = ready.min_by_key(|(w, _)| turn(w)).map(|(w, file)| Job {
             id: w.id,
             size: w.size,
             file: Arc::clone(file),

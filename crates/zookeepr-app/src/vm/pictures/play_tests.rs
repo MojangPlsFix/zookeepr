@@ -1,4 +1,4 @@
-//! Animations and stills on links of every speed, played through: a core that keeps what
+//! Animations and stills on links and computers of every speed, played through: a core that keeps what
 //! [`zookeepr_proto::picture::layers_gone`] says, the store of this module, and the time a question takes there and back.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +18,7 @@ struct Play {
     trip: u64,
     /// Parts of a frame.
     parts: usize,
+    /// Above the stills, each over the one before: those have the first look at everything.
     animations: usize,
     /// Pictures that stay, half of them each under another one.
     stills: usize,
@@ -162,18 +163,18 @@ fn run(play: Play, stop: u64) -> Seen {
                 all.iter().map(want).collect()
             };
             let wants: Vec<Vec<Want>> = shows.iter().enumerate().map(on).collect();
-            let there = pictures.paint(0, "t", wants.concat().into_iter());
+            let there = pictures.paint(0, "t", wants.iter().rev().flatten().copied());
             let mut there = there.into_iter();
-            seen.end.clear();
+            seen.end = vec![None; play.animations];
             let mut left = 0;
-            for (place, all) in wants.iter().enumerate() {
+            for (place, all) in wants.iter().enumerate().rev() {
                 let here: Vec<Option<u64>> = there.by_ref().take(all.len()).collect();
                 if place >= play.animations {
                     left += here.iter().filter(|one| one.is_none()).count();
                     continue;
                 }
                 let top = here.iter().rev().flatten().next().copied();
-                seen.end.push(top);
+                seen.end[place] = top;
                 match (top, seen.first[place]) {
                     (Some(_), None) => seen.first[place] = Some(now),
                     (None, Some(_)) => seen.blank += 1,
@@ -200,32 +201,30 @@ fn run(play: Play, stop: u64) -> Seen {
 
 fn plays() -> Vec<Play> {
     let mut plays = Vec::new();
-    for (animations, stills) in [(1, 0), (1, 6), (2, 1)] {
-        // The trip there and back, the parts, and the making of a picture.
-        let links = [2, 30, 400]
-            .into_iter()
-            .flat_map(|trip| [1, 3, 9].map(|parts| (trip, parts, 7)));
-        for (trip, parts, making) in links.chain([(2, 1, 90)]) {
-            for every in [20, 150, 3000] {
-                plays.push(Play {
-                    every,
-                    trip,
-                    parts,
-                    animations,
-                    stills,
-                    making,
-                });
+    for (animations, stills) in [(1, 6), (2, 2), (4, 2)] {
+        for (trip, parts) in [(2, 1), (2, 9), (30, 3), (60, 5), (400, 1)] {
+            for making in [1, 17, 90] {
+                for every in [16, 150, 3000] {
+                    plays.push(Play {
+                        every,
+                        trip,
+                        parts,
+                        animations,
+                        stills,
+                        making,
+                    });
+                }
             }
         }
     }
     plays
 }
 
-/// Whatever the time between two frames, the way there and back and the parts of a frame: every animation shows something
-/// soon and from then on, never far behind; every picture that stays comes, also one under another; and the end of an
+/// Whatever the time between two frames, the way there and back, the parts of a frame and the time to make its pixels: every
+/// animation shows something soon and from then on, never far behind; every picture that stays comes, also one under another; and the end of an
 /// animation is its last frame.
 #[test]
-fn animations_show_and_stills_arrive_on_any_link() {
+fn animations_show_and_stills_arrive_at_any_speed() {
     for play in plays() {
         // One turn: a question for nothing, and a picture.
         let turn = play.trip + play.fetch();
