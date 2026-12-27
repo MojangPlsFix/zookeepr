@@ -459,3 +459,31 @@ fn random_ids_differ() {
     let drawn: std::collections::HashSet<u32> = (0..8).map(|_| ids()).collect();
     assert!(drawn.len() > 1);
 }
+
+/// A resume that the user's Quit ends within its early window is not taken for one that was lost in it.
+#[test]
+fn a_stop_is_no_loss_of_a_resume_just_launched() {
+    let fs = Arc::new(MapFs::default());
+    let env = Env {
+        fs: fs.clone(),
+        clock: Arc::new(Zero),
+        pid: 1,
+    };
+    let file = PathBuf::from("/s/workspace.json");
+    let mut ws = Workspace::new(EnvId::Native, false);
+    let mut shell = rec(1, TermState::Running);
+    shell.typed_agent = Some(zookeepr_proto::model::TypedAgent {
+        harness: "claude".into(),
+        session_id: "0150dfa9-cfda-469c-aca4-03b1d25b2a8f".into(),
+        path: None,
+        seq: 1,
+        resumed: true,
+        options: Vec::new(),
+    });
+    ws.terminals = vec![shell];
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    let mut service = Service::open_idle(env, file, || 7).unwrap().expect("there");
+    service.set_terminal_states(|_| Some(TermState::Lost)).unwrap();
+    let typed = service.workspace().terminals[0].typed_agent.as_ref().expect("kept");
+    assert!(!typed.resumed);
+}
