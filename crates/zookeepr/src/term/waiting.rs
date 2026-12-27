@@ -4,17 +4,22 @@
 use super::session::Mark;
 use crate::pty::Exit;
 
-/// The commands a terminal's shell marked.
+/// How long a prompt has to stand, with no command starting behind it, until it counts.
+pub const SETTLE_MS: u64 = 400;
+
+/// The commands a terminal's shell marked (DECISIONS "The user's line and a command's end").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Commands {
-    /// The shell marks its prompts.
-    marked: bool,
-    /// It has taken input at one: `B` or `C` was seen. An `A` alone may be the first of two of one prompt (zsh).
+    /// A prompt takes input: a `B`, or a prompt that stood, since the last command began or ended.
+    ready: bool,
+    /// One has at some time.
     shown: bool,
     /// Between `C` and the next `D` or prompt.
     running: bool,
-    /// Enter was pressed and no command ended since: whether a prompt stood ready by then.
-    submitted: Option<bool>,
+    /// Enter was pressed and nothing ended since.
+    submitted: bool,
+    /// When a prompt started that no `C` followed yet: it may be one drawn anew.
+    prompted: Option<u64>,
     /// Commands that ended.
     ended: u64,
     /// The exit code of the last one, when the shell said it.
@@ -24,37 +29,71 @@ pub struct Commands {
 impl Commands {
     /// The shell of a terminal taken over from an earlier core marks its prompts; `running`: it is not at one.
     pub fn restored(&mut self, running: bool) {
-        self.marked = true;
+        self.ready = !running;
         self.shown = true;
         self.running = running;
     }
 
-    /// Enter went into the terminal: a command may be about to run, though the shell has not said so yet.
-    pub fn submitted(&mut self) {
-        self.submitted = Some(self.shown);
+    /// Enter went into the terminal at `now`: a command may be about to run, though the shell has not said so yet.
+    pub fn submitted(&mut self, now: u64) {
+        self.settle(now);
+        // A prompt drawn before the Enter ends nothing of it.
+        self.prompted = None;
+        self.submitted = true;
     }
 
-    pub fn mark(&mut self, mark: Mark) {
-        self.marked = true;
+    /// The shell said `mark` at `now`.
+    pub fn mark(&mut self, mark: Mark, now: u64) {
+        self.settle(now);
         match mark {
+            // A shell that says no `D`: the prompt behind the command ends it.
+            Mark::PromptStart if self.running => self.end(None),
+            Mark::PromptStart => self.prompted = Some(now),
+            Mark::InputStart => self.takes_input(),
+            Mark::OutputStart => {
+                self.running = true;
+                self.ready = false;
+                self.prompted = None;
+            }
             Mark::CommandEnd { exit_code } => self.end(exit_code),
-            // A prompt with no `D`: an empty line was entered, or the command never ran. The first prompt of a
-            // shell ends nothing that was typed ahead of it, however often it is marked before it takes input.
-            Mark::PromptStart if self.running || self.submitted == Some(true) => self.end(None),
-            Mark::PromptStart => {}
-            Mark::InputStart | Mark::OutputStart => {
-                self.running |= mark == Mark::OutputStart;
-                self.shown = true;
-                self.submitted = self.submitted.map(|_| true);
+        }
+    }
+
+    /// What has stood long enough by `now` counts: a prompt with no command behind it takes input, and an Enter
+    /// before it ran nothing.
+    pub fn settle(&mut self, now: u64) {
+        if self.prompted.is_some_and(|at| now.saturating_sub(at) >= SETTLE_MS) {
+            self.prompted = None;
+            self.takes_input();
+            if self.submitted {
+                self.end(None);
+                self.ready = true;
             }
         }
     }
 
+    /// When [`Commands::settle`] has something to do next.
+    pub fn due(&self) -> Option<u64> {
+        self.prompted.map(|at| at.saturating_add(SETTLE_MS))
+    }
+
+    fn takes_input(&mut self) {
+        self.ready = true;
+        self.shown = true;
+    }
+
     fn end(&mut self, code: Option<i32>) {
+        self.ready = false;
         self.ended += 1;
         self.code = code;
         self.running = false;
-        self.submitted = None;
+        self.submitted = false;
+        self.prompted = None;
+    }
+
+    /// Whether a shell's marked prompt takes what is typed.
+    pub fn at_prompt(&self) -> bool {
+        self.ready && !self.running
     }
 
     /// Whether no prompt of the shell took input yet: a wait that began so is over with the first one, when nothing
@@ -85,7 +124,7 @@ pub enum Over {
 /// Whether a wait for the command is over at once: at a prompt with nothing entered. `None` while one runs or
 /// where the shell marks nothing.
 pub fn idle(commands: &Commands) -> Option<Over> {
-    (commands.shown && !commands.running && commands.submitted.is_none()).then_some(Over::Idle(commands.code))
+    (commands.at_prompt() && !commands.submitted).then_some(Over::Idle(commands.code))
 }
 
 /// Whether a wait for the command that began when `base` commands had ended is over.

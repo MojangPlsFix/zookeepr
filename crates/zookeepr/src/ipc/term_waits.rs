@@ -24,13 +24,14 @@ const WATCHING: &str = "terminal wait watching";
 const WAIT_DEFAULT_S: u64 = 110;
 
 /// Asks `check` after every change until it answers, at the latest when `timeout_s` passed on the daemon clock
-/// (`check(true)` must answer). A client that leaves ends the wait: nothing it asked for happens later.
+/// (`check(true)` must answer). Without an answer it may name the wall time at which to ask again though nothing
+/// changed. A client that leaves ends the wait: nothing it asked for happens later.
 fn until<T>(
     shared: &Shared,
     client: ClientId,
     id: &TerminalId,
     timeout_s: u64,
-    mut check: impl FnMut(bool) -> Option<T>,
+    mut check: impl FnMut(bool) -> Result<T, Option<u64>>,
 ) -> Result<T, ErrorBody> {
     let left = || ErrorBody::new(ErrorCode::Unavailable, "the client that waited left");
     let clock = &shared.clock;
@@ -45,11 +46,16 @@ fn until<T>(
             break Err(left());
         }
         let now = clock.mono_ms();
-        if let Some(over) = check(now >= deadline) {
-            break Ok(over);
+        let again = match check(now >= deadline) {
+            Ok(over) => break Ok(over),
+            Err(again) => again.map(|at| now.saturating_add(at.saturating_sub(clock.wall_ms()).max(1))),
+        };
+        if let Some(at) = again {
+            shared.hub.wait_at(&waiter, at);
         }
+        let next = again.map_or(deadline, |at| at.min(deadline));
         // A virtual clock moves only with `test.clock`, which fires the deadline.
-        let limit = (!clock.is_virtual()).then(|| Duration::from_millis(deadline.saturating_sub(now)));
+        let limit = (!clock.is_virtual()).then(|| Duration::from_millis(next.saturating_sub(now)));
         shared.hub.pulse.wait_past(seen, limit);
     };
     shared.hub.wait_end(&waiter);
@@ -82,7 +88,11 @@ pub fn deliver<T>(
             thread::sleep(control::ENTER_DELAY);
         }
         let result = attempt();
-        (timed_out || !is_held(&result)).then_some(result)
+        if timed_out || !is_held(&result) {
+            Ok(result)
+        } else {
+            Err(shared.terminals.line_due(id))
+        }
     })?
 }
 
@@ -92,8 +102,12 @@ pub fn wait(shared: &Shared, client: ClientId, params: &TerminalWait) -> Result<
     let wait = shared.terminals.start_wait(params)?;
     tracing::debug!(terminal = %params.id, "{WATCHING}");
     let over = until(shared, client, &params.id, timeout_s, |timed_out| {
-        let over = wait.over();
-        (timed_out || over.is_some()).then_some(over)
+        let (over, again) = wait.over(shared.clock.wall_ms());
+        if timed_out || over.is_some() {
+            Ok(over)
+        } else {
+            Err(again)
+        }
     })?;
     let mut waited = TerminalWaited {
         terminal: params.id.clone(),

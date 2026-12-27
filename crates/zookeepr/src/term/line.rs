@@ -2,9 +2,68 @@
 //! decided from the bytes the app sends for his keys, never from the screen. Pure.
 //!
 //! Understood are the encodings the app can send: legacy bytes, the kitty protocol, `modifyOtherKeys`,
-//! win32-input records and bracketed pastes. Mouse and focus reports and terminal answers are no typing. A
-//! doubtful case counts as unfinished: a message that waits says why and can be forced, a glued one cannot be
-//! taken back.
+//! win32-input records and bracketed pastes. Mouse and focus reports and terminal answers are no typing.
+//!
+//! Two things hold at once. A line with his text in it stays unfinished: a glued message cannot be taken back. A line
+//! he did not type into is empty, however he looked around in it: so a key makes an empty line unfinished only where
+//! it can put text into an empty one, which differs between a shell and each agent's composer ([`Composer`]).
+
+/// Which keys can put text into the program's input while it is empty, beside those that can everywhere (Up and the
+/// history search, yank, undo, a paste).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Composer {
+    /// A shell's prompt: completion, and the Alt and control keys that search, fill or expand.
+    pub shell: bool,
+    /// Enter does not end the line: it is a shell's marked prompt, where only the command starting (`C`) does.
+    pub keeps: bool,
+    /// Tab takes a suggested prompt, or opens a list that another Tab takes from.
+    pub tab: bool,
+    /// Right takes a suggested prompt.
+    pub right: bool,
+}
+
+impl Composer {
+    /// A shell, or any program that is no agent. Its suggestions show only behind typed text.
+    pub const SHELL: Composer = Composer {
+        shell: true,
+        keeps: false,
+        tab: true,
+        right: false,
+    };
+
+    /// An agent's composer; see the fields.
+    pub const fn agent(tab: bool, right: bool) -> Composer {
+        Composer {
+            shell: false,
+            keeps: false,
+            tab,
+            right,
+        }
+    }
+
+    /// The composer of the harness `name` shows as; `None`: no agent runs there.
+    pub fn of(name: Option<&str>) -> Composer {
+        let Some(name) = name else {
+            return Composer::SHELL;
+        };
+        crate::agent::harness::ALL
+            .iter()
+            .map(|harness| harness.spec())
+            .find(|spec| spec.key == name)
+            // One nothing is known about: the doubtful case.
+            .map_or(Composer::agent(true, true), |spec| spec.composer)
+    }
+
+    fn resolve(self, edit: Edit) -> Edit {
+        let fills = match edit {
+            Edit::Tab => self.tab,
+            Edit::Right => self.right,
+            Edit::Shell => self.shell,
+            _ => return edit,
+        };
+        if fills { Edit::Recall } else { Edit::Grow }
+    }
+}
 
 /// The end of a bracketed paste.
 const PASTE_END: &[u8] = b"\x1b[201~";
@@ -18,16 +77,25 @@ enum Edit {
     Backslash,
     /// Enter: the line was sent.
     Submit,
-    /// Ctrl+C, Ctrl+U: the line was thrown away.
+    /// Shift+Enter, Alt+Enter, Ctrl+J: the input goes on in another line.
+    Newline,
+    /// Ctrl+C: the line was thrown away.
     Clear,
+    /// Ctrl+U: as Ctrl+C where the input is one line; of several it takes one only.
+    Kill,
     /// Esc: twice in a row throws the line away, as agents do.
     Escape,
     Backspace,
-    /// History, yank, completion, an accepted suggestion, an image from the clipboard: the line may hold text nobody
-    /// here counts.
+    /// History, yank, undo, an image from the clipboard: the line may hold text nobody here counts, however empty it
+    /// was.
     Recall,
-    /// Down, towards newer history: an empty line has nothing newer and stays empty.
-    Newer,
+    /// Down, End, a key that completes or expands: it can only add to text that is there.
+    Grow,
+    /// Tab, Right, and the keys that fill only a shell's line: [`Recall`](Edit::Recall) or [`Grow`](Edit::Grow) by the
+    /// [`Composer`].
+    Tab,
+    Right,
+    Shell,
     /// The cursor left the end: backspaces no longer say when the line is empty.
     Left,
     /// Any other key.
@@ -45,6 +113,8 @@ pub struct Line {
     escape: bool,
     /// The last key was `\`.
     backslash: bool,
+    /// The input holds several lines.
+    lines: bool,
     /// Inside a bracketed paste: how much of its end marker has arrived.
     paste: Option<u8>,
 }
@@ -67,11 +137,11 @@ impl Line {
 
     /// Text put into the line without Enter.
     pub fn text(&mut self, chars: usize) {
-        self.apply(Edit::Text(u32::try_from(chars).unwrap_or(u32::MAX)));
+        self.apply(Edit::Text(u32::try_from(chars).unwrap_or(u32::MAX)), Composer::SHELL);
     }
 
     /// Takes the bytes of one input of the user's; returns whether it sent the line.
-    pub fn typed(&mut self, mut bytes: &[u8]) -> bool {
+    pub fn typed(&mut self, mut bytes: &[u8], composer: Composer) -> bool {
         let mut submitted = false;
         while let Some((&first, rest)) = bytes.split_first() {
             if let Some(matched) = self.paste {
@@ -82,14 +152,18 @@ impl Line {
             let (edit, used) = match first {
                 0x1b => self.escape_sequence(bytes),
                 b'\r' => (Some(Edit::Submit), 1),
-                0x03 | 0x15 => (Some(Edit::Clear), 1),
+                b'\n' => (Some(Edit::Newline), 1),
+                0x03 => (Some(Edit::Clear), 1),
+                0x15 => (Some(Edit::Kill), 1),
                 0x7f => (Some(Edit::Backspace), 1),
                 0x01 | 0x02 => (Some(Edit::Left), 1),
-                // Tab; Ctrl+E and Ctrl+F (accept a suggestion); Ctrl+O, Ctrl+P, Ctrl+R, Ctrl+S (history); Ctrl+V (an
-                // image); Ctrl+X (the start of longer keys); Ctrl+Y (yank); Ctrl+_ (undo).
-                0x05 | 0x06 | 0x09 | 0x0f | 0x10 | 0x12 | 0x13 | 0x16 | 0x18 | 0x19 | 0x1f => (Some(Edit::Recall), 1),
-                // Ctrl+N.
-                0x0e => (Some(Edit::Newer), 1),
+                // Ctrl+P, Ctrl+R, Ctrl+S (history, a stashed prompt); Ctrl+V (an image); Ctrl+Y (yank); Ctrl+_ (undo).
+                0x10 | 0x12 | 0x13 | 0x16 | 0x19 | 0x1f => (Some(Edit::Recall), 1),
+                // Ctrl+E and Ctrl+F (accept a suggestion), Ctrl+N.
+                0x05 | 0x06 | 0x0e => (Some(Edit::Grow), 1),
+                0x09 => (Some(Edit::Tab), 1),
+                // Ctrl+O (a shell's history; an agent shows more) and Ctrl+X (the start of longer keys).
+                0x0f | 0x18 => (Some(Edit::Shell), 1),
                 0x00..0x20 => (Some(Edit::Other), 1),
                 // A character's later bytes add nothing.
                 0x80..0xc0 => (None, 1),
@@ -97,31 +171,37 @@ impl Line {
                 _ => (Some(Edit::Text(1)), 1),
             };
             if let Some(edit) = edit {
-                submitted |= self.apply(edit);
+                submitted |= self.apply(composer.resolve(edit), composer);
             }
             bytes = &bytes[used.min(bytes.len())..];
         }
         submitted
     }
 
-    fn apply(&mut self, edit: Edit) -> bool {
+    fn apply(&mut self, edit: Edit, composer: Composer) -> bool {
         let escaped = std::mem::replace(&mut self.escape, edit == Edit::Escape);
         let continued = std::mem::replace(&mut self.backslash, edit == Edit::Backslash);
         match edit {
             Edit::Text(chars) => self.chars = self.chars.saturating_add(chars),
             Edit::Backslash => self.chars = self.chars.saturating_add(1),
             // A line that goes on: what is in it is no longer what was counted.
-            Edit::Submit if continued => self.blind = true,
+            Edit::Submit if continued && !composer.keeps => self.blind = true,
+            Edit::Submit if composer.keeps => return true,
             Edit::Submit | Edit::Clear => {
                 self.clear();
                 return edit == Edit::Submit;
             }
-            Edit::Escape if escaped => self.clear(),
+            Edit::Kill if !self.lines => self.clear(),
+            Edit::Newline => self.lines |= self.unfinished(),
+            // Only the composers throw their input away so; in a shell it stays on the line.
+            Edit::Escape if escaped && !composer.shell => self.clear(),
             Edit::Backspace if !self.blind => self.chars = self.chars.saturating_sub(1),
             Edit::Recall => self.blind = true,
-            Edit::Newer => self.blind = self.unfinished(),
+            Edit::Grow => self.blind = self.unfinished(),
             Edit::Left => self.blind |= self.chars > 0,
-            Edit::Escape | Edit::Backspace | Edit::Other => {}
+            // Resolved by the composer before.
+            Edit::Tab | Edit::Right | Edit::Shell => {}
+            Edit::Kill | Edit::Escape | Edit::Backspace | Edit::Other => {}
         }
         false
     }
@@ -135,8 +215,9 @@ impl Line {
             self.paste = Some(1);
         } else {
             self.paste = Some(0);
+            self.lines |= matches!(byte, b'\r' | b'\n');
             if !matches!(byte, 0x80..0xc0) {
-                self.apply(Edit::Text(1));
+                self.apply(Edit::Text(1), Composer::SHELL);
             }
         }
     }
@@ -149,8 +230,9 @@ impl Line {
             Some(b'[') if bytes.len() > 2 => self.csi(bytes),
             Some(b'O') if bytes.len() > 2 => {
                 let edit = match bytes[2] {
-                    b'A' | b'C' | b'F' => Edit::Recall,
-                    b'B' => Edit::Newer,
+                    b'A' => Edit::Recall,
+                    b'C' => Edit::Right,
+                    b'B' | b'F' => Edit::Grow,
                     b'D' | b'H' => Edit::Left,
                     b'M' => Edit::Submit,
                     _ => Edit::Other,
@@ -165,9 +247,13 @@ impl Line {
             // Alt+B moves a word back.
             Some(b'b') => (Some(Edit::Left), 2),
             // Alt+Enter is a new line; Alt+Backspace and Alt+D take out. None sends the line or empties it.
-            Some(b'\r' | b'\n' | b'd' | 0x7f | 0x08) => (Some(Edit::Other), 2),
-            // Every other Alt key may put text there: history, completion, expansion, a suggestion's next word.
-            Some(_) => (Some(Edit::Recall), 2),
+            Some(b'\r' | b'\n') => (Some(Edit::Newline), 2),
+            Some(b'd' | 0x7f | 0x08) => (Some(Edit::Other), 2),
+            // Alt+V pastes an image into an agent's composer.
+            Some(b'v') => (Some(Edit::Recall), 2),
+            // Every other Alt key may fill a shell's line: history, completion, expansion. In an agent's it at most
+            // adds to what is there.
+            Some(_) => (Some(Edit::Shell), 2),
         }
     }
 
@@ -205,13 +291,14 @@ impl Line {
                     return (None, used);
                 }
                 Some(1 | 7) => Edit::Left,
-                // End, and Page Up's search through the history.
-                Some(4 | 5 | 8) => Edit::Recall,
-                Some(6) => Edit::Newer,
+                // End; Page Up searches a shell's history.
+                Some(4 | 6 | 8) => Edit::Grow,
+                Some(5) => Edit::Shell,
                 _ => Edit::Other,
             },
-            b'A' | b'C' | b'F' => Edit::Recall,
-            b'B' => Edit::Newer,
+            b'A' => Edit::Recall,
+            b'C' => Edit::Right,
+            b'B' | b'F' => Edit::Grow,
             b'D' | b'H' => Edit::Left,
             _ => Edit::Other,
         };
@@ -250,14 +337,18 @@ fn key(code: u32, mods: u32) -> Edit {
     match code {
         // Keypad Enter is 57414; a modified Enter is a new line in the composer.
         13 | 57414 if held == 0 => Edit::Submit,
+        13 | 57414 => Edit::Newline,
         27 if held == 0 => Edit::Escape,
         127 if held == 0 => Edit::Backspace,
         // Tab; Shift+Tab is an agent's mode key.
-        9 if held == 0 => Edit::Recall,
+        9 if held == 0 => Edit::Tab,
         _ if ctrl => match char::from_u32(code) {
-            Some('c' | 'u') => Edit::Clear,
-            Some('e' | 'f' | 'o' | 'p' | 'r' | 's' | 'v' | 'x' | 'y' | '_' | '/') => Edit::Recall,
-            Some('n') => Edit::Newer,
+            Some('c') => Edit::Clear,
+            Some('u') => Edit::Kill,
+            Some('j') => Edit::Newline,
+            Some('p' | 'r' | 's' | 'v' | 'y' | '_' | '/') => Edit::Recall,
+            Some('e' | 'f' | 'n') => Edit::Grow,
+            Some('o' | 'x') => Edit::Shell,
             Some('a' | 'b') => Edit::Left,
             _ => Edit::Other,
         },
@@ -268,7 +359,8 @@ fn key(code: u32, mods: u32) -> Edit {
         32..57344 | 63744.. if held & !1 == 0 => Edit::Text(1),
         // Alt, as in the legacy bytes.
         98 if held == 2 => Edit::Left,
-        32..57344 if held & 2 != 0 && code != 100 && code != 127 => Edit::Recall,
+        118 if held == 2 => Edit::Recall,
+        32..57344 if held & 2 != 0 && code != 100 && code != 127 => Edit::Shell,
         _ => Edit::Other,
     }
 }
@@ -286,19 +378,23 @@ fn win32(params: &[u8]) -> Option<Edit> {
     let (ctrl, alt, shift) = (state & 0x0c != 0, state & 0x03 != 0, state & 0x10 != 0);
     Some(match (vk, unicode) {
         (13, _) if !(ctrl || alt || shift) => Edit::Submit,
-        (13, _) => Edit::Other,
+        (13, _) => Edit::Newline,
         (27, _) => Edit::Escape,
         (8, _) if !(ctrl || alt) => Edit::Backspace,
-        // Tab (not Shift+Tab), Right, End and Page Up.
-        (9, _) if !(ctrl || alt || shift) => Edit::Recall,
-        (33 | 35 | 39, _) => Edit::Recall,
-        (34, _) => Edit::Newer,
+        // Tab (not Shift+Tab), Right, Page Up, End and Page Down.
+        (9, _) if !(ctrl || alt || shift) => Edit::Tab,
+        (39, _) => Edit::Right,
+        (33, _) => Edit::Shell,
+        (34 | 35, _) => Edit::Grow,
         (36 | 37, _) => Edit::Left,
         (38, _) => Edit::Recall,
-        (40, _) => Edit::Newer,
-        (_, 3 | 21) => Edit::Clear,
-        (_, 5 | 6 | 15 | 16 | 18 | 19 | 22 | 24 | 25 | 31) => Edit::Recall,
-        (_, 14) => Edit::Newer,
+        (40, _) => Edit::Grow,
+        (_, 3) => Edit::Clear,
+        (_, 21) => Edit::Kill,
+        (_, 10) => Edit::Newline,
+        (_, 16 | 18 | 19 | 22 | 25 | 31) => Edit::Recall,
+        (_, 5 | 6 | 14) => Edit::Grow,
+        (_, 15 | 24) => Edit::Shell,
         (_, 1 | 2) => Edit::Left,
         // The second half of a surrogate pair adds nothing.
         (_, 0xdc00..=0xdfff) => return None,
@@ -307,7 +403,8 @@ fn win32(params: &[u8]) -> Option<Edit> {
         (_, 32..) if unicode != 127 && (ctrl == alt || !alt) => Edit::Text(repeat.max(1)),
         // Alt without Ctrl.
         (_, 98) if alt => Edit::Left,
-        (_, 32..) if alt && !ctrl && unicode != 100 && unicode != 127 => Edit::Recall,
+        (_, 118) if alt && !ctrl => Edit::Recall,
+        (_, 32..) if alt && !ctrl && unicode != 100 && unicode != 127 => Edit::Shell,
         _ => Edit::Other,
     })
 }

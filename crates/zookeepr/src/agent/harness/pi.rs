@@ -3,6 +3,7 @@
 //! Images: its own image paste saves the image and inserts its path, which the model reads with its `read` tool: a
 //! pasted path is the same.
 
+use crate::term::line::Composer;
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
@@ -13,6 +14,8 @@ use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "pi",
+    // Tab on an empty composer lists files, and another takes one.
+    composer: Composer::agent(true, false),
     name: "Pi",
     app_ids: &["pi"],
     min_versions: &[Version(1, 1, 0)],
