@@ -50,13 +50,22 @@ impl Lining {
     }
 }
 
+/// What a comment is made of begins where the code does.
+fn beside(m: &Measure) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(m.code))
+        .right(px(look::PADDING))
+}
+
 /// How wide the text of a comment is, and what it is written in.
 struct Room {
     width: f32,
     font: Font,
     size: f32,
     line: f32,
-    padding: f32,
     zoom: ZoomStep,
 }
 
@@ -69,7 +78,6 @@ impl Room {
             font: ui_font(400),
             size: zoom.scaled(look::ROW_TEXT),
             line: zoom.scaled(look::COMMENT_LINE),
-            padding: look::COMMENT_PADDING,
             zoom,
         }
     }
@@ -154,7 +162,7 @@ impl FilesPage {
                     _ => return room.zoom.scaled(look::NOTE),
                 },
             };
-            2.0 * room.padding + room.line + text
+            2.0 * look::COMMENT_PADDING + room.line + text
         };
         let heights: Vec<(Item, f32)> = files.view().map_or(Vec::new(), |view| {
             view.remarks()
@@ -316,10 +324,8 @@ impl FilesPage {
             .child(told.clone());
         let label = format!("Comment by {name}, {told}: {}", note.text);
         let turns = of.clone();
-        let frame = frame
-            .role(Role::Comment)
-            .aria_label(label)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+        let frame = frame.role(Role::Comment).aria_label(label).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.hub.update(cx, |hub, cx| {
                     hub.act(cx, |files, _| match open {
@@ -327,18 +333,15 @@ impl FilesPage {
                         false => files.turn(&turns),
                     });
                 });
-            }))
-            .pl(px(m.code))
-            .pr(px(look::PADDING));
+            },
+        ));
         if folded {
             let line = note.text.lines().next().unwrap_or_default().to_owned();
             let text = div().flex_1().min_w_0().truncate().text_color(theme::MUTED).child(line);
             return frame
                 .aria_expanded(false)
-                .flex()
-                .items_center()
                 .text_color(theme::MUTED)
-                .child(head.w_full().child(text).child(state).child(actions));
+                .child(beside(m).child(head.h_full().child(text).child(state).child(actions)));
         }
         let code = &note.code[..old_lines(remark, placed)];
         let code = code.iter().map(|line| {
@@ -352,12 +355,12 @@ impl FilesPage {
                 .line_through()
                 .child(Drawn::of(line).text)
         });
-        frame
-            .py(px(room.padding))
-            .when(!open, |d| d.aria_expanded(true))
+        let body = beside(m)
+            .py(px(look::COMMENT_PADDING))
             .child(head.child(state).child(div().flex_1()).child(actions))
             .children(code)
-            .child(div().w(px(room.width)).text_color(theme::FG).child(note.text.clone()))
+            .child(div().w(px(room.width)).text_color(theme::FG).child(note.text.clone()));
+        frame.when(!open, |d| d.aria_expanded(true)).child(body)
     }
 
     /// The box, open.
@@ -408,19 +411,20 @@ impl FilesPage {
         frame
             .role(Role::Group)
             .aria_label(format!("Comment on {}", lines((first, last)).to_lowercase()))
-            .pl(px(m.code))
-            .pr(px(look::PADDING))
-            .py(px(room.padding))
-            .flex()
-            .flex_col()
-            .child(head)
             .child(
-                div()
-                    .w(px(room.width))
-                    .flex_1()
-                    .min_h_0()
-                    .line_height(px(room.line))
-                    .child(self.field.clone()),
+                beside(m)
+                    .py(px(look::COMMENT_PADDING))
+                    .flex()
+                    .flex_col()
+                    .child(head)
+                    .child(
+                        div()
+                            .w(px(room.width))
+                            .flex_1()
+                            .min_h_0()
+                            .line_height(px(room.line))
+                            .child(self.field.clone()),
+                    ),
             )
     }
 
@@ -440,23 +444,24 @@ impl FilesPage {
         frame
             .role(Role::Button)
             .aria_label(format!("{told}: {text}"))
-            .pl(px(m.code))
-            .pr(px(look::PADDING))
-            .flex()
-            .items_center()
-            .gap(px(look::CODE_PADDING))
             .text_color(theme::MUTED)
             .child(
-                div()
-                    .flex_none()
-                    .text_size(px(room.zoom.scaled(look::SMALL_TEXT)))
-                    .child(told),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(text))
-            .child(
-                self.small(format!("{id}.discard"), Icon::Close, "Discard", cx, move |files| {
-                    files.remove(&discard)
-                }),
+                beside(m)
+                    .flex()
+                    .items_center()
+                    .gap(px(look::CODE_PADDING))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(room.zoom.scaled(look::SMALL_TEXT)))
+                            .child(told),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(text))
+                    .child(
+                        self.small(format!("{id}.discard"), Icon::Close, "Discard", cx, move |files| {
+                            files.remove(&discard)
+                        }),
+                    ),
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.write_with(window, cx, |files| files.edit(&open));

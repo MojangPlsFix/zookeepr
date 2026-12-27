@@ -276,7 +276,13 @@ fn ac_pal_08_09_jump_rows_and_headings() {
             t.driver.type_text("previous");
             assert_eq!(
                 t.rows(),
-                ["tab.prev", "worktree.prev", "change.prev", "scroll.prompt_prev"]
+                [
+                    "tab.prev",
+                    "worktree.prev",
+                    "change.prev",
+                    "comment.prev",
+                    "scroll.prompt_prev"
+                ]
             );
             assert!(t.driver.capture().ids_matching("palette.group:").is_empty());
             t.driver
