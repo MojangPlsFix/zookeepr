@@ -267,7 +267,7 @@ fn nothing_typed_reaches_the_covered_terminal() {
     repo.app.wait("the shell", |a| {
         a.screen().is_some_and(|s| s.lines().any(|line| line.trim() == "back"))
     });
-    let screen = repo.app.screen().unwrap_or_default();
+    let screen = repo.app.screen().expect("the terminal's screen");
     assert!(!screen.contains("leaked"), "{screen}");
 }
 
@@ -327,7 +327,7 @@ fn a_file_is_given_to_the_agent() {
     repo.app
         .wait("the path", |a| a.screen().is_some_and(|s| s.contains("given")));
     assert!(!repo.app.driver.layout().has_id("page"), "the agent is in front");
-    let screen = repo.app.screen().unwrap_or_default();
+    let screen = repo.app.screen().expect("the terminal's screen");
     assert!(!screen.contains("sent"), "Enter is the user's: {screen}");
     repo.app.driver.keys("enter");
     repo.app
