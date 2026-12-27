@@ -97,7 +97,7 @@ pub struct Git {
 
 /// Every fixture commit's time: 2026-12-13 12:00 UTC (base-c3 `[clock] now` is 14:32 the same day).
 const TIME: &str = "1797163200 +0000";
-const AUTHOR: &str = "Nia Okafor <n.okafor@fastmail.com>";
+const AUTHOR: &str = "Nia Okafor <you@example.com>";
 
 /// Unix seconds of a UTC RFC 3339 time (`2026-12-08T11:40:00+00:00`), the only form the fixtures use.
 fn unix(time: &str) -> i64 {
@@ -283,7 +283,7 @@ impl Git {
             }
             if let Some(files) = &checkout.files {
                 let dir = checkout.path.as_path();
-                let of = ["-c", "user.name=Nia Okafor", "-c", "user.email=n.okafor@fastmail.com"];
+                let of = ["-c", "user.name=Nia Okafor", "-c", "user.email=you@example.com"];
                 lay_over(&files.join("branch"), dir);
                 self.run(dir, &["add", "-A"]);
                 self.run(dir, &[&of[..], &["commit", "-q", "-m", "Promo codes"]].concat());

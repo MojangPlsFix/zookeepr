@@ -4,7 +4,7 @@
 # one global path it knows.
 [user]
 	name = N. Okafor
-	email = n.okafor@fastmail.com
+	email = you@example.com
 [init]
 	defaultBranch = main
 [core]

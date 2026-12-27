@@ -58,7 +58,7 @@ fn c3() -> Vec<Reading> {
         ),
         reading(
             Provider::Claude,
-            "n.okafor@fastmail.com",
+            "you@example.com",
             vec![
                 win(sonnet, 31.0, Some(1_797_498_000_000)),
                 win(WinKind::FiveHour, 42.0, Some(1_797_180_300_000)),
@@ -67,7 +67,7 @@ fn c3() -> Vec<Reading> {
         ),
         reading(
             Provider::Codex,
-            "n.okafor@fastmail.com",
+            "you@example.com",
             vec![
                 win(WinKind::FiveHour, 82.0, Some(1_797_174_600_000)),
                 win(WinKind::Weekly, 47.0, Some(1_797_258_000_000)),
@@ -80,7 +80,7 @@ fn c3() -> Vec<Reading> {
 fn native() -> Vec<Reading> {
     vec![reading(
         Provider::Claude,
-        "n.okafor@fastmail.com",
+        "you@example.com",
         vec![
             win(WinKind::FiveHour, 12.0, Some(1_797_184_920_000)),
             win(WinKind::Weekly, 18.0, Some(1_797_498_000_000)),
@@ -362,7 +362,7 @@ fn ac_usage_02_06_popover_content_matches_c3_usage() {
         tone,
         reset: Some(reset.into()),
     };
-    let account = Some("n.okafor@fastmail.com".to_owned());
+    let account = Some("you@example.com".to_owned());
     let expected = [
         (
             Provider::Claude,
@@ -448,7 +448,7 @@ fn ac_usage_14_the_rail_tooltip_and_short_line_show_what_is_left_too() {
 fn ac_usage_10_an_error_shows_its_reason_instead_of_values() {
     let mut readings = c3();
     readings[2] = Reading {
-        account_label: Some("n.okafor@fastmail.com".into()),
+        account_label: Some("you@example.com".into()),
         checked_at_ms: NOW - 5 * MIN,
         ..error(Provider::Codex, Some(Failure::StaleToken))
     };
@@ -456,7 +456,7 @@ fn ac_usage_10_an_error_shows_its_reason_instead_of_values() {
         of(&readings, Provider::Codex),
         Popover {
             provider: Provider::Codex,
-            account: Some("n.okafor@fastmail.com".into()),
+            account: Some("you@example.com".into()),
             ago: "5m ago".into(),
             body: Body::Reason("updates the next time Codex runs".into()),
         }

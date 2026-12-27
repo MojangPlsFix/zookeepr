@@ -886,7 +886,26 @@ function Switch-Version($Loc, [string]$Version) {
     }
 }
 
+# Why zookeepr cannot run on Windows build $Build with a processor $Arch: what is missing and what to do; else nothing.
+# Build 19044 (21H2) is the same system as 22H2, and the long-term edition of Windows 10 ends there.
+function Get-SystemFault([int]$Build, [string]$Arch) {
+    if ($Arch -ne 'AMD64') {
+        "this computer has a processor of another kind ($Arch); zookeepr needs a 64-bit Intel or AMD one (x64); nothing was installed"
+    } elseif ($Build -lt 19044) {
+        "this Windows is too old for zookeepr (build $Build): update it to Windows 10 22H2, Windows 11 or Windows Server 2022, then run this again"
+    }
+}
+
+# Of the computer, not of this PowerShell, which may be a 32-bit or an emulated one.
+function Assert-System {
+    $machine = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+    $arch = (Get-ItemProperty -LiteralPath $machine).PROCESSOR_ARCHITECTURE
+    $fault = Get-SystemFault ([Environment]::OSVersion.Version.Build) $arch
+    if ($fault) { Fail $fault }
+}
+
 function Invoke-Install($Loc) {
+    if (-not $Update) { Assert-System }
     if (-not $Update) { Assert-NotRunning $Loc.Install }
     Assert-OwnDirs $Loc
     $parent = Split-Path -Parent $Loc.Install

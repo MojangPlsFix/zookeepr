@@ -260,6 +260,10 @@ if ((uninstall)); then
     exit 0
 fi
 
+# ---- the system --------------------------------------------------------------------------------------------------
+
+[[ -n $update ]] || check_system
+
 # ---- the source --------------------------------------------------------------------------------------------------
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/zookeepr-install.XXXXXX")
@@ -368,16 +372,25 @@ for need in bin/zookeepr-app bin/zookeepr share/applications/zookeepr.desktop sh
     [[ -e $payload/$need ]] || die "the release has no $need (is this a zookeepr linux tarball?)"
 done
 
-# A program that cannot start here (a library too old), or an app that cannot open its window on this display, would leave
-# the user without one. `--smoke` shows the window for one frame and touches no state.
-if [[ -n $update ]]; then
-    for name in zookeepr-app zookeepr; do
-        runs=$("$payload/bin/$name" --version 2>&1) || die "the new version does not run on this system: ${runs##*$'\n'}"
-    done
-    if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && ! runs=$("$payload/bin/zookeepr-app" --smoke 2>&1); then
-        runs=${runs#*smoke FAILED: }
-        die "the new version cannot open its window on this system: ${runs%%$'\n'*}"
-    fi
+# `--smoke` shows the window for one frame and touches no state. An update to a version that does not run or show its window
+# here would leave the user without one, so it ends. A first install goes on and says at its end what the window lacks: a
+# library or a driver may come later, and the display may be none of this computer's. Only a `zookeepr` that does not run
+# ends it, since nothing works then. A /tmp that forbids running programs (126) says nothing about the installed ones.
+lacks=
+code=0
+runs=$("$payload/bin/zookeepr" --version 2>&1) || code=$?
+if ((code)) && [[ -n $update || $code != 126 ]]; then
+    die "${update:+the new version of }zookeepr does not run on this system: ${runs##*$'\n'}"
+fi
+code=0
+runs=$("$payload/bin/zookeepr-app" --version 2>&1) || code=$?
+if ((code)) && [[ -n $update || $code != 126 ]]; then
+    lacks=$(missing_library "${runs##*$'\n'}")
+    [[ -z $update ]] || die "the new version does not run on this system: $lacks"
+fi
+if ((!code)) && [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] && ! runs=$("$payload/bin/zookeepr-app" --smoke 2>&1); then
+    runs=${runs#*smoke FAILED: } lacks="${runs%%$'\n'*}; $DRIVER"
+    [[ -z $update ]] || die "the new version cannot open its window on this system: $lacks"
 fi
 
 # ---- install -----------------------------------------------------------------------------------------------------
@@ -497,9 +510,48 @@ note "installed to $dest ($("$dest/bin/zookeepr" --version 2>/dev/null | head -n
 ((global)) || note "zookeepr is not on your PATH (it is inside zookeepr's own terminals); --global links it into $bindir"
 if app_runs; then
     note "zookeepr is running: quit and start it again to use the new version"
+elif [[ -n $lacks ]]; then
+    note "zookeepr is installed, but its window does not open here yet: $lacks"
 else
     note "start it from your application menu, or run $app"
 fi
+}
+
+# Ends the install, before anything is downloaded, where zookeepr cannot run: what is missing and what to do.
+check_system() {
+    local system machine libc
+    system=$(uname -s) machine=$(uname -m)
+    case $system in
+        Linux) ;;
+        Darwin) die "there is no zookeepr for macOS yet, only for Windows and Linux; nothing was installed" ;;
+        MINGW* | MSYS* | CYGWIN*)
+            die "this installer is for Linux; on Windows run this in PowerShell: irm $RELEASES/latest/download/install.ps1 | iex" ;;
+        *) die "there is no zookeepr for $system, only for Windows and Linux; nothing was installed" ;;
+    esac
+    case $machine in
+        x86_64 | amd64) ;;
+        *) die "this computer has a processor of another kind ($machine); zookeepr needs a 64-bit Intel or AMD one (x86_64); nothing was installed" ;;
+    esac
+    # "glibc 2.39"; a system without glibc (Alpine) has no answer.
+    libc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || libc=
+    [[ $libc =~ ^glibc\ ([0-9]+)\.([0-9]+) ]] ||
+        die "zookeepr needs a Linux with glibc, such as Ubuntu, Debian or Fedora; this one has another C library; nothing was installed"
+    ((BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 35))) ||
+        die "this Linux is too old for zookeepr (it has $libc, and 2.35 is needed): update it to Ubuntu 22.04, Debian 12 or newer, then run this again"
+}
+
+# What ci/runtime-packages.txt lists, and a Vulkan driver.
+PACKAGES='libxcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libegl1 libwayland-client0 libwayland-egl1 mesa-vulkan-drivers'
+DRIVER="it needs a graphics driver with Vulkan (on Ubuntu and Debian: sudo apt install $PACKAGES)"
+
+# $1, the loader's line about a program that did not start, in words when a library is missing.
+missing_library() {
+    local lib=${1#*loading shared libraries: }
+    if [[ $lib == "$1" || $lib != *'cannot open shared object file'* ]]; then
+        printf '%s' "$1"
+    else
+        printf '%s' "the library ${lib%%:*} is missing; install it (on Ubuntu and Debian: sudo apt install $PACKAGES)"
+    fi
 }
 
 # Whether $1, a line of a manifest, is a file that this script installs below the data directory.

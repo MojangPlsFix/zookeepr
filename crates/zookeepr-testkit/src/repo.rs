@@ -43,14 +43,14 @@ pub const GITCONFIG: &str = "gitconfig";
 pub const SHIM_GIT_CONFIG: &str = "SHIM_GIT_CONFIG";
 /// The fixture identity.
 pub const NAME: &str = "N. Okafor";
-pub const EMAIL: &str = "n.okafor@fastmail.com";
+pub const EMAIL: &str = "you@example.com";
 /// The first fixture commit's time: 2026-12-13 12:00 UTC (seconds); later ones follow a minute apart.
 pub const EPOCH: u64 = 1_797_163_200;
 /// The time of every commit the test itself makes ([`Repo::commit`]).
 pub const TEST_COMMIT_TIME: u64 = EPOCH + 86_400;
 
 /// The isolated global config.
-pub const CONFIG: &str = "[user]\n\tname = N. Okafor\n\temail = n.okafor@fastmail.com\n[init]\n\tdefaultBranch = main\n\
+pub const CONFIG: &str = "[user]\n\tname = N. Okafor\n\temail = you@example.com\n[init]\n\tdefaultBranch = main\n\
 [core]\n\tautocrlf = false\n\tlongpaths = true\n[commit]\n\tgpgsign = false\n[advice]\n\tdetachedHead = false\n";
 
 /// The template clone's origin URL, replaced by the copy's own origin.
