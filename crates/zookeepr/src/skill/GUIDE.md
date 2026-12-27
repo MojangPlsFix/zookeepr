@@ -100,14 +100,14 @@ a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` cou
 
 `terminal wait` answers with `reason`: `command` (it ended; `exit_code` when the shell said it), `idle` (nothing was
 running; `exit_code` is the last command's), `exit` (the terminal's program ended) or `text`. Text you sent with
-`terminal send` does not count where the terminal shows it back. The wait for a command ends with the first command
+`terminal send` does not count where the terminal shows it back, and what stands above that line is not looked at. The wait for a command ends with the first command
 that ends: send two as one line (`a; b`), or wait after each. Command ends need the
 shell integration (bash, zsh, fish, PowerShell); without it only `exit` comes. Like `agent wait` it returns
 `timed_out:true` after 110 seconds by default: wait again. So: `terminal send t "cargo test"`, `terminal wait t`,
 `terminal read t`.
 
 A message (`terminal send`, `agent send`, or `send-key … enter`) waits while the user has a half-typed line in that
-terminal, and goes in once he sends or clears it. After 60 seconds it fails with `busy` and nothing was sent: try
+terminal, and goes in once he sends or clears it; the app shows him that it waits. After 60 seconds it fails with `busy` and nothing was sent: try
 later, or tell him. `--force` would glue it to his line: not yours to use unless he said so.
 
 `files` and `changes` take your worktree unless `--worktree W` names another. Their paths are from that worktree's root,

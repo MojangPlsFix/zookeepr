@@ -100,6 +100,7 @@ mod file_actions;
 mod files;
 mod flows;
 mod focus;
+mod held_note;
 mod keyboard;
 mod keys;
 mod layout;

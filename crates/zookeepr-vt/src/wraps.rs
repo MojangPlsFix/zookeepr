@@ -67,6 +67,33 @@ impl Rows {
         }
     }
 
+    /// Whether a cell of row `y` shows text that was typed at a prompt. A blank does not count: a shell erases what
+    /// it takes out of the line by writing blanks over it.
+    pub fn typed(self, y: u32) -> bool {
+        (0..self.cols).any(|x| {
+            let Some(grid) = self.grid(x, y) else { return false };
+            let (mut cell, mut code): (GhosttyCell, u32) = (0, 0);
+            let mut content = GhosttyCellSemanticContent_GHOSTTY_CELL_SEMANTIC_OUTPUT;
+            // SAFETY: `grid` is a valid ref until the next mutation (none here); CODEPOINT writes a uint32_t,
+            // SEMANTIC_CONTENT a GhosttyCellSemanticContent. A cell that cannot be read stays an empty one.
+            unsafe {
+                if ghostty_grid_ref_cell(&grid, &mut cell) == GhosttyResult_GHOSTTY_SUCCESS {
+                    ghostty_cell_get(
+                        cell,
+                        GhosttyCellData_GHOSTTY_CELL_DATA_CODEPOINT,
+                        (&raw mut code).cast(),
+                    );
+                    ghostty_cell_get(
+                        cell,
+                        GhosttyCellData_GHOSTTY_CELL_DATA_SEMANTIC_CONTENT,
+                        (&raw mut content).cast(),
+                    );
+                }
+            }
+            !matches!(code, 0 | 0x20) && content == GhosttyCellSemanticContent_GHOSTTY_CELL_SEMANTIC_INPUT
+        })
+    }
+
     /// Whether the cell holds text, and which part of a wide character it is.
     fn cell(self, x: u16, y: u32) -> (bool, GhosttyCellWide) {
         let (mut cell, mut text): (GhosttyCell, bool) = (0, false);

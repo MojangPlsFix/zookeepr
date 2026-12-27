@@ -294,12 +294,16 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         h.request(9, "terminal.send", json!({"id":"t_9f2c1a00","text":"hi","force":true})),
         Action::Terminal {
             id: 9,
-            op: TermOp::Send(TerminalSend {
-                id: id.clone(),
-                text: "hi".to_owned(),
-                enter: true,
-                force: true,
-            }),
+            op: TermOp::Send(
+                TerminalSend {
+                    id: id.clone(),
+                    text: "hi".to_owned(),
+                    enter: true,
+                    force: true,
+                },
+                // The connection's own terminal, named to the user while the message waits.
+                "t_9f2c1a00".parse().ok()
+            ),
         }
     );
     assert_eq!(
