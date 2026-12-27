@@ -33,6 +33,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use zookeepr_proto::layout::Layout;
 
+use crate::PATIENCE;
 use crate::cli::Cli;
 use crate::clock::Clock;
 use crate::daemon::DaemonHandle;
@@ -468,11 +469,18 @@ impl TestHome {
     }
 
     /// SIGKILLs every PTY holder of this home: their terminals die with them (a holder crash, a reboot-like loss).
+    /// Returns once they have exited, so that the next core finds none of them.
     #[track_caller]
     pub fn kill_holders(&self) {
-        for p in self.holder_processes() {
+        let holders = self.holder_processes();
+        for p in &holders {
             procs::kill9(p.pid, p.stat.start);
             crate::journey::record("kill9_holder", serde_json::json!({"pid": p.pid}));
+        }
+        let start = Instant::now();
+        while holders.iter().any(|p| procs::alive(p.pid, p.stat.start)) {
+            assert!(start.elapsed() < PATIENCE, "a holder survives SIGKILL");
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
