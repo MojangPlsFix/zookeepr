@@ -624,7 +624,7 @@ jobs:
       contents: read
       actions: read
     env:
-      ZOOKEEPR_TEST_CAPS: taskbar
+      ZOOKEEPR_TEST_CAPS: taskbar,ssh-windows
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -638,6 +638,12 @@ jobs:
         with:
           name: test-bins-windows
           path: test-bins
+      # The runner is the Windows server that `ssh_windows` signs in to (docs/testing/E2E.md §5.3b).
+      - name: ssh-windows
+        shell: pwsh
+        run: |
+          ci/ssh-windows.ps1 "$env:RUNNER_TEMP\ssh-windows"
+          "ZOOKEEPR_TEST_SSH_WINDOWS=$env:RUNNER_TEMP\ssh-windows" >> $env:GITHUB_ENV
       - name: int
         run: ci/run-archived.sh test-bins test-int
       - name: e2e

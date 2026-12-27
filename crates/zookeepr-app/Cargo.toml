@@ -258,6 +258,12 @@ name = "ssh_remove"
 path = "tests/ssh_remove.rs"
 required-features = ["int-tests"]
 
+# A server that runs Windows (AC-SSH-92 to 94): Windows' own `sshd` on this machine (needs `target/e2e/bin`).
+[[test]]
+name = "ssh_windows"
+path = "tests/ssh_windows.rs"
+required-features = ["int-tests"]
+
 [[test]]
 name = "ssh_upload"
 path = "tests/ssh_upload.rs"
