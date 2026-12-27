@@ -536,6 +536,32 @@ impl Terminal {
         })
     }
 
+    /// A number that changes when the terminal did something after which compressing its scrollback is worthwhile
+    /// again.
+    pub fn compression_activity(&self) -> Result<u64, Error> {
+        let mut activity = 0;
+        // SAFETY: `raw` is this terminal's and `activity` a valid out pointer.
+        check("ghostty_terminal_compression_activity", unsafe {
+            ghostty_terminal_compression_activity(self.raw, &mut activity)
+        })?;
+        Ok(activity)
+    }
+
+    /// One bounded step of compressing the scrollback, which reading it undoes by itself: nothing it holds changes.
+    /// Whether another step has something to do.
+    pub fn compress_step(&mut self) -> Result<bool, Error> {
+        let mut result = GhosttyTerminalCompressionResult_GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED;
+        // SAFETY: `raw` is this terminal's, held exclusively, and `result` a valid out pointer.
+        check("ghostty_terminal_compress", unsafe {
+            ghostty_terminal_compress(
+                self.raw,
+                GhosttyTerminalCompressionMode_GHOSTTY_TERMINAL_COMPRESSION_MODE_INCREMENTAL,
+                &mut result,
+            )
+        })?;
+        Ok(result == GhosttyTerminalCompressionResult_GHOSTTY_TERMINAL_COMPRESSION_RESULT_PENDING)
+    }
+
     /// The cell at column `x`, row `y` of the active area.
     pub fn cell(&self, x: u16, y: u32) -> Result<Cell, Error> {
         let point = GhosttyPoint {

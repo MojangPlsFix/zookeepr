@@ -532,6 +532,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** DECISIONS "Pictures in the terminals" (2026-12-25)
 - **Milestone:** M5
 
+#### AC-VT-33 · The history of a quiet terminal is compressed
+- **Statement:** The history of a terminal that did nothing between two looks of the core (30 s apart) is compressed. Reading it gives back exactly what was there, and it is compressed again afterwards. A core without terminals is not woken for it.
+- **Verify:** unit
+- **Test:** `crates/zookeepr-vt/tests/history.rs::compressed_history_takes_a_fraction_and_reads_back_as_it_was`
+- **Source:** DECISIONS "The history of quiet tabs is compressed"; ROADMAP Alpha 7
+- **Milestone:** M5
+
 ---
 
 ## WSL

@@ -710,7 +710,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] A closed tab can be opened again: the last 20, at most 7 days, both numbers in the settings.
   - [ ] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
   - [ ] Programs may write to the clipboard (OSC 52), never read it.
-  - [ ] The history of quiet tabs is compressed, if a measurement shows that it pays.
+  - [x] The history of quiet tabs is compressed, if a measurement shows that it pays.
 - [ ] **Loose ends of Quit and of pictures** (the review before alpha 6, 2026-12-26):
   - [ ] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
   - [ ] A unit whose processes cannot be read counts as one without any: nothing is named, and the holder leaves.

@@ -3008,3 +3008,25 @@ or all.
   under 0.1 ms, history paints 4 to 8 times in 1 to 3 ms. A one-byte key echo grows to about 7 bytes, which the packet
   around it dwarfs. So it pays on a slow link.
 - **Not measured**: throughput and echo time over a real fast network with it on; the test containers did not answer.
+
+## The history of quiet tabs is compressed (agent, 2026-12-27)
+
+The roadmap asked for a measurement first. Built, because it pays for the core and cannot be felt.
+
+- **Memory of the core** with tabs full of history (12,000 lines of `ls -laR` in colour each), Linux, resident size:
+
+  | tabs | empty core | full | quiet |
+  |---|---|---|---|
+  | 1 | 19 MB | 27 MB | 22 MB |
+  | 10 | 19 MB | 89 MB | 30 MB |
+  | 30 | 18 MB | 224 MB | 50 MB |
+
+  History was four fifths of the core's memory at ten tabs, 6 to 8 MB a tab, and about a tenth of that compressed.
+- **The app** is not concerned: it keeps the history of at most three tabs (the visible one and two hidden), however
+  many there are. Its memory was not measured.
+- **How**: libghostty's own page compression, lossless and undone by reading, so no crate and no format of ours. The
+  core looks every 30 s; a terminal that did nothing since the last look is compressed, a step of at most about 1 ms
+  at a time (2.5 to 5 ms for a full tab). A core without terminals is not woken for it.
+- **What it costs on return**: reading a whole full history takes 1 to 5 ms longer (a paint of 10 ms became 11 ms at
+  80 columns, 4.5 ms became 10 ms at 200).
+- Not measured on Windows; where the library cannot give memory back it does nothing.
