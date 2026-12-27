@@ -52,6 +52,14 @@ impl Hub {
         focused.filter_map(|view| view.selected_worktree.clone()).collect()
     }
 
+    /// The worktrees selected in the windows that are visible, focused or not.
+    pub(crate) fn visible_worktrees(&self) -> Vec<WorktreeId> {
+        let reg = self.lock();
+        let views = reg.apps().filter_map(|app| app.view);
+        let visible = views.filter(|view| view.visible);
+        visible.filter_map(|view| view.selected_worktree.clone()).collect()
+    }
+
     /// Whether `shows` holds for the view of any app.
     pub(crate) fn any_view(&self, shows: impl Fn(&AppView) -> bool) -> bool {
         self.lock().apps().any(|app| app.view.is_some_and(&shows))

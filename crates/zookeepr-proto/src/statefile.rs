@@ -60,6 +60,8 @@ state_files! {
     EnvSnapshot = 1,
     /// `errors.json` (core) and `app-errors.json` (app): the errors kept for the user and agents.
     Errors = 1,
+    /// `notes.json`: the notes on the changes of the environment's worktrees (core).
+    Notes = 1,
 }
 
 /// One rung of the ladder: turns a document at version `from` into one at `from + 1`.

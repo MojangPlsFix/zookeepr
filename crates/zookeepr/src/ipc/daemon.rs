@@ -612,6 +612,7 @@ fn serve() -> i32 {
     info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
     // All of `files.*` and `changes.*`.
     info.features.push(zookeepr_proto::files::FILES_LIST.to_owned());
+    info.features.push(zookeepr_proto::notes::CHANGES_NOTES.to_owned());
     info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());
     info.features
         .push(zookeepr_proto::update::AGENT_SESSION_UPDATE.to_owned());
@@ -665,6 +666,7 @@ fn serve() -> i32 {
     };
     let server = started.bound;
     attach_usage(&server, &io.env, usage_json(&layout), layout.providers.claude.clone());
+    server.attach_notes(&io.env, &layout.state);
     server.tell_errors();
     register_network(&server, &layout);
     tracing::info!(

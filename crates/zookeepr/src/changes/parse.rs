@@ -10,6 +10,9 @@ pub struct Raw<'a> {
     pub status: u8,
     pub old_mode: &'a str,
     pub new_mode: &'a str,
+    /// The blobs of both sides; zeros where git did not read the file.
+    pub old_id: &'a str,
+    pub new_id: &'a str,
     pub path: &'a str,
     /// Where a renamed or copied file was.
     pub old_path: Option<&'a str>,
@@ -40,7 +43,8 @@ fn field<'a>(rest: &mut &'a str) -> Option<&'a str> {
 fn raw<'a>(rest: &mut &'a str) -> Option<Raw<'a>> {
     let mut head = field(rest)?.strip_prefix(':')?.split(' ');
     let (old_mode, new_mode) = (head.next()?, head.next()?);
-    let status = *head.nth(2)?.as_bytes().first()?;
+    let (old_id, new_id) = (head.next()?, head.next()?);
+    let status = *head.next()?.as_bytes().first()?;
     let mut path = field(rest)?;
     let mut old_path = None;
     if matches!(status, b'R' | b'C') {
@@ -51,6 +55,8 @@ fn raw<'a>(rest: &mut &'a str) -> Option<Raw<'a>> {
         status,
         old_mode,
         new_mode,
+        old_id,
+        new_id,
         path,
         old_path,
     })
@@ -107,6 +113,8 @@ mod tests {
                     status: b'M',
                     old_mode: "100644",
                     new_mode: "100644",
+                    old_id: "aaa",
+                    new_id: "0000000",
                     path: "a\nb\t:x",
                     old_path: None,
                 },
@@ -114,6 +122,8 @@ mod tests {
                     status: b'R',
                     old_mode: "100644",
                     new_mode: "100644",
+                    old_id: "bbb",
+                    new_id: "bbb",
                     path: "new name",
                     old_path: Some("1\t2\tx"),
                 },

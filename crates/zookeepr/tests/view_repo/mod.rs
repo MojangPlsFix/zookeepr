@@ -104,6 +104,14 @@ impl Repo {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
+    /// The bytes git prints in the main checkout.
+    #[track_caller]
+    pub fn bytes(&self, args: &[&str]) -> Vec<u8> {
+        let out = self.command(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        out.stdout
+    }
+
     /// git that may fail, like a merge that stops.
     pub fn try_git(&self, args: &[&str]) -> bool {
         self.command(args).output().unwrap().status.success()

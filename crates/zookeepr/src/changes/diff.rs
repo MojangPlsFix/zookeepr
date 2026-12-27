@@ -2,13 +2,16 @@
 //! moved between two of them is known. A second, coloured run says which lines moved.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{ChangeGroup, ChangeId, ChangesDiff, DiffLine, FileDiff, Hunk, LineKind};
 
+use super::ends;
 use super::parse::{self, Raw, UNMERGED};
 use super::patch::{self, Budget, Section};
-use super::{MAX_CHANGES, New, Range, read_new, runs, untracked, wrong_group};
+use super::{MAX_CHANGES, New, Range, new_stamp, read_new, runs, stamp, untracked, wrong_group};
 use crate::files::path;
 use crate::git::view::{View, succeeded};
 
@@ -18,16 +21,19 @@ const MAX_ANSWER: usize = 4 * 1024 * 1024;
 /// git's output of one run.
 const PATCH_OUTPUT: usize = 16 * 1024 * 1024;
 const MAX_CONTEXT: u32 = 1_000_000;
+/// The largest worktree file read to show the lines at a diff's ends.
+const MAX_ENDS: u64 = 8 << 20;
 
 type Found = HashMap<ChangeId, FileDiff>;
 
-fn file_diff(group: ChangeGroup, path: &str, section: Section) -> (ChangeId, FileDiff) {
+fn file_diff(group: ChangeGroup, path: &str, section: Section, stamp: Option<String>) -> (ChangeId, FileDiff) {
     let id = ChangeId {
         group,
         path: path.to_owned(),
     };
     let diff = FileDiff {
         id: id.clone(),
+        stamp: stamp.filter(|_| !section.binary && !section.hunks.is_empty()),
         hunks: section.hunks,
         binary: section.binary,
         more: section.more,
@@ -53,21 +59,66 @@ struct Patch<'a> {
     view: View<'a>,
     range: &'a Range,
     ignore_spacing: bool,
-    /// `-U<n>`.
-    context: &'a str,
+    /// How many unchanged lines stand around a change.
+    context: u32,
 }
 
 impl Patch<'_> {
     /// git's output for `paths` with `head` before the options of the comparison, and whether it was cut.
     fn run(&self, config: &[&str], head: &[&str], paths: &[&str], output: usize) -> Result<(String, bool), ErrorBody> {
+        let context = format!("-U{}", self.context);
+        let between = format!("--inter-hunk-context={}", ends::GAP);
         let mut args = head.to_vec();
-        args.extend(["-p", self.context, "--inter-hunk-context=0", "--ignore-cr-at-eol"]);
+        args.extend(["-p", &context, &between, "--ignore-cr-at-eol"]);
         if self.ignore_spacing {
             args.push("-w");
         }
         let args = self.range.command(&args, paths);
         let request = self.view.request(self.view.root, config, &args)?.max_output(output);
         succeeded("diff", self.view.call("diff", request)?)
+    }
+
+    /// Shows the one to three unchanged lines a file's diff leaves out at its ends ([`ends`]), from its new side: the
+    /// index's blobs in one call, or the worktree's files.
+    fn close_ends(&self, files: &mut [(&Raw<'_>, Section)]) -> Result<(), ErrorBody> {
+        let open: Vec<_> = files
+            .iter_mut()
+            .filter(|(record, section)| {
+                !matches!(record.status, b'D' | b'T')
+                    && !section.binary
+                    && !section.more
+                    && ends::wanted(&section.hunks, self.context)
+            })
+            .collect();
+        let close = |section: &mut Section, new: &[u8]| {
+            ends::close(&mut section.hunks, &String::from_utf8_lossy(new), self.ignore_spacing);
+        };
+        if !self.range.cached {
+            for (record, section) in open {
+                let path = Path::new(self.view.root).join(record.path);
+                if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_ENDS)
+                    && let Ok(new) = fs::read(path)
+                {
+                    close(section, &new);
+                }
+            }
+        } else if !open.is_empty() {
+            let ids: String = open.iter().flat_map(|(record, _)| [record.new_id, "\n"]).collect();
+            let request = self
+                .view
+                .request(self.view.root, &[], &["cat-file", "--batch"])?
+                .stdin(ids)
+                .keep_bytes()
+                .max_output(PATCH_OUTPUT);
+            // Cut short, the last files stay as git left them.
+            let out = self.view.call("cat-file", request)?;
+            for ((_, section), blob) in open.into_iter().zip(ends::blobs(&out.bytes)) {
+                if let Some(blob) = blob {
+                    close(section, blob);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The hunks of `paths` into `into`, under `group`.
@@ -99,7 +150,7 @@ impl Patch<'_> {
             last.more = true;
         }
         let mut sections = sections.into_iter();
-        let mut answered = 0;
+        let mut files = Vec::new();
         for record in &records.raw {
             let Some(mut section) = sections.next() else { break };
             // A file that became a link: it goes, then it comes.
@@ -110,9 +161,14 @@ impl Patch<'_> {
                 section.binary |= second.binary;
                 section.more |= second.more;
             }
-            let (id, diff) = file_diff(group, record.path, section);
+            files.push((record, section));
+        }
+        self.close_ends(&mut files)?;
+        let answered = files.len();
+        for (record, section) in files {
+            let stamped = self.range.stages().then(|| stamp(record)).flatten();
+            let (id, diff) = file_diff(group, record.path, section, stamped);
             into.insert(id, diff);
-            answered += 1;
         }
         let rest: &[Raw<'_>] = &records.raw[answered..];
         if !cut || rest.is_empty() {
@@ -132,7 +188,7 @@ impl Patch<'_> {
                 more: true,
                 ..Section::default()
             };
-            let (id, diff) = file_diff(group, record.path, section);
+            let (id, diff) = file_diff(group, record.path, section, None);
             into.insert(id, diff);
         }
         Ok(())
@@ -183,6 +239,28 @@ fn added(view: &View<'_>, path: &str, budget: &mut Budget, bytes: &mut Vec<u8>) 
     section
 }
 
+/// The ids git would give the content of the new files `paths`, its filters applied; none for a link, or for a name git
+/// cannot be handed on a line.
+fn content_ids<'a>(view: &View<'_>, paths: &'a [String]) -> Result<HashMap<&'a str, String>, ErrorBody> {
+    let files: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| {
+            !path.contains('\n')
+                && fs::symlink_metadata(Path::new(view.root).join(path)).is_ok_and(|meta| meta.is_file())
+        })
+        .collect();
+    if files.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let names: String = files.iter().flat_map(|path| [path, "\n"]).collect();
+    let request = view
+        .request(view.root, &[], &["hash-object", "--stdin-paths"])?
+        .stdin(names);
+    let (ids, _) = succeeded("hash-object", view.call("hash-object", request)?)?;
+    Ok(files.into_iter().zip(ids.lines().map(str::to_owned)).collect())
+}
+
 /// The diffs of `params.files`, in their order. A file that did not change has no hunks.
 ///
 /// # Errors
@@ -198,7 +276,7 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
             return Err(wrong_group());
         }
     }
-    let context = format!("-U{}", params.context.unwrap_or(3).min(MAX_CONTEXT));
+    let context = params.context.unwrap_or(3).min(MAX_CONTEXT);
     let mut budget = Budget {
         file: MAX_FILE,
         answer: MAX_ANSWER,
@@ -250,7 +328,7 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
             view: *view,
             range: &range,
             ignore_spacing: params.ignore_spacing,
-            context: &context,
+            context,
         };
         for paths in runs(&tracked) {
             patch.read(paths, range.group, &mut budget, &mut found)?;
@@ -264,15 +342,22 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
             }
         }
         if range.group != ChangeGroup::Staged {
+            let mut new = Vec::new();
             for paths in runs(&other) {
-                for name in untracked(view, paths)?.0 {
-                    // A folder asked for names its files, which were not asked for.
-                    if paths.contains(&name.as_str()) {
-                        let section = added(view, &name, &mut budget, &mut bytes);
-                        let (id, diff) = file_diff(range.group, &name, section);
-                        found.insert(id, diff);
-                    }
-                }
+                // A folder asked for names its files, which were not asked for.
+                let names = untracked(view, paths)?.0;
+                new.extend(names.into_iter().filter(|name| paths.contains(&name.as_str())));
+            }
+            let mut ids = if range.group == ChangeGroup::Unstaged {
+                content_ids(view, &new)?
+            } else {
+                HashMap::new()
+            };
+            for name in &new {
+                let section = added(view, name, &mut budget, &mut bytes);
+                let stamped = ids.remove(name.as_str()).map(|id| new_stamp(&id));
+                let (id, diff) = file_diff(range.group, name, section, stamped);
+                found.insert(id, diff);
             }
         }
     }
@@ -285,6 +370,7 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
                 hunks: Vec::new(),
                 binary: false,
                 more: false,
+                stamp: None,
             })
         })
         .collect())

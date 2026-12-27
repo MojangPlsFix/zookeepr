@@ -1,5 +1,5 @@
-//! The line count of a worktree's status (`+13 −6`, [`GitStatus::lines`]): only for the dirty worktree the user has
-//! selected in a focused window, the number `changes.list` against the last commit adds up to. The status is published
+//! The line count of a worktree's status (`+13 −6`, [`GitStatus::lines`]): counted only for the dirty worktree the user
+//! has selected in a focused window and kept while that window is visible, the number `changes.list` against the last commit adds up to. The status is published
 //! first; the count follows on a thread of its own, one per worktree at a time. A project whose count took too long is
 //! not counted again while this daemon runs, as a slow status scan stops listing untracked files.
 
