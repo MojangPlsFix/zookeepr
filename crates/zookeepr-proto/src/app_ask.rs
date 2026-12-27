@@ -92,6 +92,10 @@ pub enum AppOp {
     },
     /// To place `order` on the rail, 0 first → [`EnvRow`].
     EnvMove { env: String, order: u32 },
+    /// The core's alone, for `--focus`: brings the target before the user → `{"focus": `[`FocusOutcome`]`}`.
+    ///
+    /// [`FocusOutcome`]: crate::msg::FocusOutcome
+    Show(crate::msg::Activate),
     /// The command of the user's own program `name` (`[[programs]]`) → [`Program`].
     Program { name: String },
     /// Asks for zookeepr's newest release now → [`UpdateChecked`]. Nothing is installed.

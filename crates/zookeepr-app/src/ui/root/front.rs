@@ -9,6 +9,7 @@ use gpui::{Context, KeyDownEvent, Task, Window};
 use super::RootView;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::stray::{Hands, Turn};
+use crate::vm::trust::Asked;
 
 const DROPPED: &str = "This came to the front while you were typing. The keys you pressed since then were not used.";
 
@@ -21,8 +22,16 @@ pub(super) struct Front {
     /// Looks again when he may have stopped.
     timer: Option<Task<()>>,
     pub(super) hands: Hands,
+    /// What the last tab that was to come to the front did, for the command that asked.
+    pub(super) came_as: Option<Asked>,
     /// He was told that his keys go nowhere.
     pub(super) told: bool,
+}
+
+impl Front {
+    pub(super) fn is_waiting(&self) -> bool {
+        self.waits.is_some()
+    }
 }
 
 impl RootView {

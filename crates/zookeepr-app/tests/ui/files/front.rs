@@ -320,3 +320,26 @@ fn keys_are_dropped_only_when_the_terminal_came_without_him() {
         }
     }
 }
+
+/// AC-FILES-35: a command that asks for its tab is told what became of it: in front, or waiting for him to stop.
+#[test]
+fn a_command_with_focus_is_told_whether_its_tab_came() {
+    let mut repo = Repo::start(true);
+    let dir = repo.dir.to_str().expect("UTF-8").to_owned();
+    repo.home.cli(&["terminal", "new", "--cwd", &dir, "--focus"], &[]);
+    repo.app
+        .wait("a prompt", |a| a.screen().is_some_and(|s| !s.trim().is_empty()));
+    for (typing, focus) in [(false, "shown"), (true, "waits")] {
+        if typing {
+            repo.app.driver.type_text("half a li");
+        }
+        let Repo { app, home, .. } = &mut repo;
+        let answer = std::thread::scope(|scope| {
+            let asked = scope.spawn(|| home.cli(&["terminal", "new", "--cwd", &dir, "--focus"], &[]));
+            app.wait("the command's answer", |_| asked.is_finished());
+            asked.join().expect("the command")
+        });
+        assert_eq!(answer["focus"], focus, "{answer}");
+        assert_eq!(answer["focused"], !typing, "{answer}");
+    }
+}

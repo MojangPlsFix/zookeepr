@@ -208,6 +208,18 @@ pub struct ActivateResult {
     pub shown: bool,
 }
 
+/// What became of a `--focus`: the result's `focus`, when an app could say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusOutcome {
+    /// The window has the tab in front.
+    Shown,
+    /// The user types: it comes when he stops, or gets a mark when he goes on.
+    Waits,
+    /// Only a mark on its tab: something is open over the terminal, or the window may not take it.
+    Marked,
+}
+
 /// `app.view` params: what the app shows on this connection's environment (PLAN §Requests). `visible` is true
 /// only on the connection of the selected environment while the window is shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

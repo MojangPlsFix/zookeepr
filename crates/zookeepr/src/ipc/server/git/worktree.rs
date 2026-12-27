@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+use zookeepr_proto::msg::Activate;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -30,7 +31,7 @@ use crate::git::{Runner, list};
 use crate::ipc::agent_ops;
 use crate::ipc::agent_update;
 use crate::ipc::conn::{ClientQueue, encode};
-use crate::ipc::hub::{ClientId, Work};
+use crate::ipc::hub::{ClientId, Focused, Work};
 use crate::ipc::server::Shared;
 use crate::model::{PathStyle, Workspace, contains, no_worktrees, normalize};
 use crate::term::ExitWait;
@@ -152,6 +153,7 @@ impl Git {
         params: &WorktreeCreate,
         caller: &Caller,
         by: &Creator,
+        from: ClientId,
     ) -> Result<Value, ErrorBody> {
         self.settle(shared, &folders::waiting(shared, params.project.as_deref()));
         let (project, root, style) = {
@@ -202,13 +204,16 @@ impl Git {
             }
             _ => None,
         };
-        let focused = params.focus
-            && shared.hub.ask_focus(&app::focus_requested(
-                &shared.info.env.id,
-                Some(project),
-                Some(worktree.id.clone()),
-                agent_terminal.clone(),
-            ));
+        let focused = if params.focus {
+            let target = Activate {
+                project: Some(project),
+                worktree: Some(worktree.id.clone()),
+                terminal: agent_terminal.clone(),
+            };
+            shared.hub.focus(from, &shared.info.env.id, target)
+        } else {
+            Focused::default()
+        };
         value(&WorktreeCreated {
             created: made.created,
             branch_created: made.branch_created,
@@ -217,7 +222,8 @@ impl Git {
             worktree,
             agent_terminal,
             persistence: shared.info.persistence(shared.hub.live()),
-            focused,
+            focused: focused.focused,
+            focus: focused.outcome,
         })
     }
 
@@ -386,7 +392,9 @@ impl Git {
         let op_id = id.clone();
         let started = thread::Builder::new().name("zk-op".to_owned()).spawn(move || {
             let outcome = match &op {
-                LongOp::WorktreeCreate { params, caller, by } => worker.git.create(&worker, params, caller, by),
+                LongOp::WorktreeCreate { params, caller, by } => {
+                    worker.git.create(&worker, params, caller, by, client_id)
+                }
                 LongOp::WorktreeRemove { params, caller } => worker.git.remove(&worker, params, caller),
                 LongOp::AgentUpdate(params) => agent_update::update(&worker, params).and_then(|done| value(&done)),
             };

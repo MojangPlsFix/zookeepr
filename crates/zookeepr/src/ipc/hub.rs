@@ -18,6 +18,8 @@ mod apps;
 mod asks;
 mod pulse;
 
+pub(crate) use apps::Focused;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;

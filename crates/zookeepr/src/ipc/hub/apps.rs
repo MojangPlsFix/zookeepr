@@ -2,10 +2,13 @@
 //! goes to the current app; what tells something goes to every app, whichever computer it runs on.
 
 use std::sync::Arc;
+use std::time::Duration;
 
+use zookeepr_proto::app_ask::AppOp;
+use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::{ProjectId, TerminalId, WorktreeId};
-use zookeepr_proto::msg::{AppView, Display, EventBody};
+use zookeepr_proto::msg::{Activate, AppView, Display, EventBody, FocusOutcome};
 
 use super::super::conn::encode;
 use super::{ClientId, EventRef, Hub, Registry};
@@ -32,6 +35,26 @@ impl Registry {
     /// The current app connection.
     pub(super) fn app(&self) -> Option<AppConn<'_>> {
         app::current(self.apps())
+    }
+}
+
+/// How long the app has to say what became of a `--focus`.
+const SHOW_ANSWERS: Duration = Duration::from_secs(2);
+
+/// What became of a `--focus`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Focused {
+    pub focused: bool,
+    pub outcome: Option<FocusOutcome>,
+}
+
+impl Focused {
+    /// Writes it into a result.
+    pub fn write(self, value: &mut serde_json::Value) {
+        value["focused"] = self.focused.into();
+        if let Some(outcome) = self.outcome.and_then(|outcome| serde_json::to_value(outcome).ok()) {
+            value["focus"] = outcome;
+        }
     }
 }
 
@@ -139,6 +162,36 @@ impl Hub {
     pub(crate) fn ask_focus(&self, body: &EventBody) -> bool {
         let shows = self.lock().app().is_some_and(|app| app.view.is_some());
         self.to_app(body) && shows
+    }
+
+    /// Brings `target` of this environment before the user for client `from`, as `--focus` asks. The app says what
+    /// became of it; one that cannot is sent the event, and `focused` says that it was. The app's own requests are never
+    /// asked back: its connection's reader waits for this answer.
+    pub(crate) fn focus(&self, from: ClientId, env: &str, target: Activate) -> Focused {
+        let asks = (self.lock().clients.get(&from)).is_some_and(|client| client.role != Some(Role::App));
+        let op = AppOp::Show(target.clone());
+        match asks.then(|| self.ask_app(from, None, &op, SHOW_ANSWERS)) {
+            Some(Ok(value)) => {
+                let outcome = serde_json::from_value::<FocusOutcome>(value["focus"].clone()).ok();
+                Focused {
+                    focused: outcome == Some(FocusOutcome::Shown),
+                    outcome,
+                }
+            }
+            // It has the question and may still act on it.
+            Some(Err(err)) if err.code == ErrorCode::Timeout => Focused::default(),
+            _ => {
+                let Activate {
+                    project,
+                    worktree,
+                    terminal,
+                } = target;
+                Focused {
+                    focused: self.ask_focus(&app::focus_requested(env, project, worktree, terminal)),
+                    outcome: None,
+                }
+            }
+        }
     }
 
     /// Sends an app-only event to every subscribed app but `but`, under one `seq`. Returns whether any was sent it.
