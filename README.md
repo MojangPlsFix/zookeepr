@@ -182,7 +182,7 @@ On Linux: `u=https://github.com/MojangPlsFix/zookeepr/releases/latest/download; 
 zip against `SHA256SUMS`. **Where Smart App Control is on, Windows usually blocks zookeepr**, also when you install it with the
 command above. It is on or off under Windows Security › App & browser control, and only on some PCs with Windows 11. It has no exception
 for a single app. The rules of a company can block zookeepr too. The installer tries the programs first: when Windows blocks one,
-it says so and installs nothing (from the release after 0.1.0-alpha.6).
+it says so and installs nothing (since 0.1.0-alpha.7).
 
 **Uninstall** from Settings › Apps › Installed apps › zookeepr › Uninstall. It stops zookeepr and the terminals it keeps running, removes the setup it added to your agents (session hooks and skills, also in WSL; a skill you edited stays), the shortcut, the `PATH` entry and the start-at-login entry, and then asks "Also delete settings and history?" (No keeps them). The same from a terminal: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall` (add `-Purge` to delete your settings and saved state without asking; a folder of yours that holds them keeps your other files).
 
@@ -308,7 +308,7 @@ Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shi
 ```toml
 [keys]
 "palette.open" = "Ctrl+Shift+K"
-"session.goto" = "Ctrl+Shift+G"
+"session.goto" = "Ctrl+Shift+J"
 "zoom.out"     = "none"          # gives Ctrl+- back to the program
 "edit.paste"   = "Ctrl+Shift+V"  # gives Ctrl+V (^V) back to the program, keeps Ctrl+Shift+V
 ```
