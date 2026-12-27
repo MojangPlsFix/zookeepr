@@ -145,12 +145,12 @@ impl FilesList {
         cx.notify();
     }
 
-    /// Whether the keyboard is anywhere in it.
     /// Whether he writes in the field that finds a file.
     pub fn is_finding(&self, window: &Window, cx: &App) -> bool {
         self.find.focus_handle(cx).is_focused(window)
     }
 
+    /// Whether the keyboard is anywhere in it.
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         let own = [
             &self.focus,
