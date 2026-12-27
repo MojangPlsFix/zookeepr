@@ -324,7 +324,11 @@ impl FilesPage {
             .text_size(small)
             .text_color(theme::MUTED)
             .child(told.clone());
-        let label = format!("Comment by {name}, {told}: {}", note.text);
+        let by = match note.author {
+            Author::Command { .. } => COMMAND.to_lowercase().into(),
+            _ => name,
+        };
+        let label = format!("Comment by {by}, {told}: {}", note.text);
         let turns = of.clone();
         let frame = frame.role(Role::Comment).aria_label(label).on_click(cx.listener(
             move |this, _: &ClickEvent, window, cx| {

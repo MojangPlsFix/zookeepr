@@ -612,8 +612,14 @@ impl Files {
         self.want_list(now);
     }
 
-    /// Takes `paths` into the next commit, or out of it.
-    pub fn stage(&mut self, paths: Vec<String>, stage: bool) {
+    /// Takes `paths` into the next commit, or out of it, but for those in conflict: git would take the marks in them for
+    /// the resolved file. Returned is what the user has to be told when nothing else is among them.
+    pub fn stage(&mut self, mut paths: Vec<String>, stage: bool) -> Option<&'static str> {
+        let asked = paths.len();
+        paths.retain(|path| !self.list.conflicted(path));
+        if paths.is_empty() && asked > 0 {
+            return Some(super::block::CONFLICT);
+        }
         if self.live && !paths.is_empty() {
             self.ask(Call::Stage {
                 paths,
@@ -621,6 +627,7 @@ impl Files {
                 part: None,
             });
         }
+        None
     }
 
     /// As [`Files::stage`], some lines of a file.

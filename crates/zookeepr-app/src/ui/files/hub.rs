@@ -168,6 +168,13 @@ impl Hub {
         result
     }
 
+    /// Takes `paths` into the next commit, or out of it.
+    pub fn stage(&mut self, paths: Vec<String>, stage: bool, cx: &mut Context<Self>) {
+        if let Some(why) = self.act(cx, |files, _| files.stage(paths, stage)) {
+            cx.emit(HubEvent::Say(why.to_owned()));
+        }
+    }
+
     /// Changes how the page's view is laid out, in the frame that draws it, and asks for what came near by that.
     pub fn lay_out(&mut self, cx: &mut Context<Self>, act: impl FnOnce(&mut CodeView)) {
         if let Some(view) = self.files.view_mut() {
