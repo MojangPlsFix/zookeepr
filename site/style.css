@@ -304,7 +304,7 @@ p { margin: 0; }
 .c h3 a:hover { text-decoration: underline; }
 .c p { margin-top: 12px; color: var(--muted); font-size: 15px; }
 .c p strong { color: var(--fg); font-weight: 500; }
-.c .thanks { font-size: 13px; color: var(--fg); }
+.c .is { color: var(--fg-strong); }
 .hats { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
 
 /* footer */
