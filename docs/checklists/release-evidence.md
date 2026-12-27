@@ -93,6 +93,13 @@ Windows sets it; the real app, driven by mouse and keyboard; a second client ove
 - **Work:** completion, project, worktree, files, changes, a pasted picture and a pasted file with an awkward name, the keys of a German keyboard.
 - **Default shell** `cmd`, Windows PowerShell and Git's bash. **Defender** with that day's signatures found nothing.
 - **Removal:** nothing of zookeepr was left in the profile; where it was installed it stayed, and the window said why.
-- **Smart App Control switched on blocks zookeepr** on a PC that did not know it yet, as our programs are not signed. The window says so now.
+- **Smart App Control switched on blocks zookeepr**, as our programs are not signed. Over SSH the window says so. With the README's command on a
+  Windows that never had zookeepr: the script itself runs; then Windows refuses `zookeepr-app.exe`, or lets it pass and refuses its `ghostty-vt.dll`
+  (box "Bad Image", 0xc0e90002), or `zookeepr.exe`; event 3077 names each. The same for the released alpha 6 and for a build of that day.
+  The installer of alpha 6 ends with "installed" and, in the case of the DLL, "started"; the new one tries both programs first, names the reason and
+  leaves nothing behind.
+- **How to test that:** "On" in the registry is not enough. The state may say On while Windows still lets every program pass, also for a minute after a
+  restart. A run counts only when a small program compiled on the spot is blocked right before it. What made it so: current signatures,
+  `MpCmdRun -RemoveDefinitions -DynamicSignatures`, `VerifiedAndReputablePolicyState` 1, restart. `CI\TestFlags` 0x300 logs what passes (3090).
 
 Not seen: a Microsoft account, real sleep (that machine has none), Wi-Fi, dragging a file with the mouse, a real agent with a login.
