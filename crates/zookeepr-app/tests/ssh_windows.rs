@@ -1,0 +1,374 @@
+//! A server that runs Windows (`docs/spikes/g-win-server.md`): the app's own code and a real core against Windows' own `sshd`
+//! on this machine, which `ci/ssh-windows.ps1` prepared (capability `ssh-windows`, testing/E2E.md §5.3b). Every test has a
+//! folder of its own in the profile of the user it signs in as.
+#![cfg(windows)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+use serde_json::{Value, json};
+use zookeepr_app::conn::{Before, Inbox, Item, Launch, Link};
+use zookeepr_app::ssh_deploy::Ssh;
+use zookeepr_app::vm::server::{Destination, End, Server};
+use zookeepr_app::wsl_deploy;
+use zookeepr_proto::handshake::Welcome;
+use zookeepr_proto::model::ServerKey;
+use zookeepr_proto::msg::{DaemonMsg, Reply};
+use zookeepr_testkit::{PATIENCE, bin_dir, eventually, skip_without};
+
+const PLAIN: &str = "plain";
+const ADMIN: &str = "admin";
+
+/// One folder of a user there; the core in it is stopped at the end.
+struct Pc {
+    config: PathBuf,
+    login: &'static str,
+    /// Below the user's home; empty: where zookeepr belongs.
+    root: String,
+    /// The app was connected there before and only connects again.
+    known: bool,
+    /// Stands for the program for Linux, which goes nowhere.
+    linux: PathBuf,
+    /// The folder of the program for Windows.
+    program: PathBuf,
+}
+
+impl Pc {
+    fn new(login: &'static str, case: &str) -> Option<Pc> {
+        let config = PathBuf::from(std::env::var_os("ZOOKEEPR_TEST_SSH_WINDOWS")?).join("config");
+        let linux = std::env::temp_dir().join(format!("zk-linux-{}-{case}", std::process::id()));
+        std::fs::write(&linux, "linux").expect("a stand-in");
+        Some(Pc {
+            config,
+            login,
+            root: format!(".zookeepr-home/zt{}{case}", std::process::id()),
+            known: false,
+            linux,
+            program: bin_dir(),
+        })
+    }
+
+    fn launch(&self) -> Launch {
+        let server = Server {
+            key: ServerKey::new("pc").expect("a key"),
+            destination: Destination::new(self.login).expect("a destination"),
+            name: None,
+        };
+        let mut launch = Launch::server(&server, false);
+        let Some(Before::Server(ssh)) = launch.deploy.as_mut() else {
+            panic!("a server's launch: {launch:?}")
+        };
+        *ssh = Ssh {
+            options: vec!["-F".into(), self.config.clone().into()],
+            bundle: self.linux.clone(),
+            windows: Some(self.program.join("zookeepr.exe")),
+            root: self.root.clone(),
+            isolated: !self.root.is_empty(),
+            known: self.known,
+            ..ssh.clone()
+        };
+        launch
+    }
+
+    /// Its folder, as this elevated test sees it.
+    fn home(&self) -> PathBuf {
+        let user = PathBuf::from(format!(r"C:\Users\zk{}", self.login));
+        user.join(match self.root.as_str() {
+            "" => r"AppData\Local\zookeepr".to_owned(),
+            root => root.replace('/', "\\"),
+        })
+    }
+
+    fn core_names(&self) -> Vec<String> {
+        names(&self.home().join("core"))
+    }
+
+    /// `zookeepr.exe`'s folder there.
+    fn key(&self) -> String {
+        let program = self.program.join("zookeepr.exe");
+        wsl_deploy::bundle(&program).expect("hash the program").key
+    }
+
+    fn connect(&self) -> App {
+        App::connect(&self.launch()).unwrap_or_else(|end| panic!("{end:?}"))
+    }
+}
+
+impl Drop for Pc {
+    fn drop(&mut self) {
+        self.known = false;
+        if self.home().join("run").exists()
+            && let Ok(mut app) = App::connect(&self.launch())
+        {
+            app.stop();
+        }
+        let _ = std::fs::remove_file(&self.linux);
+    }
+}
+
+macro_rules! pc {
+    ($login:expr, $case:expr) => {
+        match Pc::new($login, $case) {
+            Some(pc) => pc,
+            None => return skip_without("ssh-windows", "ZOOKEEPR_TEST_SSH_WINDOWS names no Windows server"),
+        }
+    };
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A connection with a core that answered.
+struct App {
+    link: Link,
+    inbox: Inbox,
+    installing: Vec<u8>,
+    welcome: Box<Welcome>,
+    next: u64,
+}
+
+impl App {
+    fn connect(launch: &Launch) -> Result<App, End> {
+        let start = Instant::now();
+        let inbox = Inbox::default();
+        let link = Link::spawn(launch, &inbox, 0, 1).expect("start the link");
+        link.wire.hello_app("ssh:pc");
+        let mut installing = Vec::new();
+        loop {
+            assert!(start.elapsed() < PATIENCE, "no welcome after {installing:?}");
+            for incoming in inbox.drain() {
+                match incoming.item {
+                    Item::Installing(percent) => installing.push(percent),
+                    Item::Why(end) => return Err(end),
+                    Item::Msg(DaemonMsg::Welcome(welcome)) => {
+                        eprintln!("welcome after {:?}", start.elapsed());
+                        return Ok(App {
+                            link,
+                            inbox,
+                            installing,
+                            welcome,
+                            next: 1,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        self.link.wire.request(self.next, method, params);
+        let start = Instant::now();
+        loop {
+            for incoming in self.inbox.drain() {
+                match incoming.item {
+                    Item::Msg(DaemonMsg::Response(answer)) if answer.id == self.next => match answer.reply {
+                        Reply::Ok(result) => return result,
+                        other => panic!("{method}: {other:?}"),
+                    },
+                    Item::Ended(why) => panic!("{method}: the link ended: {why}"),
+                    _ => {}
+                }
+            }
+            assert!(start.elapsed() < PATIENCE, "no answer to {method}");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// A terminal that runs `argv` in the user's folder there; its id.
+    fn run(&mut self, pc: &Pc, argv: &[&str]) -> String {
+        let cwd = pc.home();
+        self.ask("project.add", json!({"path": cwd, "folder": true}));
+        let created = self.ask("terminal.new", json!({"cwd": cwd, "argv": argv}));
+        created["id"].as_str().expect("an id").to_owned()
+    }
+
+    fn stop(&mut self) {
+        self.link.wire.request(0, "core.stop", json!({"force": true}));
+        eventually("the core to end", PATIENCE, || {
+            self.inbox
+                .drain()
+                .into_iter()
+                .any(|incoming| matches!(incoming.item, Item::Ended(_)))
+        });
+    }
+}
+
+/// AC-SSH-93: installed once and whole, and the core and what runs in it outlive the connection.
+#[test]
+fn a_windows_pc_gets_the_program_once_and_keeps_what_runs() {
+    let pc = pc!(PLAIN, "a");
+    let mut app = pc.connect();
+    assert_eq!((app.installing.first(), app.installing.last()), (Some(&0), Some(&100)));
+    assert_eq!(pc.core_names(), [pc.key().as_str(), "newest"]);
+    let terminal = app.run(&pc, &["ping", "-n", "900", "127.0.0.1"]);
+    let pid = app.welcome.pid;
+    drop(app);
+
+    let mut again = pc.connect();
+    assert_eq!(again.installing, [0; 0], "nothing is sent again");
+    assert_eq!(again.welcome.pid, pid, "the same core");
+    let listed = again.ask("terminal.list", json!({}));
+    let kept = listed
+        .as_array()
+        .and_then(|all| all.iter().find(|t| t["id"] == json!(terminal)));
+    assert_eq!(kept.map(|t| &t["running"]), Some(&json!(true)), "{listed}");
+    again.ask("terminal.close", json!({"id": terminal, "force": true}));
+}
+
+/// AC-SSH-93: a program that arrives damaged, or whose connection breaks, never gets its place.
+#[test]
+fn a_damaged_or_cut_program_gets_no_place() {
+    let mut pc = pc!(PLAIN, "b");
+    // The hashes are read once, so a byte that changes afterwards is one that changed on its way.
+    let program = pc.linux.with_extension("program");
+    copy_program(&pc.program, &program);
+    pc.program = program.clone();
+    let other = format!("{}x", pc.root);
+    let root = std::mem::replace(&mut pc.root, other);
+    pc.connect().stop();
+    pc.root = root;
+    let library = program.join("ghostty-vt.dll");
+    let mut bytes = std::fs::read(&library).expect("the library");
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    std::fs::write(&library, &bytes).expect("a flipped bit");
+    let Err(End::NotInstalled(why)) = App::connect(&pc.launch()) else {
+        panic!("damaged, yet connected")
+    };
+    assert!(why.contains("damaged"), "{why}");
+    assert_eq!(pc.core_names(), [""; 0]);
+    bytes[middle] ^= 1;
+    std::fs::write(&library, &bytes).expect("the library again");
+
+    let inbox = Inbox::default();
+    let link = Link::spawn(&pc.launch(), &inbox, 0, 1).expect("start the link");
+    eventually("a part of the program", PATIENCE, || {
+        let mut items = inbox.drain().into_iter().map(|incoming| incoming.item);
+        items.any(|item| matches!(item, Item::Installing(percent) if percent >= 5))
+    });
+    drop(link);
+    assert!(!pc.home().join("core").join(pc.key()).exists());
+    let mut app = pc.connect();
+    assert_eq!(app.installing.last(), Some(&100));
+    app.stop();
+
+    // Damaged where it lies: sent again. Windows lets go of it a moment after the last program ended.
+    let installed = pc.home().join("core").join(pc.key()).join("ghostty-vt.dll");
+    eventually("the stopped program to be free", PATIENCE, || {
+        std::fs::write(&installed, "junk").is_ok()
+    });
+    assert_eq!(pc.connect().installing.last(), Some(&100));
+    assert_eq!(std::fs::read(&installed).expect("the library there"), bytes);
+    drop(pc);
+    let _ = std::fs::remove_dir_all(program);
+}
+
+fn copy_program(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to.join("conpty/x64")).expect("a folder");
+    for file in [
+        "zookeepr.exe",
+        "ghostty-vt.dll",
+        "conpty/conpty.dll",
+        "conpty/x64/OpenConsole.exe",
+    ] {
+        std::fs::copy(from.join(file), to.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+    }
+}
+
+/// AC-SSH-93: without a test's folder of its own it goes where an installed zookeepr has its copies, too.
+#[test]
+fn it_goes_into_the_users_own_programs() {
+    let mut pc = pc!(PLAIN, "e");
+    pc.root = String::new();
+    let mut app = pc.connect();
+    assert_eq!(pc.core_names(), [pc.key().as_str(), "newest"]);
+    app.stop();
+}
+
+/// AC-SSH-83, AC-SSH-25: what was removed there stays away until the user connects, and an older app runs the newer program.
+#[test]
+fn a_removed_program_stays_away_and_a_newer_one_stays() {
+    let mut pc = pc!(PLAIN, "f");
+    pc.known = true;
+    assert_eq!(App::connect(&pc.launch()).err(), Some(End::Gone));
+    assert!(!pc.home().exists());
+    pc.known = false;
+    pc.connect().stop();
+
+    let newer = pc.key();
+    let core = pc.home().join("core");
+    std::fs::write(core.join("newest"), format!("999999999999999999 {newer}\n")).expect("a newer version");
+    let program = pc.linux.with_extension("older");
+    copy_program(&pc.program, &program);
+    pc.program = program.clone();
+    let mut exe = std::fs::read(program.join("zookeepr.exe")).expect("the program");
+    exe.push(0);
+    std::fs::write(program.join("zookeepr.exe"), exe).expect("another build");
+    let mut app = pc.connect();
+    assert_eq!(app.installing, [0; 0]);
+    assert_eq!(pc.core_names(), [newer.as_str(), "newest"]);
+    app.stop();
+    let _ = std::fs::remove_dir_all(program);
+}
+
+/// AC-SSH-92: whatever shell `sshd` starts there. The setting is the machine's, so this is one test.
+#[test]
+fn every_default_shell_takes_the_command() {
+    let pc = pc!(PLAIN, "c");
+    const KEY: &str = r"HKLM\SOFTWARE\OpenSSH";
+    let reg = |args: &[&str]| Command::new("reg").args(args).output().expect("reg").status.success();
+    let shells = [
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        r"C:\Program Files\PowerShell\7\pwsh.exe",
+        r"C:\Program Files\Git\bin\bash.exe",
+    ];
+    let mut failed = Vec::new();
+    for shell in shells {
+        assert!(Path::new(shell).is_file(), "{shell}");
+        assert!(reg(&["add", KEY, "/v", "DefaultShell", "/d", shell, "/f"]));
+        if let Err(end) = App::connect(&pc.launch()) {
+            failed.push((shell, end));
+        }
+    }
+    assert!(reg(&["delete", KEY, "/v", "DefaultShell", "/f"]));
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// AC-SSH-94: an administrator's login over SSH has all his rights. The core it starts has none of them, nor has what runs in
+/// it, and the next such login finds that core.
+#[test]
+fn a_core_never_runs_with_administrator_rights() {
+    let pc = pc!(ADMIN, "d");
+    let mut app = pc.connect();
+    let pid = app.welcome.pid;
+    // The integrity level: 8192 is any program's, 12288 an administrator's.
+    let levels = "whoami /groups | findstr S-1-16- & ping -n 900 127.0.0.1 >nul";
+    let terminal = app.run(&pc, &["cmd", "/c", levels]);
+    let mut text = String::new();
+    eventually("the groups of a program in it", PATIENCE, || {
+        text = app.ask("terminal.read", json!({"id": terminal})).to_string();
+        text.contains("S-1-16-")
+    });
+    assert!(text.contains("S-1-16-8192"), "{text}");
+    drop(app);
+
+    let mut again = pc.connect();
+    assert_eq!(again.welcome.pid, pid, "the same core");
+    // One that starts now, for a login with all rights.
+    let terminal = again.run(&pc, &["cmd", "/c", "net session & ping -n 900 127.0.0.1 >nul"]);
+    eventually("the answer to what only an administrator may ask", PATIENCE, || {
+        let text = again.ask("terminal.read", json!({"id": terminal})).to_string();
+        // `net` answers in the system's language; the number of the error is the same in all.
+        text.contains("System error 5")
+    });
+}

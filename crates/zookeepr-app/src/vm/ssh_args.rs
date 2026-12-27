@@ -29,21 +29,33 @@ impl SshVersion {
     }
 }
 
+/// How much `ssh` says. Why it failed is read from its messages (`ssh_end.rs`), so never less than this.
+const INFO: &str = "LogLevel=INFO";
+/// This also names the server's SSH program, before the sign-in (`ssh_windows.rs`).
+const NAMES_SERVER: &str = "LogLevel=DEBUG1";
+
 /// The arguments that run `command` on `destination`. Unless `asking`, `ssh` fails where it would need an answer.
 pub fn args(version: SshVersion, destination: &Destination, asking: bool, command: &str) -> Vec<String> {
-    let mut args = options(version, destination, asking);
+    let mut args = options(version, destination, asking, INFO);
+    args.push(command.to_owned());
+    args
+}
+
+/// [`args`] for an `ssh` that also says what the server is.
+pub fn connect_args(version: SshVersion, destination: &Destination, asking: bool, command: &str) -> Vec<String> {
+    let mut args = options(version, destination, asking, NAMES_SERVER);
     args.push(command.to_owned());
     args
 }
 
 /// The arguments that print what `ssh` makes of the user's config for `destination`, without connecting.
 pub fn config_args(version: SshVersion, destination: &Destination) -> Vec<String> {
-    let mut args = options(version, destination, false);
+    let mut args = options(version, destination, false, INFO);
     args.insert(0, "-G".to_owned());
     args
 }
 
-fn options(version: SshVersion, destination: &Destination, asking: bool) -> Vec<String> {
+fn options(version: SshVersion, destination: &Destination, asking: bool, level: &'static str) -> Vec<String> {
     let mut options = vec![
         "ClearAllForwardings=yes",
         "RemoteCommand=none",
@@ -55,8 +67,7 @@ fn options(version: SshVersion, destination: &Destination, asking: bool) -> Vec<
         "ServerAliveInterval=6",
         "ServerAliveCountMax=2",
         "ConnectTimeout=15",
-        // Why it failed is read from its messages (`ssh_end.rs`): not fewer, and not the debug ones either.
-        "LogLevel=INFO",
+        level,
     ];
     if version >= SESSION_OPTIONS {
         options.extend(UNSET);
@@ -116,7 +127,9 @@ mod tests {
     fn nothing_is_forwarded_and_only_a_click_may_ask() {
         let to = Destination::new("dev@build.example").unwrap();
         for asking in [false, true] {
-            let args = args(SshVersion(9, 5), &to, asking, "exec x");
+            let args = connect_args(SshVersion(9, 5), &to, asking, "exec x");
+            let quiet = super::args(SshVersion(9, 5), &to, asking, "exec x");
+            assert!(set(&args).contains(&"LogLevel=DEBUG1") && set(&quiet).contains(&"LogLevel=INFO"));
             assert!(args.iter().any(|a| a == "-a") && args.iter().any(|a| a == "-x"));
             let set = set(&args);
             assert!(

@@ -60,7 +60,11 @@ mod windows_file;
 #[cfg(windows)]
 mod windows_socket;
 #[cfg(windows)]
+mod windows_start;
+#[cfg(windows)]
 pub use windows_file::*;
+#[cfg(windows)]
+pub use windows_start::*;
 #[cfg(windows)]
 mod tree_windows;
 #[cfg(windows)]
