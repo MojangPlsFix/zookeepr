@@ -13,6 +13,8 @@ pub const LEAD: f32 = 16.0;
 pub const LEAD_GAP: f32 = 4.0;
 pub const PADDING: f32 = 12.0;
 pub const INDENT: f32 = 16.0;
+/// The dot of a folder with changes inside.
+pub const DOT: f32 = 4.0;
 pub const SMALL_TEXT: f32 = 12.0;
 pub const ICON: f32 = 14.0;
 pub const ICON_SMALL: f32 = 12.0;

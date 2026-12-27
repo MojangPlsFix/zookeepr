@@ -1,5 +1,5 @@
 //! What comes to the front on a command's word or by itself and not by the user's hand: a tab, a page of the files, a
-//! question. It waits until he stops typing ([`crate::vm::stray`]). A terminal that came amid his typing all the same drops the
+//! question. While something of his is open there it only leaves a sign. Else it waits until he stops typing ([`crate::vm::stray`]). A terminal that came amid his typing all the same drops the
 //! rest of it, and he is told.
 
 use std::time::Instant;
@@ -40,6 +40,10 @@ impl RootView {
         let Some((come, since)) = self.front.waits.take() else {
             return;
         };
+        if self.is_his(window, cx) {
+            come(self, false, window, cx);
+            return;
+        }
         match self.front.hands.turn(since, now) {
             Turn::Wait => {
                 self.front.waits = Some((come, since));
@@ -50,9 +54,20 @@ impl RootView {
         }
     }
 
+    /// Whether something of his is open over the terminal, or he writes beside it: a command does not take that away, however
+    /// long he thinks.
+    fn is_his(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.covered()
+            || self.overlay_focus(cx).is_some()
+            || self.finding(window, cx)
+            || self.files.page.read(cx).writes(window, cx)
+            || self.files.list.read(cx).is_finding(window, cx)
+            || self.projects.read(cx).filter_focused(window, cx)
+    }
+
     /// Whether something that opens by itself has to wait because the user types; it is then looked at again.
     pub(super) fn is_typing(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let typing = self.front.hands.rest(cx.background_executor().now()).is_some();
+        let typing = self.front.hands.busy(cx.background_executor().now()).is_some();
         if typing {
             self.look_again(window, cx);
         }
@@ -98,7 +113,7 @@ impl RootView {
         let active = self.active_tab().zip(self.session.as_ref());
         let deaf = active.is_some_and(|(id, s)| s.mirrors.is_focused(id, window, cx) && s.mirrors.is_deaf(id, cx));
         if deaf && !(m.control || m.alt || m.platform) && !std::mem::replace(&mut self.front.told, true) {
-            self.notice = Some(Notice::new(NoticeKind::Done, DROPPED.to_owned()));
+            self.notice = Some(Notice::new(NoticeKind::Info, DROPPED.to_owned()));
             cx.notify();
         }
     }

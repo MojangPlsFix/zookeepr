@@ -231,7 +231,7 @@ fn ac_key_07_b_edit_modal_returns_to_the_terminal() {
 }
 
 /// The core's `foreground` program of terminal `tab` (`zookeepr terminal list`).
-fn foreground(home: &Home, tab: &str) -> Option<String> {
+pub(crate) fn foreground(home: &Home, tab: &str) -> Option<String> {
     let out = untimed(|| {
         std::process::Command::new(crate::harness::zookeepr_bin())
             .args(["terminal", "list"])
@@ -612,8 +612,8 @@ fn ac_modal_29_d_overlays_take_the_mouse() {
     );
 }
 
-/// AC-MODAL-29 (derived): a dialog belongs to the session it was opened in. When the visible tab changes under it
-/// (`zookeepr terminal new --focus`) or its tab closes, it closes as Cancel and sends nothing.
+/// AC-MODAL-29 (derived): a dialog belongs to the session it was opened in. A command (`zookeepr terminal new --focus`)
+/// changes neither; when its tab closes, it closes as Cancel and sends nothing.
 #[test]
 fn ac_modal_29_e_a_session_switch_cancels_the_dialog() {
     case(
@@ -630,14 +630,10 @@ fn ac_modal_29_e_a_session_switch_cancels_the_dialog() {
             let work = crate::conn::add_work_project(&home.env());
             app.driver.advance(std::time::Duration::from_secs(2));
             cli(&home, &["terminal", "new", "--focus", "--cwd", &work]);
-            app.wait("the focused new tab", |a| {
-                a.read(|r, _| r.active_tab().is_some_and(|id| id != tab))
-            });
-            assert!(!dialog_open(&mut app), "the switch closed the dialog");
-            assert!(app.read(|r, cx| r.tab_ids(cx)).contains(&tab), "Cancel: the tab stays");
-            // Back on the busy tab, its dialog goes when the tab closes under it.
-            app.driver.click(&format!("tabs.tab:{tab}"));
-            ask_close(&mut app);
+            app.wait("the new tab", |a| a.read(|r, cx| r.tab_ids(cx).len() == 2));
+            app.driver.advance(std::time::Duration::from_secs(2));
+            assert!(dialog_open(&mut app), "the question stays");
+            assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)).as_ref(), Some(&tab));
             cli(&home, &["terminal", "close", &tab]);
             app.wait("the closed tab", |a| !a.read(|r, cx| r.tab_ids(cx)).contains(&tab));
             assert!(!dialog_open(&mut app), "the dialog went with its tab");

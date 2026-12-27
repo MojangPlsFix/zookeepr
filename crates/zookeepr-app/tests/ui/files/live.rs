@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{Value, json};
+use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::files::state::Page;
 use zookeepr_proto::msg::Settings;
 
@@ -92,7 +93,12 @@ impl Repo {
         repo
     }
 
-    pub(super) fn start_in(mut home: Home, repository: bool) -> Repo {
+    pub(super) fn start_in(home: Home, repository: bool) -> Repo {
+        Repo::start_as(home, repository, None)
+    }
+
+    /// [`Repo::start_in`] in an app with settings.
+    pub(super) fn start_as(mut home: Home, repository: bool, config: Option<AppConfig>) -> Repo {
         let dir = home.root.join("fakehome").join("work");
         std::fs::create_dir_all(dir.join("src")).expect("the folder");
         let write = |name: &str, text: String| std::fs::write(dir.join(name), text).expect("a file");
@@ -108,7 +114,7 @@ impl Repo {
         } else {
             &["--folder"]
         };
-        let mut app = App::open(&home);
+        let mut app = App::open_with_config(&home, config);
         app.connected(&mut home);
         let path = dir.to_str().expect("UTF-8").to_owned();
         let args: Vec<&str> = ["project", "add"]

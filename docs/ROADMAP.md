@@ -783,6 +783,10 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A folder of more than 50,000 entries shows a part of them in the order the disk gives, and says that more are not shown.
   - The page of a worktree deleted on disk shows its last changes until the next look at it, about 45 s; staging there is refused.
   - After a crash of the core a half-typed line is forgotten, so a message can join it; a clean restart keeps it.
+  - The number in the strip can lag behind the list by up to 20 s after changes made outside, and the list shows a file as staged for some seconds
+    after a `git reset` elsewhere: nothing watches the files, both are looked at again.
+  - `Add server` shows the server in the rail before its checks have passed; Cancel takes it out again.
+  - A `SIGTERM` to the app reads as "did not close normally" at its next start.
   - The tab of the changes or of a file is not there again after a restart of the app.
   - A link in a repository that leads out of it shows what it leads to, as every editor does; the core reads it with the user's own rights.
   - Text of a comment that was not saved is gone after a restart of the app, and after nine other worktrees.
@@ -790,6 +794,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - No test feeds the holder's log time to `errors::prepare`: it hands it on to `Keeper::keep`, and the service is process-wide.
   - Windows PCs as servers (security review, 2026-12-27): an older app at that PC's desktop starts its own core where none runs, also when a
     newer one from outside ran before. It refuses the newer state and touches nothing.
+  - Smart App Control, where it is switched on, blocks zookeepr on a Windows PC, the app as well as the core: only signed releases change that.
   - Removing zookeepr from a PC takes one that runs from an unzipped folder along: nothing there tells it from what an app brought.
   - The setup for a Windows PC, confirmed with another person's password, prepares that administrator's account, and names it at its end.
   - A Windows server that says it is Linux between a completion and Enter gets a typed drive path sent to this computer's core: a local folder,
