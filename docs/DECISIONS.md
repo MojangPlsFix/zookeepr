@@ -3071,3 +3071,11 @@ speed", AC-BUILD-25.)
   match arm deleted) costs 4 %.
 - **What would change this**: a missed mutant in the two thirds of a week that let a real bug through.
 
+## Majors that stay out (agent, 2026-12-27)
+
+- **A new major is not taken for its number.** It stays out if the tree would then hold a second version of the crate, or if a program grows by
+  it. The reason stands in `ci/deps-held.toml`; `just deps-check` lists it beside the version and says when an entry holds nothing back.
+- Out for this: `jiff` 1, `windows` 0.101, `x11rb` 0.14 (GPUI 0.3.0 uses the older line of each) and `zbus` 6 (accesskit, ashpd and atspi
+  use 5). They come with the next GPUI.
+- In: `miniz_oxide` 0.9 and `windows-sys` 0.101, whose lines were in the tree already. Their older lines stay for `png` and for `rustix`
+  and others.
