@@ -26,6 +26,29 @@ pub enum Arg {
     Skipped,
 }
 
+/// The options that take access away. One that cannot be repeated whole ([`keep`]) leaves no resume at all: the agent
+/// would come back with more access than the user gave it.
+const RESTRICTS: [&str; 10] = [
+    "--disallowedTools",
+    "--disallowed-tools",
+    "--tools",
+    "-t",
+    "-xt",
+    "--exclude-tools",
+    "--sandbox",
+    "-s",
+    "--ask-for-approval",
+    "-a",
+];
+
+/// What [`keep`] returns in place of the options then: it says so again when filtered again.
+pub const RESTRICTION_LOST: &str = "--zookeepr-restriction-lost";
+
+/// Whether `options` are of an agent that must not be resumed by itself.
+pub fn restriction_lost(options: &[String]) -> bool {
+    options.first().is_some_and(|first| first == RESTRICTION_LOST)
+}
+
 /// The most arguments that come back, and the longest of them.
 const MAX_ARGS: usize = 32;
 const MAX_VALUE: usize = 1024;
@@ -152,6 +175,10 @@ fn kept(arg: Arg, value: &str, is_dir: &dyn Fn(&str) -> bool) -> bool {
 pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) -> Vec<String> {
     let table = harness.spec().options;
     let kind = |flag: &str| table.iter().find(|(name, _)| *name == flag).map(|(_, arg)| *arg);
+    let lost = || vec![RESTRICTION_LOST.to_owned()];
+    if restriction_lost(args) {
+        return lost();
+    }
     let mut out: Vec<String> = Vec::new();
     let mut at = 0;
     while let Some(token) = args.get(at) {
@@ -184,13 +211,19 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
             (_, Some(value)) => {
                 if kept(arg, value, is_dir) && room(&out, 1) {
                     out.push(token.clone());
+                } else if RESTRICTS.contains(&flag) {
+                    return lost();
                 }
             }
             (Arg::Names | Arg::Folders, None) => {
                 let values = args[at..].iter().take_while(|value| !value.starts_with('-'));
                 let taken = values.clone().count();
                 let values: Vec<&String> = values.filter(|value| kept(arg, value, is_dir)).collect();
-                if !values.is_empty() && room(&out, values.len() + 1) {
+                let fits = !values.is_empty() && room(&out, values.len() + 1);
+                if RESTRICTS.contains(&flag) && (!fits || values.len() < taken) {
+                    return lost();
+                }
+                if fits {
                     out.push(token.clone());
                     out.extend(values.into_iter().cloned());
                 }
@@ -203,6 +236,8 @@ pub fn keep(harness: Harness, args: &[String], is_dir: &dyn Fn(&str) -> bool) ->
                 at += 1;
                 if kept(arg, value, is_dir) && room(&out, 2) {
                     out.extend([token.clone(), value.clone()]);
+                } else if RESTRICTS.contains(&flag) {
+                    return lost();
                 }
             }
         }

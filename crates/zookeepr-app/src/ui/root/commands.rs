@@ -207,8 +207,9 @@ impl RootView {
             id if servers::is_server(id) => self.server_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
             SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | SKILLS_OPEN
-            | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_REOPEN | TAB_CLOSED | TAB_NEXT
-            | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => self.session.is_some(),
+            | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME
+            | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => self.session.is_some(),
+            TAB_REOPEN | TAB_CLOSED => self.session.as_ref().is_some_and(|s| s.env().keeps_closed()),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session

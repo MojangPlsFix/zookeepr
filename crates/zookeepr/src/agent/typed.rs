@@ -162,6 +162,9 @@ pub fn resume_argv<'a>(
     is_dir: &dyn Fn(&str) -> bool,
 ) -> Option<(Harness, Vec<String>, Option<&'a str>)> {
     let (harness, session, path) = checked(typed)?;
+    if options::restriction_lost(&typed.options) {
+        return None;
+    }
     let mut argv = harness::typed_argv(harness, session)?;
     argv.extend(options::keep(harness, &typed.options, is_dir));
     Some((harness, argv, path))

@@ -240,3 +240,20 @@ fn only_so_many_arguments_come_back() {
     let typed: Vec<String> = (0..40).flat_map(|_| s(&["--model", "m"])).collect();
     assert_eq!(keep(Harness::Claude, &typed, &folders).len(), MAX_ARGS);
 }
+
+/// A restriction that cannot be repeated whole leaves no resume at all, and says so again when filtered again.
+#[test]
+fn a_restriction_that_would_shrink_ends_the_resume() {
+    let lost = s(&[RESTRICTION_LOST]);
+    let key_like = "WebFetch(domain:abcdefghij0123456789xyz.example)";
+    for typed in [
+        &["--disallowedTools", "Bash(rm:*)", key_like][..],
+        &["--model", "opus", "--tools", key_like],
+    ] {
+        assert_eq!(kept(Harness::Claude, typed), lost, "{typed:?}");
+    }
+    assert_eq!(keep(Harness::Claude, &lost, &folders), lost);
+    assert_eq!(kept(Harness::Pi, &["-xt", key_like]), lost);
+    let whole = ["--disallowedTools", "Bash(rm:*)", "--model", "opus"];
+    assert_eq!(kept(Harness::Claude, &whole), s(&whole));
+}
