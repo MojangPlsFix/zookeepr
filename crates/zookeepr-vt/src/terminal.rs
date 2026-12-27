@@ -74,7 +74,7 @@ pub(crate) fn check(op: &'static str, code: GhosttyResult) -> Result<(), Error> 
 
 /// A terminal mode: a DEC private mode (`CSI ? n h`) or an ANSI mode (`CSI n h`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Mode(GhosttyMode);
+pub struct Mode(pub(crate) GhosttyMode);
 
 impl Mode {
     /// Grapheme clustering (DEC 2027).

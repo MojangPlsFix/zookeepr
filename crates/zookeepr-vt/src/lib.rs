@@ -13,6 +13,7 @@ mod placeholder;
 pub mod render;
 mod terminal;
 pub mod text;
+mod wraps;
 
 pub use callbacks::{
     Hooks, Notification, OscTerminator, ProgramStatus, PromptKind, ReportedCwd, SemanticPrompt, StatusKind,

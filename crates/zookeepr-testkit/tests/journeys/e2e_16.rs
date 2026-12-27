@@ -71,17 +71,6 @@ fn second_launch(inst: &Instance) -> (Option<i32>, String) {
     (status.code(), out)
 }
 
-/// The clients that connected in `log`, a tail of `core.log`, and have not left.
-fn clients(log: &str) -> usize {
-    let ids = |what: &str| -> std::collections::BTreeSet<String> {
-        let id = |line: &str| Some(line.split_once(what)?.1.split_whitespace().next()?.to_owned());
-        log.lines().filter_map(id).collect()
-    };
-    ids("client connected client=")
-        .difference(&ids("client disconnected client="))
-        .count()
-}
-
 /// Waits up to 2 s for the app to exit and checks it exited 0 through the tray lifecycle.
 fn assert_quits(app: &mut AppDriver) {
     let status = app.wait_exit(TWO_SECONDS).expect("the app exits within 2 s");
@@ -99,7 +88,7 @@ zk_journey! {
         let inst = j.instance(|b| {
             b.virtual_clock()
                 .fake_harnesses(&["claude"])
-                .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::conn=debug")
+                .log_clients()
         });
         inst.fake().plan("[default]\nscript = \"ctl.zkfake\"\n");
         inst.fake().script("ctl.zkfake", "wait ctl\n");
@@ -317,7 +306,7 @@ zk_journey! {
                 drop(cli);
                 // The 60 s count from when the core sees the last CLI client leave, not from when it left.
                 eventually("only the keeper and the reporter are connected", PATIENCE, || {
-                    clients(&inst.core_log()[before..]) == 2
+                    inst.clients_since(before) == 2
                 });
                 clock.advance(Duration::from_millis(59_999));
                 assert!(core.is_alive(), "still running at 59 999 ms");
