@@ -3377,3 +3377,12 @@ From the user: "diff is still not working at the start. I needed to click a bran
 - **What he looks at comes first**: the status of his worktree before those of the others, and beside the two git processes that refresh
   projects two more for what somebody waits for. Two slow repositories held back every question of the sidebar.
 - The app does not wait for git to list its projects: it has the lists of its last run. The branches in them stay until git names others.
+
+## PDF in the file page, and a bigger app (user, 2026-12-28)
+
+Asked for with Markdown and SVG ("also pdf"). To the size it costs: "yeah just make it bigger i think we can live with that".
+
+- **New budgets:** the Linux app 48 MB (was 42), the Windows app 38 (was 32); the core stays at 11. Amends the budgets of 2026-12-27.
+- **The engine is `hayro`** (Rust without `unsafe`, Apache-2.0 or MIT). Measured before as a program of its own, built for size: 4.8 MB, 5.6 with
+  the fonts and Asian tables it can embed; 1 to 16 ms a page. PDFium would be a C++ library to ship per system, MuPDF is AGPL.
+- First pages, scrolling and zoom; selecting text comes later, if at all.

@@ -32,7 +32,7 @@ MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `
 | `zookeepr.exe` | 11.00 | 7.69 | 8.64 | none |
 | Linux package, compressed | 23.93 | 21.27 | 22.94 | none |
 
-The budgets are those of 2026-12-27 (before: 10, 40 and 25).
+The budgets are those of 2026-12-27 (before: 10, 40 and 25). Since 2026-12-28 they are 11, 48 and 38, for PDF in the file page.
 
 The price of building for size, measured in the review before alpha 7 on Linux, against alpha 6 as released: a flood of 24 MB of output
 costs 3 % more CPU time in the core, at the same throughput, and 300 full redraws cost 3.5 % more in the app (llvmpipe, no GPU).

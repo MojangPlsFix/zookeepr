@@ -1589,7 +1589,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M0, M5
 
 #### AC-BUD-16 — Binary sizes
-- **Statement:** The release `zookeepr` (musl) is ≤ 11 MB. `zookeepr-app` is ≤ 32 MB on Windows and ≤ 42 MB on Linux, including fonts (DECISIONS 2026-12-27, "The programs back under their size budget"; GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). `ci/size-check.py` fails when a limit is exceeded, on the binaries a release packs and once a week on a build with the same profile. A program that is over its budget for now is held at the size it had when that was recorded there, and the check names the budget and what is missing each time.
+- **Statement:** The release `zookeepr` (musl) is ≤ 11 MB. `zookeepr-app` is ≤ 38 MB on Windows and ≤ 48 MB on Linux, including fonts (DECISIONS 2026-12-28, "PDF in the file page, and a bigger app"; GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). `ci/size-check.py` fails when a limit is exceeded, on the binaries a release packs and once a week on a build with the same profile. A program that is over its budget for now is held at the size it had when that was recorded there, and the check names the budget and what is missing each time.
 - **Verify:** integration (CI artifact check)
 - **Test:** `.github/workflows/release.yml::linux/binary-size`; `.github/workflows/release.yml::windows/binary-size`; `.github/workflows/test-weekly.yml::binary-size/binary-size`
 - **Source:** D13, D28; PLAN §Performance budgets
