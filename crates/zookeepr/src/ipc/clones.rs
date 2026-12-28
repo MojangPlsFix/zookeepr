@@ -8,7 +8,9 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
-use zookeepr_proto::clone::{CloneCancel, CloneCancelled, ClonePlan, ClonePlanned, CloneStart, CloneState, CloneStep};
+use zookeepr_proto::clone::{
+    CloneCancel, CloneCancelled, ClonePlan, ClonePlanned, CloneStart, CloneState, CloneStep, FOLDER,
+};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::OpId;
 use zookeepr_proto::model::EnvPath;
@@ -65,7 +67,7 @@ pub(crate) struct Clones {
     ended: Condvar,
     /// The core ends.
     stop: AtomicBool,
-    pub(crate) journal: Arc<Journal>,
+    pub(crate) journal: Journal,
 }
 
 /// A clone this thread carries out.
@@ -92,6 +94,7 @@ fn taken(target: &str) -> ErrorBody {
         ErrorCode::Conflict,
         format!("Another repository is being cloned to {target}."),
     )
+    .with_detail(FOLDER)
 }
 
 /// The address of `text`; what is none is refused without repeating it.
@@ -117,6 +120,7 @@ fn cannot(address: &Address, path: &str, err: &std::io::Error) -> ErrorBody {
             address.name
         ),
     )
+    .with_detail(FOLDER)
 }
 
 impl Clones {
@@ -284,7 +288,6 @@ impl Clones {
     /// Returns once nothing is left of the stopped clones, or after [`STOP_GRACE`].
     pub(crate) fn close(&self) {
         self.stop();
-        self.journal.write_added();
         let state = self.lock();
         let waited = self
             .ended
@@ -327,27 +330,6 @@ fn style(shared: &Shared) -> Result<PathStyle, ErrorBody> {
     Ok(guard.as_ref().ok_or_else(|| shared.no_model())?.workspace().style())
 }
 
-/// The folder the clone of a new project is offered in: the one that holds the project added last, else home.
-fn parent(shared: &Shared) -> Result<String, ErrorBody> {
-    let added = shared.projects.clones.journal.added();
-    let (home, root) = {
-        let guard = shared.projects.lock();
-        let ws = guard.as_ref().ok_or_else(|| shared.no_model())?.workspace();
-        let mut roots = ws.projects.iter().map(|p| p.root.as_str());
-        let last = roots.clone().next_back();
-        let root = roots.find(|root| Some(*root) == added.as_deref()).or(last);
-        (ws.home().to_owned(), root.map(str::to_owned))
-    };
-    let holds = root.filter(|root| *root != home);
-    let holds = holds.and_then(|root| Path::new(&root).parent().map(Path::to_owned));
-    let holds = holds
-        .filter(|dir| dir.is_dir())
-        .map(|dir| dir.to_string_lossy().into_owned());
-    holds
-        .or(Some(home).filter(|home| !home.is_empty()))
-        .ok_or_else(|| ErrorBody::bad_request("the home folder of this environment is unknown"))
-}
-
 /// What is at `path` for a clone of `address`, and what will be.
 fn look(shared: &Shared, style: PathStyle, address: &Address, path: &str) -> Place {
     let key = dedupe_key(style, path);
@@ -363,38 +345,22 @@ fn look(shared: &Shared, style: PathStyle, address: &Address, path: &str) -> Pla
     }
 }
 
-/// Where `address` goes. A `typed` target is taken as it is when `exact`, else the next free name after it.
-fn planned(shared: &Shared, address: &Address, typed: Option<&str>, exact: bool) -> Result<ClonePlanned, ErrorBody> {
-    let style = style(shared)?;
-    let name = target::folder_name(style, &address.name);
-    let first = match typed {
-        None => target::join(style, &parent(shared)?, &name),
-        Some(typed) => {
-            if let Some(refused) = resolve::refuse_wsl_unc(typed) {
-                return Err(refused);
-            }
-            let guard = shared.projects.lock();
-            let folder = guard.as_ref().ok_or_else(|| shared.no_model())?.resolve_path(typed)?;
-            drop(guard);
-            if target::is_parent(style, typed) {
-                target::join(style, folder.as_str(), &name)
-            } else {
-                folder.as_str().to_owned()
-            }
-        }
-    };
-    let (path, exists) = target::free(&first, |path| look(shared, style, address, path))
-        .ok_or_else(|| ErrorBody::new(ErrorCode::PathExists, format!("There is no free name like {first}.")))?;
-    if exact && typed.is_some() && path != first {
-        if shared.projects.clones.runs(&dedupe_key(style, &first)).is_some() {
-            return Err(taken(&first));
-        }
-        return Err(ErrorBody::new(
-            ErrorCode::PathExists,
-            format!("{first} is there already and is not empty."),
-        )
-        .with_hint(format!("{path} is free")));
+/// The folder a person typed, whole.
+fn folder(shared: &Shared, typed: &str) -> Result<String, ErrorBody> {
+    if let Some(refused) = resolve::refuse_wsl_unc(typed) {
+        return Err(refused);
     }
+    let guard = shared.projects.lock();
+    let folder = guard.as_ref().ok_or_else(|| shared.no_model())?.resolve_path(typed)?;
+    Ok(folder.0)
+}
+
+/// `address` at `first`, or at the next free name after it.
+fn placed(shared: &Shared, address: &Address, first: &str) -> Result<ClonePlanned, ErrorBody> {
+    let style = style(shared)?;
+    let (path, exists) = target::free(first, |path| look(shared, style, address, path)).ok_or_else(|| {
+        ErrorBody::new(ErrorCode::PathExists, format!("There is no free name like {first}.")).with_detail(FOLDER)
+    })?;
     Ok(ClonePlanned {
         address: address.url.clone(),
         name: address.name.clone(),
@@ -403,15 +369,55 @@ fn planned(shared: &Shared, address: &Address, typed: Option<&str>, exact: bool)
     })
 }
 
-/// `project.clone_plan`.
+/// The folder of `address` in the folder `parent`.
+fn inside(shared: &Shared, address: &Address, parent: &str) -> Result<String, ErrorBody> {
+    let style = style(shared)?;
+    Ok(target::join(style, parent, &target::folder_name(style, &address.name)))
+}
+
+/// `project.clone_plan`: into the folder the user chose, unless that is the very checkout already or is not there yet.
 pub(crate) fn plan(shared: &Shared, params: &ClonePlan) -> Result<ClonePlanned, ErrorBody> {
-    planned(shared, &read(&params.address)?, params.path.as_deref(), false)
+    let address = read(&params.address)?;
+    let chosen = folder(shared, &params.path)?;
+    let around = Path::new(&chosen).is_dir() && look(shared, style(shared)?, &address, &chosen) != Place::Same;
+    let first = if around {
+        inside(shared, &address, &chosen)?
+    } else {
+        chosen
+    };
+    placed(shared, &address, &first)
+}
+
+/// Where a clone goes that was asked for: exactly there, or it is refused.
+fn asked(shared: &Shared, address: &Address, params: &CloneStart) -> Result<ClonePlanned, ErrorBody> {
+    let mut first = folder(shared, &params.path)?;
+    if params.into {
+        first = inside(shared, address, &first)?;
+    }
+    let plan = placed(shared, address, &first)?;
+    if plan.path.as_str() == first {
+        return Ok(plan);
+    }
+    if shared
+        .projects
+        .clones
+        .runs(&dedupe_key(style(shared)?, &first))
+        .is_some()
+    {
+        return Err(taken(&first));
+    }
+    Err(ErrorBody::new(
+        ErrorCode::PathExists,
+        format!("{first} is there already and is not empty."),
+    )
+    .with_hint(format!("{} is free", plan.path.as_str()))
+    .with_detail(FOLDER))
 }
 
 /// `project.clone` as operation `op`, asked for by a window (`app`) or a command.
 pub(crate) fn clone(shared: &Arc<Shared>, op: &OpId, params: &CloneStart, app: bool) -> Result<Value, ErrorBody> {
     let address = read(&params.address)?;
-    let plan = planned(shared, &address, params.path.as_deref(), true)?;
+    let plan = asked(shared, &address, params)?;
     let clones = &shared.projects.clones;
     let path = if plan.exists {
         plan.path.0
@@ -468,7 +474,8 @@ fn put(shared: &Shared, ticket: &Ticket, entry: &mut Entry, checkout: &Path) -> 
                 "{} is not empty any more, so {} was not put there.",
                 ticket.target, ticket.address.name
             ),
-        ),
+        )
+        .with_detail(FOLDER),
         _ => cannot(&ticket.address, &ticket.target, &err),
     })
 }

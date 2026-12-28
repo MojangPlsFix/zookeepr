@@ -55,7 +55,7 @@ fn cloning_core() -> (EnvConn, Receiver<Vec<u8>>, u64) {
 fn question() -> ClonePlan {
     ClonePlan {
         address: ZOO.into(),
-        path: None,
+        path: "~/src".into(),
     }
 }
 
@@ -77,6 +77,8 @@ fn project() -> Value {
 fn failure(message: &str) -> Update {
     Update::CloneFailed(Failed {
         address: ZOO.into(),
+        name: "zoo".into(),
+        folder: None,
         message: message.into(),
     })
 }
@@ -88,14 +90,14 @@ fn added(updates: &[Update]) -> bool {
 #[test]
 fn the_plan_names_the_folder_as_the_user_reads_it() {
     let (mut c, rx, link) = cloning_core();
-    assert_eq!(c.plan_clone(&question()), None);
+    assert_eq!(c.plan_clone(&question()), Ok(()));
     let asked = last_request(&rx);
     assert_eq!(
         (asked.m.as_str(), asked.p),
-        (PROJECT_CLONE_PLAN, json!({"address": ZOO}))
+        (PROJECT_CLONE_PLAN, json!({"address": ZOO, "path": "~/src"}))
     );
     let plan = json!({"address": ZOO, "name": "zoo", "path": "/home/u/src/zoo", "exists": true});
-    let planned = Answer::Planned(Planned {
+    let planned = Answer::Ok(Planned {
         address: ZOO.into(),
         name: "zoo".into(),
         path: "/home/u/src/zoo".into(),
@@ -107,28 +109,30 @@ fn the_plan_names_the_folder_as_the_user_reads_it() {
         answer,
     };
     assert_eq!(c.on_item(link, ok(asked.id, plan), 1), [answer(planned)]);
-    c.plan_clone(&question());
+    c.plan_clone(&question()).expect("asked");
     let refused = refusal(last_request(&rx).id, ErrorBody::bad_request("no"));
-    assert_eq!(c.on_item(link, refused, 1), [answer(Answer::Failed("no".into()))]);
+    assert_eq!(c.on_item(link, refused, 1), [answer(Err("no".into()))]);
 }
 
 #[test]
 fn an_older_core_is_asked_nothing() {
     let (mut c, rx, _link) = live();
-    assert_eq!(c.plan_clone(&question()), Some(Answer::Older(older_core(false))));
+    assert_eq!(c.cannot_clone(), Some(older_core(false)));
+    assert_eq!(c.plan_clone(&question()), Err(older_core(false)));
     c.upgrade = Upgrade::Pending(Busy {
         live_terminals: 1,
         pending: 0,
     });
-    assert_eq!(c.plan_clone(&question()), Some(Answer::Older(older_core(true))));
-    assert!(!c.clone_repository(ZOO, "zoo", "/src/zoo"));
+    assert_eq!(c.cannot_clone(), Some(older_core(true)));
+    assert_eq!(c.plan_clone(&question()), Err(older_core(true)));
+    assert!(!c.clone_repository(ZOO, "zoo", "/src", "/src/zoo"));
     assert!(sent(&rx).is_empty());
 }
 
 #[test]
 fn a_clone_ends_as_an_added_project() {
     let (mut c, rx, link) = cloning_core();
-    assert!(c.clone_repository(ZOO, "zoo", "/src/zoo"));
+    assert!(c.clone_repository(ZOO, "zoo", "/src", "/src/zoo"));
     let asked = last_request(&rx);
     assert_eq!(asked.p, json!({"address": ZOO, "path": "/src/zoo", "focus": false}));
     c.on_item(link, op(asked.id, 7), 1);
@@ -148,7 +152,7 @@ fn a_clone_ends_as_an_added_project() {
 fn only_a_cancel_says_nothing() {
     for (detail, updates) in [(Some(CANCELLED), vec![]), (None, vec![failure("no access")])] {
         let (mut c, rx, link) = cloning_core();
-        c.clone_repository(ZOO, "zoo", "/src/zoo");
+        c.clone_repository(ZOO, "zoo", "/src", "/src/zoo");
         c.on_item(link, op(last_request(&rx).id, 7), 1);
         let mut err = ErrorBody::bad_request("no access");
         err.detail = detail.map(str::to_owned);
@@ -160,7 +164,7 @@ fn only_a_cancel_says_nothing() {
 #[test]
 fn a_new_link_waits_for_the_clones_that_run() {
     let (mut c, rx, link) = cloning_core();
-    c.clone_repository(ZOO, "zoo", "/src/zoo");
+    c.clone_repository(ZOO, "zoo", "/src", "/src/zoo");
     c.on_item(link, op(last_request(&rx).id, 7), 1);
     c.on_item(link, event(EventBody::Core(core(&[state(7, None)]))), 1);
     let broken = ErrorBody::bad_request("the disk is full");
@@ -185,7 +189,7 @@ fn a_clone_that_is_gone_is_asked_about() {
         (None, Some(unknown)),
     ] {
         let (mut c, rx, link) = cloning_core();
-        c.clone_repository(ZOO, "zoo", "/src/zoo");
+        c.clone_repository(ZOO, "zoo", "/src", "/src/zoo");
         c.on_item(link, op(last_request(&rx).id, 7), 1);
         let (link, rx, _) = link_again(&mut c, json!({"seq": 0, "core": core(&[])}));
         let ask = requests(&rx).into_iter().find(|r| r.m == OP_RESULT).expect("op.result");
@@ -202,13 +206,37 @@ fn a_clone_that_is_gone_is_asked_about() {
     }
 }
 
+/// The step that opens again is the one the fault is about.
 #[test]
-fn the_address_of_a_failed_clone_is_offered_once() {
+fn a_folder_at_fault_is_kept_as_it_was_typed() {
+    let full = || ErrorBody::bad_request("the disk is full").with_detail(FOLDER);
+    let at = |folder: &str| {
+        Update::CloneFailed(Failed {
+            address: ZOO.into(),
+            name: "zoo".into(),
+            folder: Some(folder.into()),
+            message: "the disk is full".into(),
+        })
+    };
+    let (mut c, rx, link) = cloning_core();
+    c.clone_repository(ZOO, "zoo", "~/src/", "/home/u/src/zoo");
+    c.on_item(link, op(last_request(&rx).id, 7), 1);
+    let ended = c.on_item(link, op_done(7, OpOutcome::Err(full())), 1);
+    assert_eq!(ended, [at("~/src/")]);
+    // Another window's: where it was to go.
+    let snapshot = json!({"seq": 0, "core": core(&[state(8, Some(full()))])});
+    let (_, _, updates) = link_again(&mut c, snapshot);
+    assert!(updates.contains(&at("/src/zoo")), "{updates:?}");
+}
+
+#[test]
+fn a_failed_clone_is_offered_once() {
     let (mut c, _rx, _link) = cloning_core();
-    c.clone_again(ZOO.into());
-    assert_eq!(c.address_again().as_deref(), Some(ZOO));
-    assert_eq!(c.address_again(), None);
-    c.clone_again(ZOO.into());
-    c.clone_repository(ZOO, "zoo", "/src/zoo");
-    assert_eq!(c.address_again(), None, "it is cloned again");
+    let failed = Failed::lost(ZOO.into(), "zoo".into());
+    c.clone_again(failed.clone());
+    assert_eq!(c.failed_to_repeat(), Some(failed.clone()));
+    assert_eq!(c.failed_to_repeat(), None);
+    c.clone_again(failed);
+    c.clone_repository(ZOO, "zoo", "/src", "/src/zoo");
+    assert_eq!(c.failed_to_repeat(), None, "it is cloned again");
 }

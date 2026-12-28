@@ -119,7 +119,7 @@ zookeepr keeps its own errors and crashes in `errors.json` and `app-errors.json`
 - projects (folder, name, alias, groups) and worktrees (path, alias, tab order);
 - in `tabs.json`, the options an agent you typed was started with, and a note of each closed tab, so it can be opened again: the same record without status or process, and without a command line that held a prompt; by default the last 20, for at most 7 days (`[terminal] closed_tabs`, `closed_tab_days`; 0 tabs keeps none);
 - for each terminal: its kind (shell, agent or command) and, for an agent, the harness and the session id zookeepr generated for it; **the command line it was started with** (the program and its arguments, which include a prompt you gave an agent at start, so keep secrets out of prompts); start and last working directory; a title you set; size; state; the process id and start time used to check that an old process is gone; and the agent's status, including the one-line `msg` the agent reports (for example `approve Bash: cargo test`);
-- in `clones.json`, the folder of the project added last and, while a clone runs, the folders it uses and git's process id. Its address is not in it;
+- in `clones.json`, while a clone runs, the folders it uses and git's process id. Its address is not in it;
 - `core.json` holds start times, the boot id, crash counts and a few settings; `ui.json` holds window size, panel layout, selections and zoom.
 
 **Never written:** screen contents, scrollback, the text you type, terminal environment variables, and provider credentials or tokens. Scrollback (10,000 lines or 8 MiB per terminal by default) lives in the core's memory and goes away with it. After a restart, a resumed terminal starts fresh.

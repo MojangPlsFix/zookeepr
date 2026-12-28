@@ -3383,9 +3383,19 @@ From the user: "diff is still not working at the start. I needed to click a bran
 
 "If I wanna add a project but I didn't clone the repo yet I wanna do it in the add screen."
 
-- **One Enter clones.** An address in the field turns the rows into `Clone to <folder>` and `Clone to another folder…`. The folder is beside the
-  project added last there, or in the home folder. What is there is never touched: the same repository is only added, an empty folder is
-  filled, anything else gets the next free name (`zoo-2`). When it is done it opens like a project added by hand.
+Of the first version, which offered `Clone to <folder>` beside the project added last: "nah I don't want a default location? like if I add project and it
+is a git repo then the clone another folder is always. So basically. It should behave like opening a folder but in that case I specify it". And: "I select
+repoA then I have a location selector. There I chose ~/somefolder and there the clone should happen that is then opened".
+
+- **Cloning asks where, always.** An address gets one row, `Clone <name>…`. Enter goes on to `Clone <name> to ›`, a step like adding a folder: empty,
+  with the home's folders, Enter on a row goes into it. No folder is suggested or remembered, not even the last one.
+- **What he chooses is the folder it goes into**: `~/somefolder` gives `~/somefolder/repoA`, an empty folder too. One that is not there is the
+  repository's own. The first row says the whole result before Enter, and one Enter after typing takes it. The same repository is only
+  added, whether he chose it or the folder around it; anything else that is there stays, and the clone gets the next free name (`zoo-2`).
+  When it is done it opens like a project added by hand.
+- **Escape goes back to the address**, and so does Backspace in the empty field (agent).
+- **The command line does what git does**: `project clone <address>` clones into the current folder, `project clone <address> <path>` to exactly
+  that path, which must be free or empty (agent; before, a separator at the end meant "into").
 - **The core judges, the window only hints** (agent). Both read addresses with the same pure function (`zookeepr-proto/src/repo_address.rs`), and
   the core reads again what it gets. It alone knows its disk. `owner/repo` stays a folder: it is one as often.
 - **An address with a password or a token is refused**, with a sentence that does not repeat it (agent). Passed on, it would stand in `ps`, in the
@@ -3404,8 +3414,9 @@ From the user: "diff is still not working at the start. I needed to click a bran
 - **No total limit, but silence has one** (agent): 15 minutes until the server's first word, since a sign-in window waits for a person, then 5.
 - **No submodules, no code of the repository's** (D34): `--no-recurse-submodules`, and git may speak `https` and `ssh` only, `http` only for an `http`
   address, redirects included.
-- **Failures are one sentence**; git's words are in the core's log. The step opens again with the address, but not under the hands of somebody who has
-  typed in a terminal since (agent): his keys would go into the field. Then the next `Add project…` has it.
+- **Failures are one sentence**; git's words are in the core's log. The step the fault is about opens again, the folder's (no space, not writable, taken
+  meanwhile) or the address's, with what he had entered, but not under the hands of somebody who has
+  typed in a terminal since (agent): his keys would go into the field. Then the next `Add project…` does it.
 - **A clone belongs to its core**, not to the window: it goes on when the window closes, and any window shows it. One that `zookeepr project clone`
   started is not shown in the window; its command tells how it ends. `project clone-cancel` is there because an agent can do what the
   window can.

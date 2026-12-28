@@ -513,7 +513,13 @@ impl Render for TextInput {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
-            .on_action(cx.listener(|this, _: &Backspace, window, cx| this.delete_with(TextEdit::backspace, window, cx)))
+            .on_action(cx.listener(|this, _: &Backspace, window, cx| {
+                if this.text().is_empty() {
+                    // Nothing to delete: whoever has the field may take the key.
+                    cx.propagate();
+                }
+                this.delete_with(TextEdit::backspace, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &Delete, window, cx| this.delete_with(TextEdit::delete, window, cx)))
             .on_action(cx.listener(|this, _: &DeleteWordLeft, window, cx| {
                 this.delete_with(TextEdit::delete_word_left, window, cx)
