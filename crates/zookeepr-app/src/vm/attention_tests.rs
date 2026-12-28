@@ -62,6 +62,7 @@ pub(super) fn session(
         project_name: project.map(str::to_owned),
         worktree: Some(format!("w_{label}")),
         worktree_name: label.into(),
+        branch: None,
         label: label.into(),
         tab: tab.into(),
         title: format!("{} tab", harness.name()),

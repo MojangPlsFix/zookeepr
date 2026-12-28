@@ -771,7 +771,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   | `CON` | linux / wsl | `CON` |
   | `///` | any | error `invalid_name` |
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/worktree/slug.rs::tests::slug_table`
+- **Test:** `crates/zookeepr-proto/src/slug.rs::tests::slug_table`
 - **Source:** D33 (`<slug>`); PLAN §Create flow step 3; M2.P1
 - **Milestone:** M2
 

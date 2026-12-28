@@ -90,9 +90,9 @@ fn worktree_item(key: String, env: &EnvLists<'_>, project: &ProjectView, worktre
     let name = worktree.display_name();
     let second = format!("{}{CRUMB}{}", env.label, project_name(project));
     let item = place(key, name, Icon::Branch, second, WORKTREE_END);
-    match worktree.branch.as_deref() {
-        Some(branch) if branch != name => item.detail(branch.to_owned()),
-        _ => item,
+    match worktree.branch_beside() {
+        Some(branch) => item.detail(branch.to_owned()),
+        None => item,
     }
 }
 
