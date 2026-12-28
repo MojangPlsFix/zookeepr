@@ -38,8 +38,10 @@ pub fn worktree_items(projects: &[ProjectView], worktrees: &[Worktree], status: 
             let item = PaletteItem::new(format!("{WORKTREE}{}", w.id.as_str()), w.name.clone())
                 .group(Group::Worktrees)
                 .lead(status.glyph(w.id.as_str()).map_or(Lead::Blank, Lead::Status));
-            let item = match &w.branch {
-                Some(branch) => item.detail(branch.clone()),
+            // The main checkout is listed by its folder here, so its branch always says more.
+            let branch = if w.main { w.branch.as_deref() } else { w.branch_beside() };
+            let item = match branch {
+                Some(branch) => item.detail(branch.to_owned()),
                 None => item,
             };
             match projects.iter().find(|p| p.project.id == w.project) {

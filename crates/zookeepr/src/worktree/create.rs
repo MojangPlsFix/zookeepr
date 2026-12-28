@@ -11,7 +11,6 @@ use std::time::Duration;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::worktree::WorktreeCreate;
 
-use super::slug::slug;
 use super::{branch_of, listing};
 use crate::exec::ExecRequest;
 use crate::git::porcelain::{RefRow, Worktree};
@@ -19,6 +18,7 @@ use crate::git::resolve::{self, HEADS, ORIGIN};
 use crate::git::run::{self, GitIo};
 use crate::git::script;
 use crate::model::PathStyle;
+use zookeepr_proto::slug::slug;
 
 /// G10's fixed timeout (D33: no setting).
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);

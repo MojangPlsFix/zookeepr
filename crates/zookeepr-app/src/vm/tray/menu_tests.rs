@@ -10,6 +10,7 @@ fn agent(tab: &str, status: TabStatus, since_ms: u64) -> Session {
         project_name: Some("zookeepr".into()),
         worktree: Some(format!("w_{tab}")),
         worktree_name: tab.into(),
+        branch: None,
         label: tab.into(),
         tab: format!("t_{tab}"),
         title: String::new(),
@@ -258,6 +259,7 @@ fn ac_tray_28_names_are_cleaned_and_cut() {
         let session = Session {
             project_name: project.map(str::to_owned),
             worktree_name: worktree.into(),
+            branch: None,
             ..agent("a", TabStatus::Blocked, 1)
         };
         with(&[session]).view().rows[0].text.clone()

@@ -2965,7 +2965,7 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
   "Hide spacing changes", next and previous change, copying without `+` and `−`, current by itself while an agent works.
 - **Line endings** are neither hidden nor 500 red and green lines (user asked): a file that differs in them alone says so in one line, and
   one that differs in more shows the rest with a note. Nothing repairs them.
-- **Comments in both directions (user), as the third step** (the idea is Orca's, which writes them on the lines too): his go to the agent together as one message, the agent's stand beside the code.
+- **Comments in both directions (user), as the third step** (the idea is Orca's, which writes them on the lines too): his go to the agent together as one message, the agent's stand beside the code. A message that waits for the end of the agent's turn takes the comments of the click, as they read when it goes, none written later.
   Nothing is sent to an agent that asks something, and nothing without his click.
 - **Agents** do all of it by command too (`zookeepr files`, `zookeepr changes`).
 - (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window, and nothing else.
@@ -3260,9 +3260,11 @@ empty composer empty.
 **`terminal wait`.**
 
 1. `C` then `D`: the command ran; its code is known.
-2. A prompt without `C` ends a wait only when no `C` follows within 0.4 s: a prompt drawn anew (a resize, a wrapped
-   line or a transient prompt on Enter, a slow part that arrived, the prompt of the command before) has its `C` right
-   behind it; an empty line or a syntax error has none.
+2. A prompt without `C` ends a wait only when no `C` follows: a prompt drawn anew (a resize, a wrapped line or a
+   transient prompt on Enter, a slow part that arrived, the prompt of the command before) has its `C` behind it; an
+   empty line or a syntax error has none. Behind an Enter on an empty line it has to stand 0.4 s; behind one that sent
+   text, 3 s, since a loaded machine starts a command late and such a prompt is nearly always a redraw. The cost: a
+   line that runs nothing (a syntax error), in a shell that says no `D` for it, is answered after 3 s.
 3. A prompt that stands 0.4 s without `B` takes input (powerlevel10k puts its own `PS1` over ours).
 
 Known and left: after a resize, a bash whose prompt is built by a command (starship) holds a line that Ctrl+W or
@@ -3293,3 +3295,21 @@ Codex both give resets). Amends D48, D50, PLAN §Usage, AC-USE-11 and AC-USE-15.
 The word that a terminal's line is half typed at a hand-over is kept in `tabs.json`, not in `workspace.json`: the
 release before refuses a record with a field it does not know and does not start. `tests/going_back.rs` hands its
 terminals over to the released core, not only stops and starts it. The app's own files are not part of it.
+
+## A worktree shows its branch when its name does not say it (user, 2026-12-28)
+
+"Maybe add the real branch name there so I know it, in some dimm text … so I know that s5 is basically the next branch."
+Dim behind the name, as an aliased worktree had it: in the tree, the Agents rows, `Go to session` and the worktree rows
+of the palette. Not where the name is the branch, also as `worktree create` makes it fit for a folder. Attention rows are
+too narrow and do not show it; their tooltip does. The changes page names no worktree.
+## The start with the sidebar open (user, 2026-12-28)
+
+From the user: "diff is still not working at the start. I needed to click a branch first even though it was selected. Also the branches were not loaded at first."
+
+- **The cause**, since the sidebar exists: to a core of another build the app says one thing first, whether it can restart, and sends nothing
+  else until that is answered. The sidebar took it for connected and asked at once; the app itself refused these questions, and nobody asked
+  again. So it was after every update with terminals open. It asks now once the core takes requests.
+- **From the first frame** the sidebar shows what the user left, of a core of this computer that is still to answer too, and says that it loads.
+- **What he looks at comes first**: the status of his worktree before those of the others, and beside the two git processes that refresh
+  projects two more for what somebody waits for. Two slow repositories held back every question of the sidebar.
+- The app does not wait for git to list its projects: it has the lists of its last run. The branches in them stay until git names others.

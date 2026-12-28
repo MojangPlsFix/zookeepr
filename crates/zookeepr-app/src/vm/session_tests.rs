@@ -19,7 +19,8 @@ pub(crate) fn project(env: &str, id: &str, name: &str) -> ProjectView {
 pub(crate) fn worktree(env: &str, id: &str, project: &str, path: &str, main: bool) -> Worktree {
     serde_json::from_value(
         json!({"id": id, "project": project, "env": env, "name": path.rsplit('/').next(),
-                                  "path": path, "main": main, "order": 0, "branch": "main"}),
+                                  "path": path, "main": main, "order": 0,
+            "branch": if main { Some("main") } else { path.rsplit('/').next() }}),
     )
     .unwrap()
 }

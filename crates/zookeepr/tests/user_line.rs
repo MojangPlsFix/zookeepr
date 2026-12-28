@@ -299,7 +299,7 @@ fn an_empty_line_holds_nothing_after_a_resize() {
         app.input(stream, b"abc");
         shows(&inst, &t, "abc");
         // Typed and erased.
-        app.input(stream, b"\x7f\x7f\x7f");
+        press(&mut app, stream, b"\x7f\x7f\x7f");
         app.resize(stream, 2, 110, 30);
         ok(&inst, &["terminal", "send", &t, "printf 'one-%s\\n' 2"]);
         at_prompt(&inst, &t);
@@ -307,11 +307,15 @@ fn an_empty_line_holds_nothing_after_a_resize() {
         app.input(stream, b"xyz");
         shows(&inst, &t, "xyz");
         app.input(stream, b"\x03");
+        // The shell has taken it: what is sent before that, its tty may throw away with the line.
+        wait_for("the line thrown away", PATIENCE, || {
+            (!screen(&inst, &t).lines().last()?.contains("xyz")).then_some(())
+        });
         app.resize(stream, 3, 80, 25);
         ok(&inst, &["terminal", "send", &t, "printf 'two-%s\\n' 2"]);
         at_prompt(&inst, &t);
         // Right, End, Ctrl+E, Ctrl+F and Down add nothing to an empty line.
-        app.input(stream, b"\x1b[C\x1b[F\x05\x06\x1b[B");
+        press(&mut app, stream, b"\x1b[C\x1b[F\x05\x06\x1b[B");
         ok(&inst, &["terminal", "send", &t, "printf 'three-%s\\n' 2"]);
         at_prompt(&inst, &t);
         // And a line with his text holds, resized or not.
@@ -415,6 +419,12 @@ fn wait_for_a_text_looks_below_the_line_that_was_just_entered() {
     }
 }
 
+/// The user's key, taken by the core when this returns: a command on another connection comes after it.
+fn press(app: &mut TestApp, stream: u32, bytes: &[u8]) {
+    app.input(stream, bytes);
+    app.ok("usage.show", json!({}));
+}
+
 /// Keys in an agent's composer: what only looks around leaves an empty one empty, so a message goes in; what can put
 /// text there, and any text of his, holds it back.
 #[test]
@@ -443,18 +453,18 @@ fn keys_in_an_agents_empty_composer_hold_a_message_only_where_they_put_text_ther
             .to_owned();
         let (mut app, stream) = user(&inst, &t);
         for (key, empty) in keys.into_iter().zip(empty) {
-            app.input(stream, key);
+            press(&mut app, stream, key);
             if empty {
                 ok(&inst, &["terminal", "send", &t, "go"]);
             } else {
                 is_held(&inst, &t);
             }
             // With his text in it, it holds whatever he pressed; Ctrl+U empties it for the next key.
-            app.input(stream, b"\x15");
-            app.input(stream, b"hi");
-            app.input(stream, key);
+            press(&mut app, stream, b"\x15");
+            press(&mut app, stream, b"hi");
+            press(&mut app, stream, key);
             is_held(&inst, &t);
-            app.input(stream, b"\x15");
+            press(&mut app, stream, b"\x15");
         }
     }
 }
@@ -470,6 +480,8 @@ fn setups(shell: &str) -> Vec<(&'static str, &'static str)> {
                 "PS1='$ '; PROMPT_COMMAND='printf \"%*s\\r\" \"$COLUMNS\" \"[r]\"'",
             ),
             ("slow", "PS1='$ '; PROMPT_COMMAND='sleep 0.09'"),
+            // A wrapped line is drawn anew on Enter; `PS0` runs before the integration's `C`.
+            ("late start", "PS1='$ '; PS0='$(sleep 0.8)'"),
         ],
         "zsh" => vec![
             ("plain", "PS1='$ '"),
@@ -480,6 +492,10 @@ fn setups(shell: &str) -> Vec<(&'static str, &'static str)> {
                 "PS1=$'proj\\n❯ '\nzle-line-finish() { PS1='> '; zle reset-prompt; }\nzle -N zle-line-finish\nprecmd() { PS1=$'proj\\n❯ '; }",
             ),
             ("slow", "PS1='$ '; precmd() { sleep 0.09; }"),
+            (
+                "late start",
+                "PS1='$ '\nzle-line-finish() { zle reset-prompt; sleep 0.8; }\nzle -N zle-line-finish",
+            ),
         ],
         _ => vec![
             ("plain", "function fish_prompt; echo -n '$ '; end"),
@@ -491,6 +507,11 @@ fn setups(shell: &str) -> Vec<(&'static str, &'static str)> {
             (
                 "transient",
                 "function fish_prompt; echo '╭ proj'; echo -n '❯ '; end\nfunction __t; commandline -f repaint; commandline -f execute; end\nbind \\r __t",
+            ),
+            // Drawn anew well before the command starts, as on a loaded machine.
+            (
+                "late start",
+                "function fish_prompt; echo -n '$ '; end\nbind \\r repaint \"sleep 0.8\" execute",
             ),
             ("slow", "function fish_prompt; sleep 0.09; echo -n '$ '; end"),
         ],
@@ -526,18 +547,30 @@ fn table_of(shell: &Path, rounds: u64) {
             let cols = 40 + u16::try_from(random.below(90)).unwrap();
             app.resize(stream, seq, cols, 30);
         };
+        // Each of these rounds costs the sleep.
+        let rounds = if setup == "late start" { 4 } else { rounds };
         for round in 0..rounds {
             if random.below(3) == 0 {
                 resize(&mut app, &mut random);
             }
-            let pad = "a".repeat(usize::try_from(random.below(130)).unwrap());
+            // Long enough to wrap, for the shell that draws its prompt anew only then.
+            let longer = if setup == "late start" { 90 } else { 0 };
+            let pad = "a".repeat(longer + usize::try_from(random.below(130)).unwrap());
             let sleep = if random.below(2) == 0 { "sleep 0.05; " } else { "" };
-            let command = format!("true {pad}; {sleep}printf 'r%s\\n' {round}{round}x");
+            // Held until the wait watches: it begins before the command ends, however fast or loaded the machine is.
+            let (held, pipe) = blocked(
+                &inst,
+                &format!("round-{round}"),
+                &format!("printf 'r%s\\n' {round}{round}x"),
+            );
+            let command = format!("true {pad}; {sleep}{held}");
             ok(&inst, &["terminal", "send", &t, &command]);
             if random.below(3) == 0 {
                 resize(&mut app, &mut random);
             }
-            let out = ok(&inst, &["terminal", "wait", &t, "--timeout", "10"]);
+            let call = waiting(&inst, &["terminal", "wait", &t, "--timeout", "10"], WATCHING);
+            release(&pipe);
+            let out = call.join().unwrap()["result"].clone();
             let shown = screen(&inst, &t).replace('\n', "");
             assert!(
                 out["reason"] == "command" && out["exit_code"] == 0 && shown.contains(&format!("r{round}{round}x")),
@@ -545,10 +578,13 @@ fn table_of(shell: &Path, rounds: u64) {
             );
         }
 
-        // Continued over several lines: it is his until he throws it away.
-        app.input(stream, b"echo \"abc\r");
-        app.input(stream, b"def\r");
-        held_until_thrown_away(&inst, &t, &mut app, stream, "continued", &what);
+        // Continued over several lines: it is his until he throws it away. Not where each Enter sleeps: a Ctrl+C then
+        // ends the sleep and leaves the line.
+        if setup != "late start" {
+            app.input(stream, b"echo \"abc\r");
+            app.input(stream, b"def\r");
+            held_until_thrown_away(&inst, &t, &mut app, stream, "continued", &what);
+        }
 
         // Typed ahead while a command runs: still in the line at the next prompt.
         let (command, pipe) = blocked(&inst, "ahead", "true");

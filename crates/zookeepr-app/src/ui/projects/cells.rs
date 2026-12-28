@@ -106,8 +106,23 @@ pub(super) fn project_count(key: &str, count: String, zoom: ZoomStep) -> AnyElem
     .into_any_element()
 }
 
+/// `text`, a worktree's branch, dim beside its name: `type.roles.branch`, muted; it gives way before the name does and
+/// is cut with an ellipsis (AC-TREE-06).
+pub(crate) fn dim_branch(text: impl IntoElement, zoom: ZoomStep) -> gpui::Div {
+    div()
+        .font(mono_font(false))
+        .text_size(px(zoom.scaled(MONO_SIZE)))
+        .text_color(theme::MUTED)
+        .ml(px(BRANCH_MARGIN))
+        .flex_shrink(BRANCH_SHRINK)
+        .min_w_0()
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(text)
+}
+
 /// glyph slot · name · branch · counters (AC-TREE-04, AC-TREE-05): a worktree without an agent leaves its slot
-/// empty (D27); the branch shows only for an aliased worktree; the counters only when non-zero, right-aligned.
+/// empty (D27); the branch shows only where the name does not say it; the counters only when non-zero, right-aligned.
 pub(super) fn worktree_cells(
     key: &str,
     worktree: &WorktreeRow,
@@ -122,13 +137,7 @@ pub(super) fn worktree_cells(
     };
     let branch = worktree.branch.as_ref().map(|branch| {
         ui_id(
-            mono(div())
-                .ml(px(BRANCH_MARGIN))
-                .flex_shrink(BRANCH_SHRINK)
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(matched(branch, marks.branch.as_ref())),
+            dim_branch(matched(branch, marks.branch.as_ref()), zoom),
             format!("panel.tree.row.branch:{key}"),
         )
         .into_any_element()

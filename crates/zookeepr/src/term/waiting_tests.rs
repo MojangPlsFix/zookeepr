@@ -19,7 +19,7 @@ fn an_entered_command_ends_with_its_exit_code() {
     shell.settle(SETTLE_MS);
     assert_eq!(idle(&shell), Some(Over::Idle(None)));
     // Entered, and the shell has not said `C` yet: the wait must not take the prompt for the end.
-    shell.submitted(1_000);
+    shell.submitted(1_000, true);
     assert_eq!(idle(&shell), None);
     let base = shell.ended();
     assert_eq!(command_over(&shell, base, None), None);
@@ -39,31 +39,67 @@ fn an_entered_command_ends_with_its_exit_code() {
 fn a_prompt_with_a_command_behind_it_ends_nothing() {
     let mut shell = Commands::default();
     marks(&mut shell, 0, &PROMPT);
-    shell.submitted(100);
+    shell.submitted(100, true);
     let base = shell.ended();
     for at in [100, 200, 300] {
         marks(&mut shell, at, &PROMPT);
-        assert_eq!(shell.due(), Some(at + SETTLE_MS));
-        shell.settle(at + SETTLE_MS - 1);
+        assert_eq!(shell.due(), Some(at + SETTLE_SENT_MS));
+        shell.settle(at + SETTLE_SENT_MS - 1);
         assert_eq!(command_over(&shell, base, None), None);
     }
-    marks(&mut shell, 300 + SETTLE_MS - 1, &[Mark::OutputStart]);
+    marks(&mut shell, 300 + SETTLE_SENT_MS - 1, &[Mark::OutputStart]);
     assert_eq!(shell.due(), None);
     shell.settle(60_000);
     assert_eq!(command_over(&shell, base, None), None);
 }
 
-/// An empty line, or one that does not parse: a prompt stands and nothing starts behind it.
+/// An empty line ran nothing: the prompt behind it is the end, once it stands.
 #[test]
-fn a_prompt_that_stands_ends_an_entered_line() {
+fn a_prompt_that_stands_ends_an_empty_line() {
     let mut shell = Commands::default();
     marks(&mut shell, 0, &PROMPT);
-    shell.submitted(1_000);
+    shell.submitted(1_000, false);
     let base = shell.ended();
     marks(&mut shell, 1_100, &PROMPT);
     shell.settle(1_100 + SETTLE_MS);
     assert_eq!(command_over(&shell, base, None), Some(Over::Command(None)));
     assert!(shell.at_prompt());
+}
+
+/// A line that was sent with text and ran nothing (it does not parse) has to stand longer: a command may still be
+/// about to start behind a prompt drawn anew, however busy the machine is.
+#[test]
+fn a_prompt_behind_sent_text_has_to_stand_long() {
+    let mut shell = Commands::default();
+    marks(&mut shell, 0, &PROMPT);
+    shell.submitted(1_000, true);
+    let base = shell.ended();
+    marks(&mut shell, 1_100, &PROMPT);
+    // The command starts late: no end so far.
+    shell.settle(1_100 + SETTLE_SENT_MS - 1);
+    assert_eq!(command_over(&shell, base, None), None);
+    marks(&mut shell, 1_100 + SETTLE_SENT_MS - 1, &[Mark::OutputStart]);
+    shell.settle(60_000);
+    assert_eq!(command_over(&shell, base, None), None);
+    marks(&mut shell, 60_000, &[end(0)]);
+    // With no `C` at all, it is over then.
+    marks(&mut shell, 61_000, &PROMPT);
+    shell.submitted(61_000, true);
+    let base = shell.ended();
+    marks(&mut shell, 61_100, &PROMPT);
+    shell.settle(61_100 + SETTLE_SENT_MS);
+    assert_eq!(command_over(&shell, base, None), Some(Over::Command(None)));
+}
+
+/// Text a command typed without Enter is in the line when an Enter follows by itself.
+#[test]
+fn an_enter_behind_typed_text_sends_it() {
+    let mut shell = Commands::default();
+    marks(&mut shell, 0, &PROMPT);
+    shell.text();
+    shell.submitted(1_000, false);
+    marks(&mut shell, 1_100, &PROMPT);
+    assert_eq!(shell.due(), Some(1_100 + SETTLE_SENT_MS));
 }
 
 /// A prompt that replaced ours (powerlevel10k) marks no `B`: it takes input once it has stood.
@@ -82,7 +118,7 @@ fn a_prompt_without_b_takes_input_once_it_stands() {
 #[test]
 fn a_command_typed_ahead_of_the_first_prompt_is_not_over_with_it() {
     let mut shell = Commands::default();
-    shell.submitted(0);
+    shell.submitted(0, true);
     let base = shell.ended();
     marks(
         &mut shell,
@@ -98,7 +134,7 @@ fn a_command_typed_ahead_of_the_first_prompt_is_not_over_with_it() {
 fn without_marks_only_the_programs_end_counts() {
     let mut program = Commands::default();
     assert_eq!(idle(&program), None);
-    program.submitted(0);
+    program.submitted(0, true);
     let exit = Exit {
         code: Some(7),
         signal: None,
