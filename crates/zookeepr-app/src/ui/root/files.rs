@@ -9,7 +9,7 @@ use gpui::{
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{Against, ChangeId};
-use zookeepr_proto::model::ProjectKind;
+use zookeepr_proto::model::{GitStatus, ProjectKind};
 
 use super::focus::Focus;
 use super::status::tab_status;
@@ -54,6 +54,7 @@ pub(super) struct FilesUi {
     /// The editor files open in, or why there is none, and the setting it was looked up for.
     editor: Found,
     editor_for: Option<String>,
+    _asks: Subscription,
 }
 
 /// Said when the sidebar is asked for without room.
@@ -63,6 +64,12 @@ pub(super) const NARROW: &str = "This window is too narrow for the sidebar";
 pub(super) fn editor_setting(cx: &gpui::App) -> &str {
     let config = cx.try_global::<AppConfig>();
     config.map_or("", |config| &config.config().files.editor)
+}
+
+/// The files the core counted, staged and not; unknown while it does not look for new ones.
+fn counts(status: &GitStatus) -> Option<(u32, u32)> {
+    let new = status.untracked?;
+    Some((status.staged, status.unstaged + new + status.conflicted))
 }
 
 impl FilesUi {
@@ -75,6 +82,7 @@ impl FilesUi {
         let list = cx.new(|cx| FilesList::new(hub.clone(), ui.files.side, keymap.clone(), cx));
         let page = cx.new(|cx| FilesPage::new(hub.clone(), ui.files.split, cx));
         FilesUi {
+            _asks: cx.subscribe(&hub, RootView::files_asked),
             hub,
             list,
             page,
@@ -100,6 +108,23 @@ impl FilesUi {
 }
 
 impl RootView {
+    /// What the core is to be asked, and what the next start needs, go out with a window or without: an agent shows a file
+    /// in the tray too, and a question that nobody sent would be waited for when the user is back.
+    fn files_asked(&mut self, _: Entity<Hub>, event: &HubEvent, cx: &mut Context<Self>) {
+        match event {
+            HubEvent::Ask(env, asks) => self.ask_files(env, asks.clone(), cx),
+            HubEvent::Folders(open) => {
+                let place = self.files.hub.read(cx).place().cloned();
+                if let Some(place) = place
+                    && self.ui.files.record_open(&place.env, &place.worktree, open.clone())
+                {
+                    self.changed(cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The window-bound subscriptions of the sidebar and the page.
     pub(super) fn files_subscription(&self, window: &Window, cx: &mut Context<Self>) -> Subscription {
         cx.subscribe_in(&self.files.hub, window, |this, _, event: &HubEvent, window, cx| {
@@ -205,6 +230,7 @@ impl RootView {
                     git: worktree.status.is_some() || of_git,
                     checked_at_ms: worktree.status.as_ref().map_or(0, |status| status.checked_at_ms),
                     lines: worktree.status.as_ref().and_then(|status| status.lines),
+                    counts: worktree.status.as_ref().and_then(counts),
                     comments: conn.has_comments(),
                     focused: window.is_window_active(),
                     working: conn.terminals.iter().any(|t| works(&t)),
@@ -351,9 +377,10 @@ impl RootView {
     /// What of the files is on the screen: the core is asked for nothing else.
     pub(super) fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let list = self.files_open(cx).then(|| self.files_side(cx));
+        let visible = self.window.is_some() && window.is_visible();
         let showing = Showing {
-            list: list.filter(|_| window.is_visible()),
-            page: self.files.shown && self.settings.is_none() && window.is_visible(),
+            list: list.filter(|_| visible),
+            page: self.files.shown && self.settings.is_none() && visible,
         };
         if self.files.hub.read(cx).files().showing() != showing {
             self.files
@@ -481,15 +508,7 @@ impl RootView {
 
     fn files_event(&mut self, event: HubEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            HubEvent::Ask(env, asks) => self.ask_files(&env, asks, cx),
-            HubEvent::Folders(open) => {
-                let place = self.files.hub.read(cx).place().cloned();
-                if let Some(place) = place
-                    && self.ui.files.record_open(&place.env, &place.worktree, open)
-                {
-                    self.changed(cx);
-                }
-            }
+            HubEvent::Ask(..) | HubEvent::Folders(_) => {}
             HubEvent::Say(why) => self.files_notice(why, cx),
             HubEvent::Went => self.files_told_over(cx),
             HubEvent::OpenFile(path) => self.open_file(&path, None, true, window, cx),

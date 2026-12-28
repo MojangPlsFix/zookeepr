@@ -147,6 +147,11 @@ fn the_changes_come_by_themselves_from_a_core_of_another_build() {
     let (root, window) = (app.root.clone(), app.driver.window);
     let cx = &mut app.driver.cx;
     cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+    // What is asked on the way out is answered before the change.
+    app.wait("no question on its way", |a| {
+        a.read(|r, cx| r.files_hub().read(cx).files().at_rest())
+    });
+    let cx = &mut app.driver.cx;
     std::fs::write(left.dir.join("c.txt"), "new\n").expect("another change");
     cx.update_window(window, |_, window, cx| {
         root.update(cx, |r, cx| r.attach_window(window, cx))

@@ -294,8 +294,19 @@ fn the_worktree_he_looks_at_is_left_out_of_the_rest() {
     let repo = repo("first");
     let (run, calls) = runner(&repo.tmp, Vec::new());
     let r = Refresher::new(Mode::native(), Arc::clone(&run));
+    // As the core knows it: from git's list (the temporary folder may have a short name), in this system's spelling.
+    let listing = refresh(&r, &repo.root, Scope::Project)
+        .batch
+        .worktrees
+        .expect("a listing");
+    let listed = listing.into_iter().find(|w| name(&w.path) == name(&repo.a));
+    let looked_at = listed
+        .expect("the worktree")
+        .path
+        .replace('/', std::path::MAIN_SEPARATOR_STR);
+    calls.lock().unwrap().clear();
     let (tx, rx) = mpsc::channel();
-    let (tx, a) = (Mutex::new(tx), repo.a.clone());
+    let (tx, a) = (Mutex::new(tx), looked_at.clone());
     r.set_first(First {
         worktree: Box::new(move |_| Some(a.clone())),
         done: Box::new(move |_, outcome| tx.lock().unwrap().send(outcome.clone()).unwrap()),
@@ -309,7 +320,7 @@ fn the_worktree_he_looks_at_is_left_out_of_the_rest() {
     let listed = rest.batch.worktrees.as_ref().expect("a listing").len();
     assert_eq!(names(&rest).len(), listed - 1);
     assert!(!names(&rest).contains(&name(&repo.a)));
-    let of = |call: &&Vec<String>| call[0] != "sh" && call.contains(&repo.a);
+    let of = |call: &&Vec<String>| call[0] != "sh" && call.contains(&looked_at);
     assert_eq!(calls.lock().unwrap().iter().filter(of).count(), 1, "once");
 }
 

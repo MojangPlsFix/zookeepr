@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use zookeepr_proto::files::{Against, Bases, ChangeId, ChangeKind, FileEntries, FoundFiles};
+use zookeepr_proto::files::{Against, Bases, ChangeGroup, ChangeId, ChangeKind, FileEntries, FoundFiles};
 use zookeepr_proto::model::LineCount;
 use zookeepr_proto::notes::SendWhen;
 
@@ -53,6 +53,8 @@ pub struct Status {
     pub git: bool,
     pub checked_at_ms: u64,
     pub lines: Option<LineCount>,
+    /// How many files it counted, staged and not.
+    pub counts: Option<(u32, u32)>,
     /// An agent works in it.
     pub working: bool,
     /// The user is at the window.
@@ -61,7 +63,7 @@ pub struct Status {
     pub comments: bool,
 }
 
-/// A list asked no longer ago than that is as good as the core's first look.
+/// A list asked no longer ago than that is as good as the core's first look, if both count the same files.
 const FRESH_MS: u64 = 2_000;
 /// How long after rows moved a press may still be meant for what stood there.
 const MOVED_MS: u64 = 500;
@@ -84,6 +86,8 @@ pub struct Files {
     /// The list was answered since the comparison was chosen, or why it could not be.
     listed: Option<Result<(), String>>,
     listing: Topic,
+    /// The first look came while the list was on its way: what it counted.
+    looked: Option<Option<(u32, u32)>>,
     of: Comparison,
     bases: Option<Bases>,
     /// The branch compared with last.
@@ -278,6 +282,7 @@ impl Files {
         ] {
             topic.replace();
         }
+        self.looked = None;
         self.comparing = None;
         self.sending = None;
         self.comments.dropped();
@@ -324,19 +329,28 @@ impl Files {
             }
             self.refresh(now);
         } else if before.checked_at_ms != status.checked_at_ms {
-            // The first look the app hears of: the list asked just now is as new.
-            if before.checked_at_ms == 0 && self.listing.is_fresh(now, FRESH_MS) {
-                return;
-            }
+            // The first look the app hears of: the list asked just now may be as new.
+            let first = before.checked_at_ms == 0 && self.listing.is_fresh(now, FRESH_MS);
             // While an agent works it changes all the time, and the poll knows how long an answer takes.
             let waits = status.working && self.listing.due(self.least()).is_none_or(|due| due > now);
-            if !waits {
+            if first && self.listing.waits() {
+                self.looked = Some(status.counts);
+            } else if !(waits || first && self.has_counted(status.counts)) {
                 self.want_list(now);
             }
             if matches!(self.page, Some(Page::File(_))) && self.showing.page {
                 self.want_file(now);
             }
         }
+    }
+
+    /// Whether a look of the core that counted `counts` files found what the list has.
+    fn has_counted(&self, counts: Option<(u32, u32)>) -> bool {
+        let staged = |file: &&zookeepr_proto::files::Change| file.group == ChangeGroup::Staged;
+        let staged = self.list.files().iter().filter(staged).count();
+        let rest = self.list.files().len() - staged;
+        let same = |(a, b): (u32, u32)| (a as usize, b as usize) == (staged, rest);
+        self.of.against == Against::Commit && self.listed == Some(Ok(())) && counts.is_some_and(same)
     }
 
     /// Asks for everything on the screen.
@@ -495,7 +509,9 @@ impl Files {
                     Err(why) if self.listed != Some(Ok(())) => self.listed = Some(Err(why)),
                     _ => {}
                 }
-                if again {
+                // It was read before that look, and something changed in between.
+                let older = self.looked.take().is_some_and(|counts| !self.has_counted(counts));
+                if again || older {
                     self.want_list(now);
                 }
             }

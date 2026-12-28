@@ -20,6 +20,7 @@ pub(crate) mod live;
 mod places;
 mod start;
 mod talk;
+mod tray;
 
 const BASE: &str = "s-files";
 /// The core of [`BASE`] and the scenarios on it.

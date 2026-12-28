@@ -25,6 +25,7 @@ fn status(checked_at_ms: u64, working: bool) -> Status {
         git: true,
         checked_at_ms,
         lines: None,
+        counts: None,
         working,
         comments: false,
     }
@@ -133,6 +134,41 @@ fn at_rest_it_is_looked_at_now_and_then() {
     assert_eq!(files.due(), Some(13_100 + 30_000), "it took 3 s");
     files.set_status(at_the_window(false, 1), 14_000);
     assert_eq!(files.due(), None);
+}
+
+/// The core's first look after a start: it saves a question when it found what the list has. A file that came between the
+/// list and that look is asked for, whichever answer is first: nobody else would.
+#[test]
+fn the_first_look_is_asked_after_only_when_it_found_something_else() {
+    let look = |counts| Status {
+        counts,
+        ..status(7, false)
+    };
+    for (counts, more) in [
+        (Some((0, 1)), false),
+        (Some((0, 2)), true),
+        (Some((1, 0)), true),
+        (None, true),
+    ] {
+        for before in [false, true] {
+            let mut files = Files::new("w1", []);
+            files.set_status(status(0, false), 0);
+            files.set_live(true, 0);
+            files.show(LIST, 0);
+            let (_, asks) = sent(&mut files);
+            if before {
+                files.set_status(look(counts), 50);
+                assert_eq!(sent(&mut files).0, Vec::<String>::new(), "one at a time");
+            }
+            let list = asks.iter().find(|ask| matches!(ask.call, Call::Changes(_)));
+            let list = list.expect("the list is asked for");
+            answer(&mut files, list, listed(&[("a", ChangeKind::Modified)]), 100);
+            if !before {
+                files.set_status(look(counts), 150);
+            }
+            assert_eq!(sent(&mut files).0.len(), usize::from(more), "{counts:?} {before}");
+        }
+    }
 }
 
 /// A list that was cut knows no sums.
