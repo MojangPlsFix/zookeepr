@@ -538,6 +538,18 @@ impl FilesPage {
                 }
             }
         }
+        // The open box has the keyboard, wherever its row is: one that is not drawn would lose what he types.
+        if let Some(open) = files.comments.open()
+            && let Some((at, row)) = view.find_remark(&crate::vm::files::comments::Item::Writing(open.id))
+            && !view
+                .seen()
+                .iter()
+                .any(|seen| seen.block == at && seen.rows.contains(&row))
+            && let Row::Remark(of) = view.blocks[at].rows[row]
+        {
+            let remark = &view.blocks[at].remarks[of as usize];
+            notes.extend(self.comment(files, remark, view.row_top(at, row), m, window, cx));
+        }
         notes
     }
 
@@ -573,7 +585,14 @@ impl FilesPage {
                 .text_size(px(zoom.scaled(look::SMALL_TEXT)))
                 .text_color(theme::MUTED)
                 .child(div().min_w_0().child(text));
-            return ui_id(line, "page.said").into_any_element();
+            let line = ui_id(line, "page.said");
+            let open = self.loose_box(true, &m, window, cx);
+            return div()
+                .relative()
+                .size_full()
+                .child(line)
+                .children(open)
+                .into_any_element();
         }
         // The size decides which diffs are near: they are asked for right after.
         self.hub.update(cx, |hub, cx| {
@@ -632,6 +651,7 @@ impl FilesPage {
             // A comment goes over both columns.
             .children(notes)
             .children(headers)
+            .children(self.loose_box(false, &m, window, cx))
             .into_any_element()
     }
 
@@ -740,7 +760,8 @@ impl Render for FilesPage {
             Some(Page::File(path)) => plain(tree::name(path)),
             _ => "Changes".into(),
         };
-        let body = self.instead(cx).unwrap_or_else(|| {
+        let writes = self.hub.read(cx).files().comments.open().is_some();
+        let body = self.instead(cx).filter(|_| !writes).unwrap_or_else(|| {
             let page = cx.entity();
             container_query(move |size, window, cx| page.update(cx, |page, cx| page.body(size, window, cx)))
                 .into_any_element()

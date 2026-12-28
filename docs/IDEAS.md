@@ -14,6 +14,11 @@ user asks for it. Read this before researching other tools again, and add what i
 |Ask Claude Code itself for its usage|Start the installed `claude` without a prompt and send `initialize`, then `get_usage` (`skipBehaviors`) over stream-json; no reading of the login|T3 Code|Tried 2026-12-22 with 2.1.355: same data in 0.7 s, about 160 MB for a moment. Anthropic calls it experimental. User: keep the current way; the way out if the direct call stops working or is forbidden|
 |Keep the PC awake while an agent works|Off by default; the screen may still turn off|VS Code, Claude desktop, Orca|Small, but few ask for it and a stuck status would drain a battery|
 
+- **A comment that needs no guessing (alpha 8, from the fifth review):** the core keeps the file as it was when a line was commented
+  (in its own state, one copy for all comments of one version, deleted with the last of them) and lets a diff between that and
+  the file now say where the lines went. Today they are found by their text and the lines beside them, and a block that stands
+  twice word for word can still be mistaken: 16 of 88,911 lines near a change in the last 400 commits here.
+
 ## Decided against
 
 |Idea|Why|

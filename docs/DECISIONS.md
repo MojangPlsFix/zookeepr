@@ -3205,6 +3205,11 @@ From the second review: what an agent brought to the front took the user's next 
 - **A comment is on the lines he saw** (fourth review: it was saved on others when an agent changed the file while he wrote). `changes.note_add`
   carries how they read and the two lines on each side; the core finds them by that, and a line that reads like others only with something of
   what stood beside it. When they are gone the comment is outdated from the start, with the old code: never on whatever stands at the number.
+  - Fifth review, measured on the last 400 commits here: a line that says nothing (`}`, an empty one) is no company; more than half of the up
+    to three telling lines on each side must be there; the same number alone is no proof, as a twin may have moved there. So 5 of 10,981
+    changed and 11 of 77,930 untouched lines near a change end on another line, and 2 % are outdated though they stayed: in doubt he is told.
+  - Whether the code stood once in the file is kept too; the app reads the file for it when a box opens on a comparison.
+  - The core keeps what he saw, neighbours included, and never what stands there when he saves.
 - **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.
 - A list of more than 5,000 changed files has no line count anywhere: a part of it was shown as the whole.
 

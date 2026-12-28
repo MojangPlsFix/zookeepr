@@ -1,5 +1,7 @@
 //! The comments of the worktree: asked for, written, sent, and gone through one after the other.
 
+use std::collections::{HashMap, HashSet};
+
 use zookeepr_proto::files::{Against, ChangeGroup};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::notes::{NoteState, SendWhen};
@@ -8,8 +10,9 @@ use zookeepr_proto::quote::Quote;
 use super::{Files, Page};
 use crate::vm::files::ask::{Ask, Call};
 use crate::vm::files::block::{Block, Key};
-use crate::vm::files::comments::{Anchor, Comments, Item, Message, Now, Shown, Writing};
-use crate::vm::files::reply::Reply;
+use crate::vm::files::comments::{Anchor, Comments, Item, Message, Now, Shown, Writing, of_the_file};
+use crate::vm::files::doc::Side;
+use crate::vm::files::reply::{Content, Reply};
 use crate::vm::files::view::CodeView;
 
 /// The files comments are in, for a path that has several blocks: the one of the comment's own group; else, of what is not
@@ -53,16 +56,21 @@ impl Files {
         }
         self.placed = now;
         self.follow_lines();
-        let groups = |path: &str| -> Vec<ChangeGroup> {
-            let files = self.list.files().iter().filter(|file| file.path == path);
-            files.map(|file| file.group).collect()
-        };
+        // Of thousands of files a few have comments.
+        let commented: HashSet<&str> = self.comments.paths().collect();
+        let mut of_path: HashMap<&str, Vec<ChangeGroup>> = HashMap::new();
+        for file in self.list.files() {
+            if commented.contains(file.path.as_str()) {
+                of_path.entry(&file.path).or_default().push(file.group);
+            }
+        }
+        let groups = |path: &str| of_path.get(path).map_or(&[][..], Vec::as_slice);
         let comments = &self.comments;
         let against = &self.of.against;
         let committed = *against == Against::Commit;
         self.changes.set_remarks(|block| {
             let Key::File(id) = &block.key else { return Vec::new() };
-            if comments.is_empty() {
+            if !commented.contains(id.path.as_str()) {
                 return Vec::new();
             }
             let groups = groups(&id.path);
@@ -70,9 +78,9 @@ impl Files {
                 key: &block.key,
                 doc: block.doc.as_deref(),
                 against,
-                groups: committed.then_some(&groups),
+                groups: committed.then_some(groups),
             };
-            comments.remarks(&shown, |group| block_of(&groups, group) == Some(id.group))
+            comments.remarks(&shown, |group| block_of(groups, group) == Some(id.group))
         });
         self.file.set_remarks(|block| {
             let groups = groups(block.path());
@@ -80,7 +88,7 @@ impl Files {
                 key: &block.key,
                 doc: block.doc.as_deref(),
                 against,
-                groups: committed.then_some(&groups),
+                groups: committed.then_some(groups),
             };
             comments.remarks(&shown, |_| true)
         });
@@ -101,6 +109,10 @@ impl Files {
                 Key::Plain(_) | Key::Endings(_) => block.path() == path,
             };
             let block = view.blocks.iter().find(own)?;
+            // There is no such file any more.
+            if matches!(block.key, Key::Plain(_)) && block.say.is_some() {
+                return Some(Now::Gone);
+            }
             writing.now(&Shown {
                 key: &block.key,
                 doc: block.doc.as_deref(),
@@ -120,7 +132,7 @@ impl Files {
         };
         let doc = self.view()?.blocks.iter().find(of)?.doc.as_ref()?;
         let shown = doc.shows(anchor.side, anchor.first) && doc.shows(anchor.side, anchor.last);
-        shown.then(|| Quote::of(&doc.numbered(anchor.side), anchor.first, anchor.last))
+        shown.then(|| Quote::of(&doc.numbered(anchor.side), anchor.first, anchor.last, doc.is_whole()))
     }
 
     /// The box of the comment that was opened last is in sight.
@@ -142,6 +154,7 @@ impl Files {
         if self.commentable() {
             let quote = self.quoted(&anchor).unwrap_or_default();
             self.comments.write(anchor, quote, None);
+            self.ask_alone();
             self.show_current();
         }
     }
@@ -159,10 +172,8 @@ impl Files {
 
     /// What stands in the open box.
     pub fn write(&mut self, text: &str) {
-        if self.comments.open().is_some_and(|open| open.text != text)
-            && let Some(open) = self.comments.open_mut()
-        {
-            text.clone_into(&mut open.text);
+        if self.comments.open().is_some_and(|open| open.text != text) {
+            self.comments.set_text(text);
             self.show_current();
         }
     }
@@ -180,6 +191,31 @@ impl Files {
             && let Some(open) = self.comments.open_mut()
         {
             (open.anchor, open.quote) = (anchor, quote);
+            self.ask_alone();
+        }
+    }
+
+    /// A comparison shows a part of the file, and whether the code of the open box stands in it once decides how far it can
+    /// be followed: the file is read for that, now, before it changes.
+    fn ask_alone(&mut self) {
+        let of = |open: &&Writing| self.live && !open.quote.alone && of_the_file(&open.anchor);
+        if let Some(open) = self.comments.open().filter(of) {
+            let (of, path) = (open.id, open.anchor.path.clone());
+            self.ask(Call::Stands { of, path });
+        }
+    }
+
+    /// The open box is where he can see it. Its file may have left the comparison, as by a commit: then its own page opens.
+    pub(super) fn keep_box(&mut self, now: u64) {
+        self.place_comments();
+        let Some(open) = self.comments.open().filter(|_| self.page == Some(Page::Changes)) else {
+            return;
+        };
+        if self.changes.find_remark(&Item::Writing(open.id)).is_none()
+            && !self.list.files().iter().any(|file| file.path == open.anchor.path)
+        {
+            let (path, line) = (open.anchor.path.clone(), open.anchor.first);
+            self.open_file(&path, Some(line), now);
         }
     }
 
@@ -239,11 +275,7 @@ impl Files {
                     first,
                     last,
                 };
-                let quote = Quote {
-                    code: note.code.clone(),
-                    before: note.before.clone(),
-                    after: note.after.clone(),
-                };
+                let quote = note.quote.clone();
                 let id = id.clone();
                 self.comments.write(anchor, quote, Some(&id));
             }
@@ -269,15 +301,14 @@ impl Files {
             && let Some(open) = self.comments.open_mut()
         {
             (open.anchor, open.quote) = (anchor, quote);
+            self.ask_alone();
         }
         self.show_current();
     }
 
     /// `Enter` on a comment: his draft is changed, any other folds or unfolds.
     pub fn open_or_turn(&mut self, item: &Item) {
-        let draft = |placed: &zookeepr_proto::notes::PlacedNote| {
-            placed.note.author == zookeepr_proto::notes::Author::User && placed.note.state == NoteState::Draft
-        };
+        let draft = |placed: &zookeepr_proto::notes::PlacedNote| Comments::is_draft(&placed.note);
         match item {
             Item::Note(id) if !self.comments.note(id).is_some_and(draft) => self.turn(id),
             _ => self.edit(item),
@@ -300,11 +331,8 @@ impl Files {
             Item::Note(id) => self.comments.note(id).map(|placed| &placed.note),
             Item::Writing(_) => None,
         };
-        let own = |note: &zookeepr_proto::notes::Note| {
-            note.author == zookeepr_proto::notes::Author::User && note.state == NoteState::Draft
-        };
         match (item, note) {
-            (Item::Note(id), Some(note)) if !own(note) => {
+            (Item::Note(id), Some(note)) if !Comments::is_draft(note) => {
                 if note.state != NoteState::Done {
                     self.mark(&id.clone());
                 }
@@ -313,9 +341,10 @@ impl Files {
         }
     }
 
-    /// Done with a comment, or not after all.
+    /// Done with a comment, or not after all. A draft of his is nobody's yet: it is removed instead.
     pub fn mark(&mut self, id: &str) {
-        let Some(placed) = self.comments.note(id).filter(|_| self.live) else {
+        let placed = self.comments.note(id).filter(|_| self.live);
+        let Some(placed) = placed.filter(|placed| !Comments::is_draft(&placed.note)) else {
             return;
         };
         let state = match placed.note.state {
@@ -357,6 +386,13 @@ impl Files {
                 all.push(item);
             }
         }
+        for writing in self.comments.writings() {
+            let item = Item::Writing(writing.id);
+            // A comment that is being changed is the comment.
+            if writing.note.is_none() && !all.contains(&item) {
+                all.push(item);
+            }
+        }
         all.retain(unfolded);
         let here = self
             .comments
@@ -368,6 +404,9 @@ impl Files {
             (None, true) => all.first(),
             (None, false) => all.last(),
         };
+        // The one gone to last may have left the page.
+        let left = |item: &&Item| self.view().is_none_or(|view| view.find_remark(item).is_none());
+        let next = next.or_else(|| all.get(here?).filter(left));
         let Some(item) = next.cloned() else {
             // The last one may be out of sight.
             let before = self.view().map(CodeView::position);
@@ -376,11 +415,13 @@ impl Files {
         };
         let there = self.view().is_some_and(|view| view.find_remark(&item).is_some());
         if !there {
-            let Item::Note(id) = &item else { return false };
-            let Some(placed) = self.comments.note(id) else {
-                return false;
+            let place = match &item {
+                Item::Note(id) => (self.comments.note(id)).map(|of| (of.note.path.clone(), of.at.map(|at| at.0))),
+                Item::Writing(id) => {
+                    (self.comments.writing(*id)).map(|of| (of.anchor.path.clone(), Some(of.anchor.first)))
+                }
             };
-            let (path, line) = (placed.note.path.clone(), placed.at.map(|at| at.0));
+            let Some((path, line)) = place else { return false };
             self.open_file(&path, line, now);
         }
         self.comments.go(Some(item));
@@ -451,6 +492,16 @@ impl Files {
                 }
                 self.want_comments(now);
                 why
+            }
+            (Call::Stands { of, .. }, reply) => {
+                if let (Ok(Reply::Read(Content::Text(doc))), Some(writing)) = (reply, self.comments.writing(*of)) {
+                    let (lines, at) = (doc.numbered(Side::New), &writing.anchor);
+                    let once = Quote::of(&lines, at.first, at.last, doc.is_whole()).alone;
+                    if once && writing.quote.is_whole(at.first, at.last, &lines) {
+                        self.comments.stood_alone(*of);
+                    }
+                }
+                None
             }
             (Call::Send { .. }, reply) => {
                 self.sent(ask.serial);

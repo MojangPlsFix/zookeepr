@@ -204,7 +204,10 @@ impl RootView {
             ServerAct::Details => self.show_changed_host(env, cx),
             // Questions show over the server they are about.
             ServerAct::Connect => {
-                self.rail_action(RailAction::SelectEnv(id.to_owned()), window, cx);
+                // From its own banner he goes nowhere: what is open there stays, with the keys.
+                if self.selected_env() != Some(id) {
+                    self.rail_action(RailAction::SelectEnv(id.to_owned()), window, cx);
+                }
                 self.connect_server(env, cx);
                 self.refresh_phase(window, cx);
             }

@@ -113,6 +113,8 @@ pub struct Files {
     parts: Vec<(Taken, bool)>,
     /// Since git took a file or lines, the list and the page are still to be read anew.
     unread: (bool, bool),
+    /// Another comparison was chosen, whose list is still to come.
+    switched: bool,
     /// When rows moved for that.
     moved: Option<u64>,
     /// Where a stage button was pressed last.
@@ -454,6 +456,10 @@ impl Files {
                             self.moved = Some(now);
                         }
                         self.list_changed(now);
+                        // He may look at another comparison because he wants to.
+                        if !std::mem::take(&mut self.switched) {
+                            self.keep_box(now);
+                        }
                         // Their lines may stand elsewhere now.
                         if !self.comments.is_empty() {
                             self.want_comments(now);
@@ -670,6 +676,7 @@ impl Files {
             self.base = Some(base.clone());
         }
         self.of.against = against;
+        self.switched = true;
         self.listing.replace();
         self.listed = None;
         self.list = ChangeList::default();

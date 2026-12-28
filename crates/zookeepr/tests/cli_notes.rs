@@ -427,15 +427,47 @@ fn a_note_is_on_the_lines_its_writer_saw() {
         "{gone}"
     );
 
+    // One like it is left in another function: neither the saved one nor one that is saved now goes there.
+    let returns =
+        "fn one() {\n  let a = first();\n  return None;\n}\nfn two() {\n  let b = second();\n  return None;\n}\n";
+    fs::write(&file, returns).unwrap();
+    let own = quote(
+        &["  return None;"],
+        &["fn one() {", "  let a = first();"],
+        &["}", "fn two() {"],
+    );
+    let before = new(&mut set, 3, own.clone());
+    assert_eq!(before["at"], json!([3, 3]));
+    fs::write(&file, &returns[returns.find("fn two").unwrap()..]).unwrap();
+    let after = new(&mut set, 3, own);
+    assert_eq!(
+        (&after["at"], &after["before"]),
+        (&Value::Null, &json!(["fn one() {", "  let a = first();"])),
+        "what he saw is kept: {after}"
+    );
+    let listed = ok(&set.inst, &set.repo.root, &["changes", "notes"]);
+    let of = |id: &Value| {
+        listed["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == *id)
+            .unwrap()["at"]
+            .clone()
+    };
+    assert_eq!(of(&before["id"]), Value::Null);
+
     // A line like others is known by what stands beside it.
-    let end = quote(&["}"], &["  two();"], &[]);
-    fs::write(&file, "a {\n  one();\n}\nb {\n  two();\n}\n").unwrap();
+    let end = quote(&["}"], &["  second();"], &[]);
+    fs::write(&file, "a {\n  one();\n}\nb {\n  second();\n}\n").unwrap();
     assert_eq!(new(&mut set, 3, end.clone())["at"], json!([6, 6]));
     fs::write(&file, "a {\n  one();\n}\nc {\n  three();\n}\n").unwrap();
     assert_eq!(new(&mut set, 6, end)["at"], Value::Null, "another at its number");
 
     // The committed side too, and a quote that is none of the lines it names.
-    let old = add(&mut set, 5, "unstaged", "old", quote(&["2"], &[], &[]));
+    let mut once = quote(&["2"], &[], &[]);
+    once["alone"] = json!(true);
+    let old = add(&mut set, 5, "unstaged", "old", once);
     assert_eq!(old["at"], json!([1, 1]), "{old}");
     let params = json!({"worktree": set.worktree, "path": "f.txt", "group": "unstaged", "first": 1, "last": 1,
         "text": "words", "quote": {"code": ["a", "b"]}});
@@ -539,4 +571,26 @@ fn a_waiting_send_takes_the_notes_of_the_click() {
     );
     assert_eq!(code_of(&refused), "bad_request");
     assert_eq!(drafts(&set.inst, &set.repo.root), 1);
+}
+
+/// The notes of a renamed file are on it under its new name: in the index, and after the commit.
+#[test]
+fn notes_follow_a_renamed_file() {
+    let mut set = set();
+    let root = set.repo.root.clone();
+    let long: String = (1..30).map(|n| format!("line {n}\n")).collect();
+    fs::write(root.join("f.txt"), &long).unwrap();
+    set.repo.git(&root, &["add", "f.txt"]);
+    set.repo.git(&root, &["commit", "-qm", "long"]);
+    fs::write(root.join("f.txt"), long.replace("line 5\n", "line five\n")).unwrap();
+    set.users(5, 5, "about five");
+    let place = |set: &Set| {
+        let note = &ok(&set.inst, &root, &["changes", "notes"])["notes"][0];
+        (note["path"].clone(), note["at"].clone())
+    };
+    set.repo.git(&root, &["mv", "f.txt", "g.txt"]);
+    assert_eq!(place(&set), (json!("g.txt"), json!([5, 5])));
+    set.repo.git(&root, &["commit", "-qam", "renamed"]);
+    set.repo.git(&root, &["mv", "g.txt", "h.txt"]);
+    assert_eq!(place(&set), (json!("h.txt"), json!([5, 5])));
 }

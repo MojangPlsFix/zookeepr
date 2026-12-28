@@ -1,6 +1,8 @@
 //! What the rows of the sidebar and the bars of the page are made of.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
@@ -15,7 +17,7 @@ use super::look;
 use crate::icons::Icon;
 use crate::ui::fonts::{mono_font, tabular_font};
 use crate::ui::icons::icon;
-use crate::ui::tabs::{keep_focus, tooltip};
+use crate::ui::tabs::{keep_focus, said_tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, Color, RowState};
 use crate::vm::a11y::{Name, activates};
@@ -162,6 +164,11 @@ pub struct Tool {
     pub off: bool,
 }
 
+thread_local! {
+    /// What each tool says now: a press may turn it while its tooltip is there or about to come.
+    static TIPS: RefCell<HashMap<&'static str, SharedString>> = RefCell::default();
+}
+
 /// A button of a bar: a Tab stop with the 1 px ring, `Enter`, `Space` or a click runs `press`.
 pub fn tool(
     tool: Tool,
@@ -177,6 +184,7 @@ pub fn tool(
         off,
     } = tool;
     let named = Name::of(&tip);
+    TIPS.with_borrow_mut(|tips| tips.insert(id, tip.clone()));
     let focused = focus.is_focused(window);
     let color = match (off, on) {
         (true, _) => theme::FAINT,
@@ -213,6 +221,6 @@ pub fn tool(
                 click(window, cx);
             }
         })
-        .tooltip(move |_, cx| tooltip(&tip, cx));
+        .tooltip(move |_, cx| said_tooltip(move || TIPS.with_borrow(|tips| tips.get(id).cloned()), cx));
     ui_focus_id(button, id, focused).into_any_element()
 }

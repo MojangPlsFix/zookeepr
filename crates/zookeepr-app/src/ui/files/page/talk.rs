@@ -97,7 +97,7 @@ impl Room {
 /// Lines of what `placed` was on that are shown: those of one that is outdated.
 fn old_lines(remark: &Remark, placed: &PlacedNote) -> usize {
     match remark.under {
-        Err(Apart::Outdated) => placed.note.code.len().min(OLD_LINES),
+        Err(Apart::Outdated) => placed.note.quote.code.len().min(OLD_LINES),
         _ => 0,
     }
 }
@@ -239,6 +239,31 @@ impl FilesPage {
         Some(ui_id(element, id).into_any_element())
     }
 
+    /// The open box at the top of the page, while it stands in no file there: what it was about left the comparison, is folded
+    /// away or still to come. `alone`: no file is drawn at all.
+    pub(super) fn loose_box(
+        &self,
+        alone: bool,
+        m: &Measure,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let files = self.hub.read(cx).files();
+        let open = files.comments.open()?;
+        let item = Item::Writing(open.id);
+        if !alone && files.view().is_some_and(|view| view.find_remark(&item).is_some()) {
+            return None;
+        }
+        let room = Room::new(self, m, cx);
+        let text = room.box_rows(&open.text, window) as f32 * room.line;
+        let remark = Remark {
+            item,
+            under: Err(if open.gone { Apart::Outdated } else { Apart::Hidden }),
+            height: Some(2.0 * look::COMMENT_PADDING + room.line + text),
+        };
+        self.comment(files, &remark, 0.0, m, window, cx)
+    }
+
     /// A small button of a comment.
     fn small(
         &self,
@@ -351,7 +376,7 @@ impl FilesPage {
                 .text_color(theme::MUTED)
                 .child(beside(m).child(head.h_full().child(text).child(state).child(actions)));
         }
-        let code = &note.code[..old_lines(remark, placed)];
+        let code = &note.quote.code[..old_lines(remark, placed)];
         let code = code.iter().map(|line| {
             div()
                 .h(px(m.line))

@@ -66,6 +66,8 @@ pub struct Hub {
     /// A picture is being decoded.
     decoding: bool,
     epoch: Instant,
+    /// Without a window nobody hears what is said: the last of it, for the next one.
+    unheard: Option<Option<String>>,
 }
 
 impl EventEmitter<HubEvent> for Hub {}
@@ -81,6 +83,24 @@ impl Hub {
             picture: None,
             decoding: false,
             epoch: cx.background_executor().now(),
+            unheard: None,
+        }
+    }
+
+    /// The window is gone.
+    pub fn close(&mut self) {
+        self.unheard = Some(None);
+    }
+
+    /// There is a window: what is still to be told in it.
+    pub fn open(&mut self) -> Option<String> {
+        self.unheard.take().flatten()
+    }
+
+    fn say(&mut self, why: String, cx: &mut Context<Self>) {
+        match &mut self.unheard {
+            Some(unheard) => *unheard = Some(why),
+            None => cx.emit(HubEvent::Say(why)),
         }
     }
 
@@ -175,7 +195,7 @@ impl Hub {
             lost |= files.lose_message();
         }
         if lost {
-            cx.emit(HubEvent::Say(UNSENT.to_owned()));
+            self.say(UNSENT.to_owned(), cx);
         }
     }
 
@@ -214,7 +234,7 @@ impl Hub {
         let env = env.to_owned();
         // Of megabytes maybe: read off this thread. Nothing is lost when another answer overtakes it: every one names its
         // question.
-        if answer.is_ok() && matches!(ask.call, Call::Diff { .. } | Call::Read(_)) {
+        if answer.is_ok() && matches!(ask.call, Call::Diff { .. } | Call::Read(_) | Call::Stands { .. }) {
             cx.spawn(async move |hub, cx| {
                 let (ask, reply) = cx
                     .background_executor()
@@ -242,13 +262,16 @@ impl Hub {
                 if let Some((_, files)) = self.away.iter_mut().find(left) {
                     files.sent(ask.serial);
                 }
-                cx.emit(reply.map_or_else(HubEvent::Say, |_| HubEvent::Went));
+                match reply {
+                    Ok(_) => cx.emit(HubEvent::Went),
+                    Err(why) => self.say(why, cx),
+                }
             }
             return;
         }
         let went = matches!(ask.call, Call::Send { .. }) && reply.is_ok();
         if let Some(say) = self.files.answer(ask, reply, now) {
-            cx.emit(HubEvent::Say(say));
+            self.say(say, cx);
         } else if went {
             cx.emit(HubEvent::Went);
         }

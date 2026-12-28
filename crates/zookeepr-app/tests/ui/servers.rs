@@ -34,13 +34,13 @@ type Attempts = Rc<RefCell<Vec<(String, bool)>>>;
 
 pub(crate) struct App {
     pub(crate) d: Driver,
-    root: Entity<RootView>,
+    pub(crate) root: Entity<RootView>,
     pub(crate) file: MemConfig,
     pub(crate) attempts: Attempts,
-    _home: Home,
+    pub(crate) _home: Home,
 }
 
-struct Home(PathBuf);
+pub(crate) struct Home(PathBuf);
 
 impl Drop for Home {
     fn drop(&mut self) {

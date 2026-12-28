@@ -125,6 +125,9 @@ impl RootView {
         self.push_views(window, cx);
         self.finish_errand(window, cx);
         self.open_waiting(window, cx);
+        if let Some(told) = self.files.hub.update(cx, |hub, _| hub.open()) {
+            self.files_notice(told, cx);
+        }
     }
 
     /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is

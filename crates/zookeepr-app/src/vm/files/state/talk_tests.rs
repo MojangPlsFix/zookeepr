@@ -400,3 +400,47 @@ fn the_only_comment_is_found_again_after_scrolling() {
     assert!(there > 0.0 && files.step_comment(true, 0));
     assert_eq!(files.changes.position(), there);
 }
+
+/// `d` is for what somebody has: his own draft no agent got does not become one that was sent.
+#[test]
+fn a_draft_is_not_marked() {
+    let mut files = files(vec![note("n1", ChangeGroup::Unstaged, 12, "new")]);
+    files.mark("n1");
+    assert!(files.take_asks().is_empty());
+}
+
+/// A key in the box changes no layout, however many files there are.
+#[test]
+fn what_he_types_places_nothing_anew() {
+    let mut files = files(Vec::new());
+    files.changes.step(true);
+    files.comment_here();
+    let before = (files.comments.revision(), files.changes.revision());
+    files.write("a word");
+    assert_eq!((files.comments.revision(), files.changes.revision()), before);
+    assert_eq!(files.comments.open().map(|open| open.text.as_str()), Some("a word"));
+}
+
+/// A comparison shows a part: whether the code stands once is read from the file, of the version he sees alone.
+#[test]
+fn whether_the_code_stands_once_is_asked_of_the_file() {
+    for (text, once) in [
+        (
+            "1\n2\n3\n4\n5\n6\n7\n8\n9\nten\neleven\nnew\nthirteen\nfourteen\n",
+            true,
+        ),
+        (
+            "new\n2\n3\n4\n5\n6\n7\n8\n9\nten\neleven\nnew\nthirteen\nfourteen\n",
+            false,
+        ),
+        ("ten\nnew\nother\n", false),
+    ] {
+        let mut files = files(Vec::new());
+        files.changes.step(true);
+        files.comment_here();
+        let ask = one_ask(&mut files, |call| matches!(call, Call::Stands { .. }));
+        assert_eq!((ask.method(), ask.params()["path"].as_str()), ("files.read", Some("a")));
+        answer(&mut files, &ask, Ok(json!({ "kind": "text", "size": 1, "text": text })));
+        assert_eq!(files.comments.open().expect("a box").quote.alone, once, "{text}");
+    }
+}

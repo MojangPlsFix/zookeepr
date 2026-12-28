@@ -288,9 +288,13 @@ impl RootView {
         let changes = against.is_some();
         let Some(window) = window else {
             self.open_there(&place, open, cx);
+            // A server that he does not look at gets its mark, as with a window, and turns nothing here.
+            let here = !server || self.selected_env() == Some(place.env.as_str());
             if focus {
-                self.on_side(changes, cx);
-                self.files.wanted = Some(place);
+                if here {
+                    self.on_side(changes, cx);
+                    self.files.wanted = Some(place);
+                }
                 self.focus_asked(Focus::worktree(env, worktree), None, cx);
             }
             return Ok(());
@@ -373,6 +377,7 @@ impl RootView {
     pub(super) fn hide_files(&mut self, cx: &mut Context<Self>) {
         self.files.shown = false;
         self.files.hub.update(cx, |hub, cx| {
+            hub.close();
             hub.act(cx, |files, now| files.show(Showing::default(), now))
         });
     }

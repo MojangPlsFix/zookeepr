@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyView, App, AppContext as _, Context, Global, HighlightStyle, IntoElement, ParentElement as _, Pixels, Point,
-    Render, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
+    Render, SharedString, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::theme::Hairlines as _;
@@ -21,6 +21,19 @@ pub(crate) fn tooltip(text: &str, cx: &mut App) -> AnyView {
         note: None,
     };
     note_tooltip(tip, cx)
+}
+
+/// A tooltip that says what `says` does whenever it is drawn.
+pub(crate) fn said_tooltip(says: impl Fn() -> Option<SharedString> + 'static, cx: &mut App) -> AnyView {
+    cx.new(|_| SaidTooltip(Box::new(says))).into()
+}
+
+struct SaidTooltip(Box<dyn Fn() -> Option<SharedString>>);
+
+impl Render for SaidTooltip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().children(self.0().map(|says| tooltip(&says, cx)))
+    }
 }
 
 /// A tooltip with an optional `muted` second line (a status glyph's message, AC-STAT-16).
@@ -53,13 +66,18 @@ pub(crate) fn cover(open: bool, window: &Window, cx: &mut App) {
     cx.set_global(Covered(open.then(|| window.mouse_position())));
 }
 
+/// Whether a tooltip that is to be drawn now is one of what is covered ([`cover`]).
+pub(crate) fn is_covered(window: &Window, cx: &App) -> bool {
+    let covered = cx.try_global::<Covered>().and_then(|covered| covered.0);
+    covered == Some(window.mouse_position())
+}
+
 /// The hover surface; the second field is the width its text wraps at.
 pub(super) struct StripTooltip(Tooltip, Option<f32>);
 
 impl Render for StripTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let covered = cx.try_global::<Covered>().and_then(|covered| covered.0);
-        if covered == Some(window.mouse_position()) {
+        if is_covered(window, cx) {
             return div().into_any_element();
         }
         let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {

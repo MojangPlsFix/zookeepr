@@ -162,6 +162,7 @@ mod tests {
     use zookeepr_proto::files::{Against, ChangeGroup};
     use zookeepr_proto::ids::TerminalId;
     use zookeepr_proto::notes::Side;
+    use zookeepr_proto::quote::Quote;
 
     use super::*;
 
@@ -182,9 +183,10 @@ mod tests {
             side: Side::New,
             first: 1,
             last: 1,
-            code: vec!["x".into()],
-            before: Vec::new(),
-            after: Vec::new(),
+            quote: Quote {
+                code: vec!["x".into()],
+                ..Quote::default()
+            },
             text: words.into(),
             author,
             created_ms: 0,

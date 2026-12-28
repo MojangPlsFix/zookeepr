@@ -41,6 +41,8 @@ pub struct Writing {
     pub open: bool,
     /// On its way to the core.
     pub saving: bool,
+    /// The connection ended while it was: it may be saved.
+    pub cut_off: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -79,6 +81,11 @@ enum State {
     Index,
     Commit,
     Base,
+}
+
+/// Whether lines of `group` and `side` are those of the file as it is in the folder.
+pub(super) fn of_the_file(anchor: &Anchor) -> bool {
+    state(anchor.group, anchor.side) == State::Files
 }
 
 fn state(group: ChangeGroup, side: Side) -> State {
@@ -154,6 +161,20 @@ impl Comments {
         self.writings.iter_mut().find(|writing| writing.open)
     }
 
+    /// What he writes: nothing of where the comments stand follows from it.
+    pub(super) fn set_text(&mut self, text: &str) {
+        if let Some(writing) = self.writings.iter_mut().find(|writing| writing.open) {
+            text.clone_into(&mut writing.text);
+        }
+    }
+
+    /// The code of box `id` stood once in the file.
+    pub(super) fn stood_alone(&mut self, id: u32) {
+        if let Some(writing) = self.writings.iter_mut().find(|writing| writing.id == id) {
+            writing.quote.alone = true;
+        }
+    }
+
     pub fn current(&self) -> Option<&Item> {
         self.current.as_ref()
     }
@@ -164,6 +185,12 @@ impl Comments {
 
     pub(super) fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// The files that have some.
+    pub(super) fn paths(&self) -> impl Iterator<Item = &str> + '_ {
+        let notes = self.notes.iter().map(|placed| placed.note.path.as_str());
+        notes.chain(self.writings.iter().map(|writing| writing.anchor.path.as_str()))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -178,8 +205,9 @@ impl Comments {
                 let note = &placed.note;
                 note.path == writing.anchor.path && note.text == writing.text.trim() && note.author == Author::User
             };
-            writing.open || writing.saving || writing.note.is_some() || !notes.iter().any(saved)
+            !(writing.cut_off && !writing.open && notes.iter().any(saved))
         });
+        self.writings.iter_mut().for_each(|writing| writing.cut_off = false);
         self.notes = notes;
         self.turned.retain(|id, was| {
             self.notes
@@ -200,6 +228,11 @@ impl Comments {
         self.current = Some(Item::Note(placed.note.id.clone()));
         self.notes.push(placed);
         self.revision += 1;
+    }
+
+    /// His, and no agent has it yet.
+    pub fn is_draft(note: &Note) -> bool {
+        note.author == Author::User && note.state == NoteState::Draft
     }
 
     /// Whether `note` is one line alone: what is dealt with, and his once an agent has it.
@@ -223,8 +256,7 @@ impl Comments {
 
     /// His that no agent has yet.
     pub fn drafts(&self) -> usize {
-        let draft = |placed: &&PlacedNote| placed.note.author == Author::User && placed.note.state == NoteState::Draft;
-        self.notes.iter().filter(draft).count()
+        self.notes.iter().filter(|placed| Self::is_draft(&placed.note)).count()
     }
 
     fn waits(note: &Note) -> bool {
@@ -263,7 +295,9 @@ impl Comments {
                     // Nothing is forgotten because less is shown.
                     let known = |quote: &Quote| quote.before.len() + quote.after.len();
                     if known(&quote) >= known(&writing.quote) {
+                        let alone = writing.quote.alone;
                         writing.quote = quote;
+                        writing.quote.alone |= alone;
                     }
                 }
                 Some(Now::Gone) => writing.gone = true,
@@ -298,6 +332,7 @@ impl Comments {
             text: text.unwrap_or_default(),
             open: true,
             saving: false,
+            cut_off: false,
         });
         self.current = Some(Item::Writing(self.last));
         self.last
@@ -340,7 +375,9 @@ impl Comments {
 
     /// What was on its way is not answered any more.
     pub(super) fn dropped(&mut self) {
-        self.writings.iter_mut().for_each(|writing| writing.saving = false);
+        for writing in &mut self.writings {
+            writing.cut_off |= std::mem::take(&mut writing.saving) && writing.note.is_none();
+        }
     }
 
     /// Whether what is written for `id` could be saved: something is in it, and it is not on its way.
@@ -421,16 +458,14 @@ impl Writing {
             return None;
         }
         let side = side_of(state(*group, *side), of)?;
-        let lines = of.doc?.numbered(side);
-        let at = |(first, last)| Now::At((first, last), Quote::of(&lines, first, last));
-        if let Some(found) = self.quote.find(*first, *last, &lines) {
-            return Some(at(found));
+        let doc = of.doc?;
+        let lines = doc.numbered(side);
+        if let Some((first, last)) = self.quote.find(*first, *last, &lines) {
+            return Some(Now::At((first, last), Quote::of(&lines, first, last, doc.is_whole())));
         }
-        lines.get(*first as usize - 1).copied().flatten()?;
-        // What stood beside them may only be out of sight.
-        let here = Quote::of(&lines, *first, *last);
-        let same = here.before.is_empty() && here.after.is_empty() && here.code == self.quote.code;
-        Some(if same { at((*first, *last)) } else { Now::Gone })
+        // Text he did not mean is shown there, or it is not in the file at all.
+        let there = lines.get(*first as usize - 1).copied().flatten();
+        (there.is_some() || doc.is_whole()).then_some(Now::Gone)
     }
 }
 
@@ -458,7 +493,7 @@ fn place(placed: &PlacedNote, of: &Shown<'_>) -> Result<(Side, u32), Apart> {
     // The diff may be older or newer than the place: under a line that reads otherwise it does not go.
     let reads = |number: u32, text: &str| {
         // A long range and a long line are kept in part.
-        let Some(kept) = note.code.get((number - at.0) as usize) else {
+        let Some(kept) = note.quote.code.get((number - at.0) as usize) else {
             return true;
         };
         let whole = kept.chars().count() < KEPT_CHARS;
