@@ -23,6 +23,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/changes/patch.rs",  # hunks, moved lines, bounds and line endings of a patch
   "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
   "crates/zookeepr/src/changes/ends.rs",   # the short gaps a diff closes
+  "crates/zookeepr/src/clone/**/*.rs",     # where a clone goes, what git's failure means, what is cleaned up (sys.rs is IO, excluded)
   "crates/zookeepr/src/notes/book.rs",     # who may change which note
   "crates/zookeepr/src/notes/place.rs",    # where a note's lines are now
   "crates/zookeepr/src/notes/message.rs",  # what is typed into an agent, file text fenced and cleaned
@@ -77,6 +78,8 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/ipc/agent_verbs.rs", # IO shell: `agent list|send|output|wait` gather facts and block on the pulse; decisions live in agent/rows.rs and agent/wait.rs
   "crates/zookeepr/src/ipc/agent_ops.rs", # IO shell: `agent.spawn` placement, prompt file read; decisions live in agent/
   "crates/zookeepr/src/ipc/resumer.rs",  # IO shell: resume start, launch thread, `terminal.resume`/`core.resume_all`; decisions live in resume/
+  "crates/zookeepr/src/ipc/clones.rs",   # IO shell: the clones that run, their git and its thread; decisions live in clone/
+  "crates/zookeepr/src/clone/sys.rs",    # IO shell: a clone's folders, its git, clones.json (covered by its own unit tests and project_clone)
   "crates/zookeepr/src/ipc/clock.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/conn.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/conn/perform.rs",   # IO shell; decisions live in core/ and ipc/launch/

@@ -27,6 +27,7 @@ use crate::core::dispatch::{Action, Conn, Ctx, Outbound, decode, on_msg};
 use crate::core::queue::Pop;
 
 use perform::perform;
+pub(crate) use projects::shown;
 pub(crate) use queue::{ClientQueue, Out, encode};
 
 /// Stack size of every client thread (PLAN §Threading model).

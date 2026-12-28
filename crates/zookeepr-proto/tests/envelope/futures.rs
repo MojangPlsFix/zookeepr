@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{Agent, AgentList, AgentSpawned, AgentWait};
 use zookeepr_proto::app_ask::{AppAsk, EnvRow, UpdateChecked};
+use zookeepr_proto::clone::CloneState;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{Changes, ChangesList, FileContent, FileDiff, FileEntries};
 use zookeepr_proto::frame::CloseReason;
@@ -249,6 +250,11 @@ fn table() -> Vec<Message> {
         message::<SessionUpdate>(
             json!({"harness":"x","name":"X","phase":"failed","error":{"code":"timeout","message":"m"}}),
             &[("SessionPhase", "/phase"), ("ErrorCode", "/error/code")],
+        ),
+        message::<CloneState>(
+            json!({"op":"op_1","name":"zoo","address":"https://h/zoo","path":"/zoo","step":"receiving",
+                "error":{"code":"needs_user","message":"m"}}),
+            &[("CloneStep", "/step"), ("ErrorCode", "/error/code")],
         ),
         message::<SessionUpdateParams>(
             json!({"op":"start","harnesses":[{"harness":"x","round":1}]}),

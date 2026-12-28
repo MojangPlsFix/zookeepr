@@ -8,10 +8,11 @@ use std::time::Duration;
 use gpui::{AppContext as _, ClipboardItem, Context, Focusable as _, KeyDownEvent, Window};
 use zookeepr_proto::setup::SetupStatus;
 
+use super::RootView;
 use super::setup::serving;
-use super::{RootView, not_connected};
 use crate::ui::actions;
 use crate::ui::skills::{SkillsEvent, SkillsView};
+use crate::vm::conn_state::not_connected;
 use crate::vm::rail::env_label;
 use crate::vm::setup::{Plan, SetupCall};
 use crate::vm::skills::{Command, EnvInfo, Page, PageKey};

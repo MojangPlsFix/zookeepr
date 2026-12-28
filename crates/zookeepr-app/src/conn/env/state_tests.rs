@@ -71,6 +71,7 @@ fn core_event(persistence: Persistence, warnings: &[&str]) -> Item {
             persistence,
             warnings: warnings.iter().map(|w| (*w).to_owned()).collect(),
             updates: Vec::new(),
+            clones: Vec::new(),
         }),
     }))
 }

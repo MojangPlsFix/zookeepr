@@ -9,8 +9,9 @@ use gpui::{
 };
 
 use super::status::{tab_close_status, tab_harness};
-use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, not_connected, paste, render::banner_glyph};
+use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, paste, render::banner_glyph};
 use crate::conn::env::Update;
+use crate::vm::conn_state::not_connected;
 
 use crate::ui::{tabs, test_ids::ui_id, theme};
 use crate::vm::close::{Action, Dialog, running_program};
@@ -449,13 +450,7 @@ impl RootView {
             theme::FG
         };
         let behind = self.notices_behind();
-        let more = (behind > 0).then(|| {
-            let count = div().flex_none().text_color(theme::MUTED);
-            ui_id(
-                count.child(MORE.replace("{n}", &behind.to_string())),
-                "term.notice.more",
-            )
-        });
+        let more = (behind > 0).then(|| more(behind, "term.notice.more"));
         ui_id(
             row.child(
                 div()
@@ -473,4 +468,10 @@ impl RootView {
         )
         .into_any_element()
     }
+}
+
+/// How many more a bar stands for.
+pub(super) fn more(count: usize, id: &'static str) -> impl gpui::IntoElement {
+    let text = div().flex_none().text_color(theme::MUTED);
+    ui_id(text.child(MORE.replace("{n}", &count.to_string())), id)
 }

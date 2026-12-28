@@ -22,6 +22,7 @@ use zookeepr_proto::agent::{
     AgentSpawn, AgentWait, SessionReport,
 };
 use zookeepr_proto::app_ask::{APP_ANSWER, APP_ASK};
+use zookeepr_proto::clone::{PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
 use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
@@ -92,18 +93,6 @@ pub use stop::StopKind;
 pub use term_op::TermOp;
 pub use usage::UsageOp;
 pub use workspace::ProjectOp;
-
-/// `test.clock` params.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
-pub struct TestClockParams {
-    pub advance_ms: u64,
-}
-
-/// `test.clock` result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct TestClockResult {
-    pub now_ms: u64,
-}
 
 /// Deepest JSON nesting a client message may have. Decoding recurses per level, and client threads run on
 /// 128 KiB stacks (PLAN §Threading model); protocol messages nest only a few levels.
@@ -230,10 +219,12 @@ pub enum Method {
     AgentSessionUpdate,
     /// Every `files.*` and `changes.*`.
     Files,
+    /// Every `project.clone*`.
+    Clone,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 88] = [
+pub const METHODS: [(&str, Method); 91] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -322,6 +313,9 @@ pub const METHODS: [(&str, Method); 88] = [
     (notes::CHANGES_NOTE_MARK, Method::Files),
     (notes::CHANGES_SEND_NOTES, Method::Files),
     (notes::CHANGES_EXPLAIN, Method::Files),
+    (PROJECT_CLONE, Method::Clone),
+    (PROJECT_CLONE_PLAN, Method::Clone),
+    (PROJECT_CLONE_CANCEL, Method::Clone),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -795,6 +789,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::SetupRemove => setup::remove(req),
         Method::SetupAnswer => setup::answer(req),
         Method::Files => files::on_request(conn, req),
+        Method::Clone => long::clone(conn, req),
     }
 }
 

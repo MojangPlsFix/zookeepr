@@ -59,6 +59,8 @@ impl ProjectOp {
                 | ProjectOp::WorktreeList(_)
                 | ProjectOp::WorktreeCurrent(_)
                 | ProjectOp::WorktreeBranches(_)
+                | ProjectOp::ClonePlan(_)
+                | ProjectOp::CloneCancel(_)
         )
     }
 }

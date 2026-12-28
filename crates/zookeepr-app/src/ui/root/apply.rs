@@ -92,6 +92,9 @@ impl RootView {
             | Update::RemovalChecked(_)
             | Update::WorktreeShown(_)
             | Update::WorktreeHideFailed { .. }) => self.flow_update(env, update, window, cx),
+            Update::CloneFailed(failed) => self.clone_failed(env, failed, window, cx),
+            // The bar follows from them; the root is drawn after every update.
+            Update::Clones => {}
             // The phase, the strip, the streams and what a dialog or the palette asked for: they went with the window, and
             // a new one builds them again.
             update @ (Update::Phase
@@ -104,6 +107,7 @@ impl RootView {
             | Update::ProjectAddFailed { .. }
             | Update::Branches { .. }
             | Update::BranchesFailed { .. }
+            | Update::ClonePlanned { .. }
             | Update::Completed { .. }
             | Update::Attached { .. }
             | Update::Stream { .. }
@@ -294,6 +298,7 @@ impl RootView {
                 }
             }
             Update::ProjectAddFailed { path, message } => self.add_project_failed(&path, &message, window, cx),
+            Update::ClonePlanned { question, answer } => self.clone_planned(&question, answer, window, cx),
             Update::Branches { project, branches } => self.branches_arrived(env, &project, &branches, window, cx),
             Update::BranchesFailed { project, message } => {
                 if let Some(view) = &self.palette {

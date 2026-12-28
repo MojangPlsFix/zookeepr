@@ -67,6 +67,7 @@ fn core(safe_mode: bool, resuming: &[&str]) -> Item {
             persistence: Persistence::Durable,
             warnings: Vec::new(),
             updates: Vec::new(),
+            clones: Vec::new(),
         }),
     }))
 }

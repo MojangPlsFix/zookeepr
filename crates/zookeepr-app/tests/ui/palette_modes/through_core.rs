@@ -21,6 +21,7 @@ use crate::harness::scenario::Fixture;
 // -----------------------------------------------------------------------------------------------------------
 // Through the real root and a real core.
 
+mod clone;
 mod no_git;
 mod wt_reuse;
 

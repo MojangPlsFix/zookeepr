@@ -245,6 +245,7 @@ Not covered here (owned by sibling files; referenced by area prefix only):
 | AC-CLI-60 | `zookeepr changes note`, `notes`, `note-edit`, `note-remove` and `note-done` work on the caller's worktree. Only the app writes the user's notes: one by command is the agent's from an agent's terminal, else a command's. Such a caller edits and removes its own only and marks the user's done (`conflict` otherwise). `changes.send_notes` and `changes.explain` are the app's alone. | e2e; unit | `crates/zookeepr/tests/cli_notes.rs::notes_are_the_authors_follow_their_lines_and_stay`, `crates/zookeepr/src/cli/files.rs::tests::a_note_names_its_lines_and_what_they_are_compared_with`, `crates/zookeepr/src/notes/book.rs::tests` | DECISIONS "Files and changes" | Alpha 7 |
 | AC-CLI-61 | `terminal wait --for TEXT` right after a `send` whose line holds TEXT does not answer with that line shown back: it answers once the program says TEXT. | e2e; unit | `crates/zookeepr/tests/cli_terminal_input.rs::wait_for_a_text_does_not_answer_with_the_command_that_was_sent` | DECISIONS "What a terminal shows back is no answer" | Alpha 7 |
 | AC-CLI-62 | The wheel as arrow keys begins no unfinished line: a message goes in at once. `send-key ctrl+j` waits for the user's line as Enter does. | e2e | `crates/zookeepr/tests/cli_terminal_input.rs::the_wheel_holds_no_message_back_and_ctrl_j_waits_like_enter` | DECISIONS "What a terminal shows back is no answer" | Alpha 7 |
+| AC-CLI-63 | `zookeepr project clone <address> [<path>]` waits until the clone is done, however long, and prints the answer of `project add` with `cloned`; nothing else is on stdout, and no window is needed. A relative path starts at the caller's folder; a separator at its end makes it the folder the clone goes into. `project clone-cancel <op>` ends one that `status` lists. | integration; unit | `crates/zookeepr/tests/project_clone.rs`; `crates/zookeepr/src/cli/args_tests.rs::project_verbs_map_to_their_requests` | user 2026-12-28 | M5 |
 
 ---
 
@@ -364,6 +365,7 @@ All NOTIF unit tests drive `crates/zookeepr-app/src/vm/attention.rs` (a view-mod
 | `crates/zookeepr/tests/cli_terminal.rs` | AC-CLI-21…25, 51, 55…57 | M3.C2 |
 | `crates/zookeepr/tests/cli_changes.rs`, `crates/zookeepr/src/cli/files.rs` (unit) | AC-CLI-58, 59 | Alpha 7 |
 | `crates/zookeepr/tests/cli_notes.rs`, `crates/zookeepr/src/notes/` (unit `tests` modules) | AC-CLI-60 | Alpha 7 |
+| `crates/zookeepr/tests/project_clone.rs` | AC-CLI-63 | Alpha 8 |
 | `crates/zookeepr/src/term/{keys,line,waiting}_tests.rs` (unit) | AC-CLI-55…57 | M3.C2 |
 | `crates/zookeepr/tests/cli_agent.rs` | AC-AGENT-45, AC-RESUME-23, AC-CLI-26…29, 31, 32 | M3.C3, M3.C1, M3.A12 |
 | `crates/zookeepr/tests/cli_skill.rs` | AC-CLI-34, 35, AC-SKILL-17 | M3.C4, M3.A14 |

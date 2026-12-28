@@ -71,6 +71,8 @@ impl Host {
                     let paths = (this.fs)(prefix);
                     view.update(cx, |view, cx| view.complete(prefix, &paths, cx));
                 }
+                // Asked of a real core only (`through_core/clone.rs`).
+                PaletteEvent::Clone(_) => {}
                 PaletteEvent::Clicked(_, outcome) => this.closing(outcome.clone(), window, cx),
             },
         )

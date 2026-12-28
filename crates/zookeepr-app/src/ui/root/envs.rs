@@ -266,6 +266,7 @@ impl RootView {
         self.ui.selected_env = Some(s.envs[i].spec.id.clone());
         self.changed(cx);
         self.feed_tree(i, cx);
+        self.tell_failed_clone(i, cx);
     }
 
     pub(super) fn open_logs(&mut self, cx: &mut Context<Self>) {

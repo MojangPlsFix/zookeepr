@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use zookeepr_proto::app_ask::AppOp;
+use zookeepr_proto::clone::CloneState;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::{ProjectId, TerminalId, WorktreeId};
@@ -59,6 +60,11 @@ impl Focused {
 }
 
 impl Hub {
+    /// The clones the `core` banner tells of from now on.
+    pub(crate) fn set_clones(&self, clones: Vec<CloneState>) {
+        self.lock().waiting.clones = clones;
+    }
+
     /// The apps whose window is visible and focused, each with the project it shows.
     pub(crate) fn focused(&self) -> Vec<(ClientId, Option<ProjectId>)> {
         let reg = self.lock();

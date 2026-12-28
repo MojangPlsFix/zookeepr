@@ -2,6 +2,7 @@
 //! snapshot's `core` banner (PLAN §Handshake, §Requests). Values come from the IO shell; shaping them is pure.
 
 use serde_json::{Map, Value};
+use zookeepr_proto::clone::CloneState;
 use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, Persistence, Refused, RefusedCode, Welcome};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::{Layout, Platform};
@@ -238,17 +239,20 @@ impl DaemonInfo {
             persistence: self.persistence(live),
             warnings: self.warnings(live),
             updates: waiting.updates.clone(),
+            clones: waiting.clones.clone(),
         }
     }
 }
 
-/// What the `core` banner says of the sessions that are not there yet.
+/// What the `core` banner says of the sessions and projects that are not there yet.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Waiting {
     /// The terminals waiting to be resumed.
     pub resuming: Vec<TerminalId>,
     /// The harnesses updated together with their sessions.
     pub updates: Vec<SessionUpdate>,
+    /// The clones a window asked for.
+    pub clones: Vec<CloneState>,
 }
 
 /// The daemon's environment: `native` on a host, `wsl:<distro>` inside WSL (an empty distro name is no distro, as
@@ -418,6 +422,7 @@ mod tests {
         let waiting = Waiting {
             resuming: vec![TerminalId::from_u32(7)],
             updates: vec![SessionUpdate::default()],
+            clones: Vec::new(),
         };
         let told = info.core_event(LIVE, &waiting);
         assert_eq!((told.resuming, told.updates), (waiting.resuming, waiting.updates));

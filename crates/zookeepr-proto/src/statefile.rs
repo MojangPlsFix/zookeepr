@@ -64,6 +64,8 @@ state_files! {
     Notes = 1,
     /// `tabs.json`: the closed tabs and the options of agents typed by hand (core).
     Tabs = 1,
+    /// `clones.json`: the clones that run, and where the project added last is (core).
+    Clones = 1,
 }
 
 /// One rung of the ladder: turns a document at version `from` into one at `from + 1`.

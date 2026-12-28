@@ -85,18 +85,18 @@ pub(super) fn ok(id: u64, value: Value) -> Item {
     }))
 }
 
-fn event(body: EventBody) -> Item {
+pub(super) fn event(body: EventBody) -> Item {
     Item::Msg(DaemonMsg::Event(Event { seq: 1, body }))
 }
 
-fn op(id: u64, bits: u32) -> Item {
+pub(super) fn op(id: u64, bits: u32) -> Item {
     Item::Msg(DaemonMsg::Response(Response {
         id,
         reply: Reply::Op(zookeepr_proto::ids::OpId::from_u32(bits)),
     }))
 }
 
-fn op_done(bits: u32, outcome: zookeepr_proto::msg::OpOutcome) -> Item {
+pub(super) fn op_done(bits: u32, outcome: zookeepr_proto::msg::OpOutcome) -> Item {
     event(EventBody::OpDone(zookeepr_proto::msg::OpDone {
         op: zookeepr_proto::ids::OpId::from_u32(bits),
         outcome,

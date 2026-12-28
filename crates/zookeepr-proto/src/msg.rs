@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::app_ask::AppAsked;
+use crate::clone::CloneState;
 use crate::error::ErrorBody;
 use crate::errors::ErrorsChanged;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
@@ -465,6 +466,9 @@ pub struct CoreEvent {
     /// The harnesses that are updated with their sessions, or wait for the word.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub updates: Vec<SessionUpdate>,
+    /// The clones a window asked for: those that run, and in a snapshot those that failed while none was there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clones: Vec<CloneState>,
 }
 
 /// The caller resolved from the handshake.

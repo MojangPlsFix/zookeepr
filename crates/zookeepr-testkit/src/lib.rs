@@ -43,6 +43,8 @@ pub mod fake_hooks;
 #[cfg(target_os = "linux")]
 pub mod fs_audit;
 #[cfg(any(target_os = "linux", windows))]
+pub mod git_server;
+#[cfg(any(target_os = "linux", windows))]
 pub mod instance;
 #[cfg(any(target_os = "linux", windows))]
 pub mod procs;

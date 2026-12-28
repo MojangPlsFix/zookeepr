@@ -58,7 +58,7 @@ pub enum RecordReply {
     NewTerminal,
     /// `agent.spawn`: its `terminal`.
     SpawnedAgent,
-    /// `project.add`: the value is the project.
+    /// `project.add` and `project.clone`: the value is the project.
     AddedProject,
     /// `worktree.create` (its reply and its `op.done`): its `worktree`.
     CreatedWorktree,
@@ -114,10 +114,10 @@ impl RecordReply {
     }
 }
 
-/// Puts the record `now` in a reply's `slot`, keeping `focused` and `focus`, what a reply adds to its record.
+/// Puts the record `now` in a reply's `slot`, keeping `focused`, `focus` and `cloned`, what a reply adds to its record.
 pub fn splice(slot: &mut Value, mut now: Value) {
     if let Some(fields) = now.as_object_mut() {
-        for key in ["focused", "focus"] {
+        for key in ["focused", "focus", "cloned"] {
             if let Some(added) = slot.get(key) {
                 fields.insert(key.to_owned(), added.clone());
             }

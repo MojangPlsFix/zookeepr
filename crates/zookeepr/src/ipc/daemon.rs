@@ -280,8 +280,8 @@ fn keeper_shell(layout: &Layout, info: &DaemonInfo, probe: &Probe, now: u64) -> 
 struct RealStart {
     env: store::Env,
     workspace: PathBuf,
-    /// `agent-versions.json`.
-    versions: PathBuf,
+    /// The state directory.
+    state: PathBuf,
     core_path: PathBuf,
     core_writer: Arc<Writer>,
     /// The committed `core.json`, from bind on.
@@ -445,7 +445,9 @@ impl StartIo for RealStart {
         }
         self.holders.finish_adoption();
         // What is outdated, and an updater that still runs, decide what resumes.
-        server.updates().open(&self.env, &self.versions);
+        let versions = self.state.join("agent-versions.json");
+        server.updates().open(&self.env, &versions);
+        server.attach_clones(&self.env, &self.state);
         // Before anything resumes: the launch files no adopted shell still needs go.
         server.terminals().sweep_launches();
         server.resume_start(safe_mode, std::mem::take(&mut self.ended));
@@ -630,6 +632,7 @@ fn serve() -> i32 {
         zookeepr_proto::update::AGENT_UPDATE,
         zookeepr_proto::update::AGENT_SESSION_UPDATE,
         zookeepr_proto::setup::SETUP_STATUS,
+        zookeepr_proto::clone::PROJECT_CLONE,
     ];
     info.features.extend(more.map(str::to_owned));
     if cfg!(target_os = "linux") && layout.platform == Platform::Linux {
@@ -651,7 +654,7 @@ fn serve() -> i32 {
     let mut io = RealStart {
         env,
         workspace: workspace_json(&layout),
-        versions: layout.state.join("agent-versions.json"),
+        state: layout.state.clone(),
         core_path,
         core_writer: Arc::clone(&core_writer),
         core_file: None,

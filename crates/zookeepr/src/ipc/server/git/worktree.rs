@@ -29,6 +29,7 @@ use crate::git::run::GitIo;
 use crate::git::{Runner, list};
 use crate::ipc::agent_ops;
 use crate::ipc::agent_update;
+use crate::ipc::clones;
 use crate::ipc::conn::{ClientQueue, encode};
 use crate::ipc::hub::{ClientId, Focused, Work};
 use crate::ipc::server::Shared;
@@ -395,12 +396,22 @@ impl Git {
                     worker.git.create(&worker, params, caller, by, client_id)
                 }
                 LongOp::WorktreeRemove { params, caller } => worker.git.remove(&worker, params, caller),
+                LongOp::ProjectClone(params, by) => clones::clone(&worker, &op_id, params, *by == Creator::App),
                 LongOp::AgentUpdate(params) => agent_update::update(&worker, params).and_then(|done| value(&done)),
             };
             drop(work);
             match outcome {
                 Ok(value) if matches!(op, LongOp::WorktreeCreate { .. }) => {
-                    created(&worker, (client_id, request), &op_id, value);
+                    recorded(
+                        &worker,
+                        (client_id, request),
+                        RecordReply::CreatedWorktree,
+                        &op_id,
+                        value,
+                    );
+                }
+                Ok(value) if matches!(op, LongOp::ProjectClone(..)) => {
+                    recorded(&worker, (client_id, request), RecordReply::AddedProject, &op_id, value);
                 }
                 outcome => finish(&worker, &op_id, outcome, &|reply| send(&client, reply)),
             }
@@ -414,15 +425,15 @@ impl Git {
     }
 }
 
-/// A created worktree: the requester's reply and then `op.done`, both with the worktree as it is when they are
-/// queued ([`Shared::reply_record`]).
-fn created(shared: &Shared, (id, request): (ClientId, u64), op: &OpId, value: Value) {
+/// A created worktree or a cloned project: the requester's reply and then `op.done`, both with the record as it is when they
+/// are queued ([`Shared::reply_record`]).
+fn recorded(shared: &Shared, (id, request): (ClientId, u64), record: RecordReply, op: &OpId, value: Value) {
     let response = Response {
         id: request,
         reply: Reply::Ok(value),
     };
     // The requester may have left; `op.done` is told all the same.
-    shared.reply_record(id, RecordReply::CreatedWorktree, response, Some(op));
+    shared.reply_record(id, record, response, Some(op));
 }
 
 /// Records `op`'s outcome, tells subscribers (`op.done`) and answers the requester.

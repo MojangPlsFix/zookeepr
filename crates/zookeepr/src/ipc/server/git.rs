@@ -132,6 +132,11 @@ impl Git {
         })
     }
 
+    /// Which git runs, for a clone, which runs too long for a [`Runner`].
+    pub(crate) fn search(&self) -> &Search {
+        &self.search
+    }
+
     /// The git the core found, for what reads a worktree outside the refresh: somebody waits for that.
     pub(crate) fn runner(&self) -> Runner {
         Arc::clone(&self.waited)

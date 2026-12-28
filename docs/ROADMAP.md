@@ -838,7 +838,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
     never a share.
 
 ### Alpha 8
-- [ ] **Clone a repository in `Add project…`** (user, 2026-12-28): paste an address, one Enter clones, adds and opens it; also `zookeepr project clone`.
+- [x] **Clone a repository in `Add project…`** (user, 2026-12-28): paste an address, one Enter clones, adds and opens it; also `zookeepr project clone`.
 - [ ] **Markdown and SVG rendered in the file page** (user, 2026-12-28), with a switch to the code.
 - [ ] **PDF in the file page** (user, 2026-12-28): pages, scrolling, zoom; no text selection yet. See DECISIONS "PDF in the file page, and a bigger app".
 - [ ] **More kinds of files** (user, 2026-12-28, "small and easy things sure gifs too"), after Markdown:

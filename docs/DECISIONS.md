@@ -2929,7 +2929,7 @@ no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 a
   tell what came of it. The window needs no flag in either case.
 - **A home folder that is a repository** (dotfiles) is not the project of what lies in it: `~/notes` is added as itself, where before all
   of home was. `~` itself is a git project then. A bare repository for dotfiles elsewhere leaves `~` a plain folder.
-- **What the system said** ("os error 2") goes to the log only. zookeepr has no clone, so nothing else needs git.
+- **What the system said** ("os error 2") goes to the log only. Beside worktrees only cloning needs git ("Clone in Add project").
 - **The core's git is that of the user's terminals** (round 6). A Linux core is started without a `PATH`, so it called git from Homebrew, Nix or
   `/usr/local` not installed. It uses the login shell's `PATH` now, which the terminals have too, then its own. In WSL the folders of the
   Windows drives are left out; on Windows the `PATH` of a new terminal counts when the core's own has no git. The login shell may be slow
@@ -3378,6 +3378,37 @@ From the user: "diff is still not working at the start. I needed to click a bran
   projects two more for what somebody waits for. Two slow repositories held back every question of the sidebar.
 - The app does not wait for git to list its projects: it has the lists of its last run. The branches in them stay until git names others.
 
+## Clone in Add project (user, 2026-12-28)
+
+"If I wanna add a project but I didn't clone the repo yet I wanna do it in the add screen."
+
+- **One Enter clones.** An address in the field turns the rows into `Clone to <folder>` and `Clone to another folder…`. The folder is beside the
+  project added last there, or in the home folder. What is there is never touched: the same repository is only added, an empty folder is
+  filled, anything else gets the next free name (`zoo-2`). When it is done it opens like a project added by hand.
+- **The core judges, the window only hints** (agent). Both read addresses with the same pure function (`zookeepr-proto/src/repo_address.rs`), and
+  the core reads again what it gets. It alone knows its disk. `owner/repo` stays a folder: it is one as often.
+- **An address with a password or a token is refused**, with a sentence that does not repeat it (agent). Passed on, it would stand in `ps`, in the
+  repository's config and in what git says when it fails. Git's own sign-in does without. A plain user name is fine; what a copied address
+  has behind `?` or `#` is cut.
+- **Signing in is git's** (D51). Measured on his machine, a private repository fails over `https` in WSL and works over SSH, so an `http(s)` address
+  that wants a sign-in is tried over SSH by itself, and `origin` is what worked. `ssh` may ask nothing there (`BatchMode`), so an unknown host
+  fails; zookeepr never accepts a host key. A user's own `core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH` runs as he wrote it. On Windows
+  the credential manager may open its window. Where GitHub knows the user but he has no access, it says "not found" and not "sign in": then
+  SSH is not tried, because every mistyped address would be.
+- **Nothing half looks whole** (agent). Git works in a folder of the clone's own beside the target, which gets the target's name when git is done;
+  in an empty folder that is there, inside it, and `.git` is moved last. A cancel, a failure or a stop deletes that folder and the parents made
+  for it, nothing else. `clones.json` names them, so the core after one that was killed cleans up too.
+- **A restart of the core ends a clone** within 3 s; the user who presses the button wants the restart. The silent one after an update waits, as for
+  any pending work.
+- **No total limit, but silence has one** (agent): 15 minutes until the server's first word, since a sign-in window waits for a person, then 5.
+- **No submodules, no code of the repository's** (D34): `--no-recurse-submodules`, and git may speak `https` and `ssh` only, `http` only for an `http`
+  address, redirects included.
+- **Failures are one sentence**; git's words are in the core's log. The step opens again with the address, but not under the hands of somebody who has
+  typed in a terminal since (agent): his keys would go into the field. Then the next `Add project…` has it.
+- **A clone belongs to its core**, not to the window: it goes on when the window closes, and any window shows it. One that `zookeepr project clone`
+  started is not shown in the window; its command tells how it ends. `project clone-cancel` is there because an agent can do what the
+  window can.
+- **An older core** (alpha 7 runs on after the update) is asked nothing: the row says that it cannot clone yet and that `Restart core` helps.
 ## PDF in the file page, and a bigger app (user, 2026-12-28)
 
 Asked for with Markdown and SVG ("also pdf"). To the size it costs: "yeah just make it bigger i think we can live with that".

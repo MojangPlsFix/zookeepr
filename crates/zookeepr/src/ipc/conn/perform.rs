@@ -205,6 +205,9 @@ pub(super) fn perform(
                     shared.usage.snapshot(),
                 )))
             });
+            if role == Some(Role::App) {
+                shared.projects.clones.told(shared);
+            }
             true
         }
         Action::Stop {
