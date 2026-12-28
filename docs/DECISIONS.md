@@ -3417,3 +3417,32 @@ Asked for with Markdown and SVG ("also pdf"). To the size it costs: "yeah just m
 - **The engine is `hayro`** (Rust without `unsafe`, Apache-2.0 or MIT). Measured before as a program of its own, built for size: 4.8 MB, 5.6 with
   the fonts and Asian tables it can embed; 1 to 16 ms a page. PDFium would be a C++ library to ship per system, MuPDF is AGPL.
 - First pages, scrolling and zoom; selecting text comes later, if at all.
+
+## A distro that was stopped (user, 2026-12-28)
+
+WSL was stopped under the open app at 20:51 and ran again from 21:53, but not for zookeepr. "zookeepr command is not working on wsl and local installation
+looks like this … even the most left bar is dim, second why won't it start up again?" The panel had a dim `Start FedoraLinux-45`; the banner said `Core
+not running` with a bright `Restart core`, which did nothing. Refines D37 and D54; amends "Restart core", AC-STATE-06, AC-STATE-08 and AC-PANEL-38. The
+faults are the user's, how they are solved is by the agent.
+
+- **One place starts it: the banner over the terminal**, `FedoraLinux-45 is stopped` with `Start FedoraLinux-45`, as a server's reason and next step are
+  there. The panel says the same without a button. From the click on both say `Starting …`, until that attempt has ended.
+- **The click is the user's word** (D37), so no second question follows it, nor after the line on the Agents page, which names the start too. The palette's
+  question stays for one case: he chose a tab, a project or a worktree of a stopped distro in the search. That names a place, not a start,
+  and a boot takes memory and seconds he may not want.
+- **No button of a connection may do nothing.** `Restart core` and `Start again` try at once, also when the minute's five attempts are used: that limit is
+  for the app's own. The banner then counts from the click and says that it connects.
+- **A distro that runs again is connected when the user is back:** when the window gets the focus, and when he selects an environment. One
+  `wsl.exe -l --running -q` answers for all stopped ones, off the UI thread; it boots none, and an answer that fails connects none. Without a
+  stopped distro nothing is asked, and no timer asks. Left alone: a hidden one, one in its first setup, and one whose core was
+  stopped on purpose. A distro that never ran since the app started counts too: at the app's start it would have been connected as well.
+- **Only what is of the past is dim:** the terminal's last frame, the tree's rows, the files, and the glyphs of agents whose environment is not
+  connected. The dimming lay over the whole panel, its head, the search and the notice included. The rail was never under it; what was
+  dim there was the icon of the selected distro. The selected environment's icon is now always at full strength. An unselected one
+  that is not connected stays faint, as in the approved picture `c3-main`.
+- **`zookeepr` in every terminal of the distro:** the deploy links `~/.local/bin/zookeepr` to `~/.local/share/zookeepr/bin/zookeepr` where that folder
+  exists, else where the login shell's `PATH` names it (Fedora). The shell is asked only when a version is deployed, since starting one takes time. Whatever
+  has the name already stays, and beside a zookeepr installed in the distro itself nothing is linked: its installer has `--global`
+  for that. Uninstalling the Windows app takes the link away, without `-Purge` too.
+- **Not on servers.** Their deploy is another script, which promises to write only below `~/.local/share/zookeepr` ("Linux servers"), on computers that are
+  often not the user's alone. Extending it there is his to decide.

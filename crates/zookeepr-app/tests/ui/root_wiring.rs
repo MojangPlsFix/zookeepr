@@ -3,7 +3,7 @@
 //!   `tab.rename` step and `tab.move_left`/`tab.move_right` (AC-TABS-23, AC-TABS-24), the exited bar with Restart
 //!   and Close tab (AC-STATE-16), and a tab that keeps its project after `cd /tmp`;
 //! - with the [`AppConfig`] global and connect stand-ins that never answer: the `Environment:` palette rows, the
-//!   stopped distro's notice and its start confirmation (AC-STATE-06), `Starting Arch` (AC-STATE-07), and `[keys]`
+//!   stopped distro's notice and its start (AC-STATE-06), `Starting Arch` (AC-STATE-07), and `[keys]`
 //!   applied and reloaded (AC-PAL-07, AC-STATE-26).
 
 use std::cell::{Cell, RefCell};
@@ -22,7 +22,6 @@ use zookeepr_app::vm::config::ConfigPaths;
 use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::distro_list::Registered;
 use zookeepr_app::vm::keymap::{Chord, Key, KeyLayout};
-use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::ui_state::UiState;
 use zookeepr_proto::msg::{Settings, TerminalInfo};

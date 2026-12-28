@@ -123,12 +123,11 @@ impl RootView {
         }
     }
 
-    /// What the page asked for: a request to one environment, a "Set up all", or the start confirmation of a stopped
-    /// distro.
+    /// What the page asked for: a request to one environment, a "Set up all", or the start of a stopped distro.
     fn skills_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::Send { env, key, action } => self.send_page(&env, action.call(&key), cx),
-            Command::Start(env) => self.ask_to_start_env(&env, window, cx),
+            Command::Start(env) => self.start_asked(&env, window, cx),
             Command::InstallAll => self.run_setup(Plan::All, cx),
             Command::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command)),
             Command::Sessions { env, key, update } => {

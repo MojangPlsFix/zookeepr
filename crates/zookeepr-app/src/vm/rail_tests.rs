@@ -239,23 +239,23 @@ fn ac_rail_04_05_icon_ink_by_state_and_selection() {
     // native muted, selected Ubuntu fg_strong, stopped Arch faint.
     assert_eq!(tones, [Tone::Muted, Tone::FgStrong, Tone::Faint]);
     assert_eq!(model.selected().map(|e| e.id.as_str()), Some("wsl:Ubuntu"));
-    // A selected stopped or starting environment stays faint (AC-STATE-06).
+    // The selected one is never weak, whatever its state (AC-STATE-36).
     let mut input = c3();
     input.selected = Some("wsl:Arch".into());
     assert_eq!(
         RailModel::build(&input).selected().map(EnvButton::tone),
-        Some(Tone::Faint)
+        Some(Tone::FgStrong)
     );
     input.distros[1].state = EnvState::Starting;
     assert_eq!(
         RailModel::build(&input).selected().map(EnvButton::tone),
-        Some(Tone::Faint)
+        Some(Tone::FgStrong)
     );
     input.selected = Some("native".into());
     input.native = Some(EnvState::Starting);
     assert_eq!(
         RailModel::build(&input).selected().map(EnvButton::tone),
-        Some(Tone::Faint)
+        Some(Tone::FgStrong)
     );
     input.native = Some(EnvState::Connected);
     assert_eq!(

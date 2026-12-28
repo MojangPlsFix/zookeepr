@@ -1,9 +1,9 @@
 //! The notice row of a stopped or starting environment (M1.U17; AC-STATE-06, AC-STATE-07, R16).
 //!
 //! [`notice_row`] paints a [`Notice`] as the panel body of an environment that is not usable: one muted line
-//! (`Arch is stopped`, `Starting Arch`) and, for a stopped distro, the one text action (`Start Arch`) in the
-//! geometry of the empty-projects state. The action is a focus stop that Enter and a click activate; the root view
-//! answers with the palette confirmation from `vm::env_chooser::start_confirmation`. Nothing here starts a distro.
+//! (`Arch is stopped`, `Starting Arch`) and, for a server whose banner has no button, the one text action (`Connect`) in
+//! the geometry of the empty-projects state. The action is a focus stop that Enter and a click activate. Nothing here
+//! connects anything.
 
 use std::rc::Rc;
 

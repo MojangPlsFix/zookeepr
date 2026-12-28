@@ -93,6 +93,7 @@ impl RootView {
                 if window.is_window_active() {
                     this.came(cx);
                     this.hurry_servers(cx);
+                    this.find_running(cx);
                 }
                 this.push_views(window, cx)
             }));

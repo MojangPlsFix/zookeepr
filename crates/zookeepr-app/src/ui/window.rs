@@ -332,7 +332,7 @@ pub struct AppConfig {
     on_applied: Option<OnApplied>,
     /// How a distro's core is launched ([`wsl_launch`]; a test names its stand-in).
     distro_launch: Box<dyn Fn(&str) -> Launch>,
-    /// Whether a distro runs now ([`conn::distro_running`]; a test answers itself).
+    /// Which distros run now ([`conn::running_distros`]; a test answers itself).
     distro_query: DistroQuery,
     /// How a server is connected; true: `ssh` may ask ([`Launch::server`], a test names its stand-in).
     server_launch: ServerLaunch,
@@ -341,8 +341,8 @@ pub struct AppConfig {
     pub(crate) setup: Setup,
 }
 
-/// Whether the named distro runs now, `None` when that cannot be told. Asked off the UI thread.
-pub type DistroQuery = Arc<dyn Fn(&str) -> Option<bool> + Send + Sync>;
+/// The names of the running distros, `None` when that cannot be told. Asked off the UI thread.
+pub type DistroQuery = Arc<dyn Fn() -> Option<Vec<String>> + Send + Sync>;
 
 impl Global for AppConfig {}
 
@@ -360,7 +360,7 @@ impl AppConfig {
             generation: 0,
             on_applied: None,
             distro_launch: Box::new(wsl_launch),
-            distro_query: Arc::new(conn::distro_running),
+            distro_query: Arc::new(conn::running_distros),
             server_launch: Box::new(Launch::server),
             ssh_hosts: Arc::new(crate::ssh_hosts::read),
             setup: Setup::default(),
@@ -409,7 +409,7 @@ impl AppConfig {
         self.distro_launch = launch;
     }
 
-    /// The running-state query for one distro.
+    /// The running-state query.
     pub fn distro_query(&self) -> DistroQuery {
         self.distro_query.clone()
     }

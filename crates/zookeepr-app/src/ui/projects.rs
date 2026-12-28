@@ -145,6 +145,8 @@ pub struct ProjectsView {
     filter: Entity<PanelFilter>,
     /// The rows come from a cached snapshot, not (yet) from the core.
     stale: bool,
+    /// The connection is lost: the rows are as they were then.
+    frozen: bool,
     /// Worktree glyphs and collapsed-project counts (M3.U3).
     status: TreeStatus,
     /// The Attention strip (M3.U2), above the header while there are projects.
@@ -177,6 +179,7 @@ impl ProjectsView {
             keymap: Keymap::defaults(),
             filter,
             stale: false,
+            frozen: false,
             status: TreeStatus::default(),
             attention: None,
         }
@@ -199,6 +202,14 @@ impl ProjectsView {
     pub fn set_stale(&mut self, stale: bool, cx: &mut Context<Self>) {
         if self.stale != stale {
             self.stale = stale;
+            cx.notify();
+        }
+    }
+
+    /// Whether the connection these rows came over is lost (drawn dimmed, AC-STATE-08).
+    pub fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
+        if self.frozen != frozen {
+            self.frozen = frozen;
             cx.notify();
         }
     }
@@ -663,11 +674,14 @@ impl Render for ProjectsView {
                     .id("panel.tree.list")
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::key_down))
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
                     .child(list)
+                    // Muted rows are weak enough.
+                    .when(self.frozen && !self.stale, |d| d.child(theme::dim()))
                     .child(scrollbar("panel.tree.scrollbar", &self.scroll.0.borrow().base_handle)),
                 "panel.tree.list",
             ));

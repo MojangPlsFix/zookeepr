@@ -642,13 +642,8 @@ impl AgentsView {
             .items_center()
             .whitespace_nowrap()
             .text_color(if s.stale { theme::MUTED } else { theme::FG })
-            .child(
-                div()
-                    .flex_none()
-                    .mr(px(LEAD_MARGIN))
-                    .child(glyph_slot(s, "panel.agents.row", cx)),
-            )
-            .child(div().flex_none().mr(px(HARNESS_MARGIN)).child(icon(s.harness.icon())))
+            .child(past(s).mr(px(LEAD_MARGIN)).child(glyph_slot(s, "panel.agents.row", cx)))
+            .child(past(s).mr(px(HARNESS_MARGIN)).child(icon(s.harness.icon())))
             .child(label_cell(s, zoom).flex_1())
             .children(tag)
             .children(time)
@@ -748,6 +743,13 @@ impl Render for AgentsView {
             .child(band(Split::Agents, -RESIZE_HIT - theme::HAIRLINE, &self.model));
         ui_id(section, "panel.agents").into_any_element()
     }
+}
+
+/// The slot of a row's glyph or icon: weaker, as the row's text is, where the agent's environment is not connected.
+fn past(s: &Session) -> gpui::Div {
+    div()
+        .flex_none()
+        .when(s.stale, |d| d.opacity(1.0 - theme::DISCONNECTED_DIM_OPACITY))
 }
 
 /// A row's label, with the branch of the worktree it names dim behind it where there is room.

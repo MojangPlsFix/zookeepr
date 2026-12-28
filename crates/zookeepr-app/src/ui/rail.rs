@@ -33,9 +33,9 @@ use crate::{
     },
     vm::a11y::Name,
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, EnvButton, EnvIcon,
-        EnvState, GAP, GROUP_SPACING, Mark, Nav, NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, SERVER_ICON_WIDTH,
-        SERVER_LETTERS, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON, WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DIVIDER_BOTTOM, DONE_DOT, ENV_ICON, EnvButton, EnvIcon, GAP,
+        GROUP_SPACING, Mark, Nav, NavKey, PADDING_BOTTOM, PADDING_TOP, RailModel, SERVER_ICON_WIDTH, SERVER_LETTERS,
+        Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON, WIDTH,
     },
     vm::tree::IconDraw,
     vm::usage::{provider_icon, provider_id},
@@ -386,7 +386,7 @@ impl Rail {
                         let own = env_icon_box(env.icon, ink);
                         picture(path, ENV_ICON)
                             .with_fallback(own)
-                            .when(env.state != EnvState::Connected, |d| d.opacity(DIMMED_IMAGE))
+                            .when(env.dimmed(), |d| d.opacity(DIMMED_IMAGE))
                             .into_any_element()
                     }
                 };

@@ -110,8 +110,10 @@ fn a_server_that_is_away_says_so_until_it_is_back() {
     assert_eq!(line(&c, EnvState::Away), Some(("Not connected".to_owned(), None)));
     let (mut distro, _, _) = conn();
     (distro.spec.id, distro.spec.name) = ("wsl:Arch".into(), "Arch".into());
-    assert!(
-        line(&distro, EnvState::Stopped).is_some_and(|(text, action)| text == "Arch is stopped" && action.is_some())
+    // The banner of a stopped distro has the start (AC-STATE-34).
+    assert_eq!(
+        line(&distro, EnvState::Stopped),
+        Some(("Arch is stopped".to_owned(), None))
     );
     let (tx, _rx) = mpsc::channel();
     let link = c.adopt(Wire::new(tx), 3);

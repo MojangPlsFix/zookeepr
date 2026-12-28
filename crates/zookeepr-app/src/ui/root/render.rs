@@ -11,7 +11,7 @@ use super::batch::Drawn;
 use super::{
     BANNER_HEIGHT, COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT,
     ICON_BOX, PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar,
-    bar_action, dim, search,
+    bar_action, search,
 };
 use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
@@ -214,7 +214,7 @@ impl RootView {
         };
         // Frozen frames are dimmed under the banner; the banner itself keeps its glyph colour (AC-STATE-08).
         let body = if s.env().state.frozen() || s.taken().is_some() {
-            body.relative().child(dim())
+            body.relative().child(theme::dim())
         } else {
             body
         };
@@ -372,8 +372,8 @@ impl RootView {
             .into_any_element()
     }
 
-    /// The panel body of the selected environment: the notice of a stopped or starting distro (`Arch is stopped`
-    /// with `Start Arch`, `Starting Arch`; AC-STATE-06, AC-STATE-07) over its cached tree when it has one
+    /// The panel body of the selected environment: the notice of a stopped or starting distro (`Arch is stopped`, whose
+    /// start is in the banner, or `Starting Arch`; AC-STATE-06, AC-STATE-07) over its cached tree when it has one
     /// (AC-STATE-25), else the project list.
     fn panel_body(
         &self,
@@ -389,9 +389,10 @@ impl RootView {
         let body = match notice {
             Some(notice) => {
                 let root = cx.entity().downgrade();
+                let id = id.clone();
                 let row = notice_row(&notice, &self.notice_focus, window, move |window, cx| {
-                    // The root may be gone with its window; then nothing is asked.
-                    let _ = root.update(cx, |root, cx| root.ask_to_start(window, cx));
+                    // The root may be gone with its window; then nothing is started.
+                    let _ = root.update(cx, |root, cx| root.start_asked(&id, window, cx));
                 });
                 // Without a snapshot there is no tree to show, and no project can be added to a stopped distro.
                 let cached = (!s.env().projects().is_empty()).then(|| self.projects.clone());
@@ -617,8 +618,8 @@ impl RootView {
 }
 
 impl RootView {
-    /// The layout once connected: the rail view, the panel, the tab strip view over the terminal; frozen and
-    /// dimmed while the selected environment is disconnected.
+    /// The layout once connected: the rail view, the panel, the tab strip view over the terminal. While the selected
+    /// environment is disconnected the terminal and the tree are frozen and dimmed, and nothing that can be used.
     fn render_connected(
         &mut self,
         root: gpui::Stateful<gpui::Div>,
@@ -646,16 +647,13 @@ impl RootView {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
             let layout = self.layout_sections(window, cx);
             let search = search::searchable(s, cx);
-            let mut slot = div().relative().h_full().flex_none().child(self.panel(
+            let slot = div().relative().h_full().flex_none().child(self.panel(
                 Some(env.into()),
                 search,
                 self.panel_body(s, search, layout, window, cx),
                 window,
                 cx,
             ));
-            if frozen {
-                slot = slot.child(dim());
-            }
             let slot = self.sliding(slot, slide);
             if self.panel_shown() {
                 row = row.child(slot);

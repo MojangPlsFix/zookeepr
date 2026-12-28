@@ -83,7 +83,7 @@ fn ac_rail_14_click_selects_the_environment() {
             let shot = opened.driver.capture();
             let fill = token("fill_selected");
             shot.probe_px(fill_point(&shot, "rail.env:wsl:Arch"), fill);
-            assert_ink(&shot, "rail.env.icon:wsl:Arch", fill, token("faint"));
+            assert_ink(&shot, "rail.env.icon:wsl:Arch", fill, token("fg_strong"));
             shot.probe_px(fill_point(&shot, "rail.env:wsl:Ubuntu"), token("bg"));
             assert_ink(&shot, "rail.env.icon:wsl:Ubuntu", token("bg"), token("muted"));
         },

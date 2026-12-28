@@ -348,7 +348,7 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
                 Some("wsl:Arch".into())
             );
             let shot = driver.capture();
-            assert!(shot.has_id("panel.notice:stopped") && shot.has_id("panel.notice.action:stopped"));
+            assert!(shot.has_id("panel.notice:stopped") && shot.has_id("term.banner.action:Start Arch"));
             for id in [row("p_0000000b"), row(w[0])] {
                 assert!(shot.has_id(&id), "{id}: the cached tree under the notice");
             }
@@ -721,7 +721,7 @@ fn a_renamed_distro_keeps_what_was_not_written_yet() {
                 state: EnvState::Connected,
                 guid: Some(ARCH_GUID.into()),
             }]);
-            config.set_distro_query(std::sync::Arc::new(|_| Some(false)));
+            config.set_distro_query(std::sync::Arc::new(|| Some(Vec::new())));
             let (mut driver, root) = open(Backend::NoGpu, &dir, Some(config));
             connect(
                 &mut driver,

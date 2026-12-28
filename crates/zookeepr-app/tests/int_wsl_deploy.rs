@@ -87,7 +87,10 @@ impl Target {
         {
             let home = scratch.join("home");
             std::fs::create_dir(&home).expect("temp HOME");
-            let prefix = vec![OsString::from(format!("HOME={}", home.display()))];
+            let prefix = vec![
+                OsString::from(format!("HOME={}", home.display())),
+                "SHELL=/bin/sh".into(),
+            ];
             Some(Target {
                 program: PathBuf::from("env"),
                 prefix,
@@ -347,6 +350,72 @@ fn a_command_that_is_no_link_of_ours_stays() {
     t.sh(&format!("touch {manifest}; ln -sfn /bin/true {command}"));
     d.ensure().expect("beside a manifest");
     assert_eq!(t.sh(&format!("readlink {command}")), "/bin/true");
+}
+
+/// AC-WSL-61: the command of every terminal is linked where the user's programs are looked for, only where nothing has the
+/// name, and never by an isolated instance or beside a zookeepr of the distro's own.
+#[test]
+fn every_terminal_finds_the_command() {
+    let t = target!("command");
+    let file = t.bundle(&bundle_bytes());
+    let d = t.deploy(ROOT, &file);
+    let first = d.ensure().expect("deploy");
+    assert!(!t.try_sh("test -e .local/bin").0, "nobody looks there");
+    let ours = format!("{}/bin/zookeepr", first.root);
+    let command = ".local/bin/zookeepr";
+    let again = || assert!(!d.ensure().expect("connect again").deployed);
+    let leads = || t.sh(&format!("readlink {command} || true"));
+
+    // The folder came since: no new version is needed.
+    t.sh("mkdir .local/bin");
+    again();
+    assert_eq!(leads(), ours);
+    assert_eq!(t.sh(&format!("{command} --version")), "zookeepr test-bundle --version");
+    again();
+    assert_eq!(leads(), ours, "made once");
+
+    for (what, put, is) in [
+        ("a file", "echo mine >", "cat"),
+        ("a link to elsewhere", "ln -s /bin/true", "readlink"),
+        ("a link to nowhere", "ln -s /nowhere", "readlink"),
+        ("a link into the versions", "ln -s ../share/zookeepr/core/x", "readlink"),
+        ("a folder", "mkdir", "ls -d"),
+    ] {
+        t.sh(&format!("rm -rf {command}; {put} {command}"));
+        let before = t.sh(&format!("{is} {command}"));
+        again();
+        assert_eq!(t.sh(&format!("{is} {command}")), before, "{what} stays");
+    }
+
+    t.sh(&format!("rm -rf {command}; touch {}/.install-manifest", q(&first.root)));
+    again();
+    assert_eq!(leads(), "", "beside an installation");
+    let isolated = t.deploy(".zookeepr-home/1ff21a4b", &file);
+    assert!(isolated.ensure().expect("an isolated instance").deployed);
+    assert_eq!(leads(), "", "an isolated instance");
+
+    // It cannot be made: the distro is connected all the same.
+    t.sh(&format!(
+        "rm {}/.install-manifest; chmod 500 .local/bin",
+        q(&first.root)
+    ));
+    again();
+    t.sh("chmod 700 .local/bin");
+}
+
+/// AC-WSL-61: without the folder the login shell tells whether it would look there; one that hangs or prints is no harm.
+#[test]
+fn a_login_shell_that_looks_there_gets_the_command() {
+    let t = target!("login");
+    let file = t.bundle(&bundle_bytes());
+    let d = t.deploy(ROOT, &file);
+    t.sh("echo 'echo hello; cat; PATH=$HOME/.local/bin:$PATH' >.profile; rm -f .bash_profile");
+    let first = d.ensure().expect("deploy");
+    assert!(first.deployed);
+    assert_eq!(
+        t.sh("readlink .local/bin/zookeepr"),
+        format!("{}/bin/zookeepr", first.root)
+    );
 }
 
 /// S5 cases 5 and 6, AC-WSL-04: an existing binary that is empty, random, truncated or has one flipped byte (same

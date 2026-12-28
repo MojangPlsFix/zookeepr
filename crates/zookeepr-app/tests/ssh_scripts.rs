@@ -604,6 +604,62 @@ fn an_app_that_only_connects_again_finds_zookeepr_gone() {
     assert!(answer(&bed.run(&connecting())).starts_with("n1 missing"));
 }
 
+/// AC-WSL-61: what `install.ps1` runs in a distro takes the app's link in `~/.local/bin` away, and no other command there.
+#[test]
+fn an_uninstall_takes_the_command_out_of_a_distro() {
+    let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/install.ps1");
+    let installer = fs::read_to_string(installer).must("the installer").replace('\r', "");
+    let (_, script) = installer
+        .split_once("$WslScript = @'\n")
+        .must("its script for a distro");
+    let (script, _) = script.split_once("\n'@").must("the end of it");
+    let command = |bed: &Bed| bed.at(".local/bin/zookeepr");
+    let there = |bed: &Bed| command(bed).symlink_metadata().is_ok();
+    let runs = |bed: &Bed, mode: &str| {
+        let mut sh = bed.sh();
+        let mut child = sh
+            .args(["-s", mode, SHARE, "0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .must("sh");
+        let sent = child.stdin.take().must("its input").write_all(script.as_bytes());
+        sent.must("the script");
+        child.wait().must("its end").code()
+    };
+    let linked = |to: &str| {
+        let bed = Bed::new();
+        let program = bed.at(SHARE).join("bin/zookeepr");
+        fs::create_dir_all(program.parent().must("bin")).must("bin");
+        symlink(bed.at(&format!("{SHARE}/core/{KEY}/zookeepr")), &program).must("the deployed command");
+        fs::create_dir_all(bed.at(".local/bin")).must("the user's programs");
+        symlink(bed.at(to), command(&bed)).must("the command");
+        bed
+    };
+    let ours = format!("{SHARE}/bin/zookeepr");
+
+    let bed = linked(&ours);
+    assert_eq!(runs(&bed, "stop"), Some(3), "it had a core");
+    assert!(!there(&bed) && bed.at(&ours).exists(), "only the command goes");
+    let bed = linked(&ours);
+    assert_eq!(runs(&bed, "purge"), Some(0));
+    assert!(!there(&bed) && !bed.at(SHARE).exists());
+
+    let bed = linked("projects/zookeepr/bin/build");
+    for mode in ["stop", "purge"] {
+        runs(&bed, mode);
+        assert!(there(&bed), "{mode}: another command stays");
+    }
+
+    // A zookeepr of the distro's own has the same link from its installer.
+    let bed = linked(&ours);
+    fs::remove_file(bed.at(&ours)).must("no link of the app");
+    script_file(&bed.at(&ours), "#!/bin/sh\n");
+    put(&bed.at(SHARE).join(".install-manifest"), "zookeepr/bin/zookeepr\n");
+    assert_eq!((runs(&bed, "stop"), runs(&bed, "purge")), (Some(3), Some(0)));
+    assert!(there(&bed) && command(&bed).exists());
+}
+
 /// The rules of what may go stand in three files, since each is sent or downloaded alone.
 #[test]
 fn the_rules_are_the_same_everywhere() {

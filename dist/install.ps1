@@ -413,7 +413,7 @@ function Get-WslRoot([string]$ZkHome) {
 }
 
 # `sh -s <stop|purge> <root> <isolated>` in a distro: `stop` exits 3 after stopping this install's core and hooks
-# there (0: none); `purge` deletes the instance's files. WSLENV may carry the caller's instance in: never used.
+# there (0: none); `purge` deletes the instance's files; both take the app's link in ~/.local/bin away. WSLENV may carry the caller's instance in: never used.
 $WslScript = @'
 main() {
     unset ZOOKEEPR_SOCKET ZOOKEEPR_TERMINAL_ID ZOOKEEPR_ENV ZOOKEEPR_BIN_DIR ZOOKEEPR_HOME ZOOKEEPR_STATE_DIR
@@ -421,11 +421,12 @@ main() {
     bin=$root/bin/zookeepr
     case $1 in
     stop)
-        [ -x "$bin" ] || exit 0
+        [ -x "$bin" ] || { forget_command; exit 0; }
         [ "$3" = 1 ] && export ZOOKEEPR_HOME="$root"
         # Exit 2: a program from before 0.1.0-alpha.6, whose plain stop ends everything for good.
         "$bin" core stop --no-resume || { [ $? = 2 ] && "$bin" core stop; }
         "$bin" agent hooks remove
+        forget_command
         exit 3 ;;
     purge)
         if [ "$3" = 1 ]; then
@@ -435,16 +436,29 @@ main() {
         clear_out "${XDG_STATE_HOME:-$HOME/.local/state}/zookeepr" &&
             clear_out "${XDG_CONFIG_HOME:-$HOME/.config}/zookeepr" || exit 1
         # A zookeepr of the distro's own, installed there with install.sh, stays; its cores go.
-        if [ -e "$root/.install-manifest" ] || { [ -e "$bin" ] && [ ! -L "$bin" ]; }; then
+        if own; then
             for path in "$root"/core/* "$root"/core/.[!.]*; do
                 if ours "core/${path##*/}" && [ -e "$path" ]; then drop "$path" || exit 1; fi
             done
             # What the app of an older version put in the place of its command.
             case $(readlink "$bin") in "$root/core"/*) drop "$bin" ;; esac
         else
-            clear_out "$root"
-        fi ;;
+            clear_out "$root" || exit 1
+        fi
+        forget_command ;;
     esac
+}
+
+# Whether a zookeepr of the distro's own is there, installed with install.sh or put there by hand.
+own() { [ -e "$root/.install-manifest" ] || { [ -e "$bin" ] && [ ! -L "$bin" ]; }; }
+
+# `zookeepr` in ~/.local/bin goes where it is the link that the app made to $bin (wsl-deploy.sh). Beside a zookeepr of the
+# distro's own the same link is that one's, as long as it leads there.
+forget_command() {
+    link=$HOME/.local/bin/zookeepr
+    if [ "$(readlink "$link")" != "$bin" ]; then return 0; fi
+    if own && [ -e "$link" ]; then return 0; fi
+    rm -f -- "${link:?}"
 }
 
 # ---- What zookeepr deletes (the same text in ssh-remove.sh, install.sh and install.ps1) ----

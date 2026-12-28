@@ -1,5 +1,5 @@
 //! Steps the WSL journeys share (testing/E2E.md §3.3): the real app showing only the test distros (`ZOOKEEPR_TEST_ENVS`
-//! real entries), a stopped distro started from its notice, a distro kept running by a held `wsl.exe`, a git
+//! real entries), a stopped distro started from its banner, a distro kept running by a held `wsl.exe`, a git
 //! repository inside the distro, and the deployed core's files.
 
 use std::time::{Duration, Instant};
@@ -32,7 +32,7 @@ fn real_envs(distros: &[&Distro]) -> (String, String) {
     (TEST_ENVS.to_owned(), Value::Array(list).to_string())
 }
 
-/// Selects the distro's rail button; a stopped one is started from its notice and confirmed (D37); returns once the
+/// Selects the distro's rail button; a stopped one is started from its banner (D37); returns once the
 /// app is connected to its core.
 #[track_caller]
 pub fn select_and_start(app: &mut AppDriver, distro: &Distro) -> Value {
@@ -41,12 +41,9 @@ pub fn select_and_start(app: &mut AppDriver, distro: &Distro) -> Value {
     app.wait(json!({"path": "$.facts.env", "eq": id}));
     let state = app.query();
     if rail(&state, &id)["state"] == "Stopped" {
-        until(app, "the stopped notice", |s| {
-            shows(s, "panel.notice.action:stopped").then_some(())
-        });
-        app.click_shown("panel.notice.action:stopped");
-        app.wait(json!({"path": "$.palette", "exists": true}));
-        app.keys("enter");
+        let start = format!("term.banner.action:Start {}", distro.name());
+        until(app, "the stopped banner", |s| shows(s, &start).then_some(()));
+        app.click_shown(&start);
     }
     // A first connect deploys the core: the musl test build is tens of MB through the `wsl.exe` pipe.
     app.wait_within(json!({"path": "$.phase", "eq": "connected"}), Duration::from_secs(180))

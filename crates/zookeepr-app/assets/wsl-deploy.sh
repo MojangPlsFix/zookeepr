@@ -7,7 +7,9 @@ set -eu
 # - `deploy` reads exactly <bytes> bytes from stdin into a temp file, verifies length and SHA-256, publishes it
 #   (chmod 755, rename), reconciles the link and prints `deployed`. On any failure it deletes its temp file,
 #   publishes nothing and exits non-zero with the reason on stderr.
+# Both also link ~/.local/bin/zookeepr to `bin/zookeepr`, for every terminal of the distro (`command_link`).
 mode=${1:?} root=${2:?} key=${3:?} n=${4:?} s=${5:?}
+given=$root
 case $root in /*) ;; *) root=$HOME/$root ;; esac
 d=$root/core/$key
 b=$d/zookeepr
@@ -20,6 +22,25 @@ link() {
     l=$root/bin/zookeepr.tmp.$$
     ln -sfn "$b" "$l"
     mv -Tf "$l" "$root/bin/zookeepr" || { rm -f -- "${l:?}"; exit 1; }
+    command_link
+}
+# `zookeepr` in ~/.local/bin, where that folder is, or where a login shell looks for programs in it (Fedora's does before it
+# is there). Only where nothing has the name: a link of ours is right already, and anything else is somebody's. None for an
+# isolated instance. The distro is connected without it too, so it is no failure when it cannot be made.
+command_link() {
+    if test "$given" != .local/share/zookeepr; then return 0; fi
+    c=$HOME/.local/bin/zookeepr
+    if test -e "$c" || test -L "$c"; then return 0; fi
+    if test ! -d "$HOME/.local/bin"; then
+        # Starting a shell takes its time: once for each version.
+        if test "$mode" != deploy || ! on_login_path; then return 0; fi
+        mkdir -p "$HOME/.local/bin" 2>/dev/null || return 0
+    fi
+    ln -s "$root/bin/zookeepr" "$c" 2>/dev/null || return 0
+}
+on_login_path() {
+    p=$(timeout 5 "${SHELL:-/bin/sh}" -lc 'printenv PATH' 2>/dev/null </dev/null | tail -n 1)
+    case ":$p:" in *":$HOME/.local/bin:"*) ;; *) return 1 ;; esac
 }
 verified() {
     test -f "$1" && test -x "$1" && test "$(wc -c <"$1")" -eq "$n" &&

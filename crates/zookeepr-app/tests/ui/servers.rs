@@ -1,219 +1,23 @@
 //! Linux servers in the window (AC-SSH-39 to 42, AC-SSH-44, AC-RAIL-25 to 27): the dialog, the rail and the settings page
 //! over a scripted `config.toml`, with connections that do nothing until the test speaks for the server.
 
-use std::cell::RefCell;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use gpui::{ClipboardItem, Entity};
+use gpui::ClipboardItem;
 use serde_json::json;
-use zookeepr_app::conn::{Item, Launch};
-use zookeepr_app::ui::root::{RootView, set_test_native_os};
-use zookeepr_app::vm::conn_state::Banner;
-use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
-use zookeepr_app::vm::server::{End, Server};
+use zookeepr_app::conn::Item;
+use zookeepr_app::ui::root::set_test_native_os;
+use zookeepr_app::vm::rail::{EnvState, NativeOs};
+use zookeepr_app::vm::server::End;
 use zookeepr_app::vm::server_dialog::SETUP_TOLD;
-use zookeepr_app::windows_setup::Setup;
-use zookeepr_proto::msg::{DaemonMsg, Settings};
+use zookeepr_proto::msg::DaemonMsg;
 
-use crate::harness::{Backend, case, config::MemConfig, render::Driver};
-use crate::root_wiring::through_root::{config, open_root_on, silent};
+use crate::harness::case;
 
-std::thread_local! {
-    /// How often this computer would have been prepared as a server.
-    static SET_UP: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
+mod app;
 
-/// Names a folder to draw what the tests see into, for looking at it; else nothing is drawn.
-const PICTURES: &str = "ZK_SERVER_PICTURES";
-
-/// One attempt to connect: the address and whether `ssh` may ask.
-type Attempts = Rc<RefCell<Vec<(String, bool)>>>;
-
-pub(crate) struct App {
-    pub(crate) d: Driver,
-    pub(crate) root: Entity<RootView>,
-    pub(crate) file: MemConfig,
-    pub(crate) attempts: Attempts,
-    pub(crate) _home: Home,
-}
-
-pub(crate) struct Home(PathBuf);
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The `zookeepr` of this computer in `dir`: a bridge that never answers, and a `ssh-ask` that says it listens.
-fn zookeepr(dir: &Path) -> Launch {
-    let ready = r#"{"ready":{"socket":"x","token":"y"}}"#;
-    std::fs::create_dir_all(dir).expect("the folder");
-    let (file, text) = if cfg!(windows) {
-        (
-            "zookeepr.cmd",
-            format!("@if \"%1\"==\"ssh-ask\" echo {ready}\r\n@more > nul\r\n"),
-        )
-    } else {
-        let script = format!("#!/bin/sh\n[ \"$1\" = ssh-ask ] && echo '{ready}'\ncat >/dev/null\n:\n");
-        ("zookeepr", script)
-    };
-    let program = dir.join(file);
-    #[cfg(unix)]
-    crate::harness::script(&program, &text);
-    #[cfg(windows)]
-    std::fs::write(&program, text).expect("the stand-in");
-    Launch {
-        program,
-        args: Vec::new(),
-        ..silent("native", None)
-    }
-}
-
-impl App {
-    pub(crate) fn start(text: &str) -> App {
-        App::start_with(text, Vec::new())
-    }
-
-    pub(crate) fn start_with(text: &str, distros: Vec<Distro>) -> App {
-        App::launching(text, distros, |server| silent(server.destination.as_str(), None))
-    }
-
-    /// Servers are connected with what `launch` makes for them.
-    pub(crate) fn launching(text: &str, distros: Vec<Distro>, launch: impl Fn(&Server) -> Launch + 'static) -> App {
-        let file = MemConfig::new(text);
-        let mut app_config = config(&file, distros);
-        let attempts = Attempts::default();
-        let made = attempts.clone();
-        app_config.set_server_launch(Box::new(move |server, asking| {
-            if asking {
-                made.borrow_mut().push((server.destination.as_str().to_owned(), true));
-            }
-            let mut launch = launch(server);
-            if asking {
-                launch.env.push(("ZK_ASKING".into(), "1".into()));
-            }
-            launch
-        }));
-        // Never the real one, which prepares the computer the tests run on.
-        app_config = app_config.with_setup(Setup {
-            text: || ("the setup".to_owned(), true),
-            here: || {
-                SET_UP.with(|times| times.set(times.get() + 1));
-                Ok(())
-            },
-        });
-        app_config.set_ssh_hosts(Arc::new(|| ["build", "web-1", "web-2"].map(str::to_owned).to_vec()));
-        let home = crate::harness::test_home();
-        let native = zookeepr(&home);
-        let envs = app_config.environments(native);
-        let backend = match std::env::var_os(PICTURES) {
-            Some(_) => Backend::selected(),
-            None => Backend::NoGpu,
-        };
-        let (mut d, root) = open_root_on(backend, "s-servers", app_config);
-        d.cx.update_window(d.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.connect(envs, Settings::default(), window, cx));
-        })
-        .expect("connect");
-        d.capture();
-        App {
-            d,
-            root,
-            file,
-            attempts,
-            _home: Home(home),
-        }
-    }
-
-    /// Waits until the connection of the server `id` the user asked for runs.
-    pub(crate) fn asking(&mut self, id: &str) {
-        let start = Instant::now();
-        while !self.read(|root, _| root.bridge_pids().iter().any(|(env, _)| env == id)) {
-            assert!(start.elapsed() < Duration::from_secs(20), "{id} is never connected");
-            std::thread::sleep(Duration::from_millis(5));
-            self.d.cx.run_until_parked();
-        }
-        self.d.capture();
-    }
-
-    pub(crate) fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
-        let root = self.root.clone();
-        self.d.cx.update(|cx| f(root.read(cx), cx))
-    }
-
-    pub(crate) fn rail(&mut self) -> Vec<(String, EnvState)> {
-        self.read(|root, cx| root.rail_envs(cx).into_iter().map(|e| (e.id, e.state)).collect())
-    }
-
-    pub(crate) fn selected(&mut self) -> String {
-        self.read(|root, _| root.selected_env().map(str::to_owned))
-            .expect("an environment")
-    }
-
-    pub(crate) fn shown_banner(&mut self) -> Option<Banner> {
-        let root = self.root.clone();
-        self.d.cx.update(|cx| root.update(cx, |root, cx| root.banner(cx)))
-    }
-
-    /// What the open dialog says: its error, else its line.
-    pub(crate) fn told(&mut self) -> Option<(bool, String)> {
-        self.read(|root, cx| {
-            let dialog = root.server_dialog()?.read(cx).dialog();
-            Some(match dialog.error() {
-                Some(error) => (true, error.to_owned()),
-                None => (false, dialog.line().to_owned()),
-            })
-        })
-    }
-
-    /// The link of environment `env` brings `item`.
-    pub(crate) fn deliver(&mut self, env: usize, item: Item) {
-        let root = self.root.clone();
-        self.d.cx.update(|cx| root.read(cx).deliver(env, item));
-        self.d.capture();
-    }
-
-    pub(crate) fn fail(&mut self, env: usize, end: End) {
-        self.deliver(env, Item::Why(end));
-        self.deliver(env, Item::Ended("it ended".into()));
-    }
-
-    pub(crate) fn welcome(&mut self, env: usize, uid: u32) {
-        self.welcome_of(env, uid, env);
-    }
-
-    /// Environment `env` is welcomed by the core `core`.
-    fn welcome_of(&mut self, env: usize, uid: u32, core: usize) {
-        let welcome = json!({
-            "proto": 2, "build": "0.1.0+00000000", "pid": 7, "started_ms": core, "ghostty": "x", "safe_mode": false,
-            "live_terminals": 0, "persistence": "durable",
-            "env": {"id": "native", "kind": "native", "home": "/home/dev", "shell": "/bin/sh", "uid": uid},
-        });
-        let welcome = serde_json::from_value(welcome).expect("a welcome");
-        self.deliver(env, Item::Msg(DaemonMsg::Welcome(welcome)));
-    }
-
-    pub(crate) fn run(&mut self, action: &str) -> bool {
-        let root = self.root.clone();
-        let ran = self.d.cx.update_window(self.d.window, |_, window, cx| {
-            root.update(cx, |r, cx| r.run_action(action, window, cx))
-        });
-        self.d.capture();
-        ran.expect("the window")
-    }
-
-    pub(crate) fn picture(&mut self, name: &str) {
-        if let Some(dir) = std::env::var_os(PICTURES) {
-            let dir = std::path::Path::new(&dir).join(name);
-            std::fs::create_dir_all(&dir).expect("the folder");
-            self.d.capture().save(&dir);
-        }
-    }
-}
+pub(crate) use app::App;
+use app::SET_UP;
 
 /// AC-KEY-17: after `+` was clicked and the dialog cancelled, what is typed opens nothing.
 #[test]

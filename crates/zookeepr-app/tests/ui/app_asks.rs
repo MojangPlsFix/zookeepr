@@ -75,7 +75,7 @@ impl Agent {
             }
         }));
         config.set_distro_launch(Box::new(|name| silent(name, None)));
-        config.set_distro_query(Arc::new(|_| Some(false)));
+        config.set_distro_query(Arc::new(|| Some(Vec::new())));
         let mut specs = config.environments(native.spec().launch.expect("a launch"));
         specs[1].launch = match distro {
             EnvState::Stopped => Some(silent("Ubuntu", None)),
