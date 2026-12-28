@@ -1,0 +1,161 @@
+//! What a frame shows of a page, and what is where in it.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{Bounds, Pixels, RenderImage, Rgba, SharedString};
+
+use super::line::Line;
+use crate::vm::markdown::view::Pos;
+
+/// A block laid out: everything in it from its top left.
+#[derive(Default)]
+pub(super) struct Laid {
+    pub(super) height: f32,
+    pub(super) boxes: Vec<Boxed>,
+    pub(super) lines: Vec<Line>,
+    /// The bullets and numbers before them.
+    pub(super) marks: Vec<Line>,
+    pub(super) pictures: Vec<Placed>,
+    pub(super) icons: Vec<(Bounds<Pixels>, SharedString, Rgba)>,
+    /// It is wider than its room.
+    pub(super) wide: Option<Wide>,
+}
+
+/// A filled or outlined box behind the text.
+pub(super) struct Boxed {
+    pub(super) bounds: Bounds<Pixels>,
+    pub(super) fill: Option<Rgba>,
+    pub(super) line: Option<Rgba>,
+    pub(super) round: f32,
+    /// It moves with what is scrolled to the side.
+    pub(super) inside: bool,
+}
+
+pub(super) struct Placed {
+    pub(super) bounds: Bounds<Pixels>,
+    pub(super) image: Arc<RenderImage>,
+    pub(super) ground: Option<Bounds<Pixels>>,
+    pub(super) link: Option<u32>,
+    #[cfg(feature = "ui-test")]
+    pub(super) alt: Arc<str>,
+}
+
+/// Code or a table that is scrolled to the side.
+#[derive(Clone, Copy)]
+pub(super) struct Wide {
+    /// The first block of it.
+    pub(super) first: usize,
+    /// What of the page it is seen through, from the block's left.
+    pub(super) from: f32,
+    pub(super) to: f32,
+    /// How far it can be scrolled, and is.
+    pub(super) most: f32,
+    pub(super) left: f32,
+}
+
+/// The blocks in sight, laid out.
+#[derive(Default)]
+pub struct Scene {
+    pub(super) blocks: Vec<(usize, f32, Rc<Laid>)>,
+    /// Where the text begins from the left of the page.
+    pub(super) x: f32,
+    /// The links of each block's text.
+    pub(super) links: Vec<Vec<(std::ops::Range<u32>, u32)>>,
+    /// What of the text of each block is selected.
+    pub(super) selected: Vec<Option<std::ops::Range<usize>>>,
+    /// The pictures in sight as they are written, with how wide each is drawn once that is known.
+    pub wanted: Vec<(Arc<str>, Option<f32>)>,
+    /// How wide the text is.
+    pub width: f32,
+    pub(super) ready: usize,
+}
+
+/// What is under a point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Under {
+    /// The place in the text nearest to it.
+    pub pos: Pos,
+    /// The link it is on, by its place in the page.
+    pub link: Option<u32>,
+}
+
+impl Scene {
+    /// What is at `x`, `y` from the page's top left; `None` without any text.
+    pub fn under(&self, x: f32, y: f32) -> Option<Under> {
+        let x = x - self.x;
+        let below = self.blocks.partition_point(|(_, top, _)| *top <= y);
+        let at = below.saturating_sub(1);
+        // One without text, as a line, has no place: the next one with some.
+        let texts = |(_, _, laid): &&(usize, f32, Rc<Laid>)| laid.lines.iter().any(|line| !line.foreign);
+        let near = self.blocks.get(at).filter(texts);
+        let (block, top, laid) = near
+            .or_else(|| self.blocks[at.min(self.blocks.len())..].iter().find(texts))
+            .or_else(|| self.blocks.iter().rev().find(texts))?;
+        let y = y - top;
+        if let Some(picture) = self.picture(x, y + top)
+            && picture.link.is_some()
+        {
+            let pos = Pos { block: *block, byte: 0 };
+            return Some(Under {
+                pos,
+                link: picture.link,
+            });
+        }
+        let slid = laid.wide.map_or(0.0, |wide| wide.left);
+        let far = |line: &&Line| {
+            let (down, across) = (line.y - y, line.x - slid - x);
+            let down = down.max(-down - line.height()).max(0.0);
+            let across = across.max(-across - line.width).max(0.0);
+            (down, across)
+        };
+        let lines = laid.lines.iter().filter(|line| !line.foreign);
+        let line = lines.min_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal))?;
+        let (byte, on) = line.byte_at(x + slid, y);
+        let index = self.blocks.iter().position(|(other, ..)| other == block)?;
+        let on_link = |(range, _): &&(std::ops::Range<u32>, u32)| {
+            let range = range.start as usize..range.end as usize;
+            let inside = |of: &Bounds<Pixels>| {
+                let (left, right) = (f32::from(of.left()), f32::from(of.right()));
+                (left..right).contains(&(x + slid)) && (f32::from(of.top())..f32::from(of.bottom())).contains(&y)
+            };
+            line.boxes(&range).iter().any(inside)
+        };
+        let link = self.links[index]
+            .iter()
+            .find(on_link)
+            .filter(|_| on)
+            .map(|(_, link)| *link);
+        Some(Under {
+            pos: Pos { block: *block, byte },
+            link,
+        })
+    }
+
+    /// The picture at `x` from the text's left, `y` from the page's top.
+    fn picture(&self, x: f32, y: f32) -> Option<&Placed> {
+        self.blocks.iter().find_map(|(_, top, laid)| {
+            let slid = laid.wide.map_or(0.0, |wide| wide.left);
+            let at = gpui::point(gpui::px(x + slid), gpui::px(y - top));
+            laid.pictures.iter().find(|picture| picture.bounds.contains(&at))
+        })
+    }
+
+    /// The code or table at `y` that is wider than its room: its first block and how far it can be scrolled.
+    pub fn wide(&self, y: f32) -> Option<(usize, f32)> {
+        let at = self.blocks.partition_point(|(_, top, _)| *top <= y).checked_sub(1)?;
+        let wide = self.blocks[at].2.wide?;
+        Some((wide.first, wide.most))
+    }
+
+    /// All of them in sight.
+    pub fn all_wide(&self) -> Vec<(usize, f32)> {
+        let mut all: Vec<(usize, f32)> = Vec::new();
+        for wide in self.blocks.iter().filter_map(|(_, _, laid)| laid.wide) {
+            if all.last().is_none_or(|(first, _)| *first != wide.first) {
+                all.push((wide.first, wide.most));
+            }
+        }
+        all
+    }
+}

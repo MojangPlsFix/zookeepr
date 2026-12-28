@@ -47,11 +47,18 @@ fn kept_errors_are_written_as_this_version() {
     assert_eq!(written["version"], 1);
 }
 
-/// AC-PERSIST-31: the files of alpha 5, with the release it had notified about and without one, and of alpha 6 become this
-/// build's with everything else in them.
+/// AC-PERSIST-31: the files of alpha 5, with the release it had notified about and without one, and of alpha 6 and 7 become
+/// this build's with everything else in them.
 #[test]
 fn the_view_states_of_older_builds_are_taken_over() {
-    let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 3)).expect("JSON");
+    let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 4)).expect("JSON");
+    now["files"]["code"] = serde_json::json!([]);
+    let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 3));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
+        now,
+        "alpha 7"
+    );
     now["files"] = serde_json::to_value(FilesState::default()).expect("JSON");
     let alpha_5 = fixture(StateFile::Ui, 1);
     let mut never_notified: serde_json::Value = serde_json::from_slice(&alpha_5).expect("JSON");
@@ -164,10 +171,11 @@ fn an_older_file_migrates_instead_of_being_set_aside() {
 /// emptied, as the primary or as the `.bak`.
 #[test]
 fn a_newer_file_is_left_as_it_is() {
-    let current = String::from_utf8(fixture(StateFile::Ui, 3)).expect("utf-8");
+    let current = String::from_utf8(fixture(StateFile::Ui, 4)).expect("utf-8");
     let by_value = "holds data of a newer build";
     for (from, to, said) in [
-        ("\"version\": 3", "\"version\": 4", "version 4 is newer than 3"),
+        ("\"version\": 4", "\"version\": 5", "version 5 is newer than 4"),
+        ("\"code\": [", "\"code\": [\n      \"pdf\",", by_value),
         ("\"zoom\": 2", "\"zoom\": 2, \"theme\": \"light\"", by_value),
         ("\"width\": 300", "\"width\": 300, \"side\": \"right\"", by_value),
     ] {

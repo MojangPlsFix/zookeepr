@@ -131,3 +131,38 @@ fn every_worktree_keeps_its_own_words_and_places() {
         );
     }
 }
+
+/// AC-FILES-43: the drawing of a worktree is its own, also where another one has a file of that name, and is there again.
+#[test]
+fn every_worktree_shows_its_own_drawing() {
+    let (mut app, home, other) = two_envs();
+    let svg = |width: u32| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="40"><path d="M0 0H9V9"/></svg>"#)
+    };
+    for (home, width) in [(&home, 80), (&other, 120)] {
+        let dir = repository(home);
+        std::fs::write(dir.join("a.svg"), svg(width)).expect("a file");
+        untimed(|| home.cli(&["project", "add", dir.to_str().expect("UTF-8")], &[]));
+    }
+    let drawn = |app: &mut App, width: f32| {
+        app.wait("the drawing", |a| {
+            let shot = a.driver.layout();
+            shot.has_id("page.picture") && shot.bounds_of("page.picture").w == width
+        });
+    };
+    for (env, width) in [("native", 80.0), (FAKE, 120.0)] {
+        go(&mut app, (env, "work"));
+        if !app.driver.layout().has_id("files.side.files") {
+            app.driver.keys("ctrl-shift-g");
+        }
+        app.driver.click("files.side.files");
+        app.wait("the file", |a| a.driver.layout().has_id("files.tree.row:a.svg"));
+        app.driver.click("files.tree.row:a.svg");
+        drawn(&mut app, width);
+    }
+    for (env, width) in [("native", 80.0), (FAKE, 120.0)] {
+        go(&mut app, (env, "work"));
+        app.driver.click("tabs.page");
+        drawn(&mut app, width);
+    }
+}

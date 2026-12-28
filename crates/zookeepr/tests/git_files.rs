@@ -136,6 +136,34 @@ fn a_file_is_text_a_picture_or_binary() {
     }
 }
 
+/// What a text names is read only where the worktree has it itself; the user's own click goes wherever a link does.
+#[cfg(unix)]
+#[test]
+fn a_picture_a_text_names_is_not_read_through_a_link_out_of_the_worktree() {
+    let repo = Repo::with(&[("docs/a.txt", "own\n")]);
+    let outside = repo.path("..").join("outside.txt");
+    fs::write(&outside, "secret\n").unwrap();
+    let link = |target: &std::path::Path, name: &str| std::os::unix::fs::symlink(target, repo.path(name)).unwrap();
+    link("docs".as_ref(), "in");
+    link(&outside, "out");
+    link("../..".as_ref(), "docs/up");
+    let text = |read: Result<FileContent, _>| match read {
+        Ok(FileContent::Text { text, .. }) => Ok(text),
+        Ok(other) => panic!("{other:?}"),
+        Err(err) => {
+            let err: zookeepr_proto::error::ErrorBody = err;
+            Err(err.code)
+        }
+    };
+    let own = |path: &str| text(files::read_own(&repo.root, path));
+    assert_eq!(own("docs/a.txt").as_deref(), Ok("own\n"));
+    assert_eq!(own("in/a.txt").as_deref(), Ok("own\n"));
+    for path in ["out", "docs/up/outside.txt", "in/up/outside.txt"] {
+        assert_eq!(own(path), Err(ErrorCode::BadRequest), "{path}");
+        assert_eq!(text(files::read(&repo.root, path)).as_deref(), Ok("secret\n"), "{path}");
+    }
+}
+
 /// Opening a FIFO waits for a writer that never comes.
 #[cfg(unix)]
 #[test]

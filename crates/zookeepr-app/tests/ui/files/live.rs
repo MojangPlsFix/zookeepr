@@ -57,6 +57,26 @@ pub(crate) fn large(files: usize, lines: usize, backend: Backend) -> (App, Home)
     (app, home)
 }
 
+/// A folder with the one file `name` of `text` in it, open on the page, in a window that `backend` draws.
+pub(crate) fn reading(name: &str, text: &str, backend: Backend) -> (App, Home) {
+    let mut home = Home::new();
+    let dir = home.root.join("fakehome").join("work");
+    std::fs::create_dir_all(&dir).expect("the folder");
+    std::fs::write(dir.join(name), text).expect("a file");
+    let mut app = App::open_in(vec![home.spec()], None, Settings::default(), backend, (1280.0, 800.0));
+    app.connected(&mut home);
+    untimed(|| home.cli(&["project", "add", "--folder", dir.to_str().expect("UTF-8")], &[]));
+    app.wait("the worktree", |a| a.read(crate::conn::has_worktree));
+    app.driver.keys("ctrl-shift-g");
+    let row = format!("files.tree.row:{name}");
+    app.wait("the file", |a| a.driver.layout().has_id(&row));
+    app.driver.click(&row);
+    app.wait("the page", |a| {
+        a.read(|r, cx| r.files_hub().read(cx).files().at_rest() && r.files_page_shown())
+    });
+    (app, home)
+}
+
 pub(super) fn git(home: &Home, dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false"])

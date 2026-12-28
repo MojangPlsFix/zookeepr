@@ -8,6 +8,7 @@ pub mod code;
 pub mod comments;
 pub mod doc;
 pub mod find;
+pub mod goes;
 pub mod pace;
 pub mod reply;
 pub mod state;
