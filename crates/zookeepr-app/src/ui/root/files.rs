@@ -26,6 +26,7 @@ use crate::ui::test_ids::ui_id;
 use crate::ui::titlebar;
 use crate::ui::window::AppConfig;
 use crate::vm::app_asks;
+use crate::vm::conn_state::Phase;
 use crate::vm::files::ask::Ask;
 use crate::vm::files::state::{Files, Page, Showing, Side, Status};
 use crate::vm::files::{bar, tree};
@@ -185,8 +186,11 @@ impl RootView {
             env: env.clone(),
             worktree: worktree.id.as_str().to_owned(),
         });
-        // A core that is away is taken for what it was.
-        let place = place.filter(|place| conn.shows_files() || (conn.welcome.is_none() && hub.place() == Some(place)));
+        // A core that is away is taken for what it was, and one that is still to answer for one that shows files: what the
+        // user left open is there from the first frame and says that it loads.
+        let starts = conn.linked && conn.state.phase() == Phase::Starting && !trust::is_server(&env);
+        let away = |place: &Place| conn.welcome.is_none() && (starts || hub.place() == Some(place));
+        let place = place.filter(|place| conn.shows_files() || away(place));
         let project = self.projects.read(cx).tree().selected_project();
         let of_git = project.is_some_and(|view| view.project.kind == ProjectKind::Git);
         let status = worktree
@@ -206,7 +210,8 @@ impl RootView {
                     working: conn.terminals.iter().any(|t| works(&t)),
                 }
             });
-        let live = conn.shows_files() && conn.state.accepts_input();
+        // Not yet while a core of another build decides whether it restarts: what is asked then is not sent.
+        let live = conn.shows_files() && conn.admits();
         let moved = hub.place() != place.as_ref();
         let was = self.files.shown;
         if moved {

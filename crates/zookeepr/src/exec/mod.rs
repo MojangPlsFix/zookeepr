@@ -12,12 +12,14 @@ pub mod tree;
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub use sys::{Pending, Pool, run, submit};
+pub use sys::{Pending, Pool, run, run_first, submit};
 
 /// Worker threads of the global pool.
 pub const WORKERS: usize = 2;
 /// Children running at once, across every pool in the process.
 pub const MAX_CONCURRENT: usize = 2;
+/// Children running at once beside those, for what the user looks at and waits for ([`run_first`]).
+pub const MAX_FIRST: usize = 2;
 /// Default per-stream output cap.
 pub const DEFAULT_MAX_OUTPUT: usize = 1024 * 1024;
 /// Default wall-clock limit.

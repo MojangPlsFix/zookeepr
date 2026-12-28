@@ -338,6 +338,12 @@ impl Home {
         cli(&self.env(), args, extra)
     }
 
+    /// Starts this home's core without an app ([`starts_a_core`]).
+    pub(crate) fn start_core(&self) {
+        let args = ["project", "list"];
+        reply(&args, starts_a_core(command(&self.env(), &args, &[])));
+    }
+
     /// `zookeepr core restart`: the CLI stops this home's core and starts the new one itself ([`starts_a_core`]).
     pub(crate) fn restart_core(&self) {
         let args = ["core", "restart"];

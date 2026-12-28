@@ -78,7 +78,7 @@ pub(crate) fn lists(env: &str, p: &str, w: [&str; 2], t: [&str; 3]) -> Lists {
 }
 
 /// Writes environment `key`'s snapshot into state dir `dir`, as an earlier run of the app did.
-fn seed(dir: &Path, key: EnvKey, (projects, worktrees, tabs): Lists) {
+pub(crate) fn seed(dir: &Path, key: EnvKey, (projects, worktrees, tabs): Lists) {
     let store = UiStore::new(Box::new(StdUiFs), dir, std::process::id());
     let mut snapshots = Snapshots::default();
     snapshots.open(&store, key.clone(), 0);
@@ -96,7 +96,7 @@ pub(crate) fn seed_arch(dir: &Path, lists: Lists) {
     seed(dir, arch, lists);
 }
 
-fn native_key() -> EnvKey {
+pub(crate) fn native_key() -> EnvKey {
     EnvKey {
         id: "native".into(),
         name: "native".into(),

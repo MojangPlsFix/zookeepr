@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use super::cap::Capped;
 use super::plan::{self, Gate, Poll};
-use super::{ExecError, ExecOutput, ExecRequest, MAX_CONCURRENT, WORKERS};
+use super::{ExecError, ExecOutput, ExecRequest, MAX_CONCURRENT, MAX_FIRST, WORKERS};
 
 /// How long pipe readers get to hit EOF after the child is gone before stragglers (grandchildren holding
 /// the pipe) are killed with the group.
@@ -55,6 +55,7 @@ impl Drop for Permit<'_> {
 }
 
 static SEMAPHORE: Semaphore = Semaphore::new(MAX_CONCURRENT);
+static FIRST: Semaphore = Semaphore::new(MAX_FIRST);
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -146,6 +147,16 @@ pub fn submit(req: ExecRequest) -> Pending {
 /// See [`ExecError`].
 pub fn run(req: ExecRequest) -> Result<ExecOutput, ExecError> {
     submit(req).wait()
+}
+
+/// Runs a command somebody waits for, on this thread and not behind those of the pool: two slow repositories in the
+/// background hold up nothing that is on the screen.
+///
+/// # Errors
+/// See [`ExecError`].
+pub fn run_first(req: ExecRequest) -> Result<ExecOutput, ExecError> {
+    let _permit = FIRST.acquire();
+    execute(&req)
 }
 
 fn command(req: &ExecRequest) -> Command {

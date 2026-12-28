@@ -97,7 +97,7 @@ impl Git {
         if !lock(&self.counting).begin(root, &path, clock.mono_ms()) {
             return;
         }
-        let (run, counting, root) = (Arc::clone(&self.run), Arc::clone(&self.counting), root.to_owned());
+        let (run, counting, root) = (self.runner(), Arc::clone(&self.counting), root.to_owned());
         let at = path.clone();
         let spawned = thread::Builder::new().name("git-lines".into()).spawn(move || {
             loop {

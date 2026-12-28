@@ -412,7 +412,7 @@ impl EnvConn {
                 Vec::new()
             }
             Pending::WorktreeList { project } => {
-                if let Some(listed) = self.records::<Worktree>("worktree", value) {
+                if let Some(listed) = self.read_worktrees(value) {
                     match project {
                         Some(id) => {
                             self.worktrees.retain(|w| w.project.as_str() != id);

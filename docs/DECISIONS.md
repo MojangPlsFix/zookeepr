@@ -3300,3 +3300,14 @@ terminals over to the released core, not only stops and starts it. The app's own
 Dim behind the name, as an aliased worktree had it: in the tree, the Agents rows, `Go to session` and the worktree rows
 of the palette. Not where the name is the branch, also as `worktree create` makes it fit for a folder. Attention rows are
 too narrow and do not show it; their tooltip does. The changes page names no worktree.
+## The start with the sidebar open (user, 2026-12-28)
+
+From the user: "diff is still not working at the start. I needed to click a branch first even though it was selected. Also the branches were not loaded at first."
+
+- **The cause**, since the sidebar exists: to a core of another build the app says one thing first, whether it can restart, and sends nothing
+  else until that is answered. The sidebar took it for connected and asked at once; the app itself refused these questions, and nobody asked
+  again. So it was after every update with terminals open. It asks now once the core takes requests.
+- **From the first frame** the sidebar shows what the user left, of a core of this computer that is still to answer too, and says that it loads.
+- **What he looks at comes first**: the status of his worktree before those of the others, and beside the two git processes that refresh
+  projects two more for what somebody waits for. Two slow repositories held back every question of the sidebar.
+- The app does not wait for git to list its projects: it has the lists of its last run. The branches in them stay until git names others.

@@ -15,6 +15,7 @@ use crate::splitter;
 mod front;
 mod hands;
 pub(crate) mod live;
+mod start;
 mod talk;
 
 const BASE: &str = "s-files";
