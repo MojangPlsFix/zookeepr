@@ -462,6 +462,8 @@ pub struct RootView {
     app_asks: app_asks::AppAsks,
     /// The sidebar "Files and changes" and its tab.
     files: files::FilesUi,
+    /// The button of the note about waiting messages (`held_note`), and since when it is that one.
+    held: Cell<Option<(String, u64)>>,
     /// The open settings page, in the terminal's place.
     settings: Option<settings::OpenSettings>,
     /// The category the settings page last showed.

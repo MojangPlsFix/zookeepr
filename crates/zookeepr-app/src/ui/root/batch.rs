@@ -192,10 +192,7 @@ impl Drawn {
         let visible = visible.and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
         Drawn {
             bar: visible.and_then(resume::bar),
-            held: held_note::note(
-                s.envs.iter().map(|env| env.terminals.as_slice()),
-                s.active.as_deref().map(|id| (s.selected, id)),
-            ),
+            held: super::held_note::note(s, s.active.as_deref()),
             searchable: searchable(s, cx),
         }
     }

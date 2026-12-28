@@ -89,6 +89,7 @@ impl RootView {
             servers: Default::default(),
             app_asks: Default::default(),
             files,
+            held: Cell::new(None),
             settings: None,
             settings_category: None,
             setup_run: None,

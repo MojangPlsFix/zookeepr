@@ -191,6 +191,6 @@ fn the_user_says_that_nothing_is_there() {
     let (signals, vt) = (Signals::default(), screen("> half"));
     types(&signals, AGENT, &vt, b"half", T0);
     assert!(held(&signals, &vt, T0 + 60_000));
-    signals.lock().line_empty();
+    assert!(signals.lock().line_empty(&vt, T0).is_some());
     assert!(!held(&signals, &vt, T0), "whatever the screen shows");
 }

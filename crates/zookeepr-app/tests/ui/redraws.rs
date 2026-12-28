@@ -412,8 +412,13 @@ fn the_newest_status_is_stored_though_the_strip_still_shows_the_one_before() {
     );
 }
 
+#[path = "redraws/held.rs"]
+mod held;
 #[path = "redraws/tray.rs"]
 mod tray;
+
+/// The note has stood there long enough for a click to be meant for it.
+const SETTLED: Duration = Duration::from_millis(600);
 
 /// A message that waits for the line the user is typing is named over the terminal (`term.held`), and goes with the
 /// record once it was delivered.
@@ -468,10 +473,12 @@ fn a_message_that_waits_goes_in_with_a_click() {
             assert!(d.app_draws() > 0, "it shows without anything else happening");
             let active = |d: &mut Driver| d.cx.update(|cx| root.read(cx).active_tab().map(str::to_owned));
             assert_eq!(active(&mut d), Some(visible));
-            d.click("term.held.action");
+            d.advance(SETTLED);
+            d.click("term.held.show:wsl:Ubuntu/t_00000977");
             assert_eq!(active(&mut d).as_deref(), Some("t_00000977"));
             d.capture().assert_inside("term.held", "term");
-            d.click("term.held.action");
+            d.advance(SETTLED);
+            d.click("term.held.send:wsl:Ubuntu/t_00000977");
             d.settle_cores();
             let notice =
                 d.cx.update(|cx| root.read(cx).notice().map(|notice| notice.text.clone()));

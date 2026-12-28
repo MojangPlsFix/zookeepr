@@ -3214,7 +3214,9 @@ From the second review: what an agent brought to the front took the user's next 
 - **Every worktree has its own words** (sixth review: the page has one field for all, and a box was told from another by a number that each
   worktree counted from 1, so one text replaced another). Numbers of boxes and of questions to a core are of the whole app now.
 - **Over another file the box has its own room** above it and names the file it is about; a picture stays in sight.
-- Known and left: a note on a file over 64 MB is refused with `there is no file` on that side. The tooltip of a row keeps the branch it had
+- A comment over another file takes at most half of the page and is scrolled then.
+- Known and left: a file renamed and committed between two looks says `cannot read` under the box; the text stays, and once saved the comment
+  is on the new name. A note on a file over 64 MB is refused with `there is no file` on that side. The tooltip of a row keeps the branch it had
   until the pointer comes back. A branch switched outside while the app was away has its old name until its project is looked at.
 - **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.
 - A list of more than 5,000 changed files has no line count anywhere: a part of it was shown as the whole.
@@ -3259,7 +3261,11 @@ and ends `busy` after a minute. The proofs:
    composer, and how that looks empty is known per harness (`Spec::composer`). In any other program (a REPL, tmux, ssh,
    powerlevel10k, which draws its own prompt) it is the prompt the line began at, standing again with nothing behind it.
    It counts once no key came for 2 s, for a program also no output, and not while text he typed has never been seen.
-   In a shell a bare Esc holds until the next key: the shell reads the message as the rest of that key.
+   In a shell a bare Esc holds until the next key: the shell reads the message as the rest of that key. When he clicks that
+   his line is empty, zookeepr presses Ctrl+C there first (tried in bash, zsh and fish, in their vi modes too; Ctrl+G does not
+   do in bash's), where the marks show a shell at an empty input. Anywhere else nothing goes in, and he is told to press it.
+   The button does what it said when it was drawn: a second click of a double click and any click in the half second after
+   it came do nothing (last look: the second click on `Show it` sent a message into his line).
 3. An agent reports that a turn began, within 5 s behind an Enter that was his last key. This serves the versions whose
    composer looks different.
 

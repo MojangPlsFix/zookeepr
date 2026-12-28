@@ -9,8 +9,8 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, Role,
-    ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
-    container_query, div, img, prelude::FluentBuilder as _, px,
+    ScrollEvent, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Window, canvas, container_query, div, img, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::files::{Change, ChangeGroup, ChangeKind};
 use zookeepr_proto::model::LineCount;
@@ -113,6 +113,9 @@ pub struct FilesPage {
     /// Where comments are written, and for which box.
     field: Entity<TextInput>,
     boxed: Option<u32>,
+    /// How far the box is scrolled that is higher than its room, and the row its caret was in then.
+    box_scroll: ScrollHandle,
+    box_caret: Cell<usize>,
     /// The button is down on the code: the selection follows the pointer.
     selecting: bool,
     /// The chords in the tooltips of the tools.
@@ -168,6 +171,8 @@ impl FilesPage {
             lining: None,
             field,
             boxed: None,
+            box_scroll: ScrollHandle::new(),
+            box_caret: Cell::new(0),
             selecting: false,
             chords: [None; 4],
         }
@@ -584,7 +589,7 @@ impl FilesPage {
         };
         self.measure = Some(m);
         let instead = self.instead(cx).or_else(|| self.said_line(&m, metrics.note, zoom, cx));
-        let Some((over, open)) = self.loose_box(instead.is_some(), &m, window, cx) else {
+        let Some((over, open)) = self.loose_box(instead.is_some(), height, &m, window, cx) else {
             return instead.unwrap_or_else(|| self.code(&m, metrics, height, moved, window, cx));
         };
         // The open box has its own room above what is not its file.
@@ -747,7 +752,9 @@ impl Render for FilesPage {
             _ => "Changes".into(),
         };
         let writes = self.hub.read(cx).files().comments.open().is_some();
-        let body = self.instead(cx).filter(|_| !writes).unwrap_or_else(|| {
+        let instead = self.instead(cx);
+        let pictured = instead.is_some();
+        let body = instead.filter(|_| !writes).unwrap_or_else(|| {
             let page = cx.entity();
             container_query(move |size, window, cx| page.update(cx, |page, cx| page.body(size, window, cx)))
                 .into_any_element()
@@ -771,7 +778,7 @@ impl Render for FilesPage {
                     .min_h_0()
                     .w_full()
                     .child(body)
-                    .child(scrollbar("page.scrollbar", &self.scroll)),
+                    .children((!pictured).then(|| scrollbar("page.scrollbar", &self.scroll))),
             );
         ui_focus_id(page, "page", focused)
     }
