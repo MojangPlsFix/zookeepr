@@ -233,14 +233,14 @@ impl Signals {
         }
     }
 
-    /// A shell's mark at `now`. A command starting has taken the line.
+    /// A shell's mark at `now`.
     pub(crate) fn mark(&self, mark: Mark, now: u64) {
         let mut state = self.lock();
         match mark {
             // The prompt of another shell (one inside this one, over ssh) may mark no input.
             Mark::PromptStart => state.input_marked = false,
             Mark::InputStart => state.input_marked = true,
-            Mark::OutputStart => state.line.clear(),
+            Mark::OutputStart => state.line.sent(),
             Mark::CommandEnd { .. } => {}
         }
         state.commands.mark(mark, now);

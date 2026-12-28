@@ -6,6 +6,7 @@ use std::process::Command;
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
 use crate::rig::*;
+use crate::unix::*;
 
 /// One test per shell and prompt setup, that is what stands in the shell's startup file: a setup that hangs or fails is
 /// named by its test. The integration's own startup is first.

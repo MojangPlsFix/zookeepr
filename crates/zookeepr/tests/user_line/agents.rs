@@ -61,6 +61,7 @@ fn plays(name: &str, app_name: &str, recording: &str) {
 }
 
 /// An agent that shows the message and does nothing with Enter did not take it: whoever sent it must hear that.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_message_that_stays_in_the_composer_was_not_taken() {
     let recorded = Recording::parse(include_str!("../fixtures/composers/claude.json")).unwrap();

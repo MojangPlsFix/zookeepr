@@ -45,6 +45,11 @@ if (-not $global:__zk_integrated) {
     if (Get-Command PSConsoleHostReadLine -ErrorAction Ignore) {
         $global:__zk_user_readline = $function:PSConsoleHostReadLine
         function global:PSConsoleHostReadLine {
+            # A prompt that was defined later replaced the one above: the command is over, its code is not known here.
+            if ($global:__zk_ran) {
+                [Console]::Write("$([char]27)]133;D$([char]7)$([char]27)]133;B$([char]7)")
+                $global:__zk_ran = $false
+            }
             $line = & $global:__zk_user_readline
             if ("$line".Trim()) { [Console]::Write("$([char]27)]133;C$([char]7)"); $global:__zk_ran = $true }
             $line

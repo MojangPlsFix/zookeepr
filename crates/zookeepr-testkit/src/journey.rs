@@ -182,7 +182,8 @@ pub fn artifacts_dir(test: &str, seed: u64) -> PathBuf {
     workspace_target()
         .join("e2e-artifacts")
         .join(binary_name(&exe))
-        .join(test)
+        // A test in a module: Windows takes no colon in a file's name.
+        .join(test.replace("::", "."))
         .join(seed.to_string())
 }
 

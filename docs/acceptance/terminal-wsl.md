@@ -1044,7 +1044,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-SHELL-05 · cmd reports its cwd with OSC 9;9
-- **Statement:** A cmd terminal has `PROMPT` exactly `$e]9;9;$P$e\$P$G`. After `cd /d C:\Windows`, through the bundled ConPTY, the terminal's cwd event is `C:\Windows` and the visible prompt is `C:\Windows>`.
+- **Statement:** A cmd terminal has `PROMPT` exactly `$e]133;A$e\$e]9;9;$P$e\$P$G$e]133;B$e\`. After `cd /d C:\Windows`, through the bundled ConPTY, the terminal's cwd event is `C:\Windows` and the visible prompt is `C:\Windows>`.
 - **Verify:** windows
 - **Test:** `crates/zookeepr/tests/shell_integration_windows.rs::cmd_prompt_osc_9_9` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D21; PLAN §Shell integration

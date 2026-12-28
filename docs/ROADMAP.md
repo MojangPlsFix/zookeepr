@@ -800,6 +800,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - In a bash whose `PROMPT_COMMAND` is set as text again after the integration (`source ~/.bashrc`), only `C` still comes: a
     `terminal wait` there ends with its timeout.
   - A Claude typed by hand under alpha 6 and kept through the update comes back after a stop without its model and effort.
+  - In a PowerShell whose `prompt` is defined again later, a wait ends without the exit code.
   - A prompt that draws itself every second is never quiet: a message waits there until he runs something or clicks.
   - A message typed into an agent whose composer zookeepr does not know has no `taken`. The user's own comments are refused
     there once he typed something, also when he cleared it, until that agent begins a turn: no message waits, so there is no click.

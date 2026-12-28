@@ -176,7 +176,7 @@ fn a_marked_input_area_is_believed() {
     draws(&signals, &mut vt, "\r\n\x1b]133;A\x07other $ \x1b]133;B\x07", T0);
     assert!(!held(&signals, &vt, T0 + 60_000));
     // The marks of a shell that is not at its prompt are old ones.
-    types(&signals, Reads::Program, &vt, b"x", T0);
+    types(&signals, Reads::Program, &vt, b"x\r", T0);
     signals.mark(Mark::OutputStart, T0);
     assert!(!signals.begun(), "a command took the line");
     types(&signals, Reads::Program, &vt, b"y", T0);

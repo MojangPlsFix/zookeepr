@@ -7,6 +7,7 @@ use serde_json::json;
 use zookeepr_testkit::{PATIENCE, wait_for};
 
 use crate::rig::*;
+use crate::unix::*;
 
 /// A command entered before the shell's first prompt has not run when that prompt is drawn, and a wait that began
 /// while the shell started, with nothing entered, is over with the prompt.
