@@ -714,6 +714,16 @@ impl Render for Tabs {
                         .map(|((span, numbers), [icon, full])| place(span, if numbers { full } else { icon })),
                 )
                 .children(layout.zoom.zip(zoom_label).map(|(span, el)| place(span, el)))
+                // Between the button of the files and what minimizes and closes the window (AC-FILES-01), under the ring
+                // of the one that has the focus.
+                .children(layout.button.and(layout.caption).map(|[first, ..]| {
+                    div()
+                        .absolute()
+                        .left(px(first.x))
+                        .w(hairline)
+                        .h(px(height))
+                        .bg(theme::LINE)
+                }))
                 .children(
                     layout
                         .caption

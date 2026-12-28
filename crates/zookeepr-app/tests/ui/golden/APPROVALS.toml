@@ -333,3 +333,138 @@ sha256 = "53da503b8f899ff085f63482ca59160254e7fc17d459eb6668134e8659bae620"
 approved_by = "user"
 date = "2026-12-26"
 decision = "user 2026-12-26 in the chat: the 8 px margins are perfect (seen in DEV; these pictures lay ready for him), saved by the agent for him"
+
+[[approval]]
+scenario = "c3-collapsed"
+platform = "linux"
+scale = 1.0
+sha256 = "091b3df47941faf0bca2ffd8e61db262264c77b29d2c22e539e0eafbbb29f339"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-edit-custom-color"
+platform = "linux"
+scale = 1.0
+sha256 = "84ac4494322c8f55c1937005abb79d0d3eefcb410fc66596c61a468226f6d969"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-edit-custom-icon"
+platform = "linux"
+scale = 1.0
+sha256 = "7cb08adaff12c13eb17fddf77a4586d7ae61cb06fec0338e007810d4b27302f7"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-edit-project"
+platform = "linux"
+scale = 1.0
+sha256 = "1086d9e1d605c0fcebe24b5741d33796d183a3cbfecaf55fbf725b7b5383173d"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-edit-worktree"
+platform = "linux"
+scale = 1.0
+sha256 = "62027c7416f1f92e88b542dd0ac12991f88d455199f109ebe3404fb6a0571245"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-filter"
+platform = "linux"
+scale = 1.0
+sha256 = "59ec6156298ed783713cc954616305314c28d85b7aee84f0992fcae4b965c18c"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-keyboard"
+platform = "linux"
+scale = 1.0
+sha256 = "a7ec0ecb5613b597cd10425a9b4e7abe5094601d3480bded888ca9fcdb7f2689"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-main"
+platform = "linux"
+scale = 1.0
+sha256 = "f4fc23f943fc3acbc57335ee827cd286a35b6cfff3d187aab5938aee63e8b372"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-rename"
+platform = "linux"
+scale = 1.0
+sha256 = "2aa8dfbd68712a267ca3dd8e31e7e6506e640deacd3b404773aae15f6110b478"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "c3-usage"
+platform = "linux"
+scale = 1.0
+sha256 = "c843454a2afa302e5ae5ef28cf27bbbc4ce36788b620212176772d283ce2d118"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "f3-confirm"
+platform = "linux"
+scale = 1.0
+sha256 = "b28d63254edcb0e9b31b4c47883235bb76831c82ae4d7f19c4c0d8c63dce4755"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "f3-go-to-session"
+platform = "linux"
+scale = 1.0
+sha256 = "96691af41c71de733c8066b6494ecc58139bd51d975e7d5f92ea8c6d542f4e47"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "f3-new-worktree"
+platform = "linux"
+scale = 1.0
+sha256 = "ae6d14d0260734cfc74941d3ac31537c8c25fb17555249247d0d944d5940657f"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "f3-palette"
+platform = "linux"
+scale = 1.0
+sha256 = "870e946ecfa9b083e36eb082df734ede40787be2f6ae446d86c146e8994271aa"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
+
+[[approval]]
+scenario = "f3-reuse"
+platform = "linux"
+scale = 1.0
+sha256 = "5ad3d1898ad2eb8625309f3131ab5ab592a622ebe793c63b13a4fca4570acc30"
+approved_by = "user"
+date = "2026-12-28"
+decision = "user 2026-12-28 in the chat: shown page by page, all good; with the divider he asked for: ok then looks good; saved by the agent for him"
