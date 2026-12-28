@@ -284,6 +284,11 @@ impl View {
         self.left.get(&first).copied().unwrap_or(0.0)
     }
 
+    /// All that are.
+    pub fn all_left(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
+        self.left.iter().map(|(first, left)| (*first, *left))
+    }
+
     /// Scrolls it by `delta`, `most` at most.
     pub fn scroll_left(&mut self, first: usize, delta: f32, most: f32) {
         let left = (self.left(first) + delta).min(most).max(0.0);

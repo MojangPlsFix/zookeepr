@@ -7225,6 +7225,7 @@ dependencies = [
  "png",
  "proptest",
  "pulldown-cmark",
+ "resvg",
  "rustix",
  "serde",
  "serde_json",

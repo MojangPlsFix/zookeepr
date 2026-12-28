@@ -26,8 +26,8 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, OpenProcessToken, OpenThread,
@@ -84,6 +84,18 @@ static BRIDGE: LazyLock<Result<OwnedHandle, String>> =
 
 /// A new Job Object with [`BRIDGE_LIMITS`].
 pub fn bridge_job() -> io::Result<OwnedHandle> {
+    job(BRIDGE_LIMITS, 0)
+}
+
+/// A new Job Object whose processes have `memory` bytes each and end when it is closed.
+pub fn limited_job(memory: usize) -> io::Result<OwnedHandle> {
+    job(
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+        memory,
+    )
+}
+
+fn job(flags: u32, memory: usize) -> io::Result<OwnedHandle> {
     // SAFETY: no name and default security; a non-null result is a new handle owned only here.
     let job = unsafe { CreateJobObjectW(null(), null()) };
     if job.is_null() {
@@ -93,7 +105,8 @@ pub fn bridge_job() -> io::Result<OwnedHandle> {
     let job = unsafe { OwnedHandle::from_raw_handle(job) };
     // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is valid (no limits).
     let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
-    limits.BasicLimitInformation.LimitFlags = BRIDGE_LIMITS;
+    limits.BasicLimitInformation.LimitFlags = flags;
+    limits.ProcessMemoryLimit = memory;
     // SAFETY: `limits` is a valid JOBOBJECT_EXTENDED_LIMIT_INFORMATION of the given size.
     let ok = unsafe {
         SetInformationJobObject(

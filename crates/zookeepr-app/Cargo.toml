@@ -15,7 +15,7 @@ default = ["gui"]
 # The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
 # gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
 # (`.cargo/mutants.toml`).
-gui = ["dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:rustix"]
+gui = ["dep:resvg", "dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:rustix"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:gpui_platform_windows"]
@@ -86,6 +86,10 @@ syntect = { version = "5.3", default-features = false, features = ["parsing", "d
 # tables, footnotes, alerts and front matter, without its HTML writer; `bitflags` and `memchr` are in the tree, `unicase` comes with it.
 pulldown-cmark = { version = "0.13", default-features = false }
 
+# `svg.rs`: SVG files, drawn with options of our own: those of GPUI read any file an SVG names. The version and the features GPUI
+# builds it with, so nothing new is vendored.
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"], optional = true }
+
 [dev-dependencies]
 zookeepr-testkit.workspace = true
 # `vm/pictures/decode_tests.rs`: broken picture files; the core's tests use the same.
@@ -108,8 +112,8 @@ zbus = { version = "6.9", default-features = false, features = ["default-rt", "p
 # `watch_sys.rs`: inotify, so a saved `config.toml` applies while the window has focus. Already in the tree (the core
 # and GPUI use this version), so nothing new is vendored; `notify` would add a crate family for one folder.
 # `wake_sys.rs` too: a timer the kernel cancels when the wall clock jumps after a suspend (`time`) and the netlink
-# socket that tells of a new address (`net`).
-rustix = { version = "1.1", features = ["fs", "net", "time"], optional = true }
+# socket that tells of a new address (`net`). `svg_sys.rs`: the limits of the process that draws an SVG (`process`).
+rustix = { version = "1.1", features = ["fs", "net", "process", "time"], optional = true }
 
 # `tests/smoke_identity.rs` (AC-PKG-16): reads the app window's WM_CLASS from Xvfb. The pure-Rust connection of the
 # version GPUI's X11 backend already builds with, so no crate enters the tree.

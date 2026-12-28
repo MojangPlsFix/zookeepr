@@ -14,7 +14,7 @@ use crate::vm::syntax::{CODE_MAX, Ink, Syntax};
 mod build;
 mod flow;
 mod html;
-mod table;
+pub mod table;
 pub mod view;
 mod web;
 

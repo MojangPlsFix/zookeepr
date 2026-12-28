@@ -105,3 +105,28 @@ impl Building {
         }
     }
 }
+
+/// How wide the columns of a table are in `room`: as wide as they are by themselves (`natural`), else smaller, those most
+/// that have the most to give, but none narrower than its longest word (`least`): then the table is wider than its room.
+pub fn widths(natural: &[f32], least: &[f32], room: f32) -> Vec<f32> {
+    let (whole, bare) = (natural.iter().sum::<f32>(), least.iter().sum::<f32>());
+    if whole <= room {
+        return natural.to_vec();
+    }
+    let part = ((room - bare) / (whole - bare)).max(0.0);
+    let width = |(natural, least): (&f32, &f32)| least + (natural - least) * part;
+    natural.iter().zip(least).map(width).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::widths;
+
+    #[test]
+    fn a_table_fills_its_room_before_it_goes_beyond() {
+        assert_eq!(widths(&[50.0, 100.0], &[20.0, 40.0], 200.0), [50.0, 100.0]);
+        assert_eq!(widths(&[50.0, 250.0], &[50.0, 50.0], 200.0), [50.0, 150.0]);
+        assert_eq!(widths(&[100.0, 300.0], &[80.0, 90.0], 100.0), [80.0, 90.0]);
+        assert_eq!(widths(&[100.0, 100.0], &[100.0, 100.0], 50.0), [100.0, 100.0]);
+    }
+}

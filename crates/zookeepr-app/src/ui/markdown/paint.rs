@@ -1,0 +1,124 @@
+//! Paints a [`Scene`].
+
+use std::ops::Range;
+
+use gpui::{
+    App, BorderStyle, Bounds, ContentMask, Corners, Pixels, TransformationMatrix, Window, fill, point, px, quad,
+};
+
+use super::GROUND;
+use super::line::{Line, text_align};
+use super::scene::{Laid, Scene};
+use crate::ui::{test_ids, theme};
+use crate::vm::markdown::view::View;
+
+impl Scene {
+    /// Paints it in `bounds`, with what is selected in `view`.
+    pub fn paint(&self, view: &View, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let page = view.page();
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for (at, y, laid) in &self.blocks {
+                let origin = bounds.origin + point(px(self.x), px(*y));
+                let place = Bounds::new(
+                    origin,
+                    gpui::size(px(bounds.size.width.into()) - px(2.0 * self.x), px(laid.height)),
+                );
+                test_ids::record(cx, window, format!("page.text.block:{at}"), place);
+                let selected = view.selected(*at);
+                let whole = page.blocks[*at].text.is_empty();
+                paint_block(laid, origin, selected.filter(|_| !whole), window, cx);
+            }
+        });
+    }
+}
+
+fn paint_block(
+    laid: &Laid,
+    origin: gpui::Point<Pixels>,
+    selected: Option<Range<usize>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    paint_boxes(laid, false, origin, window);
+    paint_lines(&laid.marks, origin, window, cx);
+    let Some(wide) = laid.wide else {
+        paint_boxes(laid, true, origin, window);
+        return paint_inside(laid, origin, selected, window, cx);
+    };
+    let seen = Bounds::from_corners(
+        point(origin.x + px(wide.from), origin.y),
+        point(origin.x + px(wide.to), origin.y + px(laid.height)),
+    );
+    // What stands before it in a list is not scrolled.
+    window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
+        let origin = origin - point(px(wide.left), px(0.0));
+        paint_boxes(laid, true, origin, window);
+        paint_inside(laid, origin, selected, window, cx);
+    });
+}
+
+fn paint_boxes(laid: &Laid, inside: bool, origin: gpui::Point<Pixels>, window: &mut Window) {
+    for of in laid.boxes.iter().filter(|of| of.inside == inside) {
+        let bounds = Bounds::new(origin + of.bounds.origin, of.bounds.size);
+        let none = gpui::transparent_black();
+        let edge = if of.line.is_some() {
+            theme::hairline(window)
+        } else {
+            px(0.0)
+        };
+        window.paint_quad(quad(
+            bounds,
+            px(of.round),
+            of.fill.map_or(none, Into::into),
+            edge,
+            of.line.map_or(none, Into::into),
+            BorderStyle::Solid,
+        ));
+    }
+}
+
+fn paint_lines(lines: &[Line], origin: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
+    for line in lines {
+        let at = origin + point(px(line.x), px(line.y));
+        let room = Bounds::new(at, gpui::size(px(line.width), px(line.height())));
+        let align = text_align(line.align);
+        if let Err(err) = line.shaped.paint(at, px(line.row), align, Some(room), window, cx) {
+            tracing::debug!("a line of text was not painted: {err:#}");
+        }
+    }
+}
+
+fn paint_inside(
+    laid: &Laid,
+    origin: gpui::Point<Pixels>,
+    selected: Option<Range<usize>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(selected) = &selected {
+        for bounds in laid.lines.iter().flat_map(|line| line.boxes(selected)) {
+            let bounds = Bounds::new(origin + bounds.origin, bounds.size);
+            window.paint_quad(fill(bounds, theme::INPUT_SELECTION));
+        }
+    }
+    paint_lines(&laid.lines, origin, window, cx);
+    for (bounds, path, color) in &laid.icons {
+        let bounds = Bounds::new(origin + bounds.origin, bounds.size);
+        let whole = TransformationMatrix::unit();
+        if let Err(err) = window.paint_svg(bounds, path.clone(), None, whole, (*color).into(), cx) {
+            tracing::debug!("a mark was not painted: {err:#}");
+        }
+    }
+    for picture in &laid.pictures {
+        if let Some(ground) = picture.ground {
+            let ground = Bounds::new(origin + ground.origin, ground.size);
+            window.paint_quad(fill(ground, GROUND).corner_radii(px(theme::RADIUS_MAX)));
+        }
+        let bounds = Bounds::new(origin + picture.bounds.origin, picture.bounds.size);
+        test_ids::record(cx, window, format!("page.text.picture:{}", picture.alt), bounds);
+        let round = Corners::default();
+        if let Err(err) = window.paint_image(bounds, bounds, round, picture.image.clone(), 0, false) {
+            tracing::debug!("a picture was not painted: {err:#}");
+        }
+    }
+}
