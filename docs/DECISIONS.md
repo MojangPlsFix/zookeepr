@@ -3441,4 +3441,6 @@ From the user: "File Viewer should be able to show: Markdown rendered and SVGs r
 - **Limits of a text:** nesting 40, 200,000 blocks, 100,000 cells, 128 columns, 5 s. Past one the code is shown and one line says why.
 - **Its own blocks and its own painter**, not GPUI elements per block: only what is in sight is laid out, and a place is a block and the
   pixels above it, so nothing jumps when what is above changes or was guessed wrong.
+- **`ui.json` is version 4**, for the kinds shown as code. As with version 3, the app of the release before starts with its default view, says
+  that the file is newer and does not write over it.
 - `pulldown-cmark` reads the Markdown (small, no dependencies of its own but `unicase`); `resvg` is what GPUI has in the app already.
