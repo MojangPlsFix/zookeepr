@@ -2965,7 +2965,7 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
   "Hide spacing changes", next and previous change, copying without `+` and `−`, current by itself while an agent works.
 - **Line endings** are neither hidden nor 500 red and green lines (user asked): a file that differs in them alone says so in one line, and
   one that differs in more shows the rest with a note. Nothing repairs them.
-- **Comments in both directions (user), as the third step** (the idea is Orca's, which writes them on the lines too): his go to the agent together as one message, the agent's stand beside the code.
+- **Comments in both directions (user), as the third step** (the idea is Orca's, which writes them on the lines too): his go to the agent together as one message, the agent's stand beside the code. A message that waits for the end of the agent's turn takes the comments of the click, as they read when it goes, none written later.
   Nothing is sent to an agent that asks something, and nothing without his click.
 - **Agents** do all of it by command too (`zookeepr files`, `zookeepr changes`).
 - (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window, and nothing else.
