@@ -5,6 +5,7 @@
 use std::thread;
 use std::time::Duration;
 
+use serde_json::Value;
 use zookeepr_proto::agent::WAIT_TIMEOUT_MAX_S;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
@@ -13,6 +14,7 @@ use zookeepr_proto::terminal::{SEND_HOLD_S, TerminalWait, TerminalWaited, Waited
 use super::hub::{ClientId, Waiter};
 use super::server::Shared;
 use crate::term::control;
+use crate::term::signals::Message;
 use crate::term::waiting::Over;
 
 /// Logged (debug) once a message waits for the user's line: tests wait for it before they type on.
@@ -22,6 +24,9 @@ const WATCHING: &str = "terminal wait watching";
 
 /// The default `terminal.wait` timeout, as the CLI's `agent wait`'s.
 const WAIT_DEFAULT_S: u64 = 110;
+
+/// How long, in seconds, an agent has to take a message that was typed into its input.
+const TAKEN_S: u64 = 3;
 
 /// Asks `check` after every change until it answers, at the latest when `timeout_s` passed on the daemon clock
 /// (`check(true)` must answer). Without an answer it may name the wall time at which to ask again though nothing
@@ -83,7 +88,7 @@ pub fn deliver<T>(
     let _named = shared.terminals.holding(id, from)?;
     tracing::debug!(terminal = %id, "{HELD}");
     until(shared, client, id, SEND_HOLD_S, |timed_out| {
-        if !shared.terminals.unfinished_line(id) {
+        if !shared.terminals.begun_line(id) {
             // Let the program take the Enter that just freed the line before the text follows it.
             thread::sleep(control::ENTER_DELAY);
         }
@@ -94,6 +99,31 @@ pub fn deliver<T>(
             Err(shared.terminals.line_due(id))
         }
     })?
+}
+
+/// What is known of the message `sent` says was typed into terminal `id`: an agent that took it adds `taken`. One whose
+/// text still stands in the agent's input after [`TAKEN_S`] was not sent.
+pub fn taken(shared: &Shared, client: ClientId, id: &TerminalId, mut sent: Value) -> Result<Value, ErrorBody> {
+    if shared.terminals.message(id).is_none() {
+        return Ok(sent);
+    }
+    let signals = shared.terminals.signals(id)?;
+    let _watching = signals.watch(None);
+    let message = until(shared, client, id, TAKEN_S, |timed_out| {
+        match shared.terminals.message(id) {
+            Some(message @ (Message::Typed | Message::Shown)) if timed_out => Ok(Some(message)),
+            Some(Message::Typed | Message::Shown) => Err(None),
+            over => Ok(over),
+        }
+    })?;
+    match message {
+        Some(Message::Shown) => Err(control::not_taken()),
+        Some(Message::Taken) => {
+            sent["taken"] = true.into();
+            Ok(sent)
+        }
+        Some(Message::Typed) | None => Ok(sent),
+    }
 }
 
 /// `terminal.wait`.

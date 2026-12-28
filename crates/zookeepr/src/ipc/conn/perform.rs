@@ -331,7 +331,10 @@ fn terminal(
             let sent = term_waits::deliver(shared, id, &params.id, from.as_ref(), || {
                 term_ops::send(shared, &params, app)
             });
-            result(request, sent)
+            result(
+                request,
+                sent.and_then(|sent| term_waits::taken(shared, id, &params.id, sent)),
+            )
         }),
         TermOp::SendKey(params, from) => offload((id, request), queue, shared, work, move |shared| {
             let app = role == Some(Role::App);
@@ -340,6 +343,10 @@ fn terminal(
             });
             result(request, sent)
         }),
+        TermOp::LineEmpty(params) => {
+            let told = terminals.line_empty(&params.id).map(|()| serde_json::json!({}));
+            reply(queue, result(request, told))
+        }
         // Off the reader, as `agent wait`.
         TermOp::Wait(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, term_waits::wait(shared, id, &params))
@@ -369,7 +376,10 @@ fn terminal(
             let sent = term_waits::deliver(shared, id, &params.id, from.as_ref(), || {
                 agent_verbs::send(shared, &params, app)
             });
-            result(request, sent)
+            result(
+                request,
+                sent.and_then(|sent| term_waits::taken(shared, id, &params.id, sent)),
+            )
         }),
         TermOp::AgentOutput(params) => reply(queue, result(request, agent_verbs::output(shared, &params))),
         // Off the reader: a waiter blocks until the turn ends, its timeout or its client leaves.

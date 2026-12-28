@@ -31,6 +31,7 @@ pub enum TermOp {
     /// With the terminal it was sent from, when it was from one.
     Send(TerminalSend, Option<TerminalId>),
     SendKey(TerminalSendKey, Option<TerminalId>),
+    LineEmpty(TerminalTarget),
     Wait(TerminalWait),
     PutFile(TerminalPutFile),
     PutPart(TerminalPutPart),

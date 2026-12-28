@@ -3,7 +3,7 @@
 //! Images: its own image paste saves the image and inserts its path, which the model reads with its `read` tool: a
 //! pasted path is the same.
 
-use crate::term::line::Composer;
+use crate::term::look::{Around, Look};
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
@@ -14,8 +14,7 @@ use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "pi",
-    // Tab on an empty composer lists files, and another takes one.
-    composer: Composer::agent(true, false),
+    composer: Some(composer),
     name: "Pi",
     app_ids: &["pi"],
     min_versions: &[Version(1, 1, 0)],
@@ -88,6 +87,14 @@ pub(super) const SPEC: Spec = Spec {
         argv: &["update"],
     }),
 };
+
+/// Between two rules, with no prompt: tried with 1.12.0.
+fn composer(around: &Around) -> Look {
+    if around.above.first().is_none_or(|row| !row.starts_with('─')) {
+        return Look::Unknown;
+    }
+    around.behind("", around.ruled() && around.rest.is_empty())
+}
 
 fn hook_dir(roots: &Roots) -> Option<&Path> {
     Some(&roots.pi)

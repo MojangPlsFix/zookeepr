@@ -2,7 +2,7 @@
 //!
 //! Images: it attaches a pasted single image path (`paste_input.rs` `copy_pasted_image_path`, shlex-unquoted).
 
-use crate::term::line::Composer;
+use crate::term::look::{Around, Look};
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
@@ -15,8 +15,7 @@ use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "codex",
-    // No suggestions; Tab queues while it works.
-    composer: Composer::agent(false, false),
+    composer: Some(composer),
     name: "Codex",
     app_ids: &["codex"],
     min_versions: &[Version(0, 163, 0)],
@@ -72,6 +71,11 @@ pub(super) const SPEC: Spec = Spec {
         argv: &["update"],
     }),
 };
+
+/// Behind its prompt, with a dim hint: tried with 0.180.0.
+fn composer(around: &Around) -> Look {
+    around.behind("› ", around.open_below() && around.hint_or_nothing())
+}
 
 /// `codex update` runs the package manager that installed it, or the standalone installer, which takes the release
 /// its own channel file names.

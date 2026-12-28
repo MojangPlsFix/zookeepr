@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::msg::{EventBody, Reply};
 use zookeepr_testkit::probe::Term;
 use zookeepr_testkit::script::unescape;
@@ -627,7 +628,18 @@ fn a_message_waits_for_the_users_line() {
 
     let sending = waiting(&inst, &["terminal", "send", &t, "msg"], HELD);
     assert_eq!(concat(&chunks(&log)), b"half", "nothing is glued to his line");
+    // Nothing says that this program took what Enter sent; he does, with a click. A command cannot say it.
     app.input(stream, b"\r");
+    received(&log, 5);
+    advance(&inst, 10_000);
+    assert_eq!(concat(&chunks(&log)), b"half\r");
+    let mut cli = RawConn::connect(inst.socket()).unwrap();
+    let refused = cli.call("terminal.line_empty", json!({"id": t})).unwrap();
+    assert!(
+        matches!(&refused, Reply::Err(err) if err.code == ErrorCode::BadRequest),
+        "{refused:?}"
+    );
+    app.ok("terminal.line_empty", json!({"id": t}));
     let (code, out) = sending.join().unwrap();
     assert_eq!((code, &out["result"]), (0, &json!({"sent": 4})), "{out}");
     assert_eq!(concat(&received(&log, 9)), b"half\rmsg\r");
@@ -651,9 +663,8 @@ fn a_message_waits_for_the_users_line() {
         out["error"]["message"].as_str().unwrap().contains("unfinished line"),
         "{out}"
     );
-    app.input(stream, b"\x15");
     ok(&inst, &["terminal", "send", &t, "d", "--no-enter"]);
-    assert_eq!(concat(&received(&log, 17)), b"half\rmsg\rxabc\ry\x15d");
+    assert_eq!(concat(&received(&log, 16)), b"half\rmsg\rxabc\ryd");
 }
 
 /// `terminal wait`: a program's end with its code, a text on the screen or printed later, a timeout.

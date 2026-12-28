@@ -19,6 +19,7 @@ test-hooks = []
 zookeepr-proto.workspace = true
 zookeepr-vt.workspace = true
 # Wire messages, CLI envelopes, `fake.log`, `timeline.jsonl` and the wire transcripts (all JSON).
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The fake harness's `<h>/fake/plan.toml` (testing/E2E.md §2.4), read as a plain table; already in the tree (app).
 toml = "1"

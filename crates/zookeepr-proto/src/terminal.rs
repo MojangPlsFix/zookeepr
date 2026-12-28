@@ -111,6 +111,10 @@ fn yes() -> bool {
 /// `terminal.send_key` [`TerminalSendKey`] → [`TerminalSent`]: keys, encoded by the terminal's own modes.
 pub const TERMINAL_SEND_KEY: &str = "terminal.send_key";
 
+/// `terminal.line_empty` `{id}` → `{}`, from an app alone: the user says that nothing of his stands in the terminal, so
+/// the messages that wait for his line go in.
+pub const TERMINAL_LINE_EMPTY: &str = "terminal.line_empty";
+
 /// `terminal.wait` [`TerminalWait`] → [`TerminalWaited`]: answered when the command running there ends, or a
 /// text appears.
 pub const TERMINAL_WAIT: &str = "terminal.wait";
@@ -182,6 +186,9 @@ pub struct TerminalSend {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalSent {
     pub sent: u64,
+    /// The agent it was typed into took it. Absent where nothing says so, and for a program that is no agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub taken: bool,
 }
 
 /// The line a resumed command's fresh shell shows first (AC-STATE-21, D41): `copy.resumed_command_note` with the

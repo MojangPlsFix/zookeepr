@@ -9,6 +9,7 @@ use crate::notes::{
     CHANGES_EXPLAIN, CHANGES_NOTE_ADD, CHANGES_NOTE_EDIT, CHANGES_NOTE_MARK, CHANGES_NOTE_REMOVE, CHANGES_NOTES,
     CHANGES_SEND_NOTES,
 };
+use crate::terminal::TERMINAL_LINE_EMPTY;
 
 /// The feature of the frame kind `WHEEL`: an older core ends the connection at one.
 pub const WHEEL: &str = "input.wheel";
@@ -31,6 +32,7 @@ pub const METHODS: &[(&str, &str)] = &[
     (CHANGES_EXPLAIN, CHANGES_NOTES),
     (TERMINAL_CLOSED, TERMINAL_CLOSED),
     (TERMINAL_REOPEN, TERMINAL_CLOSED),
+    (TERMINAL_LINE_EMPTY, TERMINAL_LINE_EMPTY),
 ];
 
 /// The feature a core must list before `method` is sent to it.

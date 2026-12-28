@@ -44,6 +44,8 @@ pub enum ErrorCode {
     PromptUnencodable,
     SpawnFailed,
     InputOverflow,
+    /// A message was typed into an agent's input and still stands there.
+    NotTaken,
     UsageDisabled,
     /// A harness's updater ran and its version is the old one, or several updates failed.
     UpdateFailed,
@@ -72,7 +74,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Every code, in PLAN order.
-    pub const ALL: [ErrorCode; 42] = [
+    pub const ALL: [ErrorCode; 43] = [
         ErrorCode::BadRequest,
         ErrorCode::ProjectNotFound,
         ErrorCode::WorktreeNotFound,
@@ -103,6 +105,7 @@ impl ErrorCode {
         ErrorCode::PromptUnencodable,
         ErrorCode::SpawnFailed,
         ErrorCode::InputOverflow,
+        ErrorCode::NotTaken,
         ErrorCode::UsageDisabled,
         ErrorCode::UpdateFailed,
         ErrorCode::NotAvailable,

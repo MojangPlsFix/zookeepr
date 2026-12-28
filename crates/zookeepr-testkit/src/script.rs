@@ -150,6 +150,12 @@ pub enum Cmd {
     },
     WaitCtl(Option<String>),
     WaitInput(Vec<u8>),
+    /// `composer <file> <app>`: plays the recorded composer in `<h>/fake/<file>` ([`crate::composer`]), reporting its
+    /// turns as `<app>`.
+    Composer {
+        file: String,
+        app: String,
+    },
     WaitSignal(String),
     Cli(Vec<String>),
     /// Runs the `--settings` statusline command of this launch with the text on its stdin, as Claude Code does.
@@ -237,6 +243,10 @@ pub fn parse_line(line: &str) -> Result<Option<Cmd>, String> {
         },
         ("wait", Some("ctl")) => Cmd::WaitCtl(rest.get(1).cloned()),
         ("wait", Some("input")) => Cmd::WaitInput(unescape(&rest[1..].join(" "))?),
+        ("composer", Some(file)) => Cmd::Composer {
+            file: file.to_owned(),
+            app: one(&rest[1..], "composer <file>")?,
+        },
         ("wait", Some("signal")) => Cmd::WaitSignal(one(&rest[1..], "wait signal")?),
         ("cli", Some(_)) => Cmd::Cli(rest.to_vec()),
         ("statusline", _) => Cmd::Statusline(one(rest, "statusline")?),

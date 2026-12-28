@@ -122,6 +122,7 @@ pub fn send_key(shared: &Shared, params: &TerminalSendKey, app: bool) -> Result<
 fn sent(written: usize, enter: bool) -> Result<Value, ErrorBody> {
     serde_json::to_value(TerminalSent {
         sent: control::sent(written, enter),
+        taken: false,
     })
     .map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))
 }

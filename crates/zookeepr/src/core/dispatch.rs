@@ -44,8 +44,8 @@ use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_DETACHED, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_SEND_KEY, TERMINAL_UPDATE,
-    TERMINAL_WAIT, TerminalNewAt, TerminalScope,
+    TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_SEND, TERMINAL_SEND_KEY,
+    TERMINAL_UPDATE, TERMINAL_WAIT, TerminalNewAt, TerminalScope,
 };
 use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS, SessionUpdateOp, VersionsParams};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
@@ -177,6 +177,7 @@ pub enum Method {
     TerminalUpdate,
     TerminalSend,
     TerminalSendKey,
+    TerminalLineEmpty,
     TerminalWait,
     TerminalPutFile,
     TerminalPutPart,
@@ -232,7 +233,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 87] = [
+pub const METHODS: [(&str, Method); 88] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -256,6 +257,7 @@ pub const METHODS: [(&str, Method); 87] = [
     (TERMINAL_UPDATE, Method::TerminalUpdate),
     (TERMINAL_SEND, Method::TerminalSend),
     (TERMINAL_SEND_KEY, Method::TerminalSendKey),
+    (TERMINAL_LINE_EMPTY, Method::TerminalLineEmpty),
     (TERMINAL_WAIT, Method::TerminalWait),
     (TERMINAL_PUT_FILE, Method::TerminalPutFile),
     (TERMINAL_PUT_PART, Method::TerminalPutPart),
@@ -673,6 +675,11 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::TerminalSend => terminal(req, |p| TermOp::Send(p, caller(conn).terminal)),
         Method::TerminalSendKey => terminal(req, |p| TermOp::SendKey(p, caller(conn).terminal)),
+        Method::TerminalLineEmpty if conn.role() != Some(Role::App) => send(
+            req.id,
+            Err(ErrorBody::bad_request("only the user can say that his line is empty")),
+        ),
+        Method::TerminalLineEmpty => terminal(req, TermOp::LineEmpty),
         Method::TerminalWait => terminal(req, TermOp::Wait),
         Method::TerminalPutFile => terminal(req, TermOp::PutFile),
         Method::TerminalPutPart => terminal(req, TermOp::PutPart),
