@@ -3416,7 +3416,19 @@ Asked for with Markdown and SVG ("also pdf"). To the size it costs: "yeah just m
 - **New budgets:** the Linux app 48 MB (was 42), the Windows app 38 (was 32); the core stays at 11. Amends the budgets of 2026-12-27.
 - **The engine is `hayro`** (Rust without `unsafe`, Apache-2.0 or MIT). Measured before as a program of its own, built for size: 4.8 MB, 5.6 with
   the fonts and Asian tables it can embed; 1 to 16 ms a page. PDFium would be a C++ library to ship per system, MuPDF is AGPL.
-- First pages, scrolling and zoom; selecting text comes later, if at all.
+- First pages, scrolling and zoom; selecting text comes later, if at all. So there is no search, no link that can be clicked and no form either.
+
+Chosen for him by the agent when it was built:
+
+- **Both the fonts and the Asian tables are embedded** (0.6 MB). Without them a PDF that names Helvetica shows no text, and one that names a
+  Japanese encoding neither. The characters of a Chinese, Japanese or Korean font that is not in the file come from this system: one that has
+  none (this PC has no Japanese one) shows nothing there. With one, tried by hand, the test page reads well.
+- **One process per open PDF** (`--draw-pdf`), told the file once and asked page by page, with 1 GiB of memory and 10 s a page. It ends when
+  the page is left. A page that breaks it says so, and the next one gets a new process.
+- **The file comes in parts of 4 MiB** (`files.part`, a feature of its own), 100 MB at most, for all of it is in the app's memory while it is the page
+  of the worktree. The same question tells whether it changed. A core before alpha 8 cannot give it: one line says what helps.
+- **100 % is 1.5 px a point**, 893 px for A4, or what the window has room for. A page has 12 million pixels at most and is blurred beyond.
+- **The keys of the terminal's zoom zoom the pages** while they stand in its place. The zoom is forgotten with the file.
 
 ## A distro that was stopped (user, 2026-12-28)
 

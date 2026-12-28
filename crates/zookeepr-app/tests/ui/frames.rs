@@ -187,6 +187,39 @@ fn changes_row(page: bool) -> (Vec<Frame>, usize) {
     (frames, app.driver.glyph_sprites().len())
 }
 
+/// What stands on the page at `id`, scrolled by the wheel or by a whole view (`page`) in every frame.
+fn scrolled(app: &mut App, id: &str, page: bool) -> Vec<Frame> {
+    let area = app.driver.layout().bounds_of(id);
+    let (x, y) = area.center();
+    let dy = if page { -area.h } else { -60.0 };
+    move_to(&mut app.driver, (x, y));
+    time_frames(
+        app,
+        |app| &mut app.driver,
+        |app, _| {
+            let event = PlatformInput::Scroll(ScrollEvent {
+                position: Point { x: px(x), y: px(y) },
+                delta: ScrollDelta::Pixels(Point { x: px(0.0), y: px(dy) }),
+                ..Default::default()
+            });
+            let driver = &mut app.driver;
+            driver
+                .cx
+                .update_window(driver.window, |_, window, cx| window.dispatch_event(event, cx))
+                .expect("window open");
+            driver.cx.run_until_parked();
+        },
+    )
+}
+
+/// A PDF of 500 pages, whose pages are drawn meanwhile.
+fn pdf_row(page: bool) -> (Vec<Frame>, usize) {
+    let file = crate::files::papers::long(500);
+    let (mut app, _home) = crate::files::live::reading("long.pdf", &file, Backend::selected());
+    let frames = scrolled(&mut app, "page.sheets", page);
+    (frames, app.driver.glyph_sprites().len())
+}
+
 /// `docs/DECISIONS.md`, the largest Markdown file at hand, as [`changes_row`] scrolls the changes.
 fn markdown_row(page: bool) -> (Vec<Frame>, usize) {
     let path = crate::harness::repo_root().join("docs/DECISIONS.md");
@@ -203,33 +236,13 @@ fn markdown_row(page: bool) -> (Vec<Frame>, usize) {
         ms(colours.elapsed())
     );
     let (mut app, _home) = crate::files::live::reading("DECISIONS.md", &text, Backend::selected());
-    let area = app.driver.layout().bounds_of("page.text");
-    let (x, y) = area.center();
-    let dy = if page { -area.h } else { -60.0 };
-    move_to(&mut app.driver, (x, y));
     let first = |app: &mut App| {
         app.read(|r, cx| {
             let text = &r.files_hub().read(cx).files().shown.text;
             (text.line(), text.furthest())
         })
     };
-    let frames = time_frames(
-        &mut app,
-        |app| &mut app.driver,
-        |app, _| {
-            let event = PlatformInput::Scroll(ScrollEvent {
-                position: Point { x: px(x), y: px(y) },
-                delta: ScrollDelta::Pixels(Point { x: px(0.0), y: px(dy) }),
-                ..Default::default()
-            });
-            let driver = &mut app.driver;
-            driver
-                .cx
-                .update_window(driver.window, |_, window, cx| window.dispatch_event(event, cx))
-                .expect("window open");
-            driver.cx.run_until_parked();
-        },
-    );
+    let frames = scrolled(&mut app, "page.text", page);
     let (line, whole) = first(&mut app);
     assert!(line > 50, "it scrolled to line {line}");
     println!("{whole} px of text, scrolled to line {line}");
@@ -297,6 +310,8 @@ fn ui_frames() {
     let (pages, pages_sprites) = changes_row(true);
     let (text, text_sprites) = markdown_row(false);
     let (text_pages, text_pages_sprites) = markdown_row(true);
+    let (paper, paper_sprites) = pdf_row(false);
+    let (paper_pages, paper_pages_sprites) = pdf_row(true);
     let adapter = logger::adapter().unwrap_or_default();
     println!(
         "Adapter: {adapter}; {} backend; {FRAMES} frames per row after {WARMUP}",
@@ -380,6 +395,22 @@ fn ui_frames() {
             "Markdown: the same, a whole view further every frame",
             &text_pages,
             text_pages_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "PDF: 500 pages, scrolled by the wheel (1280 × 800)",
+            &paper,
+            paper_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "PDF: the same, a whole view further every frame",
+            &paper_pages,
+            paper_pages_sprites
         )
     );
 }

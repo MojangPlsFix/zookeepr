@@ -66,6 +66,10 @@ impl Paper {
             }
         }
         let ends = piece.data.is_empty();
+        if self.coming.is_empty() && piece.size <= SIZE_MAX {
+            // Else it is copied over and over while it grows.
+            self.coming.reserve_exact(piece.size as usize);
+        }
         self.coming.extend(piece.data);
         let whole = ends || self.coming.len() as u64 >= piece.size;
         if !whole && piece.size <= SIZE_MAX {
