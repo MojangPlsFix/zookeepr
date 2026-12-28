@@ -95,6 +95,13 @@ impl App {
         })
     }
 
+    /// The core of `env` answers.
+    fn connected_again(&mut self, env: usize) {
+        self.welcome(env, 1000);
+        assert_eq!(self.shown_banner(), None, "connected");
+        assert!(self.buttons().is_empty(), "connected");
+    }
+
     /// Every button that the banner and the panel's notice offer.
     fn buttons(&mut self) -> Vec<String> {
         let shot = self.d.capture();
@@ -106,21 +113,28 @@ impl App {
 /// How a connection got into a state, and the buttons it shows then.
 type State = (&'static str, fn(&mut App), &'static [&'static str]);
 
-/// In each of `states` of `env` the buttons are the listed ones, and each of them does something. `Open logs folder` is
-/// not pressed: it opens a folder on the desktop.
+/// In each of `states` of `env` the buttons are the listed ones, and each of them does something. One window goes through
+/// them all, connected again before each: the first is reached from a connection that never was. `Open logs folder` is not
+/// pressed: it opens a folder on the desktop.
 fn each_button_acts(env: usize, states: &[State]) {
+    let mut app = open(env);
+    let mut fresh = true;
     for (state, reach, buttons) in states {
-        let mut app = open(env);
-        reach(&mut app);
-        assert_eq!(app.buttons(), *buttons, "{state}");
-        for (at, button) in buttons.iter().enumerate() {
-            if button.ends_with("Open logs folder") {
-                continue;
+        let pressed = buttons.iter().filter(|button| !button.ends_with("Open logs folder"));
+        // A state without buttons is looked at too.
+        for button in pressed.map(Some).chain(buttons.is_empty().then_some(None)) {
+            if app.d.capture().has_id("dialog.btn:cancel") {
+                app.d.click("dialog.btn:cancel");
             }
-            if at > 0 {
-                app = open(env);
+            // A press that opened a dialog left the state as it was.
+            if fresh || app.buttons() != *buttons {
+                if !std::mem::take(&mut fresh) {
+                    app.connected_again(env);
+                }
                 reach(&mut app);
             }
+            assert_eq!(app.buttons(), *buttons, "{state}");
+            let Some(button) = button else { continue };
             let before = app.seen();
             app.d.click(button);
             app.d.capture();
@@ -144,6 +158,14 @@ fn every_button_of_a_native_core_that_is_away_acts() {
             each_button_acts(
                 NATIVE,
                 &[
+                    (
+                        "a refusing core that is gone",
+                        |app| {
+                            app.refuses(NATIVE);
+                            app.ends(NATIVE);
+                        },
+                        &["term.banner.action:Restart core (ends 4 terminals)"],
+                    ),
                     ("lost", |app| app.ends(NATIVE), &[]),
                     (
                         "lost for long, all attempts of a minute used",
@@ -162,14 +184,6 @@ fn every_button_of_a_native_core_that_is_away_acts() {
                             app.told_stopped(NATIVE);
                         },
                         &["term.banner.action:Start again"],
-                    ),
-                    (
-                        "a refusing core that is gone",
-                        |app| {
-                            app.refuses(NATIVE);
-                            app.ends(NATIVE);
-                        },
-                        &["term.banner.action:Restart core (ends 4 terminals)"],
                     ),
                 ],
             );
