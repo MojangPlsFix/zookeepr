@@ -118,6 +118,7 @@ impl RootView {
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
             notice: None,
+            typed_since: false,
             agent_notices: Vec::new(),
             passing: None,
             panel_slide: None,

@@ -7,7 +7,7 @@ use zookeepr_proto::msg::{Reply, TERMINAL_LIST};
 use zookeepr_proto::terminal::TERMINAL_UPDATE;
 use zookeepr_proto::workspace::{
     FS_COMPLETE, FsComplete, PROJECT_ADD, PROJECT_REMOVE, PROJECT_UPDATE, ProjectAdd, ProjectRemove, ProjectUpdate,
-    WORKTREE_HIDE, WORKTREE_UPDATE, WorktreeHide, WorktreeUpdate,
+    WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_UPDATE, WorktreeHide, WorktreeList, WorktreeUpdate,
 };
 use zookeepr_proto::worktree::{
     WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
@@ -24,6 +24,27 @@ impl EnvConn {
     /// (`not_a_repo`) is added again as a plain folder (D37).
     pub fn add_project(&mut self, path: &str) -> bool {
         self.send_add(path, false)
+    }
+
+    /// The core added a project, or had it: `value` is its record. It is opened, and its worktrees are listed.
+    pub(super) fn project_added(&mut self, value: Value) -> Vec<Update> {
+        let mut updates = vec![Update::Projects];
+        if let Some(view) = self.record::<ProjectView>("project", value) {
+            let id = view.project.id.as_str().to_owned();
+            let project = Some(id.clone());
+            let refresh = false;
+            let list = params(WorktreeList {
+                project: project.clone(),
+                refresh,
+            });
+            self.request(WORKTREE_LIST, list, Pending::WorktreeList { project });
+            updates.push(Update::ProjectAdded(id));
+            let notice = crate::vm::drvfs::warning(&view.env, &view.project);
+            let notice = notice.or_else(|| crate::vm::folder::added(&view.project));
+            updates.extend(notice.map(Update::ProjectNotice));
+            self.upsert_project(view);
+        }
+        updates
     }
 
     pub(super) fn send_add(&mut self, path: &str, folder: bool) -> bool {

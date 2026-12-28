@@ -568,7 +568,7 @@ impl RootView {
             }
         }
         for ask in unsent {
-            let why = Err(super::not_connected(env));
+            let why = Err(crate::vm::conn_state::not_connected(env));
             self.files.hub.update(cx, |hub, cx| hub.answered(env, ask, why, cx));
         }
     }

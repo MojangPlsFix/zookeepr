@@ -15,6 +15,8 @@
     reason = "span lists (mono, muted, matched) often hold one range"
 )]
 
+use zookeepr_proto::clone::ClonePlan;
+
 use gpui::{
     AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString,
@@ -35,7 +37,7 @@ use crate::ui::{
 use crate::vm::{
     keymap::PaletteKey,
     new_worktree::Source,
-    palette::{Face, Lead, Mode, Outcome, Palette, PaletteItem, Ranked, Span, clip, segments},
+    palette::{Answer, Face, Lead, Mode, Outcome, Palette, PaletteItem, Ranked, Span, clip, segments},
     tabs::TabStatus,
 };
 
@@ -79,6 +81,9 @@ pub enum PaletteEvent {
     /// The add-project text changed: ask `fs.complete` for this prefix and pass the answer to
     /// [`PaletteView::complete`].
     Complete(String),
+    /// The text is an address or the folder for one: ask the core where it would go and pass the answer to
+    /// [`PaletteView::answer_clone`].
+    Clone(ClonePlan),
     /// A click chose a row, or closed the palette from the scrim: the outcome, for the host to apply as it applies a
     /// key's, with the mode the palette was in before it.
     Clicked(Mode, Outcome),
@@ -133,10 +138,14 @@ impl PaletteView {
         &self.palette
     }
 
-    /// Asks the host for the add-project text's completions (nothing for any other step).
+    /// Asks the host what the core says about the add-project text: its completions, where its address would go (nothing for
+    /// any other step).
     pub fn request_completion(&self, cx: &mut Context<Self>) {
         if let Some(prefix) = self.palette.completion_prefix() {
             cx.emit(PaletteEvent::Complete(prefix.to_owned()));
+        }
+        if let Some(question) = self.palette.clone_question() {
+            cx.emit(PaletteEvent::Clone(question));
         }
     }
 
@@ -182,7 +191,13 @@ impl PaletteView {
     /// focus to the invoker (AC-TERM-08 rule).
     pub fn handle_key(&mut self, key: PaletteKey, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
         let outcome = self.palette.handle(key);
-        if let Outcome::Fill(text) = &outcome {
+        self.fill(&outcome, window, cx);
+        outcome
+    }
+
+    /// The field takes the text of an [`Outcome::Fill`], and a new step its placeholder.
+    fn fill(&mut self, outcome: &Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        if let Outcome::Fill(text) = outcome {
             let placeholder = SharedString::from(self.palette.mode().placeholder().into_owned());
             self.input.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, cx);
@@ -190,6 +205,18 @@ impl PaletteView {
             });
         }
         cx.notify();
+    }
+
+    /// The core's answer to `question`; an Enter that waited for it comes back as its outcome for the host to apply.
+    pub fn answer_clone(
+        &mut self,
+        question: &ClonePlan,
+        answer: Answer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Outcome> {
+        let outcome = self.palette.answer_clone(question, answer);
+        self.fill(outcome.as_ref().unwrap_or(&Outcome::Stay), window, cx);
         outcome
     }
 

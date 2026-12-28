@@ -12,6 +12,7 @@ use std::sync::mpsc::Sender;
 
 use serde_json::{Value, json};
 use zookeepr_proto::app_ask::AppAsked;
+use zookeepr_proto::clone::ClonePlan;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::errors::KeptError;
 use zookeepr_proto::frame::CloseReason;
@@ -32,10 +33,12 @@ use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
 use super::{Item, Launch, Link, StreamFrame, Wire};
 use crate::vm::attach_plan::AttachPlan;
+use crate::vm::clone::Failed;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::files::ask::Ask;
 use crate::vm::harness_versions::HarnessVersions;
+use crate::vm::palette::Answer;
 use crate::vm::remove::{Notice, RemoveWorktree};
 use crate::vm::server::Destination;
 use crate::vm::server_state::Linger;
@@ -49,7 +52,9 @@ use crate::vm::usage::UsageStore;
 pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 mod asks;
+mod clones;
 mod closed;
+mod core_state;
 mod exited;
 mod features;
 mod files;
@@ -127,6 +132,12 @@ enum Pending {
         /// Sent with `folder:true` (after the core found no repository).
         folder: bool,
     },
+    /// `project.clone_plan` of the add-project step.
+    ClonePlan(ClonePlan),
+    /// `project.clone` (a long operation), answered as `project.add` or as [`Update::CloneFailed`].
+    Clone(clones::Asked),
+    /// `op.result` of a clone whose end an earlier link did not bring.
+    CloneEnd(clones::Asked),
     /// `worktree.branches {project}` of the new-worktree step.
     Branches {
         project: String,
@@ -244,6 +255,14 @@ pub enum Update {
         path: String,
         message: String,
     },
+    /// What came of asking where an address would be cloned to ([`EnvConn::plan_clone`]).
+    ClonePlanned {
+        question: ClonePlan,
+        answer: Answer,
+    },
+    /// [`EnvConn::clones`] changed.
+    Clones,
+    CloneFailed(Failed),
     /// `fs.complete`'s answer for `prefix`.
     Completed {
         prefix: String,
@@ -407,6 +426,7 @@ pub struct EnvConn {
     reads_programs: bool,
     /// The request of the latest move in the strip, until it is answered ([`EnvConn::tab_moved`]).
     tab_move: Option<u64>,
+    clones: clones::Clones,
     /// Projects in the user order.
     projects: Vec<ProjectView>,
     /// Every project's worktrees, by project order, then worktree order.
@@ -482,6 +502,7 @@ impl EnvConn {
             detached: None,
             reads_programs: false,
             tab_move: None,
+            clones: Default::default(),
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,

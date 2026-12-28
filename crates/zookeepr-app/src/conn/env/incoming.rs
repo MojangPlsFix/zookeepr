@@ -8,20 +8,21 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::ErrorsList;
 use zookeepr_proto::handshake::{PROTO, Persistence};
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STOP, CoreStatus};
-use zookeepr_proto::model::{ProjectView, TermState, Worktree};
+use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo,
 };
 use zookeepr_proto::terminal::{Detached, TerminalFilePut};
 use zookeepr_proto::usage::USAGE_REFRESH;
-use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST, WorktreeList};
+use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
 
+use super::clones;
 use super::features::{self, LINK_ENDED};
 use super::files;
 use super::refusal::{log_refusal, refused};
-use super::{EnvConn, Item, Pending, StreamFrame, TAB_UPDATE_IDS, Update, params};
+use super::{EnvConn, Item, Pending, StreamFrame, TAB_UPDATE_IDS, Update};
 use crate::vm::close::StopResult;
 use crate::vm::network_login;
 use crate::vm::palette::completion_answer;
@@ -108,6 +109,7 @@ impl EnvConn {
                 _ => None,
             })
             .collect();
+        self.clones_lost();
         self.watchdog = None;
         self.link = None;
         self.answered = false;
@@ -234,6 +236,9 @@ impl EnvConn {
                         path,
                         message: err.message,
                     }],
+                    Pending::ClonePlan(question) => vec![self.clone_planned(question, Err(err))],
+                    Pending::Clone(asked) => clones::failed(asked, err).into_iter().collect(),
+                    Pending::CloneEnd(asked) => self.clone_end(asked, Err(err)),
                     Pending::Branches { project } => vec![Update::BranchesFailed {
                         project,
                         message: err.message,
@@ -324,6 +329,7 @@ impl EnvConn {
                     // The list that follows is the first one: nothing to read again.
                     self.apply_core(&core, false);
                     updates.extend(self.sessions_told(&core.updates));
+                    updates.extend(self.clones_found(core.clones));
                 } else if let Some(degraded) = value.pointer("/core/persistence").and_then(Value::as_str) {
                     self.state.set_degraded(degraded != "durable");
                 }
@@ -464,25 +470,9 @@ impl EnvConn {
                 self.streams.insert(stream, terminal.clone());
                 vec![Update::Attached { terminal, stream }]
             }
-            Pending::ProjectAdd { .. } => {
-                let mut updates = vec![Update::Projects];
-                if let Some(view) = self.record::<ProjectView>("project", value) {
-                    let id = view.project.id.as_str().to_owned();
-                    let project = Some(id.clone());
-                    let refresh = false;
-                    let list = params(WorktreeList {
-                        project: project.clone(),
-                        refresh,
-                    });
-                    self.request(WORKTREE_LIST, list, Pending::WorktreeList { project });
-                    updates.push(Update::ProjectAdded(id));
-                    let notice = crate::vm::drvfs::warning(&view.env, &view.project);
-                    let notice = notice.or_else(|| crate::vm::folder::added(&view.project));
-                    updates.extend(notice.map(Update::ProjectNotice));
-                    self.upsert_project(view);
-                }
-                updates
-            }
+            Pending::ProjectAdd { .. } | Pending::Clone(_) => self.project_added(value),
+            Pending::ClonePlan(question) => vec![self.clone_planned(question, Ok(value))],
+            Pending::CloneEnd(asked) => self.clone_end(asked, Ok(value)),
             Pending::Branches { project } => match serde_json::from_value(value) {
                 Ok(branches) => vec![Update::Branches { project, branches }],
                 Err(err) => {
@@ -640,6 +630,7 @@ impl EnvConn {
                     updates.push(Update::Terminals);
                 }
                 updates.extend(self.sessions_told(&core.updates));
+                updates.extend(self.clones_told(core.clones));
                 updates
             }
             EventBody::AppActivate(target) => vec![Update::Activate(target)],
@@ -662,34 +653,5 @@ impl EnvConn {
             EventBody::UsageChanged { readings, .. } if self.set_usage(readings.clone()) => vec![Update::Usage],
             _ => Vec::new(),
         }
-    }
-
-    /// A `core` banner state: persistence, warnings, safe mode and the terminals waiting to resume. When that
-    /// set moves, the records are read again (`relist`) (a terminal that left it is running, exited or `stopped`); true
-    /// when the cached ones were marked resuming meanwhile.
-    fn apply_core(&mut self, core: &CoreEvent, relist: bool) -> bool {
-        self.state.set_degraded(core.persistence != Persistence::Durable);
-        self.state.set_warnings(&core.warnings);
-        self.state.set_safe_mode(core.safe_mode);
-        if self.resuming == core.resuming {
-            return false;
-        }
-        self.resuming.clone_from(&core.resuming);
-        if relist {
-            self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
-        }
-        self.mark_resuming()
-    }
-
-    /// The terminals the core says wait to resume show their state as `pending` until the list says more.
-    fn mark_resuming(&mut self) -> bool {
-        let mut marked = false;
-        for t in self.terminals.iter_mut().filter(|t| !t.running) {
-            if self.resuming.contains(&t.id) && !crate::vm::resume::resuming(t.state.as_ref()) {
-                t.state = Some(TermState::Pending);
-                marked = true;
-            }
-        }
-        marked
     }
 }

@@ -79,6 +79,7 @@ mod ask;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
 /// Opening a closed tab again.
+mod clones;
 mod closed;
 mod commands;
 mod comment_actions;
@@ -403,11 +404,6 @@ impl Session {
     }
 }
 
-/// The add-project refusal when the path's environment has no live connection (a stopped distro, a lost core).
-fn not_connected(env: &str) -> String {
-    format!("{env} is not connected")
-}
-
 /// What discovery reported for environment `id` (M1.W1): the native environment is always up, and so is a distro
 /// discovery did not list (no [`AppConfig`]: fixtures and tests that bring their own environments).
 fn discovered(id: &str, cx: &gpui::App) -> EnvState {
@@ -517,6 +513,8 @@ pub struct RootView {
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::remove::Notice>,
+    /// The user typed in a terminal since he had something cloned: a step does not open under his hands.
+    typed_since: bool,
     /// What comes to the front, and whether by him.
     front: front::Front,
     /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.

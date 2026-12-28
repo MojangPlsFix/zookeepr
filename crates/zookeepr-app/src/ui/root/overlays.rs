@@ -4,11 +4,12 @@
 use gpui::{AppContext as _, Context, Entity, Focusable as _, Window};
 use zookeepr_proto::worktree::Branches;
 
-use super::{RootEvent, RootView, not_connected};
+use super::{RootEvent, RootView};
 use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
 use crate::ui::skills::SkillsEvent;
 use crate::vm::closed_tabs;
+use crate::vm::conn_state::not_connected;
 use crate::vm::errors::Command as ErrorsCommand;
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
@@ -186,6 +187,7 @@ impl RootView {
                     }
                 }
             }
+            PaletteEvent::Clone(question) => this.plan_clone(question, window, cx),
             PaletteEvent::Clicked(mode, outcome) => this.palette_outcome(mode, outcome.clone(), window, cx),
         })
         .detach();
@@ -293,7 +295,10 @@ impl RootView {
 
     /// Opens the add-project step (`Add project ›`, paths completed through `fs.complete`).
     pub(super) fn open_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_text(Palette::text(Step::AddProject, ""), false, window, cx);
+        // The address of a clone that failed, selected: typing replaces it.
+        let again = self.session.as_mut().and_then(|s| s.envs[s.selected].address_again());
+        let text = again.unwrap_or_default();
+        self.open_text(Palette::text(Step::AddProject, &text), true, window, cx);
         // Nothing typed yet: the environment's home folders are the first rows.
         if let Some(view) = &self.palette {
             view.update(cx, |view, cx| view.request_completion(cx));

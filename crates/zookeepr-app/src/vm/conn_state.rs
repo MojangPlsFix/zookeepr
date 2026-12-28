@@ -57,6 +57,11 @@ pub const WINDOW_TITLE_RECONNECTING: &str = "zookeepr — reconnecting";
 pub const DISCONNECTED_TEXT: &str = "Core disconnected, reconnecting";
 pub const NOT_RUNNING_TEXT: &str = "Core not running";
 pub const RESTART_CORE: &str = "Restart core";
+
+/// Why nothing is added or cloned where no connection is live (a stopped distro, a lost core).
+pub fn not_connected(env: &str) -> String {
+    format!("{env} is not connected")
+}
 /// `copy.stopped_elsewhere` and `copy.stopped_elsewhere_action`: another app on this computer stopped everything.
 pub const STOPPED_TEXT: &str = "All terminals were stopped outside this window.";
 pub const START_AGAIN: &str = "Start again";

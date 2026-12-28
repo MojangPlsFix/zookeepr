@@ -128,7 +128,13 @@ fn receive(s: &mut Session, incoming: Incoming, (now, unix_ms): (u64, u64), chan
     if server {
         // They fill what is open in the window, which is another environment's.
         if !selected {
-            updates.retain(|update| !matches!(update, Update::Completed { .. } | Update::BranchesFailed { .. }));
+            let fills = |update: &Update| {
+                matches!(
+                    update,
+                    Update::Completed { .. } | Update::ClonePlanned { .. } | Update::BranchesFailed { .. }
+                )
+            };
+            updates.retain(|update| !fills(update));
         }
     } else if updates.iter().any(|update| matches!(update, Update::Terminals)) {
         let others = before.iter_mut().chain(after.iter_mut());

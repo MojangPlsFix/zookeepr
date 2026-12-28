@@ -11,6 +11,7 @@ pub mod attach_plan;
 pub mod attention;
 pub mod autostart;
 pub mod boot;
+pub mod clone;
 pub mod close;
 pub mod closed_tabs;
 pub mod config;

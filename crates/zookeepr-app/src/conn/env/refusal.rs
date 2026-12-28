@@ -1,13 +1,15 @@
 //! A request the core refused or could not do: what the log says, and what the user reads where the action started.
 
 use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN};
+use zookeepr_proto::clone::{CANCELLED, PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
 use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_LIST};
 use zookeepr_proto::linger::CORE_LINGER;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{
-    CORE_RESUME_ALL, EVENTS_SUBSCRIBE, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME,
+    CORE_RESUME_ALL, EVENTS_SUBSCRIBE, OP_RESULT, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW,
+    TERMINAL_RESUME,
 };
 use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
@@ -43,6 +45,7 @@ fn action(method: &str) -> Option<&'static str> {
         AGENT_MARK_UNREAD => "mark the agent as unread",
         TERMINAL_LINE_EMPTY => "send the message",
         PROJECT_UPDATE => "move the project",
+        PROJECT_CLONE_CANCEL => "cancel the clone",
         WORKTREE_UPDATE => "move the worktree",
         WORKTREE_MOVE => "move the worktree to the group",
         PROJECT_RENAME | WORKTREE_RENAME | GROUP_RENAME | GROUP_CREATE => "save the change",
@@ -78,6 +81,9 @@ fn method(pending: &Pending) -> &'static str {
         Pending::AgentSpawn { .. } => AGENT_SPAWN,
         Pending::Attach { .. } => TERMINAL_ATTACH,
         Pending::ProjectAdd { .. } => PROJECT_ADD,
+        Pending::ClonePlan(_) => PROJECT_CLONE_PLAN,
+        Pending::Clone(_) => PROJECT_CLONE,
+        Pending::CloneEnd(_) => OP_RESULT,
         Pending::Branches { .. } => WORKTREE_BRANCHES,
         Pending::FsComplete { .. } => FS_COMPLETE,
         Pending::Close { .. } => TERMINAL_CLOSE,
@@ -140,6 +146,8 @@ fn weigh(pending: &Pending, code: ErrorCode) -> Option<Weight> {
         // The core decides whether it may restart, whether the text names a folder, whether a folder is a repository.
         // Pictures come and go with what a program shows.
         Pending::RestartIfIdle | Pending::FsComplete { .. } | Pending::Picture { .. } => None,
+        // So does where a clone may go, for every letter; and only the core that ran one knows how it ended.
+        Pending::ClonePlan(_) | Pending::CloneEnd(_) => None,
         Pending::ProjectAdd { folder: false, .. } if code == ErrorCode::NotARepo => None,
         pending if closed_already(method(pending), code) => None,
         // A core that is stopping.
@@ -155,6 +163,9 @@ fn weigh(pending: &Pending, code: ErrorCode) -> Option<Weight> {
 /// Logs why the request `pending` failed. The reason may quote git, a program or the user, so it goes into `detail`,
 /// which is not kept.
 pub(super) fn log_refusal(pending: &Pending, err: &ErrorBody) {
+    if err.detail.as_deref() == Some(CANCELLED) {
+        return;
+    }
     let (method, detail) = (method(pending), err.message.as_str());
     let code = serde_json::to_value(err.code).unwrap_or_default();
     let code = code.as_str().unwrap_or_default();

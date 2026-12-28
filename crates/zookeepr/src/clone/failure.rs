@@ -121,7 +121,7 @@ pub fn error(why: Why, address: &Address) -> ErrorBody {
         Why::NoConnection => ErrorBody::new(ErrorCode::NotConnected, format!("There is no connection to {host}.")),
         Why::NotFound => ErrorBody::new(
             ErrorCode::GitFailed,
-            format!("{host} has no such repository, or you have no access to it."),
+            format!("{host} has no repository {name}, or you have no access to it."),
         ),
         Why::Files => ErrorBody::new(
             ErrorCode::GitFailed,

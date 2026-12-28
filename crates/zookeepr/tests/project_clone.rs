@@ -538,7 +538,7 @@ mod ssh {
         for (says, part) in [
             ("git@127.0.0.1: Permission denied (publickey).", "sign in to 127.0.0.1"),
             ("Host key verification failed.", "SSH key is not known"),
-            ("ERROR: Repository not found.", "no such repository"),
+            ("ERROR: Repository not found.", "has no repository"),
         ] {
             stand_in(&t, "ssh", Some(says));
             let to = s(&t.work().join("zoo"));

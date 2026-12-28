@@ -216,7 +216,7 @@ A system tray needs a StatusNotifierItem host (KDE, most panels, or the GNOME Ap
 
 ### What the first start does
 
-The first start writes a commented `config.toml` and opens a window with nothing in it. Use **Add project…** (palette, `Ctrl+Shift+P`) to pick a folder, then `Ctrl+Shift+T` for a tab. `zookeepr-app` starts at login in the background by default (tray only, no window); turn it off with `start_at_login = false` under `[app]`.
+The first start writes a commented `config.toml` and opens a window with nothing in it. Use **Add project…** (palette, `Ctrl+Shift+P`) to pick a folder or paste the address of a Git repository to clone, then `Ctrl+Shift+T` for a tab. `zookeepr-app` starts at login in the background by default (tray only, no window); turn it off with `start_at_login = false` under `[app]`.
 
 ### Updates
 

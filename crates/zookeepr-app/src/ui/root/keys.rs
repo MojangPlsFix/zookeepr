@@ -142,6 +142,7 @@ impl RootView {
             return;
         }
         if self.palette.is_none() && self.terminal_key(event, window, cx) {
+            self.typed_since = true;
             cx.stop_propagation();
             return;
         }
@@ -181,6 +182,10 @@ impl RootView {
             Outcome::Submit(text) => {
                 self.close_palette(window, cx);
                 self.submit_step(mode, &text, window, cx);
+            }
+            Outcome::Clone(cloning) => {
+                self.close_palette(window, cx);
+                self.run_cloning(&cloning, window, cx);
             }
             Outcome::Worktree(command) => {
                 self.close_palette(window, cx);
