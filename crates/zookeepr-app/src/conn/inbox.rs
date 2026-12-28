@@ -267,7 +267,7 @@ mod tests {
         );
         let through = push_aside(&inbox, item());
         waking.recv_timeout(SOON).expect("the UI is woken");
-        inbox.push_here(item());
+        inbox.push(item());
         assert!(slow.1.load(std::sync::atomic::Ordering::SeqCst), "not woken yet");
         through.recv_timeout(SOON).expect("the push is through");
     }
