@@ -79,10 +79,33 @@ pub fn zookeepr_bin() -> PathBuf {
         let dir = test_home().join(build.replace('+', "-"));
         let named = dir.join("zookeepr");
         std::fs::create_dir(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
-        std::fs::copy(&bin, &named).unwrap_or_else(|e| panic!("copy {}: {e}", bin.display()));
+        // By another process, as [`script`].
+        let copied = std::process::Command::new("cp").args([&bin, &named]).status();
+        assert!(copied.is_ok_and(|status| status.success()), "copy {}", bin.display());
         named
     });
     NAMED.clone()
+}
+
+/// The program `path` with `text`, for a test that starts it. Another process writes it: a file this one has open for
+/// writing goes on to every program another case starts at that moment, and Linux starts no file that is open so (`Text file
+/// busy`).
+#[cfg(unix)]
+pub fn script(path: &Path, text: &str) {
+    use std::io::Write as _;
+    let mut shell = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"cat >"$0" && chmod 755 "$0""#])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+    let written = shell.stdin.take().map(|mut stdin| stdin.write_all(text.as_bytes()));
+    let ended = shell.wait();
+    assert!(
+        written.is_some_and(|written| written.is_ok()) && ended.is_ok_and(|status| status.success()),
+        "write {}",
+        path.display()
+    );
 }
 
 /// A new home for a real core: one of the testkit's instance roots, owned by this process. The first call prunes

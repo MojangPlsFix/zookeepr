@@ -2,7 +2,6 @@
 //! says what the PC is and answers for the script there; what the app does with it is all its own.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,7 +11,7 @@ use zookeepr_app::vm::server::Server;
 use zookeepr_app::vm::server_words::ADMINISTRATOR;
 use zookeepr_proto::frame::encode_msg;
 
-use crate::harness::case;
+use crate::harness::{case, script};
 use crate::servers::App;
 
 /// An `ssh` to a Windows PC. The command for a Linux server, which comes first, gets no answer; the script gets `LOGIN` and
@@ -48,8 +47,7 @@ fn stand_in(dir: &Path, server: &Server, administrator: bool) -> Launch {
         ""
     };
     let ssh = dir.join("ssh");
-    fs::write(&ssh, SSH.replace("LOGIN", login).replace("WELCOME", &octal)).expect("write ssh");
-    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).expect("make it run");
+    script(&ssh, &SSH.replace("LOGIN", login).replace("WELCOME", &octal));
     let program = dir.join("zookeepr.exe");
     fs::write(&program, "a program").expect("write the program");
     let mut launch = Launch::server(server, true);

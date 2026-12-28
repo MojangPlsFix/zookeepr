@@ -168,8 +168,6 @@ fn the_changes_come_by_themselves_from_a_core_of_another_build() {
 #[cfg(unix)]
 #[test]
 fn a_slow_git_holds_back_nothing_of_the_worktree_he_looks_at() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let left = left("files-start-slow", 3);
     left.home.cli(&["core", "stop"], &[]);
     // Meanwhile a branch got another name.
@@ -189,8 +187,7 @@ fn a_slow_git_holds_back_nothing_of_the_worktree_he_looks_at() {
         gate.display(),
         real.display(),
     );
-    std::fs::write(bin.join("git"), script).expect("git");
-    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    crate::harness::script(&bin.join("git"), &script);
 
     // The core takes the git of his login shell, once that has answered: it finds the harness beside it then.
     left.home.harnesses(&["claude"]);
