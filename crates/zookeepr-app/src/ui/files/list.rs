@@ -13,7 +13,7 @@ use gpui::{
 use zookeepr_proto::files::Against;
 
 use super::changes_rows::COMMENTED;
-use super::hub::{Hub, HubEvent};
+use super::hub::{Hub, HubEvent, Place};
 use super::rows::{chevron, comment_mark, counts, cursor, dot, letter, name, note, plain, row};
 use super::{changes_rows, look};
 use crate::icons::Icon;
@@ -52,6 +52,9 @@ pub struct FilesList {
     tree_scroll: UniformListScrollHandle,
     find_scroll: UniformListScrollHandle,
     pub(super) change_scroll: UniformListScrollHandle,
+    /// Which worktree these are of, and how far the lists of others were scrolled.
+    place: Option<Place>,
+    scrolled: Vec<(Place, [UniformListScrollHandle; 2])>,
     pub(super) keymap: Keymap,
     caption: CaptionDrag,
     /// Its width with the left hairline, and how much of its head's right end the caption buttons take.
@@ -88,6 +91,8 @@ impl FilesList {
             tree_scroll: UniformListScrollHandle::new(),
             find_scroll: UniformListScrollHandle::new(),
             change_scroll: UniformListScrollHandle::new(),
+            place: None,
+            scrolled: Vec::new(),
             keymap,
             caption: CaptionDrag::default(),
             width: 0.0,
@@ -120,8 +125,20 @@ impl FilesList {
         }
     }
 
-    /// Another worktree: its own search begins empty.
+    /// Another worktree: its own search begins empty, and its lists are where they were.
     pub fn moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let place = self.hub.read(cx).place().cloned();
+        let kept = self.scrolled.iter().position(|(of, _)| Some(of) == place.as_ref());
+        let [tree, change] = kept.map_or_else(Default::default, |at| self.scrolled.remove(at).1);
+        let before = [
+            std::mem::replace(&mut self.tree_scroll, tree),
+            std::mem::replace(&mut self.change_scroll, change),
+        ];
+        if let Some(was) = std::mem::replace(&mut self.place, place) {
+            self.scrolled.insert(0, (was, before));
+            self.scrolled.truncate(super::hub::AWAY_MAX);
+        }
+        self.find_scroll = UniformListScrollHandle::new();
         let text = self.hub.read(cx).files().find.text().to_owned();
         self.find.update(cx, |find, cx| find.set_text(&text, window, cx));
     }

@@ -79,6 +79,35 @@ fn one_ask(files: &mut Files, of: impl Fn(&Call) -> bool) -> Ask {
     ask.unwrap_or_else(|| panic!("not among {asks:?}")).clone()
 }
 
+/// AC-FILES-41: what the core was asked before a comment was saved, changed or taken away does not undo that when it
+/// answers late: the comments are asked for once more.
+#[test]
+fn a_late_list_of_comments_undoes_nothing() {
+    let mut files = files(Vec::new());
+    files.changes.step(true);
+    let made = note("n1", ChangeGroup::Unstaged, 12, "new");
+    let is_list = |call: &Call| *call == Call::Comments;
+
+    files.comments_changed(2);
+    let late = one_ask(&mut files, is_list);
+    files.comment_here();
+    files.write("why");
+    files.save_writing();
+    let save = one_ask(&mut files, |call| matches!(call, Call::AddComment { .. }));
+    answer(&mut files, &save, Ok(serde_json::to_value(&made).expect("json")));
+    let again = one_ask(&mut files, is_list);
+    answer(&mut files, &late, Ok(json!({ "notes": [] })));
+    assert_eq!(files.comments.notes().len(), 1, "it is there");
+
+    files.remove(&Item::Note("n1".to_owned()));
+    let remove = one_ask(&mut files, |call| matches!(call, Call::RemoveComment(_)));
+    answer(&mut files, &remove, Ok(json!({})));
+    let last = one_ask(&mut files, is_list);
+    answer(&mut files, &last, Ok(json!({ "notes": [] })));
+    answer(&mut files, &again, Ok(json!({ "notes": [made] })));
+    assert!(files.comments.notes().is_empty(), "it does not come back");
+}
+
 /// Written under the change, saved, changed and taken away; what the core refuses stays in the box.
 #[test]
 fn a_comment_from_writing_to_removing() {

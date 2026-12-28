@@ -1,5 +1,7 @@
 //! What the sidebar asks of a core, and what comes back (`files.*`, `changes.*`).
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{
@@ -17,6 +19,13 @@ use zookeepr_proto::quote::Quote;
 
 use super::comments::{Anchor, Message};
 use super::doc;
+
+/// A number nothing else in the app has: boxes and questions of every worktree and environment go through one page and one
+/// field, and an answer may come after its place was left, forgotten and opened again.
+pub(super) fn unique() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 /// What two states are compared, and how.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

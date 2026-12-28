@@ -239,15 +239,15 @@ impl FilesPage {
         Some(ui_id(element, id).into_any_element())
     }
 
-    /// The open box at the top of the page, while it stands in no file there: what it was about left the comparison, is folded
-    /// away or still to come. `alone`: no file is drawn at all.
+    /// The open box for the top of the page and how high it is, while it stands in no file there: what it was about left the
+    /// comparison, is folded away or still to come, or he looks at another file. `alone`: no file is drawn at all.
     pub(super) fn loose_box(
         &self,
         alone: bool,
         m: &Measure,
         window: &Window,
         cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(f32, AnyElement)> {
         let files = self.hub.read(cx).files();
         let open = files.comments.open()?;
         let item = Item::Writing(open.id);
@@ -256,12 +256,13 @@ impl FilesPage {
         }
         let room = Room::new(self, m, cx);
         let text = room.box_rows(&open.text, window) as f32 * room.line;
+        let height = 2.0 * look::COMMENT_PADDING + room.line + text;
         let remark = Remark {
             item,
             under: Err(if open.gone { Apart::Outdated } else { Apart::Hidden }),
-            height: Some(2.0 * look::COMMENT_PADDING + room.line + text),
+            height: Some(height),
         };
-        self.comment(files, &remark, 0.0, m, window, cx)
+        Some((height, self.comment(files, &remark, 0.0, m, window, cx)?))
     }
 
     /// A small button of a comment.
@@ -434,6 +435,15 @@ impl FilesPage {
             Err(Apart::Outdated) => OUTDATED.to_owned(),
             Err(Apart::Hidden) => format!("{at}, not shown here"),
             Ok(_) | Err(Apart::Elsewhere) => at,
+        };
+        // Over another file it says which one it is about.
+        let own = |view: &CodeView| view.find_remark(&Item::Writing(writing.id)).is_some();
+        let place = match self.hub.read(cx).files().view().is_some_and(own) {
+            true => place,
+            false => format!(
+                "{}: {place}",
+                crate::ui::files::rows::plain(crate::vm::files::tree::name(&writing.anchor.path))
+            ),
         };
         let of = Item::Writing(writing.id);
         let head = div()

@@ -37,6 +37,7 @@ use crate::vm::keymap::Chord;
 use crate::vm::metrics::{CellMetrics, TerminalFont, ZoomStep};
 
 mod bar;
+mod instead;
 mod parts;
 mod talk;
 
@@ -143,6 +144,10 @@ impl FilesPage {
                 .with_lines()
         });
         cx.subscribe(&field, |this, field, TextInputEvent::Changed, cx| {
+            // Emptied or filled for another box, or of one that is not there any more.
+            if !this.box_open(cx) {
+                return;
+            }
             let text = field.read(cx).text().to_owned();
             this.hub
                 .update(cx, |hub, cx| hub.act(cx, |files, _| files.write(&text)));
@@ -174,6 +179,12 @@ impl FilesPage {
             (self.font, self.zoom) = (font, zoom);
             cx.notify();
         }
+    }
+
+    /// Another worktree: what the pointer and the keyboard were about is not here.
+    pub fn moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+        (self.lining, self.selecting, self.pointer, self.boxed) = (None, false, None, None);
+        self.field.update(cx, |field, cx| field.set_text("", window, cx));
     }
 
     pub fn set_chords(&mut self, chords: [Option<Chord>; 4]) {
@@ -572,28 +583,42 @@ impl FilesPage {
             header: zoom.scaled(look::HEADER),
         };
         self.measure = Some(m);
-        if let Some(text) = self.said(cx) {
-            // Where a note about a file stands, as a whole sentence of git's may be longer than one line.
-            let line = div()
-                .absolute()
-                .top_0()
-                .left(px(m.code))
-                .right(px(look::PADDING))
-                .min_h(px(metrics.note))
-                .flex()
-                .items_center()
-                .text_size(px(zoom.scaled(look::SMALL_TEXT)))
-                .text_color(theme::MUTED)
-                .child(div().min_w_0().child(text));
-            let line = ui_id(line, "page.said");
-            let open = self.loose_box(true, &m, window, cx);
-            return div()
-                .relative()
-                .size_full()
-                .child(line)
-                .children(open)
-                .into_any_element();
-        }
+        let instead = self.instead(cx).or_else(|| self.said_line(&m, metrics.note, zoom, cx));
+        let Some((over, open)) = self.loose_box(instead.is_some(), &m, window, cx) else {
+            return instead.unwrap_or_else(|| self.code(&m, metrics, height, moved, window, cx));
+        };
+        // The open box has its own room above what is not its file.
+        let over = over.min(height);
+        let below = instead.unwrap_or_else(|| self.code(&m, metrics, height - over, moved, window, cx));
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(over))
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .overflow_hidden()
+                    .child(below),
+            )
+            .child(open)
+            .into_any_element()
+    }
+
+    /// The files as they are scrolled, in `height` px.
+    fn code(
+        &mut self,
+        m: &Measure,
+        metrics: Metrics,
+        height: f32,
+        moved: Option<f32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let changes = self.hub.read(cx).files().page() == Some(&Page::Changes);
+        let split = m.split;
         // The size decides which diffs are near: they are asked for right after.
         self.hub.update(cx, |hub, cx| {
             hub.lay_out(cx, |view| {
@@ -605,7 +630,7 @@ impl FilesPage {
                 view.scroll_left(view.left, m.room());
             });
         });
-        self.measure_comments(&m, window, cx);
+        self.measure_comments(m, window, cx);
         let cx = &*cx;
         let files = self.hub.read(cx).files();
         let Some(view) = files.view() else {
@@ -628,16 +653,16 @@ impl FilesPage {
             }
             headers.extend(sticky.and_then(|(at, up)| self.header(view, at, up, window, cx)));
         }
-        let mut notes = self.notes(view, &m, window, cx);
-        notes.extend(self.comment_button(files, &m, cx));
+        let mut notes = self.notes(view, m, window, cx);
+        notes.extend(self.comment_button(files, m, cx));
         if changes {
-            notes.extend(self.part_buttons(view, &m, cx));
+            notes.extend(self.part_buttons(view, m, cx));
         }
         div()
             .relative()
             .size_full()
             .overflow_hidden()
-            .child(self.canvas(pieces, view.left, m, cx))
+            .child(self.canvas(pieces, view.left, *m, cx))
             .when(split, |d| {
                 let line = div()
                     .absolute()
@@ -651,7 +676,6 @@ impl FilesPage {
             // A comment goes over both columns.
             .children(notes)
             .children(headers)
-            .children(self.loose_box(false, &m, window, cx))
             .into_any_element()
     }
 
@@ -709,44 +733,6 @@ impl FilesPage {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .child(code);
         ui_id(area, "page.code")
-    }
-
-    /// The line that stands where the code would begin when there is none.
-    fn said(&self, cx: &App) -> Option<String> {
-        let hub = self.hub.read(cx);
-        match hub.files().page()? {
-            Page::File(_) => hub.picture_failed().then(|| CANNOT_SHOW.to_owned()),
-            Page::Changes => hub.files().no_changes().map(|(text, _)| plain(&text).to_string()),
-        }
-    }
-
-    /// The picture that stands in the code's place.
-    fn instead(&self, cx: &App) -> Option<AnyElement> {
-        let hub = self.hub.read(cx);
-        let files = hub.files();
-        match files.page()? {
-            Page::File(_) => {
-                let picture = hub.picture()?;
-                if hub.picture_failed() {
-                    return None;
-                }
-                let shown = picture.map(|picture| {
-                    let picture = img(picture.clone())
-                        .max_w_full()
-                        .max_h_full()
-                        .object_fit(ObjectFit::ScaleDown);
-                    ui_id(picture, "page.picture")
-                });
-                let frame = div()
-                    .size_full()
-                    .p(px(look::PADDING))
-                    .flex()
-                    .items_center()
-                    .justify_center();
-                Some(frame.children(shown).into_any_element())
-            }
-            Page::Changes => None,
-        }
     }
 }
 

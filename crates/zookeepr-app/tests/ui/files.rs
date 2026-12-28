@@ -17,6 +17,7 @@ mod boxes;
 mod front;
 mod hands;
 pub(crate) mod live;
+mod places;
 mod start;
 mod talk;
 mod tray;

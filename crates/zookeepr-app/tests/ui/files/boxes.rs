@@ -221,6 +221,50 @@ fn no_key_is_lost_whatever_becomes_of_the_row() {
     }
 }
 
+/// AC-FILES-20: he looks something up in another file, and at a picture. The box is above them, not over them, and still
+/// takes his words.
+#[test]
+fn over_another_file_the_box_has_its_own_room() {
+    let mut repo = writing();
+    let png = image::RgbaImage::from_pixel(9, 9, image::Rgba([1, 0, 0, 255]));
+    png.save(repo.dir.join("p.png")).expect("a picture");
+    repo.app.driver.type_text("words");
+    for (path, drawn) in [("src/b.txt", "page.code"), ("p.png", "page.picture")] {
+        act(&mut repo, |files, now| files.open_file(path, None, now));
+        repo.wait(path, |a| {
+            on(a, &Page::File(path.to_owned())) && a.driver.layout().has_id(drawn)
+        });
+        assert!(is_in_sight(&mut repo.app), "{path}: the box is not in sight");
+        let layout = repo.app.driver.layout();
+        let boxes = layout.ids_matching("page.comment:box");
+        let end = boxes.iter().map(|of| of.bounds.bottom()).fold(0.0, f32::max);
+        let below = layout.bounds_of(drawn).y;
+        assert!(below >= end - 0.5, "{path} begins at {below}, the box ends at {end}");
+        repo.app.driver.type_text("!");
+    }
+    assert_eq!(text(&mut repo.app).as_deref(), Some("words!!"));
+}
+
+/// AC-FILES-22: the file is renamed while he writes. The box goes with it, and so does the comment.
+#[test]
+fn the_box_goes_with_a_renamed_file() {
+    let mut repo = writing();
+    repo.app.driver.type_text("words");
+    // Git tells a rename by what stays the same.
+    let rest: String = (1..30).map(|n| format!("line {n}\n")).collect();
+    std::fs::write(repo.dir.join("a.txt"), rest.replace("line 5\n", "line five\n")).expect("the file");
+    repo_git(&repo, &["mv", "a.txt", "z.txt"]);
+    let path = |a: &mut App| files(a, |files| files.comments.open().map(|open| open.anchor.path.clone()));
+    repo.wait("the new name", |a| path(a).as_deref() == Some("z.txt"));
+    assert!(is_in_sight(&mut repo.app));
+    repo.app.driver.keys("enter");
+    repo.wait("the comment", |a| files(a, |files| files.comments.notes().len() == 1));
+    assert_eq!(
+        files(&mut repo.app, |files| files.comments.notes()[0].note.path.clone()),
+        "z.txt"
+    );
+}
+
 /// Another worktree and back: the box is open again, with the keyboard.
 #[test]
 fn the_box_is_there_again_after_another_worktree() {

@@ -18,10 +18,10 @@ use crate::harness::fake_core::config;
 use crate::harness::{scenario::Fixture, test_bin};
 use crate::pal::terminal_focused;
 
-const FAKE: &str = "wsl:Fake";
+pub(crate) const FAKE: &str = "wsl:Fake";
 
 /// Both cores connected, `native` selected and in a project; the second home's core is the distro `Fake`.
-fn two_envs() -> (App, Home, Home) {
+pub(crate) fn two_envs() -> (App, Home, Home) {
     let mut native = Home::new();
     let mut fake = Home::beside(&native);
     let distros = vec![Distro {
@@ -39,7 +39,7 @@ fn two_envs() -> (App, Home, Home) {
     (app, native, fake)
 }
 
-fn switch(app: &mut App, env: &str) {
+pub(crate) fn switch(app: &mut App, env: &str) {
     app.driver.click(&format!("rail.env:{env}"));
     assert_eq!(
         app.read(|r, _| r.selected_env().map(str::to_owned)).as_deref(),
