@@ -166,7 +166,7 @@ fn a_repository_goes_into_the_folder_that_is_chosen() {
     );
     assert_eq!(
         plan(&named, &s(&work.join("new/deep"))),
-        there(&work.join("new/deep"), false)
+        there(&work.join("new").join("deep"), false)
     );
 
     let zoo = work.join("zoo");

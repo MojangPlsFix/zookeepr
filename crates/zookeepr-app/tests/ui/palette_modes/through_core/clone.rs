@@ -158,12 +158,12 @@ fn ac_state_30_an_address_asks_for_the_folder_and_opens_the_clone() {
     choose(&mut app, &projects);
     let first = |a: &mut App| rows(a).first().cloned().unwrap_or_default();
     app.wait("the row that adds", |a| {
-        first(a).starts_with("Add ") && first(a).ends_with("projects/zoo")
+        first(a).starts_with("Add ") && Path::new(&first(a)).ends_with("projects/zoo")
     });
     app.driver.keys("ctrl-a");
     app.driver.type_text(&projects.join("zoo two").to_string_lossy());
     app.wait("the whole of where it goes", |a| {
-        first(a).starts_with("Clone to ") && first(a).ends_with("projects/zoo two")
+        first(a).starts_with("Clone to ") && Path::new(&first(a)).ends_with("projects/zoo two")
     });
     app.driver.keys("enter");
     app.wait("the second", |a| shown_project(a).as_deref() == Some("zoo two"));
