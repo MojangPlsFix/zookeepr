@@ -399,10 +399,7 @@ fn ac_state_05_worktree_without_tabs_offers_new_tab() {
             assert!(shot.has_id("tabs.add"));
             let action = shot.bounds_of("term.new_tab");
             shot.assert_inside("term.new_tab", "term");
-            // The work column's free area: below the connection banner when one shows (a core started inside a
-            // kill-on-close job, such as cargo's on Windows, is `degraded` and has its banner above).
-            let banner = shot.ids_matching("term.banner:").first().map(|b| b.id.clone());
-            let term = term_body(&shot, banner.as_deref());
+            let term = term_body(&shot, None);
             let tol = shot.layout_tolerance() + 1.0;
             assert!(
                 (action.center().0 - term.center().0).abs() <= tol

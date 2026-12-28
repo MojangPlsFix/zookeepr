@@ -146,6 +146,8 @@ pub fn core_env(home: &Path, user_home: &Path) -> Vec<(OsString, OsString)> {
             ("TMP".into(), tmp.into()),
             // An elevated developer shell is not the case the suite tests.
             ("ZOOKEEPR_ALLOW_ELEVATED".into(), "1".into()),
+            // Nor is what the suite was started from: a kill-on-close job puts a banner above the terminal.
+            ("ZOOKEEPR_TEST_OUTER_JOB".into(), "none".into()),
         ]);
         for key in [
             "USERNAME",

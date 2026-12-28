@@ -56,6 +56,9 @@ const EXIT_GATE: &str = "test.exit_gate";
 /// kill the daemon's whole tree.
 pub const JOB_HOOK: &str = "ZOOKEEPR_TEST_JOB";
 
+/// Windows test hook: `none` stands in for the job the core was started in (E2E.md §2.10).
+const OUTER_JOB_HOOK: &str = "ZOOKEEPR_TEST_OUTER_JOB";
+
 /// A `test-hooks` override, read only in builds with that feature.
 pub(crate) fn hook(name: &str) -> Option<String> {
     if cfg!(feature = "test-hooks") {
@@ -537,7 +540,10 @@ fn serve() -> i32 {
         return 1;
     }
     // Read before the daemon joins its own job: the job it was started in decides durability (RA-F8).
-    let outer_job = platform::sys_job_limits();
+    let outer_job = match hook(OUTER_JOB_HOOK).as_deref() {
+        Some("none") => None,
+        _ => platform::sys_job_limits(),
+    };
     // Every child from here on is in the daemon's kill-on-close job (D10); without one, they may outlive a crash.
     let own_job = platform::sys_own_job();
     let layout = match crate::layout::resolve_current() {

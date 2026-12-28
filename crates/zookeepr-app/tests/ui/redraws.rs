@@ -45,7 +45,6 @@ fn status(terminal: &TerminalInfo, state: &str, seq: u64) -> Item {
 fn quiet_app() -> (Driver, Entity<RootView>, (String, String, String)) {
     let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
     crate::stat::focus(&mut d);
-    d.settle_cores();
     let root = root_of(&mut d);
     let places = d.cx.update(|cx| {
         let root = root.read(cx);

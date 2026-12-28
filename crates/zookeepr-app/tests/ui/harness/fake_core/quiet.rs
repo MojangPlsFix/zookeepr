@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use zookeepr_app::vm::status_pace::WINDOW_MS;
+use zookeepr_app::vm::{status_pace::WINDOW_MS, tree::Tree};
 
 use super::super::report::untimed;
 use super::{Driver, PATIENCE, POLL};
@@ -17,6 +17,8 @@ impl Driver {
     /// 2. The app sends `worktree.list {refresh: true}` on that core's link ([`RootView::sync_shown_link`]); the
     ///    core answers it once every git project is refreshed (the refresh in flight, then one rerun, each applied)
     ///    and after all it queued for that link before, so once nothing is pending again the app has read it all.
+    /// 3. The changed lines of the worktree shown are there: with the focus the core counts them after all that, on a
+    ///    thread of its own, and the button in the strip gets its number.
     ///
     /// The case waits here for the cores' `git` processes, which is no work of its own ([`untimed`]).
     ///
@@ -37,8 +39,26 @@ impl Driver {
             answered(self, "the app's requests (its `app.view`)");
             self.cx.update(|cx| root.update(cx, |root, _| root.sync_shown_link()));
             answered(self, "the app's `worktree.list {refresh: true}` reads");
+            while self.window_active() && self.cx.update(|cx| uncounted(root.read(cx).projects().read(cx).tree())) {
+                assert!(
+                    start.elapsed() < PATIENCE,
+                    "{}: the lines were never counted",
+                    self.scenario
+                );
+                std::thread::sleep(POLL);
+                self.cx.run_until_parked();
+            }
         });
         // Two statuses of one terminal read here came at one moment of the test's clock: the second is shown later.
         self.advance(Duration::from_millis(WINDOW_MS));
     }
+}
+
+/// Whether the worktree shown has changes whose lines the core has not counted yet.
+fn uncounted(tree: &Tree) -> bool {
+    let status = tree.selected().and_then(|shown| shown.status.as_ref());
+    status.is_some_and(|status| {
+        let changed = status.staged + status.unstaged + status.conflicted + status.untracked.unwrap_or(0) > 0;
+        changed && status.lines.is_none()
+    })
 }

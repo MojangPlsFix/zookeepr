@@ -175,7 +175,6 @@ fn perf_focused_minute_tick_draws_only_when_an_age_moves() {
         || {
             let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
             crate::stat::focus(&mut d);
-            d.settle_cores();
             d.advance(Duration::from_secs(30));
             d.app_draws();
             let now = |d: &mut crate::harness::render::Driver| d.cx.update(|cx| cx.background_executor().now());
