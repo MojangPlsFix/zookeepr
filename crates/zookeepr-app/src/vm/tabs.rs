@@ -179,7 +179,7 @@ pub struct StripInput {
     /// `tabs.add` is drawn: there is a current worktree for a new tab. Without a project there is none, and the
     /// strip holds only the caption buttons (AC-STATE-01; no terminals outside projects).
     pub add: bool,
-    /// `project › worktree` of the tabs ([`place_line`]), the tab tooltip's second line; `None` while unknown.
+    /// `project › worktree (branch)` of the tabs ([`place_line`]), the tab tooltip's second line; `None` while unknown.
     pub place: Option<String>,
 }
 
@@ -363,10 +363,13 @@ pub fn short_name(raw: &str, max: usize) -> String {
     name
 }
 
-/// The tab tooltip's second line, `project › worktree`, each name cleaned as a title; `None` when either is empty.
-pub fn place_line(project: &str, worktree: &str) -> Option<String> {
+/// The tab tooltip's second line, `project › worktree`, and in brackets the `branch` the worktree's name does not say,
+/// each name cleaned as a title; `None` when one of the two names is empty.
+pub fn place_line(project: &str, worktree: &str, branch: Option<&str>) -> Option<String> {
     let [project, worktree] = [project, worktree].map(clean);
-    (!project.is_empty() && !worktree.is_empty()).then(|| format!("{project} › {worktree}"))
+    let branch = branch.map(clean).filter(|branch| !branch.is_empty());
+    let branch = branch.map_or_else(String::new, |branch| format!(" ({branch})"));
+    (!project.is_empty() && !worktree.is_empty()).then(|| format!("{project} › {worktree}{branch}"))
 }
 
 /// The tab that takes the place of the closed active tab: the next one to its right that is still listed, else the

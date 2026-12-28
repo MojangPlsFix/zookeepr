@@ -264,11 +264,15 @@ fn ac_tabs_28_the_tooltip_has_the_uncut_clean_title_and_the_place() {
 #[test]
 fn ac_tabs_28_place_names_both_or_nothing() {
     assert_eq!(
-        place_line("zoo\u{202e}keepr", "fix\n⠋pty").as_deref(),
+        place_line("zoo\u{202e}keepr", "fix\n⠋pty", None).as_deref(),
         Some("zookeepr › fix pty")
     );
-    assert_eq!(place_line("", "main"), None);
-    assert_eq!(place_line("zookeepr", "\u{200b}"), None);
+    assert_eq!(
+        place_line("zookeepr", "s5", Some("ne\u{202e}xt")).as_deref(),
+        Some("zookeepr › s5 (next)")
+    );
+    assert_eq!(place_line("", "main", None), None);
+    assert_eq!(place_line("zookeepr", "\u{200b}", Some("next")), None);
 }
 
 #[test]

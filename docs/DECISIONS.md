@@ -3330,7 +3330,9 @@ terminals over to the released core, not only stops and starts it. The app's own
 "Maybe add the real branch name there so I know it, in some dimm text … so I know that s5 is basically the next branch."
 Dim behind the name, as an aliased worktree had it: in the tree, the Agents rows, `Go to session` and the worktree rows
 of the palette. Not where the name is the branch, also as `worktree create` makes it fit for a folder. Attention rows are
-too narrow and do not show it; their tooltip does. The changes page names no worktree.
+too narrow and do not show it; their tooltip does. The changes page names no worktree. A tab's tooltip has it in brackets
+behind the worktree ("the branch name you added, if you hover I don't see it there too").
+
 ## The start with the sidebar open (user, 2026-12-28)
 
 From the user: "diff is still not working at the start. I needed to click a branch first even though it was selected. Also the branches were not loaded at first."

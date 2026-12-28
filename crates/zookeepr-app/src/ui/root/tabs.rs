@@ -96,7 +96,7 @@ impl RootView {
         let tree = self.projects.read(cx).tree();
         let place = tree.selected().zip(tree.selected_project()).and_then(|(w, p)| {
             let project = p.project.alias.as_deref().unwrap_or(&p.project.name);
-            tabs_vm::place_line(project, w.display_name())
+            tabs_vm::place_line(project, w.display_name(), w.branch_beside())
         });
         let last_used = self.ui.new_tab_kind();
         let page = self.files_page_shown();
