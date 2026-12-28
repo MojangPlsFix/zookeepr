@@ -1012,10 +1012,17 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M5
 
 #### AC-WSL-61 · `zookeepr` is a command in every terminal of the distro
-- **Statement:** `check` and `deploy` link `~/.local/bin/zookeepr` to `~/.local/share/zookeepr/bin/zookeepr` where `~/.local/bin` exists; `deploy` also makes the folder where the login shell's `PATH` names it. A file, a folder or a link of any other kind with that name, a dangling one too, stays as it is; nothing is linked beside a zookeepr installed in the distro itself or by an isolated instance; and a link that cannot be made fails no deploy. `install.ps1 -Uninstall`, with and without `-Purge`, takes this link away and nothing else of that name; one that leads to a zookeepr of the distro's own stays.
+- **Statement:** `check` and `deploy` link `~/.local/bin/zookeepr` to `~/.local/share/zookeepr/bin/zookeepr` and make the folder where it is missing. A file, a folder or a link of any other kind with that name, a dangling one too, stays as it is; nothing is linked beside a zookeepr installed in the distro itself or by an isolated instance; and a link that cannot be made fails no deploy. `install.ps1 -Uninstall`, with and without `-Purge`, takes this link away and nothing else of that name; one that leads to a zookeepr of the distro's own stays.
 - **Verify:** integration (secondary: wsl, automatable)
 - **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::every_terminal_finds_the_command`; `crates/zookeepr-app/tests/ssh_scripts.rs::an_uninstall_takes_the_command_out_of_a_distro`
 - **Source:** user 2026-12-28; D54
+- **Milestone:** M5
+
+#### AC-WSL-62 · A shell that does not look for `zookeepr` is told once
+- **Statement:** A core whose login shell's `PATH` has no folder with a `zookeepr`, while `~/.local/bin/zookeepr` is the app's link, says `command_hidden` in the `warnings` of `welcome`, `core.status` and the `core` event; without that link, or with a `zookeepr` anywhere on that `PATH`, it does not. For a distro and for a server the app then shows one notice (`copy.command_hidden`) when that environment is selected, once and never again; for this computer it shows none. No file of a shell is changed.
+- **Verify:** unit; interact; integration
+- **Test:** `crates/zookeepr/src/env/command.rs::tests::only_a_link_of_the_app_that_no_folder_offers_is_hidden`; `crates/zookeepr/src/core/info.rs::tests::a_command_no_shell_finds_is_a_warning_while_it_is_so`; `crates/zookeepr-app/tests/ui/command_notice.rs::a_shell_that_does_not_find_the_command_is_told_once`; `crates/zookeepr-app/tests/ssh_remove.rs::zookeepr_leaves_with_everything_it_brought_and_nothing_else`
+- **Source:** user 2026-12-28; DECISIONS "`zookeepr` in every terminal"
 - **Milestone:** M5
 
 ---

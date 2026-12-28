@@ -230,6 +230,7 @@ fn new_state() -> UiState {
             },
         )]),
         last_new_tab_kind: Some("codex".into()),
+        command_told: vec!["wsl:Ubuntu".into()],
         updates: serde_json::from_value(serde_json::json!({
             "offer": {"version": "0.1.0-alpha.4", "in_short": ["Tabs."]},
             "seen": "0.1.0-alpha.3",

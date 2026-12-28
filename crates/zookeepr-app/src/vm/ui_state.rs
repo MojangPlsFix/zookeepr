@@ -77,6 +77,9 @@ pub struct UiState {
     pub last_new_tab_kind: Option<String>,
     /// The update notice's memory (D55).
     pub updates: Memory,
+    /// The environments whose `command_notice` was shown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub command_told: Vec<String>,
 }
 
 impl Default for UiState {
@@ -94,6 +97,7 @@ impl Default for UiState {
             selection: BTreeMap::new(),
             last_new_tab_kind: None,
             updates: Memory::default(),
+            command_told: Vec::new(),
         }
     }
 }
@@ -120,6 +124,7 @@ impl UiState {
         self.env_order.retain(|other| other != env);
         self.selection.remove(env);
         self.files.open.remove(env);
+        self.command_told.retain(|told| told != env);
         self.selected_env.take_if(|selected| selected == env);
     }
 

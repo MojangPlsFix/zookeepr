@@ -8,6 +8,7 @@ use super::RootView;
 use crate::conn::Launch;
 use crate::conn::env::Update;
 use crate::ui::window::AppConfig;
+use crate::vm::command_notice;
 use crate::vm::env_chooser::{self, Command, EnvOp};
 use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
@@ -223,6 +224,23 @@ impl RootView {
         }
         self.link_distro(env, cx);
         self.refresh_phase(window, cx);
+    }
+
+    /// Tells once for each distro and server that the other terminals there do not find `zookeepr`, where nothing else is told.
+    pub(super) fn tell_command(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let conn = &s.envs[s.selected];
+        let (id, open) = (&conn.spec.id, self.notice.is_none() && self.settings.is_none());
+        if open
+            && id != NATIVE_ID
+            && conn.state.accepts_input()
+            && conn.state.warned(command_notice::CODE)
+            && !self.ui.command_told.contains(id)
+        {
+            self.notice = Some(command_notice::notice(&conn.spec.name));
+            self.ui.command_told.push(id.clone());
+            self.changed(cx);
+        }
     }
 
     pub(super) fn rail_action(&mut self, action: RailAction, window: &mut Window, cx: &mut Context<Self>) {

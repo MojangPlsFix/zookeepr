@@ -536,6 +536,7 @@ fn core_status_reports_live_state() {
         keeper_connected: false,
         safe_mode: false,
         logout_ends: false,
+        command_hidden: false,
     };
     let v = ok(&h.request(1, "core.status", json!({"extra":1})), 1);
     assert_eq!(

@@ -539,7 +539,7 @@ impl ConnState {
         warnings.clone_into(&mut self.warnings);
     }
 
-    fn warned(&self, code: &str) -> bool {
+    pub fn warned(&self, code: &str) -> bool {
         self.warnings.iter().any(|w| w == code)
     }
 

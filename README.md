@@ -92,7 +92,7 @@ You are an agent and were asked to install zookeepr. It is a desktop app: it nee
    - **Inside WSL**: install it on Windows, not in the distro: `powershell.exe -NoProfile -Command "irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex"`. zookeepr brings what the distro needs by itself.
    - **macOS** and ARM: there is no zookeepr yet. Say so and stop.
 3. If it ends with a sentence about what is missing, tell your user that sentence. Do not work around it, and install no packages without asking. On Linux it is installed even when only the window lacks something, and the guide below works.
-4. Read the guide for agents. It is a command of the program, which is on `PATH` only in zookeepr's own terminals:
+4. Read the guide for agents. It is a command of the program: `zookeepr skill`. A shell that ran before the install may not find it yet; the full paths are
    - Windows: `& "$env:LOCALAPPDATA\Programs\zookeepr\zookeepr.exe" skill`
    - Linux: `~/.local/share/zookeepr/bin/zookeepr skill`
    - from inside WSL: `powershell.exe -NoProfile -Command '& "$env:LOCALAPPDATA\Programs\zookeepr\zookeepr.exe" skill'`
@@ -156,12 +156,12 @@ irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps
 ```
 
 It downloads the latest release and its `SHA256SUMS`, checks the zip against it, copies the files to
-`%LOCALAPPDATA%\Programs\zookeepr`, adds zookeepr to the Start menu and Settings › Apps › Installed apps, and starts it.
-It stops if zookeepr is running and does not touch `PATH`. Signing is not required for this installer.
-For a specific version, or to put zookeepr on your `PATH`:
+`%LOCALAPPDATA%\Programs\zookeepr`, adds zookeepr to the Start menu and Settings › Apps › Installed apps, and starts it. It also adds
+that folder to your user's `PATH`, so `zookeepr` is a command in every new terminal. It stops if zookeepr is running. Signing is not required for this installer.
+For a specific version, or to leave your `PATH` as it is (`-NoPath`):
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.7 -AddToPath
+& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.7 -NoPath
 ```
 
 **Verify the installer first.** The one-liner runs `install.ps1` before anything checks it (the script then checks the zip). To check the script too, download it with `SHA256SUMS`, compare, then run it:
@@ -192,7 +192,7 @@ it says so and installs nothing (since 0.1.0-alpha.7).
 curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 ```
 
-It downloads the latest release and its `SHA256SUMS`, checks the tarball, copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher (`ZOOKEEPR_VERSION=<version>` before `bash` picks a version). Start **zookeepr** from the launcher. The command needs `bash`.
+It downloads the latest release and its `SHA256SUMS`, checks the tarball, copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher. It links `zookeepr` and `zookeepr-app` into `~/.local/bin`, so they are commands in every terminal; where your shell does not look there, it prints the line to add and changes no file of your shell. `--no-link` at the end (after `bash -s --`) leaves the links out (`ZOOKEEPR_VERSION=<version>` before `bash` picks a version). Start **zookeepr** from the launcher. The command needs `bash`.
 
 **Uninstall** with the same script; add `--purge` at the end to delete your settings and saved state too:
 
@@ -200,7 +200,7 @@ It downloads the latest release and its `SHA256SUMS`, checks the tarball, copies
 curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash -s -- --uninstall
 ```
 
-**From the tarball.** Download `zookeepr-<version>-linux-x86_64.tar.gz` and `SHA256SUMS`, unpack, and run `./install.sh`. It verifies the tarball when both are beside the script (or beside the unpacked folder, named like the tarball), or when you pass `--version <version>` to download them; from a bare unpacked folder it installs without any check and says so. It puts `zookeepr` and `zookeepr-app` into `~/.local/bin` only with `--global`. `./install.sh --uninstall` removes it (`--purge` also deletes your settings and saved state).
+**From the tarball.** Download `zookeepr-<version>-linux-x86_64.tar.gz` and `SHA256SUMS`, unpack, and run `./install.sh`. It verifies the tarball when both are beside the script (or beside the unpacked folder, named like the tarball), or when you pass `--version <version>` to download them; from a bare unpacked folder it installs without any check and says so. `--no-link` works here too. `./install.sh --uninstall` removes it (`--purge` also deletes your settings and saved state).
 
 The app needs a few system libraries. On Ubuntu and Debian:
 
@@ -248,7 +248,7 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 
 **A Windows PC as a server.** From zookeepr on Windows you can add another PC with Windows 11, or a Windows Server 2019 or newer, in the same way. It must accept SSH: the **Add server** dialog copies the setup for the other PC, or runs it on this one (Windows asks for an administrator first). If zookeepr is open on that PC too, both show the same terminals.
 
-**What it puts there** (on a Linux server). One program of about 10 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
+**What it puts there** (on a Linux server). One program of about 10 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. A link `~/.local/bin/zookeepr`, where nothing has that name, makes `zookeepr` a command in every terminal there, as in a WSL distro; if the shell does not look there, zookeepr tells you once. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
 
 **What keeps running:**
 
@@ -382,7 +382,7 @@ After a reboot, zookeepr starts at login (tray only) and resumes your agents wit
 
 ## Agents
 
-`zookeepr` is on `PATH` inside every terminal that zookeepr opens (and only there, unless you pick a global install). Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Manage agents** or **Set up all agents** in the palette, or `zookeepr skill install` for the skill alone.
+`zookeepr` is on `PATH` inside every terminal that zookeepr opens and, as a rule, in all your others. Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agents' folders until you agree: **Manage agents** or **Set up all agents** in the palette, or `zookeepr skill install` for the skill alone.
 
 **Settings › Agents** shows which agents have a newer version and updates them with their own updaters. One with open sessions is updated once they are idle, and they come back in the same tabs.
 

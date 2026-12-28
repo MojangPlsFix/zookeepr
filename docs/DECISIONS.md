@@ -119,7 +119,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. The app looks for a newer release and updates itself on a click, never by itself ("Update notice", 2026-12-22). |
+| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` is a command in every terminal, not only the managed ones, unless the user leaves it out (user, 2026-12-28, "`zookeepr` in every terminal"; before that only on request). The app looks for a newer release and updates itself on a click, never by itself ("Update notice", 2026-12-22). |
 
 ## Deferred past v1 (scope discipline)
 
@@ -2064,7 +2064,8 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   an older core cannot read a newer one's state, and two apps would otherwise replace each other's core after every restart.
   Another binary of the same version is replaced as in a distro, since only a developer has two. (agent)
 - **How the connection is made** (agent, slice B): `/bin/sh` on the server runs `assets/ssh-connect.sh`, a readable script that
-  the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`. A
+  the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`,
+  and the one link `~/.local/bin/zookeepr` (user, 2026-12-28, "`zookeepr` in every terminal"). A
   dead network ends a connection 12 to 18 s after its last sign of life (`ServerAliveInterval=6`, `ServerAliveCountMax=2`), and
   `LogLevel` is set, since the reason of a failure is read from what `ssh` says (`DEBUG1` since alpha 7: it also names the server's SSH program, which tells Windows). Where `sha256sum` is missing, POSIX
   `cksum` finds a damaged copy; the connection itself protects it on its way. The three options `ssh` knows since 8.7 are left
@@ -3440,9 +3441,32 @@ faults are the user's, how they are solved is by the agent.
   connected. The dimming lay over the whole panel, its head, the search and the notice included. The rail was never under it; what was
   dim there was the icon of the selected distro. The selected environment's icon is now always at full strength. An unselected one
   that is not connected stays faint, as in the approved picture `c3-main`.
-- **`zookeepr` in every terminal of the distro:** the deploy links `~/.local/bin/zookeepr` to `~/.local/share/zookeepr/bin/zookeepr` where that folder
-  exists, else where the login shell's `PATH` names it (Fedora). The shell is asked only when a version is deployed, since starting one takes time. Whatever
-  has the name already stays, and beside a zookeepr installed in the distro itself nothing is linked: its installer has `--global`
-  for that. Uninstalling the Windows app takes the link away, without `-Purge` too.
-- **Not on servers.** Their deploy is another script, which promises to write only below `~/.local/share/zookeepr` ("Linux servers"), on computers that are
-  often not the user's alone. Extending it there is his to decide.
+- **`zookeepr` in every terminal of the distro:** the next section.
+
+## `zookeepr` in every terminal (user, 2026-12-28)
+
+The command worked only in zookeepr's own terminals, and the user found it missing in his others: "zookeepr command is not working on wsl". Asked what to do
+where a shell does not look for it: "yeah sure idk whats the industry standard maybe just a notice?" So it is done as Herdr, uv and zoxide do it. Amends D55;
+D22 stands: inside zookeepr's terminals `<state>/terminal-bin` is first on `PATH`, so their `zookeepr` is the one of the core that serves them.
+
+- **Where it is put:** on Linux `install.sh` links `zookeepr` and `zookeepr-app` into `~/.local/bin`. In a distro and on a Linux server the app's deploy links
+  `zookeepr` there, making the folder where it is missing. On Windows `install.ps1` adds the program's folder to the user's `Path`, written through the registry with its
+  type and every other entry as they were (`setx` cuts at 1024 characters and expands variables), and tells the open programs.
+- **The way out:** `--no-link` and `-NoPath`, which also take away what an install before made, and which the app's updates remember. A plain install
+  makes it again. `--global` and `-AddToPath` stay accepted and do nothing more, since written instructions have them. (agent)
+- **An update brings it** to those who have zookeepr already: the app runs the new release's installer (agent).
+- **One notice, and nothing else.** No file of a shell is ever changed. `install.sh` prints the line to add. For a distro or a server the core asks the login
+  shell's `PATH` anyway (D40): where the app's link is there and no folder on it has a `zookeepr`, `welcome`, `core.status` and the `core` event say
+  `command_hidden`, and the app says it once for each environment, in the notice bar, when that environment is looked at and nothing else is told. It stays until it is
+  read, and `ui.json` remembers it. Ubuntu's login shell adds `~/.local/bin` once the folder exists. The deploy makes it before the core starts, so nothing is
+  told there, and a new terminal is enough. (agent)
+- **What is not ours stays:** a file, a folder or any other link with the name is left, and only our own link or entry is taken away, by the uninstall and by
+  removing zookeepr from a server. A link of the app that the user deletes comes back with the next connection to a distro.
+- **zookeepr installed in a distro or on a server by its own installer wins** (agent). The deploy sees its manifest and touches neither its command nor its
+  links, so the bare name is the installed one. The app runs its own versioned copy beside it, and the terminals have the copy of their core. Where the
+  installed command and the running core are of builds with another protocol, the command exits 3 with the hint to run `zookeepr core restart`;
+  with the same protocol both work. When that zookeepr is uninstalled, the app's next connection to the distro links its own.
+- **On Windows an install waits for the command too:** a `zookeepr` that runs from the install folder, `zookeepr agent wait` in another terminal say, keeps its
+  files in use. An install then names it and changes nothing, as before; it is only likelier now. A core is no obstacle, it runs from its own copy. (agent)
+- **Not on a Windows PC used as a server.** `ssh-connect.ps1` promises to change no setting there, its program lies in a folder of each version, and `Path` is a
+  setting of that user's whole desktop. Who wants the command there installs zookeepr. (agent)

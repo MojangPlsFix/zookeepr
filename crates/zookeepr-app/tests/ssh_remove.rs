@@ -115,6 +115,22 @@ fn zookeepr_leaves_with_everything_it_brought_and_nothing_else() {
         DaemonMsg::Welcome(welcome) => Some(welcome.pid),
         _ => None,
     });
+    // AC-WSL-62, AC-SSH-103: the command is there, and the core finds out that this login shell does not look for it.
+    let command = home.join(".local/bin/zookeepr");
+    assert_eq!(
+        fs::read_link(&command).must("the command"),
+        home.join(".local/share/zookeepr/bin/zookeepr")
+    );
+    let mut id = 100;
+    eventually("the core says so", PATIENCE, || {
+        id += 1;
+        link.wire.request(id, "core.status", json!({}));
+        until(&inbox, |msg| match msg {
+            DaemonMsg::Response(answer) if answer.id == id => Some(format!("{:?}", answer.reply)),
+            _ => None,
+        })
+        .contains("command_hidden")
+    });
     link.wire.request(1, "setup.install", json!({"harnesses": ["claude"]}));
     let set_up = until(&inbox, |msg| match msg {
         DaemonMsg::Response(answer) if answer.id == 1 => Some(format!("{:?}", answer.reply)),

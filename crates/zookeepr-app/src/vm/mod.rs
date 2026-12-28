@@ -14,6 +14,7 @@ pub mod boot;
 pub mod clone;
 pub mod close;
 pub mod closed_tabs;
+pub mod command_notice;
 pub mod config;
 pub mod conn_state;
 pub mod deploy;

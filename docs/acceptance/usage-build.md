@@ -1119,9 +1119,9 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-08 — Per-user install layout
 - **Statement:** A non-elevated `install.ps1` run:
-  - expands the zip to `%LOCALAPPDATA%\Programs\zookeepr`, with the contents of AC-PKG-01 and `install-options.json` (the Start-menu folder and registry root it used, for an update; AC-PKG-31);
+  - expands the zip to `%LOCALAPPDATA%\Programs\zookeepr`, with the contents of AC-PKG-01 and `install-options.json` (the Start-menu folder and registry root it used, and whether `-NoPath` was given, for an update; AC-PKG-31);
   - writes nothing under `HKLM`, `%ProgramFiles%` or `%SystemRoot%`;
-  - writes no file outside `%LOCALAPPDATA%\Programs\zookeepr`, the Start-menu shortcut and (with `-AddToPath`) `HKCU\Environment`.
+  - writes no file outside `%LOCALAPPDATA%\Programs\zookeepr`, the Start-menu shortcut and `HKCU\Environment` (AC-PKG-12).
   
   It then launches `zookeepr-app.exe`. An elevated run (without `ZOOKEEPR_ALLOW_ELEVATED=1`) installs the same way but launches nothing and says to start zookeepr from the Start menu: an app it started would be elevated too, and its core refuses that (AC-SEC-09).
 - **Verify:** windows (Pester with a before/after snapshot of those roots)
@@ -1157,14 +1157,15 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D55, D11, User decisions 2026-12-20 (uninstall stops the app); M5.B2; ROADMAP M5 exit criteria
 - **Milestone:** M5
 
-#### AC-PKG-12 — PATH is changed only on request (Windows)
+#### AC-PKG-12 — One entry on the user's PATH, or none (Windows)
 - **Statement:**
-  - **Default.** Without `-AddToPath`, `HKCU\Environment\Path` is byte-identical before and after.
-  - **Opt-in.** With `-AddToPath`, the install dir appears exactly once, even after two runs.
-  - **Uninstall.** Uninstall removes that entry and leaves the other entries in order.
+  - **Default.** After an install, `HKCU\Environment\Path` is what it was plus the install dir, exactly once, even after two runs or where another spelling of it is there. Its type, unexpanded variables and every other entry stay, also in a value of more than 1024 characters. `-AddToPath` is accepted and changes nothing about this.
+  - **The way out.** With `-NoPath` the entry is not added, and one of an install before is removed.
+  - **Update.** An update from the app keeps `-NoPath`; an install that does not say (before 0.1.0-alpha.8) gets the entry.
+  - **Uninstall.** Uninstall removes that entry and leaves the value as it was before.
 - **Verify:** windows (Pester)
-- **Test:** `dist/tests/install_ps1.Tests.ps1::path_opt_in_idempotent`
-- **Source:** D55; PLAN §Release artifacts
+- **Test:** `dist/tests/install_ps1.Tests.ps1::path_gets_one_entry_or_none`; `dist/tests/install_ps1.Tests.ps1::update_waits_for_the_app_and_starts_it_again`
+- **Source:** D55, user 2026-12-28; PLAN §Release artifacts
 - **Milestone:** M5
 
 #### AC-PKG-13 — Uninstall and `-Purge`
@@ -1193,20 +1194,21 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - writes `~/.local/share/applications/zookeepr.desktop`, which passes `desktop-file-validate` and has `Exec=` with the absolute path of `zookeepr-app`, `Icon=zookeepr` and `Terminal=false`;
   - installs the hicolor icons under `~/.local/share/icons/hicolor/`.
   
-  No file outside `~/.local/share` changes, including `~/.bashrc` and `~/.profile`, and `sudo` is never invoked.
+  No file outside `~/.local/share` changes but the links of AC-PKG-15, including `~/.bashrc` and `~/.profile`, and `sudo` is never invoked.
 - **Verify:** integration (container script)
 - **Test:** `dist/tests/install_sh.sh::case_layout_desktop_entry_no_outside_writes`; `dist/tests/install_sh.sh::case_rejects_checksum_mismatch`; `.github/workflows/ci.yml::test-policy/install.sh` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D55, D3; PLAN §Release artifacts; M5.B2
 - **Milestone:** M5
 
-#### AC-PKG-15 — `--global` symlinks are opt-in
+#### AC-PKG-15 — The commands are linked into `~/.local/bin`
 - **Statement:**
-  - **Default.** Without `--global`, `~/.local/bin/zookeepr` does not exist.
-  - **Opt-in.** With `--global`, `~/.local/bin/zookeepr` and `~/.local/bin/zookeepr-app` are symlinks to the installed binaries. Running the install twice is idempotent.
+  - **Default.** `~/.local/bin/zookeepr` and `~/.local/bin/zookeepr-app` are symlinks to the installed binaries; the folder is made where it is missing. Running the install twice is idempotent, and `--global` is accepted and changes nothing about this. A foreign file at such a path stays, and the installer says so.
+  - **The way out.** With `--no-link` no link is made, and ours of an install before are removed. An update from the app keeps that; an install that never said it gets the links.
+  - **Notice.** Where the shell does not look in `~/.local/bin`, the installer prints the line to add and the file it goes into (bash, zsh, fish, else `~/.profile`), and changes no such file. Where a login shell looks there now that the folder exists, it says that signing in again is enough.
   - **Uninstall.** Uninstall removes those links only if they still point into `~/.local/share/zookeepr`; a foreign file at that path is left untouched.
 - **Verify:** integration
-- **Test:** `dist/tests/install_sh.sh::case_global_symlinks_opt_in`; `dist/tests/install_sh.sh::case_default_install_not_on_path`
-- **Source:** D55; PLAN §Release artifacts
+- **Test:** `dist/tests/install_sh.sh::case_links_by_default`; `dist/tests/install_sh.sh::case_no_link_is_remembered`; `dist/tests/install_sh.sh::case_says_where_the_shell_does_not_look`
+- **Source:** D55, user 2026-12-28; PLAN §Release artifacts
 - **Milestone:** M5
 
 #### AC-PKG-16 — Window identity matches the desktop entry
@@ -1286,13 +1288,13 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D55, User decisions 2026-12-20; PLAN §Release artifacts; M5.O1
 - **Milestone:** M5
 
-#### AC-PKG-25 — `zookeepr` is on PATH only inside managed terminals
+#### AC-PKG-25 — `zookeepr` is a command in every terminal, and inside managed ones it is their core's
 - **Statement:**
   - **Inside.** In a managed terminal, the first `PATH` entry is `$ZOOKEEPR_BIN_DIR`, which is `<state>/terminal-bin`, and `zookeepr --version` there prints the daemon's `build`.
-  - **Outside, Linux.** After a default install, `bash -lc 'command -v zookeepr'` exits 1.
-  - **Outside, Windows.** After a default install, `where.exe zookeepr` in a new `cmd` window exits 1.
+  - **Outside, Linux.** After a default install, `bash -lc zookeepr` runs the installed one where the login shell looks in `~/.local/bin`.
+  - **Outside, Windows.** After a default install, `where.exe zookeepr` in a new `cmd` window names the installed one.
 - **Verify:** integration (managed terminal); windows / integration (default install)
-- **Test:** `dist/tests/install_ps1.Tests.ps1::default_install_not_on_path`; `crates/zookeepr/tests/shell_integration.rs::bin_dir_reprepended_after_rc`; `crates/zookeepr-testkit/tests/journeys/e2e_02.rs::e2e_02_agent_drives_window_closed`; `dist/tests/install_sh.sh::case_default_install_not_on_path`
+- **Test:** `dist/tests/install_ps1.Tests.ps1::default_install_is_a_command`; `crates/zookeepr/tests/shell_integration.rs::bin_dir_reprepended_after_rc`; `crates/zookeepr-testkit/tests/journeys/e2e_02.rs::e2e_02_agent_drives_window_closed`; `dist/tests/install_sh.sh::case_says_where_the_shell_does_not_look`
 - **Source:** D55, D22, D11
 - **Milestone:** M1 (terminal env), M5 (installers)
 

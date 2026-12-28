@@ -10,6 +10,7 @@ mod agents;
 mod app_asks;
 mod ask;
 mod close;
+mod command_notice;
 mod config;
 mod conn;
 mod copy;

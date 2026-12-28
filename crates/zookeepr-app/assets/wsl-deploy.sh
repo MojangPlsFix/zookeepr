@@ -24,23 +24,14 @@ link() {
     mv -Tf "$l" "$root/bin/zookeepr" || { rm -f -- "${l:?}"; exit 1; }
     command_link
 }
-# `zookeepr` in ~/.local/bin, where that folder is, or where a login shell looks for programs in it (Fedora's does before it
-# is there). Only where nothing has the name: a link of ours is right already, and anything else is somebody's. None for an
-# isolated instance. The distro is connected without it too, so it is no failure when it cannot be made.
+# `zookeepr` in ~/.local/bin. Only where nothing has the name: a link of ours is right already, and anything else is
+# somebody's. None for an isolated instance. The distro is connected without it too, so it is no failure when it cannot be
+# made. Where the user's shell does not look there, the core says so (`env/command.rs`); no file of the shell is changed.
 command_link() {
     if test "$given" != .local/share/zookeepr; then return 0; fi
     c=$HOME/.local/bin/zookeepr
     if test -e "$c" || test -L "$c"; then return 0; fi
-    if test ! -d "$HOME/.local/bin"; then
-        # Starting a shell takes its time: once for each version.
-        if test "$mode" != deploy || ! on_login_path; then return 0; fi
-        mkdir -p "$HOME/.local/bin" 2>/dev/null || return 0
-    fi
-    ln -s "$root/bin/zookeepr" "$c" 2>/dev/null || return 0
-}
-on_login_path() {
-    p=$(timeout 5 "${SHELL:-/bin/sh}" -lc 'printenv PATH' 2>/dev/null </dev/null | tail -n 1)
-    case ":$p:" in *":$HOME/.local/bin:"*) ;; *) return 1 ;; esac
+    mkdir -p "$HOME/.local/bin" 2>/dev/null && ln -s "$root/bin/zookeepr" "$c" 2>/dev/null || return 0
 }
 verified() {
     test -f "$1" && test -x "$1" && test "$(wc -c <"$1")" -eq "$n" &&

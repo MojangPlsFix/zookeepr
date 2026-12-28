@@ -495,14 +495,15 @@ impl Server {
         Ok(())
     }
 
-    /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
-    /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
-    /// pending work (`Lifecycle::pending`). First the pasted files of terminals no record names any more go.
-    /// `ended` are the runs a boot since the core before ended.
+    /// Auto-resume at daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
+    /// request interleaves with the plan: nothing in `safe_mode`. Until then the lost terminals count as
+    /// pending work (`Lifecycle::pending`). First pasted files that no record names go.
+    /// `ended`: the runs a boot since the last core ended.
     pub fn resume_start(&self, safe_mode: bool, ended: Vec<Run>) {
         self.shared.terminals.sweep_files();
         self.shared.resumer.start(&self.shared, safe_mode, ended);
         self.shared.setup.sync(self.shared.prefs_now().0.resume.harness_hooks);
+        super::command::look(&self.shared);
     }
 
     /// A handle that requests a stop from another thread.
