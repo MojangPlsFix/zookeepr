@@ -703,8 +703,10 @@ os.waitpid(pid, 0)'
     rm -f "$home/stop.log"
     out=$(in_terminal "$versioned" --uninstall --force 2>&1) || bad "uninstall --force in its own terminal failed: $out"
     grep -q 'uninstall finishes on its own' <<<"$out" || bad "uninstall --force did not detach: $out"
-    unhooked() { local _; for _ in $(seq 100); do [[ -e $dest/bin ]] || return 0; sleep 0.05; done; return 1; }
-    unhooked || bad "uninstall --force left the binaries"
+    # It is over with its last word: until then it takes the files of its manifest, also those a new install would put there.
+    log=$(sed -n 's/.*(log: \(.*\)).*/\1/p' <<<"$out")
+    for _ in $(seq 100); do grep -q 'uninstalled; ' "$log" 2>/dev/null && break; sleep 0.05; done
+    [[ ! -e $dest/bin ]] || bad "uninstall --force left the binaries: $(cat "$log")"
     [[ ! -L $home/.local/bin/zookeepr ]] || bad "uninstall --force left the links"
     [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] || bad "detached plain uninstall: $(cat "$home/stop.log" 2>/dev/null)"
     [[ -d $terminal_bin && -d $versioned ]] || bad "a plain uninstall removed data"
