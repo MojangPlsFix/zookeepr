@@ -657,10 +657,11 @@ pub struct TerminalRec {
     /// terminal's last run: the Unix duplicate guard, and the run whose OSC 7577 record may resume.
     #[serde(default)]
     pub pid_start: Option<(u32, u64)>,
-    /// The user had a line typed there and not entered when the core handed the terminal over: the next core keeps
-    /// messages out of it. Kept in `tabs.json`, not with the record.
+    /// Whether the user had a line typed there and not entered when the core handed the terminal over: the next core keeps
+    /// messages out of it. `None` when no core said so: it crashed, or was one that did not know. Kept in `tabs.json`,
+    /// not with the record.
     #[serde(skip)]
-    pub line_unfinished: bool,
+    pub line_unfinished: Option<bool>,
     #[serde(default)]
     pub retry: Option<Retry>,
     /// A Codex resume without a captured id (`resume --last`, D40): its session is the latest in its directory, a

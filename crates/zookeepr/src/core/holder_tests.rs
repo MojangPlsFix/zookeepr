@@ -5,7 +5,7 @@ use super::*;
 
 fn rec(state: TermState) -> TerminalRec {
     TerminalRec {
-        line_unfinished: false,
+        line_unfinished: None,
         id: TerminalId::from_u32(1),
         worktree: EnvPath("/w".to_owned()),
         kind: TermKind::Shell,

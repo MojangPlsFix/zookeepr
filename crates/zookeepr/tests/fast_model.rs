@@ -90,7 +90,7 @@ fn json(path: &Path) -> Value {
 
 fn term(id: u32, root: &str) -> TerminalRec {
     TerminalRec {
-        line_unfinished: false,
+        line_unfinished: None,
         id: TermId::from_u32(id),
         worktree: zookeepr_proto::model::EnvPath(root.to_owned()),
         kind: TermKind::Shell,

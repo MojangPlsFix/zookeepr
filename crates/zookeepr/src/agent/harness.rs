@@ -6,6 +6,7 @@
 //! typed himself come back with his hand-typed agent ([`Spec::options`]).
 
 use crate::term::look::Composer;
+use crate::term::own_marks::Zones;
 use std::path::{Path, PathBuf};
 
 use zookeepr_proto::handshake::HarnessDescriptor;
@@ -155,6 +156,8 @@ pub struct Spec {
     pub key: &'static str,
     /// How its composer looks ([`crate::term::look`]), tried with the real program; `None`: not known.
     pub composer: Option<Composer>,
+    /// The prompt marks it writes around its messages by itself.
+    pub zones: Option<Zones>,
     /// The display name.
     pub name: &'static str,
     /// The OSC 7501 `app` values it reports.

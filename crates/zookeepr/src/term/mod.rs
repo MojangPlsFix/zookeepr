@@ -28,6 +28,7 @@ pub mod flow;
 pub mod keys;
 pub mod line;
 pub mod look;
+pub mod own_marks;
 pub mod owner;
 pub mod pictures;
 pub mod program;
@@ -88,6 +89,8 @@ pub trait Records: Send + Sync {
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody>;
     /// A resume-relevant change to one record (state, retry, argv, process); durable.
     fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody>;
+    /// The same to every record that `change` says it changed, in one durable write.
+    fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody>;
     /// The shell reported a new working directory (OSC 7); debounced.
     fn set_cwd(&self, id: &TermId, cwd: &str);
     /// The shell reported a finished command (OSC 133 D).

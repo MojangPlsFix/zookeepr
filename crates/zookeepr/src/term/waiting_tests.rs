@@ -153,19 +153,19 @@ fn finds(needle: &str, chunks: &[&str]) -> bool {
 fn what_stands_above_the_line_just_entered_is_from_before() {
     let finder = |sent: &str, needle: &str| {
         let mut finder = Finder::new(needle);
-        finder.typed(sent);
+        finder.typed(sent, false);
         finder
     };
     let make = finder("make", "Done");
-    assert!(!make.in_text("$ make\nDone\n$ make"));
+    assert!(!make.in_text("$ make\nDone\n$ make", true));
     assert!(
-        !make.in_text("$ make\nDone\n$ make │\n"),
+        !make.in_text("$ make\nDone\n$ make │\n", true),
         "a box's border behind the line"
     );
-    assert!(make.in_text("$ make\nDone\n$ make\nDone\n$ "));
+    assert!(make.in_text("$ make\nDone\n$ make\nDone\n$ ", true));
     // Scrolled away, all of the screen is newer; a word of the output is not the line.
-    assert!(make.in_text("cc a.c\nDone\n"));
-    assert!(finder("y", "Done").in_text("[y/n] y\nDone, finally\n"));
+    assert!(make.in_text("cc a.c\nDone\n", true));
+    assert!(finder("y", "Done").in_text("[y/n] y\nDone, finally\n", true));
 }
 
 #[test]

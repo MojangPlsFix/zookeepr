@@ -26,6 +26,8 @@ use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::Held;
 use crate::pty::{self, Foreground, Processes};
 use crate::status::attention::Marks;
+use crate::term::own_marks::OwnMarks;
+use crate::term::signals::Sender;
 
 /// How long a handover waits for the sessions' queued input to reach the holder.
 const INPUT_DRAIN: Duration = Duration::from_secs(2);
@@ -151,6 +153,7 @@ impl Terminals {
             program: program.clone(),
             told: Arc::clone(&self.told),
             signals: OnceLock::new(),
+            own_marks: Mutex::new(OwnMarks::adopted()),
         });
         self.running.fetch_add(1, Ordering::AcqRel);
         let quiet = Arc::new(AtomicBool::new(false));
@@ -203,11 +206,6 @@ impl Terminals {
         session
             .signals()
             .restore(&session.vt(), reads, rec.line_unfinished, shell_waits);
-        if rec.line_unfinished
-            && let Err(err) = self.records.update(&id, &mut |stored| stored.line_unfinished = false)
-        {
-            tracing::warn!(terminal = %id, error = %err.message, "cannot update an adopted terminal's record");
-        }
         self.host.set_live(&self.running);
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
@@ -247,8 +245,13 @@ impl Terminals {
     }
 
     /// At the start, once the held terminals were adopted and before anything resumes: removes the launch files no
-    /// live terminal needs. An adopted shell whose rc file had not run its `__resume` yet keeps its own.
+    /// live terminal needs. An adopted shell whose rc file had not run its `__resume` yet keeps its own. What the core
+    /// before said of the user's lines goes too: a crash of this one leaves no word of them.
     pub fn sweep_launches(&self) {
+        let spent = self.records.update_all(&mut |rec| rec.line_unfinished.take().is_some());
+        if let Err(err) = spent {
+            tracing::warn!(error = %err.message, "cannot forget the lines of the core before");
+        }
         if let Some(resume) = &self.facts.resume {
             let live: Vec<TerminalId> = self.lock().entries.iter().map(|entry| entry.id.clone()).collect();
             relaunch_sys::sweep(&resume.dir, &|terminal| live.iter().any(|id| id.as_str() == terminal));
@@ -264,6 +267,7 @@ impl Terminals {
     pub fn drain_input(&self) {
         let deadline = Instant::now() + INPUT_DRAIN;
         let entries = self.lock().entries.clone();
+        let mut lines = Vec::new();
         for entry in entries {
             if !entry.session.input_drained(deadline) {
                 tracing::warn!(terminal = %entry.id, "input still queued at the handover");
@@ -272,17 +276,19 @@ impl Terminals {
             let unfinished = {
                 let vt = entry.session.vt();
                 let mut state = entry.session.signals().lock();
-                state.reads = reads;
+                state.reads(reads);
                 // He types no more: what the screen shows now is all the next core gets.
-                state.line_in_the_way(&vt, true, self.host.wall_ms())
+                state.line_in_the_way(&vt, Sender::User, self.host.wall_ms())
             };
-            if unfinished
-                && let Err(err) = self
-                    .records
-                    .update(&entry.id, &mut |stored| stored.line_unfinished = true)
-            {
-                tracing::warn!(terminal = %entry.id, error = %err.message, "cannot keep the user's line");
-            }
+            lines.push((entry.id.clone(), unfinished));
+        }
+        let kept = self.records.update_all(&mut |rec| {
+            let line = lines.iter().find(|(id, _)| *id == rec.id);
+            rec.line_unfinished = line.map(|(_, unfinished)| *unfinished);
+            line.is_some()
+        });
+        if let Err(err) = kept {
+            tracing::warn!(error = %err.message, "cannot keep the user's lines");
         }
     }
 

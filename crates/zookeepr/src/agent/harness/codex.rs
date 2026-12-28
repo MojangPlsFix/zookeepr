@@ -16,6 +16,7 @@ use crate::agent::options::Arg;
 pub(super) const SPEC: Spec = Spec {
     key: "codex",
     composer: Some(composer),
+    zones: None,
     name: "Codex",
     app_ids: &["codex"],
     min_versions: &[Version(0, 163, 0)],
@@ -72,9 +73,18 @@ pub(super) const SPEC: Spec = Spec {
     }),
 };
 
-/// Behind its prompt, with a dim hint: tried with 0.180.0.
+/// Behind its prompt, with a dim hint, which an empty first row of a longer draft has not: tried with 0.180.0.
 fn composer(around: &Around) -> Look {
-    around.behind("› ", around.open_below() && around.hint_or_nothing())
+    const PROMPT: &str = "› ";
+    if around.before == PROMPT && around.rest.is_empty() {
+        Look::Unknown
+    } else if around.before == PROMPT && around.open_below() && around.hint() {
+        Look::Empty
+    } else if around.in_input(PROMPT) {
+        Look::Text
+    } else {
+        Look::Unknown
+    }
 }
 
 /// `codex update` runs the package manager that installed it, or the standalone installer, which takes the release

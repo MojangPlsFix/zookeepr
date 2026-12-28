@@ -32,6 +32,7 @@ crates/zookeepr/src/term/control.rs
 # What of the user's half-typed line a message may join: none.
 crates/zookeepr/src/term/line.rs
 crates/zookeepr/src/term/look.rs
+crates/zookeepr/src/term/own_marks.rs
 
 # Resume: what of a typed command line is launched again.
 crates/zookeepr/src/agent/options.rs

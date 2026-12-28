@@ -2,18 +2,21 @@
 //!
 //! Images: it attaches pasted image paths (#3506) and reads the clipboard on its own key too.
 
-use crate::term::look::{Around, Look};
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
+use zookeepr_vt::Color;
 
 use super::{Hook, Published, SessionId, Setup, Spec, Unrecorded, Updates, Version, operand_prompt, session_id_launch};
 use crate::agent::hooks::Roots;
 use crate::agent::options::Arg;
+use crate::term::look::{Around, Look, trim};
+use crate::term::own_marks::Zones;
 
 pub(super) const SPEC: Spec = Spec {
     key: "omp",
     composer: Some(composer),
+    zones: Some(Zones::Closed),
     name: "omp",
     app_ids: &["omp", "oh-my-pi"],
     min_versions: &[Version(18, 10, 3)],
@@ -106,16 +109,53 @@ pub(super) const SPEC: Spec = Spec {
     }),
 };
 
-/// The last row of its frame, with a hint on keys at the right or a suggested prompt in a colour of its own: tried with
-/// 19.8.14. It leaves the cursor behind text it puts there.
+/// Behind the prompt of the shape chosen for it ([`SHAPES`]), or between two lines (`pi`), with a hint on keys at the right
+/// or a suggested message, which is written in the colour of the mark in the status line: tried with 19.8.14. It leaves
+/// the cursor behind text it puts there itself.
 fn composer(around: &Around) -> Look {
-    let keys = around
-        .rest
-        .iter()
-        .find(|cell| !cell.blank())
-        .is_some_and(|cell| cell.text == "⇧");
-    around.behind("╰─ ", around.open_below() && (keys || around.in_another_color()))
+    let shape = SHAPES.iter().find(|(prompt, _)| around.in_input(prompt));
+    let single = match shape {
+        Some(&(prompt, edge)) => {
+            let edge = |row: Option<String>| edge.is_some_and(|edge| row.is_some_and(|row| row.starts_with(edge)));
+            around.before == prompt
+                && !(edge(around.above(1)) || edge(around.below(1)))
+                && (around.ruled() || !around.goes_on_below(prompt))
+        }
+        None if around.before.starts_with("│  ") => false,
+        None if around.framed() => around.before == " " && around.ruled(),
+        None => return Look::Unknown,
+    };
+    if !single {
+        return Look::Text;
+    }
+    let mut rest = around.rest.clone();
+    // The right side of a shape that closes its rows.
+    while rest.last().is_some_and(|cell| "─╯▌".contains(cell.text.as_str())) {
+        rest.pop();
+    }
+    trim(&mut rest);
+    if rest.is_empty() || around.far_right() {
+        return Look::Empty;
+    }
+    let mark = [around.cells_above(1), around.cells_below(1), around.cells_below(2)]
+        .into_iter()
+        .flatten()
+        .find_map(|row| row.into_iter().find(|cell| MARKS.contains(&cell.text.as_str())));
+    // At work it shows another one, and without colours all looks the same.
+    let Some(mark) = mark.filter(|mark| mark.color != Color::Default) else {
+        return Look::Hint;
+    };
+    if rest.iter().all(|cell| cell.blank() || cell.color == mark.color) {
+        Look::Empty
+    } else {
+        Look::Text
+    }
 }
+
+/// The prompts its composer's shapes have, and what begins their other rows where those have an edge.
+const SHAPES: [(&str, Option<char>); 4] = [("╰─ ", Some('│')), ("❯ ", None), ("▐ ", Some('▐')), ("▎ ", Some('▎'))];
+/// Its mark in the status line, dim while it waits.
+const MARKS: [&str; 2] = ["π", "󰵗"];
 
 /// `omp update` resolves every install's version from the npm registry, by its channel's dist-tag. A canary build is
 /// on the canary channel.

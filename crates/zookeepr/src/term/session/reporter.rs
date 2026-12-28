@@ -118,6 +118,10 @@ impl Reporter {
     }
 
     pub(super) fn output(&self) {
+        if self.sink.prompt_stands() {
+            self.emit(VtEvent::Mark(Mark::PromptStart));
+            self.emit(VtEvent::Mark(Mark::InputStart));
+        }
         let now = self.clock.now();
         if self.lock().coalescer.output(now) {
             self.emit(VtEvent::Activity);
@@ -135,6 +139,9 @@ impl Reporter {
             return;
         }
         if let VtEvent::Mark(mark) = event {
+            if !self.sink.is_shells(mark) {
+                return;
+            }
             self.signals.mark(mark, self.sink.now_ms());
             self.poke();
         }

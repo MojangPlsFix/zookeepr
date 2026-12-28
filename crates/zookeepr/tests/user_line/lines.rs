@@ -46,6 +46,20 @@ const CASES: &[Case] = &[
         steps: &[("sleep 0.3; echo on\rhalf", "$ half")],
     },
     Case {
+        name: "half a line behind another one, both typed ahead",
+        shell: "bash",
+        rc: PLAIN,
+        held: true,
+        steps: &[("sleep 0.3\rsleep 0.2\rhalf", "$ half")],
+    },
+    Case {
+        name: "the same in zsh",
+        shell: "zsh",
+        rc: PLAIN,
+        held: true,
+        steps: &[("sleep 0.3\rsleep 0.2\rhalf", "$ half")],
+    },
+    Case {
         name: "a picker that was left",
         shell: "zsh",
         rc: PICKER,
@@ -112,6 +126,30 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        name: "another directory in a shell inside",
+        shell: "bash",
+        rc: PLAIN,
+        held: false,
+        steps: &[("PS1='\\w\\$ ' bash --norc\r", "project$"), ("cd /usr\r", "/usr$")],
+    },
+    Case {
+        name: "the rest of a command in a shell inside",
+        shell: "bash",
+        rc: PLAIN,
+        held: true,
+        steps: &[("PS1='in$ ' bash --norc\r", "in$"), ("for i in 1\r", ">")],
+    },
+    Case {
+        name: "a shell behind a password",
+        shell: "bash",
+        rc: PLAIN,
+        held: false,
+        steps: &[
+            ("read -rsp 'Password: '; PS1='srv$ ' bash --norc\r", "Password:"),
+            ("half\r", "srv$"),
+        ],
+    },
+    Case {
         name: "a password that is not shown",
         shell: "bash",
         rc: PLAIN,
@@ -129,7 +167,7 @@ const CASES: &[Case] = &[
 ];
 
 /// The prompts here with nothing behind them.
-const BARE: [&str; 3] = ["$", "❯", "in>"];
+const BARE: [&str; 5] = ["$", "❯", "in>", "in$", ">"];
 
 /// Whether `screen` shows `text`; a bare prompt has to be its last row.
 fn stands(screen: &str, text: &str) -> bool {

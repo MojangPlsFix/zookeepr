@@ -19,6 +19,7 @@ use crate::agent::options::Arg;
 pub(super) const SPEC: Spec = Spec {
     key: "opencode",
     composer: Some(composer),
+    zones: None,
     name: "OpenCode",
     app_ids: &["opencode"],
     min_versions: &[Version(1, 15, 0), Version(2, 1, 0)],
@@ -68,19 +69,29 @@ pub(super) const SPEC: Spec = Spec {
 
 /// A box with an edge at its left, in it the input between two blank rows and the model below: tried with 2.6.7.
 fn composer(around: &Around) -> Look {
-    let inside = |row: &String| row.trim_start().strip_prefix('┃').map(|text| text.trim().to_owned());
-    let blank = |row: Option<&String>| row.and_then(inside).is_some_and(|text| text.is_empty());
-    let empty = blank(around.above.first())
-        && around.above.get(1).is_none_or(|row| inside(row).is_none())
-        && blank(around.below.first())
-        && around.below.get(2).is_some_and(|row| row.trim_start().starts_with('╹'));
+    let inside = |row: &str| row.trim_start().strip_prefix('┃').map(|text| text.trim().to_owned());
+    let blank = |row: Option<String>| row.and_then(|row| inside(&row)).is_some_and(|text| text.is_empty());
+    let end = |row: &String| row.trim_start().starts_with('╹');
+    let single = || {
+        blank(around.above(1))
+            && around.above(2).is_none_or(|row| inside(&row).is_none())
+            && blank(around.below(1))
+            && around.below(3).as_ref().is_some_and(end)
+    };
     // Before the first prompt it shows examples.
     let rest: String = around.rest.iter().map(|cell| cell.text.as_str()).collect();
-    let before = around.before.trim_start().strip_prefix('┃').map(str::trim);
-    match before {
-        Some("") if empty && (rest.is_empty() || rest.starts_with("Ask anything…")) => Look::Empty,
-        Some(text) if !text.is_empty() && empty => Look::Text,
-        _ => Look::Unknown,
+    let example = rest.is_empty() || rest.starts_with("Ask anything…");
+    match inside(&around.before) {
+        Some(text) if text.is_empty() && example && single() => Look::Empty,
+        Some(_) => {
+            let after = (1..).map_while(|n| around.below(n)).find(|row| inside(row).is_none());
+            if after.as_ref().is_some_and(end) {
+                Look::Text
+            } else {
+                Look::Unknown
+            }
+        }
+        None => Look::Unknown,
     }
 }
 

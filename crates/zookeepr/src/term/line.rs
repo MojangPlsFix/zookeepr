@@ -4,12 +4,13 @@
 //! Understood are the encodings the app can send: legacy bytes, the kitty protocol, `modifyOtherKeys`,
 //! win32-input records and bracketed pastes. Mouse and focus reports and terminal answers are no typing.
 
-use zookeepr_vt::Color;
-
 use super::look::{Look, Place};
 
 /// The end of a bracketed paste.
 const PASTE_END: &[u8] = b"\x1b[201~";
+
+/// How long a program takes at most from its first answer to keys until it has drawn them all.
+const DRAWN_MS: u64 = 1_000;
 
 /// What a key may do to a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,8 +30,9 @@ enum Key {
 pub struct Typed {
     last: Option<Key>,
     text: bool,
-    /// Something was typed since the last Enter.
+    /// Something was typed since the last Enter, and whether text was.
     typed: bool,
+    behind: bool,
     /// Whether an Enter in it sent anything; `None` without one.
     pub sent: Option<bool>,
     paste: Option<u8>,
@@ -47,6 +49,7 @@ impl Typed {
             self.sent = Some(self.typed || self.sent == Some(true));
         }
         self.typed = key != Key::Enter;
+        self.behind = key == Key::Text || (self.behind && key != Key::Enter);
         self.text |= key == Key::Text;
         self.last = Some(key);
     }
@@ -57,14 +60,20 @@ impl Typed {
 pub struct Line {
     begun: bool,
     typed: bool,
+    /// Text was typed since the last Enter.
+    behind: bool,
     /// Text was typed that the screen has not shown: the program may not have read it yet, or hides it.
     unseen: bool,
+    /// When the program first wrote since the last text or Enter: it answered that, unless it had not come to reading yet.
+    answered: Option<u64>,
+    /// Only the screen can say that the text was read: it was typed while a command ran, or by no key seen here.
+    ahead: bool,
+    /// The last key came while a shell's marked prompt stood: drawn anew, that is an answer.
+    at_prompt: bool,
     /// When Enter was pressed, while it is the last key.
     entered: Option<u64>,
     /// The last key was a bare Esc.
     escape: bool,
-    /// The colour its text was last shown in.
-    color: Option<Color>,
     /// The prompt it was begun at.
     place: Option<Place>,
     /// Inside a bracketed paste: how much of its end marker has arrived.
@@ -79,6 +88,25 @@ impl Line {
 
     pub fn unseen(&self) -> bool {
         self.unseen
+    }
+
+    /// From when on the program has read all of it; `None` while it may not have. One that stood still writes something
+    /// before it draws what was typed meanwhile (omp, after seconds): that needs [`DRAWN_MS`].
+    pub fn read_at(&self) -> Option<u64> {
+        if !self.unseen {
+            return Some(0);
+        }
+        let answered = self.answered.filter(|_| !self.ahead);
+        answered.map(|at| at.saturating_add(DRAWN_MS))
+    }
+
+    fn enter_last(&self) -> bool {
+        self.entered.is_some()
+    }
+
+    /// Whether the program wrote behind an Enter that was the last key.
+    pub fn answered_enter(&self) -> bool {
+        self.enter_last() && self.answered.is_some()
     }
 
     pub fn escape(&self) -> bool {
@@ -105,7 +133,8 @@ impl Line {
     /// A command started: it took what the last Enter sent. What he typed behind that is still to be read.
     pub fn sent(&mut self) {
         if self.typed {
-            self.unseen = true;
+            self.unseen = self.behind;
+            self.ahead = self.behind;
         } else {
             self.clear();
         }
@@ -115,20 +144,42 @@ impl Line {
     pub fn text(&mut self) {
         self.begun = true;
         self.typed = true;
+        self.behind = true;
         self.unseen = true;
+        self.ahead = true;
         self.entered = None;
     }
 
-    pub fn color(&self) -> Option<Color> {
-        self.color
+    /// The last key came while a marked prompt stood, or not. One that did comes behind what was typed ahead, so an answer
+    /// to it says that the shell read that too.
+    pub fn at_prompt(&mut self, stood: bool) {
+        self.at_prompt = stood;
+        if stood && self.ahead {
+            self.ahead = false;
+            self.answered = None;
+        }
     }
 
-    /// The input shows `look` after output, and text in `color`.
-    pub fn shows(&mut self, look: Look, color: Option<Color>) {
-        self.unseen &= look == Look::Empty;
-        if look == Look::Text {
-            self.color = color;
+    /// The program wrote at `now`, behind the last key; `prompt`: its prompt was in that.
+    pub fn answered(&mut self, now: u64, prompt: bool) {
+        // A shell draws one before it reads what was typed ahead of it.
+        if self.begun && (!prompt || self.at_prompt || self.enter_last()) {
+            self.answered.get_or_insert(now);
         }
+    }
+
+    /// The input shows `look`. Where it is no input any more, the program has read what was typed there.
+    pub fn shows(&mut self, look: Look) {
+        self.ahead &= look != Look::Text;
+        self.unseen &= self.ahead || matches!(look, Look::Empty | Look::Hint);
+    }
+
+    /// The line another core left there, or may have, while the input shows `look`: where that is empty, the program
+    /// may not have come to reading it.
+    pub fn restored(&mut self, look: Look) {
+        self.text();
+        self.ahead = look != Look::Unknown;
+        self.shows(look);
     }
 
     /// Whether Enter was the last key, at most `within` ms before `now`.
@@ -140,6 +191,7 @@ impl Line {
     pub fn read(&self, mut bytes: &[u8]) -> Typed {
         let mut typed = Typed {
             typed: self.typed,
+            behind: self.behind,
             paste: self.paste,
             ..Typed::default()
         };
@@ -175,7 +227,12 @@ impl Line {
         }
         self.begun = true;
         self.typed = typed.typed;
+        self.behind = typed.behind;
         self.unseen |= typed.text;
+        // Many other keys change nothing, and are answered by nothing.
+        if typed.text || last == Key::Enter {
+            self.answered = None;
+        }
         self.entered = (last == Key::Enter).then_some(now);
         self.escape = last == Key::Esc;
     }

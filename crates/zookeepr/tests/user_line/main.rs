@@ -5,6 +5,7 @@
 mod agents;
 #[cfg(target_os = "linux")]
 mod lines;
+mod random;
 mod rig;
 #[cfg(target_os = "linux")]
 mod shells;

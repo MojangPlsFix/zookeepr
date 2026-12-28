@@ -185,11 +185,29 @@ fn a_restart_keeps_the_prompt_and_the_half_typed_line() {
     }
 }
 
-/// The same command entered twice: the second wait is for its own output, not the first one's still on screen.
+/// The same command entered twice: the second wait is for its own output, not the first one's still on screen, whatever
+/// the prompt shows at the right of what was typed.
 #[test]
 fn wait_for_a_text_looks_below_the_line_that_was_just_entered() {
-    for shell in shells() {
-        let (inst, t) = shell_at_prompt(&shell);
+    for (name, rc) in [
+        ("bash", "PS1='$ '"),
+        ("zsh", "PS1='$ '"),
+        ("zsh", "PS1='$ '; RPROMPT='%*'"),
+        ("zsh", r"PS1=$'%~\n$ '; RPROMPT='on main'; preexec() { sleep 0.1; }"),
+        (
+            "fish",
+            "function fish_prompt; echo -n '$ '; end; function fish_right_prompt; date +%T; end",
+        ),
+    ] {
+        let Some(shell) = shells().into_iter().find(|path| path.ends_with(name)) else {
+            continue;
+        };
+        let inst = instance_with(&shell, rc);
+        let t = new_terminal(&inst);
+        at_prompt(&inst, &t);
+        // Wide enough for the command and what stands at the right.
+        let (mut app, stream) = user(&inst, &t);
+        app.resize(stream, 1, 250, 30);
         let pipe = inst.path("test/again.fifo");
         fifo(&pipe);
         let block = inst.helper("zk-test-block");
@@ -201,19 +219,22 @@ fn wait_for_a_text_looks_below_the_line_that_was_just_entered() {
         at_prompt(&inst, &t);
 
         ok(&inst, &["terminal", "send", &t, &command]);
-        shows(&inst, &t, "' 2");
         let call = waiting(
             &inst,
             &["terminal", "wait", &t, "--for", "FIN2", "--timeout", "5"],
             WATCHING,
         );
+        wait_for("the second one running", PATIENCE, || {
+            (foreground(&inst, &t) == "zk-test-block").then_some(())
+        });
         advance(&inst, 5_000);
         let out = call.join().unwrap();
         assert_eq!(
             out["result"]["timed_out"], true,
-            "{shell:?}: the first run's output is from before: {out}"
+            "{shell:?}, {rc}: the first run's output is from before: {out}"
         );
         release(&pipe);
+        ok(&inst, &["terminal", "wait", &t, "--for", "FIN2"]);
     }
 }
 

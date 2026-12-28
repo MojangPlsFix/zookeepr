@@ -11,6 +11,7 @@ use crate::agent::options::Arg;
 pub(super) const SPEC: Spec = Spec {
     key: "zk-test-harness",
     composer: None,
+    zones: None,
     name: "Test Harness",
     app_ids: &["zk-test-harness"],
     min_versions: &[Version(1, 0, 0)],

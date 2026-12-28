@@ -23,6 +23,7 @@ const PROJECT_MAX: usize = 200;
 pub(super) const SPEC: Spec = Spec {
     key: "claude",
     composer: Some(composer),
+    zones: None,
     name: "Claude Code",
     app_ids: &["claude-code"],
     min_versions: &[Version(2, 1, 295)],
@@ -147,10 +148,13 @@ pub(super) const SPEC: Spec = Spec {
 
 /// Between two rules, behind its prompt: tried with 2.1.358. `!` puts it into another mode with another prompt.
 fn composer(around: &Around) -> Look {
-    if around.above.first().is_none_or(|row| !row.starts_with('─')) {
-        return Look::Unknown;
+    if around.before == "❯ " && around.ruled() && (around.rest.is_empty() || around.hint()) {
+        Look::Empty
+    } else if around.framed() {
+        Look::Text
+    } else {
+        Look::Unknown
     }
-    around.behind("❯ ", around.ruled() && around.hint_or_nothing())
 }
 
 /// `claude update` follows `autoUpdatesChannel` (default `latest`): the native installer from its own release server,

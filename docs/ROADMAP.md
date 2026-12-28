@@ -792,10 +792,18 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A folder of more than 50,000 entries shows a part of them in the order the disk gives, and says that more are not shown.
   - The page of a worktree deleted on disk shows its last changes until the next look at it, about 45 s; staging there is refused.
   - After a crash of the core a half-typed line in a program that marks nothing is forgotten, so a message can join it; at
-    a shell's prompt and in an agent's composer the screen still shows it.
+    a shell's prompt and in an agent's composer the screen still shows it. After the update from alpha 6 so is one at a shell's
+    prompt, or typed ahead of it: alpha 6 kept no marks and said nothing of lines.
+  - An agent that showed a question or a menu when the core crashed or alpha 6 was replaced holds messages until its composer
+    comes back, and one whose composer zookeepr does not know until its next turn behind an Enter, or a click.
+  - omp stands still for seconds now and then. Up pressed just then brings an old prompt back later, and until then its
+    composer looks empty, so a message can join that. Only text counts as unread: many keys change nothing and are answered by
+    nothing, and a message would wait behind each.
+  - Behind `/model` in Pi, `agent send` may say `not_taken` though the command was taken and its menu is open.
+  - What zsh's `push-line` (Esc q) put aside comes back by itself at the next prompt, and the message after that joins it.
   - A message waits though nothing is there, until a click, the next key or the next command: after a bare Esc in a shell; in
-    a program that shows no prompt before the cursor (a dev server he pressed a key in); after a password he did not enter; in
-    Claude's `!` mode; in a menu that was left open.
+    a program that shows no prompt before the cursor (a dev server he pressed a key in), or only `> ` (node); after a password
+    he did not enter; in Claude's `!` mode; in a menu that was left open; after text typed ahead and taken back in one go.
   - In a bash whose `PROMPT_COMMAND` is set as text again after the integration (`source ~/.bashrc`), only `C` still comes: a
     `terminal wait` there ends with its timeout.
   - A Claude typed by hand under alpha 6 and kept through the update comes back after a stop without its model and effort.

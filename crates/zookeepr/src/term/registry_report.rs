@@ -10,6 +10,7 @@ use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
 use zookeepr_proto::notify::Attention;
 use zookeepr_proto::notify::ClipboardWrite;
 
+use super::super::own_marks::OwnMarks;
 use super::super::session::{Mark, Sink, VtEvent};
 use super::super::signals::Signals;
 use super::super::{Facts, Host, Records, Watch};
@@ -38,6 +39,7 @@ pub(super) struct Report {
     pub(super) told: Arc<Told>,
     /// Its session's, once there is one.
     pub(super) signals: OnceLock<Arc<Signals>>,
+    pub(super) own_marks: Mutex<OwnMarks>,
 }
 
 impl Report {
@@ -280,6 +282,20 @@ pub(super) fn status_changed(id: &TerminalId, status: &AgentStatus, host: &dyn H
 impl Sink for Report {
     fn changed(&self) {
         self.host.wake();
+    }
+
+    fn is_shells(&self, mark: Mark) -> bool {
+        let (agent, shell) = {
+            let info = lock(&self.info);
+            let agent = info.harness.as_deref().and_then(Harness::from_key);
+            (agent, info.kind == TerminalKind::Shell)
+        };
+        let zones = agent.and_then(|agent| agent.spec().zones);
+        lock(&self.own_marks).is_shells(mark, zones) && (shell || agent.is_none())
+    }
+
+    fn prompt_stands(&self) -> bool {
+        lock(&self.own_marks).prompt_stands() && lock(&self.info).kind == TerminalKind::Shell
     }
 
     fn input_rejected(&self, rejected: InputRejected) {

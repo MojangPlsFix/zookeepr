@@ -25,7 +25,7 @@ pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
     Some(ClosedRec {
         closed_ms: now_ms,
         terminal: TerminalRec {
-            line_unfinished: false,
+            line_unfinished: None,
             id: rec.id.clone(),
             worktree: rec.worktree.clone(),
             kind,

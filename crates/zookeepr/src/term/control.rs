@@ -172,7 +172,7 @@ mod tests {
     fn removal_set_checks_running_agents_and_takes_every_terminal_of_the_worktree() {
         use zookeepr_proto::model::{AgentStatus, Creator, TermKind, Word};
         let rec = |id: u32, worktree: &str, state: TermState, word: Option<Word>| TerminalRec {
-            line_unfinished: false,
+            line_unfinished: None,
             id: TermId::from_u32(id),
             worktree: EnvPath(worktree.to_owned()),
             kind: TermKind::Shell,
