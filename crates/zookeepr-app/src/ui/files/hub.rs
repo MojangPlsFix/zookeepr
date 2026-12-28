@@ -68,6 +68,9 @@ pub struct Hub {
     epoch: Instant,
     /// Without a window nobody hears what is said: the last of it, for the next one.
     unheard: Option<Option<String>>,
+    /// The methods asked for, for the UI harness.
+    #[cfg(feature = "ui-test")]
+    asked: std::cell::RefCell<Vec<&'static str>>,
 }
 
 impl EventEmitter<HubEvent> for Hub {}
@@ -84,6 +87,8 @@ impl Hub {
             decoding: false,
             epoch: cx.background_executor().now(),
             unheard: None,
+            #[cfg(feature = "ui-test")]
+            asked: Default::default(),
         }
     }
 
@@ -95,6 +100,12 @@ impl Hub {
     /// There is a window: what is still to be told in it.
     pub fn open(&mut self) -> Option<String> {
         self.unheard.take().flatten()
+    }
+
+    /// What was asked of the core since the last call.
+    #[cfg(feature = "ui-test")]
+    pub fn take_asked(&self) -> Vec<&'static str> {
+        self.asked.take()
     }
 
     fn say(&mut self, why: String, cx: &mut Context<Self>) {
@@ -285,6 +296,8 @@ impl Hub {
         self.files.pump();
         let asks = self.files.take_asks();
         if let Some(place) = &self.place {
+            #[cfg(feature = "ui-test")]
+            self.asked.borrow_mut().extend(asks.iter().map(Ask::method));
             if !asks.is_empty() {
                 cx.emit(HubEvent::Ask(place.env.clone(), asks));
             }

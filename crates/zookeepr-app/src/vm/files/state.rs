@@ -61,6 +61,8 @@ pub struct Status {
     pub comments: bool,
 }
 
+/// A list asked no longer ago than that is as good as the core's first look.
+const FRESH_MS: u64 = 2_000;
 /// How long after rows moved a press may still be meant for what stood there.
 const MOVED_MS: u64 = 500;
 /// How far the pointer goes, in px, before it is on another place.
@@ -284,10 +286,31 @@ impl Files {
     }
 
     pub fn show(&mut self, showing: Showing, now: u64) {
+        let listed = self.list_shown();
         let before = std::mem::replace(&mut self.showing, showing);
-        if before != showing {
-            self.refresh(now);
+        if before == showing || showing == Showing::default() {
+            return;
         }
+        if before == Showing::default() {
+            self.refresh(now);
+            return;
+        }
+        // The rest was kept up to date: only what came in sight is asked for.
+        if !listed && self.list_shown() {
+            self.want_list(now);
+        }
+        match showing.list.filter(|_| showing.list != before.list) {
+            Some(Side::Files) => {
+                self.want_dirs(self.tree.read(), now);
+                self.want_unread(now);
+            }
+            Some(Side::Changes) => self.want_bases(now),
+            None => {}
+        }
+        if showing.page && !before.page && !self.reading.waits() {
+            self.want_file(now);
+        }
+        self.pump();
     }
 
     pub fn set_status(&mut self, status: Status, now: u64) {
@@ -302,6 +325,10 @@ impl Files {
             }
             self.refresh(now);
         } else if before.checked_at_ms != status.checked_at_ms {
+            // The first look the app hears of: the list asked just now is as new.
+            if before.checked_at_ms == 0 && self.listing.is_fresh(now, FRESH_MS) {
+                return;
+            }
             // While an agent works it changes all the time, and the poll knows how long an answer takes.
             let waits = status.working && self.listing.due(self.least()).is_none_or(|due| due > now);
             if !waits {

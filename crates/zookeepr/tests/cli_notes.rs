@@ -173,11 +173,12 @@ fn notes_are_the_authors_follow_their_lines_and_stay() {
         ),
         "{users}"
     );
+    let own = run(inst, root, agent, &["changes", "note", "f.txt:1", "bumped"]).unwrap();
+    // The app knows of its own by the answer.
     let told =
         |event: &Event| matches!(&event.body, EventBody::Notes { worktree } if worktree.as_str() == set.worktree);
     set.app
         .until("the app told of the note", |app| app.events.iter().any(told));
-    let own = run(inst, root, agent, &["changes", "note", "f.txt:1", "bumped"]).unwrap();
     assert_eq!(
         own["author"],
         json!({"by": "agent", "terminal": set.agent, "harness": "claude"})
