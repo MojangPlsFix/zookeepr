@@ -611,8 +611,10 @@ impl EnvConn {
             }
             EventBody::Status { terminal, status } => {
                 let view = self.skipped.row("status", status);
-                // Said before, shown or held.
-                if view.is_some() && self.status_now(terminal.as_str()) == view.as_ref() {
+                if view
+                    .as_ref()
+                    .is_some_and(|view| self.said_before(terminal.as_str(), view))
+                {
                     return Vec::new();
                 }
                 match (self.terminals.iter_mut().find(|t| t.id == terminal), view) {

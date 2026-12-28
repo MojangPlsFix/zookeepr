@@ -385,10 +385,13 @@ fn what_arrives_equal_updates_nothing() {
     });
     assert_eq!(c.on_item(link, activity, 1), []);
 
-    let status = |state: &str| {
+    // Each report has its number: a program that draws its screen again after a resize sends one that says the same.
+    let mut seq = 0;
+    let mut status = |state: &str| {
+        seq += 1;
         event(EventBody::Status {
             terminal: "t_1".parse().unwrap(),
-            status: json!({"word": state, "seq": 1, "since_ms": 5, "state": state}),
+            status: json!({"word": state, "seq": seq, "since_ms": 5, "state": state}),
         })
     };
     assert_eq!(c.on_item(link, status("working"), 10), [Update::Terminals]);
