@@ -1,4 +1,4 @@
-//! What the app sends that the release before (alpha 6) does not know. A core lists in `welcome.features` what it takes,
+//! What the app sends that a released core (alpha 6 and later) does not know. A core lists in `welcome.features` what it takes,
 //! and the app sends each only where it is listed: after an update the app is new while the core runs on. A new method
 //! or frame kind of the app's gets its line here; `zookeepr/tests/going_back.rs` holds the lines against the released
 //! core.

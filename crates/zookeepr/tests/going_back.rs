@@ -45,7 +45,14 @@ fn the_released_build_starts_on_this_builds_state_and_nothing_is_lost() {
         "session hook 0150dfa9-cfda-469c-aca4-03b1d25b2a8f\nemit 7501 state=working app=claude-code\nwait ctl\n",
     );
     inst.start_daemon_direct();
-    TestApp::connect(&inst).set_up_agents();
+    let mut app = TestApp::connect(&inst);
+    app.set_up_agents();
+    // The released core has none of the test's stand-ins, and an agent it resumes in vain leaves a shell without options.
+    app.ok(
+        "core.settings",
+        json!({"resume": {"harness_hooks": true, "enabled": false}}),
+    );
+    drop(app);
     let dir = inst.path("src/w");
     // A repository with a change, for a note on it.
     std::fs::create_dir_all(&dir).unwrap();
@@ -153,6 +160,7 @@ fn whatever_is_new_for_the_released_core_is_listed() {
     let previous = previous.to_str().expect("a UTF-8 path").to_owned();
     let inst = Instance::builder().build();
     old(&inst, &previous, &["terminal", "list"]);
+    let features = TestApp::connect(&inst).welcome["features"].clone();
     let mut conn = RawConn::connect(inst.socket()).expect("the released core");
     // The verbs that act on the whole core take no parameters to refuse; they are as old as the protocol.
     for (method, _) in METHODS.iter().filter(|(method, _)| !method.starts_with("core.")) {
@@ -168,15 +176,15 @@ fn whatever_is_new_for_the_released_core_is_listed() {
             "{method} is new: list it in zookeepr_proto::since with the feature the app must see first, or here"
         );
     }
-    for (method, _) in since::METHODS {
-        let Reply::Err(err) = conn.call(method, json!(7)).expect("an answer") else {
-            panic!("{method}: the released core took it");
-        };
-        assert!(
-            err.message.contains("unknown method"),
-            "{method} is not new: {}",
-            err.message
-        );
+    // One it has since is listed by it: the app goes by that alone.
+    let listed = |feature: &str| {
+        let features = features.as_array().expect("features").iter();
+        features.filter_map(Value::as_str).any(|f| f == feature)
+    };
+    for (method, feature) in since::METHODS {
+        let answer = conn.call(method, json!(7)).expect("an answer");
+        let unknown = matches!(&answer, Reply::Err(err) if err.message.contains("unknown method"));
+        assert_eq!(!unknown, listed(feature), "{method}: {answer:?}");
     }
     // A frame kind it does not know ends the connection. Those after its last one need a feature of their own.
     assert_eq!(
