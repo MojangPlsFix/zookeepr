@@ -63,6 +63,12 @@ impl Topic {
         }
     }
 
+    /// Whether it was asked or answered in the last `within` ms.
+    pub fn is_fresh(&self, now: u64, within: u64) -> bool {
+        let (asked, heard) = (self.flight.map(|(_, at)| at), self.heard.map(|(at, _)| at));
+        asked.max(heard).is_some_and(|at| now < at + within)
+    }
+
     pub fn waits(&self) -> bool {
         self.flight.is_some()
     }

@@ -684,6 +684,12 @@ impl CodeView {
         true
     }
 
+    /// The file the user went to last.
+    pub fn gone_to(&self) -> Option<usize> {
+        let spot = self.current.as_ref()?;
+        self.blocks.iter().position(|block| block.key == spot.key)
+    }
+
     /// The block and the rows of the change the user went to.
     pub fn current(&self) -> Option<(usize, Range<usize>)> {
         let (at, row) = self.resolve(self.current.as_ref().filter(|spot| spot.number > 0)?)?;

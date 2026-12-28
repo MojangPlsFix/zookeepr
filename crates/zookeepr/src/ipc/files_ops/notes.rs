@@ -42,11 +42,12 @@ fn author(shared: &Shared, caller: &Caller, app: bool) -> Author {
     })
 }
 
-fn changed(shared: &Shared, worktree: &WorktreeId) {
+/// Tells the apps that the notes of `worktree` changed, but for the one of `client`: its answer says so.
+fn changed(shared: &Shared, client: ClientId, worktree: &WorktreeId) {
     let event = EventBody::Notes {
         worktree: worktree.clone(),
     };
-    shared.hub.to_apps_but(None, &event);
+    shared.hub.to_apps_but(Some(client), &event);
 }
 
 /// Where the lines of a comment made on `group` and `side` may be too: staging and unstaging take a line from one state of the
@@ -230,7 +231,7 @@ fn send(shared: &Shared, client: ClientId, params: &SendNotes, caller: &Caller) 
     let (text, has) = message::compose(&mut placed(&view, drafts));
     deliver(shared, &params.terminal, text)?;
     let notes = shelf.change(|book| Ok(book.sent(worktree.as_str(), &has)))?;
-    changed(shared, worktree);
+    changed(shared, client, worktree);
     Ok(NotesSent { notes })
 }
 
@@ -284,28 +285,28 @@ pub(super) fn perform(
             let note = made(&view, params, author(shared, caller, app), shared.clock.wall_ms())?;
             let PlacedNote { note, at: lines } = note;
             let note = shelf.change(|book| book.add(at.record.id.as_str(), note))?;
-            changed(shared, &at.record.id);
+            changed(shared, client, &at.record.id);
             value(PlacedNote { note, at: lines })
         }
         NoteOp::Edit(params) => {
             let at = place(shared, &params.worktree, caller)?;
             let (text, by) = (book::text(&params.text)?, author(shared, caller, app));
             shelf.change(|book| book.edit(at.record.id.as_str(), &params.id, text, &by))?;
-            changed(shared, &at.record.id);
+            changed(shared, client, &at.record.id);
             Ok(json!({}))
         }
         NoteOp::Remove(params) => {
             let at = place(shared, &params.worktree, caller)?;
             let by = author(shared, caller, app);
             shelf.change(|book| book.remove(at.record.id.as_str(), &params.id, &by))?;
-            changed(shared, &at.record.id);
+            changed(shared, client, &at.record.id);
             Ok(json!({}))
         }
         NoteOp::Mark(params) => {
             let at = place(shared, &params.worktree, caller)?;
             let by = author(shared, caller, app);
             shelf.change(|book| book.mark(at.record.id.as_str(), &params.id, params.state, &by))?;
-            changed(shared, &at.record.id);
+            changed(shared, client, &at.record.id);
             Ok(json!({}))
         }
         NoteOp::Send(params) => value(send(shared, client, &params, caller)?),

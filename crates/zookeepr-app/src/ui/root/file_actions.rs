@@ -106,11 +106,7 @@ impl RootView {
         if self.files.shown {
             return match files.page()? {
                 Page::File(path) => Some(path.clone()),
-                Page::Changes => files
-                    .changes
-                    .blocks
-                    .get(files.changes.sticky()?.0)
-                    .map(|block| block.path().to_owned()),
+                Page::Changes => self.files.page.read(cx).file_meant(cx),
             }
             .filter(|path| !path.is_empty());
         }
