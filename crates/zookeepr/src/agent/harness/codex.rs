@@ -2,6 +2,7 @@
 //!
 //! Images: it attaches a pasted single image path (`paste_input.rs` `copy_pasted_image_path`, shlex-unquoted).
 
+use crate::term::line::Composer;
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
@@ -14,6 +15,8 @@ use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "codex",
+    // No suggestions; Tab queues while it works.
+    composer: Composer::agent(false, false),
     name: "Codex",
     app_ids: &["codex"],
     min_versions: &[Version(0, 163, 0)],

@@ -382,6 +382,10 @@ impl Sink for Report {
         lock(&self.info).flush = Some(at);
         self.host.flush_at(self.key, at);
     }
+
+    fn now_ms(&self) -> u64 {
+        self.host.wall_ms()
+    }
 }
 
 #[cfg(test)]

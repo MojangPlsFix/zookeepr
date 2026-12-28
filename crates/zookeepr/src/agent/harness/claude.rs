@@ -3,6 +3,7 @@
 //! Images: it attaches a pasted image path (its drag-and-drop) and reads the clipboard only on `Ctrl+V` (Linux,
 //! WSL) or `Alt+V` (Windows, WSL), where WSL's BMP clipboard image fails (anthropics/claude-code#61609).
 
+use crate::term::line::Composer;
 use std::path::{Path, PathBuf};
 
 use zookeepr_proto::skill::SkillTarget;
@@ -21,6 +22,8 @@ const PROJECT_MAX: usize = 200;
 
 pub(super) const SPEC: Spec = Spec {
     key: "claude",
+    // Prompt suggestions: "press Tab or Right arrow" (code.claude.com/docs, interactive mode).
+    composer: Composer::agent(true, true),
     name: "Claude Code",
     app_ids: &["claude-code"],
     min_versions: &[Version(2, 1, 295)],

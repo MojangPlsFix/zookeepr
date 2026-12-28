@@ -97,7 +97,8 @@ one-time flag or anything that looks like a key.
 
 `agent wait` returns when an agent ends its turn: `reason` is `done` or `error` (a result), `blocked` (it needs
 a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` counts results. It also returns after
-`--timeout` seconds (110 by default, at most 600) with `timed_out:true`: that is a check-in, wait again.
+`--timeout` seconds (110 by default, at most 600) with `timed_out:true`: that is a check-in, wait again. Unless its
+`state` is not `working`: then that turn was over before you asked.
 
 `terminal wait` answers with `reason`: `command` (it ended; `exit_code` when the shell said it), `idle` (nothing was
 running; `exit_code` is the last command's), `exit` (the terminal's program ended) or `text`. Text you sent with
@@ -109,7 +110,9 @@ shell integration (bash, zsh, fish, PowerShell); without it only `exit` comes. L
 
 A message (`terminal send`, `agent send`, or `send-key … enter`) waits while the user has a half-typed line in that
 terminal, and goes in once he sends or clears it; the app shows him that it waits. After 60 seconds it fails with `busy` and nothing was sent: try
-later, or tell him. `--force` would glue it to his line: not yours to use unless he said so.
+later, or tell him. `--force` would glue it to his line: not yours to use unless he said so. Where zookeepr cannot tell
+whether the line is empty it waits: a shell with integration shows it after 2 quiet seconds, an agent's input and a
+program without the integration do not.
 
 `files` and `changes` take your worktree unless `--worktree W` names another. Their paths are from that worktree's root,
 as `files list` and `changes list` print them, not from your directory. Without `--against`, `changes` shows what is not

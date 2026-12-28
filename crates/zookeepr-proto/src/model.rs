@@ -6,6 +6,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::slug::slug;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ids::{ProjectId, WorktreeId};
@@ -408,6 +409,20 @@ impl Worktree {
             (None, Some(commit)) => commit.get(..SHORT_COMMIT).unwrap_or(commit),
             (None, None) => &self.name,
         }
+    }
+
+    /// The branch (or short commit of a detached HEAD) to show dim beside [`Worktree::display_name`], absent where that
+    /// name already says it: also where it is the branch made fit for a folder, as `worktree create` does.
+    pub fn branch_beside(&self) -> Option<&str> {
+        let short = |commit: &String| commit.get(..SHORT_COMMIT).map_or(commit.len(), str::len);
+        let head = match (&self.branch, &self.detached) {
+            (Some(branch), _) => branch.as_str(),
+            (None, Some(commit)) => &commit[..short(commit)],
+            (None, None) => return None,
+        };
+        let name = self.display_name();
+        let folder = |windows| slug(head, windows).is_ok_and(|folder| folder == name);
+        (name != head && !folder(false) && !folder(true)).then_some(head)
     }
 }
 

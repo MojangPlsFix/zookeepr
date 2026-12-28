@@ -3233,6 +3233,40 @@ files the program reads by itself. A shell alias is seen, as the program gets it
 - `terminal wait` and `agent wait` whose core went away ask the next one again for the time left, for up to 30 s of
   looking; they start no core, so after `Quit zookeepr` they end with `unavailable`.
 
+## The user's line and a command's end: the rules (agent, 2026-12-27)
+
+Three rounds of review each fixed one key or one prompt and opened the next hole. These rules replace the single cases.
+
+**What is known.** A shell's marks: `C` says it runs something and `D` that this ended; a prompt (`A`, `B`) may be drawn
+again at any time and says nothing by itself. The screen says something only once it has been left alone. The user's
+keys are always known.
+
+**The line.** A message never goes into a line of his; when in doubt it waits and ends `busy`, which says why.
+
+1. Keys make a line unfinished: text, or a key that can put text there. Which keys can put text into an empty input
+   differs between a shell and each agent's composer.
+2. It ends with Ctrl+C or Ctrl+U (Ctrl+U not where the input holds several lines). In an agent's composer and in a
+   running program also with Enter, in a composer also with Esc twice. Where a shell that marks its prompts reads (at a
+   prompt, and between a command's end and the next one) neither ends it: only the shell running something (`C`) does,
+   since Enter may only continue the line (an open quote, `for`).
+3. At a marked prompt, an input area the screen shows empty ends it, once neither a key nor output came for 2 s. The
+   screen never begins a line: a shell that draws its prompt again may write it where input goes.
+
+So, per program: a **marked shell** (bash, zsh, fish, PowerShell) holds his line and heals by itself from a key that
+put nothing there; an **unmarked shell** or program ends a line with Enter, Ctrl+C or Ctrl+U only; an **agent's
+composer** shows nothing zookeepr can read, so there only its keys count, and the table of them says which leave an
+empty composer empty.
+
+**`terminal wait`.**
+
+1. `C` then `D`: the command ran; its code is known.
+2. A prompt without `C` ends a wait only when no `C` follows within 0.4 s: a prompt drawn anew (a resize, a wrapped
+   line or a transient prompt on Enter, a slow part that arrived, the prompt of the command before) has its `C` right
+   behind it; an empty line or a syntax error has none.
+3. A prompt that stands 0.4 s without `B` takes input (powerlevel10k puts its own `PS1` over ours).
+
+Known and left: after a resize, a bash whose prompt is built by a command (starship) holds a line that Ctrl+W or
+completion left empty until Enter; a continuation typed ahead while a command ran is not held.
 ## The provider's answer is the usage (user, 2026-12-27)
 
 A limit reset in Claude gives usage back inside a running window, and zookeepr kept the older, higher number until the
@@ -3271,3 +3305,9 @@ From the user: "diff is still not working at the start. I needed to click a bran
 - **What he looks at comes first**: the status of his worktree before those of the others, and beside the two git processes that refresh
   projects two more for what somebody waits for. Two slow repositories held back every question of the sidebar.
 - The app does not wait for git to list its projects: it has the lists of its last run. The branches in them stay until git names others.
+## A worktree shows its branch when its name does not say it (user, 2026-12-28)
+
+"Maybe add the real branch name there so I know it, in some dimm text … so I know that s5 is basically the next branch."
+Dim behind the name, as an aliased worktree had it: in the tree, the Agents rows, `Go to session` and the worktree rows
+of the palette. Not where the name is the branch, also as `worktree create` makes it fit for a folder. Attention rows are
+too narrow and do not show it; their tooltip does. The changes page names no worktree.

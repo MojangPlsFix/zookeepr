@@ -79,6 +79,7 @@ fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
                 project_name: field(project, "name"),
                 worktree: field(worktree, "id"),
                 worktree_name: field(worktree, "name").expect("worktree name"),
+                branch: None,
                 label: field(worktree, "name").expect("worktree name"),
                 tab: id("id"),
                 title: id("title"),

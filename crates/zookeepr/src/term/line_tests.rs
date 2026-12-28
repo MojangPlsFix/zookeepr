@@ -2,9 +2,13 @@ use super::*;
 
 /// The line after the inputs, each one `DATA` frame, and whether it is unfinished.
 fn unfinished(inputs: &[&str]) -> bool {
+    unfinished_in(Composer::SHELL, inputs)
+}
+
+fn unfinished_in(composer: Composer, inputs: &[&str]) -> bool {
     let mut line = Line::default();
     for input in inputs {
-        line.typed(input.as_bytes());
+        line.typed(input.as_bytes(), composer);
     }
     line.unfinished()
 }
@@ -27,8 +31,8 @@ fn enter_ctrl_c_and_ctrl_u_end_the_line() {
     for newline in ["\x1b[13;2u", "\x1b\r", "\n", "\x1b[27;2;13~"] {
         assert!(unfinished(&["h", newline]), "{newline:?}");
     }
-    assert!(Line::default().typed(b"echo\r"), "Enter is reported");
-    assert!(!Line::default().typed(b"echo\x03"));
+    assert!(Line::default().typed(b"echo\r", Composer::SHELL), "Enter is reported");
+    assert!(!Line::default().typed(b"echo\x03", Composer::SHELL));
 }
 
 #[test]
@@ -49,12 +53,20 @@ fn backspace_empties_only_a_line_whose_characters_are_all_known() {
 
 #[test]
 fn escape_twice_clears_and_once_does_not() {
-    assert!(unfinished(&["a", "\x1b"]));
-    assert!(!unfinished(&["a", "\x1b", "\x1b"]));
-    assert!(!unfinished(&["a", "\x1b\x1b"]));
-    assert!(unfinished(&["a", "\x1b", "b", "\x1b"]));
+    assert!(unfinished_in(Composer::agent(false, false), &["a", "\x1b"]));
+    assert!(!unfinished_in(Composer::agent(false, false), &["a", "\x1b", "\x1b"]));
+    assert!(!unfinished_in(Composer::agent(false, false), &["a", "\x1b\x1b"]));
+    assert!(unfinished_in(
+        Composer::agent(false, false),
+        &["a", "\x1b", "b", "\x1b"]
+    ));
     // A release between the two presses (kitty) changes nothing.
-    assert!(!unfinished(&["a", "\x1b[27u", "\x1b[27;1:3u", "\x1b[27u"]));
+    assert!(!unfinished_in(
+        Composer::agent(false, false),
+        &["a", "\x1b[27u", "\x1b[27;1:3u", "\x1b[27u"]
+    ));
+    // In a shell the text stays on the line.
+    assert!(unfinished(&["a", "\x1b", "\x1b"]));
 }
 
 #[test]
@@ -138,50 +150,111 @@ fn down_in_an_empty_line_types_nothing() {
     }
 }
 
-/// Completion, an accepted suggestion, history and the like put text into the line that nobody typed: backspaces no
-/// longer say when it is empty, and on an empty line it may not be.
+/// Whether a key on an empty line leaves it unfinished, for a shell and each agent's composer: it does only where it
+/// can put text there.
 #[test]
-fn keys_that_can_put_text_there_leave_the_line_unfinished() {
-    let keys = [
-        "\t",
-        "\x1b[C",
-        "\x1bOC",
-        "\x1b[F",
-        "\x1bOF",
-        "\x1b[4~",
-        "\x1b[1;5C",
-        "\x1b[5~",
-        "\x05",
-        "\x06",
-        "\x0f",
-        "\x12",
-        "\x13",
-        "\x16",
-        "\x18",
-        "\x19",
-        "\x1f",
-        "\x1bf",
-        "\x1b.",
-        "\x1b3",
-        "\x1b<",
-        "\x1bq",
-        "\x1b\t",
-        "\x1b[9u",
-        "\x1b[101;5u",
-        "\x1b[102;3u",
-        "\x1b[9;15;9;1;0;1_",
-        "\x1b[39;77;0;1;256;1_",
-        "\x1b[35;79;0;1;256;1_",
-        "\x1b[70;33;102;1;2;1_",
+fn what_a_key_does_to_an_empty_line_depends_on_what_reads_it() {
+    let composers = [
+        None,
+        Some("claude"),
+        Some("codex"),
+        Some("omp"),
+        Some("pi"),
+        Some("opencode"),
+    ]
+    .map(Composer::of);
+    let (none, all) = ([false; 6], [true; 6]);
+    let shell = [true, false, false, false, false, false];
+    let tab = [true, true, false, true, true, false];
+    let right = [false, true, false, false, false, false];
+    let table: [(&[&str], [bool; 6]); 6] = [
+        // Up, Ctrl+P, Ctrl+R, Ctrl+S, Ctrl+V, Ctrl+Y, Ctrl+_, Alt+V, Alt+Up.
+        (
+            &[
+                "\x1b[A",
+                "\x1bOA",
+                "\x10",
+                "\x12",
+                "\x13",
+                "\x16",
+                "\x19",
+                "\x1f",
+                "\x1bv",
+                "\x1b[1;3A",
+                "\x1b[118;3u",
+            ],
+            all,
+        ),
+        // Tab.
+        (&["\t", "\x1b[9u", "\x1b[9;15;9;1;0;1_"], tab),
+        // Right.
+        (&["\x1b[C", "\x1bOC", "\x1b[1;5C", "\x1b[39;77;0;1;256;1_"], right),
+        // Ctrl+O, Ctrl+X, Page Up and Alt with a letter or a sign.
+        (
+            &[
+                "\x0f",
+                "\x18",
+                "\x1b[5~",
+                "\x1bp",
+                "\x1bf",
+                "\x1b.",
+                "\x1b3",
+                "\x1b<",
+                "\x1b[111;5u",
+                "\x1b[102;3u",
+                "\x1b[33;73;0;1;256;1_",
+                "\x1b[70;33;102;1;2;1_",
+                "\x1b[79;24;15;1;8;1_",
+            ],
+            shell,
+        ),
+        // End, Ctrl+E, Ctrl+F, Down, Page Down.
+        (
+            &[
+                "\x1b[F",
+                "\x1bOF",
+                "\x1b[4~",
+                "\x05",
+                "\x06",
+                "\x1b[B",
+                "\x1b[6~",
+                "\x1b[101;5u",
+                "\x1b[35;79;0;1;256;1_",
+            ],
+            none,
+        ),
+        // Shift+Tab, Alt+Backspace, Alt+D.
+        (&["\x1b[Z", "\x1b\x7f", "\x1bd"], none),
     ];
-    for key in keys {
-        assert!(unfinished(&[key]), "{key:?} on an empty line");
-        assert!(unfinished(&["a", "b", key, "\x7f", "\x7f", "\x7f"]), "{key:?}");
-        assert!(!unfinished(&["a", key, "\r"]), "{key:?} and Enter");
+    for (keys, fills) in table {
+        for key in keys {
+            for (composer, fills) in composers.into_iter().zip(fills) {
+                assert_eq!(
+                    unfinished_in(composer, &[key]),
+                    fills,
+                    "{key:?} on an empty line of {composer:?}"
+                );
+                // Looked at and left: typed and erased behind the key, it is empty as it was.
+                assert_eq!(
+                    unfinished_in(composer, &[key, "a", "\x7f"]),
+                    fills,
+                    "{key:?}, then erased, {composer:?}"
+                );
+                assert!(
+                    !unfinished_in(composer, &["a", key, "\r"]),
+                    "{key:?} and Enter, {composer:?}"
+                );
+            }
+        }
     }
-    // Shift+Tab, Alt+Backspace and Alt+D put nothing there.
-    for key in ["\x1b[Z", "\x1b\x7f", "\x1bd"] {
-        assert!(!unfinished(&[key]), "{key:?}");
+    // With text in the line, a key that can add to it leaves backspaces saying nothing about it, everywhere.
+    for key in [
+        "\t", "\x1b[C", "\x1b[F", "\x05", "\x0f", "\x1b[5~", "\x1bf", "\x1b.", "\x12",
+    ] {
+        for composer in composers {
+            let typed = ["a", "b", key, "\x7f", "\x7f", "\x7f"];
+            assert!(unfinished_in(composer, &typed), "{key:?}, {composer:?}");
+        }
     }
 }
 
@@ -196,4 +269,43 @@ fn enter_behind_a_backslash_goes_on_with_the_line() {
     }
     assert!(!unfinished(&["a\\b", "\r"]), "a backslash in the middle");
     assert!(!unfinished(&["\\", "\r", "x", "\r"]), "the next Enter sends");
+}
+
+/// At a shell's marked prompt Enter may only continue the line: it stays his until a command starts.
+#[test]
+fn enter_at_a_marked_prompt_ends_no_line() {
+    let marked = Composer {
+        keeps: true,
+        ..Composer::SHELL
+    };
+    let mut line = Line::default();
+    assert!(!line.typed(b"echo \"", marked));
+    assert!(line.typed(b"\r", marked), "Enter is reported");
+    assert!(line.unfinished());
+    line.typed(b"\x03", marked);
+    assert!(!line.unfinished());
+}
+
+/// Ctrl+U takes one line of an input that holds several.
+#[test]
+fn ctrl_u_leaves_an_input_of_several_lines_unfinished() {
+    let agent = Composer::agent(false, false);
+    for newline in [
+        "\x1b\r",
+        "\n",
+        "\x1b[13;2u",
+        "\x1b[27;2;13~",
+        "\x1b[200~one\ntwo\x1b[201~",
+    ] {
+        assert!(unfinished_in(agent, &["a", newline, "b", "\x15"]), "{newline:?}");
+        assert!(
+            !unfinished_in(agent, &["a", newline, "b", "\x03"]),
+            "{newline:?} Ctrl+C"
+        );
+        assert!(
+            !unfinished_in(agent, &["a", newline, "b", "\r", "c", "\x15"]),
+            "{newline:?} sent"
+        );
+    }
+    assert!(!unfinished_in(agent, &["a", "\x15"]));
 }

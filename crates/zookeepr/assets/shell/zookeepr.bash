@@ -64,14 +64,22 @@ __zk_precmd() {
 
 # Last prompt command: marks the prompt (A before, B after) around whatever PS1 the user's hooks left.
 __zk_prompt_marks() {
-    local code=$?
+    local code=$? eol
     if [[ $PS1 != "$__zk_ps1_start"* ]]; then
+        # readline draws only the last line again (a resize, Ctrl+C), without A: marked too, it stays prompt and is
+        # not taken for typed input. A prompt a command prints may break inside that command, so it is left as it is.
+        if [[ $PS1 != *'$('* && $PS1 != *'`'* ]]; then
+            for eol in '\n' $'\n'; do
+                [[ $PS1 == *"$eol"* ]] && PS1=${PS1%"$eol"*}$eol$__zk_ps1_last${PS1##*"$eol"}
+            done
+        fi
         PS1=$__zk_ps1_start$PS1$__zk_ps1_end
     fi
     return "$code"
 }
 
 __zk_ps1_start='\[\e]133;A\a\]'
+__zk_ps1_last='\[\e]133;P;k=s\a\]'
 __zk_ps1_end='\[\e]133;B\a\]'
 # C when a command starts running; the expansion also records that one did.
 PS0=${PS0-}$'\e]133;C\a''${__zk_ran:$((__zk_ran=1)):0}'

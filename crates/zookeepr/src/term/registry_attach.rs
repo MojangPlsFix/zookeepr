@@ -15,6 +15,7 @@ use super::super::owner;
 use super::{Entry, Terminals, lock};
 use crate::pty::Size;
 use crate::status;
+use crate::term::line::Composer;
 
 impl Terminals {
     /// `terminal.attach` from connection `conn`: `reply` gets the new stream id first, then the stream's frames
@@ -62,17 +63,17 @@ impl Terminals {
         let session = &entry.session;
         if matches!(frame.kind(), Kind::Data | Kind::Wheel) {
             if session.attached(key).is_some() {
-                let (agent, blocked) = {
+                let (composer, blocked) = {
                     let info = lock(&entry.info);
                     (
-                        info.harness.is_some(),
+                        Composer::of(info.harness.as_deref()),
                         status::shown(&info.status) == Some(Shown::Blocked),
                     )
                 };
                 // Neither keys that answer a question nor the wheel are part of the user's line. A refusal is
                 // reported by the session as `input_rejected`.
                 let not_typed = blocked || frame.kind() == Kind::Wheel;
-                let _ = session.input(key.stream, frame.into_payload(), agent, not_typed);
+                let _ = session.input(key.stream, frame.into_payload(), composer, not_typed);
             }
             return;
         }

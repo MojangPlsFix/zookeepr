@@ -14,6 +14,9 @@ use super::session::Mark;
 use super::waiting::{Commands, Finder};
 use crate::pty::Exit;
 
+/// How long neither a key nor output must have come until an input the screen shows empty is believed.
+pub const QUIET_MS: u64 = 2_000;
+
 /// See the module's doc.
 #[derive(Default)]
 pub struct State {
@@ -23,10 +26,10 @@ pub struct State {
     /// The text `terminal.send` entered last.
     pub sent: String,
     /// The shell marked where its input starts (`OSC 133;B`) since this core watches it: its screen shows what is in
-    /// the line.
+    /// the line. A screen rebuilt from history does not.
     input_marked: bool,
-    /// The user's keys changed the line since it was last sent: text in the marked input area is his.
-    pub(crate) touched: bool,
+    /// When a key of the user's or output came last (daemon wall ms).
+    pub touched_ms: u64,
     finders: Vec<Arc<Mutex<Finder>>>,
 }
 
@@ -40,8 +43,6 @@ pub struct Signals {
     waiting: AtomicUsize,
     /// Messages that wait for the user's line: they are woken by output too, which shows what became of the line.
     holding: AtomicUsize,
-    /// The user typed, and nothing was printed since: the screen may not show his keys yet.
-    unechoed: AtomicBool,
 }
 
 /// While it lives, changes wake the waits, and its text is looked for.
@@ -76,39 +77,36 @@ impl Signals {
         self.has_line(agent) && self.lock().line.unfinished()
     }
 
-    /// The user's keys changed the line.
-    pub(crate) fn typed(&self) {
-        self.unechoed.store(true, Ordering::Release);
-    }
-
-    /// Whether the user's line stands in the way of a message, `state` being this terminal's and `vt` its screen. At a
-    /// prompt the shell marked, the screen is believed over the keys counted: an input area it shows empty (they cannot
-    /// tell what Ctrl+W or Ctrl+K left) holds nothing back, and text there that the user put in (a completion) does.
-    /// No agent's composer is marked so.
-    pub fn line_in_the_way(&self, state: &mut State, vt: &Terminal, agent: bool) -> bool {
-        if !self.has_line(agent) {
+    /// Whether the user's line stands in the way of a message at `now`, `state` being this terminal's and `vt` its
+    /// screen (DECISIONS "The user's line and a command's end"). The keys counted say so, until a marked prompt has
+    /// been left alone for [`QUIET_MS`] and shows an empty input. The screen never begins a line.
+    pub fn line_in_the_way(&self, state: &mut State, vt: &Terminal, agent: bool, now: u64) -> bool {
+        if !self.has_line(agent) || !state.line.unfinished() {
             return false;
         }
-        let counted = state.line.unfinished();
-        let looks = !agent && state.input_marked && state.touched && !self.unechoed.load(Ordering::Acquire);
-        let empty = looks.then(|| vt.prompt_input_empty().ok().flatten()).flatten();
-        match empty {
-            Some(true) if counted => {
-                state.line.clear();
-                state.touched = false;
-                false
-            }
-            Some(false) => true,
-            _ => counted,
+        let quiet = now.saturating_sub(state.touched_ms) >= QUIET_MS;
+        if quiet && !agent && state.input_marked && matches!(vt.prompt_input_empty(), Ok(Some(true))) {
+            state.line.clear();
+            return false;
         }
+        true
     }
 
-    /// Whether the line should be carried to the next core: as [`Signals::line_in_the_way`], and a marked input area
-    /// that shows text is unfinished whatever the keys say (a recalled command, say).
+    /// When a line that stands in the way may be found gone without another key or output: its screen is empty and
+    /// not yet left alone long enough.
+    pub fn line_due(&self, state: &State, vt: &Terminal, agent: bool, now: u64) -> Option<u64> {
+        let due = state.touched_ms.saturating_add(QUIET_MS);
+        (!agent
+            && state.input_marked
+            && state.line.unfinished()
+            && due > now
+            && matches!(vt.prompt_input_empty(), Ok(Some(true))))
+        .then_some(due)
+    }
+
+    /// Whether the line is to be carried to the next core. At a handover nothing has been left alone yet.
     pub fn line_left(&self, vt: &Terminal, agent: bool) -> bool {
-        let mut state = self.lock();
-        let shown = state.input_marked && !agent && matches!(vt.prompt_input_empty(), Ok(Some(false)));
-        shown || self.line_in_the_way(&mut state, vt, agent)
+        self.line_in_the_way(&mut self.lock(), vt, agent, 0)
     }
 
     /// A terminal taken over from an earlier core: `unfinished` as that one left the line; the screen's `vt`, whose rows
@@ -127,23 +125,22 @@ impl Signals {
         }
     }
 
-    /// A shell's mark: a command that ended leaves no line behind (a key a pager read, say).
-    pub(crate) fn mark(&self, mark: Mark) {
+    /// A shell's mark at `now`. A command starting has taken the line.
+    pub(crate) fn mark(&self, mark: Mark, now: u64) {
         let mut state = self.lock();
         state.input_marked |= mark == Mark::InputStart;
-        state.commands.mark(mark);
-        if matches!(mark, Mark::CommandEnd { .. }) {
+        state.commands.mark(mark, now);
+        if mark == Mark::OutputStart {
             state.line.clear();
-            state.touched = false;
         }
     }
 
     /// `bytes` were parsed into `vt`, which the caller holds. Returns whether a waited text appeared.
-    pub(crate) fn output(&self, vt: &Terminal, bytes: &[u8]) -> bool {
+    pub(crate) fn output(&self, vt: &Terminal, bytes: &[u8], now: u64) -> bool {
         if let Ok(full_screen) = vt.is_alt_screen() {
             self.full_screen.store(full_screen, Ordering::Release);
         }
-        self.unechoed.store(false, Ordering::Release);
+        self.lock().touched_ms = now;
         if !self.waited() {
             return false;
         }

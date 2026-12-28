@@ -7,6 +7,7 @@
 //!
 //! Images: both attach a pasted image path (`component/prompt`: `resolvePastedAttachments` in 2, `onPaste` in 1).
 
+use crate::term::line::Composer;
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
@@ -17,6 +18,8 @@ use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "opencode",
+    // Tab changes the agent.
+    composer: Composer::agent(false, false),
     name: "OpenCode",
     app_ids: &["opencode"],
     min_versions: &[Version(1, 15, 0), Version(2, 1, 0)],

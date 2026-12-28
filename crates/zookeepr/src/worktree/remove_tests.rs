@@ -269,8 +269,10 @@ fn dirt_counts_by_the_acceptance_definition() {
 #[test]
 fn delete_branch_safe_d_only() {
     // AC-WTREE-23.
-    let mut io = Fake::new([listed(Some("feat/m"), ""), ok(), count(0), ok(), main_only(), ok()]);
+    // On no remote, yet merged: nothing is said to be kept when git deletes it.
+    let mut io = Fake::new([listed(Some("feat/m"), ""), ok(), count(1), ok(), main_only(), ok()]);
     let r = remove(&mut io, none, target(), &ask(false, true), exited).unwrap();
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
     assert_eq!(io.commands()[5], "branch -d feat/m");
     assert_eq!(io.calls[5].1[4], ROOT);
     assert_eq!(io.timeouts[5], Duration::from_secs(10));
