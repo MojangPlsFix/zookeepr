@@ -1,5 +1,6 @@
 //! The workspace model's requests (projects, worktrees, groups; M1.D11, M2.D1, M2.P8), as [`super::on_msg`] decodes them.
 
+use zookeepr_proto::clone::{CloneCancel, ClonePlan};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::workspace::{
     GroupCreate, GroupRemove, GroupRename, ProjectAdd, ProjectRemove, ProjectRename, ProjectUpdate, WorktreeHide,
@@ -27,6 +28,8 @@ pub enum ProjectOp {
     GroupRename(GroupRename, Caller),
     GroupRemove(GroupRemove, Caller),
     WorktreeBranches(WorktreeBranches),
+    ClonePlan(ClonePlan),
+    CloneCancel(CloneCancel),
 }
 
 impl ProjectOp {
@@ -36,7 +39,10 @@ impl ProjectOp {
     pub fn blocks(&self) -> bool {
         match self {
             ProjectOp::Add(params) => !params.folder,
-            ProjectOp::Remove(_) | ProjectOp::WorktreeList(_) | ProjectOp::WorktreeBranches(_) => true,
+            ProjectOp::Remove(_)
+            | ProjectOp::WorktreeList(_)
+            | ProjectOp::WorktreeBranches(_)
+            | ProjectOp::ClonePlan(_) => true,
             _ => false,
         }
     }

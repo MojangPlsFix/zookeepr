@@ -165,7 +165,7 @@ pub fn version_of(located: &Located, place: &Place, stop: &AtomicBool) -> Option
         env: &place.on_path(located.path()),
         cwd: &place.home,
         timeout: VERSION_TIMEOUT,
-        stop,
+        stop: &|| stop.load(Ordering::Acquire),
         note: None,
     };
     let end = tree::run(&run, &output);
@@ -192,7 +192,7 @@ pub fn run_updater(
         env: &place.env,
         cwd: &place.home,
         timeout: update_timeout(),
-        stop,
+        stop: &|| stop.load(Ordering::Acquire),
         note: Some(note),
     };
     let end = match tree::run(&run, &output) {

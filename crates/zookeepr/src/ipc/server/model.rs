@@ -16,6 +16,7 @@ use super::Shared;
 use super::git::Git;
 use crate::core::dispatch::{StopKind, shutting_down};
 use crate::core::lifecycle::final_state;
+use crate::ipc::clones::Clones;
 use crate::ipc::hub::{ClientId, Hub};
 use crate::model::{Outcome, Service};
 use crate::notes::Shelf;
@@ -33,6 +34,7 @@ impl Shared {
     /// started when this returns, so the hang-up ends it).
     pub(super) fn close_admission(&self) {
         self.hub.close_admission();
+        self.projects.clones.stop();
         self.git.stop();
         self.terminals.close_starts();
         self.resumer.close();
@@ -89,6 +91,8 @@ pub(crate) struct Model {
     closed: Mutex<ClosedLimits>,
     /// The notes on the worktrees' changes, which go with their worktree.
     pub(crate) notes: Shelf,
+    /// The clones that become projects.
+    pub(crate) clones: Clones,
 }
 
 #[derive(Default)]
@@ -108,6 +112,7 @@ impl Model {
             git,
             closed: Mutex::default(),
             notes: Shelf::default(),
+            clones: Clones::default(),
         }
     }
 
@@ -232,6 +237,11 @@ impl super::Server {
     /// Takes the notes of `notes.json` in the state directory `state`, and keeps them there.
     pub fn attach_notes(&self, env: &Env, state: &Path) {
         self.shared.projects.notes.open(env, &state.join(crate::notes::FILE));
+    }
+
+    /// Takes `clones.json` there, and what the core before this one left of its clones goes.
+    pub fn attach_clones(&self, env: &Env, state: &Path) {
+        Clones::open(&self.shared, env, state);
     }
 }
 

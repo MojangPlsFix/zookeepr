@@ -627,6 +627,7 @@ impl Server {
         self.shared.usage.stop();
         self.shared.usage.flush();
         self.shared.updates.close();
+        self.shared.projects.clones.close();
         self.shared.terminals.close_starts();
         self.shared.resumer.close();
         // A server dropped without a daemon drain (tests) still leaves no program running.

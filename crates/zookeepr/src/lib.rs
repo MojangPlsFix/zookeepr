@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod changes;
 pub mod cli;
+pub mod clone;
 pub mod core;
 pub mod env;
 pub mod errors;

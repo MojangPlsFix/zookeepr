@@ -10,6 +10,7 @@ use zookeepr_proto::workspace::{ProjectAdd, ProjectRemoved};
 use crate::core::app;
 use crate::core::dispatch::{ProjectOp, aged, aged_one, result};
 use crate::git::resolve;
+use crate::ipc::clones;
 use crate::ipc::server::{CLOSE_WAIT, Shared};
 use crate::model::{Choices, Outcome};
 use crate::term::{ExitWait, control};
@@ -22,24 +23,27 @@ fn added(
     done: Result<Outcome<ProjectView>, ErrorBody>,
     shared: &Shared,
 ) -> Response {
-    let done = match done {
-        Ok(done) => done,
-        Err(err) => return result::<Value>(request, Err(err)),
-    };
-    let focused = params.focus
+    result(request, done.and_then(|done| shown(done, params.focus, shared)))
+}
+
+/// An added project as its requester gets it. The next clone is offered beside it.
+pub(crate) fn shown(done: Outcome<ProjectView>, focus: bool, shared: &Shared) -> Result<Value, ErrorBody> {
+    shared
+        .projects
+        .clones
+        .journal
+        .note_added(done.value.project.root.as_str());
+    let focused = focus
         && shared.hub.ask_focus(&app::focus_requested(
             &shared.info.env.id,
             Some(done.value.project.id.clone()),
             None,
             None,
         ));
-    let value = serde_json::to_value(&done.value)
-        .map(|mut value| {
-            value["focused"] = Value::Bool(focused);
-            value
-        })
-        .map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()));
-    result(request, value)
+    let mut value =
+        serde_json::to_value(&done.value).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
+    value["focused"] = Value::Bool(focused);
+    Ok(value)
 }
 
 /// Performs a `project.*` request on the workspace model; its events are published before the reply, so a
@@ -58,6 +62,11 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
                 shared,
             );
         }
+    }
+    match &op {
+        ProjectOp::ClonePlan(params) => return result(request, clones::plan(shared, params)),
+        ProjectOp::CloneCancel(params) => return result(request, Ok(shared.projects.clones.cancel(params))),
+        _ => {}
     }
     let selector = match &op {
         ProjectOp::WorktreeUpdate(params, caller) => Some((&params.id, caller)),
@@ -195,6 +204,8 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
             .project_or_caller(&params.project, &caller)
             .and_then(|project| model.remove_group(&project, &params.group))
             .map(|done| (Ok(serde_json::json!({"removed": true})), done.events)),
+        // Answered above.
+        ProjectOp::ClonePlan(_) | ProjectOp::CloneCancel(_) => return result(request, Ok(Value::Null)),
         ProjectOp::WorktreeBranches(params) => {
             // Git runs with no model lock held.
             drop(guard);

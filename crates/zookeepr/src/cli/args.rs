@@ -11,6 +11,7 @@ use std::path::Path;
 use clap::builder::PossibleValuesParser;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
+use zookeepr_proto::clone::{CloneStart, PROJECT_CLONE, PROJECT_CLONE_CANCEL};
 use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
 use zookeepr_proto::msg::TERMINAL_NEW;
@@ -53,7 +54,7 @@ pub struct Cli {
 pub enum Noun {
     /// The core, the caller's terminal context and recent long operations.
     Status,
-    /// Projects: add, list, remove, rename.
+    /// Projects: add, clone, list, remove, rename.
     #[command(subcommand)]
     Project(ProjectCmd),
     /// Worktrees of a project.
@@ -124,6 +125,20 @@ pub enum ProjectCmd {
         #[arg(long)]
         focus: bool,
     },
+    /// Clone a Git repository and add it; waits until it is done, however long that takes. The answer is that of `add`, with
+    /// `cloned`: false when a checkout of it was there already.
+    Clone {
+        /// https://…, ssh://…, git@host:owner/repo or github.com/owner/repo, without a password or token.
+        address: String,
+        /// The folder it becomes, or with a `/` at the end the one it goes into. Without it: beside the project added last,
+        /// else in the home folder.
+        path: Option<String>,
+        /// Show the project in the app.
+        #[arg(long)]
+        focus: bool,
+    },
+    /// Stop a clone; `status` lists its op.
+    CloneCancel { op: String },
     /// List projects in user order.
     List,
     /// Forget a project; nothing on disk changes.
@@ -623,6 +638,18 @@ fn project(cmd: ProjectCmd, cwd: &Path) -> Plan {
                 focus,
             }),
         ),
+        ProjectCmd::Clone { address, path, focus } => {
+            let path = path.map(|typed| {
+                let mut path = absolute(cwd, &typed);
+                let parent = typed.ends_with(std::path::is_separator);
+                if parent && !path.ends_with(std::path::is_separator) {
+                    path.push(std::path::MAIN_SEPARATOR);
+                }
+                path
+            });
+            wire(PROJECT_CLONE, to_value(&CloneStart { address, path, focus }))
+        }
+        ProjectCmd::CloneCancel { op } => wire(PROJECT_CLONE_CANCEL, json!({"op": op})),
         ProjectCmd::List => wire(PROJECT_LIST, json!({})),
         ProjectCmd::Remove { project, force } => wire(PROJECT_REMOVE, to_value(&ProjectRemove { id: project, force })),
         ProjectCmd::Move { project, order } => wire(PROJECT_UPDATE, json!({"id": project, "order": order})),

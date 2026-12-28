@@ -140,6 +140,8 @@ impl Resumer {
         let waiting = Waiting {
             resuming: sched.resuming(),
             updates: rounds.shown(|harness| sched.parked(harness)),
+            // Told by others.
+            ..Waiting::default()
         };
         if self.hub.set_waiting(waiting) || announce {
             self.hub.publish_core(&self.info);

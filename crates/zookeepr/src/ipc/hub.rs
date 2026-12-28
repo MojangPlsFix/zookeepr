@@ -577,8 +577,9 @@ impl Hub {
 
     /// Sets the sessions that are not there yet; the terminals waiting to be resumed are the pending work idle exit and `restart_if_idle` see
     /// (from the resume plan on; before it, the lost records the daemon started with). Returns whether they changed.
-    pub(crate) fn set_waiting(&self, waiting: Waiting) -> bool {
+    pub(crate) fn set_waiting(&self, mut waiting: Waiting) -> bool {
         let mut reg = self.lock();
+        waiting.clones.clone_from(&reg.waiting.clones);
         let pending = u32::try_from(waiting.resuming.len()).unwrap_or(u32::MAX);
         if reg.gate.set_pending(pending) {
             reg.retime();

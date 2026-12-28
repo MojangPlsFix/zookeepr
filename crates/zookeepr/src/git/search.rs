@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::env::probe::on_windows_drive;
+use crate::env::probe::{GIT_VARS, on_windows_drive};
 use crate::env::{Probe, sys};
 use crate::exec::{ExecError, ExecOutput, ExecRequest};
 
@@ -56,6 +56,15 @@ impl Search {
             own.as_deref(),
             self.windows.as_deref(),
         )
+    }
+
+    /// What the user's login shell sets of [`GIT_VARS`], which his git in a terminal has too. Waits for that shell.
+    pub fn login_vars(&self) -> Vec<(&'static str, &str)> {
+        let probe = self.probe.as_deref();
+        let vars = GIT_VARS
+            .iter()
+            .filter_map(|name| Some((*name, probe?.login_var(name)?)));
+        vars.collect()
     }
 
     /// Whether a git runs without waiting for the login shell: that has answered, or the core finds one itself.

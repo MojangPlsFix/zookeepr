@@ -77,6 +77,24 @@ fn project_verbs_map_to_their_requests() {
         wired(&["project", "add", &srv("repo")]),
         ("project.add", json!({"path":srv("repo"),"folder":false,"focus":false}))
     );
+    assert_eq!(
+        wired(&["project", "clone", "github.com/o/zoo"]),
+        ("project.clone", json!({"address":"github.com/o/zoo","focus":false}))
+    );
+    let sep = std::path::MAIN_SEPARATOR;
+    for (typed, path) in [("app", under("app")), ("work/", format!("{}{sep}", under("work")))] {
+        assert_eq!(
+            wired(&["project", "clone", "git@h.example:zoo", typed, "--focus"]),
+            (
+                "project.clone",
+                json!({"address":"git@h.example:zoo","path":path,"focus":true})
+            )
+        );
+    }
+    assert_eq!(
+        wired(&["project", "clone-cancel", "op_1"]),
+        ("project.clone_cancel", json!({"op":"op_1"}))
+    );
     assert_eq!(wired(&["project", "list"]), ("project.list", json!({})));
     assert_eq!(
         wired(&["project", "remove", "p_1"]),

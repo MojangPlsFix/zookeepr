@@ -24,6 +24,7 @@ must_include = [
   "crates/zookeepr/src/changes/patch.rs",
   "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
   "crates/zookeepr/src/changes/ends.rs",
+  "crates/zookeepr/src/clone/**/*.rs",     # where a clone goes, what git's failure means, what is cleaned up
   "crates/zookeepr/src/notes/book.rs",
   "crates/zookeepr/src/notes/place.rs",
   "crates/zookeepr/src/notes/message.rs",
@@ -89,6 +90,8 @@ must_exclude = [
   "crates/zookeepr/src/errors/mod.rs",     # IO shell: the log layer, the daemon's service; decisions live in zookeepr-proto
   "crates/zookeepr/src/ipc/client.rs",
   "crates/zookeepr/src/ipc/term_ops.rs",  # IO shell: selector lookups and the timed Enter; decisions in term/control.rs
+  "crates/zookeepr/src/ipc/clones.rs",    # IO shell: the clones that run, their git and its thread; decisions in clone/
+  "crates/zookeepr/src/clone/sys.rs",     # IO shell: a clone's folders, its git, clones.json; rules in clone/
   "crates/zookeepr/src/ipc/agent_ops.rs", # IO shell: `agent.spawn` placement and prompt file read; decisions in agent/
   "crates/zookeepr/src/ipc/clock.rs",
   "crates/zookeepr/src/ipc/conn.rs",

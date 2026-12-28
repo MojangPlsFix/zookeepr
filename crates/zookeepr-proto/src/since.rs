@@ -3,6 +3,7 @@
 //! or frame kind of the app's gets its line here; `zookeepr/tests/going_back.rs` holds the lines against the released
 //! core.
 
+use crate::clone::{PROJECT_CLONE, PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN};
 use crate::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use crate::files::{CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_LIST, FILES_READ};
 use crate::notes::{
@@ -33,6 +34,9 @@ pub const METHODS: &[(&str, &str)] = &[
     (TERMINAL_CLOSED, TERMINAL_CLOSED),
     (TERMINAL_REOPEN, TERMINAL_CLOSED),
     (TERMINAL_LINE_EMPTY, TERMINAL_LINE_EMPTY),
+    (PROJECT_CLONE, PROJECT_CLONE),
+    (PROJECT_CLONE_PLAN, PROJECT_CLONE),
+    (PROJECT_CLONE_CANCEL, PROJECT_CLONE),
 ];
 
 /// The feature a core must list before `method` is sent to it.

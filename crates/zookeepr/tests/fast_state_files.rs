@@ -10,6 +10,7 @@ use serde_json::Value;
 use zookeepr::agent::hooks::owners;
 use zookeepr::agent::setup;
 use zookeepr::agent::update::store::{self as answers, VersionsFile};
+use zookeepr::clone::journal;
 use zookeepr::core::startup::{CORE_VERSION, CoreRecord};
 use zookeepr::errors::Files;
 use zookeepr::ipc::holder;
@@ -159,6 +160,11 @@ fn next_write(file: StateFile, old: &[u8]) -> Vec<u8> {
             dir.put(tabs_file::FILE, old);
             let service = open_workspace(path).expect("opens");
             to_bytes(&Tabs::of(service.workspace())).unwrap()
+        }
+        StateFile::Clones => {
+            let path = dir.put(journal::FILE, old);
+            let loaded = load::<journal::Book>(&Env::system(), &path, &journal::SCHEMA).unwrap();
+            to_bytes(&loaded.value.expect("clones")).unwrap()
         }
         StateFile::Ui | StateFile::EnvSnapshot => unreachable!("the app's"),
     }

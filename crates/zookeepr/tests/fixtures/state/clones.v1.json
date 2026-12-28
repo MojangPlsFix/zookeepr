@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "added": "/home/u/projects/app",
+  "clones": [
+    {
+      "work": "/home/u/new/projects/.zookeepr-clone-1a2b3c4d",
+      "target": "/home/u/new/projects/zoo",
+      "made": [
+        "/home/u/new",
+        "/home/u/new/projects"
+      ],
+      "process": {
+        "pid": 4242,
+        "start": 987654,
+        "boot": "0f2c3b1a-1111-2222-3333-444455556666"
+      }
+    },
+    {
+      "work": "/home/u/projects/empty/.zookeepr-clone-0000000f",
+      "target": "/home/u/projects/empty",
+      "filling": true
+    }
+  ]
+}

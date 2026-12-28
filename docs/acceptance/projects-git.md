@@ -394,6 +394,41 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** user 2026-12-27; D37
 - **Milestone:** M5
 
+#### AC-PROJ-37 · What is the address of a repository
+- **Statement:** `https://`, `http://` and `ssh://` addresses and `user@host:path` are addresses; so are `host/owner/repo` without a scheme on github.com, gitlab.com, bitbucket.org and codeberg.org, a `git clone <address>`, and a page in a repository of these four, which is cut to the repository (on GitLab in groups of any depth, up to `/-/`). `owner/repo`, `~/x`, `C:\x`, `C:/x` and `\\wsl.localhost\…` are folders. Any other scheme or transport helper (`file://`, `ext::`), a host or user that begins with `-`, and an address with a password or a token are refused, the last without repeating it in the answer, the log or an event. The core decides, whatever the app thought.
+- **Verify:** unit · integration
+- **Test:** `crates/zookeepr-proto/src/repo_address.rs`; `crates/zookeepr/tests/project_clone.rs::what_is_no_address_of_a_repository_is_refused_and_a_secret_is_nowhere`
+- **Source:** user 2026-12-28; D51
+- **Milestone:** M5
+
+#### AC-PROJ-38 · Where a clone goes
+- **Statement:** Without a path, `project.clone_plan` and `project.clone` take the folder that holds the project added last, whatever its place in the list, else the home folder. The clone is named as git names it, spaces and umlauts included. When something is there, a checkout of the same repository (over whichever protocol) is `exists` and only added (`cloned: false`); an empty folder is filled; for anything else it is the next free name (`zoo-2`). A path that was given is taken as it is or refused (`path_exists`). The finished clone, an empty repository too, is added as `project add` adds it.
+- **Verify:** integration · unit
+- **Test:** `crates/zookeepr/tests/project_clone.rs::{a_repository_is_cloned_beside_the_project_added_last, an_empty_repository_is_a_project_too, a_folder_that_was_there_is_filled_or_left_alone}`; `crates/zookeepr/src/clone/target.rs`
+- **Source:** user 2026-12-28
+- **Milestone:** M5
+
+#### AC-PROJ-39 · A clone signs in with what git has
+- **Statement:** When an `http(s)` address wants a sign-in that git does not have, the same repository is tried over SSH; `origin` is then the address that worked. `ssh` runs with `BatchMode=yes` and no word about host keys, so an unknown host fails; a `core.sshCommand` (also one that counts for that folder or address only), `GIT_SSH_COMMAND` or `GIT_SSH` of the user's, in his login shell too, runs unchanged instead. When both fail the answer is one sentence (`needs_user`); git's own words are in the log only. Git may use only `https`, `ssh` and, for an `http` address, `http`, after a redirect too; it fetches no submodules, and the address stands behind `--`.
+- **Verify:** integration · unit
+- **Test:** `crates/zookeepr/tests/project_clone.rs::ssh::{a_private_repository_is_cloned_over_ssh_by_itself, when_both_ways_fail_one_sentence_says_so, the_users_own_ssh_is_respected}`; `crates/zookeepr/tests/project_clone.rs::submodules_are_not_fetched`; `crates/zookeepr/src/clone/{git,failure}.rs`
+- **Source:** user 2026-12-28; D34, D51
+- **Milestone:** M5
+
+#### AC-PROJ-40 · A clone that ends early leaves nothing
+- **Statement:** Git works in a folder of the clone's own (`.zookeepr-clone-<8 hex>` beside the target, or in it when it is an empty folder), which becomes the target only when git is done. A cancel, a failure, a stop or restart of the core (which waits at most 3 s) ends git with all it started and deletes that folder and the folders made for it, and nothing that was there before. After a core that was killed the next one does so, by `clones.json`.
+- **Verify:** integration · unit
+- **Test:** `crates/zookeepr/tests/project_clone.rs::{a_clone_is_cancelled_with_everything_it_began, a_restart_ends_a_clone_and_a_silent_one_waits_for_it, the_next_core_cleans_up_after_one_that_was_killed, a_folder_that_was_there_is_filled_or_left_alone}`; `crates/zookeepr/src/clone/sys_tests.rs`
+- **Source:** user 2026-12-28
+- **Milestone:** M5
+
+#### AC-PROJ-41 · One clone per target, and no silent one
+- **Statement:** The same clone asked for twice is one, and both requests get its end; another repository to that target is refused (`conflict`). A clone has no total limit, but one from which nothing came for 5 minutes ends with a sentence (`timeout`); before the server's first word that is 15. A running clone is pending work: `core restart --if-idle` answers `busy`. The `core` event and the snapshot tell every window of the clones a window asked for; one that failed while there was none is told to the next, once.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/project_clone.rs::{one_target_has_one_clone, a_silent_server_ends_the_clone_after_minutes, a_window_that_comes_later_is_told, a_failure_waits_for_the_next_window_once}`
+- **Source:** user 2026-12-28; D11
+- **Milestone:** M5
+
 ---
 
 ## GIT — git CLI, parsing, refresh
@@ -427,7 +462,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M1
 
 #### AC-GIT-04 · Concurrency limits
-- **Statement:** With `SHIM_GATE`, 5 projects are refreshed at once. The shim log shows at most 2 git processes alive at any moment (overlapping `start_ns`..`end_ns` intervals), and all 5 refreshes complete after the gate is released. Two mutations in the **same** project never overlap. Mutations in different projects may overlap, but the total stays ≤ 2. Beside these, at most 2 more read what somebody looks at and waits for: the files and changes of a worktree, its line count's questions and the status of AC-GIT-33.
+- **Statement:** With `SHIM_GATE`, 5 projects are refreshed at once. The shim log shows at most 2 git processes alive at any moment (overlapping `start_ns`..`end_ns` intervals), and all 5 refreshes complete after the gate is released. Two mutations in the **same** project never overlap. Mutations in different projects may overlap, but the total stays ≤ 2. Beside these, at most 2 more read what somebody looks at and waits for: the files and changes of a worktree, its line count's questions and the status of AC-GIT-33. A clone (AC-PROJ-40) runs beside all of these.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/concurrent_cli.rs::sixteen_clients_mix_reads_and_mutations`; `crates/zookeepr/tests/worktree_create.rs::concurrent_creates_serialized_and_idempotent` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D15 (small worker pool); PLAN §Git command table ("≤ 2 concurrent git processes, 1 mutation per project at a time")

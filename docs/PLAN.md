@@ -503,6 +503,9 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `app.answer` | `{ask, ok\|err}` → ok: the answer to `app.asked`, only from the app connection that was asked | app |
 | `fs.complete` | `{prefix}` → `[path]`: the folders matching the text as typed; `~`, `~/…`, a relative path and an empty prefix start at the environment's home, and the answers keep the typed spelling (`~/src` → `~/src/app`); UNC prefixes are refused | palette add-project prompt |
 | `project.add` / `project.list` / `project.remove` / `project.rename` / `project.update` | see CLI; `rename` accepts optional name, icon and color; `update` = order | CLI, app |
+| `project.clone_plan` | `{address, path?}` → `{address, name, path, exists?}`: where a clone would go, a folder that is not there or empty; `exists`: a checkout of that repository is there. Nothing is cloned. A core that takes the three `project.clone*` lists `project.clone` in `welcome.features` | app Add project step |
+| `project.clone` | `{address, path?, focus?}` → `op`, then the `project.add` answer with `cloned` (false: the checkout was there). The same clone asked for again waits for the one that runs | app, `project clone` |
+| `project.clone_cancel` | `{op}` → `{cancelled}`; the clone's end is an `err` with `detail: "cancelled"` | app Cancel, `project clone-cancel` |
 | `worktree.list` / `worktree.current` / `worktree.create` / `worktree.rename` / `worktree.move` / `worktree.remove` / `worktree.update` | see CLI; `update` = order (`worktree move --order`, app) | CLI, app |
 | `worktree.branches` | `{project}` → `{base, branches:[{name, remote, worktree?, upstream?, ahead, behind, committed_ms?}]}`: local then `origin` branches, newest first; `base` is the default base a new branch starts at (no fetch) | app new-worktree step (D33a) |
 | `group.create` / `group.rename` / `group.remove` | see CLI; `create` and `rename` accept icon and color; `rename` accepts optional name | CLI, app |
@@ -545,7 +548,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `op.done` | `{op, ok\|err}` | final result of a long operation |
 | `usage.changed` | `{env, readings}` | only on change (1 % rounding) |
 | `notes` | `{worktree}`: its notes changed; read them with `changes.notes` | to apps |
-| `core` | `{safe_mode, resuming:[ids], persistence, warnings, updates?:[{harness, name, round, phase:"checking"\|"asking"\|"waiting"\|"updating"\|"failed", from?, to?, sessions?, waiting_for?:[{terminal, title, busy?, returns?, empty?, in_shell?}], error?}]}`; `updates`: the harnesses updated together with their sessions | banners; `Update agents before they resume?`; Agents page |
+| `core` | `{safe_mode, resuming:[ids], persistence, warnings, updates?:[{harness, name, round, phase:"checking"\|"asking"\|"waiting"\|"updating"\|"failed", from?, to?, sessions?, waiting_for?:[{terminal, title, busy?, returns?, empty?, in_shell?}], error?}], clones?:[{op, name, address, path, step:"connecting"\|"receiving"\|"unpacking"\|"writing", percent?, error?}]}`; `updates`: the harnesses updated together with their sessions; `clones`: those a window asked for | banners; `Update agents before they resume?`; Agents page |
 
 ### Errors and backpressure
 
@@ -944,6 +947,8 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 |---|---|---|---|
 | `status` | — | `{core:{running, build, proto, pid, env, started_ms, start_class, safe_mode, live_terminals, persistence, app_attached, warnings}, caller:{terminal?, worktree?, project?}, app:{visible_terminal?, focused}?, ops:[{op, method, state, result?}]}` (`app` from the attached app's `app.view`; `ops` = long operations of the last 10 min) | — |
 | `project add <path>` | `[--name N] [--folder] [--focus]`; the CLI sends an absolute path (relative to its cwd), the app sends the Add project text as typed and the daemon reads it as a shell would: `~`, `~/…`, a relative path and an empty text start at the environment's home, a Windows daemon also takes `C:\…` and `/`, a Linux or WSL daemon only Linux paths | `Project {id, name, env, root, kind, default_branch?}`; idempotent on root; path inside a linked worktree resolves to main; without a usable git a folder project with `waits_for` | `not_a_repo` (hint `--folder`), `path_not_found` |
+| `project clone <address> [<path>]` | `[--focus]`; the path is the clone's folder, or with a separator at its end the one it goes into; without it the core offers one (DECISIONS "Clone in Add project"). Waits without a limit of its own | as `project add`, with `cloned` | `bad_request` (no address, or one with a password), `path_exists`, `conflict` (another clone goes there), `needs_user` (sign-in), `not_connected`, `git_missing`, `git_failed`, `timeout` (silent for minutes) |
+| `project clone-cancel <op>` | — | `{cancelled}` | — |
 | `project list` | — | `[Project]` in user order | — |
 | `project remove <project>` | `[--force]` | `{removed, terminals_closed:[t]}`; forgets only, no disk changes | `project_not_found`, `busy` (agents working, needs `--force`) |
 | `project rename <project> [<name>]` | `[--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated project alias and/or icon and colour | `project_not_found`, `invalid_name` |
@@ -1263,6 +1268,7 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
 | `notes.json` (+`.bak`) | 1 | core → next core | starts without notes, keeps new ones in memory and never writes the file | ladder |
 | `tabs.json` (+`.bak`) | 1 | core → next core | starts without closed tabs and typed options and never writes the file | ladder |
+| `clones.json` (+`.bak`) | 1 | core → next core | clones all the same, keeps its notes in memory and never writes the file | ladder |
 | `ui.json` (+`.bak`) | 3 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 

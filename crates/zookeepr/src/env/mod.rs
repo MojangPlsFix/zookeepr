@@ -24,7 +24,7 @@ pub struct Probe {
     login: Mutex<Option<Pending>>,
     /// PATH reported by the login shell; `None` if it failed or timed out.
     login_path: OnceLock<Option<String>>,
-    /// The harness config variables the login shell reported ([`probe::VARS`]), set with `login_path`.
+    /// The variables the login shell reported ([`probe::vars`]), set with `login_path`.
     login_vars: OnceLock<Vec<(String, String)>>,
 }
 
@@ -92,7 +92,7 @@ impl Probe {
             .as_deref()
     }
 
-    /// The login environment's value of `name`, one of [`probe::VARS`] (waits for the login shell like
+    /// The login environment's value of `name`, one of [`probe::vars`] (waits for the login shell like
     /// [`Probe::login_path`]); `None` when it is unset or the probe failed.
     pub fn login_var(&self, name: &str) -> Option<&str> {
         self.login_path();

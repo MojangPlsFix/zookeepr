@@ -8,6 +8,7 @@
 //! `core status|stop|restart`;
 //! `core_file` is the running daemon's `core.json` (pushed settings and display facts, the clean-exit mark);
 //! `keeper` launches a WSL daemon's Windows-side keeper and `keepalive` is that keeper (`core keepalive`).
+//! `clones` runs `project.clone`.
 //! `linger` keeps a server's core and its terminals from ending with their login (`core.linger`).
 //! `ending` asks the system whether it or the login ends.
 //! `holder` is the PTY holder (`core holder`) that keeps every terminal running across core restarts, and the
@@ -21,6 +22,7 @@ pub mod bridge;
 pub mod bridge_plan;
 pub mod client;
 pub mod clock;
+pub(crate) mod clones;
 mod conn;
 pub mod core_file;
 pub mod daemon;

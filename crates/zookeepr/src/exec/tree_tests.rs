@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 
@@ -13,7 +14,7 @@ fn go(script: &str, timeout: Duration, stop: &AtomicBool) -> (Result<End, ExecEr
         env: &env,
         cwd: Path::new("/"),
         timeout,
-        stop,
+        stop: &|| stop.load(Ordering::Acquire),
         note: None,
     };
     let end = run(&tree, &output);
@@ -77,7 +78,7 @@ fn a_program_that_cannot_start_is_an_error() {
             env: &[],
             cwd: Path::new("/"),
             timeout: LONG,
-            stop: &stop,
+            stop: &|| stop.load(Ordering::Acquire),
             note: None,
         };
         assert!(matches!(
@@ -103,7 +104,7 @@ fn a_noted_program_starts_only_after_its_note() {
             env: &[],
             cwd: Path::new("/"),
             timeout: LONG,
-            stop: &stop,
+            stop: &|| stop.load(Ordering::Acquire),
             note: Some(note),
         };
         let end = run(&tree, &output);
