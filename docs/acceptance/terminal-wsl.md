@@ -1011,6 +1011,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D7, D10; DECISIONS 2026-12-24 (Windows programs of WSL terminals)
 - **Milestone:** M5
 
+#### AC-WSL-61 · `zookeepr` is a command in every terminal of the distro
+- **Statement:** `check` and `deploy` link `~/.local/bin/zookeepr` to `~/.local/share/zookeepr/bin/zookeepr` where `~/.local/bin` exists; `deploy` also makes the folder where the login shell's `PATH` names it. A file, a folder or a link of any other kind with that name, a dangling one too, stays as it is; nothing is linked beside a zookeepr installed in the distro itself or by an isolated instance; and a link that cannot be made fails no deploy. `install.ps1 -Uninstall`, with and without `-Purge`, takes this link away and nothing else of that name; one that leads to a zookeepr of the distro's own stays.
+- **Verify:** integration (secondary: wsl, automatable)
+- **Test:** `crates/zookeepr-app/tests/int_wsl_deploy.rs::every_terminal_finds_the_command`; `crates/zookeepr-app/tests/ssh_scripts.rs::an_uninstall_takes_the_command_out_of_a_distro`
+- **Source:** user 2026-12-28; D54
+- **Milestone:** M5
+
 ---
 
 ## SHELL
@@ -1268,6 +1275,7 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 | `crates/zookeepr/tests/bridge.rs` | AC-WSL-33, 34, 35 | M1.W3 / M1.X4 |
 | `crates/zookeepr/tests/wsl_keepalive.rs` | AC-WSL-37 – 42 (AC-WSL-58 with M3.A1) | M1.W4 |
 | `crates/zookeepr/src/ipc/launch/detach_tests.rs` | AC-WSL-60 | alpha 5 |
+| `crates/zookeepr-app/tests/int_wsl_deploy.rs`, `crates/zookeepr-app/tests/ssh_scripts.rs` | AC-WSL-61 | alpha 8 |
 | `crates/zookeepr/benches/idle_processes.rs` | AC-WSL-44 | M1.X2; M5.X5 |
 | `crates/zookeepr/tests/env_probe.rs`, `crates/zookeepr/src/env/probe.rs` (unit tests) | AC-WSL-46, 47 | M1.W6 |
 | `crates/zookeepr-app/tests/wsl_paths.rs` | AC-WSL-48, 49, 50 | M1.W5 |

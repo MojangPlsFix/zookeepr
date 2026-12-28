@@ -515,7 +515,8 @@ if ((global)); then
 fi
 
 note "installed to $dest ($("$dest/bin/zookeepr" --version 2>/dev/null | head -n1 || true))"
-((global)) || note "zookeepr is not on your PATH (it is inside zookeepr's own terminals); --global links it into $bindir"
+((global)) || [[ $(readlink "$bindir/zookeepr") == "$dest/bin/zookeepr" ]] ||
+    note "zookeepr is not on your PATH (it is inside zookeepr's own terminals); --global links it into $bindir"
 if app_runs; then
     note "zookeepr is running: quit and start it again to use the new version"
 elif [[ -n $lacks ]]; then
