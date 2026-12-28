@@ -166,6 +166,23 @@ mod tests {
         assert_eq!(shows.asked(true, here, 10 + SHOW_EVERY_MS), Asked::Show);
     }
 
+    /// One tab waits for the user to stop typing. A server's that would only be marked does not take that place from a tab
+    /// of this computer; asking whether it may wait shows nothing.
+    #[test]
+    fn a_server_waits_for_the_front_only_where_it_would_be_shown() {
+        let at = |selected, covered| Place { selected, covered };
+        let here = at(true, false);
+        let mut shows = Shows::default();
+        for place in [here, at(false, false), at(true, true)] {
+            assert!(shows.may_wait(false, place, 0), "this computer's own: {place:?}");
+            assert_eq!(shows.may_wait(true, place, 0), place == here, "a server's: {place:?}");
+        }
+        assert_eq!(shows.asked(true, here, 0), Asked::Show);
+        assert!(!shows.may_wait(true, here, SHOW_EVERY_MS - 1));
+        assert!(shows.may_wait(true, here, SHOW_EVERY_MS));
+        assert!(shows.may_wait(false, here, 1));
+    }
+
     #[test]
     fn nothing_a_server_tells_happened_after_now() {
         for key in [
