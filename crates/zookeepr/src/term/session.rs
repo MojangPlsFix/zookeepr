@@ -562,7 +562,9 @@ impl Session {
             keeps: composer.shell && state.commands.shell_reads(),
             ..composer
         };
-        let submitted = !answering && signals.has_line(!composer.shell) && line.typed(&bytes, composer);
+        let submitted = (!answering && signals.has_line(!composer.shell))
+            .then(|| line.typed(&bytes, composer))
+            .flatten();
         let admitted = self.send(bytes);
         let mut emptied = false;
         if admitted.is_ok() {
@@ -571,8 +573,8 @@ impl Session {
             }
             emptied = state.line.unfinished() && !line.unfinished();
             state.line = line;
-            if submitted {
-                state.commands.submitted(now);
+            if let Some(text) = submitted {
+                state.commands.submitted(now, text);
             }
         }
         drop(state);
