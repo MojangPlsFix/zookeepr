@@ -799,7 +799,8 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - In a bash whose `PROMPT_COMMAND` is set as text again after the integration (`source ~/.bashrc`), only `C` still comes: a
     `terminal wait` there ends with its timeout.
   - A prompt that draws itself every second is never quiet: a message waits there until he runs something or clicks.
-  - A message typed into an agent whose composer zookeepr does not know has no `taken`.
+  - A message typed into an agent whose composer zookeepr does not know has no `taken`. The user's own comments are refused
+    there once he typed something, also when he cleared it, until that agent begins a turn: no message waits, so there is no click.
   - The number in the strip can lag behind the list by up to 20 s after changes made outside, and the list shows a file as staged for some seconds
     after a `git reset` elsewhere: nothing watches the files, both are looked at again.
   - `Add server` shows the server in the rail before its checks have passed; Cancel takes it out again.

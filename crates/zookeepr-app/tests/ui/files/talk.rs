@@ -165,6 +165,7 @@ fn comments_go_to_an_agent_and_come_from_it() {
     let home = Home::new();
     home.fake_claude_launch(
         "print up\nemit raw \\x1b[?2004h\nemit 7501 state=blocked app=claude msg=Allow\nwait input go\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\n\
+         wait input half\\r\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\nprint sent\n\
          wait input my words\nprint taken\nwait input zookeepr changes note\nprint asked\nwait ctl\n",
     );
     let mut repo = Repo::start_in(home, true);
@@ -218,7 +219,10 @@ fn comments_go_to_an_agent_and_come_from_it() {
     let told = |a: &mut App| a.read(|r, _| r.notice().map(|notice| notice.text.clone()));
     let typing = "You have started typing in this agent. Send or clear that first.";
     repo.wait("the refusal", |a| told(a).as_deref() == Some(typing));
-    repo.app.driver.keys("escape ctrl-u").click("tabs.page");
+    repo.app.driver.keys("escape enter");
+    repo.app
+        .wait("his line sent", |a| a.screen().is_some_and(|s| s.contains("sent")));
+    repo.app.driver.click("tabs.page");
     repo.app.driver.click("page.send");
     repo.app.driver.keys("enter");
     repo.wait("the message", |a| folded(a, "my words") == Some(true));

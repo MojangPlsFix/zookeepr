@@ -3155,7 +3155,7 @@ it does not know, at an unchanged version, and it refuses such a file.
 From the review of this wave.
 
 - **The wheel** as arrow keys (a full-screen program without mouse tracking) travels as its own frame kind, so it never
-  makes the user's line unfinished. Down, however typed, leaves an empty line empty: there is nothing newer to recall.
+  makes the user's line unfinished.
 - **`terminal wait --for TEXT`** ignores TEXT where it is part of what `terminal send` entered last; it then looks at
   the screen only, without that line.
 - **`terminal wait`** for a command still ends with the first command that ends. Telling a second command sent ahead

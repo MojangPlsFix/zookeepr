@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::msg::{EventBody, Reply};
 use zookeepr_testkit::probe::Term;
 use zookeepr_testkit::script::unescape;
@@ -636,7 +635,7 @@ fn a_message_waits_for_the_users_line() {
     let mut cli = RawConn::connect(inst.socket()).unwrap();
     let refused = cli.call("terminal.line_empty", json!({"id": t})).unwrap();
     assert!(
-        matches!(&refused, Reply::Err(err) if err.code == ErrorCode::BadRequest),
+        matches!(&refused, Reply::Err(err) if err.code == zookeepr_proto::error::ErrorCode::BadRequest),
         "{refused:?}"
     );
     app.ok("terminal.line_empty", json!({"id": t}));

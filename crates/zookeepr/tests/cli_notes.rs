@@ -340,9 +340,10 @@ fn drafts_reach_the_agent_and_only_then_are_sent() {
         "You have started typing in this agent. Send or clear that first."
     );
     assert_eq!(drafts(&set.inst, &root), 1);
-    set.app.input(stream, b"\x15");
+    let said = set.app.call("terminal.line_empty", json!({"id": set.agent}));
+    assert!(matches!(said, Reply::Ok(_)), "{said:?}");
     let Reply::Ok(_) = set.send("now") else {
-        panic!("his line is empty again")
+        panic!("he said that his line is empty")
     };
     set.reads("and this");
 

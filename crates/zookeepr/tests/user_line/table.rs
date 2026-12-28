@@ -61,7 +61,7 @@ impl Random {
 /// one continued over several lines hold a message until thrown away.
 fn table_of(name: &str, setup: &str, rc: &str) {
     let Some(shell) = shells().into_iter().find(|path| path.ends_with(name)) else {
-        return zookeepr_testkit::skip_without(name, "it is not installed");
+        return zookeepr_testkit::skip_without("fish", "only it may be missing");
     };
     let seed = zookeepr_testkit::seed(&format!("user_line {setup}"));
     let mut random = Random(seed.max(1));
