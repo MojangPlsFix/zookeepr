@@ -123,7 +123,8 @@ const CASES: &[Case] = &[
         shell: "bash",
         rc: PLAIN,
         held: true,
-        steps: &[("printf '\\e[?1049h%s' 'tm> '; read\r", "tm> "), ("half", "tm> half")],
+        // Split, so that the typed command does not read like the prompt it prints.
+        steps: &[("printf '\\e[?1049h%s' 'tm''> '; read\r", "tm>"), ("half", "tm> half")],
     },
 ];
 
