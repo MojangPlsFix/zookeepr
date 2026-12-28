@@ -3386,3 +3386,28 @@ Asked for with Markdown and SVG ("also pdf"). To the size it costs: "yeah just m
 - **The engine is `hayro`** (Rust without `unsafe`, Apache-2.0 or MIT). Measured before as a program of its own, built for size: 4.8 MB, 5.6 with
   the fonts and Asian tables it can embed; 1 to 16 ms a page. PDFium would be a C++ library to ship per system, MuPDF is AGPL.
 - First pages, scrolling and zoom; selecting text comes later, if at all.
+
+## Markdown and SVG in the file page (user, 2026-12-28)
+
+From the user: "File Viewer should be able to show: Markdown rendered and SVGs rendered". Chosen for him by the agent:
+
+- **Rendered at first**, with one button, a key (`v`) and a palette entry to the code and back. The choice is kept per kind of file, for all
+  worktrees. The page keeps its place when it turns. What names a line (a comment, `n`, `file.md:12`, `--line`) shows the code of that
+  file once and chooses nothing.
+- **Text is 720 px wide at most**, in the middle, in Geist at the size of the code. Geist has no italic: Linux shows it upright and Windows
+  bends it, so emphasis is weight 500 on both. `<details>` is always open, for a page that is read has nothing to fold.
+- **Links** to the web open with `Ctrl` as those in the terminal, with the address in a tooltip: a text can say one address and mean another.
+  A file of the worktree and a heading open by a click; nothing else opens.
+- **Reading tells nobody.** No picture is loaded from the internet, it is a link with its text. Pictures of the worktree come through the
+  core, which refuses for them what a symlink leads to outside (`files.read` with `own`). A core older than alpha 8 does not know that word
+  and follows the link, as it does when the file is opened by hand; it goes with that core.
+- **An SVG is drawn in a process of its own**, the app started with `--draw-svg`. Only that ends a hostile file for sure: a parser that
+  overflows its stack takes its whole process along, and nothing in a thread can be stopped. It has 8 s and 1 GiB, one at a time.
+  Of all that a drawing can name only what is embedded in it is read; the default of the library opens any path, on Windows `\\server\share` too,
+  which would sign the user in at a stranger's server.
+- **A light ground** (`#f0f0f0` with 16 px around) under a drawing whose lines would be lost on black, decided from its pixels; all others stand on
+  black. A drawing without a size is 320 px on its longer side; nothing is blown up beyond its own.
+- **Limits of a text:** nesting 40, 200,000 blocks, 100,000 cells, 128 columns, 5 s. Past one the code is shown and one line says why.
+- **Its own blocks and its own painter**, not GPUI elements per block: only what is in sight is laid out, and a place is a block and the
+  pixels above it, so nothing jumps when what is above changes or was guessed wrong.
+- `pulldown-cmark` reads the Markdown (small, no dependencies of its own but `unicase`); `resvg` is what GPUI has in the app already.
