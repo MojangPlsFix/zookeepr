@@ -9,19 +9,48 @@ use gpui::{
 use super::GROUND;
 use super::line::{Line, text_align};
 use super::scene::{Laid, Scene};
-use crate::ui::{test_ids, theme};
+use crate::ui::theme;
 
 impl Scene {
     /// Paints it in `bounds`.
     pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            for ((at, y, laid), selected) in self.blocks.iter().zip(&self.selected) {
+            for ((_, y, laid), selected) in self.blocks.iter().zip(&self.selected) {
                 let origin = bounds.origin + point(px(self.x), px(*y));
-                let place = Bounds::new(origin, gpui::size(px(self.width), px(laid.height)));
-                test_ids::record(cx, window, format!("page.text.block:{at}"), place);
+                #[cfg(feature = "ui-test")]
+                self.record(laid, origin, window, cx);
                 paint_block(laid, origin, selected.clone(), window, cx);
             }
         });
+    }
+
+    /// Where the block `laid`, its links and its pictures are, for the UI harness.
+    #[cfg(feature = "ui-test")]
+    fn record(&self, laid: &Laid, origin: gpui::Point<Pixels>, window: &Window, cx: &mut App) {
+        use crate::ui::test_ids::record;
+        let index = self
+            .blocks
+            .iter()
+            .position(|(_, _, other)| std::ptr::eq(&**other, laid));
+        let Some(index) = index else { return };
+        let at = self.blocks[index].0;
+        let place = Bounds::new(origin, gpui::size(px(self.width), px(laid.height)));
+        record(cx, window, format!("page.text.block:{at}"), place);
+        let moved = |bounds: Bounds<Pixels>| Bounds::new(origin + bounds.origin, bounds.size);
+        for picture in &laid.pictures {
+            record(
+                cx,
+                window,
+                format!("page.text.picture:{}", picture.alt),
+                moved(picture.bounds),
+            );
+        }
+        for (range, link) in &self.links[index] {
+            let range = range.start as usize..range.end as usize;
+            if let Some(first) = laid.lines.iter().find_map(|line| line.boxes(&range).first().copied()) {
+                record(cx, window, format!("page.text.link:{link}"), moved(first));
+            }
+        }
     }
 }
 
@@ -108,7 +137,6 @@ fn paint_inside(
             window.paint_quad(fill(ground, GROUND).corner_radii(px(theme::RADIUS_MAX)));
         }
         let bounds = Bounds::new(origin + picture.bounds.origin, picture.bounds.size);
-        test_ids::record(cx, window, format!("page.text.picture:{}", picture.alt), bounds);
         let round = Corners::default();
         if let Err(err) = window.paint_image(bounds, bounds, round, picture.image.clone(), 0, false) {
             tracing::debug!("a picture was not painted: {err:#}");

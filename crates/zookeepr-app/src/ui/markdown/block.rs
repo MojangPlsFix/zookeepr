@@ -372,6 +372,7 @@ impl<'a> Shaper<'a> {
                         image,
                         ground: ground.then_some(bounds),
                         link: picture.link,
+                        #[cfg(feature = "ui-test")]
                         alt: Arc::clone(&picture.alt),
                     });
                 }

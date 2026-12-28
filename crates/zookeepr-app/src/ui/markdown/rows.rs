@@ -31,7 +31,7 @@ impl Shaper<'_> {
                 let range = cell.start as usize..cell.end as usize;
                 let base = self.base(block);
                 let runs = self.runs(block, &range, &base);
-                let text = SharedString::from(block.text[range.clone()].to_owned());
+                let text = SharedString::from(block.text[range].to_owned());
                 let system = self.window.text_system();
                 let lines = system
                     .shape_text(text, px(base.size), &runs, None, None)

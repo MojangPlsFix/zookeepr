@@ -256,3 +256,7 @@ impl Files {
         self.pictures.contains(path)
     }
 }
+
+#[cfg(test)]
+#[path = "shown_tests.rs"]
+mod tests;

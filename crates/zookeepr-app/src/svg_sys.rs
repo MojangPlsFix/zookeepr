@@ -46,7 +46,8 @@ pub fn drawn(text: &str, fit: &Fit) -> Result<Drawing, String> {
     drawn_within(text, fit, TIME_MAX)
 }
 
-fn drawn_within(text: &str, fit: &Fit, time: Duration) -> Result<Drawing, String> {
+/// [`drawn`] with another end.
+pub fn drawn_within(text: &str, fit: &Fit, time: Duration) -> Result<Drawing, String> {
     if text.len() > TEXT_MAX {
         return Err("it is too large to be drawn".to_owned());
     }
@@ -91,10 +92,7 @@ fn drawn_within(text: &str, fit: &Fit, time: Duration) -> Result<Drawing, String
     if late {
         return Err(TOO_LONG.to_owned());
     }
-    answer
-        .ok()
-        .and_then(|answer| read(answer))
-        .unwrap_or_else(|| Err(FAILED.to_owned()))
+    answer.ok().and_then(read).unwrap_or_else(|| Err(FAILED.to_owned()))
 }
 
 /// Starts it with an end to its memory.

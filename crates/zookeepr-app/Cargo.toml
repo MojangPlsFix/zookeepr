@@ -304,6 +304,12 @@ name = "tray_dbus"
 path = "tests/tray_dbus.rs"
 required-features = ["gui"]
 
+# The process that draws an SVG (AC-FILES-49), as the app starts it.
+[[test]]
+name = "svg_process"
+path = "tests/svg_process.rs"
+required-features = ["gui"]
+
 # AC-PKG-16 (M5.B4): the window's WM_CLASS under Xvfb and app_id under weston equal the desktop file id (needs
 # `target/e2e/bin`, Xvfb and weston; skipped without the display servers).
 [[test]]

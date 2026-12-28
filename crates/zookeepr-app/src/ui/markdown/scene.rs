@@ -37,6 +37,7 @@ pub(super) struct Placed {
     pub(super) image: Arc<RenderImage>,
     pub(super) ground: Option<Bounds<Pixels>>,
     pub(super) link: Option<u32>,
+    #[cfg(feature = "ui-test")]
     pub(super) alt: Arc<str>,
 }
 

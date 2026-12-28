@@ -18,6 +18,7 @@ mod front;
 mod hands;
 pub(crate) mod live;
 mod places;
+mod rendered;
 mod start;
 mod talk;
 mod tray;
@@ -85,6 +86,25 @@ fn ac_files_31_golden_s_changes_bases() {
 #[test]
 fn ac_files_32_golden_s_changes_menu() {
     golden("ac_files_32_golden_s_changes_menu", "AC-FILES-32", "s-changes-menu");
+}
+
+#[test]
+fn ac_files_52_golden_s_markdown() {
+    golden("ac_files_52_golden_s_markdown", "AC-FILES-52", "s-markdown");
+}
+
+#[test]
+fn ac_files_53_golden_s_markdown_narrow() {
+    golden(
+        "ac_files_53_golden_s_markdown_narrow",
+        "AC-FILES-53",
+        "s-markdown-narrow",
+    );
+}
+
+#[test]
+fn ac_files_54_golden_s_svg() {
+    golden("ac_files_54_golden_s_svg", "AC-FILES-54", "s-svg");
 }
 
 fn interact(name: &str, ac: &str, scenario: &'static str, run: impl FnOnce(&mut Driver)) {

@@ -147,7 +147,7 @@ fn draw_with(text: &str, fit: &Fit, images: ImageHrefResolver<'_>) -> Result<Dra
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     let ground = lost(pixmap.data());
     let mut pixels = pixmap.take();
-    pixels.chunks_exact_mut(4).for_each(straight);
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(straight);
     Ok(Drawing {
         size,
         ground,
@@ -187,7 +187,7 @@ fn pixels((width, height): (f32, f32), fit: &Fit) -> (u32, u32) {
 }
 
 /// Red, green, blue and alpha, which the colours are multiplied with, to blue, green, red as they are.
-fn straight(pixel: &mut [u8]) {
+fn straight(pixel: &mut [u8; 4]) {
     let alpha = u32::from(pixel[3]);
     if let Some(half) = alpha.checked_div(2)
         && alpha > 0
@@ -203,7 +203,7 @@ fn straight(pixel: &mut [u8]) {
 /// are multiplied with their alpha, as they stand on black.
 pub fn lost(pixels: &[u8]) -> bool {
     let (mut dark, mut light, mut clear) = (0u64, 0u64, 0u64);
-    for pixel in pixels.chunks_exact(4) {
+    for pixel in pixels.as_chunks::<4>().0 {
         let alpha = u64::from(pixel[3]);
         if alpha < 250 {
             clear += 1;
@@ -384,7 +384,16 @@ mod tests {
     fn letters_are_drawn_in_the_fonts_of_the_app() {
         let text = r#"<text x="5" y="40" font-size="40" font-family="sans-serif">M</text>"#;
         let drawing = draw(&svg(r#"width="50" height="50""#, text), &FIT).expect("drawn");
-        assert!(drawing.pixels.chunks_exact(4).filter(|pixel| pixel[3] > 200).count() > 100);
+        assert!(
+            drawing
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| pixel[3] > 200)
+                .count()
+                > 100
+        );
     }
 
     #[test]

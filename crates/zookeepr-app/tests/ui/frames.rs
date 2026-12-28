@@ -187,6 +187,55 @@ fn changes_row(page: bool) -> (Vec<Frame>, usize) {
     (frames, app.driver.glyph_sprites().len())
 }
 
+/// `docs/DECISIONS.md`, the largest Markdown file at hand, as [`changes_row`] scrolls the changes.
+fn markdown_row(page: bool) -> (Vec<Frame>, usize) {
+    let path = crate::harness::repo_root().join("docs/DECISIONS.md");
+    let text = std::fs::read_to_string(path).expect("the file");
+    let started = Instant::now();
+    let read = zookeepr_app::vm::markdown::read(&text, &|| false).expect("read");
+    let (took, colours) = (started.elapsed(), Instant::now());
+    read.inks();
+    println!(
+        "{} KB of Markdown: read in {:.1} ms, {} blocks; the colours of its code in {:.1} ms",
+        text.len() / 1024,
+        ms(took),
+        read.blocks.len(),
+        ms(colours.elapsed())
+    );
+    let (mut app, _home) = crate::files::live::reading("DECISIONS.md", &text, Backend::selected());
+    let area = app.driver.layout().bounds_of("page.text");
+    let (x, y) = area.center();
+    let dy = if page { -area.h } else { -60.0 };
+    move_to(&mut app.driver, (x, y));
+    let first = |app: &mut App| {
+        app.read(|r, cx| {
+            let text = &r.files_hub().read(cx).files().shown.text;
+            (text.line(), text.furthest())
+        })
+    };
+    let frames = time_frames(
+        &mut app,
+        |app| &mut app.driver,
+        |app, _| {
+            let event = PlatformInput::Scroll(ScrollEvent {
+                position: Point { x: px(x), y: px(y) },
+                delta: ScrollDelta::Pixels(Point { x: px(0.0), y: px(dy) }),
+                ..Default::default()
+            });
+            let driver = &mut app.driver;
+            driver
+                .cx
+                .update_window(driver.window, |_, window, cx| window.dispatch_event(event, cx))
+                .expect("window open");
+            driver.cx.run_until_parked();
+        },
+    );
+    let (line, whole) = first(&mut app);
+    assert!(line > 50, "it scrolled to line {line}");
+    println!("{whole} px of text, scrolled to line {line}");
+    (frames, app.driver.glyph_sprites().len())
+}
+
 /// The M0.S3 gate scene: a static 200 × 60 grid, redrawn whole every frame (AC-PERF-10's scene).
 fn gate_grid() -> (Vec<Frame>, usize) {
     let mut driver = Scenario::new("s-gate-grid").open();
@@ -246,6 +295,8 @@ fn ui_frames() {
     let (gate, gate_sprites) = gate_grid();
     let (changes, changes_sprites) = changes_row(false);
     let (pages, pages_sprites) = changes_row(true);
+    let (text, text_sprites) = markdown_row(false);
+    let (text_pages, text_pages_sprites) = markdown_row(true);
     let adapter = logger::adapter().unwrap_or_default();
     println!(
         "Adapter: {adapter}; {} backend; {FRAMES} frames per row after {WARMUP}",
@@ -313,6 +364,22 @@ fn ui_frames() {
             "Changes: the same, a whole view further every frame",
             &pages,
             pages_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Markdown: docs/DECISIONS.md, scrolled by the wheel (1280 × 800)",
+            &text,
+            text_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Markdown: the same, a whole view further every frame",
+            &text_pages,
+            text_pages_sprites
         )
     );
 }

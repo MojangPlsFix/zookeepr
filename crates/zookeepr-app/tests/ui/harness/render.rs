@@ -374,6 +374,8 @@ impl PlatformHeadlessRenderer for GlyphRecorder {
 /// the glyph recorder), all on a [`Kit`] it holds until dropped, and the app clock at [`fixture_now`].
 pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<String>>>) {
     logger::init();
+    // The app starts itself to draw an SVG; here that is another program.
+    zookeepr_app::svg_sys::set_program(env!("CARGO_BIN_EXE_zookeepr-app").into());
     let chosen = DEVICE_CHOICE.load(std::sync::atomic::Ordering::Relaxed);
     let set: Vec<&str> = PINNED_ENV
         .iter()
@@ -464,8 +466,6 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
 impl Driver {
     /// Opens the fixture's scene at `scale`.
     pub fn open(fixture: &Fixture, scale: f32, size: Option<(f32, f32)>, backend: Backend) -> Driver {
-        // The app starts itself to draw an SVG; here that is another program.
-        zookeepr_app::svg_sys::set_program(env!("CARGO_BIN_EXE_zookeepr-app").into());
         let (mut cx, missing) = new_context(backend);
         let logical = scenes::logical_size(fixture, size, &cx);
         let root_notifies = Rc::new(Cell::new(0));
