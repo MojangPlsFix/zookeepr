@@ -1,1 +1,1 @@
-New: While a message of an agent waits for the line you are typing, the terminal says so and names who sent it.
+New: While a message waits for your line, the window says who sent it and in which tab, and lets it in with a click.

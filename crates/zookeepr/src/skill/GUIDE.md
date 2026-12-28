@@ -108,11 +108,14 @@ shell integration (bash, zsh, fish, PowerShell); without it only `exit` comes. L
 `timed_out:true` after 110 seconds by default: wait again. So: `terminal send t "cargo test"`, `terminal wait t`,
 `terminal read t`.
 
-A message (`terminal send`, `agent send`, or `send-key … enter`) waits while the user has a half-typed line in that
-terminal, and goes in once he sends or clears it; the app shows him that it waits. After 60 seconds it fails with `busy` and nothing was sent: try
-later, or tell him. `--force` would glue it to his line: not yours to use unless he said so. Where zookeepr cannot tell
-whether the line is empty it waits: a shell with integration shows it after 2 quiet seconds, an agent's input and a
-program without the integration do not.
+A message (`terminal send`, `agent send`, or `send-key … enter`) waits while the user may have a half-typed line in that
+terminal, and goes in once the screen shows that he sent or cleared it. Where that cannot be told (a program that shows
+no prompt, an open menu) it waits too: the app shows him that it does, and he can let it in with a click. After 60
+seconds it fails with `busy` and nothing was sent: try later, or tell him. `--force` would glue it to his line: not
+yours to use unless he said so.
+
+`taken:true` in the answer says that the agent there took your message. Without it, it went in, and nothing said more.
+The error `not_taken` says that it still stands in the agent's input: do not send it again, look with `agent output`.
 
 `files` and `changes` take your worktree unless `--worktree W` names another. Their paths are from that worktree's root,
 as `files list` and `changes list` print them, not from your directory. Without `--against`, `changes` shows what is not
@@ -153,7 +156,7 @@ work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in 
 
 Exit 1 carries `error.code`: `bad_request`, `project_not_found`, `worktree_not_found`, `group_not_found`,
 `terminal_not_found`, `not_in_worktree`, `not_in_project` (hint `zookeepr project add <path>`), `ambiguous` (the hint lists the candidates), `conflict`, `busy` (an agent
-is working or blocked: needs `--force`; or the user's line is unfinished), `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo` (add it
+is working or blocked: needs `--force`; or the user's line is unfinished), `not_taken`, `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo` (add it
 with `--folder`; without git on the machine every directory is added as a folder), `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`,
 `locked_worktree`, `is_main_worktree`, `caller_inside` (you run inside the worktree you are removing),
 `git_missing`, `git_too_old`, `git_failed`, `harness_not_found`, `prompt_too_long`, `prompt_unencodable`,
