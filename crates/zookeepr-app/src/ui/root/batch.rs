@@ -10,6 +10,7 @@ use gpui::{Context, Window};
 use super::search::searchable;
 use super::{Incoming, RootView, Session, Update};
 use crate::conn::env::EnvConn;
+use crate::vm::held_note;
 use crate::vm::resume::{self, Bar};
 use crate::vm::terminal_input::DrainTurn;
 use crate::vm::trust;
@@ -179,8 +180,8 @@ impl Changes {
 pub(super) struct Drawn {
     /// The visible tab's bar.
     bar: Option<Bar>,
-    /// Whose messages wait for the line typed in it.
-    held: Vec<String>,
+    /// The messages that wait for a line of the user's.
+    held: Option<held_note::Note>,
     /// The panel has its search row.
     searchable: bool,
 }
@@ -191,7 +192,10 @@ impl Drawn {
         let visible = visible.and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
         Drawn {
             bar: visible.and_then(resume::bar),
-            held: visible.map(|t| t.held.clone()).unwrap_or_default(),
+            held: held_note::note(
+                s.envs.iter().map(|env| env.terminals.as_slice()),
+                s.active.as_deref().map(|id| (s.selected, id)),
+            ),
             searchable: searchable(s, cx),
         }
     }

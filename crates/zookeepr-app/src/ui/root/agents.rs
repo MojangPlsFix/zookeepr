@@ -252,6 +252,13 @@ impl RootView {
         s.envs[at].marks_unread().then(|| (at, found.tab.clone()))
     }
 
+    /// Where tab `tab` of environment `env` is.
+    pub(super) fn place_of(&self, env: &str, tab: &str, cx: &gpui::App) -> Option<Target> {
+        let sessions = self.lists.model.read(cx).sessions();
+        let session = sessions.iter().find(|s| s.env == env && s.tab == tab);
+        session.map(Target::of)
+    }
+
     pub(super) fn mark_unread(&mut self, cx: &gpui::App) {
         if let Some((env, tab)) = self.mark_target(cx)
             && let Some(s) = self.session.as_mut()

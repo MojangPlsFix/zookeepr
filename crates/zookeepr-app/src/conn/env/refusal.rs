@@ -11,7 +11,9 @@ use zookeepr_proto::msg::{
 };
 use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
-use zookeepr_proto::terminal::{TERMINAL_DETACHED, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE};
+use zookeepr_proto::terminal::{
+    TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE,
+};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{
@@ -39,6 +41,7 @@ fn action(method: &str) -> Option<&'static str> {
         CORE_LINGER => "keep the programs running",
         USAGE_REFRESH => "reload the usage",
         AGENT_MARK_UNREAD => "mark the agent as unread",
+        TERMINAL_LINE_EMPTY => "send the message",
         PROJECT_UPDATE => "move the project",
         WORKTREE_UPDATE => "move the worktree",
         WORKTREE_MOVE => "move the worktree to the group",
@@ -179,6 +182,7 @@ mod tests {
             (CORE_RESTART, "Could not restart the core: gone"),
             (USAGE_REFRESH, "Could not reload the usage: gone"),
             (AGENT_MARK_UNREAD, "Could not mark the agent as unread: gone"),
+            (TERMINAL_LINE_EMPTY, "Could not send the message: gone"),
             (PROJECT_UPDATE, "Could not move the project: gone"),
             (WORKTREE_UPDATE, "Could not move the worktree: gone"),
             ("worktree.move", "Could not move the worktree to the group: gone"),
