@@ -28,12 +28,12 @@ pub const GIT_ENV: [(&str, &str); 6] = [
 pub const REFS_FORMAT: &str =
     "--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)";
 
-/// The batch, run as `sh -s -- <root> <normal|no>`. Every git reads `/dev/null`, never the script on stdin.
+/// The batch, run as `sh -s -- <root> <normal|no> [<worktree>]`, the last one left out: its status was read before. Every git reads `/dev/null`, never the script on stdin.
 /// Sections: `L` listing (absent when G3 failed), `R` refs (followed by `F` `R` when G4 failed), then per
 /// listed worktree `S<path>` status and `T<path>` the `/proc/uptime` lines read around it. Only builtins between
 /// the git calls, and the listing's subshell `exec`s git, so every git is a direct child of this one shell. `$()`
 /// drops the listing's trailing newlines; `L` gets git's final empty line back.
-pub const BATCH_SCRIPT: &str = r#"root=$1 u=$2
+pub const BATCH_SCRIPT: &str = r#"root=$1 u=$2 read=$3
 if l=$(exec git -C "$root" worktree list --porcelain </dev/null); then
 printf '\036L\0%s\n\n' "$l"
 printf '\036R\0'
@@ -45,6 +45,7 @@ set -f
 for x in $l; do
 case $x in 'worktree '*) ;; *) continue ;; esac
 d=${x#worktree }
+[ "$d" = "$read" ] && continue
 read -r t0 </proc/uptime || t0=
 printf '\036S%s\0' "$d"
 git -C "$d" --no-optional-locks status --porcelain=v2 --branch -z "--untracked-files=$u" </dev/null
@@ -87,8 +88,9 @@ pub fn batch_timeout(known: usize) -> Duration {
 
 /// The Linux/WSL batch for `root`.
 #[must_use]
-pub fn batch_request(root: &str, untracked: Untracked, known: usize) -> ExecRequest {
-    with_env(ExecRequest::new(["sh", "-s", "--", root, untracked.mode()]))
+pub fn batch_request(root: &str, untracked: Untracked, known: usize, read: Option<&str>) -> ExecRequest {
+    let argv = ["sh", "-s", "--", root, untracked.mode()];
+    with_env(ExecRequest::new(argv.into_iter().chain(read)))
         .stdin(BATCH_SCRIPT)
         .timeout(batch_timeout(known))
 }

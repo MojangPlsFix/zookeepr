@@ -196,7 +196,8 @@ impl EnvConn {
     }
 
     /// False for a record that arrives equal.
-    pub(super) fn upsert_worktree(&mut self, worktree: Worktree) -> bool {
+    pub(super) fn upsert_worktree(&mut self, mut worktree: Worktree) -> bool {
+        self.keep_branch(&mut worktree);
         match self.worktrees.iter_mut().find(|w| w.id == worktree.id) {
             Some(slot) if *slot == worktree => return false,
             Some(slot) => *slot = worktree,
@@ -204,6 +205,25 @@ impl EnvConn {
         }
         self.sort_worktrees();
         true
+    }
+
+    /// The worktrees of a list ([`Self::keep_branch`]).
+    pub(super) fn read_worktrees(&mut self, value: Value) -> Option<Vec<Worktree>> {
+        let mut listed = self.records::<Worktree>("worktree", value)?;
+        listed.iter_mut().for_each(|worktree| self.keep_branch(worktree));
+        Some(listed)
+    }
+
+    /// A core that has just started tells of a worktree before git told it the branch: the one known from before stays until
+    /// then. Git always names one, or the commit.
+    fn keep_branch(&self, worktree: &mut Worktree) {
+        if worktree.branch.is_none()
+            && worktree.detached.is_none()
+            && let Some(known) = self.worktrees.iter().find(|known| known.id == worktree.id)
+        {
+            worktree.branch.clone_from(&known.branch);
+            worktree.detached.clone_from(&known.detached);
+        }
     }
 
     /// Project order, then worktree order; worktrees of an unknown project last.

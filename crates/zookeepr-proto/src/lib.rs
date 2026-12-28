@@ -28,6 +28,7 @@ pub mod settings;
 pub mod setup;
 pub mod since;
 pub mod skill;
+pub mod slug;
 pub mod ssh_ask;
 pub mod statefile;
 pub mod terminal;

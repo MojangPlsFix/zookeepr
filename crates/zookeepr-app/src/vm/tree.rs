@@ -55,7 +55,7 @@ pub struct Folder {
 pub struct WorktreeRow {
     /// The alias, else the directory name.
     pub name: String,
-    /// The branch, only for an aliased worktree (the name already says it otherwise).
+    /// The branch, where the name does not say it ([`Worktree::branch_beside`]).
     pub branch: Option<String>,
     /// `* ↑2 ↓1`; empty when clean and even (DD10).
     pub counters: String,
@@ -763,7 +763,7 @@ fn worktree_row(w: &Worktree, level: usize) -> Row {
         level,
         kind: RowKind::Worktree(WorktreeRow {
             name: w.display_name().to_owned(),
-            branch: w.alias.as_ref().and(w.branch.clone()),
+            branch: w.branch_beside().map(str::to_owned),
             counters: counters(w.status.as_ref()),
             tooltip,
         }),

@@ -427,7 +427,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M1
 
 #### AC-GIT-04 · Concurrency limits
-- **Statement:** With `SHIM_GATE`, 5 projects are refreshed at once. The shim log shows at most 2 git processes alive at any moment (overlapping `start_ns`..`end_ns` intervals), and all 5 refreshes complete after the gate is released. Two mutations in the **same** project never overlap. Mutations in different projects may overlap, but the total stays ≤ 2.
+- **Statement:** With `SHIM_GATE`, 5 projects are refreshed at once. The shim log shows at most 2 git processes alive at any moment (overlapping `start_ns`..`end_ns` intervals), and all 5 refreshes complete after the gate is released. Two mutations in the **same** project never overlap. Mutations in different projects may overlap, but the total stays ≤ 2. Beside these, at most 2 more read what somebody looks at and waits for: the files and changes of a worktree, its line count's questions and the status of AC-GIT-33.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/concurrent_cli.rs::sixteen_clients_mix_reads_and_mutations`; `crates/zookeepr/tests/worktree_create.rs::concurrent_creates_serialized_and_idempotent` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D15 (small worker pool); PLAN §Git command table ("≤ 2 concurrent git processes, 1 mutation per project at a time")
@@ -519,6 +519,13 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Test:** `crates/zookeepr/tests/git_refresh.rs::linux_one_shell_per_project_refresh`; `crates/zookeepr/tests/git_refresh.rs::per_command_runs_status_only_in_the_triggered_worktree`; `crates/zookeepr/tests/git_refresh_e2e.rs::osc133_d_refreshes_worktree` (partly: see ci/test-pointer-allow.txt)
 - **Source:** PLAN §Git command table (batched `sh -s`; per-worktree on Windows); M2.G4
 - **Milestone:** M2
+
+#### AC-GIT-33 · The worktree he looks at comes first
+- **Statement:** A refresh of a project with several worktrees reads the status of the one a window shows before anything else and tells it at once; the rest of the refresh leaves it out, so no status is read twice. It does not wait for the refreshes of other projects, and neither do `files.*` and `changes.*`. A core that has just started answers the app's `worktree.list` without waiting for git: git lists each project on its own, so their branches come one after the other however slow a status is. Everybody else's `worktree.list` still waits for git.
+- **Verify:** unit, integration
+- **Test:** `crates/zookeepr/tests/fast_git_refresh.rs::the_worktree_he_looks_at_comes_first_and_once`; `crates/zookeepr/tests/git_refresh.rs::the_worktree_he_looks_at_is_left_out_of_the_rest`
+- **Source:** DECISIONS "The start with the sidebar open" (user, 2026-12-28)
+- **Milestone:** M5
 
 #### AC-GIT-12 · Slow repos switch to `-uno`
 - **Statement:** With an injected clock and a fake runner:
@@ -771,7 +778,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   | `CON` | linux / wsl | `CON` |
   | `///` | any | error `invalid_name` |
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/worktree/slug.rs::tests::slug_table`
+- **Test:** `crates/zookeepr-proto/src/slug.rs::tests::slug_table`
 - **Source:** D33 (`<slug>`); PLAN §Create flow step 3; M2.P1
 - **Milestone:** M2
 

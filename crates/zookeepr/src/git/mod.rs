@@ -13,4 +13,4 @@ pub mod search;
 mod sys;
 pub mod view;
 
-pub use sys::{Callback, Mode, Refresher, Runner};
+pub use sys::{Callback, First, Mode, Refresher, Runner};

@@ -3,9 +3,9 @@
 //! native Windows environment a reserved device name gets a trailing `_` (trailing dots and spaces are gone
 //! already). Pure.
 
+use crate::error::{ErrorBody, ErrorCode};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
-use zookeepr_proto::error::{ErrorBody, ErrorCode};
 
 /// Windows device names, reserved with or without an extension and in any case.
 const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];

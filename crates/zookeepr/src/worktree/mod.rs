@@ -8,7 +8,6 @@ pub mod branches;
 pub mod create;
 pub mod remove;
 pub mod select;
-pub mod slug;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 

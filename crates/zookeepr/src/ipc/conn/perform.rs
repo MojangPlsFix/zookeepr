@@ -106,9 +106,12 @@ pub(super) fn perform(
             id: request,
             op: ProjectOp::WorktreeList(params),
         } => worker((id, request), queue, shared, move |shared, _| {
-            shared
-                .git
-                .before_list(shared, params.project.as_deref(), params.refresh);
+            shared.git.before_list(
+                shared,
+                params.project.as_deref(),
+                params.refresh,
+                role == Some(Role::App),
+            );
             shared.hub.reply_list(id, List::Worktrees, || {
                 project(request, ProjectOp::WorktreeList(params.clone()), shared)
             });
