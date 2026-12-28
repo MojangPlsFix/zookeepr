@@ -245,6 +245,12 @@ beside_min = 520            # the narrowest page with the two side by side
 height_max = 320            # a picture is drawn no higher
 waiting = 96                # the room of one that is still to come
 
+[metrics.table]
+# A CSV or TSV file as a table (agent, 2026-12-28): in the terminal's font, at its zoom.
+cell_x = 12                 # around the text of a cell
+row_extra = 6               # a row is higher than a line of code by this
+width_max = 40              # a column is no wider, in characters
+
 [metrics.markdown]
 # A Markdown file on the page of the files (agent, 2026-12-28), at 100 %: all of it goes along with the size of the terminal's text.
 text = 14

@@ -43,6 +43,7 @@ mod heads;
 mod instead;
 mod parts;
 mod reading;
+mod table;
 mod talk;
 
 use talk::Lining;
@@ -238,10 +239,11 @@ impl FilesPage {
 
     /// The selected code; `None` without a selection.
     pub fn selection(&self, cx: &App) -> Option<String> {
-        if self.look(cx) == Look::Text {
-            return self.hub.read(cx).files().shown.text.copy();
+        match self.look(cx) {
+            Look::Text => self.hub.read(cx).files().shown.text.copy(),
+            Look::Table => self.hub.read(cx).files().shown.table.copy(),
+            Look::Code | Look::Drawing => self.hub.read(cx).files().view()?.copy().filter(|text| !text.is_empty()),
         }
-        self.hub.read(cx).files().view()?.copy().filter(|text| !text.is_empty())
     }
 
     /// Copies the selected code; false without one.
@@ -261,8 +263,10 @@ impl FilesPage {
 
     /// Up or down by `pages` views.
     pub fn page_by(&self, pages: f32, cx: &mut Context<Self>) {
-        if self.look(cx) == Look::Text {
-            return self.read_on(pages, cx);
+        match self.look(cx) {
+            Look::Text => return self.read_on(pages, cx),
+            Look::Table => return self.page_table(pages, cx),
+            Look::Code | Look::Drawing => {}
         }
         self.view(cx, |view| {
             let m = view.metrics();
@@ -272,8 +276,10 @@ impl FilesPage {
     }
 
     pub fn to_end(&self, end: bool, cx: &mut Context<Self>) {
-        if self.look(cx) == Look::Text {
-            return self.text(cx, |text| text.scroll_to(if end { f64::MAX } else { 0.0 }));
+        match self.look(cx) {
+            Look::Text => return self.text(cx, |text| text.scroll_to(if end { f64::MAX } else { 0.0 })),
+            Look::Table => return self.table_to_end(end, cx),
+            Look::Code | Look::Drawing => {}
         }
         self.view(cx, |view| view.scroll_to(if end { f64::MAX } else { 0.0 }));
     }
@@ -366,7 +372,7 @@ impl FilesPage {
 
     /// The line of file `path` under the pointer, else the first in sight.
     pub fn line_of(&self, path: &str, cx: &App) -> Option<u32> {
-        if self.look(cx) == Look::Text {
+        if matches!(self.look(cx), Look::Text | Look::Table) {
             return Some(self.text_line(cx));
         }
         let view = self.hub.read(cx).files().view()?;
@@ -463,6 +469,7 @@ impl FilesPage {
             Look::Code => this.code(&m, metrics, height, moved, window, cx),
             Look::Text => this.read_text((width, height), &cell, moved, window, cx),
             Look::Drawing => this.drawing((width, height), window, cx),
+            Look::Table => this.table((width, height), &m, moved, window, cx),
         };
         let Some((over, open)) = self.loose_box(instead.is_some(), height, &m, window, cx) else {
             return instead.unwrap_or_else(|| body(self, height, window, cx));

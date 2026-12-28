@@ -14,6 +14,8 @@ use crate::vm::files::reply::Content;
 use crate::vm::files::state::Page;
 use crate::vm::markdown;
 use crate::vm::markdown::view::View;
+use crate::vm::table::view::TableView;
+use crate::vm::table::{Table, separator};
 
 /// A text that is not read by then is shown as its code.
 const READING_MAX: Duration = Duration::from_secs(5);
@@ -130,8 +132,11 @@ impl Hub {
             self.drawn.wanted.clear();
             drop_images(self.drawn.pictures.clear(), cx);
         }
-        if let Some((Kind::Markdown, doc)) = self.files.undrawn() {
-            self.read_text(doc, cx);
+        match self.files.undrawn() {
+            Some((Kind::Markdown, doc)) => self.read_text(doc, cx),
+            Some((Kind::Table, doc)) => self.read_table(doc, cx),
+            // An SVG is drawn as the pictures are.
+            _ => {}
         }
         if let (Some(doc), Some((_, Page::File(path)))) = (self.files.svg().cloned(), &self.drawn.of) {
             let of = Of::Path(path.clone());
@@ -174,6 +179,32 @@ impl Hub {
             });
         })
         .detach();
+    }
+
+    fn read_table(&mut self, doc: Arc<Doc>, cx: &mut Context<Self>) {
+        let place = self.place.clone();
+        let name = match self.files.page() {
+            Some(Page::File(path)) => path.clone(),
+            _ => return,
+        };
+        cx.spawn(async move |hub, cx| {
+            let of = Arc::clone(&doc);
+            let read = move || Table::read(of.whole(), separator(&name, of.whole()), of.more);
+            let table = cx.background_executor().spawn(async move { Arc::new(read()) }).await;
+            let _ = hub.update(cx, |hub, cx| {
+                if let Some(files) = hub.files_of(place.as_ref()) {
+                    files.tabled(&doc, table);
+                    hub.settle(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Changes what is known of the table on the page, in the frame that draws it.
+    pub(in crate::ui::files) fn lay_out_table<R>(&mut self, act: impl FnOnce(&mut TableView) -> R) -> R {
+        act(&mut self.files.shown.table)
     }
 
     /// The files of `place`, which may not be the current one any more.

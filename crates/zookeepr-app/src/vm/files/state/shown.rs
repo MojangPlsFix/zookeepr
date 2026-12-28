@@ -1,5 +1,6 @@
 //! How a file is shown: as its code, or as what the code is for. A kind of file that has more looks than its code is a line in
-//! [`Kind`]; what it takes to draw it is asked for with [`Files::undrawn`] and comes back with [`Files::drawn`].
+//! [`Kind`]; what it takes to draw it is asked for with [`Files::undrawn`] and comes back with [`Files::drawn`] or
+//! [`Files::tabled`].
 
 use std::sync::Arc;
 
@@ -10,6 +11,8 @@ use crate::vm::files::doc::Doc;
 use crate::vm::files::tree;
 use crate::vm::markdown;
 use crate::vm::markdown::view::View;
+use crate::vm::table::Table;
+use crate::vm::table::view::TableView;
 
 /// The files that are more than their code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +20,8 @@ use crate::vm::markdown::view::View;
 pub enum Kind {
     Markdown,
     Svg,
+    /// CSV and TSV.
+    Table,
 }
 
 /// What stands on the page.
@@ -27,6 +32,8 @@ pub enum Look {
     Text,
     /// A picture made of the code.
     Drawing,
+    /// The cells of the code ([`Shown::table`]).
+    Table,
 }
 
 /// Lines of a `README` without an ending that are looked at.
@@ -39,6 +46,7 @@ impl Kind {
         match name.rsplit_once('.') {
             Some((_, "md" | "markdown")) => Some(Kind::Markdown),
             Some((_, "svg")) => Some(Kind::Svg),
+            Some((_, "csv" | "tsv")) => Some(Kind::Table),
             None if name == "readme" => doc.filter(|doc| reads_as_markdown(doc)).map(|_| Kind::Markdown),
             _ => None,
         }
@@ -48,6 +56,7 @@ impl Kind {
         match self {
             Kind::Markdown => Look::Text,
             Kind::Svg => Look::Drawing,
+            Kind::Table => Look::Table,
         }
     }
 }
@@ -75,6 +84,8 @@ pub struct Shown {
     drawing: Option<Arc<Doc>>,
     /// A Markdown file.
     pub text: View,
+    /// A CSV or TSV file.
+    pub table: TableView,
     /// Where to go once it is drawn.
     line: Option<u32>,
     heading: Option<String>,
@@ -164,19 +175,28 @@ impl Files {
             self.shown.code.retain(|other| *other != kind);
             self.go_to_line(line);
         } else {
-            let line = self.shown.text.line();
+            let line = self.line_read();
             self.shown.code.push(kind);
-            if kind == Kind::Markdown {
+            if let Some(line) = line {
                 self.file.show_from(line);
             }
         }
         self.sync_shows();
     }
 
+    /// The line of the source he reads, where what he looks at is made of its lines.
+    fn line_read(&self) -> Option<u32> {
+        match self.look() {
+            Look::Text => Some(self.shown.text.line()),
+            Look::Table => Some(self.shown.table.line()),
+            Look::Code | Look::Drawing => None,
+        }
+    }
+
     /// A line of the file is meant: its code is shown, from what he reads now when `here`.
     pub(super) fn name_line(&mut self, here: bool) {
-        if here && self.look() == Look::Text {
-            self.file.show_line(self.shown.text.line());
+        if let Some(line) = self.line_read().filter(|_| here) {
+            self.file.show_line(line);
         }
         self.shown.line_named = matches!(self.page(), Some(Page::File(_)));
     }
@@ -187,6 +207,7 @@ impl Files {
         (self.shown.line, self.shown.heading) = (None, None);
         if !same {
             (self.shown.text, self.shown.drawn, self.shown.drawing) = (View::default(), None, None);
+            self.shown.table = TableView::default();
         }
     }
 
@@ -216,6 +237,7 @@ impl Files {
         let shown = &mut self.shown;
         if let Some(line) = shown.line.take() {
             shown.text.show_line(line);
+            shown.table.show_line(line);
         }
         if let Some(at) = shown.heading.take().and_then(|name| shown.text.page().anchor(&name)) {
             shown.text.show(at);
@@ -256,6 +278,19 @@ impl Files {
         }
         let why = self.undrawable().map(str::to_owned);
         self.file.tell(why);
+    }
+
+    /// `doc` is read as the table `table`. One that nobody waits for any more changes nothing.
+    pub fn tabled(&mut self, doc: &Arc<Doc>, table: Arc<Table>) {
+        let waited = self
+            .shown
+            .drawing
+            .as_ref()
+            .is_some_and(|of| Arc::ptr_eq(of, doc) || of == doc);
+        if waited || self.file_doc().is_some_and(|of| Arc::ptr_eq(of, doc)) {
+            self.shown.table.read(table);
+            self.drawn(doc, Ok(None));
+        }
     }
 
     /// The SVG `doc` was drawn, or `why` it was not: of the file on the page, unless `path` is one of its pictures.

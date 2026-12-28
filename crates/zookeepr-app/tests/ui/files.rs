@@ -21,6 +21,7 @@ mod pictured;
 mod places;
 mod rendered;
 mod start;
+mod tabled;
 mod talk;
 mod tray;
 
@@ -115,6 +116,11 @@ fn ac_files_57_golden_s_changes_pictures() {
         "AC-FILES-57",
         "s-changes-pictures",
     );
+}
+
+#[test]
+fn ac_files_61_golden_s_table() {
+    golden("ac_files_61_golden_s_table", "AC-FILES-61", "s-table");
 }
 
 fn interact(name: &str, ac: &str, scenario: &'static str, run: impl FnOnce(&mut Driver)) {

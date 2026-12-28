@@ -73,6 +73,9 @@ impl FilesPage {
 
     /// The line of the source under the pointer, else of the first block in sight.
     pub(super) fn text_line(&self, cx: &App) -> u32 {
+        if self.look(cx) == Look::Table {
+            return self.hub.read(cx).files().shown.table.line();
+        }
         let text = &self.hub.read(cx).files().shown.text;
         let under = self.pointer.and_then(|at| self.under(at));
         let block = under.and_then(|under| text.page().blocks.get(under.pos.block));
@@ -397,6 +400,9 @@ impl FilesPage {
     }
 
     pub(super) fn scroll_text(&mut self, x: f32, y: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.look(cx) == Look::Table {
+            return self.scroll_table(x, y, cx);
+        }
         let wide = self.reading.scene.wide(f32::from(at.y - self.scroll.viewport().top()));
         self.text(cx, |text| {
             text.scroll_by(-y);
@@ -409,6 +415,9 @@ impl FilesPage {
     // The keys.
 
     pub(super) fn reading_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.look(cx) == Look::Table {
+            return self.table_key(event, window, cx);
+        }
         let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
         let line = STEP_LINES * markdown::look::LINE * self.measure.map_or(1.0, |m| m.font / TERMINAL_FONT_PX);
         let aside = |by: f32, this: &Self, cx: &mut Context<Self>| {

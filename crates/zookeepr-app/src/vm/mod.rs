@@ -83,6 +83,7 @@ pub mod status;
 pub mod status_pace;
 pub mod stray;
 pub mod syntax;
+pub mod table;
 pub mod tabs;
 pub mod terminal_input;
 pub mod text_edit;
