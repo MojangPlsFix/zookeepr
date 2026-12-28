@@ -32,7 +32,7 @@ MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `
 | `zookeepr.exe` | 11.00 | 7.69 | 8.64 | none |
 | Linux package, compressed | 23.93 | 21.27 | 22.94 | none |
 
-The budgets are those of 2026-12-27 (before: 10, 40 and 25). Since 2026-12-28 they are 11, 48 and 38, for PDF in the file page.
+The budgets are those of 2026-12-27 (before: 10, 40 and 25). Since 2026-12-28 they are 11, 62 and 54, for PDF and for diagrams in the file page.
 Markdown and SVG in the file page are 1.02 MB of the Linux app: 41.26 against 40.23, both built here on 2026-12-28.
 
 The price of building for size, measured in the review before alpha 7 on Linux, against alpha 6 as released: a flood of 24 MB of output

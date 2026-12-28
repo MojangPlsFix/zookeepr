@@ -3430,6 +3430,26 @@ Asked for with Markdown and SVG ("also pdf"). To the size it costs: "yeah just m
   the fonts and Asian tables it can embed; 1 to 16 ms a page. PDFium would be a C++ library to ship per system, MuPDF is AGPL.
 - First pages, scrolling and zoom; selecting text comes later, if at all.
 
+## Diagrams in Markdown (user, 2026-12-28)
+
+"What about the diagrams like mermaid? how are they rendered? also can they do darkmode?" They were shown as code. He wants something well known ("no stars on
+github" was scary) and takes the size for it ("ok if they are not that fast or not that small as long as they're still fast and lightweight").
+
+- **The engine is `merman`** (MIT or Apache-2.0; Zed uses it, 617,000 downloads), with seven kinds: flowchart, sequence, state, class, ER, Gantt, pie. Any other
+  kind and one with a mistake stay code. Tried with 18 diagrams, 10 of them ours, on this PC, each engine built for size:
+
+  | Engine | Drawn | Look | Time each | Adds |
+  |---|---|---|---|---|
+  | `merman` 0.14.0, seven kinds | all valid | clean | 1 to 29 ms | 14.0 MB (22.4 with all kinds) |
+  | `mermaid-rs-renderer` 0.3.1 | all, one with a mistake too | labels and boxes overlap | up to 384 ms | 3.5 MB |
+  | `fermaid` 0.5.2 | all valid | clean | under 1 ms | 3.1 MB |
+  | `mermaid-svg` 0.8.0 | all valid | texts cut off | up to 5 ms | 2.2 MB |
+
+  `oxmaid` adds 15.6 MB and needs HTML labels. `fermaid` is a port of Obsidian's `pele`, which Orca uses, by one person and two months old: the one to look at
+  again if it gets known. The engine stands behind one function, text in and SVG out, so that it can be changed.
+- **In zookeepr's colours**, its fonts, hairlines and corners, on black; a colour that the file names stays.
+- **New budgets:** the Linux app 62 MB (was 48), the Windows app 54 (was 38). He was told 60 and 51 as an estimate.
+
 ## A distro that was stopped (user, 2026-12-28)
 
 WSL was stopped under the open app at 20:51 and ran again from 21:53, but not for zookeepr. "zookeepr command is not working on wsl and local installation

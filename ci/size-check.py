@@ -28,8 +28,8 @@ class Budget(NamedTuple):
 # By file name and format: the Windows core has no budget of its own.
 BUDGETS = {
     ("zookeepr", "ELF"): Budget("zookeepr (static musl)", 11 * MB),
-    ("zookeepr-app", "ELF"): Budget("zookeepr-app (Linux)", 48 * MB),
-    ("zookeepr-app.exe", "PE"): Budget("zookeepr-app.exe (Windows)", 38 * MB),
+    ("zookeepr-app", "ELF"): Budget("zookeepr-app (Linux)", 62 * MB),
+    ("zookeepr-app.exe", "PE"): Budget("zookeepr-app.exe (Windows)", 54 * MB),
 }
 
 
