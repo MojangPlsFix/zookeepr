@@ -160,7 +160,7 @@ fn busy(got: &Got) -> Option<Busy> {
 
 fn rec(state: TermState) -> TerminalRec {
     TerminalRec {
-        line_unfinished: false,
+        line_unfinished: None,
         id: TerminalId::from_u32(1),
         worktree: EnvPath(PROJECT.to_owned()),
         kind: TermKind::Shell,

@@ -102,7 +102,7 @@ a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` cou
 
 `terminal wait` answers with `reason`: `command` (it ended; `exit_code` when the shell said it), `idle` (nothing was
 running; `exit_code` is the last command's), `exit` (the terminal's program ended) or `text`. Text you sent with
-`terminal send` does not count where the terminal shows it back, and what stands above that line is not looked at. The wait for a command ends with the first command
+`terminal send` does not count where the terminal shows it back, nor does what stood there before you sent it. The wait for a command ends with the first command
 that ends: send two as one line (`a; b`), or wait after each. Command ends need the
 shell integration (bash, zsh, fish, PowerShell; cmd, 3 seconds late and without a code); without it only `exit` comes. Like `agent wait` it returns
 `timed_out:true` after 110 seconds by default: wait again. So: `terminal send t "cargo test"`, `terminal wait t`,
@@ -110,7 +110,7 @@ shell integration (bash, zsh, fish, PowerShell; cmd, 3 seconds late and without 
 
 A message (`terminal send`, `agent send`, or `send-key … enter`) waits while the user may have a half-typed line in that
 terminal, and goes in once the screen shows that he sent or cleared it. Where that cannot be told (a program that shows
-no prompt, an open menu) it waits too: the app shows him that it does, and he can let it in with a click. After 60
+no prompt, an open menu or draft in an agent) it waits too: the app shows him that it does, and he can let it in with a click. After 60
 seconds it fails with `busy` and nothing was sent: try later, or tell him. `--force` would glue it to his line: not
 yours to use unless he said so.
 

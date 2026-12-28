@@ -14,7 +14,7 @@ use crate::agent::harness::Harness;
 use crate::pty::Exit;
 use crate::status;
 use crate::term::queue::send_error;
-use crate::term::signals::{Message, Reads, Signals, Watching};
+use crate::term::signals::{Message, Reads, Sender, Signals, Watching};
 use crate::term::waiting::{self, Over};
 use crate::term::{control, keys};
 
@@ -40,6 +40,8 @@ impl Drop for Holding<'_> {
 /// A `terminal.wait` under way.
 pub struct Wait {
     over: Option<Over>,
+    /// The terminal, while it runs.
+    entry: Option<Arc<Entry>>,
     watching: Option<Watching>,
     /// The commands that had ended when it began.
     base: u64,
@@ -58,14 +60,16 @@ impl Wait {
         let Some(watching) = self.watching.as_ref() else {
             return (None, None);
         };
-        if watching.found() {
-            return (Some(Over::Text), None);
+        watching.signals().lock().commands.settle(now);
+        if let Some(entry) = self.entry.as_ref().filter(|_| self.text) {
+            let put_off = watching.is_put_off();
+            let again = put_off.then(|| watching.look(&entry.session.vt(), now)).flatten();
+            if watching.found() {
+                return (Some(Over::Text), None);
+            }
+            return (watching.signals().lock().exit.map(Over::Exit), again);
         }
-        let mut state = watching.signals().lock();
-        state.commands.settle(now);
-        if self.text {
-            return (state.exit.map(Over::Exit), None);
-        }
+        let state = watching.signals().lock();
         let over = waiting::command_over(&state.commands, self.base, state.exit)
             .or_else(|| waiting::idle(&state.commands).filter(|_| self.starting));
         (over, state.commands.due())
@@ -145,9 +149,10 @@ impl Terminals {
         let signals = entry.session.signals();
         let now = self.host.wall_ms();
         let mut state = signals.lock();
-        state.reads = reads;
+        state.reads(reads);
         // What the app itself types is the user's own, but a message of his must not join what he is writing.
-        if params.enter && !params.force && (!app || whole) && state.line_in_the_way(&vt, app, now) {
+        let sender = if app { Sender::User } else { Sender::Message };
+        if params.enter && !params.force && (!app || whole) && state.line_in_the_way(&vt, sender, now) {
             return Err(if app {
                 control::typing_refusal()
             } else {
@@ -165,9 +170,9 @@ impl Terminals {
             if params.enter {
                 let text = !params.text.is_empty() || state.line.typed();
                 state.line.clear();
-                state.typed_for = false;
+                state.typed_for = true;
                 state.commands.submitted(now, text);
-                state.sent.clone_from(&params.text);
+                state.enters(&vt, &params.text);
             } else if app {
                 state.line.text();
             } else if !params.text.is_empty() {
@@ -200,15 +205,15 @@ impl Terminals {
         let signals = entry.session.signals();
         let now = self.host.wall_ms();
         let mut state = signals.lock();
-        state.reads = reads;
-        if effect.submits && !params.force && !app && state.line_in_the_way(&vt, false, now) {
+        state.reads(reads);
+        if effect.submits && !params.force && !app && state.line_in_the_way(&vt, Sender::Keys, now) {
             return Err(control::held_refusal());
         }
         let sent = entry.session.send_parts(parts, control::ENTER_DELAY);
         if sent.is_ok() {
             // Keys before the Enter may have typed into the line.
             let text = state.line.typed() || presses.len() > 1;
-            state.typed_for = !effect.submits;
+            state.typed_for = true;
             if effect.submits {
                 state.line.clear();
                 state.commands.submitted(now, text);
@@ -255,8 +260,7 @@ impl Terminals {
     pub fn line_due(&self, id: &TerminalId) -> Option<u64> {
         let entry = self.running_entry(id).ok()?;
         let vt = entry.session.vt();
-        let state = entry.session.signals().lock();
-        state.line_due(&vt)
+        entry.session.signals().lock().line_due(&vt)
     }
 
     /// `terminal.line_empty`: the user says that nothing of his is in terminal `id`; the messages that wait go in.
@@ -265,7 +269,7 @@ impl Terminals {
         let vt = entry.session.vt();
         let (_, reads) = shown_agent(&entry);
         let mut state = entry.session.signals().lock();
-        state.reads = reads;
+        state.reads(reads);
         let Some(end) = state.line_empty(&vt, self.host.wall_ms()) else {
             return Err(ErrorBody::new(
                 ErrorCode::Conflict,
@@ -284,6 +288,14 @@ impl Terminals {
     /// What became of the message sent into terminal `id` last ([`Message`]).
     pub fn message(&self, id: &TerminalId) -> Option<Message> {
         self.running_entry(id).ok()?.session.signals().lock().message
+    }
+
+    /// Whether the message sent into terminal `id` last still stands in its agent's input.
+    pub fn message_stands(&self, id: &TerminalId) -> bool {
+        self.running_entry(id).is_ok_and(|entry| {
+            let vt = entry.session.vt();
+            entry.session.signals().lock().stands(&vt)
+        })
     }
 
     /// Whether the user has begun a line in terminal `id`; `false` when it does not run.
@@ -310,6 +322,7 @@ impl Terminals {
                 return match self.persisted(&params.id).map(|rec| rec.state) {
                     Some(TermState::Exited { code }) => Ok(Wait {
                         over: Some(Over::Exit(Exit { code, signal: None })),
+                        entry: None,
                         watching: None,
                         base: 0,
                         text: false,
@@ -322,10 +335,14 @@ impl Terminals {
         };
         let signals = entry.session.signals();
         let vt = entry.session.vt();
-        let watching = signals.watch(text.map(|text| (&*vt, text)));
+        let now = self.host.wall_ms();
+        let watching = match text {
+            Some(text) => signals.watch_text(&vt, text, now),
+            None => signals.watch(),
+        };
         drop(vt);
         let mut state = signals.lock();
-        state.commands.settle(self.host.wall_ms());
+        state.commands.settle(now);
         let base = state.commands.ended();
         let starting = state.commands.starting();
         let over = match text {
@@ -335,6 +352,7 @@ impl Terminals {
         drop(state);
         Ok(Wait {
             over,
+            entry: Some(Arc::clone(&entry)),
             watching: Some(watching),
             base,
             text: text.is_some(),

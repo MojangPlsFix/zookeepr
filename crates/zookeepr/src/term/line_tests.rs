@@ -92,12 +92,13 @@ fn typed_text_is_unseen_until_the_screen_shows_something() {
     for text in texts {
         let mut line = after(&[text]);
         assert!(line.unseen(), "{text:?}");
-        line.shows(Look::Empty, None);
-        assert!(line.unseen(), "{text:?}: an empty input has not shown it");
-        line.shows(Look::Text, Some(Color::Palette(7)));
-        line.shows(Look::Empty, Some(Color::Palette(8)));
+        for nothing in [Look::Empty, Look::Hint] {
+            line.shows(nothing);
+            assert!(line.unseen(), "{text:?}: an empty input has not shown it");
+        }
+        line.shows(Look::Text);
+        line.shows(Look::Empty);
         assert!(!line.unseen(), "{text:?}");
-        assert_eq!(line.color(), Some(Color::Palette(7)), "the prompt's is not his");
         let typed = line.read(text.as_bytes());
         line.take(typed, 9, None);
         assert!(line.unseen(), "{text:?}: again");
@@ -193,11 +194,76 @@ fn a_command_takes_only_what_enter_sent() {
     let mut line = after(&["ls\r"]);
     line.sent();
     assert!(!line.begun());
-    for keys in [&["ls\r", "next"][..], &["one\rtwo"], &["ls\r", "\x1b[A"]] {
+    for (keys, unread) in [
+        (&["ls\r", "next"][..], true),
+        (&["one\rtwo"], true),
+        (&["ls\r", "next", "\x1b[D"], true),
+        // No text: nothing of it will ever show.
+        (&["ls\r", "\x1b[A"], false),
+        (&["ls\r\x1b[A"], false),
+    ] {
         let mut line = after(keys);
-        line.shows(Look::Text, None);
+        line.shows(Look::Text);
         line.sent();
-        assert!(line.begun() && line.unseen(), "{keys:?}");
+        // The command writes, and draws whatever it likes.
+        line.answered(9, false);
+        line.shows(Look::Unknown);
+        assert_eq!((line.begun(), line.read_at().is_none()), (true, unread), "{keys:?}");
+        line.shows(Look::Text);
+        assert_eq!(line.read_at(), Some(0), "{keys:?}");
+    }
+}
+
+/// At its next prompt a shell that answers another key has read what was typed ahead too.
+#[test]
+fn a_key_at_the_next_prompt_asks_for_an_answer_of_its_own() {
+    let mut line = after(&["ls\r", "half"]);
+    line.sent();
+    line.answered(9, false);
+    line.at_prompt(false);
+    line.answered(9, true);
+    assert_eq!(
+        line.read_at(),
+        None,
+        "neither the command nor the prompt behind it says so"
+    );
+    line.at_prompt(true);
+    assert_eq!(line.read_at(), None);
+    line.answered(20, true);
+    assert_eq!(line.read_at(), Some(20 + DRAWN_MS));
+    line.at_prompt(true);
+    assert_eq!(line.read_at(), Some(20 + DRAWN_MS), "a key that changes nothing");
+}
+
+/// A program that wrote behind his last key has read it, though it never showed it.
+#[test]
+fn an_answer_says_that_the_keys_were_read() {
+    let mut line = after(&["half", "\x03"]);
+    assert_eq!(line.read_at(), None);
+    line.answered(20, false);
+    line.answered(30, false);
+    assert_eq!(line.read_at(), Some(20 + DRAWN_MS), "it may draw them a moment later");
+    assert!(line.unseen(), "it may be a password");
+    line.take(line.read(b"\x7f"), 40, None);
+    assert!(line.read_at().is_some() && !line.answered_enter());
+    for next in [&b"x"[..], b"\r"] {
+        line.take(line.read(next), 40, None);
+        assert_eq!(line.read_at(), None, "{next:?} is to be answered anew");
+        line.answered(50, false);
+        assert_eq!((line.read_at().is_some(), line.answered_enter()), (true, next == b"\r"));
+    }
+    // A line that another core left was not typed to this one.
+    for (look, unread) in [
+        (Look::Empty, true),
+        (Look::Hint, true),
+        (Look::Text, false),
+        (Look::Unknown, false),
+    ] {
+        let mut line = Line::default();
+        line.restored(look);
+        line.answered(9, false);
+        assert!(line.begun());
+        assert_eq!(line.read_at().is_none(), unread, "{look:?}");
     }
 }
 

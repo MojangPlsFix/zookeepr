@@ -10,6 +10,9 @@ pub const SETTLE_MS: u64 = 400;
 /// and a loaded machine takes its time with `C`.
 pub const SETTLE_SENT_MS: u64 = 3_000;
 
+/// How long after an Enter a shell that has not said yet when a command starts may still show what it suggests.
+const START_MS: u64 = 1_000;
+
 /// The commands a terminal's shell marked (DECISIONS "The user's line and a command's end").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Commands {
@@ -21,6 +24,10 @@ pub struct Commands {
     running: bool,
     /// Enter was pressed and nothing ended since: whether it sent text.
     submitted: Option<bool>,
+    /// When that was.
+    submitted_ms: u64,
+    /// The shell says when a command starts; cmd does not.
+    starts: bool,
     /// A command put text into the line without Enter.
     waiting_text: bool,
     /// When a prompt started that no `C` followed yet: it may be one drawn anew.
@@ -52,6 +59,7 @@ impl Commands {
         self.prompted = None;
         let sent = text || std::mem::take(&mut self.waiting_text);
         self.submitted = Some(sent || self.submitted == Some(true));
+        self.submitted_ms = now;
     }
 
     /// The shell said `mark` at `now`.
@@ -63,6 +71,7 @@ impl Commands {
             Mark::PromptStart => self.prompted = Some(now),
             Mark::InputStart => self.takes_input(),
             Mark::OutputStart => {
+                self.starts = true;
                 self.running = true;
                 self.ready = false;
                 self.prompted = None;
@@ -118,6 +127,17 @@ impl Commands {
     /// runs that would read it.
     pub fn shell_reads(&self) -> bool {
         self.shown && !self.running
+    }
+
+    /// Until when what was entered at the shell's prompt has not begun to run, as far as is known at `now`; `None` when it
+    /// has. A shell that never said when a command starts gets [`START_MS`].
+    pub fn entering(&self, now: u64) -> Option<u64> {
+        let until = if self.starts {
+            self.due().unwrap_or(u64::MAX)
+        } else {
+            self.submitted_ms.saturating_add(START_MS)
+        };
+        (self.shell_reads() && self.submitted.is_some() && now < until).then_some(until)
     }
 
     /// Whether no prompt of the shell took input yet: a wait that began so is over with the first one, when nothing
@@ -190,6 +210,10 @@ pub struct Finder {
     echo: Vec<String>,
     /// The last line of what was sent last: what the screen shows above it is from before.
     after: String,
+    /// The place where that was sent is known: what is looked at begins there or below.
+    since: bool,
+    /// It was not looked for while what was sent had not begun to run: what stands there then the shell may suggest.
+    put_off: bool,
 }
 
 impl Finder {
@@ -213,11 +237,15 @@ impl Finder {
             found: false,
             echo: Vec::new(),
             after: String::new(),
+            since: false,
+            put_off: false,
         }
     }
 
-    /// `sent` was typed into the terminal before this wait: where it shows, its text does not count.
-    pub fn typed(&mut self, sent: &str) {
+    /// `sent` was typed into the terminal before this wait: where it shows, its text does not count. `since`: what is
+    /// looked at begins with the row it was typed in, or below.
+    pub fn typed(&mut self, sent: &str, since: bool) {
+        self.since = since;
         let holding = sent.lines().map(str::trim_end).filter(|line| self.contains(line));
         self.echo = holding.map(str::to_owned).collect();
         let last = sent.lines().map(str::trim_end).rfind(|line| !line.trim().is_empty());
@@ -230,15 +258,21 @@ impl Finder {
             .any(|part| part == self.needle)
     }
 
-    /// Whether `text`, plain screen text (wrapped rows joined), holds the needle.
-    pub fn in_text(&self, text: &str) -> bool {
-        let mut left = std::borrow::Cow::Borrowed(below(text, &self.after, &self.needle));
+    /// Whether `text`, plain screen text (wrapped rows joined), holds the needle. `sent`: what was sent stands in it.
+    pub fn in_text(&self, text: &str, sent: bool) -> bool {
+        let mut left = std::borrow::Cow::Borrowed(match (self.since, sent) {
+            (false, _) => below(text, &self.after, &self.needle),
+            (true, true) => behind_prompt(text, &self.after),
+            (true, false) => text,
+        });
         for line in &self.echo {
             // A line that is only the text waited for is shown back once; the program may say it again.
-            left = if line.as_bytes() == self.needle {
+            left = if line.as_bytes() != self.needle {
+                left.replace(line.as_str(), "\n").into()
+            } else if sent {
                 left.replacen(line.as_str(), "\n", 1).into()
             } else {
-                left.replace(line.as_str(), "\n").into()
+                left
             };
         }
         self.contains(&left)
@@ -249,8 +283,20 @@ impl Finder {
         self.found
     }
 
-    pub fn set_found(&mut self) {
-        self.found = true;
+    /// What was sent has not begun to run.
+    pub fn put_off(&mut self) {
+        self.put_off = true;
+    }
+
+    /// Whether all of what stands there is still to be looked at.
+    pub fn is_put_off(&self) -> bool {
+        self.put_off
+    }
+
+    /// The screen shows `text` ([`Finder::in_text`]).
+    pub fn look(&mut self, (text, sent): &(String, bool)) {
+        self.put_off = false;
+        self.found |= self.in_text(text, *sent);
     }
 
     pub fn output(&mut self, bytes: &[u8]) {
@@ -338,6 +384,14 @@ fn below<'a>(text: &'a str, sent: &str, needle: &[u8]) -> &'a str {
     text.rmatch_indices(sent)
         .find(entered)
         .map_or(text, |(at, _)| &text[at..])
+}
+
+/// `text`, which begins with the row `sent` was typed in, without the prompt before it.
+fn behind_prompt<'a>(text: &'a str, sent: &str) -> &'a str {
+    /// The most rows of a prompt.
+    const PROMPT: usize = 4;
+    let first: usize = text.split_inclusive('\n').take(PROMPT).map(str::len).sum();
+    text[..first].find(sent).map_or(text, |at| &text[at..])
 }
 
 #[cfg(test)]

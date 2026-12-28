@@ -12,9 +12,12 @@ use super::{Hook, Published, SessionId, Spec, Unrecorded, Updates, Version, oper
 use crate::agent::hooks::Roots;
 use crate::agent::options::Arg;
 
+use crate::term::own_marks::Zones;
+
 pub(super) const SPEC: Spec = Spec {
     key: "pi",
     composer: Some(composer),
+    zones: Some(Zones::Open),
     name: "Pi",
     app_ids: &["pi"],
     min_versions: &[Version(1, 1, 0)],
@@ -90,10 +93,13 @@ pub(super) const SPEC: Spec = Spec {
 
 /// Between two rules, with no prompt: tried with 1.12.0.
 fn composer(around: &Around) -> Look {
-    if around.above.first().is_none_or(|row| !row.starts_with('─')) {
-        return Look::Unknown;
+    if around.before.is_empty() && around.rest.is_empty() && around.ruled() {
+        Look::Empty
+    } else if around.framed() {
+        Look::Text
+    } else {
+        Look::Unknown
     }
-    around.behind("", around.ruled() && around.rest.is_empty())
 }
 
 fn hook_dir(roots: &Roots) -> Option<&Path> {

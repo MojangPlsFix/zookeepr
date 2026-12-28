@@ -11,6 +11,8 @@ pub struct Recording {
     pub rows: u16,
     /// The rows around the cursor as bytes that draw them, and its place.
     pub screens: Vec<String>,
+    /// The screens with nothing of the user's in the composer.
+    pub empty: Vec<usize>,
     pub cases: Vec<Case>,
 }
 
@@ -32,10 +34,19 @@ impl Recording {
         serde_json::from_str(text).map_err(|err| format!("recording: {err}"))
     }
 
+    /// Whether nothing of the user's stands in the composer after `step` keys of case `case`.
+    pub fn is_empty(&self, case: usize, step: usize) -> bool {
+        self.empty.contains(&self.screen(case, step))
+    }
+
+    fn screen(&self, case: usize, step: usize) -> usize {
+        let at = &self.cases[case];
+        step.checked_sub(1).map_or(at.first, |step| at.steps[step].1)
+    }
+
     /// The bytes that draw case `case` after `step` keys, with [`Recording::marker`] in the first row.
     pub fn paint(&self, case: usize, step: usize) -> Vec<u8> {
-        let at = &self.cases[case];
-        let screen = step.checked_sub(1).map_or(at.first, |step| at.steps[step].1);
+        let screen = self.screen(case, step);
         let marker = Recording::marker(case, step);
         format!("\x1b[2J{}\x1b7\x1b[1;1H{marker}\x1b8", self.screens[screen]).into_bytes()
     }

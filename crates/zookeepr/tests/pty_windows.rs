@@ -497,6 +497,11 @@ impl Records for Book {
         self.0.lock().unwrap().clone()
     }
 
+    fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
+        self.0.lock().unwrap().iter_mut().for_each(|rec| _ = change(rec));
+        Ok(())
+    }
+
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
         let worktree = rec.worktree.clone();
         self.0.lock().unwrap().push(rec);

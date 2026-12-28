@@ -3256,11 +3256,20 @@ does something else in each agent). So no key ends a line.
 and ends `busy` after a minute. The proofs:
 
 1. A shell that marks its prompts runs something (`C`), which takes what his last Enter sent, not what he typed behind it:
-   the mark comes later than the key, and a paste of several lines into PowerShell is several Enters.
+   the mark comes later than the key, and a paste of several lines into PowerShell is several Enters. Text typed behind it
+   is there until the screen has shown it, or the shell has answered another key at its next prompt. omp and Pi mark
+   their own messages (`A B C`, omp also `D`) each time they draw them: those are no shell's (`Spec::zones`), so they end
+   neither a line nor a wait, nor the agent typed there by hand. A shell that resumes its agent while it starts says no `D`
+   behind it: there a prompt that stands at the end of a piece of output counts.
 2. The screen shows an empty input. At a marked prompt (`B`) that is its input area. An agent keeps the cursor in its
    composer, and how that looks empty is known per harness (`Spec::composer`). In any other program (a REPL, tmux, ssh,
    powerlevel10k, which draws its own prompt) it is the prompt the line began at, standing again with nothing behind it.
-   It counts once no key came for 2 s, for a program also no output, and not while text he typed has never been seen.
+   Behind an Enter, the last key, it may be another one: with the same start and the same last sign (`cd`), or one that
+   ends in `$ `, `# ` or `% ` (a shell behind a password). Not `> `, `quote> ` or psql's `db-# `, which ask for the rest.
+   It counts once no key came for 2 s, for a program also no output, and not while text he typed may still be unread: that
+   is until the screen has shown it, or the program wrote something after it and a second passed (omp stands still for
+   seconds now and then, and first writes something else). What a program that marks nothing does not show (a password)
+   stays unread. No look counts in the middle of a frame (mode 2026).
    In a shell a bare Esc holds until the next key: the shell reads the message as the rest of that key. When he clicks that
    his line is empty, zookeepr presses Ctrl+C there first (tried in bash, zsh and fish, in their vi modes too; Ctrl+G does not
    do in bash's), where the marks show a shell at an empty input. Anywhere else nothing goes in, and he is told to press it.
@@ -3272,19 +3281,37 @@ and ends `busy` after a minute. The proofs:
 3. An agent reports that a turn began, within 5 s behind an Enter that was his last key. This serves the versions whose
    composer looks different.
 
-Text that stands in an agent's composer though nobody began a line holds too: the agent put it back by itself. Keys that
-answer an agent's question begin none.
+**An agent's composer holds without proof too**, begun or not (review, round 6): anything in it but an empty first row is
+text, wherever in it the cursor stands, since it may come from before the update, from before a crash, or from the agent
+(Claude puts a stashed draft back). So does whatever stands where a composer was that zookeepr knows: a menu or a pager
+would read the message. `send-key` is for menus and does go in there. What stays certain, since an agent nobody typed in
+must not wait, the whole night through:
+
+- An agent idle, at work or with a queue shows an empty composer, and a message goes in at once. Measured with nobody
+  typing, at two window sizes, 56 messages to Claude, Codex, omp and Pi, at rest and at work: each went in within half a
+  second. omp shows its next suggestion for half a second before that can be told from text: so long one can wait.
+- Where a composer never looked as expected (a new version, one of an extension's), a message goes in as before.
+- What a command typed is not the user's until the agent took it: a message to an agent that is still starting may stay in
+  its input, and the next one does not wait for it.
+- omp's suggestion is known by its colour, that of omp's mark (`π`) in the status line. Without that mark or without
+  colours it holds only where he typed, or after a core that said nothing of the line.
+- After an update from alpha 6 or a crash no core says what he typed: an agent that shows no empty composer then (a draft,
+  a question, a menu, an omp in an extension's shape) holds until it shows one. A planned restart hands over, for
+  each terminal, whether he had a line there.
+
+Keys that answer an agent's question begin none.
 
 **Held though empty is harmless.** The app says that a message waits, also for a tab that is not shown, and one click
 ("My line is empty: send it") lets it in. An agent has no command for that: only the user knows.
 
 **`ok` means that it went in.** Behind a message into an empty composer, `terminal send` and `agent send` watch it for up
-to 3 s: `taken:true` when the agent took it, the error `not_taken` when it still stands there, and neither where the
+to 3 s: `taken:true` when the agent took it, the error `not_taken` when text still stands there, and neither where the
 screen does not say.
 
-What the five agents do with 22 key sequences is recorded from the real programs, with their versions, in
-`crates/zookeepr/tests/fixtures/composers`; `user_line` plays it. A new version that looks different makes messages wait,
-never join a line; record it again then.
+What the five agents do with 28 key sequences is recorded from the real programs, with their versions, in
+`crates/zookeepr/tests/fixtures/composers`, for omp in each of its shapes; `user_line` plays it. Record it again when a
+version looks different. `user_line` also presses random keys in the shells, whose own word is the truth of what is in the
+line, and walks at random through the recordings; the message of a failure has the seed.
 
 **`terminal wait`.**
 
@@ -3295,6 +3322,11 @@ never join a line; record it again then.
    text, 3 s, since a loaded machine starts a command late and such a prompt is nearly always a redraw. The cost: a
    line that runs nothing (a syntax error), in a shell that says no `D` for it, is answered after 3 s.
 3. A prompt that stands 0.4 s without `B` takes input (powerlevel10k puts its own `PS1` over ours).
+4. `--for` looks from where the last text was sent: libghostty remembers that row (the first one of a marked prompt) through
+   scrolling and new sizes. A cleared screen begins anew at its top. The alternate screen is looked at whole. The line
+   before was searched for, which a clock at the right of the prompt hid. While the shell has not begun the command, what
+   it shows may be its suggestion and does not count; one that never says when it begins (cmd) gets a second. In an agent,
+   and a program with a screen of its own when the text was sent, it is what stands below that text, as before.
 
 Known and left: "Known and left" in ROADMAP.md.
 
@@ -3322,7 +3354,8 @@ Codex both give resets). Amends D48, D50, PLAN §Usage, AC-USE-11 and AC-USE-15.
 ## Going back after a restart with a half-typed line (agent, 2026-12-27)
 
 The word that a terminal's line is half typed at a hand-over is kept in `tabs.json`, not in `workspace.json`: the
-release before refuses a record with a field it does not know and does not start. `tests/going_back.rs` hands its
+release before refuses a record with a field it does not know and does not start. Next to it is that a terminal has no such
+line: a terminal in neither list was left by a core that did not know, or crashed. `tests/going_back.rs` hands its
 terminals over to the released core, not only stops and starts it. The app's own files are not part of it.
 
 ## A worktree shows its branch when its name does not say it (user, 2026-12-28)

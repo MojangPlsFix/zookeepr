@@ -339,6 +339,10 @@ impl Records for Model {
             .unwrap_or(Ok(()))
     }
 
+    fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
+        Model::update_all(self, change)
+    }
+
     fn set_cwd(&self, id: &TermId, cwd: &str) {
         let done = self.change(|model| model.set_terminal_cwd(id, cwd).map(unchanged));
         cosmetic("cwd", id, done);

@@ -101,7 +101,7 @@ mod tests {
 
     fn terminal(n: u32, worktree: &str, kind: TermKind) -> TerminalRec {
         TerminalRec {
-            line_unfinished: false,
+            line_unfinished: None,
             id: TerminalId::from_u32(n),
             worktree: EnvPath(worktree.to_owned()),
             kind,

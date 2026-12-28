@@ -93,7 +93,7 @@ impl crate::store::Clock for Zero {
 
 fn rec(n: u32, state: TermState) -> TerminalRec {
     TerminalRec {
-        line_unfinished: false,
+        line_unfinished: None,
         id: TermId::from_u32(n),
         worktree: zookeepr_proto::model::EnvPath("/r".to_owned()),
         kind: zookeepr_proto::model::TermKind::Shell,
@@ -561,4 +561,37 @@ fn typed_options_and_closed_tabs_survive_the_next_start() {
         closed.iter().map(|note| &note.terminal.id).collect::<Vec<_>>(),
         [&TermId::from_u32(3)]
     );
+}
+
+/// The next core reads whether the user had a line in each terminal, or that nobody said so.
+#[test]
+fn what_is_known_of_the_users_lines_survives_the_next_start() {
+    let fs = Arc::new(MapFs::default());
+    let file = PathBuf::from("/s/workspace.json");
+    let start = || {
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        Service::open(env, file.clone(), EnvId::Native, false, || 7).unwrap().0
+    };
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = (1..=3).map(|n| rec(n, TermState::Running)).collect();
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    for left in [[Some(true), Some(false), None], [None, Some(true), Some(false)]] {
+        let mut lines = left.into_iter();
+        let says = |rec: &mut TerminalRec| {
+            rec.line_unfinished = lines.next().unwrap();
+            true
+        };
+        start().update_terminals(says).unwrap();
+        let kept: Vec<_> = start()
+            .workspace()
+            .terminals
+            .iter()
+            .map(|rec| rec.line_unfinished)
+            .collect();
+        assert_eq!(kept, left);
+    }
 }

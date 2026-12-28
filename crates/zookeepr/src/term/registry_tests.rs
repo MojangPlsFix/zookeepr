@@ -34,6 +34,11 @@ impl Records for Book {
         lock(&self.recs).clone()
     }
 
+    fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
+        lock(&self.recs).iter_mut().for_each(|rec| _ = change(rec));
+        Ok(())
+    }
+
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
         if let Some(err) = &self.refuse {
             return Err(err.clone());
@@ -658,7 +663,7 @@ fn foreground_names_the_child_and_none_for_an_idle_shell() {
 
 fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> TerminalRec {
     TerminalRec {
-        line_unfinished: false,
+        line_unfinished: None,
         id: TermId::from_u32(id),
         worktree: EnvPath("/w".to_owned()),
         kind,

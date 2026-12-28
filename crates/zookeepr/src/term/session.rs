@@ -66,6 +66,14 @@ pub trait Sink: Send + Sync {
     fn event(&self, terminal: &TerminalId, event: VtEvent);
     /// A coalesced change is pending: call [`Session::flush`] at or after `at`. Called once per opened window.
     fn flush_at(&self, terminal: &TerminalId, at: Instant);
+    /// Whether `mark` is a shell's, not one that an agent writes for itself.
+    fn is_shells(&self, _mark: Mark) -> bool {
+        true
+    }
+    /// A piece of output was parsed: whether a prompt of the shell's stands at its end whose marks did not count.
+    fn prompt_stands(&self) -> bool {
+        false
+    }
     /// The daemon's wall clock, which the user's line and a shell's prompt are timed by; the system's where there is
     /// no daemon.
     fn now_ms(&self) -> u64 {
@@ -561,7 +569,7 @@ impl Session {
         let vt = (typed.any() && counts && !begun).then(|| self.vt());
         // Held over the admission: a message goes in before these keys or waits for what they leave.
         let mut state = signals.lock();
-        state.reads = reads;
+        state.reads(reads);
         state.commands.settle(now);
         let len = bytes.len();
         let admitted = self.send(bytes);

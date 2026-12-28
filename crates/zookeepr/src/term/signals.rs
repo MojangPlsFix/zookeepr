@@ -7,10 +7,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use zookeepr_vt::{Color, Terminal};
+use zookeepr_vt::Terminal;
 
 use super::line::{Line, Typed};
-use super::look::{Around, Composer, Look, Place};
+use super::look::{self, Around, Composer, Look, Place};
 use super::session::Mark;
 use super::waiting::{Commands, Finder};
 use crate::pty::Exit;
@@ -31,6 +31,17 @@ pub enum Reads {
     Agent(Option<Composer>),
 }
 
+/// Whose text or key goes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sender {
+    /// The user's own, by a click: he types no more.
+    User,
+    /// A command's message.
+    Message,
+    /// A command's keys.
+    Keys,
+}
+
 /// What became of the message `terminal.send` typed into an agent's empty composer last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
@@ -49,12 +60,17 @@ pub struct State {
     pub commands: Commands,
     pub exit: Option<Exit>,
     /// The text `terminal.send` entered last.
-    pub sent: String,
+    sent: String,
+    /// The screen remembers where that went: what stands above is from before.
+    anchored: bool,
     /// `None`: none that anything can be said about.
     pub message: Option<Message>,
-    /// A command typed text without Enter: what stands in the composer is no line of the user's.
+    /// A command typed there, and the agent has not taken it yet, as one that was still starting: the text that stands in
+    /// the composer is no line of the user's.
     pub typed_for: bool,
-    pub reads: Reads,
+    reads: Reads,
+    /// The agent there was seen to show its composer as zookeepr knows it: where it shows none, something else reads.
+    known: bool,
     /// The prompt that stands marked where its input starts (`OSC 133;B`), so the screen shows what is in the line. A
     /// screen rebuilt from history does not.
     input_marked: bool,
@@ -62,6 +78,8 @@ pub struct State {
     keys_ms: u64,
     output_ms: u64,
     finders: Vec<Arc<Mutex<Finder>>>,
+    /// The output being parsed drew the shell's prompt.
+    prompted: bool,
     /// The last key was the Ctrl+C of [`State::line_empty`].
     ended: bool,
 }
@@ -92,28 +110,34 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl State {
+    /// Who reads there now.
+    pub fn reads(&mut self, reads: Reads) {
+        self.known &= matches!(reads, Reads::Agent(_));
+        self.reads = reads;
+    }
+
     /// Whether the marks say what is in the input: a shell that drew them reads there.
     fn marked(&self, vt: &Terminal) -> Option<bool> {
         let reads = matches!(self.reads, Reads::Program) && self.input_marked && self.commands.shell_reads();
         reads.then(|| vt.prompt_input_empty().ok().flatten()).flatten()
     }
 
-    fn around(&self, vt: &Terminal) -> Option<Around> {
-        Around::of(vt, self.line.color())
-    }
-
-    /// What the input shows on `vt`, and the colour of what stands before the cursor.
-    fn look(&self, vt: &Terminal) -> (Look, Option<Color>) {
-        match (self.reads, self.marked(vt)) {
-            (Reads::Agent(Some(composer)), _) => self
-                .around(vt)
-                .map(|around| (composer(&around), around.color))
-                .unwrap_or_default(),
-            (Reads::Agent(None), _) => Default::default(),
-            (Reads::Program, Some(true)) => (Look::Empty, None),
-            (Reads::Program, marked) => match self.at_place(vt) {
-                Look::Unknown if marked == Some(false) => (Look::Text, None),
-                look => (look, None),
+    /// What the input shows on `vt`.
+    fn look(&mut self, vt: &Terminal) -> Look {
+        if look::drawing(vt) {
+            return Look::Unknown;
+        }
+        match self.reads {
+            Reads::Agent(composer) => {
+                let look = composer.and_then(|composer| Some(composer(&Around::of(vt)?)));
+                let look = look.unwrap_or_default();
+                self.known |= look != Look::Unknown;
+                look
+            }
+            Reads::Program => match (self.marked(vt), self.at_place(vt)) {
+                (Some(true), _) => Look::Empty,
+                (Some(false), Look::Unknown) => Look::Text,
+                (_, look) => look,
             },
         }
     }
@@ -121,7 +145,7 @@ impl State {
     fn at_place(&self, vt: &Terminal) -> Look {
         let place = self.line.place();
         place
-            .and_then(|place| Some(place.look(&self.around(vt)?)))
+            .and_then(|place| Some(place.look(&Around::of(vt)?)))
             .unwrap_or_default()
     }
 
@@ -129,32 +153,48 @@ impl State {
     /// anew without its marks (bash, after a resize) makes of it.
     fn place(&self, vt: &Terminal) -> Option<Place> {
         matches!(self.reads, Reads::Program)
-            .then(|| Place::of(self.around(vt)?))
+            .then(|| Place::of(Around::of(vt)?))
             .flatten()
     }
 
     /// From when on it is proven that the line is over, by what `vt` shows; `None` while it is not.
-    fn over_at(&self, vt: &Terminal) -> Option<u64> {
+    fn over_at(&mut self, vt: &Terminal) -> Option<u64> {
         let quiet = self.keys_ms.saturating_add(QUIET_MS);
-        // Text the program has not shown it may not have read yet.
-        let read = !self.line.unseen();
-        match self.reads {
-            Reads::Agent(_) => (read && self.look(vt).0 == Look::Empty).then_some(quiet),
-            // A shell reads the message as the rest of the key that Esc began.
-            Reads::Program => (!self.line.escape()
-                && (self.marked(vt) == Some(true) || (read && self.at_place(vt) == Look::Empty)))
-                .then(|| quiet.max(self.output_ms.saturating_add(QUIET_MS))),
+        if matches!(self.reads, Reads::Agent(_)) {
+            let read = self.line.read_at()?;
+            return (self.look(vt) == Look::Empty).then_some(quiet.max(read));
         }
+        // A shell reads the message as the rest of the key that Esc began.
+        if self.line.escape() || look::drawing(vt) {
+            return None;
+        }
+        let over = match self.marked(vt) {
+            Some(empty) => empty && self.line.read_at().is_some(),
+            None => {
+                // A program may write while it reads nothing and hide what he types (a password): its input is empty where
+                // the same prompt was seen with his text, or where his Enter brought another one.
+                !self.line.unseen() && self.at_place(vt) == Look::Empty
+                    || self.line.answered_enter()
+                        && Around::of(vt).is_some_and(|around| look::next_prompt(&around, self.line.place()))
+            }
+        };
+        over.then(|| quiet.max(self.output_ms.saturating_add(QUIET_MS)))
     }
 
-    /// Whether a line of the user's stands in the way of a message at `now`, as `vt` shows it. `own`: the message is
-    /// his, sent by a click, so he types no more.
-    pub fn line_in_the_way(&mut self, vt: &Terminal, own: bool, now: u64) -> bool {
+    /// Whether a line of the user's stands in the way of what `sender` types with Enter at `now`, as `vt` shows it.
+    pub fn line_in_the_way(&mut self, vt: &Terminal, sender: Sender, now: u64) -> bool {
         if !self.line.begun() {
-            // An agent puts text back by itself, as after a queued message that was taken back.
-            return matches!(self.reads, Reads::Agent(_)) && !self.typed_for && self.look(vt).0 == Look::Text;
+            // An agent puts text back by itself, as after a queued message that was taken back. Where no composer is
+            // there that was before, a menu or a pager would read the message.
+            return matches!(self.reads, Reads::Agent(_))
+                && match self.look(vt) {
+                    Look::Text => !self.typed_for,
+                    // Keys are what answers a menu.
+                    Look::Unknown => self.known && sender != Sender::Keys,
+                    Look::Empty | Look::Hint => false,
+                };
         }
-        let over = self.over_at(vt).is_some_and(|at| own || now >= at);
+        let over = self.over_at(vt).is_some_and(|at| sender == Sender::User || now >= at);
         if over {
             self.line.clear();
         }
@@ -163,13 +203,43 @@ impl State {
 
     /// When a line that stands in the way may be found gone without another key or output. It may be past: then what
     /// was asked a moment ago is to be asked again.
-    pub fn line_due(&self, vt: &Terminal) -> Option<u64> {
+    pub fn line_due(&mut self, vt: &Terminal) -> Option<u64> {
         self.line.begun().then(|| self.over_at(vt)).flatten()
     }
 
     /// What to follow of a message that is typed now: only one into an empty composer can be told from what was there.
-    pub fn message(&self, vt: &Terminal) -> Option<Message> {
-        (matches!(self.reads, Reads::Agent(_)) && self.look(vt).0 == Look::Empty).then_some(Message::Typed)
+    pub fn message(&mut self, vt: &Terminal) -> Option<Message> {
+        (matches!(self.reads, Reads::Agent(_)) && self.look(vt) == Look::Empty).then_some(Message::Typed)
+    }
+
+    /// Whether the message followed last still stands in the agent's input, as `vt` shows it.
+    pub fn stands(&mut self, vt: &Terminal) -> bool {
+        self.message == Some(Message::Shown) && self.look(vt) == Look::Text
+    }
+
+    /// The program at the screen `vt` gets `text` with Enter.
+    pub fn enters(&mut self, vt: &Terminal, text: &str) {
+        text.clone_into(&mut self.sent);
+        // Programs that draw their whole screen, and agents, show what was sent anywhere.
+        self.anchored = matches!(self.reads, Reads::Program) && vt.anchor_input().unwrap_or(false);
+    }
+
+    /// What may have been written since the last send, when `rows` rows of output came (all of it for `None`), and whether
+    /// what was sent stands there. Nothing where it cannot be read.
+    fn since(&self, vt: &Terminal, rows: Option<usize>) -> (String, bool) {
+        let text = || {
+            if !self.anchored {
+                return Ok((vt.read_text(usize::from(vt.size()?.1))?, true));
+            }
+            if vt.is_alt_screen()? {
+                return Ok((vt.read_text(usize::from(vt.size()?.1))?, false));
+            }
+            let sent = vt.anchor()?.map_or(0, |row| row as usize);
+            let history = vt.scrollback_rows()?;
+            let new = rows.map_or(0, |rows| history.saturating_sub(rows));
+            Ok::<_, zookeepr_vt::Error>((vt.text_from(sent.max(new))?, new <= sent))
+        };
+        text().unwrap_or_default()
     }
 
     /// The user says that nothing of his is there. Behind a bare Esc a message would be read as the rest of that key: what
@@ -192,6 +262,8 @@ impl State {
         }
         self.line.clear();
         self.typed_for = true;
+        // Also where a menu stands: he says that a message may go there.
+        self.known = false;
         Some(b"")
     }
 
@@ -203,7 +275,11 @@ impl State {
             self.ended = false;
         }
         let place = vt.and_then(|vt| self.place(vt));
+        let any = typed.any();
         self.line.take(typed, now, place);
+        if any {
+            self.line.at_prompt(self.input_marked && self.commands.at_prompt());
+        }
     }
 }
 
@@ -226,17 +302,21 @@ impl Signals {
     /// keep their prompt marks, tells a shell at its prompt from one that runs a command. A core that crashed left no
     /// word: text in the marked input area says the same. Alpha 6 left rows without marks: there `shell_waits`, that no
     /// program runs in the shell, has to say it. `reads`: who reads there.
-    pub(crate) fn restore(&self, vt: &Terminal, reads: Reads, unfinished: bool, shell_waits: bool) {
+    pub(crate) fn restore(&self, vt: &Terminal, reads: Reads, unfinished: Option<bool>, shell_waits: bool) {
         let empty = vt.prompt_input_empty().ok().flatten();
         let at_prompt = empty.is_some();
         let marked = at_prompt || vt.has_prompts().unwrap_or(false);
         let mut state = self.lock();
-        if unfinished || empty == Some(false) {
-            state.reads = reads;
-            // Where the composer looks empty with his line in it, the look is not to be trusted.
-            state.line.text();
-            let (look, color) = state.look(vt);
-            state.line.shows(look, color);
+        state.reads(reads);
+        let look = state.look(vt);
+        let agent = matches!(reads, Reads::Agent(_));
+        let left = if agent {
+            look != Look::Empty
+        } else {
+            empty == Some(false)
+        };
+        if unfinished.unwrap_or(left) {
+            state.line.restored(look);
         }
         if marked || shell_waits {
             state.commands.restored(marked && !at_prompt);
@@ -249,8 +329,15 @@ impl Signals {
         match mark {
             // The prompt of another shell (one inside this one, over ssh) may mark no input.
             Mark::PromptStart => state.input_marked = false,
-            Mark::InputStart => state.input_marked = true,
-            Mark::OutputStart => state.line.sent(),
+            Mark::InputStart => {
+                state.input_marked = true;
+                state.prompted = true;
+            }
+            // An agent typed by hand may be another one than the last.
+            Mark::OutputStart => {
+                state.line.sent();
+                state.known = false;
+            }
             Mark::CommandEnd { .. } => {}
         }
         state.commands.mark(mark, now);
@@ -260,6 +347,7 @@ impl Signals {
     pub fn turn_began(&self, now: u64) -> bool {
         let mut state = self.lock();
         let message = state.message.as_mut().map(|message| *message = Message::Taken);
+        state.typed_for = false;
         let line = state.line.entered(now, TURN_MS);
         if line {
             state.line.clear();
@@ -269,20 +357,31 @@ impl Signals {
 
     /// `bytes` were parsed into `vt`, which the caller holds. Returns whether a waited text appeared.
     pub(crate) fn output(&self, vt: &Terminal, bytes: &[u8], now: u64) -> bool {
-        let taken = {
+        let (taken, entering) = {
             let mut state = self.lock();
             state.output_ms = now;
+            if state.anchored {
+                // Without it the wait looks at more.
+                let _ = vt.follow_anchor(bytes);
+            }
+            let entering = state.commands.entering(now).is_some();
+            let prompted = std::mem::take(&mut state.prompted);
+            state.line.answered(now, prompted);
             let message = state.message.filter(|message| *message != Message::Taken);
-            if message.is_some() || state.line.unseen() {
-                let (look, color) = state.look(vt);
-                state.line.shows(look, color);
+            if (message.is_some() || state.line.unseen()) && !look::drawing(vt) {
+                let look = state.look(vt);
+                state.line.shows(look);
                 match (message, look) {
                     (Some(_), Look::Text) => state.message = Some(Message::Shown),
-                    (Some(Message::Shown), Look::Empty) => state.message = Some(Message::Taken),
+                    (Some(Message::Shown), Look::Empty) => {
+                        state.message = Some(Message::Taken);
+                        state.typed_for = false;
+                    }
                     _ => {}
                 }
             }
-            message.is_some() && state.message == Some(Message::Taken)
+            let taken = message.is_some() && state.message == Some(Message::Taken);
+            (taken, entering)
         };
         if !self.waited() {
             return false;
@@ -295,46 +394,57 @@ impl Signals {
             if finder.found() {
                 continue;
             }
-            finder.output(bytes);
-            // A program that draws with cursor moves writes no such run of bytes: the screen shows it.
-            if !finder.found()
-                && screen
-                    .get_or_insert_with(|| screen_text(vt))
-                    .as_deref()
-                    .is_some_and(|text| finder.in_text(text))
-            {
-                finder.set_found();
+            if entering {
+                finder.put_off();
+                continue;
+            }
+            if finder.is_put_off() {
+                finder.look(&self.lock().since(vt, None));
+            } else {
+                finder.output(bytes);
+                // A program that draws with cursor moves writes no such run of bytes: the screen shows it.
+                if !finder.found() {
+                    let text = screen.get_or_insert_with(|| self.lock().since(vt, Some(rows_of(vt, bytes))));
+                    finder.look(text);
+                }
             }
             found |= finder.found();
         }
         found
     }
 
-    /// Starts a wait: from now on changes wake it, and with `text` that one is looked for, on the screen of `vt`
-    /// now (which the caller holds, so no output slips in between) and in the output from here on.
-    pub fn watch(self: &Arc<Signals>, vt: Option<(&Terminal, &str)>) -> Watching {
+    /// Starts a wait: from now on changes wake it.
+    pub fn watch(self: &Arc<Signals>) -> Watching {
         self.waiting.fetch_add(1, Ordering::SeqCst);
-        let finder = vt.map(|(vt, text)| {
-            let mut finder = Finder::new(text);
-            finder.typed(&self.lock().sent);
-            if screen_text(vt).is_some_and(|screen| finder.in_text(&screen)) {
-                finder.set_found();
-            }
-            let finder = Arc::new(Mutex::new(finder));
-            self.lock().finders.push(Arc::clone(&finder));
-            finder
-        });
         Watching {
             signals: Arc::clone(self),
             holds: false,
-            finder,
+            finder: None,
         }
+    }
+
+    /// [`Signals::watch`] for `text`: it is looked for on the screen of `vt` now (which the caller holds, so no output
+    /// slips in between) and in the output from here on.
+    pub fn watch_text(self: &Arc<Signals>, vt: &Terminal, text: &str, now: u64) -> Watching {
+        let mut watching = self.watch();
+        let mut state = self.lock();
+        let mut finder = Finder::new(text);
+        finder.typed(&state.sent, state.anchored);
+        if state.commands.entering(now).is_some() {
+            finder.put_off();
+        } else {
+            finder.look(&state.since(vt, None));
+        }
+        let finder = Arc::new(Mutex::new(finder));
+        state.finders.push(Arc::clone(&finder));
+        watching.finder = Some(finder);
+        watching
     }
 
     /// [`Signals::watch`] for a message that waits for the user's line.
     pub fn watch_line(self: &Arc<Signals>) -> Watching {
         self.holding.fetch_add(1, Ordering::SeqCst);
-        let mut watching = self.watch(None);
+        let mut watching = self.watch();
         watching.holds = true;
         watching
     }
@@ -348,6 +458,23 @@ impl Watching {
     /// Whether the text of this wait appeared.
     pub fn found(&self) -> bool {
         self.finder.as_ref().is_some_and(|finder| lock(finder).found())
+    }
+
+    /// Whether the screen is still to be looked at for it ([`Finder::put_off`]).
+    pub fn is_put_off(&self) -> bool {
+        self.finder.as_ref().is_some_and(|finder| lock(finder).is_put_off())
+    }
+
+    /// Looks for it on `vt` where that was put off, unless what was sent has not begun to run by `now`: then it returns
+    /// when to ask again, if anything but output tells.
+    pub fn look(&self, vt: &Terminal, now: u64) -> Option<u64> {
+        let finder = self.finder.as_ref()?;
+        let state = self.signals.lock();
+        if let Some(until) = state.commands.entering(now) {
+            return (until != u64::MAX).then_some(until);
+        }
+        lock(finder).look(&state.since(vt, None));
+        None
     }
 }
 
@@ -363,10 +490,10 @@ impl Drop for Watching {
     }
 }
 
-/// The visible screen as text.
-fn screen_text(vt: &Terminal) -> Option<String> {
-    let (_, rows) = vt.size().ok()?;
-    vt.read_text(usize::from(rows)).ok()
+/// The most rows `bytes` can have written on `vt`.
+fn rows_of(vt: &Terminal, bytes: &[u8]) -> usize {
+    let cols = vt.size().map_or(1, |(cols, _)| usize::from(cols).max(1));
+    bytes.iter().filter(|&&byte| byte == b'\n').count() + bytes.len() / cols
 }
 
 #[cfg(test)]

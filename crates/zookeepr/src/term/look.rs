@@ -1,33 +1,40 @@
 //! What the screen shows of an input: whether there is text in it (DECISIONS "The user's line and a command's end").
 //! Pure, but for reading the rows around the cursor.
 //!
-//! Every agent zookeepr knows keeps the terminal's cursor in its composer; how an empty one looks is its harness's to
-//! say ([`crate::agent::harness::Spec::composer`]), tried with the real programs (`tests/composers/`).
+//! Every agent zookeepr knows keeps the terminal's cursor in its composer; how that looks is its harness's to say
+//! ([`crate::agent::harness::Spec::composer`]), tried with the real programs (`tests/fixtures/composers/`).
 
-use zookeepr_vt::{Color, Terminal};
+use zookeepr_vt::{Color, Mode, Terminal};
 
-/// How many rows above and below the cursor's are read.
-const ROWS: u32 = 4;
 /// How many blank cells are between an empty input and a prompt on the right, and how far from the edge that may end.
 const RIGHT_GAP: usize = 8;
 const RIGHT_EDGE: usize = 2;
+const SYNCHRONIZED_OUTPUT: Mode = Mode::dec(2026);
 
 /// What an input shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Look {
     /// Nothing is in it: proof that a line is over.
     Empty,
-    /// Text stands before the cursor.
+    /// Text is in it, or what only the user's text brings there: a second row, a mode of the input.
     Text,
+    /// Behind the cursor stands what may be a suggestion of the agent's own or the user's text.
+    Hint,
     /// The input is not there (a menu, a question, a program at work), or it is not known how it looks.
     #[default]
     Unknown,
 }
 
-/// How a composer looks, from the rows around the cursor.
+/// Whether the program is in the middle of a frame: what `vt` shows is not whole.
+pub fn drawing(vt: &Terminal) -> bool {
+    vt.mode(SYNCHRONIZED_OUTPUT).unwrap_or(false)
+}
+
+/// How a composer looks, from the rows around the cursor: [`Look::Text`] wherever the cursor stands in one that is not
+/// proven to be empty.
 pub type Composer = fn(&Around) -> Look;
 
-/// A cell behind the cursor.
+/// A cell from the cursor's on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub text: String,
@@ -35,102 +42,105 @@ pub struct Cell {
     pub faint: bool,
 }
 
-/// The cursor's row and the ones around it, without the blanks at their ends.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Around {
-    /// The rows above, the nearest first.
-    pub above: Vec<String>,
-    /// The rows below, the nearest first.
-    pub below: Vec<String>,
+/// The cursor's row, and the ones around it when they are asked for.
+pub struct Around<'a> {
+    vt: &'a Terminal,
+    y: u32,
+    rows: u32,
     /// The cursor's row up to the cursor, with its blanks.
     pub before: String,
-    /// The colour of the cell before the cursor.
-    pub color: Option<Color>,
-    /// The colour the user's text was last shown in, since he began his line.
-    pub his: Option<Color>,
-    /// From the cursor's cell on.
+    /// From the cursor's cell on, without the blanks at the end.
     pub rest: Vec<Cell>,
     /// How many cells the row has from the cursor's on.
-    pub room: usize,
+    room: usize,
 }
 
-impl Around {
+impl<'a> Around<'a> {
     /// The rows of `vt` around its cursor; `None` when they cannot be read.
-    pub fn of(vt: &Terminal, his: Option<Color>) -> Option<Around> {
-        let (cols, rows) = vt.size().ok()?;
+    pub fn of(vt: &'a Terminal) -> Option<Around<'a>> {
         let (x, y) = vt.cursor().ok()?;
-        let y = u32::from(y);
-        let row = |y: u32| -> Option<Vec<zookeepr_vt::Cell>> { (0..cols).map(|x| vt.cell(x, y).ok()).collect() };
-        let text = |y: u32| {
-            let cells = row(y).unwrap_or_default();
-            let line: String = cells.iter().map(shown).collect();
-            line.trim_end().to_owned()
-        };
-        let mut before = row(y)?;
-        let mut rest: Vec<Cell> = before
-            .split_off(usize::from(x).min(before.len()))
-            .into_iter()
-            .map(|cell| Cell {
-                text: shown(&cell).to_owned(),
-                color: cell.fg,
-                faint: cell.faint,
-            })
-            .collect();
+        let mut before = cells(vt, u32::from(y));
+        let mut rest = before.split_off(usize::from(x).min(before.len()));
         let room = rest.len();
-        while rest.last().is_some_and(Cell::blank) {
-            rest.pop();
-        }
+        trim(&mut rest);
         Some(Around {
-            above: (1..=ROWS).filter_map(|up| y.checked_sub(up)).map(text).collect(),
-            below: (y + 1..=y + ROWS)
-                .take_while(|&y| y < u32::from(rows))
-                .map(text)
-                .collect(),
-            color: before.last().map(|cell| cell.fg),
-            // Some prompts end in a space that does not break.
-            before: before.iter().map(shown).collect::<String>().replace('\u{a0}', " "),
-            his,
+            vt,
+            y: u32::from(y),
+            rows: u32::from(vt.size().ok()?.1),
+            before: text(&before),
             rest,
             room,
         })
     }
 
+    /// The `n`th row above the cursor's; `None` beyond the top of the screen.
+    pub fn cells_above(&self, n: u32) -> Option<Vec<Cell>> {
+        self.y.checked_sub(n).map(|y| cells(self.vt, y))
+    }
+
+    /// The `n`th row below the cursor's; `None` beyond the end of the screen.
+    pub fn cells_below(&self, n: u32) -> Option<Vec<Cell>> {
+        let y = self.y + n;
+        (y < self.rows).then(|| cells(self.vt, y))
+    }
+
+    /// The text of the `n`th row above, without the blanks at its end.
+    pub fn above(&self, n: u32) -> Option<String> {
+        self.cells_above(n).map(|row| text(&row).trim_end().to_owned())
+    }
+
+    /// The text of the `n`th row below, without the blanks at its end.
+    pub fn below(&self, n: u32) -> Option<String> {
+        self.cells_below(n).map(|row| text(&row).trim_end().to_owned())
+    }
+
     /// Whether the row above and the one below are the lines of a frame.
     pub fn ruled(&self) -> bool {
-        let rule = |rows: &[String]| rows.first().is_some_and(|row| row.starts_with('─'));
-        rule(&self.above) && rule(&self.below)
+        self.above(1).is_some_and(rule) && self.below(1).is_some_and(rule)
+    }
+
+    /// Whether the cursor stands between the two lines of a frame, however many rows that holds.
+    pub fn framed(&self) -> bool {
+        (1..).map_while(|n| self.above(n)).any(rule) && (1..).map_while(|n| self.below(n)).any(rule)
+    }
+
+    /// Whether the cursor's row begins with `prompt`, or goes on from a row above that does: rows indented as wide as the
+    /// prompt, and blank ones.
+    pub fn in_input(&self, prompt: &str) -> bool {
+        if self.before.starts_with(prompt) {
+            return true;
+        }
+        let indent = " ".repeat(prompt.chars().count());
+        self.before.starts_with(&indent)
+            && (1..)
+                .map_while(|n| self.above(n))
+                .find(|row| !(row.is_empty() || row.starts_with(&indent)))
+                .is_some_and(|row| row.starts_with(prompt.trim_end()))
+    }
+
+    /// Whether the first row below that is not blank is indented as wide as `prompt`: it goes on from the cursor's.
+    pub fn goes_on_below(&self, prompt: &str) -> bool {
+        let indent = " ".repeat(prompt.chars().count());
+        (1..)
+            .map_while(|n| self.below(n))
+            .find(|row| !row.is_empty())
+            .is_some_and(|row| row.starts_with(&indent))
     }
 
     /// Whether the row below is blank, or the cursor's is the last.
     pub fn open_below(&self) -> bool {
-        self.below.first().is_none_or(String::is_empty)
+        self.below(1).is_none_or(|row| row.is_empty())
     }
 
-    /// Whether behind the cursor stands nothing but a hint, written dim. The cursor's own cell may be drawn otherwise.
-    pub fn hint_or_nothing(&self) -> bool {
-        self.rest.is_empty() || (self.rest.len() > 1 && self.rest[1..].iter().all(|cell| cell.blank() || cell.faint))
+    /// Whether behind the cursor stands a hint, written dim. The cursor's own cell may be drawn otherwise.
+    pub fn hint(&self) -> bool {
+        self.rest.len() > 1 && self.rest[1..].iter().all(|cell| cell.blank() || cell.faint)
     }
 
-    /// Whether what stands behind the cursor is written in a colour of its own, not in that of the user's text.
-    pub fn in_another_color(&self) -> bool {
-        let mut colors = self.rest.iter().filter(|cell| !cell.blank()).map(|cell| cell.color);
-        let first = colors.next();
-        first.is_none_or(|first| Some(first) != self.his && colors.all(|color| color == first))
-    }
-
-    /// Whether nothing but a prompt on the right stands behind the cursor: at the edge, far from the input.
-    fn right_prompt(&self) -> bool {
+    /// Whether nothing stands behind the cursor but at the right edge, far from the input.
+    pub fn far_right(&self) -> bool {
         let gap = self.rest.iter().take_while(|cell| cell.blank()).count();
-        gap >= RIGHT_GAP && self.rest.len() + RIGHT_EDGE >= self.room && self.open_below()
-    }
-
-    /// An input behind `prompt`, empty when `empty` says that what stands behind the cursor is none of the user's.
-    pub fn behind(&self, prompt: &str, empty: bool) -> Look {
-        match self.before.strip_prefix(prompt) {
-            Some("") if empty => Look::Empty,
-            Some(text) if !text.trim().is_empty() => Look::Text,
-            _ => Look::Unknown,
-        }
+        gap >= RIGHT_GAP && self.rest.len() + RIGHT_EDGE >= self.room
     }
 }
 
@@ -140,12 +150,37 @@ impl Cell {
     }
 }
 
-fn shown(cell: &zookeepr_vt::Cell) -> &str {
-    if cell.text.is_empty() && cell.width == zookeepr_vt::CellWidth::Narrow {
-        " "
-    } else {
-        &cell.text
+fn rule(row: impl AsRef<str>) -> bool {
+    row.as_ref().starts_with('─')
+}
+
+/// Takes the blanks off the end of `cells`.
+pub fn trim(cells: &mut Vec<Cell>) {
+    while cells.last().is_some_and(Cell::blank) {
+        cells.pop();
     }
+}
+
+fn cells(vt: &Terminal, y: u32) -> Vec<Cell> {
+    let cols = vt.size().map_or(0, |(cols, _)| cols);
+    (0..cols)
+        .map_while(|x| vt.cell(x, y).ok())
+        .map(|cell| Cell {
+            text: if cell.text.is_empty() && cell.width == zookeepr_vt::CellWidth::Narrow {
+                " ".to_owned()
+            } else {
+                cell.text
+            },
+            color: cell.fg,
+            faint: cell.faint,
+        })
+        .collect()
+}
+
+/// Some prompts end in a space that does not break.
+fn text(cells: &[Cell]) -> String {
+    let text: String = cells.iter().map(|cell| cell.text.as_str()).collect();
+    text.replace('\u{a0}', " ")
 }
 
 /// Where the user began a line in a program that marks nothing: its prompt, as the cursor's row showed it.
@@ -157,9 +192,10 @@ pub struct Place {
 }
 
 impl Place {
-    /// `None` where nothing stands before the cursor to know the place by.
+    /// `None` where nothing stands before the cursor to know the place by, or only a `>`: a shell with that prompt asks
+    /// for the rest of a line by the same.
     pub fn of(around: Around) -> Option<Place> {
-        (!around.before.trim().is_empty()).then_some(Place {
+        (!matches!(around.before.trim(), "" | ">")).then_some(Place {
             before: around.before,
             rest: around.rest.into_iter().filter(|cell| !cell.blank()).collect(),
         })
@@ -169,13 +205,43 @@ impl Place {
     pub fn look(&self, around: &Around) -> Look {
         let same = || around.rest.iter().filter(|cell| !cell.blank()).eq(&self.rest);
         // A prompt on the right says the time or the last command's code.
-        if around.before == self.before && (same() || around.right_prompt()) {
+        if around.before == self.before && (same() || (around.far_right() && around.open_below())) {
             Look::Empty
         } else if around.before.len() > self.before.len() && around.before.starts_with(&self.before) {
             Look::Text
         } else {
             Look::Unknown
         }
+    }
+}
+
+/// Whether `around` shows the prompt of a program that took the Enter of a line begun at `place`: one that names another
+/// directory, or that of another shell (behind a password). `false` where it may ask for the rest of the line, as `> `,
+/// `quote> ` and psql's `db-# ` do.
+pub fn next_prompt(around: &Around, place: Option<&Place>) -> bool {
+    let blank = around.rest.is_empty() || (around.far_right() && around.open_below());
+    if !blank {
+        return false;
+    }
+    let ends = |text: &str| {
+        let prompt = text.trim_end();
+        (prompt.chars().next_back(), text.len() - prompt.len())
+    };
+    let (sign, blanks) = ends(&around.before);
+    let inner = around.before.trim_end().chars().rev().nth(1);
+    match sign {
+        Some('$' | '#') if blanks > 0 => inner.is_none_or(|c| c.is_alphanumeric() || "~/]) _.".contains(c)),
+        Some('%') if blanks > 0 => inner.is_none_or(|c| c.is_alphabetic() || "~/]) _.".contains(c)),
+        // Not one that asks: `password: `, `[y/N] `.
+        Some(other) if other == '>' || !other.is_ascii() => place.is_some_and(|place| {
+            let start = place
+                .before
+                .chars()
+                .zip(around.before.chars())
+                .take_while(|(a, b)| a == b);
+            ends(&place.before) == (sign, blanks) && start.map(|(c, _)| c).any(|c| !c.is_alphanumeric())
+        }),
+        _ => false,
     }
 }
 

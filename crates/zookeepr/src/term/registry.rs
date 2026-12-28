@@ -417,7 +417,7 @@ impl Terminals {
                     quiet,
                     unread_hold: false,
                     typed_agent: None,
-                    line_unfinished: false,
+                    line_unfinished: None,
                 })?;
                 (worktree, None)
             }
@@ -488,6 +488,7 @@ impl Terminals {
             program: resume_watch.clone(),
             told: Arc::clone(&self.told),
             signals: OnceLock::new(),
+            own_marks: Default::default(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);

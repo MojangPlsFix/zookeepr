@@ -5,6 +5,7 @@ use std::process::Command;
 
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
+use crate::random::Random;
 use crate::rig::*;
 use crate::unix::*;
 
@@ -46,27 +47,13 @@ setups! {
         "function fish_prompt; echo -n '$ '; end\nstring match -qr '^3\\.[0-3]\\.' $version; or bind \\r repaint \"sleep 0.8\" execute";
 }
 
-/// Random numbers that a failing run's message can repeat (`ZOOKEEPR_TEST_SEED`).
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % n
-    }
-}
-
 /// One shell and setup: messages and waits back to back, with long lines and resizes between; a line typed ahead and
 /// one continued over several lines hold a message until thrown away.
 fn table_of(name: &str, setup: &str, rc: &str) {
     let Some(shell) = shells().into_iter().find(|path| path.ends_with(name)) else {
         return zookeepr_testkit::skip_without("fish", "only it may be missing");
     };
-    let seed = zookeepr_testkit::seed(&format!("user_line {setup}"));
-    let mut random = Random(seed.max(1));
-    let what = format!("{setup}, ZOOKEEPR_TEST_SEED={seed}");
+    let (mut random, what) = Random::of(setup);
     let late = setup.ends_with("_late");
     let inst = real_instance(&shell, rc);
     let t = new_terminal(&inst);
@@ -143,7 +130,7 @@ fn table_of(name: &str, setup: &str, rc: &str) {
 }
 
 /// Whether `shell` is a fish before 3.4, as Ubuntu 22.04 has it.
-fn old_fish(shell: &Path) -> bool {
+pub fn old_fish(shell: &Path) -> bool {
     let version = Command::new(shell).arg("--version").output().unwrap().stdout;
     let version = String::from_utf8(version).unwrap();
     let number = version.trim().rsplit(' ').next().unwrap();

@@ -108,7 +108,7 @@ pub fn taken(shared: &Shared, client: ClientId, id: &TerminalId, mut sent: Value
         return Ok(sent);
     }
     let signals = shared.terminals.signals(id)?;
-    let _watching = signals.watch(None);
+    let _watching = signals.watch();
     let message = until(shared, client, id, TAKEN_S, |timed_out| {
         match shared.terminals.message(id) {
             Some(message @ (Message::Typed | Message::Shown)) if timed_out => Ok(Some(message)),
@@ -117,12 +117,13 @@ pub fn taken(shared: &Shared, client: ClientId, id: &TerminalId, mut sent: Value
         }
     })?;
     match message {
-        Some(Message::Shown) => Err(control::not_taken()),
+        Some(Message::Shown) if shared.terminals.message_stands(id) => Err(control::not_taken()),
         Some(Message::Taken) => {
             sent["taken"] = true.into();
             Ok(sent)
         }
-        Some(Message::Typed) | None => Ok(sent),
+        // Never seen in the input, or gone from the screen with it: nobody can say.
+        Some(Message::Typed | Message::Shown) | None => Ok(sent),
     }
 }
 
