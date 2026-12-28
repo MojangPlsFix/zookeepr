@@ -88,9 +88,8 @@ impl Inbox {
         }
         *state.waiting.entry(link).or_default() += weight;
         state.items.push_back((item, weight));
-        let waker = state.waker.take();
-        drop(state);
-        if let Some(waker) = waker {
+        // Before the lock is let go: who puts something in next and finds no waker knows that the UI is due to run.
+        if let Some(waker) = state.waker.take() {
             waker.wake();
         }
     }
@@ -237,6 +236,40 @@ mod tests {
             link,
             item: Item::Ended(String::new()),
         }
+    }
+
+    /// A thread that takes the UI's waker has woken it before anything else is put in: what the UI thread adds then is read
+    /// with the next run, not whenever that thread goes on.
+    #[test]
+    fn a_push_after_another_finds_the_ui_woken() {
+        struct Slow(std::sync::mpsc::Sender<()>, std::sync::atomic::AtomicBool);
+        impl std::task::Wake for Slow {
+            fn wake(self: Arc<Self>) {
+                self.0.send(()).unwrap();
+                thread::sleep(NOT_YET);
+                self.1.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let item = || Incoming {
+            env: 0,
+            link: 1,
+            item: Item::NoWelcome,
+        };
+        let inbox = Inbox::default();
+        let (wakes, waking) = std::sync::mpsc::channel();
+        let slow = Arc::new(Slow(wakes, false.into()));
+        let waker = Waker::from(slow.clone());
+        let mut next = std::pin::pin!(inbox.next());
+        assert!(
+            next.as_mut()
+                .poll(&mut std::task::Context::from_waker(&waker))
+                .is_pending()
+        );
+        let through = push_aside(&inbox, item());
+        waking.recv_timeout(SOON).expect("the UI is woken");
+        inbox.push_here(item());
+        assert!(slow.1.load(std::sync::atomic::Ordering::SeqCst), "not woken yet");
+        through.recv_timeout(SOON).expect("the push is through");
     }
 
     /// Pushes `item` on a thread of its own, and says when that is through.
