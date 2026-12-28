@@ -13,8 +13,9 @@ use zookeepr_proto::files::LineKind;
 use super::look;
 use crate::ui::fonts::{mono_text_font, ui_font};
 use crate::ui::theme;
+use crate::vm::drawn::Drawn;
 use crate::vm::files::code::Dress;
-use crate::vm::files::doc::{Doc, Drawn, Row, Side};
+use crate::vm::files::doc::{Doc, Row, Side};
 use crate::vm::files::view::CodeView;
 use crate::vm::metrics::CellMetrics;
 

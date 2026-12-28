@@ -267,7 +267,7 @@ const LANGS: &[Lang] = &[
 
 /// A file of each language with something in it that has a colour.
 #[cfg(test)]
-pub(super) fn samples() -> Vec<(&'static str, &'static str)> {
+pub(crate) fn samples() -> Vec<(&'static str, &'static str)> {
     let name = |lang: &Lang| lang.files.split(' ').next().unwrap_or_default();
     let named = LANGS.iter().map(|lang| {
         (

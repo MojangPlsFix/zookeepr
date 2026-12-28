@@ -82,6 +82,9 @@ similar = { version = "3", default-features = false, features = ["text", "unicod
 # `vm/files/code.rs`: the colours of code (DECISIONS "Files and changes in a sidebar"). `regex-fancy` instead of the C library
 # Oniguruma: its engine is the `regex` that GPUI has in the tree. No themes, no HTML, no YAML.
 syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+# `vm/markdown/`: the events of a Markdown text (DECISIONS "Markdown and SVG in the file page"). CommonMark with GitHub's
+# tables, footnotes, alerts and front matter, without its HTML writer; `bitflags` and `memchr` are in the tree, `unicase` comes with it.
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
