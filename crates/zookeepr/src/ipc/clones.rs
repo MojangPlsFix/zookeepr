@@ -65,7 +65,7 @@ pub(crate) struct Clones {
     ended: Condvar,
     /// The core ends.
     stop: AtomicBool,
-    pub(crate) journal: Journal,
+    pub(crate) journal: Arc<Journal>,
 }
 
 /// A clone this thread carries out.
@@ -284,6 +284,7 @@ impl Clones {
     /// Returns once nothing is left of the stopped clones, or after [`STOP_GRACE`].
     pub(crate) fn close(&self) {
         self.stop();
+        self.journal.write_added();
         let state = self.lock();
         let waited = self
             .ended

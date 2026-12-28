@@ -195,12 +195,14 @@ fn the_journal_is_on_disk_and_leaves_a_newer_one_alone() {
     let file = t.path().join(journal::FILE);
     let entry = planned(&t.path().join("zoo"), 7);
     let open = || {
-        let journal = Journal::default();
+        let journal = Arc::new(Journal::default());
         journal.open(&store::Env::system(), &file);
         journal
     };
     let journal = open();
     journal.note_added("/p/zoo");
+    assert_eq!(journal.added().as_deref(), Some("/p/zoo"), "known before it is on disk");
+    journal.write_added();
     journal.note(&entry).unwrap();
     let next = open();
     assert_eq!(

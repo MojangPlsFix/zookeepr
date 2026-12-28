@@ -272,6 +272,8 @@ impl Ran {
 #[derive(Default)]
 pub struct Journal {
     inner: Mutex<(Book, Option<Arc<Writer>>)>,
+    /// The root of the project added last; the book has it once it is on disk.
+    added: Mutex<Option<String>>,
 }
 
 impl Journal {
@@ -279,7 +281,11 @@ impl Journal {
     pub fn open(&self, env: &store::Env, path: &Path) {
         let mut inner = lock(&self.inner);
         match store::load::<Book>(env, path, &SCHEMA) {
-            Ok(loaded) => *inner = (loaded.value.unwrap_or_default(), Some(Writer::new(env.clone(), path))),
+            Ok(loaded) => {
+                let book = loaded.value.unwrap_or_default();
+                lock(&self.added).clone_from(&book.added);
+                *inner = (book, Some(Writer::new(env.clone(), path)));
+            }
             Err(err) => tracing::warn!(%err, "starting without clones.json; the file stays as it is"),
         }
     }
@@ -305,12 +311,26 @@ impl Journal {
     /// The root of the project added last.
     #[must_use]
     pub fn added(&self) -> Option<String> {
-        lock(&self.inner).0.added.clone()
+        lock(&self.added).clone()
     }
 
-    /// The project at `root` was added.
-    pub fn note_added(&self, root: &str) {
-        if let Err(err) = self.change(|book| book.added = Some(root.to_owned())) {
+    /// The project at `root` was added. The file follows on a thread of its own: the window has the project already, and
+    /// an answer that waits for the disk would select it after the user went elsewhere.
+    pub fn note_added(self: &Arc<Self>, root: &str) {
+        *lock(&self.added) = Some(root.to_owned());
+        let journal = Arc::clone(self);
+        let spawned = thread::Builder::new()
+            .name("zk-clones-added".to_owned())
+            .spawn(move || journal.write_added());
+        if let Err(err) = spawned {
+            tracing::warn!(%err, "the last project is noted when the core stops");
+        }
+    }
+
+    /// Writes what [`Journal::note_added`] was told last, unless it is on disk.
+    pub fn write_added(&self) {
+        let written = self.change(|book| book.added = lock(&self.added).clone());
+        if let Err(err) = written {
             tracing::warn!(%err, "cannot note where the last project is");
         }
     }
