@@ -102,6 +102,15 @@ impl Line {
         };
     }
 
+    /// A command started: it took what the last Enter sent. What he typed behind that is still to be read.
+    pub fn sent(&mut self) {
+        if self.typed {
+            self.unseen = true;
+        } else {
+            self.clear();
+        }
+    }
+
     /// Text of his is there that no key here typed: the app did it for him, or he did under an earlier core.
     pub fn text(&mut self) {
         self.begun = true;
