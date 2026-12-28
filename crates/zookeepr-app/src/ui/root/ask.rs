@@ -164,7 +164,8 @@ impl RootView {
         let Some(conn) = self.session.as_ref().map(|s| &s.envs[env]) else {
             return;
         };
-        if let Some(End::ChangedHost(host)) = conn.state.end() {
+        // Its banner stands while a new attempt runs too, until that says otherwise.
+        if let Some(End::ChangedHost(host)) = conn.state.reason() {
             let mut asks = Asks::new(&conn.spec.name);
             asks.host_changed(host.clone());
             let connection = Connection {

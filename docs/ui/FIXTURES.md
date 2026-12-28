@@ -1199,8 +1199,8 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | ID | Fixture | Purpose |
 |---|---|---|
 | `s-env-native` | c3-main + `click rail.env:native` | Panel "Windows": mc-modpack › main, tab `pwsh`. Rail usage shows only native readings: Claude `18%`, the most-constrained of its 5-hour 12 % and weekly 18 % windows; no Codex/Copilot (D49) |
-| `s-wsl-stopped` | c3-main + `click rail.env:wsl:Arch` | Cached tree pkgbuilds › main in accessible muted text, no git counts; notice "Arch is stopped · Enter to start" (`[copy]`); FakePlatform records no `wsl.exe` |
-| `s-env-starting` | s-wsl-stopped + `keys "enter"`, palette confirmation `keys "enter"`; FakeCore wsl:Arch connects at +2 s; capture at +0.5 s and +2.5 s | Starting state, then connected |
+| `s-wsl-stopped` | c3-main + `click rail.env:wsl:Arch` | Cached tree pkgbuilds › main in accessible muted text, no git counts; notice and banner "Arch is stopped", the banner with "Start Arch"; FakePlatform records no `wsl.exe` |
+| `s-env-starting` | s-wsl-stopped + `click term.banner.action:Start Arch`; FakeCore wsl:Arch connects at +2 s; capture at +0.5 s and +2.5 s | Starting state, then connected |
 | `s-disconnected` | c3-main + core wsl:Ubuntu `fail disconnect` at +0 s, reconnects keep failing; capture at +1 s | Frozen terminal dimmed by 60 %, input gated (keys produce no `terminal.send`), banner "⚠ core disconnected — reconnecting", title "zookeepr — reconnecting" |
 | `s-disconnected-30s` | s-disconnected, capture at +31 s | "core not running · Enter: restart · see logs" |
 | `s-degraded` | c3-main + wsl:Ubuntu `persistence = "degraded"` | Banner and env tooltip "⚠ terminals in Ubuntu won't survive closing WSL windows (no keepalive: interop unavailable)" |

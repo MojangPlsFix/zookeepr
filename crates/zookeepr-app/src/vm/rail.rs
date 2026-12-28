@@ -289,18 +289,24 @@ pub struct EnvButton {
 }
 
 impl EnvButton {
+    /// Whether the icon is drawn weaker: the environment is not connected. Never the selected one, where the user works, and
+    /// whose banner and panel say how it is (AC-STATE-36).
+    pub fn dimmed(&self) -> bool {
+        self.state != EnvState::Connected && !self.selected
+    }
+
     /// Icon ink (AC-RAIL-04/05, AC-STATE-06).
     pub fn tone(&self) -> Tone {
         match (self.state, self.selected) {
-            (EnvState::Stopped | EnvState::Starting | EnvState::Away, _) => Tone::Faint,
-            (EnvState::Connected, true) => Tone::FgStrong,
+            (_, true) => Tone::FgStrong,
             (EnvState::Connected, false) => Tone::Muted,
+            (EnvState::Stopped | EnvState::Starting | EnvState::Away, false) => Tone::Faint,
         }
     }
 
     /// The `0xRRGGBB` ink of the user's colour; a dimmed environment has none.
     pub fn tint(&self) -> Option<u32> {
-        self.look.tint.filter(|_| self.state == EnvState::Connected)
+        self.look.tint.filter(|_| !self.dimmed())
     }
 
     /// The badge text, absent at 0 blocked agents.

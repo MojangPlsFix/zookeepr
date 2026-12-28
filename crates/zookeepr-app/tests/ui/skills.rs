@@ -214,23 +214,11 @@ fn ac_panel_38_a_stopped_environment_shows_only_its_start_line() {
             assert!(shot.has_id("skills.notice:wsl:Arch"));
             assert!(shot.ids_matching("skills.row:wsl:Arch").is_empty());
             assert!(shot.ids_matching("skills.row.action:wsl:Arch").is_empty());
-            // Activating it opens the start confirmation; nothing reached Arch and nothing started.
+            // Nothing reached Arch and nothing started before the user presses the line, which starts it.
             let silent = [read("native"), read("wsl:Ubuntu")];
-            t.driver.click("skills.notice:wsl:Arch");
-            let confirm = t.read(|h, cx| h.palette.as_ref().map(|p| p.read(cx).palette().clone()));
-            assert!(confirm.is_some(), "the palette confirmation opens");
             assert_eq!(t.log(), silent);
             assert!(t.read(|h, _| h.started.is_empty()));
-            assert!(t.driver.text_dump().has("Start Arch"));
-            // Cancel: still nothing, and focus is back on the page.
-            t.driver.keys("escape");
-            assert!(t.read(|h, _| h.palette.is_none()));
-            assert!(t.page().is_some() && t.page_focused());
-            assert!(t.read(|h, _| h.started.is_empty()));
-            // Keyboard: the clicked line is the focused stop; Enter asks again, the accept row starts the distro.
-            t.driver.keys("enter");
-            assert!(t.read(|h, _| h.palette.is_some()));
-            t.driver.keys("enter");
+            t.driver.click("skills.notice:wsl:Arch");
             assert_eq!(t.read(|h, _| h.started.clone()), ["wsl:Arch"]);
             assert!(t.page_focused());
             // `Starting Arch` stands in for the line; no request was sent to it before it is connected.

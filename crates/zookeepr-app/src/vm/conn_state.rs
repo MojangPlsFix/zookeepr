@@ -20,6 +20,8 @@
 //!
 //! - **Stopped elsewhere**: another app ended the core and everything in it on purpose. It is not started again before
 //!   the user says so ([`ConnState::stop_elsewhere`]); any other end of a core, a restart too, reconnects.
+//! - **A stopped distro** says so in its banner, which has the start ([`Banner::DistroStopped`]). Its first attempt after that
+//!   is a start of its own ([`ConnState::start`]): how long it was away does not count.
 //!
 //! Pure: times are milliseconds on a monotonic clock the caller reads.
 
@@ -27,6 +29,7 @@ use std::collections::VecDeque;
 
 use zookeepr_proto::handshake::PTY_HOLDER;
 
+use crate::vm::env_chooser;
 use crate::vm::server::End;
 use crate::vm::server_state::ServerBanner;
 
@@ -164,6 +167,10 @@ pub enum Banner {
     NotRunning,
     /// Another app stopped the core: "Start again".
     Stopped,
+    /// The distro called `name` does not run: "Start <name>".
+    DistroStopped { name: String },
+    /// It was started, or found running again, and its core has not answered yet.
+    DistroStarting { name: String },
     /// Another app shows the visible tab, on another `computer` or on this one: "Show it here".
     Taken { computer: bool },
     /// Terminals of this environment do not survive closing its WSL windows (D7), or, in an outer kill-on-close
@@ -187,6 +194,8 @@ impl Banner {
             Banner::Disconnected => "disconnected",
             Banner::NotRunning => "reconnect_failed",
             Banner::Stopped => "stopped",
+            Banner::DistroStopped { .. } => "distro_stopped",
+            Banner::DistroStarting { .. } => "distro_starting",
             Banner::Taken { .. } => "taken",
             Banner::Degraded { .. } => "degraded",
             Banner::Update { .. } | Banner::Restarting => "update",
@@ -200,6 +209,8 @@ impl Banner {
             Banner::Disconnected => DISCONNECTED_TEXT.to_owned(),
             Banner::NotRunning => NOT_RUNNING_TEXT.to_owned(),
             Banner::Stopped => STOPPED_TEXT.to_owned(),
+            Banner::DistroStopped { name } => env_chooser::stopped_text(name),
+            Banner::DistroStarting { name } => env_chooser::starting_text(name),
             Banner::Taken { computer } => TAKEN_TEXT[usize::from(!computer)].to_owned(),
             Banner::Degraded { text } => text.clone(),
             Banner::Update { .. } => UPDATE_PENDING_TEXT.to_owned(),
@@ -212,8 +223,9 @@ impl Banner {
     /// The banner's actions, in order.
     pub fn actions(&self) -> Vec<String> {
         match self {
-            Banner::Disconnected | Banner::Degraded { .. } => Vec::new(),
+            Banner::Disconnected | Banner::Degraded { .. } | Banner::DistroStarting { .. } => Vec::new(),
             Banner::Stopped => vec![START_AGAIN.to_owned()],
+            Banner::DistroStopped { name } => vec![env_chooser::start_label(name)],
             Banner::Taken { .. } => vec![SHOW_HERE.to_owned()],
             Banner::NotRunning => vec![RESTART_CORE.to_owned(), OPEN_LOGS.to_owned()],
             Banner::Update {
@@ -334,6 +346,8 @@ pub struct ConnState {
     stopped: bool,
     /// With `stopped`: it removed zookeepr there.
     removed: bool,
+    /// The running attempt is the first one of a distro that was stopped.
+    starting: bool,
     /// "Restart core" was chosen on the update banner: once the refusing core is gone, reconnect (the app's own
     /// build autostarts) instead of staying refused.
     restart: Restart,
@@ -363,6 +377,7 @@ impl ConnState {
             asked: false,
             stopped: false,
             removed: false,
+            starting: false,
             restart: Restart::None,
             update: None,
             restarting: false,
@@ -467,6 +482,7 @@ impl ConnState {
     /// The core said `welcome`.
     pub fn welcomed(&mut self, degraded: bool) {
         self.deadline = None;
+        self.starting = false;
         self.restart = Restart::None;
         self.update = None;
         self.restarting = false;
@@ -480,6 +496,7 @@ impl ConnState {
     /// The core refused the handshake.
     pub fn refused(&mut self, live_terminals: u32) {
         self.deadline = None;
+        self.starting = false;
         self.phase = Phase::Refused { live_terminals };
         self.reason = None;
         self.sent_view = None;
@@ -533,6 +550,7 @@ impl ConnState {
     pub fn lost(&mut self, now: u64) {
         self.sent_view = None;
         self.deadline = None;
+        self.starting = false;
         let refused = matches!(self.phase, Phase::Refused { .. });
         let expected = refused && self.restart == Restart::Asked;
         if self.phase != Phase::Connected && !expected {
@@ -559,6 +577,25 @@ impl ConnState {
         if matches!(self.phase, Phase::Refused { .. }) {
             self.restart = Restart::Asked;
         }
+    }
+
+    /// The user wants the core back at `now`: [`ConnState::restart`], and the time it was away counts from here, so that the
+    /// banner answers the click. The caller starts the attempt.
+    pub fn again(&mut self, now: u64) {
+        self.restart();
+        if let Phase::Disconnected { since } = &mut self.phase {
+            *since = now;
+        }
+    }
+
+    /// A distro that was stopped is connected at `now`: the user started it, or it runs again. Whatever its core was before,
+    /// a refusing one too, is gone. The caller starts the attempt.
+    pub fn start(&mut self, now: u64) {
+        if matches!(self.phase, Phase::Refused { .. }) {
+            self.phase = Phase::Disconnected { since: now };
+        }
+        self.again(now);
+        self.starting = true;
     }
 
     /// The refusing core did not take the restart either: it stays, and so does the banner when it ends by itself.
@@ -595,6 +632,7 @@ impl ConnState {
     /// The banner at `now` for environment `env` (its display name).
     pub fn banner(&self, now: u64, env: &str) -> Option<Banner> {
         match self.phase {
+            _ if self.starting => Some(Banner::DistroStarting { name: env.to_owned() }),
             Phase::Disconnected { .. } if self.stopped => Some(Banner::Stopped),
             Phase::Disconnected { since } if now.saturating_sub(since) >= FALLBACK_MS => Some(Banner::NotRunning),
             Phase::Disconnected { .. } => Some(Banner::Disconnected),
@@ -646,7 +684,9 @@ impl ConnState {
     /// When the banner changes by time alone (the "Core not running" fallback), so the caller arms one timer.
     pub fn banner_changes_at(&self, now: u64) -> Option<u64> {
         match self.phase {
-            Phase::Disconnected { since } if self.reason.is_none() && !self.stopped && now < since + FALLBACK_MS => {
+            Phase::Disconnected { since }
+                if self.reason.is_none() && !self.stopped && !self.starting && now < since + FALLBACK_MS =>
+            {
                 Some(since + FALLBACK_MS)
             }
             _ => None,

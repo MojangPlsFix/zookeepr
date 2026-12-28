@@ -482,6 +482,8 @@ pub struct RootView {
     start_prompt: Option<StartPrompt>,
     /// The panel notice's action (`Start Arch`).
     notice_focus: FocusHandle,
+    /// The question which distros run, while it is open.
+    finding_distros: Option<gpui::Task<()>>,
     /// The panel toggle of the panel head (`panel.head.hide`) or, while disconnected, of the strip.
     tool_focus: FocusHandle,
     /// The panel head's `⋯`.
@@ -648,7 +650,7 @@ impl RootView {
     pub fn title(&self, cx: &gpui::App) -> Option<String> {
         self.session
             .as_ref()
-            .map(|s| dev_mark(cx).window_title(s.env().state.title(self.title_count())))
+            .map(|s| dev_mark(cx).window_title(s.env().title(self.title_count())))
     }
 
     /// `(env id, pid)` of every environment's running bridge (`core connect` / `wsl.exe`).
@@ -717,12 +719,4 @@ fn bar_action(
         id,
     )
     .into_any_element()
-}
-
-/// A full-size overlay that dims what is under it to base × (1 − `colors.disconnected_dim_opacity`).
-fn dim() -> impl IntoElement {
-    div()
-        .absolute()
-        .inset_0()
-        .bg(theme::BG.alpha(theme::DISCONNECTED_DIM_OPACITY))
 }

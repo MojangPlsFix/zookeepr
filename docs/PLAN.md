@@ -732,7 +732,7 @@ Embedded unmodified with `include_bytes!` and registered via `add_fonts` (D28): 
 |---|---|
 | Empty | panel shows `Projects` (no count), the `muted` line `No projects added.` and the text action `Add project…`, which opens the palette's add-project path prompt; no search row, Attention or Agents; the work column stays black (R16, user 2026-12-14) |
 | Worktree without tabs | strip shows `+`; centre `New tab Ctrl+Shift+T` |
-| WSL distro stopped | rail icon dimmed; cached tree from `envs/wsl-<hash8>.json` uses accessible muted text, no git counts; notice `Ubuntu is stopped · Enter to start`. Nothing boots implicitly (D37, D42) |
+| WSL distro stopped | rail icon dimmed; cached tree from `envs/wsl-<hash8>.json` uses accessible muted text, no git counts; banner `Ubuntu is stopped` with `Start Ubuntu`. Nothing boots implicitly (D37, D42) |
 | Persistence degraded | segment tooltip and banner `⚠ terminals in Ubuntu won't survive closing WSL windows (no keepalive: interop unavailable)` (D7) |
 | Daemon disconnected | frames frozen, dimmed 60 %, input gated; tab-row banner `⚠ core disconnected — reconnecting` (`crit`, U+EAD0); title `zookeepr — reconnecting`; after 30 s `core not running · Enter: restart · see logs` |
 | Core update pending / mismatch | banner `Restart core (N terminals keep running)` (D11) |

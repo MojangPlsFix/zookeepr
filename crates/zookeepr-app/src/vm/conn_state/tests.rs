@@ -636,6 +636,53 @@ fn a_user_who_is_back_does_not_wait_for_the_slow_part() {
     assert!(!asks.hurry(9_000 * S) && !native.hurry(9_000 * S));
 }
 
+/// AC-STATE-34: how long the core was away before the user's click does not count after it.
+#[test]
+fn a_click_is_answered_by_the_banner() {
+    let lost = |c: &mut ConnState| {
+        c.welcomed(false);
+        c.lost(0);
+    };
+    let long = FALLBACK_MS * 3;
+    let mut c = ConnState::new(true);
+    lost(&mut c);
+    assert_eq!(c.banner(long, "Arch"), Some(Banner::NotRunning));
+    c.again(long);
+    assert_eq!(c.banner(long, "Arch"), Some(Banner::Disconnected));
+    assert_eq!(c.banner_changes_at(long), Some(long + FALLBACK_MS));
+
+    // A distro that starts says so for the whole attempt, whatever its core was before; what follows is told as ever.
+    let starting = Some(Banner::DistroStarting { name: "Arch".into() });
+    type Before = fn(&mut ConnState);
+    let states: [Before; 3] = [
+        |_| {},
+        |c| {
+            c.stop_elsewhere(false);
+            c.lost(0);
+        },
+        |c| c.refused(4),
+    ];
+    for before in states {
+        let mut c = ConnState::new(true);
+        c.welcomed(false);
+        before(&mut c);
+        c.lost(0);
+        c.start(long);
+        c.attempt(long);
+        assert_eq!(c.banner(long + FALLBACK_MS * 2, "Arch"), starting);
+        assert_eq!(c.banner_changes_at(long), None);
+        let mut failed = c.clone();
+        failed.lost(long + 1);
+        assert_eq!(failed.banner(long + 2, "Arch"), Some(Banner::Disconnected));
+        assert!(failed.retry_at(long + 2).is_some(), "it is tried again");
+        c.welcomed(false);
+        assert_eq!(c.banner(long + 3, "Arch"), None);
+        c.start(long);
+        c.refused(2);
+        assert_eq!(c.banner(long + 4, "Arch").map(|b| b.key()), Some("update"));
+    }
+}
+
 #[test]
 fn a_reason_stays_until_the_server_is_connected() {
     let mut c = ConnState::new(true);

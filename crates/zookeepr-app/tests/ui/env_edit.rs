@@ -179,7 +179,7 @@ fn an_environment_is_hidden_from_its_menu() {
     );
 }
 
-/// AC-MODAL-43: a chosen colour shows while the environment is connected, a dimmed one has none, and a picture that is no
+/// AC-MODAL-43: a chosen colour shows while the environment is connected or selected, a dimmed one has none, and a picture that is no
 /// picture leaves the environment its own icon.
 #[test]
 fn a_look_from_the_file_is_drawn() {
@@ -210,12 +210,17 @@ fn a_look_from_the_file_is_drawn() {
             let tints = |app: &mut App| -> Vec<Option<u32>> {
                 app.read(|root, cx| root.rail_envs(cx).iter().map(|env| env.tint()).collect())
             };
-            assert_eq!(tints(&mut app), [None; 5], "not connected yet");
+            let (sand, rose, teal) = (Some(0xb69d7c), Some(0xb889a1), Some(0x76a7a7));
+            let waiting = [sand, None, None, None, None];
+            assert_eq!(
+                tints(&mut app),
+                waiting,
+                "not connected yet: only the selected one is not dim"
+            );
             for env in 0..5 {
                 app.welcome(env, 1000);
             }
             // Servers by their keys: glyph, gone, letters, picture.
-            let (sand, rose, teal) = (Some(0xb69d7c), Some(0xb889a1), Some(0x76a7a7));
             assert_eq!(tints(&mut app), [sand, rose, None, teal, None]);
             assert!(app.d.text_dump().has("Desk"), "the panel's head has the name");
             app.picture("env-looks");

@@ -2,11 +2,12 @@
 //!
 //! - The palette lists `Environment: <name>` for every rail button (visible environments only, in rail order);
 //!   choosing one selects it, whatever its state. Selecting a stopped distro never starts it (D37).
-//! - A selected stopped distro shows the notice `Arch is stopped` with the action `Start Arch`; a starting one shows
-//!   `Starting Arch` and no action. The action opens a palette confirmation ([`start_confirmation`]); only its
-//!   accept row yields [`Command::Start`].
+//! - A selected stopped distro shows the banner `Arch is stopped` with the action `Start Arch`, which starts it: the click
+//!   is the user's word (D37). The panel says the same without a button of its own; a starting one shows `Starting Arch`.
+//!   Who chose a tab of a stopped distro in the search did not ask for a start: a palette confirmation
+//!   ([`start_confirmation`]) does, and only its accept row yields [`Command::Start`].
 //! - [`allows`] is the single gate for everything the app does to an environment: a stopped distro is touched by
-//!   nothing but a confirmed start and the cached tree, never by a `wsl.exe` run or a UNC path (D37). The
+//!   nothing but the user's start and the cached tree, never by a `wsl.exe` run or a UNC path (D37). The
 //!   `fast_env_audit` test checks that no source under `ui/` or `vm/` can do either.
 //!
 //! A [`Chooser`] names its rows `env.select.<n>` (the position in the snapshot taken when the palette opened)
@@ -72,7 +73,7 @@ const SELECT_IDS: [&str; 32] = [
 pub enum Command {
     /// Select this environment (rail click equivalent).
     Select(String),
-    /// Start this stopped distro: only ever produced by the accept row of [`start_confirmation`].
+    /// Start this stopped distro: the accept row of [`start_confirmation`].
     Start(String),
 }
 
@@ -132,15 +133,30 @@ pub struct Notice {
     /// [`NOTICE_STOPPED`] or [`NOTICE_STARTING`].
     pub kind: &'static str,
     pub text: String,
-    /// The one action's label; activating it opens [`start_confirmation`].
+    /// The one action's label, where no banner has it: a server's `Connect`.
     pub action: Option<String>,
 }
 
 /// `copy.server_connect`.
 pub const CONNECT: &str = "Connect";
 
-/// `Arch is stopped` + `Start Arch`, or `Starting Arch`; nothing for a connected or native environment. `name` is the
-/// environment's.
+/// `Arch is stopped`: the distro called `name` in the banner and in the panel.
+pub fn stopped_text(name: &str) -> String {
+    format!("{name} is stopped")
+}
+
+/// `Starting Arch`, in both.
+pub fn starting_text(name: &str) -> String {
+    format!("Starting {name}")
+}
+
+/// `Start Arch`: the banner's button, and the accept row of [`start_confirmation`].
+pub fn start_label(name: &str) -> String {
+    format!("Start {name}")
+}
+
+/// `Arch is stopped`, whose banner has the start, or `Starting Arch`; nothing for a connected or native environment. `name`
+/// is the environment's.
 pub fn notice(env_id: &str, name: &str, state: EnvState) -> Option<Notice> {
     if matches!(env_id.parse(), Ok(EnvId::Ssh(_))) {
         return super::server_state::panel_notice(name, state, None, false);
@@ -150,12 +166,12 @@ pub fn notice(env_id: &str, name: &str, state: EnvState) -> Option<Notice> {
         EnvState::Connected | EnvState::Away => None,
         EnvState::Stopped => Some(Notice {
             kind: NOTICE_STOPPED,
-            text: format!("{name} is stopped"),
-            action: Some(format!("Start {name}")),
+            text: stopped_text(name),
+            action: None,
         }),
         EnvState::Starting => Some(Notice {
             kind: NOTICE_STARTING,
-            text: format!("Starting {name}"),
+            text: starting_text(name),
             action: None,
         }),
     }
@@ -183,7 +199,8 @@ pub fn start_confirmation(envs: &[EnvButton], env_id: &str) -> Option<(Palette, 
     if env.state != EnvState::Stopped {
         return None;
     }
-    let palette = Palette::confirm(format!("Start {name}?"), format!("Start {name}"), START);
+    let label = start_label(name);
+    let palette = Palette::confirm(format!("{label}?"), label, START);
     Some((
         palette,
         StartPrompt {
@@ -192,8 +209,13 @@ pub fn start_confirmation(envs: &[EnvButton], env_id: &str) -> Option<(Palette, 
     ))
 }
 
+/// Whether distro `name` is among the `running` ones; `None` when that query failed.
+pub fn runs(running: Option<&[String]>, name: &str) -> Option<bool> {
+    Some(running?.iter().any(|n| wsl_id::same_name(n, name)))
+}
+
 /// Whether the app connects an environment's core: one discovery reported running (the native one always is), or
-/// a stopped distro once the user confirmed its start. Connecting boots a distro, so a stopped one never is
+/// a stopped distro once the user started it. Connecting boots a distro, so a stopped one never is
 /// connected on its own (D37).
 pub fn connects(discovered: EnvState, started: bool) -> bool {
     discovered == EnvState::Connected || started
@@ -201,13 +223,14 @@ pub fn connects(discovered: EnvState, started: bool) -> bool {
 
 /// After a distro's bridge ended, whether the app reconnects: not when one running-state query (`running`, `None`
 /// when it failed) says the distro has stopped (`wsl --terminate`, a shutdown): it is then drawn stopped and boots
-/// only on a confirmed start, as at app start (D37, AC-STATE-06, AC-WSL-21).
+/// only when the user starts it, as at app start (D37, AC-STATE-06, AC-WSL-21).
 pub fn reconnects_after_loss(running: Option<bool>) -> bool {
     running != Some(false)
 }
 
-/// What one running-state query (`running`, `None` when it failed) makes of a distro a config reload shows again.
-/// Hidden, nothing watched it, so what was known before does not count; only a positive answer is running (D37).
+/// What one running-state query (`running`, `None` when it failed) makes of a distro that is not connected: one a config
+/// reload shows again, or one that was stopped. Nothing watched it, so what was known before does not count; only a
+/// positive answer is running (D37).
 pub fn shown_state(running: Option<bool>) -> EnvState {
     if running == Some(true) {
         EnvState::Connected
@@ -242,8 +265,8 @@ pub enum EnvOp {
     Start,
 }
 
-/// Whether `op` may run against an environment in `state`. A stopped distro permits the cached tree, and a start
-/// only after its confirmation; a starting one waits for its core's `welcome`.
+/// Whether `op` may run against an environment in `state`; `confirmed`: the user asked for the start. A stopped distro
+/// permits the cached tree, and only then a start; a starting one waits for its core's `welcome`.
 pub fn allows(state: EnvState, op: EnvOp, confirmed: bool) -> bool {
     match op {
         EnvOp::CachedTree => true,
@@ -384,7 +407,7 @@ mod tests {
             Some(Notice {
                 kind: "stopped",
                 text: "Arch is stopped".into(),
-                action: Some("Start Arch".into())
+                action: None
             })
         );
         assert_eq!(
@@ -427,6 +450,15 @@ mod tests {
         assert_eq!(content(EnvState::Connected), Content::Live);
         assert_eq!(content(EnvState::Starting), Content::Cached);
         assert_eq!(content(EnvState::Stopped), Content::Cached);
+    }
+
+    #[test]
+    fn a_distro_runs_only_when_it_is_listed() {
+        let listed = ["Ubuntu".to_owned(), "Arch".to_owned()];
+        assert_eq!(runs(Some(&listed), "arch"), Some(true));
+        assert_eq!(runs(Some(&listed), "Arch2"), Some(false));
+        assert_eq!(runs(Some(&[]), "Arch"), Some(false));
+        assert_eq!(runs(None, "Arch"), None);
     }
 
     #[test]

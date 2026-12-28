@@ -89,6 +89,9 @@ zk_journey! {
     }
 }
 
+/// The start of the stopped distro, in its banner.
+const START_FAKE: &str = "term.banner.action:Start Fake";
+
 zk_journey! {
     id = "E2E-30", milestone = "M3", platforms = "linux,windows", tier = "fast",
     fn e2e_30_stopped_env_snapshot(j) {
@@ -135,7 +138,7 @@ zk_journey! {
             let state = until(&mut app, "the cached tab", |state| {
                 state["facts"]["strip"].as_array()?.contains(&json!(tab_b)).then(|| state.clone())
             });
-            assert!(shows(&state, "panel.notice.action:stopped"), "{state:#}");
+            assert!(shows(&state, START_FAKE), "{state:#}");
         });
         j.step("new tab, close and remove reach no core: the distro stays stopped, native unchanged", &[
             "AC-STATE-06",
@@ -159,11 +162,9 @@ zk_journey! {
             assert!(t.b.serve_processes().is_empty(), "nothing started the distro's core");
             assert_eq!((terminal_ids(&t.a), project_ids(&t.a)), (a_terminals.clone(), a_projects.clone()), "native untouched");
         });
-        j.step("Start asks first; confirmed, the distro connects and its tab comes back live", &["AC-STATE-06"], || {
-            app.click_shown("panel.notice.action:stopped");
-            let state = app.wait(json!({"path": "$.palette", "exists": true}));
-            assert!(t.b.serve_processes().is_empty(), "no start before the confirmation: {state:#}");
-            app.keys("enter");
+        j.step("one click on Start: the distro connects and its tab comes back live", &["AC-STATE-34"], || {
+            assert!(t.b.serve_processes().is_empty(), "no start before the click");
+            app.click_shown(START_FAKE);
             app.wait(json!({"path": "$.facts.phase", "eq": "connected"}));
             until(&mut app, "the distro's tab resumed", |_| running(&t.b, &tab_b).then_some(()));
             app.click_shown(&format!("tabs.tab:{tab_b}"));

@@ -837,9 +837,9 @@ fn ac_rail_22_hidden_distro_has_no_button() {
 }
 
 #[test]
-fn rail_starting_environment_is_faint_and_static() {
+fn rail_starting_environment_is_static() {
     case(
-        "rail_starting_environment_is_faint_and_static",
+        "rail_starting_environment_is_static",
         None,
         "s-env-starting",
         "probe",
@@ -851,12 +851,12 @@ fn rail_starting_environment_is_faint_and_static() {
             let first = opened.driver.capture();
             let fill = token("fill_selected");
             first.probe_px(fill_point(&first, "rail.env:wsl:Arch"), fill);
-            assert_ink(&first, "rail.env.icon:wsl:Arch", fill, token("faint"));
+            assert_ink(&first, "rail.env.icon:wsl:Arch", fill, token("fg_strong"));
             // Nothing animates (D27): a frame a spinner step later is pixel-identical.
             opened.driver.advance(Duration::from_millis(125));
             let later = opened.driver.capture();
             assert_eq!(first.pixels(), later.pixels(), "starting state must not animate");
-            // Connected at +2 s: the same selected button turns fg_strong.
+            // Connected at +2 s: the selected button was never weaker (AC-STATE-36).
             input.distros[1].state = EnvState::Connected;
             opened.set_input(&input);
             let connected = opened.driver.capture();

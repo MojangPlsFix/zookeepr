@@ -13,7 +13,7 @@ use zookeepr_proto::model::{GitStatus, ProjectKind};
 
 use super::focus::Focus;
 use super::status::tab_status;
-use super::{RootView, Session, dim};
+use super::{RootView, Session};
 use crate::conn::env::EnvConn;
 use crate::editor_plan::Editor;
 use crate::icons::Icon;
@@ -23,6 +23,7 @@ use crate::ui::files::list::FilesList;
 use crate::ui::files::page::{self, FilesPage};
 use crate::ui::tabs::FilesStrip;
 use crate::ui::test_ids::ui_id;
+use crate::ui::theme::dim;
 use crate::ui::titlebar;
 use crate::ui::window::AppConfig;
 use crate::vm::app_asks;

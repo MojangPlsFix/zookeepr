@@ -252,6 +252,12 @@ pub fn right_hairline(window: &Window) -> Div {
         .bg(LINE)
 }
 
+/// Dims what is under it, its (`relative`) parent, to base × (1 − `colors.disconnected_dim_opacity`). Only for what is of the
+/// past, never over something that can be used (AC-STATE-36).
+pub fn dim() -> Div {
+    div().absolute().inset_0().bg(BG.alpha(DISCONNECTED_DIM_OPACITY))
+}
+
 /// The R3 keyboard ring of a focused icon button, tab or row: a [`FOCUS_OUTLINE`] px inset `muted` outline over
 /// its (`relative`) parent, the one focus treatment (AC-A11Y-04, AC-A11Y-05).
 pub fn focus_ring(window: &Window) -> Div {

@@ -101,6 +101,7 @@ impl RootView {
             search: None,
             start_prompt: None,
             notice_focus: cx.focus_handle(),
+            finding_distros: None,
             tool_focus: cx.focus_handle().tab_stop(true),
             menu_focus: cx.focus_handle().tab_stop(true),
             search_focus: cx.focus_handle().tab_stop(true),
@@ -363,6 +364,8 @@ impl RootView {
         self.refresh_title(window, cx);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
+        let frozen = conn.state.frozen();
+        self.projects.update(cx, |view, cx| view.set_frozen(frozen, cx));
         s.mirrors.set_open(conn.state.accepts_input(), cx);
         s.fallback = conn.state.banner_changes_at(now).map(|at| {
             let wait = Duration::from_millis(at - now);

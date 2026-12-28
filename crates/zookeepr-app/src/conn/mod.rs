@@ -79,10 +79,8 @@ pub fn env_file_path(path: &str, env: &str, automount_root: Option<&str>) -> Str
     }
 }
 
-/// Whether distro `name` runs now ([`crate::wsl::distro_running`]: boots nothing), `None` when that cannot be told.
-pub fn distro_running(name: &str) -> Option<bool> {
-    crate::wsl::distro_running(name)
-}
+/// The distros that run now (boots nothing), `None` when that cannot be told.
+pub use crate::wsl::running_distros;
 
 /// The WSL registrations, now and after every change of them (read from the registry, which boots nothing).
 pub use crate::wsl::watch_app as watch_distros;

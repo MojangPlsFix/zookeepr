@@ -444,7 +444,7 @@ fn ac_state_05_worktree_without_tabs_offers_new_tab() {
     );
 }
 
-/// AC-STATE-08: disconnected, the terminal and the panel read base × (1 − `colors.disconnected_dim_opacity`),
+/// AC-STATE-08: disconnected, the terminal and the tree read base × (1 − `colors.disconnected_dim_opacity`),
 /// keystrokes are not sent, `term.banner:disconnected` shows `icons.disconnected` in `status.error.color` with
 /// `Core disconnected, reconnecting`, and the window title is `copy.window_title_reconnecting`.
 #[test]
@@ -475,9 +475,13 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
                     has_ink(&t.lost, t.lost.bounds_of(banner), error),
                     "the glyph in status.error.color"
                 );
-                let panel = t.live.bounds_of("panel");
-                let (before, after) = (peak(&t.live, panel), peak(&t.lost, panel));
-                assert!(dimmed(before, after), "panel content dimmed: {before} → {after}");
+                let tree = t.live.bounds_of("panel.tree.list");
+                let (before, after) = (peak(&t.live, tree), peak(&t.lost, tree));
+                assert!(dimmed(before, after), "the tree dimmed: {before} → {after}");
+                for id in ["rail", "panel.head", "panel.search"] {
+                    let at = t.live.bounds_of(id);
+                    assert_eq!(peak(&t.lost, at), peak(&t.live, at), "{id} can be used");
+                }
                 let (before, after) = (
                     peak(&t.live, term_body(&t.live, None)),
                     peak(&t.lost, term_body(&t.lost, Some(banner))),
