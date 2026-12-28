@@ -17,6 +17,7 @@ mod boxes;
 mod front;
 mod hands;
 pub(crate) mod live;
+mod logged;
 mod pictured;
 mod places;
 mod rendered;
@@ -121,6 +122,11 @@ fn ac_files_57_golden_s_changes_pictures() {
 #[test]
 fn ac_files_61_golden_s_table() {
     golden("ac_files_61_golden_s_table", "AC-FILES-61", "s-table");
+}
+
+#[test]
+fn ac_files_64_golden_s_log() {
+    golden("ac_files_64_golden_s_log", "AC-FILES-64", "s-log");
 }
 
 fn interact(name: &str, ac: &str, scenario: &'static str, run: impl FnOnce(&mut Driver)) {

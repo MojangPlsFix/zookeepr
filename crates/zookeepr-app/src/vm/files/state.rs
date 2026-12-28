@@ -232,14 +232,14 @@ impl Files {
     /// The view in the tab.
     pub fn view(&self) -> Option<&CodeView> {
         match self.page.as_ref()? {
-            Page::File(_) => Some(&self.file),
+            Page::File(_) => Some(self.file_view()),
             Page::Changes => Some(&self.changes),
         }
     }
 
     pub fn view_mut(&mut self) -> Option<&mut CodeView> {
         match self.page.as_ref()? {
-            Page::File(_) => Some(&mut self.file),
+            Page::File(_) => Some(self.file_view_mut()),
             Page::Changes => Some(&mut self.changes),
         }
     }
@@ -554,11 +554,9 @@ impl Files {
                 };
                 self.picture = None;
                 match reply {
-                    Ok(Reply::Read(Content::Text(doc))) => {
-                        self.file.read(Ok(doc));
-                        if let Some(line) = self.line.take() {
-                            self.file.show_line(line);
-                        }
+                    Ok(Reply::Read(Content::Text(doc))) => self.text_read(path, doc, None),
+                    Ok(Reply::Read(Content::Coloured { raw, clean, dress })) => {
+                        self.text_read(path, raw, Some((clean, *dress)));
                     }
                     Ok(Reply::Read(Content::Picture(data))) => {
                         self.file.read(Err(String::new()));
@@ -694,7 +692,7 @@ impl Files {
         self.file.show_file(path);
         self.line = line;
         if let Some(line) = line.filter(|_| self.file.blocks.first().is_some_and(|block| block.doc.is_some())) {
-            self.file.show_line(line);
+            self.show_file_line(line);
         }
         self.want_file(now);
     }

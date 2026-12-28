@@ -10,7 +10,7 @@ use gpui::{
 };
 use zookeepr_proto::files::LineKind;
 
-use super::look;
+use super::{ansi, look};
 use crate::ui::fonts::{mono_text_font, ui_font};
 use crate::ui::theme;
 use crate::vm::drawn::Drawn;
@@ -162,6 +162,10 @@ fn shape_plain(text: impl Into<String>, color: impl Into<Hsla>, m: &Measure, win
 
 /// The runs of `drawn` in the colours of `piece`.
 fn runs(piece: &Piece, drawn: &Drawn) -> Vec<TextRun> {
+    let styles = piece.dress.as_deref().map_or(&[][..], |dress| dress.styles(piece.line));
+    if !styles.is_empty() {
+        return ansi::runs(styles, drawn);
+    }
     let font = mono_text_font(false);
     let mut runs = Vec::new();
     let mut at = 0;
@@ -245,6 +249,11 @@ pub fn paint(pieces: &[Piece], bounds: Bounds<Pixels>, left: f32, m: &Measure, w
         let start = point(origin.x + px(m.code - left * m.advance), origin.y);
         let mask = Bounds::from_corners(point(origin.x + px(m.code), origin.y), whole.bottom_right());
         window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+            if runs.iter().any(|run| run.background_color.is_some())
+                && let Err(err) = code.paint_background(start, height, TextAlign::Left, None, window, cx)
+            {
+                tracing::debug!("a line's background was not painted: {err:#}");
+            }
             let stretch = |range: Range<usize>| {
                 let x = |byte: usize| code.x_for_index(drawn.place(byte));
                 Bounds::from_corners(

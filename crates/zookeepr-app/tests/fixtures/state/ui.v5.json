@@ -21,7 +21,8 @@
     "split": true,
     "code": [
       "svg",
-      "table"
+      "table",
+      "log"
     ],
     "open": {
       "wsl:Ubuntu": {

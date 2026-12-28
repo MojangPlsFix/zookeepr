@@ -1,0 +1,27 @@
+[1;32m   Compiling[0m proc-macro2 v1.0.95
+[1;32m   Compiling[0m unicode-ident v1.0.18
+[1;32m   Compiling[0m zookeepr v0.1.0 (/home/you/code/zookeepr)
+[1;33mwarning[0m[1m: unused variable: `attempt`[0m
+ [1;34m-->[0m src/pty/unix.rs:214:9
+ [1;34m  |[0m
+[1;34m214[0m [1;34m|[0m     let attempt = 0;
+    [1;34m|[0m         [1;33m^^^^^^^ help: if this is intentional, prefix it with an underscore[0m
+
+[1;32m    Finished[0m `test` profile [unoptimized + debuginfo] in 41.20s
+[1;32m     Running[0m tests/it.rs (target/debug/deps/it-9f2c1a)
+
+running 4 tests
+test reconnects_after_a_lost_link ... [32mok[0m
+test keeps_the_order_of_the_frames ... [32mok[0m
+test gives_up_after_five_attempts ... [31mFAILED[0m
+test reads_a_split_sequence ... [2mignored[0m
+
+[1;31m---- gives_up_after_five_attempts stdout ----[0m
+thread panicked at src/link.rs:88:5:
+assertion `left == right` failed
+  left: [38;5;208m6[0m
+ right: [38;2;101;222;154m5[0m
+
+test result: [41;97;1m FAILED [0m. 2 passed; 1 failed; 1 ignored
+[3;90mnote: run with [0m[4;36mRUST_BACKTRACE=1[0m[3;90m for a backtrace[0m
+[7mreverse[0m video, [9mstruck[0m, and [38;5;244mgrey 244[0m]0;a title[2K

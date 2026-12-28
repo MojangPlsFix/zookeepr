@@ -10,7 +10,9 @@ use zookeepr_proto::text::hidden;
 
 use super::ask::{Answer, Ask};
 use super::block::{BINARY, CONTEXT, EMPTY};
+use super::code::Dress;
 use super::doc::Doc;
+use super::state::shown::Kind;
 
 const UNKNOWN: &str = "Update this app to see this file";
 
@@ -18,6 +20,12 @@ const UNKNOWN: &str = "Update this app to see this file";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Content {
     Text(Arc<Doc>),
+    /// A text with a terminal's colour codes, and as it reads in their colours.
+    Coloured {
+        raw: Arc<Doc>,
+        clean: Arc<Doc>,
+        dress: Box<Dress>,
+    },
     /// A picture's file.
     Picture(Arc<[u8]>),
     /// A line instead.
@@ -118,8 +126,23 @@ impl Reply {
                 };
                 Reply::Version(shown(content), bytes)
             }
-            Answer::Read(content) => Reply::Read(shown(content)),
+            Answer::Read(content) => Reply::Read(match (&ask.call, shown(content)) {
+                (super::ask::Call::Read(path), Content::Text(doc)) if Kind::of(path, None).is_none() => coloured(doc),
+                (_, content) => content,
+            }),
         })
+    }
+}
+
+/// The file of `doc` with what its terminal codes make of it, when it has some.
+fn coloured(doc: Arc<Doc>) -> Content {
+    match Dress::coloured(&doc) {
+        Some((clean, dress)) => Content::Coloured {
+            raw: doc,
+            clean: Arc::new(clean),
+            dress: Box::new(dress),
+        },
+        None => Content::Text(doc),
     }
 }
 

@@ -5,6 +5,7 @@
 pub mod a11y;
 pub mod about;
 pub mod agents;
+pub mod ansi;
 pub mod app_asks;
 pub mod ask;
 pub mod attach_plan;

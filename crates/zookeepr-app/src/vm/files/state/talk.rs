@@ -49,6 +49,14 @@ impl Files {
         self.want_comments(now);
     }
 
+    /// The view of the files as they are written, which comments quote.
+    fn code_view(&self) -> Option<&CodeView> {
+        match self.page.as_ref()? {
+            Page::File(_) => Some(&self.file),
+            Page::Changes => Some(&self.changes),
+        }
+    }
+
     /// Puts the comments under their lines, after either changed.
     pub(super) fn place_comments(&mut self) {
         let now = (
@@ -98,11 +106,12 @@ impl Files {
             };
             comments.remarks(&shown, |_| true)
         });
+        self.colour_remarks();
     }
 
     /// The boxes go with their lines in what he looks at.
     fn follow_lines(&mut self) {
-        let Some(view) = self.view().filter(|_| !self.comments.is_empty()) else {
+        let Some(view) = self.code_view().filter(|_| !self.comments.is_empty()) else {
             return;
         };
         let committed = self.of.against == Against::Commit;
@@ -136,7 +145,7 @@ impl Files {
             let group = block.id().map_or(ChangeGroup::Unstaged, |id| id.group);
             block.path() == anchor.path && group == anchor.group
         };
-        let doc = self.view()?.blocks.iter().find(of)?.doc.as_ref()?;
+        let doc = self.code_view()?.blocks.iter().find(of)?.doc.as_ref()?;
         let shown = doc.shows(anchor.side, anchor.first) && doc.shows(anchor.side, anchor.last);
         shown.then(|| Quote::of(&doc.numbered(anchor.side), anchor.first, anchor.last, doc.is_whole()))
     }

@@ -125,6 +125,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-svg` | `c3-main` | M5 | A drawing with black lines on nothing, on its ground. |
 | `s-changes-pictures` | `c3-main` | M5 | Changed pictures among the changes, the old beside the new. |
 | `s-table` | `c3-main` | M5 | A CSV file as a table. |
+| `s-log` | `c3-main` | M5 | A build log in the colours of its codes. |
 | `s-site` | `base-site` | M5 | The website's main picture: Windows, a WSL distro and a server over SSH, which is selected. |
 | `s-site-changes` | `s-site` | M5 | An agent's changes with two comments, and their list. |
 | `s-site-changes-narrow` | `s-site-changes` | M5 | The same in a window as wide as a phone. |
@@ -787,6 +788,9 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-FILES-59 | The table is turned into its text and back as Markdown is, with the row at the top staying; the choice is of every table. A line that is named shows the text. | `s-table` | interact, unit | DECISIONS "More kinds of files in the file page (user, 2026-12-28)" | M5 |
 | AC-FILES-60 | A press selects a cell, a drag or `Shift` and a press a rectangle, `Ctrl+A` all. `Ctrl+C` copies one cell as its text, more as tab-separated lines, a cell with a tab, line break or quote in quotes. Nothing in a cell is computed or opened. | `s-table` | interact, unit | DECISIONS "More kinds of files in the file page (user, 2026-12-28)" | M5 |
 | AC-FILES-61 | Golden: s-table matches its approved baseline. | `s-table` | golden | AC-FILES-58 | M5 |
+| AC-FILES-62 | A text file with terminal colour codes (`ESC [ … m`), whatever its name, is shown without them in the colours of the terminal's palette, the 256 and true colours included, with bold, faint, italic, underline, strikethrough, reverse and backgrounds, on the code page with its line numbers. Colours carry over to the next line. Every other escape sequence is dropped, none is acted on. The switch shows the file as it is written; copying the coloured text gives it without codes. A file without codes is not read a second time. | `s-log` | interact, unit, golden | DECISIONS "More kinds of files in the file page (user, 2026-12-28)" | M5 |
+| AC-FILES-63 | The lines in colours are the file's lines: a line that is named, a comment on them and the comments beside them are there, and a comment quotes the file as it is written. | `s-log` | unit | DECISIONS "More kinds of files in the file page (user, 2026-12-28)" | M5 |
+| AC-FILES-64 | Golden: s-log matches its approved baseline. | `s-log` | golden | AC-FILES-62 | M5 |
 
 ### PERF · UI idle and animation cost
 
@@ -1068,7 +1072,7 @@ Orchestrator (2026-12-15), applying the scope review: AC-TREE-18 amended in plac
 ### Status class
 
 - **Can be `human-pending`** (manual primary or secondary; needs a recorded MAN-* result before the milestone's release gate): AC-TERM-11 (MAN-IME), AC-TRAY-20 (MAN-TRAY-WIN, MAN-TRAY-LINUX, MAN-TOAST-WIN, MAN-TOAST-LINUX), AC-A11Y-11 (MAN-SR).
-- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-FILES-57, AC-FILES-61, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
+- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-FILES-57, AC-FILES-61, AC-FILES-64, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
 - `bench` parts (AC-FILES-13, AC-FILES-51, AC-TOK-16, AC-TRAY-01 secondary; AC-PERF-05–07, 09, 10) are `pass`/`fail` from the release `just perf` record (`docs/perf.md`); without a record for the build under test they count as `fail` at the release gate.
 - Every other criterion is `pass`/`fail`.
 
