@@ -61,6 +61,15 @@ impl Pos {
             y,
         }
     }
+
+    pub(crate) fn point(self) -> GhosttyPoint {
+        GhosttyPoint {
+            tag: space_tag(self.space),
+            value: GhosttyPointValue {
+                coordinate: GhosttyPointCoordinate { x: self.x, y: self.y },
+            },
+        }
+    }
 }
 
 /// What a press-and-drag selects.
@@ -328,7 +337,7 @@ impl Terminal {
         let mut window = last_n.saturating_add(usize::from(rows));
         loop {
             let first = logic::first_row(total, window);
-            let text = self.format_from(first)?;
+            let text = self.text_from(first)?;
             if first == 0 || logic::line_count(&text) > last_n {
                 return Ok(logic::tail_lines(&text, last_n).to_owned());
             }
@@ -336,8 +345,9 @@ impl Terminal {
         }
     }
 
-    /// Plain text of the screen from row `first` (a [`Space::Screen`] row) to its end; all of it for 0.
-    fn format_from(&self, first: usize) -> Result<String, Error> {
+    /// Plain text of the screen from row `first` (a [`Space::Screen`] row) to its end, rows joined as by
+    /// [`Terminal::read_text`]; all of it for 0.
+    pub fn text_from(&self, first: usize) -> Result<String, Error> {
         let (cols, rows) = self.size()?;
         let last = self
             .scrollback_rows()?
@@ -370,16 +380,10 @@ impl Terminal {
     }
 
     pub(crate) fn grid_ref(&self, pos: Pos) -> Result<GhosttyGridRef, Error> {
-        let point = GhosttyPoint {
-            tag: space_tag(pos.space),
-            value: GhosttyPointValue {
-                coordinate: GhosttyPointCoordinate { x: pos.x, y: pos.y },
-            },
-        };
         let mut out = blank_ref();
         // SAFETY: the terminal is live and `out` is a valid out pointer.
         check("ghostty_terminal_grid_ref", unsafe {
-            ghostty_terminal_grid_ref(self.raw_terminal(), point, &mut out)
+            ghostty_terminal_grid_ref(self.raw_terminal(), pos.point(), &mut out)
         })?;
         Ok(out)
     }

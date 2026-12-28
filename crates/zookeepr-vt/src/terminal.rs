@@ -9,6 +9,7 @@
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
 #![allow(non_upper_case_globals)]
 
+use crate::anchor::Anchor;
 use crate::callbacks::{self, HookState, Hooks};
 use crate::find::Finder;
 use crate::graphics::{Split, Stamped};
@@ -242,6 +243,7 @@ pub struct Terminal {
     pub(crate) split: Option<Split>,
     /// What came in of stamps: on the main screen and on the alternate one.
     pub(crate) stamped: [Stamped; 2],
+    pub(crate) anchor: Anchor,
 }
 
 // SAFETY: libghostty keeps no thread-affine state in a terminal or its search (no thread-locals, no thread handles); it
@@ -284,6 +286,7 @@ impl Terminal {
             finder: None,
             split: None,
             stamped: Default::default(),
+            anchor: Default::default(),
         };
         terminal.configure(max_lines, max_bytes)?;
         Ok(terminal)

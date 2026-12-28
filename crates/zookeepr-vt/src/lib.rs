@@ -3,6 +3,7 @@
 //! Boundary: the only crate that uses `ghostty-vt-sys` (D14). Used by the daemon (authoritative VT) and the app
 //! (mirror). All `unsafe` FFI calls are confined here.
 
+mod anchor;
 mod callbacks;
 pub mod find;
 mod graphics;
