@@ -239,6 +239,16 @@ terminal's row of the same run:
 | Changes: 79,000 lines of 100 files in one scroll, moved by the wheel (1280 × 800) | 4.5 / 6.0 / 9.5 | 1.2 | 2,303 |
 | Changes: the same, a whole view further every frame, the diffs and colours arriving meanwhile | 6.0 / 22.8 / 56.6 | 7.9 | — |
 
+**Markdown** (2026-12-28, the same box and renderer, release build): `docs/DECISIONS.md`, 364 KB in 1,122 blocks, is read in 3.2 ms on a
+background thread. A view in which every block is new, as at the first look, takes 1.5 ms to lay out and draw. The app holds 25 MB more
+with it open than with a file of one line, 3 of them only after scrolling through all of it, and draws nothing while it rests.
+
+| Frame | total p50 / p95 / max (ms) | update + draw p95 (ms) | glyph sprites |
+|---|---|---|---|
+| Terminal: a new 124 × 44 screen of 256-colour text, parsed and painted | 4.2 / 4.7 / 5.1 | 1.4 | 5,457 |
+| Markdown: `docs/DECISIONS.md`, scrolled by the wheel (1280 × 800) | 3.0 / 3.8 / 6.5 | 1.4 | 2,043 |
+| Markdown: the same, a whole view further every frame | 3.8 / 5.1 / 7.3 | 2.8 | 1,971 |
+
 On llvmpipe every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the
 glyph sprites (gate grid against the chrome).
 
