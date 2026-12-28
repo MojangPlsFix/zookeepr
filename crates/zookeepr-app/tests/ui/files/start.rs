@@ -23,6 +23,7 @@ struct Left {
 
 fn left(name: &str, repositories: usize) -> Left {
     let home = Home::new();
+    crate::harness::report::untimed(|| home.start_core());
     let folder = |n: usize| home.root.join("fakehome").join(format!("work{n}"));
     for n in 0..repositories {
         let dir = folder(n);
@@ -189,7 +190,7 @@ fn a_slow_git_holds_back_nothing_of_the_worktree_he_looks_at() {
     // The core takes the git of his login shell, once that has answered: it finds the harness beside it then.
     left.home.harnesses(&["claude"]);
     crate::harness::report::untimed(|| {
-        left.home.cli(&["project", "list"], &[]);
+        left.home.start_core();
         let found = || {
             let status = left.home.cli(&["core", "status"], &[]);
             status["harnesses"].as_array().is_some_and(|found| !found.is_empty())
