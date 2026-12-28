@@ -3264,6 +3264,9 @@ and ends `busy` after a minute. The proofs:
    In a shell a bare Esc holds until the next key: the shell reads the message as the rest of that key. When he clicks that
    his line is empty, zookeepr presses Ctrl+C there first (tried in bash, zsh and fish, in their vi modes too; Ctrl+G does not
    do in bash's), where the marks show a shell at an empty input. Anywhere else nothing goes in, and he is told to press it.
+   The Ctrl+C goes 600 ms after the click: bash's vi mode swallows one that comes while it still waits for the rest of the Esc (500 ms), and
+   would take the message for commands. On a slow machine it may do so all the same: then another click presses Ctrl+C again, and only
+   an empty input on the screen lets the message in, no longer his word.
    The button does what it said when it was drawn: a second click of a double click and any click in the half second after
    it came do nothing (last look: the second click on `Show it` sent a message into his line).
 3. An agent reports that a turn began, within 5 s behind an Enter that was his last key. This serves the versions whose

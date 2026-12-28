@@ -186,6 +186,31 @@ fn a_marked_input_area_is_believed() {
     assert!(held(&signals, &vt, T0 + 60_000));
 }
 
+/// A shell that swallowed the Ctrl+C behind his Esc still takes a message for commands: that his line is empty is no
+/// longer believed, and the key is pressed again. Once he types, his word does again.
+#[test]
+fn a_swallowed_ctrl_c_is_pressed_again() {
+    let prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+    let (signals, mut vt) = (Signals::default(), screen(prompt));
+    signals.mark(Mark::PromptStart, T0);
+    signals.mark(Mark::InputStart, T0);
+    types(&signals, Reads::Program, &vt, b"\x1b", T0);
+    let says = |vt: &Terminal| signals.lock().line_empty(vt, T0);
+    assert_eq!(says(&vt), Some(&b"\x03"[..]));
+    draws(&signals, &mut vt, "^C\x1b[2D", T0);
+    assert!(held(&signals, &vt, T0 + 60_000));
+    assert_eq!(says(&vt), Some(&b"\x03"[..]));
+    assert!(held(&signals, &vt, T0 + 60_000));
+    draws(&signals, &mut vt, &format!("\r\n{prompt}"), T0);
+    assert!(!held(&signals, &vt, T0 + 60_000));
+
+    types(&signals, Reads::Program, &vt, b"\x1b", T0);
+    assert_eq!(says(&vt), Some(&b"\x03"[..]));
+    types(&signals, Reads::Program, &vt, b"x", T0);
+    draws(&signals, &mut vt, "x", T0);
+    assert_eq!(says(&vt), Some(&b""[..]));
+}
+
 #[test]
 fn the_user_says_that_nothing_is_there() {
     let (signals, vt) = (Signals::default(), screen("> half"));

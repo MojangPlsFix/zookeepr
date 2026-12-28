@@ -272,11 +272,8 @@ impl Terminals {
                 "your last key there was Esc, and the message would be read as the rest of it: press Ctrl+C there first",
             ));
         };
-        let sent = if end.is_empty() {
-            Ok(())
-        } else {
-            entry.session.send(end.to_vec())
-        };
+        // Nothing passes it on the way, so the message comes behind it.
+        let sent = entry.session.send_then(Vec::new(), end, control::KEY_WAIT);
         drop(state);
         drop(vt);
         sent.map_err(|reason| refused_input(&entry, reason))?;

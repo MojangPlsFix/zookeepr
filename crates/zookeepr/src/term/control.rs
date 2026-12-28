@@ -14,6 +14,10 @@ use zookeepr_proto::model::{EnvPath, Shown, TermId, TermState, TerminalRec};
 /// a saturated Windows 11 host was 17 ms, so 60 ms left Enter 43 ms behind the text on about one send in six.
 pub const ENTER_DELAY: Duration = Duration::from_millis(100);
 
+/// So long after an Esc a shell takes it for a key of its own at the latest: bash and zsh wait 500 ms and 400 ms in their vi
+/// modes, fish 30 ms.
+pub const KEY_WAIT: Duration = Duration::from_millis(600);
+
 /// The Enter key.
 pub const ENTER: &[u8] = b"\r";
 
