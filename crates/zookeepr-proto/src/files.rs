@@ -10,6 +10,8 @@ use crate::unknown::Unrecognized;
 pub const FILES_LIST: &str = "files.list";
 /// `files.read` [`FilesRead`] → [`FileContent`].
 pub const FILES_READ: &str = "files.read";
+/// `files.part` [`FilesPart`] → [`FilePart`]: a file as it is on the disk, however large, in parts.
+pub const FILES_PART: &str = "files.part";
 /// `files.find` [`FilesFind`] → [`FoundFiles`]: files whose path fits a typed text, the best first.
 pub const FILES_FIND: &str = "files.find";
 /// `changes.list` [`ChangesList`] → [`Changes`]: which files changed and by how many lines.
@@ -104,6 +106,27 @@ pub enum FileContent {
     },
     #[serde(other)]
     Unknown,
+}
+
+/// `files.part` params: the bytes of `path` from `from` on, when it still has the `stamp` that came with those before; else
+/// from its beginning. Asked at its end, it says whether the file changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesPart {
+    pub worktree: String,
+    pub path: String,
+    #[serde(default)]
+    pub from: u64,
+    #[serde(default)]
+    pub stamp: String,
+}
+
+/// `data`, base64, stands at `from` in a file of `size` bytes, which has another `stamp` once it is written again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilePart {
+    pub stamp: String,
+    pub size: u64,
+    pub from: u64,
+    pub data: String,
 }
 
 /// `files.find` params.

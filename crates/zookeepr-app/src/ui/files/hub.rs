@@ -25,6 +25,7 @@ use crate::vm::files::view::CodeView;
 pub(super) const AWAY_MAX: usize = 8;
 
 mod drawn;
+mod paper;
 
 const UNSENT: &str = "Not sent: the core stopped before the agent was done. Send it again";
 
@@ -76,6 +77,7 @@ pub struct Hub {
     /// A picture is being decoded.
     decoding: bool,
     pub(super) drawn: drawn::Drawn,
+    paper: paper::Paper,
     epoch: Instant,
     /// Without a window nobody hears what is said: the last of it, for the next one.
     unheard: Option<Option<String>>,
@@ -97,6 +99,7 @@ impl Hub {
             picture: None,
             decoding: false,
             drawn: drawn::Drawn::default(),
+            paper: paper::Paper::default(),
             epoch: cx.background_executor().now(),
             unheard: None,
             #[cfg(feature = "ui-test")]
@@ -277,7 +280,12 @@ impl Hub {
         if answer.is_ok()
             && matches!(
                 ask.call,
-                Call::Diff { .. } | Call::Read(_) | Call::Picture(_) | Call::Stands { .. } | Call::Version { .. }
+                Call::Diff { .. }
+                    | Call::Read(_)
+                    | Call::Part { .. }
+                    | Call::Picture(_)
+                    | Call::Stands { .. }
+                    | Call::Version { .. }
             )
         {
             cx.spawn(async move |hub, cx| {
@@ -356,6 +364,7 @@ impl Hub {
         self.dress(cx);
         self.decode(cx);
         self.draw(cx);
+        self.draw_paper(cx);
     }
 
     fn arm(&mut self, cx: &mut Context<Self>) {

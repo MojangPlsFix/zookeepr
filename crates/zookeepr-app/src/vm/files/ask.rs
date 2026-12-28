@@ -6,8 +6,8 @@ use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{
     Against, Bases, CHANGES_BASES, CHANGES_DIFF, CHANGES_FILE, CHANGES_LIST, CHANGES_STAGE, ChangeId, Changes,
-    ChangesBases, ChangesDiff, ChangesFile, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_READ, FileContent,
-    FileDiff, FileEntries, FilesFind, FilesList, FilesRead, FoundFiles, Part,
+    ChangesBases, ChangesDiff, ChangesFile, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_PART, FILES_READ,
+    FileContent, FileDiff, FileEntries, FilePart, FilesFind, FilesList, FilesPart, FilesRead, FoundFiles, Part,
 };
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::notes::{
@@ -40,6 +40,12 @@ pub enum Call {
     /// The folder, empty for the worktree's root.
     List(String),
     Read(String),
+    /// The bytes of the file `path` from `from` on, of its state `stamp`.
+    Part {
+        path: String,
+        from: u64,
+        stamp: String,
+    },
     /// The picture `path`, which a text in the worktree names.
     Picture(String),
     /// What the changed file `id` was (`old`) or is, as `against` compares it; `of` counts the comparisons.
@@ -108,6 +114,7 @@ pub struct Ask {
 pub enum Answer {
     List(FileEntries),
     Read(FileContent),
+    Part(FilePart),
     Find(FoundFiles),
     Changes(Changes),
     Diff(Vec<FileDiff>),
@@ -131,6 +138,7 @@ impl Ask {
         match self.call {
             Call::List(_) => FILES_LIST,
             Call::Read(_) | Call::Picture(_) | Call::Stands { .. } => FILES_READ,
+            Call::Part { .. } => FILES_PART,
             Call::Find(_) => FILES_FIND,
             Call::Changes(_) => CHANGES_LIST,
             Call::Diff { .. } => CHANGES_DIFF,
@@ -166,6 +174,12 @@ impl Ask {
                 worktree,
                 path,
                 own: true,
+            }),
+            Call::Part { path, from, stamp } => json(FilesPart {
+                worktree,
+                path,
+                from,
+                stamp,
             }),
             Call::Find(text) => json(FilesFind { worktree, text }),
             Call::Changes(of) => json(ChangesList {
@@ -246,6 +260,7 @@ impl Ask {
         Ok(match self.call {
             Call::List(_) => Answer::List(read(value)?),
             Call::Read(_) | Call::Picture(_) | Call::Stands { .. } | Call::Version { .. } => Answer::Read(read(value)?),
+            Call::Part { .. } => Answer::Part(read(value)?),
             Call::Find(_) => Answer::Find(read(value)?),
             Call::Changes(_) => Answer::Changes(read(value)?),
             Call::Diff { .. } => Answer::Diff(read(value)?),
@@ -258,6 +273,14 @@ impl Ask {
             | Call::MarkComment(..)
             | Call::Send { .. } => Answer::Done,
         })
+    }
+}
+
+/// What helps where the core is from before the question; `restart`: a newer one is on offer.
+pub fn older_core(restart: bool) -> &'static str {
+    match restart {
+        true => "The core that runs is older than this window: “Restart core” brings the one that can show this file",
+        false => "The zookeepr there is older than this window: update it to see this file",
     }
 }
 

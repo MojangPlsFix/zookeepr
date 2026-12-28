@@ -8,7 +8,8 @@ use zookeepr_proto::agent::WAIT_TIMEOUT_MAX_S;
 use zookeepr_proto::app_ask::{APP_ASK, ASK_TIMEOUT_MAX_S};
 use zookeepr_proto::clone::PROJECT_CLONE;
 use zookeepr_proto::files::{
-    CHANGES_BASES, CHANGES_DIFF, CHANGES_FILE, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_LIST, FILES_READ,
+    CHANGES_BASES, CHANGES_DIFF, CHANGES_FILE, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_LIST, FILES_PART,
+    FILES_READ,
 };
 use zookeepr_proto::terminal::SEND_HOLD_S;
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
@@ -43,8 +44,8 @@ pub fn deadline_for(call: &Call) -> Duration {
         "project.add" | "worktree.list" | "worktree.rename" | "worktree.move" | "worktree.hide" | "worktree.update"
         | "terminal.new" | "terminal.reopen" | "terminal.list" | "agent.spawn" | "agent.list" => LOOKUP,
         // The login shell, then git for at most 30 s, and after a stage the status.
-        FILES_LIST | FILES_READ | FILES_FIND | CHANGES_LIST | CHANGES_DIFF | CHANGES_FILE | CHANGES_BASES
-        | CHANGES_STAGE => LOOKUP,
+        FILES_LIST | FILES_PART | FILES_READ | FILES_FIND | CHANGES_LIST | CHANGES_DIFF | CHANGES_FILE
+        | CHANGES_BASES | CHANGES_STAGE => LOOKUP,
         PROJECT_CLONE => CLONE,
         "core.restart" => Duration::from_secs(30),
         // A message waits for the line the user is typing.

@@ -34,6 +34,7 @@ MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `
 
 The budgets are those of 2026-12-27 (before: 10, 40 and 25). Since 2026-12-28 they are 11, 62 and 54, for PDF and for diagrams in the file page.
 Markdown and SVG in the file page are 1.02 MB of the Linux app: 41.26 against 40.23, both built here on 2026-12-28.
+With PDF it was 46.57 before the pictures, tables and logs of the same day were merged; 47.42 with its engine built for speed.
 
 The price of building for size, measured in the review before alpha 7 on Linux, against alpha 6 as released: a flood of 24 MB of output
 costs 3 % more CPU time in the core, at the same throughput, and 300 full redraws cost 3.5 % more in the app (llvmpipe, no GPU).
@@ -248,6 +249,17 @@ with it open than with a file of one line, 3 of them only after scrolling throug
 | Terminal: a new 124 × 44 screen of 256-colour text, parsed and painted | 4.2 / 4.7 / 5.1 | 1.4 | 5,457 |
 | Markdown: `docs/DECISIONS.md`, scrolled by the wheel (1280 × 800) | 3.0 / 3.8 / 6.5 | 1.4 | 2,043 |
 | Markdown: the same, a whole view further every frame | 3.8 / 5.1 / 7.3 | 2.8 | 1,971 |
+
+**PDF** (2026-12-28, the same box, release build with the engine built for size), drawn in its own process, 893 px wide. Frame times of the page
+are not measured yet: `just ui-frames` has the rows.
+
+| File | Opened in | A page, median / max |
+|---|---|---|
+| 500 pages of text, 0.7 MB | 7 ms | 18 / 30 ms (the first 60) |
+| 5 pages scanned at 600 dpi, 56 MB | 108 ms | 178 / 182 ms |
+
+Private memory of the app: 83 MB with a file of one line, 151 with the 500 pages, 181 after going through 240 of them; the process 5 MB. With the scan
+243 and 58 MB. When the page is left the process is gone.
 
 On llvmpipe every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the
 glyph sprites (gate grid against the chrome).

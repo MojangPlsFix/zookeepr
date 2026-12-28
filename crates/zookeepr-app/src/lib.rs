@@ -9,6 +9,8 @@
 //! (`tracing`), from where an error is also kept and listed (AC-ERR-01). An exception says why with `#[expect]`.
 #![warn(clippy::print_stderr, clippy::print_stdout)]
 
+#[cfg(feature = "gui")]
+pub mod apart;
 pub mod applog;
 pub mod conn;
 pub mod dozen;
@@ -26,6 +28,10 @@ pub mod notify_sys;
 pub mod open_path;
 pub mod open_plan;
 pub mod os_name;
+#[cfg(feature = "gui")]
+pub mod pdf;
+#[cfg(feature = "gui")]
+pub mod pdf_sys;
 pub mod reveal_plan;
 pub mod run_sys;
 pub mod signal;

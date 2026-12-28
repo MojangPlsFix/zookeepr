@@ -37,6 +37,8 @@ pub enum Look {
     Text,
     /// A picture made of the code.
     Drawing,
+    /// The pages of a PDF, which has no code.
+    Pages,
     /// The cells of the code ([`Shown::table`]).
     Table,
 }
@@ -188,6 +190,9 @@ impl Files {
     }
 
     pub fn look(&self) -> Look {
+        if self.pages().is_some() {
+            return Look::Pages;
+        }
         match self.kind() {
             Some(kind) if self.undrawable().is_none() && !self.is_code_meant(kind) => kind.look(),
             _ => Look::Code,
@@ -265,7 +270,7 @@ impl Files {
         match self.look() {
             Look::Text => Some(self.shown.text.line()),
             Look::Table => Some(self.shown.table.line()),
-            Look::Code | Look::Drawing => None,
+            Look::Code | Look::Drawing | Look::Pages => None,
         }
     }
 
@@ -282,6 +287,7 @@ impl Files {
         self.shown.line_named = line;
         (self.shown.line, self.shown.heading) = (None, None);
         if !same {
+            self.paper = Default::default();
             (self.shown.text, self.shown.drawn, self.shown.drawing) = (View::default(), None, None);
             self.shown.table = TableView::default();
             (self.shown.coloured, self.shown.colours) = (false, CodeView::default());

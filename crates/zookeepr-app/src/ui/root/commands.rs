@@ -55,6 +55,9 @@ impl RootView {
             return false;
         }
         if let Some(action) = ZoomAction::from_id(id) {
+            if self.files_page_shown() && self.zoom_pages(action, cx) {
+                return true;
+            }
             self.change_zoom(cx, |zoom| zoom.apply(ZoomTarget::Terminal, action));
             return true;
         }

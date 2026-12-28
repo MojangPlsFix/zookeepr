@@ -53,7 +53,7 @@ fn copied(app: &mut App) -> Option<String> {
 /// AC-FILES-58, 59: a table with its head, numbers at the right, that the switch turns into its text at the same row.
 #[test]
 fn a_csv_file_is_a_table_and_turns_to_its_text() {
-    let (mut app, _home) = reading("orders.csv", &orders(), Backend::selected());
+    let (mut app, _home) = reading("orders.csv", orders(), Backend::selected());
     app.wait("the table", |a| a.driver.layout().has_id("page.table"));
     assert_eq!(look(&mut app), Look::Table);
     let (rows, numeric, head) = app.read(|r, cx| {
@@ -77,7 +77,7 @@ fn a_csv_file_is_a_table_and_turns_to_its_text() {
 /// AC-FILES-60: cells are selected as a rectangle and copied as their text; the head stays while the rows scroll.
 #[test]
 fn cells_are_selected_and_copied() {
-    let (mut app, _home) = reading("orders.csv", &orders(), Backend::selected());
+    let (mut app, _home) = reading("orders.csv", orders(), Backend::selected());
     app.wait("the table", |a| a.driver.layout().has_id("page.table"));
     let cell = |row, column| Cell { row, column };
     click(&mut app, cell(1, 1));

@@ -1,0 +1,21 @@
+# docs/ui/FIXTURES.md `s-pdf`: the first pages of a PDF without fonts of its own.
+id = "s-pdf"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 1100.0]
+scales = [1.0, 1.5]
+
+[[delta]]
+op = "set"
+id = "w_ui_mockups"
+fields = { files = "handbook", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.tree.row:docs"
+
+[[step]]
+click = "files.tree.row:docs/report.pdf"

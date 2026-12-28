@@ -22,6 +22,7 @@ use super::reply::{Content, Reply};
 use super::tree::{self, FileTree};
 use super::view::{CodeView, Taken};
 
+pub mod paper;
 pub mod shown;
 mod talk;
 mod versions;
@@ -109,6 +110,8 @@ pub struct Files {
     picture: Option<Arc<[u8]>>,
     /// What is drawn of the file, when that is more than its code.
     pub shown: shown::Shown,
+    /// A PDF.
+    paper: paper::Paper,
     /// The pictures of the page that are on their way.
     pictures: HashSet<Of>,
     reading: Topic,
@@ -468,7 +471,10 @@ impl Files {
             return;
         };
         if self.live && self.reading.want() {
-            let serial = self.ask(Call::Read(path));
+            let serial = self.ask(match paper::is_paper(&path) {
+                true => self.paper.call(path),
+                false => Call::Read(path),
+            });
             self.reading.sent(serial, now);
         }
     }
@@ -568,6 +574,19 @@ impl Files {
                 }
                 if again {
                     self.want_file(now);
+                }
+            }
+            (Call::Part { path, .. }, reply) => {
+                if let Heard::Fresh { again } = self.reading.answered(ask.serial, now) {
+                    let piece = reply.and_then(|reply| match reply {
+                        Reply::Part(piece) => Ok(piece),
+                        _ => Err(String::new()),
+                    });
+                    self.paper_came(piece.map_err(|why| reason(path, why)), now);
+                    // Every part says whether the file is still the same.
+                    if again && !self.reading.waits() {
+                        self.want_file(now);
+                    }
                 }
             }
             (Call::Bases, reply) => {
@@ -731,6 +750,7 @@ impl Files {
     /// Nobody looks at it for now: only what is cheap to keep stays.
     pub fn rest(&mut self) {
         self.showing = Showing::default();
+        self.paper.rest();
         if self.page != Some(Page::Changes) {
             self.changes.forget();
             self.comparing = None;

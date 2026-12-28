@@ -48,6 +48,9 @@ pub const PLUS: Color = Color::hex(0x65de9a);
 pub const MINUS: Color = Color::hex(0xff727c);
 pub const CHANGED: Color = Color::hex(0xffc044);
 
+/// A page of a PDF.
+pub const PAPER: Color = Color::hex(0xffffff);
+
 const KEYWORD: Color = Color::hex(0xc89aff);
 const STRING: Color = PLUS;
 const COMMENT: Color = theme::MUTED;
@@ -69,7 +72,7 @@ pub const fn ink(ink: Ink) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vm::files::bar;
+    use crate::vm::files::{bar, pages};
 
     #[test]
     fn the_values_are_those_of_the_spec() {
@@ -119,6 +122,19 @@ mod tests {
             ("type", TYPE),
             ("name", NAME),
         ];
+        let pages = table(["metrics", "pages"]);
+        assert_eq!(pages.len(), 4);
+        for (key, ours) in [
+            ("around", pages::AROUND),
+            ("between", pages::BETWEEN),
+            ("full", pages::FULL),
+        ] {
+            assert_eq!(pages[key].as_float(), Some(f64::from(ours)), "{key}");
+        }
+        assert_eq!(
+            pages["paper"].as_str(),
+            Some(format!("#{:06x}", PAPER.to_u32()).as_str())
+        );
         let told = table(["colors", "code"]);
         assert_eq!(told.len(), colors.len());
         for (key, ours) in colors {

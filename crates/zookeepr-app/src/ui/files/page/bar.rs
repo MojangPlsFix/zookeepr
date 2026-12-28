@@ -38,6 +38,21 @@ const TIP_CODE: &str = "Show code";
 const TIP_RENDERED: &str = "Show rendered";
 const SENDING: &str = "Goes when the agent is done";
 
+/// Of a PDF the page he reads and how large, `3 / 38`; before that how much of a large one is here.
+fn pages_told(files: &Files) -> Option<String> {
+    let pages = files.pages()?;
+    if let Some((came, of)) = files.paper_comes()
+        && pages.count() == 0
+    {
+        return Some(format!("{} of {} MB", came >> 20, of.div_ceil(1 << 20)));
+    }
+    let number = (pages.count() > 0).then(|| format!("{} / {}", pages.current(), pages.count()))?;
+    Some(match pages.zoom() {
+        100 => number,
+        zoom => format!("{zoom}%   {number}"),
+    })
+}
+
 impl FilesPage {
     pub(super) fn bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
@@ -97,6 +112,7 @@ impl FilesPage {
                     .child(ui_id(div().flex_none().child(plain(tree::name(path))), "page.title"))
                     .child(muted(plain(tree::parent(path))))
                     .child(div().flex_1())
+                    .children(pages_told(files).map(|told| ui_id(muted(told.into()).flex_none(), "page.number")))
                     .children(send)
                     .children(look)
                     .child(tool(more, &self.tools[0], window, menu));

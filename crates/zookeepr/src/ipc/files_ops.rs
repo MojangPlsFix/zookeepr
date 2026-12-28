@@ -97,6 +97,7 @@ pub(crate) fn perform(shared: &Shared, client: ClientId, op: FilesOp, caller: &C
         }
         FilesOp::Read(params) if params.own => value(files::read_own(at(&params.worktree)?.root(), &params.path)?),
         FilesOp::Read(params) => value(files::read(at(&params.worktree)?.root(), &params.path)?),
+        FilesOp::Part(params) => value(files::part(at(&params.worktree)?.root(), &params)?),
         FilesOp::Find(params) => {
             let at = at(&params.worktree)?;
             match files::find(at.root(), &params.text, at.view(&run).as_ref()) {

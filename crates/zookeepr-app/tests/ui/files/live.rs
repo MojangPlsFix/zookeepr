@@ -58,7 +58,7 @@ pub(crate) fn large(files: usize, lines: usize, backend: Backend) -> (App, Home)
 }
 
 /// A folder with the one file `name` of `text` in it, open on the page, in a window that `backend` draws.
-pub(crate) fn reading(name: &str, text: &str, backend: Backend) -> (App, Home) {
+pub(crate) fn reading(name: &str, text: impl AsRef<[u8]>, backend: Backend) -> (App, Home) {
     let mut home = Home::new();
     let dir = home.root.join("fakehome").join("work");
     std::fs::create_dir_all(&dir).expect("the folder");
@@ -72,7 +72,7 @@ pub(crate) fn reading(name: &str, text: &str, backend: Backend) -> (App, Home) {
     app.wait("the file", |a| a.driver.layout().has_id(&row));
     app.driver.click(&row);
     app.wait("the page", |a| {
-        a.read(|r, cx| r.files_hub().read(cx).files().at_rest() && r.files_page_shown())
+        a.read(|r, cx| r.files_hub().read(cx).at_rest() && r.files_page_shown())
     });
     (app, home)
 }
@@ -154,7 +154,7 @@ impl Repo {
     /// Until `done` is so, with nothing asked of the core any more.
     pub(super) fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
         self.app.wait(what, |a| {
-            a.read(|r, cx| r.files_open(cx) && r.files_hub().read(cx).files().at_rest()) && done(a)
+            a.read(|r, cx| r.files_open(cx) && r.files_hub().read(cx).at_rest()) && done(a)
         });
     }
 

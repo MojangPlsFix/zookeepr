@@ -15,7 +15,7 @@ default = ["gui"]
 # The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
 # gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
 # (`.cargo/mutants.toml`).
-gui = ["dep:resvg", "dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:rustix"]
+gui = ["dep:resvg", "dep:hayro", "dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:rustix"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:gpui_platform_windows"]
@@ -89,6 +89,9 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # `svg.rs`: SVG files, drawn with options of our own: those of GPUI read any file an SVG names. The version and the features GPUI
 # builds it with, so nothing new is vendored.
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"], optional = true }
+# `pdf.rs`: the pages of a PDF (DECISIONS "PDF in the file page"). Rust without `unsafe` of its own; the fonts and the Asian
+# tables it can bring along are 0.6 MB, without which a PDF that names Helvetica or a Japanese encoding shows no text.
+hayro = { version = "0.10", default-features = false, features = ["embed-cmaps", "embed-fonts"], optional = true }
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
@@ -308,6 +311,12 @@ required-features = ["gui"]
 [[test]]
 name = "svg_process"
 path = "tests/svg_process.rs"
+required-features = ["gui"]
+
+# The process that draws the pages of a PDF (AC-FILES-74), as the app starts it.
+[[test]]
+name = "pdf_process"
+path = "tests/pdf_process.rs"
 required-features = ["gui"]
 
 # AC-PKG-16 (M5.B4): the window's WM_CLASS under Xvfb and app_id under weston equal the desktop file id (needs

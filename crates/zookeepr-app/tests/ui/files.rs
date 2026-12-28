@@ -19,6 +19,7 @@ mod hands;
 pub(crate) mod live;
 mod logged;
 mod moving;
+pub(crate) mod papers;
 mod pictured;
 mod places;
 mod rendered;
@@ -128,6 +129,11 @@ fn ac_files_61_golden_s_table() {
 #[test]
 fn ac_files_64_golden_s_log() {
     golden("ac_files_64_golden_s_log", "AC-FILES-64", "s-log");
+}
+
+#[test]
+fn ac_files_75_golden_s_pdf() {
+    golden("ac_files_75_golden_s_pdf", "AC-FILES-75", "s-pdf");
 }
 
 fn interact(name: &str, ac: &str, scenario: &'static str, run: impl FnOnce(&mut Driver)) {

@@ -8,7 +8,7 @@ use std::fs;
 use view_repo::Repo;
 use zookeepr::files;
 use zookeepr_proto::error::ErrorCode;
-use zookeepr_proto::files::{EntryKind, FileContent, FileEntries};
+use zookeepr_proto::files::{EntryKind, FileContent, FileEntries, FilePart, FilesPart};
 
 fn rows(entries: &FileEntries) -> Vec<(&str, EntryKind, bool)> {
     entries
@@ -133,6 +133,46 @@ fn a_file_is_text_a_picture_or_binary() {
     ] {
         let err = read(path).unwrap_err();
         assert_eq!(err.code, code, "{path}: {}", err.message);
+    }
+}
+
+/// A large file comes in parts, begins anew when it is written meanwhile, and one that did not change is not sent again.
+#[test]
+fn a_file_comes_in_parts() {
+    let repo = Repo::with(&[("sub/empty", "")]);
+    let bytes: Vec<u8> = (0..files::MAX_PART + 100).map(|at| (at % 251) as u8).collect();
+    repo.write("big.pdf", &bytes);
+    let part = |path: &str, from: u64, stamp: &str| {
+        files::part(
+            &repo.root,
+            &FilesPart {
+                worktree: String::new(),
+                path: path.into(),
+                from,
+                stamp: stamp.into(),
+            },
+        )
+    };
+    let data = |part: &FilePart| zookeepr_proto::base64::decode(&part.data).unwrap();
+    let first = part("big.pdf", 0, "").unwrap();
+    assert_eq!((first.from, first.size), (0, bytes.len() as u64));
+    let second = part("big.pdf", files::MAX_PART as u64, &first.stamp).unwrap();
+    assert_eq!((second.from, &second.stamp), (files::MAX_PART as u64, &first.stamp));
+    assert!([data(&first), data(&second)].concat() == bytes, "whole again");
+    for from in [bytes.len() as u64, u64::MAX] {
+        let end = part("big.pdf", from, &first.stamp).unwrap();
+        assert_eq!((end.from, end.data.as_str()), (bytes.len() as u64, ""), "nothing new");
+    }
+    repo.write("big.pdf", b"other");
+    let anew = part("big.pdf", 3, &first.stamp).unwrap();
+    assert_eq!((anew.from, data(&anew)), (0, b"other".to_vec()));
+    assert_eq!(part("sub/empty", 0, "").unwrap().size, 0);
+    for (path, code) in [
+        ("nowhere", ErrorCode::PathNotFound),
+        ("sub", ErrorCode::BadRequest),
+        ("../gitconfig", ErrorCode::BadRequest),
+    ] {
+        assert_eq!(part(path, 0, "").unwrap_err().code, code, "{path}");
     }
 }
 

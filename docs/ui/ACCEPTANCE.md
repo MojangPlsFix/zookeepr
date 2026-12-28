@@ -126,6 +126,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-changes-pictures` | `c3-main` | M5 | Changed pictures among the changes, the old beside the new. |
 | `s-table` | `c3-main` | M5 | A CSV file as a table. |
 | `s-log` | `c3-main` | M5 | A build log in the colours of its codes. |
+| `s-pdf` | `c3-main` | M5 | A report without fonts of its own, at 1280×1100. |
 | `s-site` | `base-site` | M5 | The website's main picture: Windows, a WSL distro and a server over SSH, which is selected. |
 | `s-site-changes` | `s-site` | M5 | An agent's changes with two comments, and their list. |
 | `s-site-changes-narrow` | `s-site-changes` | M5 | The same in a window as wide as a phone. |
@@ -793,6 +794,12 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-FILES-64 | Golden: s-log matches its approved baseline. | `s-log` | golden | AC-FILES-62 | M5 |
 | AC-FILES-65 | An animated GIF or WebP plays on its page, in a Markdown text and among the changes while it is painted and the window is shown, at its own delays (10 ms and less: 100 ms), round and round. A click stops and starts it; with `reduce motion` it stands until a click. One that is not painted, stopped or still arms no timer and decodes nothing. | `s-files` | interact, unit | DECISIONS "More kinds of files in the file page (user, 2026-12-28)" | M5 |
 | AC-FILES-66 | Frames are decoded as they are shown, one ahead. A picture whose frame has more than 4 million pixels, or that would take all that play past 8 million, shows its first frame as other pictures do. | `s-files` | unit | DECISIONS "More kinds of files in the file page (user, 2026-12-28)" | M5 |
+| AC-FILES-70 | A `.pdf` opens as its pages, one below the other: white, at most 1.5 px a point wide, less where there is no room, sharp at every scale. The bar has the page in the middle of the view, `3 / 38`. The wheel, the arrows, `Page Up` and `Page Down`, `Space`, `Home` and `End` go through them. It has no code, so neither `page.look` nor comments on lines. | `s-pdf` | interact, unit | DECISIONS "PDF in the file page, and a bigger app (user, 2026-12-28)" | M5 |
+| AC-FILES-71 | `Ctrl` with `+`, `−` and `0` zooms the pages from 50 to 300 % while they stand in the terminal's place, and the terminal's text stays as it is. With the wheel what is under the pointer stays there. The bar says the zoom when it is not 100 %. A page is drawn as sharp again once the zoom or the window has rested for 150 ms. | `s-pdf` | interact, unit | DECISIONS "PDF in the file page, and a bigger app (user, 2026-12-28)" | M5 |
+| AC-FILES-72 | Only the pages in sight and the next one have pixels. The process that draws them is there while the file is on the screen; nothing is drawn or asked while it rests. | `s-pdf` | interact, bench | DECISIONS "PDF in the file page, and a bigger app (user, 2026-12-28)" | M5 |
+| AC-FILES-73 | When the file is written anew, the page and the place on it stay, or the last page is shown where there are fewer now. The old pages stay until the new ones are there. | `s-pdf` | interact, unit | DECISIONS "PDF in the file page, and a bigger app (user, 2026-12-28)" | M5 |
+| AC-FILES-74 | A PDF with a password, a broken or empty one, one over 100 MB and one that a core before alpha 8 cannot give are one line that says why, with `Open it in its own program` below it, which a server does not have. A page that takes longer than 10 s, or too much memory, says so in its place, and the others are shown. Nothing in a PDF is run or followed. | `s-pdf` | interact, unit, integration | DECISIONS "PDF in the file page, and a bigger app (user, 2026-12-28)" | M5 |
+| AC-FILES-75 | Golden: s-pdf matches its approved baseline. | `s-pdf` | golden | AC-FILES-70 | M5 |
 
 ### PERF · UI idle and animation cost
 
@@ -1074,8 +1081,8 @@ Orchestrator (2026-12-15), applying the scope review: AC-TREE-18 amended in plac
 ### Status class
 
 - **Can be `human-pending`** (manual primary or secondary; needs a recorded MAN-* result before the milestone's release gate): AC-TERM-11 (MAN-IME), AC-TRAY-20 (MAN-TRAY-WIN, MAN-TRAY-LINUX, MAN-TOAST-WIN, MAN-TOAST-LINUX), AC-A11Y-11 (MAN-SR).
-- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-FILES-57, AC-FILES-61, AC-FILES-64, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
-- `bench` parts (AC-FILES-13, AC-FILES-51, AC-TOK-16, AC-TRAY-01 secondary; AC-PERF-05–07, 09, 10) are `pass`/`fail` from the release `just perf` record (`docs/perf.md`); without a record for the build under test they count as `fail` at the release gate.
+- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-FILES-57, AC-FILES-61, AC-FILES-64, AC-FILES-75, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
+- `bench` parts (AC-FILES-13, AC-FILES-51, AC-FILES-72, AC-TOK-16, AC-TRAY-01 secondary; AC-PERF-05–07, 09, 10) are `pass`/`fail` from the release `just perf` record (`docs/perf.md`); without a record for the build under test they count as `fail` at the release gate.
 - Every other criterion is `pass`/`fail`.
 
 Update notice (user, 2026-12-22), no ID renumbered. New, appended: AC-RAIL-24, AC-STATE-27.

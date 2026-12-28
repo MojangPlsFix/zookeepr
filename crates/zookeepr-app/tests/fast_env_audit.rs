@@ -44,13 +44,13 @@ const FORBIDDEN: [&str; 9] = [
 
 /// The files that start a program, and why no test starts the user's through them.
 const STARTS_PROGRAMS: [&str; 11] = [
+    "apart.rs",         // this program again, which draws a file and ends
     "conn/launch.rs",   // the bridge a test names itself
     "dozen.rs",         // this program again
     "motion_sys.rs",    // reads a setting; not with `ui-test`
     "open_path.rs",     // given to the app by `ui/window.rs` ([`DESKTOP`])
     "run_sys.rs",       // asks systemd whether it stops
     "ssh_deploy.rs",    // the `ssh` a test names itself
-    "svg_sys.rs",       // this program again, which draws an SVG and ends
     "update_sys.rs",    // the installer of an installed app, which a test's is not
     "windows_setup.rs", // given to the app by `ui/window.rs` ([`DESKTOP`])
     "wsl_deploy.rs",    // the `wsl.exe` a test names itself
