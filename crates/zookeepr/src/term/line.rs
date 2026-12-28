@@ -140,9 +140,10 @@ impl Line {
         self.apply(Edit::Text(u32::try_from(chars).unwrap_or(u32::MAX)), Composer::SHELL);
     }
 
-    /// Takes the bytes of one input of the user's; returns whether it sent the line.
-    pub fn typed(&mut self, mut bytes: &[u8], composer: Composer) -> bool {
-        let mut submitted = false;
+    /// Takes the bytes of one input of the user's; `Some` when it sent the line, saying whether there was anything in
+    /// it.
+    pub fn typed(&mut self, mut bytes: &[u8], composer: Composer) -> Option<bool> {
+        let mut submitted = None;
         while let Some((&first, rest)) = bytes.split_first() {
             if let Some(matched) = self.paste {
                 self.pasted(matched, first);
@@ -171,7 +172,10 @@ impl Line {
                 _ => (Some(Edit::Text(1)), 1),
             };
             if let Some(edit) = edit {
-                submitted |= self.apply(composer.resolve(edit), composer);
+                let held = self.unfinished();
+                if self.apply(composer.resolve(edit), composer) {
+                    submitted = Some(held || submitted == Some(true));
+                }
             }
             bytes = &bytes[used.min(bytes.len())..];
         }

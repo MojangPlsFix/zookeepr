@@ -3260,9 +3260,11 @@ empty composer empty.
 **`terminal wait`.**
 
 1. `C` then `D`: the command ran; its code is known.
-2. A prompt without `C` ends a wait only when no `C` follows within 0.4 s: a prompt drawn anew (a resize, a wrapped
-   line or a transient prompt on Enter, a slow part that arrived, the prompt of the command before) has its `C` right
-   behind it; an empty line or a syntax error has none.
+2. A prompt without `C` ends a wait only when no `C` follows: a prompt drawn anew (a resize, a wrapped line or a
+   transient prompt on Enter, a slow part that arrived, the prompt of the command before) has its `C` behind it; an
+   empty line or a syntax error has none. Behind an Enter on an empty line it has to stand 0.4 s; behind one that sent
+   text, 3 s, since a loaded machine starts a command late and such a prompt is nearly always a redraw. The cost: a
+   line that runs nothing (a syntax error), in a shell that says no `D` for it, is answered after 3 s.
 3. A prompt that stands 0.4 s without `B` takes input (powerlevel10k puts its own `PS1` over ours).
 
 Known and left: after a resize, a bash whose prompt is built by a command (starship) holds a line that Ctrl+W or
