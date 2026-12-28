@@ -135,10 +135,18 @@ impl Pictures {
     /// What there is of the picture `of`.
     pub(super) fn shown(&self, of: &Of) -> Shown {
         match self.entries.get(of) {
-            Some(Entry { made: Some(made), .. }) => Shown::Ready {
+            Some(Entry {
+                made: Some(made),
+                source,
+                ..
+            }) => Shown::Ready {
                 image: Arc::clone(&made.image),
                 size: made.size,
                 ground: made.ground,
+                moving: match source {
+                    Some(Source::File(file)) if made.moves => Some(Arc::clone(file)),
+                    _ => None,
+                },
             },
             Some(Entry { failed: Some(_), .. }) => Shown::Missing,
             _ => Shown::Waiting,

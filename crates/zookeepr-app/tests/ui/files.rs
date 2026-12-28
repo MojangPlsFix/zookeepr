@@ -18,6 +18,7 @@ mod front;
 mod hands;
 pub(crate) mod live;
 mod logged;
+mod moving;
 mod pictured;
 mod places;
 mod rendered;

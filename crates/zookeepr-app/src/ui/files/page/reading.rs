@@ -1,10 +1,11 @@
 //! A file that is shown as what its code is for: a Markdown text, or the drawing of an SVG. The text is laid out and painted by
 //! [`markdown`]; here is what the pointer and the keys do to it, and where its links lead.
 
-use gpui::{Anchor, AnyView, Modifiers, anchored, deferred, point};
+use gpui::{Anchor, AnyView, HitboxBehavior, Modifiers, anchored, deferred, point};
 
 use super::*;
 use crate::svg::Fit;
+use crate::ui::animation;
 use crate::ui::files::pictures::Want;
 use crate::ui::markdown::{self, Drawing, GROUND, Scene, Shown, Sizes, Under};
 use crate::ui::tabs::link_tooltip;
@@ -195,16 +196,23 @@ impl FilesPage {
 
     fn text_canvas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (scroll, scene, page) = (self.scroll.clone(), Rc::clone(&self.reading.scene), cx.entity());
+        let movers = Rc::clone(&scene);
         canvas(
-            move |bounds, _, _| {
+            move |bounds, window, _| {
                 let now = scroll.0.get();
                 scroll.0.set(Scrolling {
                     viewport: bounds,
                     ..now
                 });
+                // Where a click stops and starts a picture.
+                let at = |(moving, place)| (moving, window.insert_hitbox(place, HitboxBehavior::Normal));
+                movers.moving(bounds).map(at).collect::<Vec<_>>()
             },
-            move |bounds, (), window, cx| {
+            move |bounds, movers, window, cx| {
                 scene.paint(bounds, window, cx);
+                for (moving, hitbox) in &movers {
+                    animation::clicks(moving, hitbox, window, cx);
+                }
                 // Heard in the whole window: the pointer may leave the text with the button down.
                 let (moved, up, left) = (page.clone(), page.clone(), page);
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -279,7 +287,9 @@ impl FilesPage {
         let of = Of::Path(path);
         let shown = self.hub.read(cx).shown_picture(&of);
         let (want, drawn) = match shown {
-            Shown::Ready { image, size, ground } => {
+            Shown::Ready {
+                image, size, ground, ..
+            } => {
                 let (wide, high) = room(ground);
                 let part = (wide / size.0).min(high / size.1).min(1.0);
                 let (wide, high) = (size.0 * part, size.1 * part);

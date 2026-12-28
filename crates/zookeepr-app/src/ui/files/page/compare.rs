@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::svg::Fit;
+use crate::ui::animation::{self, Moving};
 use crate::ui::files::hub::Hub;
 use crate::ui::files::pictures::Want;
 use crate::ui::markdown::{GROUND, Shown};
@@ -180,9 +181,20 @@ impl FilesPage {
                 line.into_any_element()
             };
             let picture = match &half.shown {
-                Shown::Ready { image, ground, .. } => {
+                Shown::Ready {
+                    image, ground, moving, ..
+                } => {
                     let (w, h) = half.drawn;
-                    let picture = img(Arc::clone(image)).w(px(w)).h(px(h));
+                    let picture = match moving {
+                        Some(file) => {
+                            let moving = Moving {
+                                file: Arc::clone(file),
+                                still: Arc::clone(image),
+                            };
+                            animation::element(moving).w(px(w)).h(px(h)).into_any_element()
+                        }
+                        None => img(Arc::clone(image)).w(px(w)).h(px(h)).into_any_element(),
+                    };
                     let picture = ui_id(picture, format!("page.compare.picture.{side}:{key}"));
                     let frame = div().flex_none().when(*ground, |d| {
                         d.p(px(GROUND_PADDING)).bg(GROUND).rounded(px(theme::RADIUS_MAX))

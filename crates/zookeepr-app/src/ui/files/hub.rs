@@ -9,6 +9,7 @@ use serde_json::Value;
 use zookeepr_proto::files::ChangeId;
 
 use super::pictures::{Pictures, Source, Want};
+use crate::ui::animation::{self, Moving};
 use crate::ui::markdown::Shown;
 use crate::ui::picture;
 use crate::vm::files::ask::{Ask, Call};
@@ -61,8 +62,8 @@ pub enum HubEvent {
     Run(&'static str),
 }
 
-/// The decoded picture of the page; `None` inside while it is decoded, then whether it can be shown.
-type Picture = (Arc<[u8]>, Option<Result<Arc<RenderImage>, ()>>);
+/// The decoded picture of the page; `None` inside while it is decoded, then whether it can be shown, and whether it moves.
+type Picture = (Arc<[u8]>, Option<Result<(Arc<RenderImage>, bool), ()>>);
 
 pub struct Hub {
     place: Option<Place>,
@@ -136,7 +137,23 @@ impl Hub {
 
     pub fn picture(&self) -> Option<Option<&Arc<RenderImage>>> {
         let (_, decoded) = self.picture.as_ref()?;
-        Some(decoded.as_ref().and_then(|decoded| decoded.as_ref().ok()))
+        Some(
+            decoded
+                .as_ref()
+                .and_then(|decoded| decoded.as_ref().ok())
+                .map(|(image, _)| image),
+        )
+    }
+
+    /// The picture of the page, when it moves.
+    pub(super) fn moving_picture(&self) -> Option<Moving> {
+        match &self.picture {
+            Some((file, Some(Ok((still, true))))) => Some(Moving {
+                file: Arc::clone(file),
+                still: Arc::clone(still),
+            }),
+            _ => None,
+        }
     }
 
     fn now(&self, cx: &Context<Self>) -> u64 {
@@ -398,7 +415,7 @@ impl Hub {
         if self.decoding || self.picture.as_ref().map_or(data.is_none(), same) {
             return;
         }
-        if let Some((_, Some(Ok(old)))) = self.picture.take() {
+        if let Some((_, Some(Ok((old, _))))) = self.picture.take() {
             cx.drop_image(old, None);
         }
         let Some(data) = data.cloned() else { return };
@@ -409,7 +426,7 @@ impl Hub {
             let of = Arc::clone(&data);
             let decoded = cx
                 .background_executor()
-                .spawn(async move { picture::decode(&of) })
+                .spawn(async move { picture::decode(&of).map(|image| (image, animation::moves(&of))) })
                 .await;
             let _ = hub.update(cx, |hub, cx| {
                 hub.decoding = false;

@@ -82,6 +82,8 @@ pub enum Shown {
         size: (f32, f32),
         /// It is to stand on [`GROUND`].
         ground: bool,
+        /// Its file, when it moves ([`crate::ui::animation`]).
+        moving: Option<Arc<[u8]>>,
     },
 }
 
