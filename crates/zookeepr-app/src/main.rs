@@ -20,12 +20,11 @@ fn console() {
     reason = "`--version` and the usage are a command's output"
 )]
 fn main() {
-    // The process that draws one SVG: nothing of the app is started in it.
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == zookeepr_app::svg_sys::FLAG)
-    {
-        zookeepr_app::svg_sys::serve();
+    // The processes that draw an SVG or the pages of a PDF: nothing of the app is started in them.
+    match std::env::args_os().nth(1) {
+        Some(arg) if arg == zookeepr_app::svg_sys::FLAG => zookeepr_app::svg_sys::serve(),
+        Some(arg) if arg == zookeepr_app::pdf_sys::FLAG => zookeepr_app::pdf_sys::serve(),
+        _ => {}
     }
     // Before any thread exists (D25a).
     zookeepr_app::dozen::reexec_without_dozen();

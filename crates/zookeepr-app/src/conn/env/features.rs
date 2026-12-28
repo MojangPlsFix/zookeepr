@@ -11,6 +11,7 @@ use zookeepr_proto::since::WHEEL;
 use zookeepr_proto::terminal::{TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
 
 use super::{EnvConn, Pending, Update, params};
+use crate::vm::files::ask::{Ask, older_core};
 use crate::vm::paste::send::Part;
 
 /// The core's answer `value` to a part for `terminal`.
@@ -70,6 +71,12 @@ impl EnvConn {
     /// Whether the core knows `method`: one newer than the release before it does so only where it says so.
     pub(super) fn core_takes(&self, method: &str) -> bool {
         zookeepr_proto::since::feature(method).is_none_or(|feature| self.has_feature(feature))
+    }
+
+    /// What helps when `ask` was not sent because the core is too old for it.
+    pub fn too_old(&self, ask: &Ask) -> Option<&'static str> {
+        let old = self.admits() && !self.core_takes(ask.method());
+        old.then(|| older_core(self.upgrade.banner().is_some()))
     }
 
     /// Whether the core keeps closed tabs and opens them again.

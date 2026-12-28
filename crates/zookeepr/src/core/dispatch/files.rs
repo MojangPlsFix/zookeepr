@@ -3,7 +3,7 @@
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::files::{
     CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, ChangesBases, ChangesDiff, ChangesList, ChangesStage,
-    FILES_FIND, FILES_LIST, FILES_READ, FilesFind, FilesList, FilesRead,
+    FILES_FIND, FILES_LIST, FILES_PART, FILES_READ, FilesFind, FilesList, FilesPart, FilesRead,
 };
 use zookeepr_proto::msg::Request;
 use zookeepr_proto::notes::{
@@ -19,6 +19,7 @@ use crate::core::app;
 pub enum FilesOp {
     List(FilesList),
     Read(FilesRead),
+    Part(FilesPart),
     Find(FilesFind),
     Changes(ChangesList),
     Diff(ChangesDiff),
@@ -59,6 +60,7 @@ pub(super) fn on_request(conn: &Conn, req: &Request) -> Action {
     let op: Result<FilesOp, ErrorBody> = match req.m.as_str() {
         FILES_LIST => req.params().map(FilesOp::List),
         FILES_READ => req.params().map(FilesOp::Read),
+        FILES_PART => req.params().map(FilesOp::Part),
         FILES_FIND => req.params().map(FilesOp::Find),
         CHANGES_LIST => req.params().map(FilesOp::Changes),
         CHANGES_DIFF => req.params().map(FilesOp::Diff),
@@ -111,6 +113,7 @@ mod tests {
         for (name, params) in [
             (FILES_LIST, serde_json::json!({"worktree": "w"})),
             (FILES_READ, serde_json::json!({"worktree": "w", "path": "a"})),
+            (FILES_PART, serde_json::json!({"worktree": "w", "path": "a"})),
             (FILES_FIND, serde_json::json!({"worktree": "w", "text": "a"})),
             (CHANGES_LIST, serde_json::json!({"worktree": "w"})),
             (CHANGES_DIFF, serde_json::json!({"worktree": "w", "files": []})),
@@ -146,6 +149,7 @@ mod tests {
             let writes = ![
                 FILES_LIST,
                 FILES_READ,
+                FILES_PART,
                 FILES_FIND,
                 CHANGES_LIST,
                 CHANGES_DIFF,

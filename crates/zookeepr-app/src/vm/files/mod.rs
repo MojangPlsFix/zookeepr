@@ -10,6 +10,7 @@ pub mod doc;
 pub mod find;
 pub mod goes;
 pub mod pace;
+pub mod pages;
 pub mod reply;
 pub mod state;
 pub mod tree;

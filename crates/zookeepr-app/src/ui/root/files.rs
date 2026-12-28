@@ -32,6 +32,7 @@ use crate::vm::files::ask::Ask;
 use crate::vm::files::goes::Goes;
 use crate::vm::files::state::{Files, Page, Showing, Side, Status};
 use crate::vm::files::{bar, tree};
+use crate::vm::metrics::ZoomAction;
 use crate::vm::panel;
 use crate::vm::projects::tab_worktree;
 use crate::vm::remove::{Notice, NoticeKind};
@@ -544,6 +545,22 @@ impl RootView {
         }
     }
 
+    /// The keys that zoom the terminal's text zoom the pages of a PDF that stand in its place; false without one.
+    pub(super) fn zoom_pages(&mut self, action: ZoomAction, cx: &mut Context<Self>) -> bool {
+        let steps = match action {
+            ZoomAction::In => Some(1),
+            ZoomAction::Out => Some(-1),
+            ZoomAction::Reset => None,
+        };
+        self.files.page.update(cx, |page, cx| {
+            let pages = page.has_pages(cx);
+            if pages {
+                page.zoom_pages(steps, false, cx);
+            }
+            pages
+        })
+    }
+
     /// A link in the file on the page was pressed.
     fn follow(&mut self, goes: Goes, window: &mut Window, cx: &mut Context<Self>) {
         match goes {
@@ -611,12 +628,13 @@ impl RootView {
         {
             for ask in asks {
                 if !conn.ask_files(ask.clone()) {
-                    unsent.push(ask);
+                    let old = conn.too_old(&ask);
+                    unsent.push((ask, old));
                 }
             }
         }
-        for ask in unsent {
-            let why = Err(crate::vm::conn_state::not_connected(env));
+        for (ask, old) in unsent {
+            let why = Err(old.map_or_else(|| crate::vm::conn_state::not_connected(env), str::to_owned));
             self.files.hub.update(cx, |hub, cx| hub.answered(env, ask, why, cx));
         }
     }

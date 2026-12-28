@@ -66,6 +66,11 @@ impl Hub {
         act(&mut self.files.shown.text, &|path| pictures.shown(path))
     }
 
+    /// The pages of the PDF on the page, to be laid out in the frame that draws them.
+    pub(in crate::ui::files) fn lay_out_pages(&mut self) -> Option<&mut crate::vm::files::pages::Pages> {
+        self.files.pages_mut()
+    }
+
     pub(in crate::ui::files) fn shown_picture(&self, path: &str) -> Shown {
         self.drawn.pictures.shown(path)
     }

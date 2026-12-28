@@ -4,8 +4,9 @@
 
 use std::time::{Duration, Instant};
 
+use zookeepr_app::apart::set_program;
 use zookeepr_app::svg::{Drawing, Fit};
-use zookeepr_app::svg_sys::{drawn, drawn_within, set_program};
+use zookeepr_app::svg_sys::{drawn, drawn_within};
 
 const FIT: Fit = Fit {
     scale: 1.0,

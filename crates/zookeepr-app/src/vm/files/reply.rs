@@ -24,10 +24,20 @@ pub enum Content {
     Note(String),
 }
 
+/// A part of a file ([`zookeepr_proto::files::FilePart`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub stamp: String,
+    pub size: u64,
+    pub from: u64,
+    pub data: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
     List(FileEntries),
     Read(Content),
+    Part(Piece),
     Find(FoundFiles),
     Changes(Changes),
     Diff(Vec<(ChangeId, Arc<Doc>)>),
@@ -107,6 +117,12 @@ impl Reply {
                         .collect(),
                 )
             }
+            Answer::Part(part) => Reply::Part(Piece {
+                data: base64::decode(&part.data).ok_or("the core's answer is no base64")?,
+                stamp: part.stamp,
+                size: part.size,
+                from: part.from,
+            }),
             Answer::Read(content) => Reply::Read(match content {
                 FileContent::Text { text, .. } if text.is_empty() => Content::Note(EMPTY.to_owned()),
                 FileContent::Text { text, more, .. } => Content::Text(Arc::new(Doc::plain(&text, more))),

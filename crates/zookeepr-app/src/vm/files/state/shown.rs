@@ -28,6 +28,8 @@ pub enum Look {
     Text,
     /// A picture made of the code.
     Drawing,
+    /// The pages of a PDF, which has no code.
+    Pages,
 }
 
 /// Lines of a `README` without an ending that are looked at.
@@ -111,6 +113,9 @@ impl Files {
     }
 
     pub fn look(&self) -> Look {
+        if self.pages().is_some() {
+            return Look::Pages;
+        }
         match self.kind() {
             Some(kind) if self.undrawable().is_none() && !self.is_code_meant(kind) => kind.look(),
             _ => Look::Code,
@@ -160,6 +165,7 @@ impl Files {
         self.shown.line_named = line;
         (self.shown.line, self.shown.heading) = (None, None);
         if !same {
+            self.paper = Default::default();
             (self.shown.text, self.shown.drawn, self.shown.drawing) = (View::default(), None, None);
         }
     }

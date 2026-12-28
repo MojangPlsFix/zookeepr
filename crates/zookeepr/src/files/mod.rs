@@ -6,12 +6,13 @@ pub mod rank;
 
 use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File, Metadata};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use zookeepr_proto::base64;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::files::{EntryKind, FileContent, FileEntries, FileEntry, FoundFiles};
+use zookeepr_proto::files::{EntryKind, FileContent, FileEntries, FileEntry, FilePart, FilesPart, FoundFiles};
 
 use crate::git::view::{View, succeeded};
 use crate::ipc::platform;
@@ -24,6 +25,8 @@ const MAX_SCANNED: usize = 50_000;
 pub const MAX_TEXT: usize = 2 * 1024 * 1024;
 /// The largest picture answered.
 pub const MAX_PICTURE: usize = 6 * 1024 * 1024;
+/// The bytes of one part ([`part`]).
+pub const MAX_PART: usize = 4 * 1024 * 1024;
 /// The most paths [`find`] answers.
 pub const MAX_FOUND: usize = 100;
 /// The most entries a walk without git looks at.
@@ -260,6 +263,39 @@ fn read_at(full: PathBuf, rel: &str) -> Result<FileContent, ErrorBody> {
         text: text_of(bytes, more),
         size,
         more,
+    })
+}
+
+/// What tells one state of a file from another: when it was written and how long it is.
+fn stamp(meta: &Metadata) -> String {
+    let written = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+    format!("{:x}-{:x}", written.unwrap_or_default().as_nanos(), meta.len())
+}
+
+/// The part of a file of the worktree at `root` that `ask` names.
+///
+/// # Errors
+/// As [`read`].
+pub fn part(root: &str, ask: &FilesPart) -> Result<FilePart, ErrorBody> {
+    let rel = ask.path.as_str();
+    let failed = |err: io::Error| io_error(rel, &err);
+    let Some((mut file, meta)) = open(&inside(root, rel)?).map_err(failed)? else {
+        return Err(ErrorBody::bad_request(format!("{rel} is no file")));
+    };
+    let stamp = stamp(&meta);
+    let from = if stamp == ask.stamp {
+        ask.from.min(meta.len())
+    } else {
+        0
+    };
+    file.seek(SeekFrom::Start(from)).map_err(failed)?;
+    let mut data = Vec::with_capacity((meta.len() - from).min(MAX_PART as u64) as usize);
+    file.take(MAX_PART as u64).read_to_end(&mut data).map_err(failed)?;
+    Ok(FilePart {
+        stamp,
+        size: meta.len(),
+        from,
+        data: base64::encode(&data),
     })
 }
 

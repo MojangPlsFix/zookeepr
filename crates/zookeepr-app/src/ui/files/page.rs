@@ -35,11 +35,12 @@ use crate::vm::files::state::shown::Look;
 use crate::vm::files::view::{CodeView, Hit};
 use crate::vm::files::{changes, tree};
 use crate::vm::keymap::Chord;
-use crate::vm::metrics::{CellMetrics, TerminalFont, ZoomStep};
+use crate::vm::metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep};
 
 mod bar;
 mod heads;
 mod instead;
+mod papers;
 mod parts;
 mod reading;
 mod talk;
@@ -128,6 +129,8 @@ pub struct FilesPage {
     chords: [Option<Chord>; 5],
     /// A Markdown text on the page.
     reading: reading::Reading,
+    /// The wheel with Ctrl over the pages of a PDF.
+    zooming: WheelZoom,
 }
 
 /// A file may stand in two groups.
@@ -184,6 +187,7 @@ impl FilesPage {
             selecting: false,
             chords: [None; 5],
             reading: reading::Reading::default(),
+            zooming: WheelZoom::default(),
         }
     }
 
@@ -263,6 +267,9 @@ impl FilesPage {
         if self.look(cx) == Look::Text {
             return self.read_on(pages, cx);
         }
+        if self.has_pages(cx) {
+            return self.leaf(pages, cx);
+        }
         self.view(cx, |view| {
             let m = view.metrics();
             let page = (view.height() - m.header - KEEP_LINES * m.line).max(m.line);
@@ -274,6 +281,9 @@ impl FilesPage {
         if self.look(cx) == Look::Text {
             return self.text(cx, |text| text.scroll_to(if end { f64::MAX } else { 0.0 }));
         }
+        if self.has_pages(cx) {
+            return self.pages(cx, |pages| pages.scroll_to(if end { f64::MAX } else { 0.0 }));
+        }
         self.view(cx, |view| view.scroll_to(if end { f64::MAX } else { 0.0 }));
     }
 
@@ -284,6 +294,12 @@ impl FilesPage {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.field.focus_handle(cx).is_focused(window) {
             return self.box_key(event, window, cx);
+        }
+        if self.has_pages(cx) {
+            if self.pages_key(event, cx) {
+                cx.stop_propagation();
+            }
+            return;
         }
         if self.look(cx) != Look::Code {
             return self.reading_key(event, window, cx);
@@ -351,6 +367,9 @@ impl FilesPage {
         let (mut x, mut y) = (f32::from(delta.x), f32::from(delta.y));
         if event.modifiers.shift && x == 0.0 {
             (x, y) = (y, 0.0);
+        }
+        if self.has_pages(cx) {
+            return self.wheel_pages(x, y, event, cx);
         }
         if self.look(cx) != Look::Code {
             return self.scroll_text(x, y, event.position, cx);
@@ -462,6 +481,7 @@ impl FilesPage {
             Look::Code => this.code(&m, metrics, height, moved, window, cx),
             Look::Text => this.read_text((width, height), &cell, moved, window, cx),
             Look::Drawing => this.drawing((width, height), window, cx),
+            Look::Pages => this.papers((width, height), moved, window, cx),
         };
         let Some((over, open)) = self.loose_box(instead.is_some(), height, &m, window, cx) else {
             return instead.unwrap_or_else(|| body(self, height, window, cx));
@@ -554,6 +574,7 @@ impl FilesPage {
             })
             // A comment goes over both columns.
             .children(notes)
+            .children(self.open_elsewhere(m, metrics.note, UiZoom::get(cx), cx))
             .children(headers)
             .into_any_element()
     }

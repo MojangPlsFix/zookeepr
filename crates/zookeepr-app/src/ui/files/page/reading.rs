@@ -35,6 +35,12 @@ pub(super) struct Reading {
     server: Option<String>,
 }
 
+impl Reading {
+    pub(super) fn on_server(&self) -> bool {
+        self.server.is_some()
+    }
+}
+
 impl FilesPage {
     pub(super) fn look(&self, cx: &App) -> Look {
         self.hub.read(cx).files().look()

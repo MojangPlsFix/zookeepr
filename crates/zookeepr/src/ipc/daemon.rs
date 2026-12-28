@@ -620,12 +620,13 @@ fn serve() -> i32 {
     info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
     info.features.push(zookeepr_proto::mgmt::CORE_STOP_RESUME.to_owned());
     info.features.push(zookeepr_proto::msg::TERMINAL_JOBS.to_owned());
-    info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
-    info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
     let more = [
+        zookeepr_proto::agent::AGENT_MARK_UNREAD,
+        zookeepr_proto::errors::ERRORS_LIST,
         // All of `files.*` and `changes.*`.
         zookeepr_proto::files::FILES_LIST,
         zookeepr_proto::notes::CHANGES_NOTES,
+        zookeepr_proto::files::FILES_PART,
         zookeepr_proto::closed::TERMINAL_CLOSED,
         zookeepr_proto::since::WHEEL,
         zookeepr_proto::terminal::TERMINAL_LINE_EMPTY,

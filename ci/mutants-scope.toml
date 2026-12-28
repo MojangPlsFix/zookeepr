@@ -166,6 +166,9 @@ must_exclude = [
   "**/*_tests.rs",                         # unit-test modules
   "**/tests/**",                           # unit-test module trees (e.g. vm/tree/tests/)
   "crates/zookeepr-app/src/font_files.rs", # embedded font bytes, hashes and licence table (data, tested by hash checks)
+  "crates/zookeepr-app/src/apart.rs",      # IO shell: a process of its own, its pipes and limits
+  "crates/zookeepr-app/src/pdf.rs",        # needs `gui` (hayro); its own unit tests and tests/pdf_process.rs
+  "crates/zookeepr-app/src/pdf_sys.rs",    # IO shell: the process that draws the pages of a PDF
   "crates/zookeepr-app/src/svg.rs",        # needs `gui` (resvg); its own unit tests and tests/svg_process.rs
   "crates/zookeepr-app/src/svg_sys.rs",    # IO shell: the process that draws an SVG, its pipes and limits
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
