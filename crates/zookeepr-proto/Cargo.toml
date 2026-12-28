@@ -14,6 +14,8 @@ workspace = true
 # JSON messages on stream 0 and JSON frame payloads (PLAN §Protocol).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# `slug.rs`: a worktree's folder name, made by the core and compared by the app. Already in the tree.
+unicode-normalization = "0.1.26"
 # `ssh_ask.rs`: what the user answers `ssh` is wiped from memory. Already in the tree (the core uses it).
 zeroize = "1"
 

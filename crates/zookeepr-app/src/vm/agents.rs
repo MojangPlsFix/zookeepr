@@ -56,6 +56,8 @@ pub struct Session {
     pub worktree: Option<String>,
     /// The worktree's display name (alias, name, branch), or the last part of a path outside every worktree.
     pub worktree_name: String,
+    /// Shown dim beside a label that is a worktree's name and does not say it ([`Worktree::branch_beside`]).
+    pub branch: Option<String>,
     /// An agent row's label: a main checkout reads as its project, a linked worktree as itself (c3:234).
     pub label: String,
     pub tab: String,
@@ -85,6 +87,9 @@ impl Session {
         }
         place.push_str(CRUMB);
         place.push_str(&self.worktree_name);
+        if let Some(branch) = &self.branch {
+            place.push_str(&format!(" ({branch})"));
+        }
         place
     }
 
@@ -98,14 +103,27 @@ impl Session {
         matches!(self.status, None | Some(TabStatus::Idle))
     }
 
+    /// The branch to show beside the label: only where the label is the worktree's name, not its project's.
+    pub fn label_branch(&self) -> Option<&str> {
+        self.branch.as_deref().filter(|_| self.label == self.worktree_name)
+    }
+
+    /// The label with its branch in full (`s5 (next)`).
+    fn named(&self) -> String {
+        match self.label_branch() {
+            Some(branch) => format!("{} ({branch})", self.label),
+            None => self.label.clone(),
+        }
+    }
+
     /// The tooltip of an Agents row (`Claude Code · ui-mockups`).
     pub fn agent_tooltip(&self) -> String {
-        format!("{}{DOT}{}", self.harness.name(), self.label)
+        format!("{}{DOT}{}", self.harness.name(), self.named())
     }
 
     /// The tooltip of an Attention row (`Open ui-mockups · Claude Code`, AC-PANEL-22).
     pub fn attention_tooltip(&self) -> String {
-        format!("Open {}{DOT}{}", self.label, self.harness.name())
+        format!("Open {}{DOT}{}", self.named(), self.harness.name())
     }
 }
 
@@ -121,6 +139,7 @@ fn last_part(path: &str) -> &str {
 fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &Worktree)>) -> Session {
     let view = t.status.as_ref().filter(|view| status::reported(view));
     let harness = status::harness_of(t.harness.as_deref(), view.and_then(|v| v.status.harness.as_deref()));
+    let beside = place.and_then(|(_, w)| w.branch_beside()).map(str::to_owned);
     let (project, project_name, worktree, worktree_name, label) = match place {
         Some((p, w)) => {
             let project = project_name(p).to_owned();
@@ -150,6 +169,7 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         project_name,
         worktree,
         worktree_name,
+        branch: beside,
         label,
         tab: t.id.as_str().to_owned(),
         title: sanitize_title(&t.title),
@@ -217,7 +237,7 @@ pub fn agents(sessions: &[Session]) -> Vec<&Session> {
 /// with the same age, and the same Attention order. What only the search shows (a shell, a title) is not drawn there.
 pub fn drawn_alike((old, old_ms): (&[Session], u64), (new, new_ms): (&[Session], u64)) -> bool {
     fn drawn(s: &Session, now_ms: u64) -> impl PartialEq {
-        let row = (&s.env, &s.env_label, &s.tab, &s.label, &s.msg);
+        let row = (&s.env, &s.env_label, &s.tab, &s.label, &s.branch, &s.msg);
         (row, s.stale, s.harness, s.status, s.age(now_ms))
     }
     fn places(sessions: &[Session]) -> impl Iterator<Item = (&str, &str)> {

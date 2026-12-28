@@ -18,7 +18,8 @@ pub(crate) fn project(env: &str, id: &str, name: &str, order: u32) -> ProjectVie
 
 pub(crate) fn worktree(env: &str, id: &str, project: &str, path: &str, main: bool, extra: Value) -> Worktree {
     let mut value = json!({"id": id, "project": project, "env": env, "name": path.rsplit('/').next(),
-                           "path": path, "main": main, "order": 0, "branch": "main"});
+                           "path": path, "main": main, "order": 0,
+                           "branch": if main { Some("main") } else { path.rsplit('/').next() }});
     value
         .as_object_mut()
         .unwrap()

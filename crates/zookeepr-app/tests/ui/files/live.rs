@@ -464,3 +464,42 @@ fn another_base_is_compared_with_however_it_is_chosen() {
     repo.app.driver.click("changes.against");
     repo.wait("his base", |a| shown(a) == ("Branch(\"main\")".to_owned(), 702));
 }
+
+/// AC-TREE-04: a worktree shows its branch where its folder has another name, and follows a `git switch`.
+#[test]
+fn a_worktree_shows_its_branch_where_its_name_does_not_say_it() {
+    let mut repo = Repo::start(true);
+    for (folder, branch) in [("s1", "agent/s1"), ("s5", "next"), ("login-fix", "login-fix")] {
+        let path = format!("../{folder}");
+        git(&repo.home, &repo.dir, &["worktree", "add", "-q", &path, "-b", branch]);
+    }
+    let shown = |repo: &mut Repo| {
+        repo.refresh();
+        let listed = repo.home.cli(&["worktree", "list"], &[]);
+        let rows = listed
+            .as_array()
+            .or_else(|| listed["worktrees"].as_array())
+            .expect("worktrees");
+        let id = |name: &str| {
+            let row = rows.iter().find(|w| w["name"] == name).expect("listed");
+            row["id"].as_str().expect("an id").to_owned()
+        };
+        let ids: Vec<String> = ["work", "s1", "s5", "login-fix"].map(id).into();
+        move |a: &mut App| {
+            let layout = a.driver.layout();
+            (ids.iter())
+                .filter(|id| layout.has_id(&format!("panel.tree.row.name:{id}")))
+                .map(|id| layout.has_id(&format!("panel.tree.row.branch:{id}")))
+                .collect::<Vec<bool>>()
+        }
+    };
+    let mut beside = shown(&mut repo);
+    repo.app
+        .wait("the branches", |a| beside(a) == [false, true, true, false]);
+
+    let s5 = repo.dir.with_file_name("s5");
+    git(&repo.home, &s5, &["switch", "-q", "-c", "s5"]);
+    let mut beside = shown(&mut repo);
+    repo.app
+        .wait("the name says it", |a| beside(a) == [false, true, false, false]);
+}

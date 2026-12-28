@@ -3259,3 +3259,10 @@ Codex both give resets). Amends D48, D50, PLAN §Usage, AC-USE-11 and AC-USE-15.
 The word that a terminal's line is half typed at a hand-over is kept in `tabs.json`, not in `workspace.json`: the
 release before refuses a record with a field it does not know and does not start. `tests/going_back.rs` hands its
 terminals over to the released core, not only stops and starts it. The app's own files are not part of it.
+
+## A worktree shows its branch when its name does not say it (user, 2026-12-28)
+
+"Maybe add the real branch name there so I know it, in some dimm text … so I know that s5 is basically the next branch."
+Dim behind the name, as an aliased worktree had it: in the tree, the Agents rows, `Go to session` and the worktree rows
+of the palette. Not where the name is the branch, also as `worktree create` makes it fit for a folder. Attention rows are
+too narrow and do not show it; their tooltip does. The changes page names no worktree.
