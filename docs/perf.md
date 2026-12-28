@@ -19,18 +19,18 @@ failed with 0.00 wakeups/s. The timed wait in the timer rows is the software ren
 Over budget for real: the binaries (`zookeepr` 11.61 MB of 10, `zookeepr-app` 41.19 MB of 40) and the warm first frame (p95
 303 ms of 300). Windows was not measured again: its numbers are those of alpha 1 below.
 
-## Binary sizes (alpha 7, 2026-12-27)
+## Binary sizes (alpha 7, 2026-12-28)
 
 MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `Cargo.toml` and without GPUI's keyring and
 `notify-rust` (`PATCHES.md`); and that with the files and changes of alpha 7 in the core and in the app's sidebar, and with the second D-Bus library of the Linux app. `just size-check` measures and judges.
 
-| Program | Alpha 6 | Built for size | With all of alpha 7 so far | Budget |
+| Program | Alpha 6 | Built for size | Alpha 7 as released | Budget |
 |---|---|---|---|---|
-| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 10.01 | 11 |
-| `zookeepr-app`, Linux | 41.40 | 36.90 | 40.16 | 42 |
-| `zookeepr-app.exe` | 27.84 | 26.83 | 29.98 | 32 |
-| `zookeepr.exe` | 11.00 | 7.69 | 8.50 | none |
-| Linux package, compressed | 23.93 | 21.27 | | none |
+| `zookeepr`, static musl | 12.07 | 9.39 (reckoned) | 10.10 | 11 |
+| `zookeepr-app`, Linux | 41.40 | 36.90 | 40.48 | 42 |
+| `zookeepr-app.exe` | 27.84 | 26.83 | 30.44 | 32 |
+| `zookeepr.exe` | 11.00 | 7.69 | 8.64 | none |
+| Linux package, compressed | 23.93 | 21.27 | 22.94 | none |
 
 The budgets are those of 2026-12-27 (before: 10, 40 and 25).
 

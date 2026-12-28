@@ -731,7 +731,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - [ ] The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
 - [x] **The mutation run shorter and even** (user, 2026-12-27): the critical modules whole, a third of the others each week, fourteen shards
   (DECISIONS "A shorter mutation run").
-  - [ ] A run of fourteen shards on `main` confirms the replayed times (`docs/mutation-baseline.md`).
+  - [x] A run of fourteen shards confirms the replayed times (`docs/mutation-baseline.md`).
 - [x] **Dependencies**: `miniz_oxide` 0.9, `windows-sys` 0.101, `zbus` 6.9 for a fix; what stays out has its reason in `ci/deps-held.toml`.
 - [ ] **What the third review of the pictures left** (2026-12-26), none of it met in ordinary use:
   - [x] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
