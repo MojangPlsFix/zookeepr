@@ -838,6 +838,14 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
     never a share.
 
 ### Alpha 8
+- [ ] **Clone a repository in `Add project…`** (user, 2026-12-28): paste an address, one Enter clones, adds and opens it; also `zookeepr project clone`.
+- [ ] **Markdown and SVG rendered in the file page** (user, 2026-12-28), with a switch to the code.
+- [ ] **PDF in the file page** (user, 2026-12-28): pages, scrolling, zoom; no text selection yet. See DECISIONS "PDF in the file page, and a bigger app".
+- [ ] **More kinds of files** (user, 2026-12-28, "small and easy things sure gifs too"), after Markdown:
+  - Changed pictures in Changes, old beside new; until now a line says `Binary file`.
+  - CSV and TSV as a table whose head stays.
+  - Logs with their colours instead of the escape codes.
+  - GIFs that move.
 
 - [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
   added on 2026-12-25 (SolidJS, QR code, no cloud).

@@ -3409,3 +3409,11 @@ From the user: "diff is still not working at the start. I needed to click a bran
   started is not shown in the window; its command tells how it ends. `project clone-cancel` is there because an agent can do what the
   window can.
 - **An older core** (alpha 7 runs on after the update) is asked nothing: the row says that it cannot clone yet and that `Restart core` helps.
+## PDF in the file page, and a bigger app (user, 2026-12-28)
+
+Asked for with Markdown and SVG ("also pdf"). To the size it costs: "yeah just make it bigger i think we can live with that".
+
+- **New budgets:** the Linux app 48 MB (was 42), the Windows app 38 (was 32); the core stays at 11. Amends the budgets of 2026-12-27.
+- **The engine is `hayro`** (Rust without `unsafe`, Apache-2.0 or MIT). Measured before as a program of its own, built for size: 4.8 MB, 5.6 with
+  the fonts and Asian tables it can embed; 1 to 16 ms a page. PDFium would be a C++ library to ship per system, MuPDF is AGPL.
+- First pages, scrolling and zoom; selecting text comes later, if at all.
