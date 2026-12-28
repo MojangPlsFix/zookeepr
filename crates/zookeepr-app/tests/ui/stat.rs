@@ -86,12 +86,14 @@ fn crop(shot: &Shot, id: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Gives the scenario window OS focus (HeadlessAppContext windows open unfocused).
+/// Gives the scenario window OS focus (HeadlessAppContext windows open unfocused), and waits for what its cores do about
+/// that ([`Driver::settle_cores`]).
 pub(crate) fn focus(d: &mut Driver) {
     d.cx.update_window(d.window, |_, window, _| window.activate_window())
         .expect("window open");
     d.cx.run_until_parked();
     assert!(d.window_active(), "{}: the window did not take focus", d.scenario);
+    d.settle_cores();
 }
 
 /// Whether working glyphs turn (the root's [`Spinner`]).
