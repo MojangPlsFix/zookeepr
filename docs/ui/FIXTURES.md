@@ -67,6 +67,7 @@ now = "2026-12-13T14:32:00+00:00"
 
 [app]                                   # overrides of base [app]
 panel_visible = true
+files = "changes"                       # the sidebar is open on this side: files | changes
 
 # ordered model edits applied to the base before connect (set / insert / remove by id)
 [[delta]]
@@ -1140,7 +1141,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-file` | s-files + `dispatch files.find`, `type "cartsum"`, `keys "enter"` | What the search finds, the file with its colours (AC-FILES-04, 06, 17) |
 | `s-files-narrow` | s-files at 860×700 + `dispatch changes.show` | No sidebar and no button; the tab is read without them (AC-FILES-01, 18) |
 | `s-comments` | c3-main + `w_ui_mockups` with the files of `storefront` as in `s-files` and comments (worktree field `comments`: in the core's `notes.json` before it starts), + a Codex tab `t_promo_codes` that works; `dispatch changes.show` | An agent's under its line, his on two lines, one whose line is gone (AC-FILES-21, 22, 25) |
-| `s-comments-box` | s-comments + `action files.toggle`, `click files.side.changes`, `click "changes.row:unstaged/src/cart/CartSummary.tsx"`, `dispatch change.next` twice, `dispatch comment.add`, `type` | The box below the change, the count and the marks (AC-FILES-20, 24, 26) |
+| `s-comments-box` | s-comments + `[app] files = "changes"`, `click "changes.row:unstaged/src/cart/CartSummary.tsx"`, `keys` for the change after next and its comment with `type` | The box below the change, the count and the marks (AC-FILES-20, 24, 26) |
 | `s-comments-send` | s-comments + `dispatch changes.show`, `click page.send` | One that works twice, one that asks grey and last (AC-FILES-23, 27) |
 | `s-changes-none` | c3-main + a Codex tab in `w_fix_pty`; `click panel.tree.row:w_fix_pty`, `action files.toggle`, `click files.side.changes`, `dispatch changes.base`, `keys "enter"`, `dispatch changes.show` | Both say why there is nothing, at the top left (AC-FILES-28, 30) |
 | `s-changes-bases` | c3-main + a Codex tab in `w_scrollback_log`; the same up to `dispatch changes.base` | `main` says how far it is behind `origin/main` (AC-FILES-28, 31) |

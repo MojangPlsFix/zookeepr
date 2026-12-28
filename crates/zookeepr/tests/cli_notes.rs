@@ -502,6 +502,78 @@ fn a_note_goes_with_a_line_that_is_staged_and_unstaged() {
     assert_eq!(place(&set), (json!("staged"), json!([2, 2])));
 }
 
+#[test]
+fn a_waiting_send_takes_the_notes_of_the_click() {
+    let mut set = set();
+    set.ctl.send("emit raw \\x1b[?2004h");
+    set.ctl.send("print pasting");
+    wait_for("bracketed paste on", PATIENCE, || {
+        let out = ok(&set.inst, &set.repo.root, &["agent", "output", &set.agent]);
+        out["text"].as_str().unwrap().contains("pasting").then_some(())
+    });
+    let id = |note: &Value| note["id"].as_str().unwrap().to_owned();
+    let kept = id(&set.users(1, 1, "first words"));
+    let removed = id(&set.users(2, 2, "taken back"));
+    let watched = |inst: &Instance| inst.core_log().matches(WATCHING).count();
+    let params = json!({"worktree": set.worktree, "terminal": set.agent, "when": "idle"});
+
+    // Waits for the end of the turn while he goes on: one reworded, one removed, three written.
+    let mut other = TestApp::connect_answering(&set.inst);
+    let waited = |set: &mut Set, meanwhile: &mut dyn FnMut(&mut Set, &mut TestApp), other: &mut TestApp| {
+        set.state("working");
+        let before = watched(&set.inst);
+        let mut app = TestApp::connect_answering(&set.inst);
+        let asked = params.clone();
+        let call = thread::spawn(move || app.call("changes.send_notes", asked));
+        wait_for("the send waiting", PATIENCE, || {
+            (watched(&set.inst) > before).then_some(())
+        });
+        meanwhile(set, other);
+        set.ctl.send("emit 7501 state=done app=claude-code");
+        call.join().unwrap()
+    };
+    let sent = waited(
+        &mut set,
+        &mut |set, other| {
+            let worktree = &set.worktree;
+            let edit = json!({"worktree": worktree, "id": kept, "text": "better words"});
+            other.ok("changes.note_edit", edit);
+            other.ok("changes.note_remove", json!({"worktree": worktree, "id": removed}));
+            for text in ["later one", "later two", "later three"] {
+                set.users(3, 3, text);
+            }
+        },
+        &mut other,
+    );
+    let Reply::Ok(sent) = sent else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(sent["notes"], json!([kept]));
+    set.reads("better words");
+    let out = ok(&set.inst, &set.repo.root, &["agent", "output", &set.agent]);
+    assert!(!out["text"].as_str().unwrap().contains("later"), "{out}");
+    assert_eq!(drafts(&set.inst, &set.repo.root), 3);
+
+    // None of the click's is left: nothing goes, and he is told.
+    let gone: Vec<String> = notes(&set.inst, &set.repo.root)
+        .into_iter()
+        .filter(|note| note.2 == "draft")
+        .map(|note| note.0)
+        .collect();
+    let refused = waited(
+        &mut set,
+        &mut |set, other| {
+            for id in &gone {
+                other.ok("changes.note_remove", json!({"worktree": set.worktree, "id": id}));
+            }
+            set.users(1, 1, "written after");
+        },
+        &mut other,
+    );
+    assert_eq!(code_of(&refused), "bad_request");
+    assert_eq!(drafts(&set.inst, &set.repo.root), 1);
+}
+
 /// The notes of a renamed file are on it under its new name: in the index, and after the commit.
 #[test]
 fn notes_follow_a_renamed_file() {

@@ -31,8 +31,13 @@ fn enter_ctrl_c_and_ctrl_u_end_the_line() {
     for newline in ["\x1b[13;2u", "\x1b\r", "\n", "\x1b[27;2;13~"] {
         assert!(unfinished(&["h", newline]), "{newline:?}");
     }
-    assert!(Line::default().typed(b"echo\r", Composer::SHELL), "Enter is reported");
-    assert!(!Line::default().typed(b"echo\x03", Composer::SHELL));
+    assert_eq!(Line::default().typed(b"echo\r", Composer::SHELL), Some(true));
+    assert_eq!(
+        Line::default().typed(b"\r", Composer::SHELL),
+        Some(false),
+        "nothing was in it"
+    );
+    assert_eq!(Line::default().typed(b"echo\x03", Composer::SHELL), None);
 }
 
 #[test]
@@ -279,8 +284,8 @@ fn enter_at_a_marked_prompt_ends_no_line() {
         ..Composer::SHELL
     };
     let mut line = Line::default();
-    assert!(!line.typed(b"echo \"", marked));
-    assert!(line.typed(b"\r", marked), "Enter is reported");
+    assert_eq!(line.typed(b"echo \"", marked), None);
+    assert_eq!(line.typed(b"\r", marked), Some(true));
     assert!(line.unfinished());
     line.typed(b"\x03", marked);
     assert!(!line.unfinished());

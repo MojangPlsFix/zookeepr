@@ -6,6 +6,9 @@ use crate::pty::Exit;
 
 /// How long a prompt has to stand, with no command starting behind it, until it counts.
 pub const SETTLE_MS: u64 = 400;
+/// The same behind an Enter that sent text: such a prompt is nearly always the one drawn anew before the command runs,
+/// and a loaded machine takes its time with `C`.
+pub const SETTLE_SENT_MS: u64 = 3_000;
 
 /// The commands a terminal's shell marked (DECISIONS "The user's line and a command's end").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,8 +19,10 @@ pub struct Commands {
     shown: bool,
     /// Between `C` and the next `D` or prompt.
     running: bool,
-    /// Enter was pressed and nothing ended since.
-    submitted: bool,
+    /// Enter was pressed and nothing ended since: whether it sent text.
+    submitted: Option<bool>,
+    /// A command put text into the line without Enter.
+    waiting_text: bool,
     /// When a prompt started that no `C` followed yet: it may be one drawn anew.
     prompted: Option<u64>,
     /// Commands that ended.
@@ -34,12 +39,19 @@ impl Commands {
         self.running = running;
     }
 
-    /// Enter went into the terminal at `now`: a command may be about to run, though the shell has not said so yet.
-    pub fn submitted(&mut self, now: u64) {
+    /// Text went into the terminal without Enter: the next Enter sends it.
+    pub fn text(&mut self) {
+        self.waiting_text = true;
+    }
+
+    /// Enter went into the terminal at `now`, with `text` in the line: a command may be about to run, though the shell
+    /// has not said so yet.
+    pub fn submitted(&mut self, now: u64, text: bool) {
         self.settle(now);
         // A prompt drawn before the Enter ends nothing of it.
         self.prompted = None;
-        self.submitted = true;
+        let sent = text || std::mem::take(&mut self.waiting_text);
+        self.submitted = Some(sent || self.submitted == Some(true));
     }
 
     /// The shell said `mark` at `now`.
@@ -54,6 +66,7 @@ impl Commands {
                 self.running = true;
                 self.ready = false;
                 self.prompted = None;
+                self.waiting_text = false;
             }
             Mark::CommandEnd { exit_code } => self.end(exit_code),
         }
@@ -62,10 +75,10 @@ impl Commands {
     /// What has stood long enough by `now` counts: a prompt with no command behind it takes input, and an Enter
     /// before it ran nothing.
     pub fn settle(&mut self, now: u64) {
-        if self.prompted.is_some_and(|at| now.saturating_sub(at) >= SETTLE_MS) {
+        if self.due().is_some_and(|due| now >= due) {
             self.prompted = None;
             self.takes_input();
-            if self.submitted {
+            if self.submitted.is_some() {
                 self.end(None);
                 self.ready = true;
             }
@@ -74,7 +87,12 @@ impl Commands {
 
     /// When [`Commands::settle`] has something to do next.
     pub fn due(&self) -> Option<u64> {
-        self.prompted.map(|at| at.saturating_add(SETTLE_MS))
+        let stands = if self.submitted == Some(true) {
+            SETTLE_SENT_MS
+        } else {
+            SETTLE_MS
+        };
+        self.prompted.map(|at| at.saturating_add(stands))
     }
 
     fn takes_input(&mut self) {
@@ -87,7 +105,7 @@ impl Commands {
         self.ended += 1;
         self.code = code;
         self.running = false;
-        self.submitted = false;
+        self.submitted = None;
         self.prompted = None;
     }
 
@@ -130,7 +148,7 @@ pub enum Over {
 /// Whether a wait for the command is over at once: at a prompt with nothing entered. `None` while one runs or
 /// where the shell marks nothing.
 pub fn idle(commands: &Commands) -> Option<Over> {
-    (commands.at_prompt() && !commands.submitted).then_some(Over::Idle(commands.code))
+    (commands.at_prompt() && commands.submitted.is_none()).then_some(Over::Idle(commands.code))
 }
 
 /// Whether a wait for the command that began when `base` commands had ended is over.

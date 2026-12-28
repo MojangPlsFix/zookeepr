@@ -155,11 +155,14 @@ impl Terminals {
         };
         if sent.is_ok() {
             if params.enter {
+                let text = !params.text.is_empty() || state.line.unfinished();
                 state.line.clear();
-                state.commands.submitted(self.host.wall_ms());
+                state.commands.submitted(self.host.wall_ms(), text);
                 state.sent.clone_from(&params.text);
             } else if app && has_line {
                 state.line.text(params.text.chars().count());
+            } else if !params.text.is_empty() {
+                state.commands.text();
             }
         }
         drop(state);
@@ -195,11 +198,13 @@ impl Terminals {
         }
         let sent = entry.session.send_parts(parts, control::ENTER_DELAY);
         if sent.is_ok() {
+            // Keys before the Enter may have typed into the line.
+            let text = state.line.unfinished() || presses.len() > 1;
             if effect.submits || effect.clears {
                 state.line.clear();
             }
             if effect.submits {
-                state.commands.submitted(self.host.wall_ms());
+                state.commands.submitted(self.host.wall_ms(), text);
             }
         }
         drop(state);

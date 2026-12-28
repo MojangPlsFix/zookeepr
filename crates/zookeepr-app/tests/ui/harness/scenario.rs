@@ -10,6 +10,7 @@ use std::{
 };
 
 use serde::Deserialize;
+use zookeepr_app::vm::files::state::Side;
 
 use super::{
     render::{Backend, Driver, Shot},
@@ -241,6 +242,18 @@ impl Fixture {
                 _ => panic!("{}: [window] titlebar {value} is not custom or ssd", self.id),
             },
         }
+    }
+
+    /// `[app] files`: the side the sidebar "Files and changes" is open on at the start; closed without it.
+    pub fn files_side(&self) -> Option<Side> {
+        if !fixture_path(&self.id).is_file() {
+            return None;
+        }
+        let side = Fixture::raw(&self.id).get("app")?.get("files")?.clone();
+        Some(
+            side.try_into()
+                .unwrap_or_else(|e| panic!("{}: [app] files: {e}", self.id)),
+        )
     }
 
     /// `[window] visible`: false for a tray-only scene, which has no app frame (`f3-tray-toast`).

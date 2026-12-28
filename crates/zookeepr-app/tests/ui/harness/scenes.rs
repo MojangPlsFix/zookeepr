@@ -87,9 +87,12 @@ pub fn open(
     match fixture.scene.as_str() {
         "app-fixture" => Driver::open_view(cx, logical, notifies, root(false, UiState::default())),
         "app-root" => {
-            let ui = fixture.core_key().map_or_else(UiState::default, |key| {
+            let mut ui = fixture.core_key().map_or_else(UiState::default, |key| {
                 super::fake_core::prepare(cx, &key, &fixture.config)
             });
+            if let Some(side) = fixture.files_side() {
+                (ui.files.visible, ui.files.side) = (true, side);
+            }
             let client = fixture.client_decorations();
             cx.update(|cx| zookeepr_app::ui::titlebar::set_test_client_decorations(cx, client));
             Driver::open_view(cx, logical, notifies, root(true, ui))

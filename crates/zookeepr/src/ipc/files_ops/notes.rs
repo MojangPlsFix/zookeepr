@@ -204,17 +204,29 @@ fn send(shared: &Shared, client: ClientId, params: &SendNotes, caller: &Caller) 
     let at = place(shared, &params.worktree, caller)?;
     let run = shared.git.runner();
     let view = at.need_view(&run)?;
-    let of = (params.terminal.clone(), at.record.id.clone(), false);
+    let shelf = &shared.projects.notes;
+    let worktree = &at.record.id;
+    let drafts = || {
+        let mut notes = shelf.of(worktree.as_str());
+        notes.retain(|note| note.author == Author::User && note.state == NoteState::Draft);
+        notes
+    };
+    // What goes is what was there at the click: one written while it waits may be meant for someone else.
+    let clicked: Vec<String> = drafts().into_iter().map(|note| note.id).collect();
+    if clicked.is_empty() {
+        return Err(ErrorBody::bad_request("there are no draft notes to send"));
+    }
+    let of = (params.terminal.clone(), worktree.clone(), false);
     if !ready(shared, client, &of, params.when)? {
         return Ok(NotesSent { notes: Vec::new() });
     }
-    let shelf = &shared.projects.notes;
     let _one_at_a_time = shelf.sending();
-    let worktree = &at.record.id;
-    let mut drafts = shelf.of(worktree.as_str());
-    drafts.retain(|note| note.author == Author::User && note.state == NoteState::Draft);
+    let mut drafts = drafts();
+    drafts.retain(|note| clicked.contains(&note.id));
     if drafts.is_empty() {
-        return Err(ErrorBody::bad_request("there are no draft notes to send"));
+        return Err(ErrorBody::bad_request(
+            "the notes this was to send were sent or removed while it waited: nothing was sent",
+        ));
     }
     let (text, has) = message::compose(&mut placed(&view, drafts));
     deliver(shared, &params.terminal, text)?;
