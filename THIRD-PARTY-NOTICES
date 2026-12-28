@@ -5076,7 +5076,7 @@ Used by:
 - object 0.40.0 <https://github.com/gimli-rs/object>
 - once_cell 1.21.4 <https://github.com/matklad/once_cell>
 - openssl-probe 0.2.2 <https://github.com/rustls/openssl-probe>
-- ordered-stream 0.2.0 <https://github.com/danieldg/ordered-stream>
+- ordered-stream 0.2.1 <https://github.com/z-galaxy/ordered-stream>
 - parking 2.2.1 <https://github.com/smol-rs/parking>
 - parking_lot 0.12.5 <https://github.com/Amanieu/parking_lot>
 - parking_lot_core 0.9.12 <https://github.com/Amanieu/parking_lot>
@@ -11262,7 +11262,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 ================================================================================
 MIT License (MIT)
 Used by:
-- tokio 1.54.2 <https://github.com/tokio-rs/tokio>
+- tokio 1.55.0 <https://github.com/tokio-rs/tokio>
 
 MIT License
 
