@@ -87,10 +87,11 @@ mod tests {
     fn percentages_are_read_from_lines_drawn_over() {
         let mut p = Progress::default();
         assert!(!p.push(b"Cloning into '/home/u/100%'...\n"));
-        assert_eq!(p.quiet_limit(), QUIET_START, "git has not even connected");
+        let minutes = |p: &Progress| p.quiet_limit().as_secs() / 60;
+        assert_eq!(minutes(&p), 15, "git has not even connected");
         assert!(!p.push(b"remote: Counting objects:  50% (1/2)\r"));
         assert_eq!((p.step, p.percent), (CloneStep::Connecting, None));
-        assert_eq!(p.quiet_limit(), QUIET);
+        assert_eq!(minutes(&p), 5);
         assert!(!p.push(b"Receiving obj"), "half a line");
         assert!(p.push(b"ects:   4% (4/100)\rReceiving objects:  45% (45/100), 1.2 MiB | 3 MiB/s\r"));
         assert_eq!((p.step, p.percent), (CloneStep::Receiving, Some(45)));

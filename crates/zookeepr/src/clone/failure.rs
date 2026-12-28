@@ -262,6 +262,7 @@ mod tests {
             error(Why::SignIn, &ssh).message.contains("SSH key"),
             "both ways were tried"
         );
+        assert!(!error(Why::SignIn, &https).message.contains("SSH"), "it was not tried");
         assert_eq!(cancelled("zoo").detail.as_deref(), Some(CANCELLED));
         assert_eq!(quiet(&https, 5).code, ErrorCode::Timeout);
     }

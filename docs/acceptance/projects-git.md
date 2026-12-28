@@ -411,7 +411,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-PROJ-39 · A clone signs in with what git has
 - **Statement:** When an `http(s)` address wants a sign-in that git does not have, the same repository is tried over SSH; `origin` is then the address that worked. `ssh` runs with `BatchMode=yes` and no word about host keys, so an unknown host fails; a `core.sshCommand` (also one that counts for that folder or address only), `GIT_SSH_COMMAND` or `GIT_SSH` of the user's, in his login shell too, runs unchanged instead. When both fail the answer is one sentence (`needs_user`); git's own words are in the log only. Git may use only `https`, `ssh` and, for an `http` address, `http`, after a redirect too; it fetches no submodules, and the address stands behind `--`.
 - **Verify:** integration · unit
-- **Test:** `crates/zookeepr/tests/project_clone.rs::ssh::{a_private_repository_is_cloned_over_ssh_by_itself, when_both_ways_fail_one_sentence_says_so, the_users_own_ssh_is_respected}`; `crates/zookeepr/tests/project_clone.rs::submodules_are_not_fetched`; `crates/zookeepr/src/clone/{git,failure}.rs`
+- **Test:** `crates/zookeepr/tests/project_clone.rs::{a_private_repository_is_cloned_over_ssh_by_itself, when_both_ways_fail_one_sentence_says_so, the_users_own_ssh_is_respected}`; `crates/zookeepr/tests/project_clone.rs::submodules_are_not_fetched`; `crates/zookeepr/src/clone/git.rs`, `crates/zookeepr/src/clone/failure.rs`
 - **Source:** user 2026-12-28; D34, D51
 - **Milestone:** M5
 

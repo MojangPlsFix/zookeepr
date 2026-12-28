@@ -248,13 +248,13 @@ fn scp(text: &str) -> Parsed {
             Parsed::Path
         };
     };
-    if before.contains(['/', '\\']) || !valid_user(user) || !valid_host(host) {
+    if !valid_user(user) || !valid_host(host) {
         return Parsed::Path;
     }
     if is_secret(user) {
         return Parsed::Refused(Refusal::Secret);
     }
-    if path.contains('@') && path.split('/').next().is_some_and(|first| first.contains('@')) {
+    if path.split('/').next().is_some_and(|first| first.contains('@')) {
         // `user@host:token@…`.
         return Parsed::Refused(Refusal::Secret);
     }
@@ -345,8 +345,8 @@ impl Address {
 
     /// Whether both name one repository, over whichever protocol.
     pub fn same_repository(&self, other: &Address) -> bool {
-        let plain = |scheme: Scheme| scheme != Scheme::Ssh;
-        let ports = plain(self.scheme) != plain(other.scheme) || self.port == other.port;
+        // The port of HTTP says nothing of the one of SSH.
+        let ports = (self.scheme == Scheme::Ssh) != (other.scheme == Scheme::Ssh) || self.port == other.port;
         self.host == other.host && ports && self.place() == other.place()
     }
 
@@ -436,6 +436,7 @@ mod tests {
             // Over SSH.
             ("git@github.com:o/zoo.git", "git@github.com:o/zoo.git", "zoo"),
             ("me@work.example:zoo", "me@work.example:zoo", "zoo"),
+            ("me@work.example:a/b@c", "me@work.example:a/b@c", "b@c"),
             (
                 "git@h.example:/srv/git/zoo.git/",
                 "git@h.example:/srv/git/zoo.git",
@@ -495,6 +496,9 @@ mod tests {
             "C:\\x",
             "C:/x",
             "c:x",
+            "c::x",
+            "notes:me@home",
+            "a b@h.example:zoo",
             "C:\\a@b:c",
             r"\\wsl.localhost\Ubuntu\home\u",
             r"\\wsl$\Ubuntu",
@@ -525,6 +529,7 @@ mod tests {
         ] {
             assert_eq!(parse(text), Parsed::Refused(Refusal::Scheme), "{text}");
         }
+        assert!(Refusal::Scheme.message().contains("ssh://"), "it names what can be");
         for text in [
             "https://",
             "https://github.com",
@@ -537,6 +542,10 @@ mod tests {
             "https://h.example/.git",
             "https://h.example:port/zoo",
             "https://-oProxyCommand=x/zoo",
+            "https://-h.example/zoo",
+            "https://h!.example/zoo",
+            "ssh://git@[]/zoo",
+            "ssh://git@[zz]/zoo",
             "https://h.example/zoo\u{7}",
             "ssh://-oProxyCommand=x/zoo",
             "ssh://-u@h.example/zoo",
@@ -559,6 +568,7 @@ mod tests {
             "https://ghp_abcdefgh@github.com/o/zoo",
             "https://glpat-x@gitlab.com/o/zoo",
             "https://x0123456789abcdefghij@h.example/zoo",
+            "https://x0123456789_abcdefghij@h.example/zoo",
             "ssh://ada:hunter2@h.example/zoo",
             "ada:hunter2@github.com/o/zoo",
             "ada:hunter2@h.example:o/zoo",
@@ -568,6 +578,7 @@ mod tests {
         ] {
             assert_eq!(parse(text), Parsed::Refused(Refusal::Secret), "{text}");
         }
+        assert!(Refusal::Secret.message().contains("password or a token"));
         // Names, long ones too.
         for text in [
             "https://o365-team@dev.azure.com/a/_git/zoo",

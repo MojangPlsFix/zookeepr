@@ -108,6 +108,8 @@ mod tests {
             ("com1", "com1_"),
             ("com", "com"),
             ("con1", "con1"),
+            ("comx", "comx"),
+            ("v9", "v9"),
             ("community", "community"),
         ] {
             assert_eq!(folder_name(PathStyle::Windows, name), windows, "{name}");
