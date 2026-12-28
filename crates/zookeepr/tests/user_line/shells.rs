@@ -222,9 +222,10 @@ fn wait_for_a_text_looks_below_the_line_that_was_just_entered() {
 #[test]
 fn a_message_let_in_behind_a_bare_esc_goes_in_whole() {
     for shell in shells() {
+        // How long the vi modes wait for the rest of a key: half a second, if nobody says otherwise.
         let vi = match shell.file_name().and_then(|name| name.to_str()) {
-            Some("bash") => "set -o vi",
-            Some("zsh") => "bindkey -v",
+            Some("bash") => "set -o vi\nbind 'set keyseq-timeout 1'",
+            Some("zsh") => "bindkey -v\nKEYTIMEOUT=1",
             _ => "fish_vi_key_bindings",
         };
         for rc in ["", vi] {
@@ -234,8 +235,6 @@ fn a_message_let_in_behind_a_bare_esc_goes_in_whole() {
             let (mut app, stream) = user(&inst, &t);
             press(&mut app, stream, b"\x1b");
             leave_alone(&inst);
-            // In their vi modes the shells wait half a second for the rest of the key.
-            std::thread::sleep(std::time::Duration::from_millis(700));
             let message = "printf 'one-%s\\n' 1\nprintf 'two-%s\\n' 2";
             let call = waiting(&inst, &["terminal", "send", &t, message], HELD);
             app.ok("terminal.line_empty", json!({"id": t}));
