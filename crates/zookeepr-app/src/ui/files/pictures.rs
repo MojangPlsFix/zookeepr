@@ -34,7 +34,7 @@ struct Entry {
     made: Option<Made>,
     /// What it was made for, or could not be.
     done: Option<Want>,
-    failed: bool,
+    failed: Option<String>,
     want: Want,
     /// It was in sight in the last frame.
     seen: bool,
@@ -105,7 +105,7 @@ impl Entry {
 
     /// Whether it has to be made for what is wanted now.
     fn is_due(&self) -> bool {
-        if self.source.is_none() || self.failed || self.done == Some(self.want) {
+        if self.source.is_none() || self.failed.is_some() || self.done == Some(self.want) {
             return false;
         }
         if self.done.is_none() {
@@ -132,7 +132,7 @@ impl Pictures {
                 size: made.size,
                 ground: made.ground,
             },
-            Some(Entry { failed: true, .. }) => Shown::Missing,
+            Some(Entry { failed: Some(_), .. }) => Shown::Missing,
             _ => Shown::Waiting,
         }
     }
@@ -147,7 +147,7 @@ impl Pictures {
                 source: None,
                 made: None,
                 done: None,
-                failed: false,
+                failed: None,
                 want,
                 seen: true,
                 stale: true,
@@ -177,11 +177,17 @@ impl Pictures {
         };
         entry.stale = false;
         if entry.source.is_none() || entry.source != source {
-            entry.failed = source.is_none();
+            entry.failed = source.is_none().then(String::new);
             entry.source = source;
             entry.done = None;
         }
         entry.is_due()
+    }
+
+    /// How it went with the picture at `path` as it is now, once it was made: why it could not be.
+    pub(super) fn end(&self, path: &str) -> Option<Option<String>> {
+        let entry = self.entries.get(path)?;
+        entry.done.map(|_| entry.failed.clone())
     }
 
     /// The file on the page changed: its pictures may have, too.
@@ -232,7 +238,7 @@ impl Pictures {
             return made.ok().map(|made| made.image);
         };
         entry.done = Some(job.want);
-        entry.failed = made.is_err();
+        entry.failed = made.as_ref().err().cloned();
         let old = std::mem::replace(&mut entry.made, made.ok());
         old.map(|old| old.image)
     }

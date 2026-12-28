@@ -72,8 +72,8 @@ pub struct Shown {
     line_named: bool,
     /// What was drawn last, and why it could not be.
     drawn: Option<(Arc<Doc>, Option<String>)>,
-    /// It is being drawn.
-    drawing: bool,
+    /// What is being drawn.
+    drawing: Option<Arc<Doc>>,
     /// A Markdown file.
     pub text: View,
     /// Where to go once it is drawn.
@@ -160,7 +160,7 @@ impl Files {
         self.shown.line_named = line;
         (self.shown.line, self.shown.heading) = (None, None);
         if !same {
-            (self.shown.text, self.shown.drawn) = (View::default(), None);
+            (self.shown.text, self.shown.drawn, self.shown.drawing) = (View::default(), None, None);
         }
     }
 
@@ -179,7 +179,8 @@ impl Files {
         }
     }
 
-    fn is_drawn(&self) -> bool {
+    /// Whether the file is drawn as it is now, or known not to be.
+    pub fn is_drawn(&self) -> bool {
         let drawn = self.shown.drawn.as_ref();
         drawn.is_some_and(|(of, _)| self.file_doc().is_some_and(|doc| Arc::ptr_eq(doc, of)))
     }
@@ -197,23 +198,30 @@ impl Files {
 
     /// The file on the page that is to be drawn: the caller does it and gives it to [`Files::drawn`].
     pub fn undrawn(&mut self) -> Option<(Kind, Arc<Doc>)> {
-        if self.shown.drawing || !self.showing().page || self.is_drawn() {
+        if self.shown.drawing.is_some() || !self.showing().page || self.is_drawn() {
             return None;
         }
         let kind = self.kind().filter(|kind| !self.is_code_meant(*kind))?;
         let found = (kind, Arc::clone(self.file_doc()?));
-        self.shown.drawing = true;
+        self.shown.drawing = Some(Arc::clone(&found.1));
         Some(found)
     }
 
-    /// `doc` is drawn, or why it is not; its text when it has one.
+    /// The SVG on the page.
+    pub fn svg(&self) -> Option<&Arc<Doc>> {
+        self.file_doc().filter(|_| self.kind() == Some(Kind::Svg))
+    }
+
+    /// `doc` is drawn, or why it is not; its text when it has one. One that nobody waits for any more changes nothing.
     pub fn drawn(&mut self, doc: &Arc<Doc>, drawn: Result<Option<Arc<markdown::Page>>, String>) {
-        self.shown.drawing = false;
+        let waited = self.shown.drawing.take_if(|of| Arc::ptr_eq(of, doc) || of == doc);
+        let here = || self.file_doc().filter(|of| Arc::ptr_eq(of, doc)).cloned();
+        let Some(of) = waited.or_else(here) else { return };
         let (page, why) = match drawn {
             Ok(page) => (page, None),
             Err(why) => (None, Some(format!("Shown as code: {why}"))),
         };
-        self.shown.drawn = Some((Arc::clone(doc), why));
+        self.shown.drawn = Some((of, why));
         if let Some(page) = page {
             self.shown.text.read(page);
         }
@@ -234,7 +242,7 @@ impl Files {
 
     #[cfg(feature = "ui-test")]
     pub(super) fn is_drawing(&self) -> bool {
-        self.shown.drawing || !self.pictures.is_empty()
+        self.shown.drawing.is_some() || !self.pictures.is_empty()
     }
 
     // The pictures in it.

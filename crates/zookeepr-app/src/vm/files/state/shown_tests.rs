@@ -209,3 +209,20 @@ fn an_svg_is_drawn_of_the_file_on_the_page_alone() {
     files.svg_drawn("a.svg", &doc, Some("it is broken".into()));
     assert_eq!(files.undrawable(), Some("Shown as code: it is broken"));
 }
+
+/// The same text may be read again while it is drawn, and another file may be opened: neither waits for ever.
+#[test]
+fn a_drawing_ends_for_the_file_that_waits_for_it() {
+    let mut files = reading("a.svg", "<svg/>");
+    files.undrawn().expect("to be drawn");
+    files.svg_drawn("a.svg", &Arc::new(Doc::plain("<svg/>", false)), None);
+    assert!(files.is_drawn() && files.undrawn().is_none(), "the same text");
+
+    answer(&mut files, "<svg></svg>");
+    let (_, old) = files.undrawn().expect("another text");
+    files.open_file("b.md", None, 0);
+    answer(&mut files, "# B\n");
+    files.drawn(&old, Err("it is broken".into()));
+    assert_eq!(files.undrawable(), None, "that was of the other file");
+    assert!(draw(&mut files) && files.is_drawn());
+}

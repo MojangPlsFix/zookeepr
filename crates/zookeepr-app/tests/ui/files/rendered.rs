@@ -395,6 +395,33 @@ fn a_file_that_cannot_be_drawn_shows_its_code_and_why() {
     });
 }
 
+/// AC-FILES-49: another file is drawn although the one before it was not done, and an SVG is read once.
+#[test]
+fn a_file_opened_while_another_is_drawn_is_drawn_too() {
+    let mut repo = with(&[("a.svg", "<svg"), ("b.svg", FLOW), ("c.md", "# C\n")]);
+    for _ in 0..3 {
+        repo.app.driver.click("files.tree.row:a.svg");
+        repo.app.driver.click("files.tree.row:b.svg");
+        repo.wait("b.svg", |a| {
+            shown(a).0 == "b.svg" && a.driver.layout().has_id("page.picture")
+        });
+        repo.app.driver.click("files.tree.row:a.svg");
+        repo.app.driver.click("files.tree.row:c.md");
+        repo.wait("c.md", |a| {
+            shown(a) == ("c.md".into(), Look::Text) && a.driver.layout().has_id("page.text.block:0")
+        });
+    }
+    repo.app.read(|r, cx| r.files_hub().read(cx).take_asked());
+    open(&mut repo, "b.svg");
+    repo.wait("the drawing", |a| a.driver.layout().has_id("page.picture"));
+    let asked = repo.app.read(|r, cx| r.files_hub().read(cx).take_asked());
+    assert_eq!(
+        asked.iter().filter(|method| **method == "files.read").count(),
+        1,
+        "{asked:?}"
+    );
+}
+
 /// AC-FILES-50: an SVG has its own size and no more, and less where there is no room.
 #[test]
 fn an_svg_is_drawn_in_its_own_size() {

@@ -25,9 +25,7 @@ pub(in crate::ui::files) struct Drawn {
     pub(super) as_code: Vec<Kind>,
     pictures: Pictures,
     /// The file they are of.
-    of: Option<String>,
-    /// The SVG on the page.
-    svg: Option<Arc<Doc>>,
+    of: Option<(Place, String)>,
     wanted: Vec<(String, Want)>,
     settling: Option<Task<()>>,
 }
@@ -80,11 +78,9 @@ impl Hub {
         self.drawn.wanted.clone_from(&wanted);
         let (asks, gone) = self.drawn.pictures.want(wanted);
         drop_images(gone, cx);
-        for path in asks {
-            // The one on the page is here already.
-            if self.drawn.svg.is_none() {
-                self.files.want_picture(&path);
-            }
+        // An SVG on the page is here already, or on its way.
+        if self.files.kind() != Some(Kind::Svg) {
+            asks.iter().for_each(|path| self.files.want_picture(path));
         }
         self.settle(cx);
     }
@@ -106,23 +102,25 @@ impl Hub {
     }
 
     pub(super) fn draw(&mut self, cx: &mut Context<Self>) {
-        let of = match self.files.page() {
-            Some(Page::File(path)) => Some(path.clone()),
+        let of = match (&self.place, self.files.page()) {
+            (Some(place), Some(Page::File(path))) => Some((place.clone(), path.clone())),
             _ => None,
         };
         if self.drawn.of != of {
             self.drawn.of = of;
-            self.drawn.svg = None;
             self.drawn.wanted.clear();
             drop_images(self.drawn.pictures.clear(), cx);
         }
-        match self.files.undrawn() {
-            Some((Kind::Markdown, doc)) => self.read_text(doc, cx),
-            Some((Kind::Svg, doc)) => self.drawn.svg = Some(doc),
-            None => {}
+        if let Some((Kind::Markdown, doc)) = self.files.undrawn() {
+            self.read_text(doc, cx);
         }
-        if let (Some(doc), Some(path)) = (&self.drawn.svg, &self.drawn.of) {
-            self.drawn.pictures.came(path, Some(Source::Svg(Arc::clone(doc))));
+        if let (Some(doc), Some((_, path))) = (self.files.svg().cloned(), &self.drawn.of) {
+            self.drawn.pictures.came(path, Some(Source::Svg(Arc::clone(&doc))));
+            // It may be the same again, which is not drawn twice.
+            let end = self.drawn.pictures.end(path).filter(|_| !self.files.is_drawn());
+            if let Some(why) = end {
+                self.files.svg_drawn(path, &doc, why);
+            }
         }
         self.make_picture(false, cx);
     }
