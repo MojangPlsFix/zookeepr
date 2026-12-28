@@ -44,13 +44,12 @@ use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::Change;
 use super::pictures::{self, Pictures};
 use super::program::Program;
-use super::signals::Signals;
+use super::signals::{Reads, Signals};
 use super::{flow, owner};
 use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
 use crate::pty::{self, Exit, Foreground, Processes, Pty, Size, Spawn};
-use crate::term::line::Composer;
 use input::{Input, Writer};
 use reporter::Reporter;
 
@@ -548,44 +547,47 @@ impl Session {
     }
 
     /// Raw input from attach stream `stream` (one `DATA` frame): admitted whole, or refused whole with an
-    /// `input_rejected` event to the sink. It is the user typing: his unfinished line follows it, unless the
-    /// keys answer a question of the agent (`answering`). `composer`: what reads them.
-    pub fn input(&self, stream: u32, bytes: Vec<u8>, composer: Composer, answering: bool) -> Result<(), RejectReason> {
-        let len = bytes.len() as u64;
+    /// `input_rejected` event to the sink. It is the user typing: any key of his begins a line, unless he only answers
+    /// a question of the agent (`answering`). `reads`: who gets it.
+    pub fn input(&self, stream: u32, bytes: Vec<u8>, reads: Reads, answering: bool) -> Result<(), RejectReason> {
         let signals = &self.reporter.signals;
-        // Held over the admission: a message goes in before these keys or waits for what they leave.
         let now = self.reporter.sink.now_ms();
-        let mut state = signals.lock();
-        state.commands.settle(now);
-        let mut line = state.line;
-        let composer = Composer {
-            keeps: composer.shell && state.commands.shell_reads(),
-            ..composer
+        let (typed, begun) = {
+            let state = signals.lock();
+            (state.line.read(&bytes), state.line.begun())
         };
-        let submitted = (!answering && signals.has_line(!composer.shell))
-            .then(|| line.typed(&bytes, composer))
-            .flatten();
+        let counts = begun || !answering;
+        // Where a line begins, the screen shows its prompt. The VT is locked before the state.
+        let vt = (typed.any() && counts && !begun).then(|| self.vt());
+        // Held over the admission: a message goes in before these keys or waits for what they leave.
+        let mut state = signals.lock();
+        state.reads = reads;
+        state.commands.settle(now);
+        let len = bytes.len();
         let admitted = self.send(bytes);
-        let mut emptied = false;
-        if admitted.is_ok() {
-            if !answering {
-                state.touched_ms = now;
-            }
-            emptied = state.line.unfinished() && !line.unfinished();
-            state.line = line;
-            if let Some(text) = submitted {
+        if admitted.is_ok() && counts {
+            if let Some(text) = typed.sent {
                 state.commands.submitted(now, text);
             }
+            state.typed(typed, vt.as_deref(), now);
         }
         drop(state);
-        if emptied {
-            self.poke();
-        }
+        drop(vt);
+        self.told(stream, len, admitted)
+    }
+
+    /// Bytes for the program that are no typing of the user's.
+    pub fn wheel(&self, stream: u32, bytes: Vec<u8>) -> Result<(), RejectReason> {
+        self.told(stream, bytes.len(), self.send(bytes))
+    }
+
+    /// Reports a refused raw input of `len` bytes.
+    fn told(&self, stream: u32, len: usize, admitted: Result<(), RejectReason>) -> Result<(), RejectReason> {
         admitted.inspect_err(|&reason| {
             self.reporter.sink.input_rejected(InputRejected {
                 terminal: self.terminal().clone(),
                 stream,
-                bytes: len,
+                bytes: len as u64,
                 reason,
             });
         })

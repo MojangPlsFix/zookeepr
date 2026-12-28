@@ -411,3 +411,42 @@ fn facts_the_core_asks_instead_of_naming_a_harness() {
     let by_path = ALL.map(|h| typed_argv(h, SessionRef::Path("/s.jsonl")).is_some());
     assert_eq!(by_path, [false, false, true, true, false]);
 }
+
+/// What each agent's composer shows at the end of every recorded case (`user_line` plays the whole of it).
+#[test]
+fn a_composer_is_empty_only_without_text_of_the_users() {
+    use zookeepr_testkit::composer::Recording;
+
+    use crate::term::look::{Around, Look};
+    let recordings = [
+        ("claude", include_str!("../../tests/fixtures/composers/claude.json")),
+        ("codex", include_str!("../../tests/fixtures/composers/codex.json")),
+        ("omp", include_str!("../../tests/fixtures/composers/omp.json")),
+        ("pi", include_str!("../../tests/fixtures/composers/pi.json")),
+        ("opencode", include_str!("../../tests/fixtures/composers/opencode.json")),
+    ];
+    for (key, recording) in recordings {
+        let composer = Harness::from_key(key).unwrap().spec().composer.unwrap();
+        let recording = Recording::parse(recording).unwrap();
+        for (n, case) in recording.cases.iter().enumerate() {
+            // The colour of his text, once it was seen.
+            let mut his = None;
+            for step in 0..=case.steps.len() {
+                let mut vt =
+                    zookeepr_vt::Terminal::new(recording.cols, recording.rows, zookeepr_vt::Hooks::new()).unwrap();
+                vt.write(&recording.paint(n, step));
+                let around = Around::of(&vt, his).unwrap();
+                let look = composer(&around);
+                if look == Look::Text {
+                    his = around.color;
+                }
+                let what = format!("{}, {}, step {step}", recording.version, case.name);
+                if step == 0 {
+                    assert_eq!(look, Look::Empty, "{what}");
+                } else if step == case.steps.len() {
+                    assert_eq!(look == Look::Empty, !case.text, "{what}: {look:?}");
+                }
+            }
+        }
+    }
+}

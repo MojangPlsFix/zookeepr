@@ -1,0 +1,266 @@
+{
+ "version": "Codex 0.180.0",
+ "cols": 64,
+ "rows": 24,
+ "screens": [
+  "\u001b[18;1H\u001b[0;2m  Worked for <1s • 02:22\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› \u001b[0;2;38;2;208;208;208mAsk Codex to do anything\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model medium\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208m←\u001b[0;38;2;124;124;124m for agents\u001b[0m             \u001b[0;38;5;5mPlan mode\u001b[0;38;2;124;124;124m · ⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;3H",
+  "\u001b[18;1H\u001b[0;2m  Worked for <1s • 02:22\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› half text\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model medium\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m      \u001b[0;38;5;5mPlan mode\u001b[0;38;2;124;124;124m (\u001b[0;38;2;208;208;208mshift+tab\u001b[0;38;2;124;124;124m to cycle) · ⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;12H",
+  "\u001b[18;1H\u001b[0;2m  Worked for <1s • 02:22\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› half text\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model medium\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m      \u001b[0;38;5;5mPlan mode\u001b[0;38;2;124;124;124m (\u001b[0;38;2;208;208;208mshift+tab\u001b[0;38;2;124;124;124m to cycle) · ⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;3H",
+  "\u001b[18;1H\u001b[0;2m  Worked for <1s • 02:22\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› half text\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model medium\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m      \u001b[0;38;5;5mPlan mode\u001b[0;38;2;124;124;124m (\u001b[0;38;2;208;208;208mshift+tab\u001b[0;38;2;124;124;124m to cycle) · ⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;8H",
+  "\u001b[18;1H\u001b[0;2m  Worked for <1s • 02:22\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› text\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model medium\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m      \u001b[0;38;5;5mPlan mode\u001b[0;38;2;124;124;124m (\u001b[0;38;2;208;208;208mshift+tab\u001b[0;38;2;124;124;124m to cycle) · ⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;3H",
+  "\u001b[18;1H\u001b[0;2m  Worked for <1s • 02:22\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› abc\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model medium\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m      \u001b[0;38;5;5mPlan mode\u001b[0;38;2;124;124;124m (\u001b[0;38;2;208;208;208mshift+tab\u001b[0;38;2;124;124;124m to cycle) · ⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;6H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mModel changed to fake-model default for Default mode.\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› \u001b[0;2;38;2;208;208;208mAsk Codex to do anything\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208m←\u001b[0;38;2;124;124;124m for agents · \u001b[0;38;2;208;208;208m?\u001b[0;38;2;124;124;124m for shortcuts\u001b[0m       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;3H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mModel changed to fake-model default for Default mode.\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› half text\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;12H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mModel changed to fake-model default for Default mode.\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› MSG124x\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;10H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mModel changed to fake-model default for Default mode.\u001b[19;1H\u001b[0;38;2;0;0;46m› /model  fake-model · choose model and reasoning effort\u001b[0m\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› /mod\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[21;7H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mModel changed to fake-model default for Default mode.\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› /mod\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;7H",
+  "\u001b[18;1H\u001b[19;1H\u001b[0m  \u001b[0;38;2;208;208;208menter/tab\u001b[0;2m insert · \u001b[0;38;2;208;208;208mesc\u001b[0;2m close · \u001b[0;38;2;208;208;208m↑/↓\u001b[0;2m select · \u001b[0;38;2;208;208;208m←/→\u001b[0;2m filter\u001b[0m\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› look at @main_f\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[21;18H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mModel changed to fake-model default for Default mode.\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› look at main_file.rs \u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;24H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mModel changed to fake-model default for Default mode.\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› half \u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;8H",
+  "\u001b[21;1H\u001b[0;38;2;208;208;208m› half\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;2mreverse-i-search: \u001b[0m\u001b[24;21H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mModel changed to fake-model default for Default mode.\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› one\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;6H",
+  "\u001b[18;1H\u001b[19;1H\u001b[20;1H\u001b[0;38;2;208;208;208m› one\u001b[0m\u001b[21;1H\u001b[0;38;2;208;208;208m  \u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;3H",
+  "\u001b[18;1H\u001b[19;1H\u001b[20;1H\u001b[0;38;2;208;208;208m› one\u001b[0m\u001b[21;1H\u001b[0;38;2;208;208;208m  two\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;6H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mModel changed to fake-model default for Default mode.\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› hi there\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;11H",
+  "\u001b[18;1H\u001b[0;2m  Worked for <1s • 02:24\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› \u001b[0;2;38;2;208;208;208mAsk Codex to do anything\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208m←\u001b[0;38;2;124;124;124m for agents · \u001b[0;38;2;208;208;208m?\u001b[0;38;2;124;124;124m for shortcuts\u001b[0m       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;3H",
+  "\u001b[18;1H\u001b[0;2m  Worked for <1s • 02:24\u001b[0m\u001b[19;1H\u001b[0;38;2;0;0;46m› /model  fake-model · choose model and reasoning effort\u001b[0m\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› /model\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[21;9H",
+  "\u001b[21;1H\u001b[0m  7. GPT-6 Sol       \u001b[0;2mLegacy model for coding and everyday work.\u001b[0m\u001b[22;1H\u001b[0m  8. GPT-6 Luna      \u001b[0;2mFast and affordable model for easier tasks.\u001b[0m\u001b[23;1H\u001b[0;38;2;99;168;248m↓\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208menter\u001b[0;2m select · \u001b[0;38;2;208;208;208mesc\u001b[0;2m back                                      \u001b[0m\u001b[24;64H",
+  "\u001b[9;1H\u001b[10;1H\u001b[0m  1. GPT-6.3 Astra   \u001b[0;2mOur most capable and intuitive model.\u001b[0m\u001b[11;1H\u001b[0;38;2;0;0;46m› 2. GPT-6.2 Sol     Fast, go-to model for coding and everyday\u001b[0m\u001b[12;1H\u001b[0;38;2;0;0;46m                     work.                                     \u001b[0m\u001b[13;1H\u001b[0m  3. GPT-6.2 Astra   \u001b[0;2mPrevious generation model for complex\u001b[0m\u001b[14;1H\u001b[0m                     \u001b[0;2mcoding and professional work.\u001b[0m\u001b[15;1H\u001b[0m  4. GPT-6.1 Terra   \u001b[0;2mEfficient model that excels at visual\u001b[0m\u001b[12;64H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mw w w w w\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› \u001b[0;2;38;2;208;208;208mAsk Codex to do anything\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208m←\u001b[0;38;2;124;124;124m for agents · \u001b[0;38;2;208;208;208mesc\u001b[0;38;2;124;124;124m to interrupt\u001b[0m      \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;3H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mw w w w w w w w w\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› half text\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208mtab\u001b[0;38;2;124;124;124m to queue message · \u001b[0;38;2;208;208;208mesc\u001b[0;38;2;124;124;124m to interrupt\u001b[0m\u001b[21;12H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mw w w w w w w w w w w w w\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› \u001b[0;2;38;2;208;208;208mAsk Codex to do anything\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208m←\u001b[0;38;2;124;124;124m for agents · \u001b[0;38;2;208;208;208mesc\u001b[0;38;2;124;124;124m to interrupt\u001b[0m      \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;3H",
+  "\u001b[18;1H\u001b[0;38;2;124;124;124mwrong\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› half text\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m                                       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;12H",
+  "\u001b[18;1H\u001b[0;2m• \u001b[0mw w w w w w w w w\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› queued\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208mtab\u001b[0;38;2;124;124;124m to queue message · \u001b[0;38;2;208;208;208mesc\u001b[0;38;2;124;124;124m to interrupt\u001b[0m\u001b[21;9H",
+  "\u001b[18;1H\u001b[0;2m  Worked for 2s • 02:25\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› \u001b[0;2;38;2;208;208;208mAsk Codex to do anything\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208m←\u001b[0;38;2;124;124;124m for agents · \u001b[0;38;2;208;208;208m?\u001b[0;38;2;124;124;124m for shortcuts\u001b[0m       \u001b[0;38;2;124;124;124m⚠ \u001b[0;38;2;196;167;103m1 warning\u001b[0;38;2;124;124;124m · \u001b[0;38;2;208;208;208mf2\u001b[0;38;2;124;124;124m to view\u001b[0m\u001b[21;3H",
+  "\u001b[18;1H\u001b[0;2m  Worked for 2s • 02:25\u001b[0m\u001b[19;1H\u001b[20;1H\u001b[21;1H\u001b[0;38;2;208;208;208m› \u001b[0;2;38;2;208;208;208mAsk Codex to do anything\u001b[0m\u001b[22;1H\u001b[23;1H\u001b[0m  \u001b[0;38;2;246;226;183mfake-model default\u001b[0;38;2;124;124;124m · \u001b[0;38;2;171;223;167m/home/user/proj\u001b[0;38;2;124;124;124m · \u001b[0;38;2;243;139;168mhello\u001b[0m\u001b[24;1H\u001b[0m  \u001b[0;38;2;208;208;208mesc\u001b[0;38;2;124;124;124m again to edit previous message\u001b[0m\u001b[21;3H"
+ ],
+ "cases": [
+  {
+   "name": "typed",
+   "working": false,
+   "first": 0,
+   "steps": [
+    ["half text", 1]
+   ],
+   "text": true
+  },
+  {
+   "name": "ctrl+c",
+   "working": false,
+   "first": 0,
+   "steps": [
+    ["half text", 1],
+    ["\u0003", 0]
+   ],
+   "text": false
+  },
+  {
+   "name": "esc, esc",
+   "working": false,
+   "first": 0,
+   "steps": [
+    ["half text", 1],
+    ["\u001b", 1],
+    ["\u001b", 1]
+   ],
+   "text": true
+  },
+  {
+   "name": "ctrl+u",
+   "working": false,
+   "first": 0,
+   "steps": [
+    ["half text", 1],
+    ["\u0015", 0]
+   ],
+   "text": false
+  },
+  {
+   "name": "ctrl+a, ctrl+u",
+   "working": false,
+   "first": 0,
+   "steps": [
+    ["half text", 1],
+    ["\u0001", 2],
+    ["\u0015", 2]
+   ],
+   "text": true
+  },
+  {
+   "name": "left, ctrl+u",
+   "working": false,
+   "first": 0,
+   "steps": [
+    ["half text", 1],
+    ["\u001b[D\u001b[D\u001b[D\u001b[D", 3],
+    ["\u0015", 4]
+   ],
+   "text": true
+  },
+  {
+   "name": "ctrl+a",
+   "working": false,
+   "first": 0,
+   "steps": [
+    ["half text", 1],
+    ["\u0001", 2]
+   ],
+   "text": true
+  },
+  {
+   "name": "backspaces",
+   "working": false,
+   "first": 0,
+   "steps": [
+    ["abc", 5],
+    ["", 0]
+   ],
+   "text": false
+  },
+  {
+   "name": "shift+tab",
+   "working": false,
+   "first": 0,
+   "steps": [
+    ["\u001b[Z", 6]
+   ],
+   "text": false
+  },
+  {
+   "name": "up",
+   "working": false,
+   "first": 6,
+   "steps": [
+    ["\u001b[A", 7]
+   ],
+   "text": true
+  },
+  {
+   "name": "up, down",
+   "working": false,
+   "first": 6,
+   "steps": [
+    ["\u001b[A", 8],
+    ["\u001b[B", 7]
+   ],
+   "text": true
+  },
+  {
+   "name": "slash, esc, esc",
+   "working": false,
+   "first": 6,
+   "steps": [
+    ["/mod", 9],
+    ["\u001b", 10],
+    ["\u001b", 10]
+   ],
+   "text": true
+  },
+  {
+   "name": "@file, enter",
+   "working": false,
+   "first": 6,
+   "steps": [
+    ["look at @main_f", 11],
+    ["\r", 12]
+   ],
+   "text": true
+  },
+  {
+   "name": "ctrl+r, ctrl+c",
+   "working": false,
+   "first": 6,
+   "steps": [
+    ["half ", 13],
+    ["\u0012", 14],
+    ["\u0003", 13]
+   ],
+   "text": true
+  },
+  {
+   "name": "new line, ctrl+u",
+   "working": false,
+   "first": 6,
+   "steps": [
+    ["one", 15],
+    ["\n", 16],
+    ["two", 17],
+    ["\u0015", 16]
+   ],
+   "text": true
+  },
+  {
+   "name": "sent",
+   "working": false,
+   "first": 6,
+   "steps": [
+    ["hi there", 18],
+    ["\r", 19]
+   ],
+   "text": false
+  },
+  {
+   "name": "/model, esc",
+   "working": false,
+   "first": 19,
+   "steps": [
+    ["/model", 20],
+    ["\r", 21],
+    ["\u001b[B", 22],
+    ["\u001b", 19]
+   ],
+   "text": false
+  },
+  {
+   "name": "working: typed",
+   "working": true,
+   "first": 23,
+   "steps": [
+    ["half text", 24]
+   ],
+   "text": true
+  },
+  {
+   "name": "working: ctrl+c",
+   "working": true,
+   "first": 23,
+   "steps": [
+    ["half text", 24],
+    ["\u0003", 25]
+   ],
+   "text": false
+  },
+  {
+   "name": "working: esc, esc",
+   "working": true,
+   "first": 23,
+   "steps": [
+    ["half text", 24],
+    ["\u001b", 26],
+    ["\u001b", 26]
+   ],
+   "text": true
+  },
+  {
+   "name": "working: queued",
+   "working": true,
+   "first": 23,
+   "steps": [
+    ["queued", 27],
+    ["\r", 28]
+   ],
+   "text": false
+  },
+  {
+   "name": "working: queued, esc",
+   "working": true,
+   "first": 23,
+   "steps": [
+    ["queued", 27],
+    ["\r", 28],
+    ["\u001b", 29]
+   ],
+   "text": false
+  }
+ ]
+}

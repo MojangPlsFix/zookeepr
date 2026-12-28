@@ -487,6 +487,7 @@ impl Terminals {
             watch: self.watch.get().cloned(),
             program: resume_watch.clone(),
             told: Arc::clone(&self.told),
+            signals: OnceLock::new(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -503,7 +504,7 @@ impl Terminals {
             &spec,
             settings.scrollback,
             hooks,
-            sink,
+            Arc::clone(&sink) as Arc<dyn Sink>,
             self.holders.get().map(Arc::as_ref),
             note.as_deref(),
         );
@@ -520,6 +521,7 @@ impl Terminals {
             }
             spawn_failed(format!("{}: {err}", command.to_string_lossy()))
         })?;
+        let _ = sink.signals.set(Arc::clone(session.signals()));
         // This run's identity (the duplicate guard's, and whose OSC 7577 records resume): durable before anyone can
         // crash on it, and before those records are saved under it.
         if let Some(pid_start) = program::run(session.pid())

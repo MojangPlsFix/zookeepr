@@ -620,15 +620,18 @@ fn serve() -> i32 {
     info.features.push(zookeepr_proto::msg::TERMINAL_JOBS.to_owned());
     info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
     info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
-    // All of `files.*` and `changes.*`.
-    info.features.push(zookeepr_proto::files::FILES_LIST.to_owned());
-    info.features.push(zookeepr_proto::notes::CHANGES_NOTES.to_owned());
-    info.features.push(zookeepr_proto::closed::TERMINAL_CLOSED.to_owned());
-    info.features.push(zookeepr_proto::since::WHEEL.to_owned());
-    info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());
-    info.features
-        .push(zookeepr_proto::update::AGENT_SESSION_UPDATE.to_owned());
-    info.features.push(zookeepr_proto::setup::SETUP_STATUS.to_owned());
+    let more = [
+        // All of `files.*` and `changes.*`.
+        zookeepr_proto::files::FILES_LIST,
+        zookeepr_proto::notes::CHANGES_NOTES,
+        zookeepr_proto::closed::TERMINAL_CLOSED,
+        zookeepr_proto::since::WHEEL,
+        zookeepr_proto::terminal::TERMINAL_LINE_EMPTY,
+        zookeepr_proto::update::AGENT_UPDATE,
+        zookeepr_proto::update::AGENT_SESSION_UPDATE,
+        zookeepr_proto::setup::SETUP_STATUS,
+    ];
+    info.features.extend(more.map(str::to_owned));
     if cfg!(target_os = "linux") && layout.platform == Platform::Linux {
         info.features.push(zookeepr_proto::linger::CORE_LINGER.to_owned());
     }

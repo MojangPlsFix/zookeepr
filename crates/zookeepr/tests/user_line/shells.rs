@@ -1,0 +1,217 @@
+//! A wait at a shell that is still starting, a line emptied with Ctrl+W or filled by completion, a right prompt, a
+//! restart of the core, and `--for` after an earlier run printed the same.
+
+use std::fs;
+
+use serde_json::json;
+use zookeepr_testkit::{PATIENCE, wait_for};
+
+use crate::rig::*;
+
+/// A command entered before the shell's first prompt has not run when that prompt is drawn, and a wait that began
+/// while the shell started, with nothing entered, is over with the prompt.
+#[test]
+fn a_wait_at_a_starting_shell_ends_with_what_happens() {
+    for shell in shells() {
+        let inst = instance(&shell);
+        let gate = inst.path("home/gate");
+        fifo(&gate);
+
+        let t = new_terminal(&inst);
+        let call = waiting(&inst, &["terminal", "wait", &t, "--timeout", "30"], WATCHING);
+        release(&gate);
+        let out = call.join().unwrap();
+        assert_eq!(out["result"]["reason"], "idle", "{shell:?}: {out}");
+
+        let t = new_terminal(&inst);
+        let (command, pipe) = blocked(&inst, "typed-ahead", "echo done");
+        ok(&inst, &["terminal", "send", &t, &command]);
+        let call = waiting(&inst, &["terminal", "wait", &t, "--timeout", "5"], WATCHING);
+        release(&gate);
+        wait_for("the command running", PATIENCE, || {
+            let rows = ok(&inst, &["terminal", "list"]);
+            let row = rows.as_array().unwrap().iter().find(|r| r["id"] == t.as_str())?.clone();
+            (row["foreground"] == "zk-test-block").then_some(())
+        });
+        advance(&inst, 5_000);
+        let out = call.join().unwrap();
+        assert_eq!(out["result"]["timed_out"], true, "{shell:?}: it has not run yet: {out}");
+        let call = waiting(&inst, &["terminal", "wait", &t], WATCHING);
+        release(&pipe);
+        let out = call.join().unwrap();
+        assert_eq!(
+            (&out["result"]["reason"], &out["result"]["exit_code"]),
+            (&json!("command"), &json!(0)),
+            "{shell:?}: {out}"
+        );
+    }
+}
+
+/// `terminal wait` after a send: the command's end with its exit code.
+#[test]
+fn wait_for_a_shells_command() {
+    for shell in shells() {
+        let (inst, t) = shell_at_prompt(&shell);
+        let command = if shell.ends_with("fish") {
+            blocked(&inst, "exit", "sh -c 'exit 3'")
+        } else {
+            blocked(&inst, "exit", "(exit 3)")
+        };
+        ok(&inst, &["terminal", "send", &t, &command.0]);
+        let call = waiting(&inst, &["terminal", "wait", &t], WATCHING);
+        release(&command.1);
+        let out = call.join().unwrap();
+        assert_eq!(
+            (&out["result"]["reason"], &out["result"]["exit_code"]),
+            (&json!("command"), &json!(3)),
+            "{shell:?}: {out}"
+        );
+    }
+}
+
+/// Ctrl+W leaves a count of typed keys behind, the shell's prompt (its right one too) shows that nothing is there.
+#[test]
+fn a_line_emptied_with_ctrl_w_holds_nothing_back() {
+    for shell in shells() {
+        let (inst, t) = shell_at_prompt(&shell);
+        let (mut app, stream) = user(&inst, &t);
+        app.input(stream, b"abc");
+        shows(&inst, &t, "abc");
+        app.input(stream, b"\x17");
+        wait_for("the word gone", PATIENCE, || {
+            (!screen(&inst, &t).contains("abc")).then_some(())
+        });
+        goes_in(&inst, &["terminal", "send", &t, "printf 'zk-%s\\n' 42"]);
+    }
+}
+
+/// A two-line prompt is drawn again when the terminal's size changes, bash's without its marks: what is then on the
+/// screen is no line of the user's. Looking around in an empty line types nothing.
+#[test]
+fn an_empty_line_holds_nothing_after_a_resize() {
+    for shell in shells() {
+        let (inst, t) = shell_at_prompt(&shell);
+        let (mut app, stream) = user(&inst, &t);
+        app.resize(stream, 1, 90, 25);
+        app.input(stream, b"abc");
+        shows(&inst, &t, "abc");
+        // Typed and erased.
+        press(&mut app, stream, b"\x7f\x7f\x7f");
+        app.resize(stream, 2, 110, 30);
+        goes_in(&inst, &["terminal", "send", &t, "printf 'one-%s\\n' 2"]);
+        at_prompt(&inst, &t);
+        // Thrown away.
+        app.input(stream, b"xyz");
+        shows(&inst, &t, "xyz");
+        app.input(stream, b"\x03");
+        // The shell has taken it: what is sent before that, its tty may throw away with the line.
+        wait_for("the line thrown away", PATIENCE, || {
+            (!screen(&inst, &t).lines().last()?.contains("xyz")).then_some(())
+        });
+        app.resize(stream, 3, 80, 25);
+        goes_in(&inst, &["terminal", "send", &t, "printf 'two-%s\\n' 2"]);
+        at_prompt(&inst, &t);
+        // Right, End, Ctrl+E, Ctrl+F and Down add nothing to an empty line.
+        press(&mut app, stream, b"\x1b[C\x1b[F\x05\x06\x1b[B");
+        goes_in(&inst, &["terminal", "send", &t, "printf 'three-%s\\n' 2"]);
+        at_prompt(&inst, &t);
+        // And a line with his text holds, resized or not.
+        app.input(stream, b"half");
+        shows(&inst, &t, "half");
+        app.resize(stream, 4, 100, 30);
+        is_held(&inst, &t);
+    }
+}
+
+/// A shell that draws its prompt anew between the Enter and the command's start: the command has not ended.
+#[test]
+fn a_resize_right_after_enter_ends_no_wait() {
+    for shell in shells() {
+        let (inst, t) = shell_at_prompt(&shell);
+        let (mut app, stream) = user(&inst, &t);
+        for (seq, cols) in (1..).zip([90, 120, 70, 100]) {
+            let (command, pipe) = blocked(&inst, &format!("resized-{seq}"), "echo done");
+            ok(&inst, &["terminal", "send", &t, &command]);
+            app.resize(stream, seq, cols, 30);
+            let call = waiting(&inst, &["terminal", "wait", &t, "--timeout", "5"], WATCHING);
+            wait_for("the command running", PATIENCE, || {
+                let rows = ok(&inst, &["terminal", "list"]);
+                let row = rows.as_array().unwrap().iter().find(|r| r["id"] == t.as_str())?.clone();
+                (row["foreground"] == "zk-test-block").then_some(())
+            });
+            advance(&inst, 5_000);
+            let out = call.join().unwrap();
+            assert_eq!(out["result"]["timed_out"], true, "{shell:?} {seq}: it runs: {out}");
+            release(&pipe);
+            at_prompt(&inst, &t);
+        }
+    }
+}
+/// What Tab completed is in the line though nobody typed it: backspacing over the typed part does not empty it.
+#[test]
+fn a_completed_line_holds_a_message_back() {
+    for shell in shells() {
+        let (inst, t) = shell_at_prompt(&shell);
+        fs::write(inst.path("project/zzuniquefile.txt"), "").unwrap();
+        let (mut app, stream) = user(&inst, &t);
+        app.input(stream, b"cat zzu");
+        shows(&inst, &t, "cat zzu");
+        app.input(stream, b"\t");
+        shows(&inst, &t, "zzuniquefile.txt");
+        for _ in 0.."cat zzu".len() {
+            app.input(stream, b"\x7f");
+        }
+        is_held(&inst, &t);
+    }
+}
+
+/// The next core takes the prompt from the screen it rebuilds, and the line the user had half typed from the last
+/// one: a message is not glued to it.
+#[test]
+fn a_restart_keeps_the_prompt_and_the_half_typed_line() {
+    for shell in shells() {
+        let (inst, idle_one) = shell_at_prompt(&shell);
+        let typed = new_terminal(&inst);
+        at_prompt(&inst, &typed);
+        let (mut app, stream) = user(&inst, &typed);
+        app.input(stream, b"echo half");
+        shows(&inst, &typed, "echo half");
+        drop(app);
+        ok(&inst, &["core", "restart"]);
+
+        assert!(idle(&inst, &idle_one), "{shell:?}: an idle tab answers at once");
+        is_held(&inst, &typed);
+    }
+}
+
+/// The same command entered twice: the second wait is for its own output, not the first one's still on screen.
+#[test]
+fn wait_for_a_text_looks_below_the_line_that_was_just_entered() {
+    for shell in shells() {
+        let (inst, t) = shell_at_prompt(&shell);
+        let pipe = inst.path("test/again.fifo");
+        fifo(&pipe);
+        let block = inst.helper("zk-test-block");
+        // The text waited for is not in the command itself.
+        let command = format!("{} {}; printf 'FIN%s\\n' 2", block.display(), pipe.display());
+        ok(&inst, &["terminal", "send", &t, &command]);
+        release(&pipe);
+        ok(&inst, &["terminal", "wait", &t, "--for", "FIN2"]);
+        at_prompt(&inst, &t);
+
+        ok(&inst, &["terminal", "send", &t, &command]);
+        shows(&inst, &t, "' 2");
+        let call = waiting(
+            &inst,
+            &["terminal", "wait", &t, "--for", "FIN2", "--timeout", "5"],
+            WATCHING,
+        );
+        advance(&inst, 5_000);
+        let out = call.join().unwrap();
+        assert_eq!(
+            out["result"]["timed_out"], true,
+            "{shell:?}: the first run's output is from before: {out}"
+        );
+        release(&pipe);
+    }
+}

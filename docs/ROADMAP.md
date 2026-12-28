@@ -765,8 +765,6 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - Split index together with sparse index: `git apply --cached` of git 2.98 leaves a tree entry, also without zookeepr.
   - A reopened agent tab has a new id and cannot edit its earlier notes.
   - A second `terminal send` before the first command ended: the next wait is over with the first.
-  - Codex brings the last prompt back on Esc twice in an empty composer, and the line counts as empty.
-  - A continuation typed ahead while a command ran (`echo "` and Enter) is not held.
   - `GIT_CONFIG_COUNT=1` in git's environment replaces a `GIT_CONFIG_*` set of the user's own, and `core.fsmonitor`
     off also turns off git's own monitor: a full scan in a very large repository.
   - `install.sh --purge` leaves the empty `~/.claude/skills` and `~/.agents/skills`.
@@ -793,7 +791,17 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - A clock set back makes a Windows shell's children look older than it: closing still names them, as jobs.
   - A folder of more than 50,000 entries shows a part of them in the order the disk gives, and says that more are not shown.
   - The page of a worktree deleted on disk shows its last changes until the next look at it, about 45 s; staging there is refused.
-  - After a crash of the core a half-typed line is forgotten, so a message can join it; a clean restart keeps it.
+  - After a crash of the core a half-typed line in a program that marks nothing is forgotten, so a message can join it; at
+    a shell's prompt and in an agent's composer the screen still shows it.
+  - A message waits though nothing is there, until a click, the next key or the next command: after a bare Esc in a shell; in
+    a program that shows no prompt before the cursor (a dev server he pressed a key in); after a password he did not enter; in
+    Claude's `!` mode; in a menu that was left open.
+  - In a bash whose `PROMPT_COMMAND` is set as text again after the integration (`source ~/.bashrc`), only `C` still comes: a
+    `terminal wait` there ends with its timeout.
+  - A Claude typed by hand under alpha 6 and kept through the update comes back after a stop without its model and effort.
+  - A prompt that draws itself every second is never quiet: a message waits there until he runs something or clicks.
+  - A message typed into an agent whose composer zookeepr does not know has no `taken`. The user's own comments are refused
+    there once he typed something, also when he cleared it, until that agent begins a turn: no message waits, so there is no click.
   - The number in the strip can lag behind the list by up to 20 s after changes made outside, and the list shows a file as staged for some seconds
     after a `git reset` elsewhere: nothing watches the files, both are looked at again.
   - `Add server` shows the server in the rail before its checks have passed; Cancel takes it out again.

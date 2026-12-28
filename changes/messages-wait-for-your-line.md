@@ -1,1 +1,1 @@
-Changed: A message from an agent now waits while you have a half-typed line in that terminal, instead of joining it.
+Changed: A message from an agent waits while you may have a half-typed line in that terminal; if it is empty, a click lets it in.

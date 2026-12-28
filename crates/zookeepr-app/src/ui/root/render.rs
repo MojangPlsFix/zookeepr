@@ -178,11 +178,13 @@ impl RootView {
         );
         // The settings page takes the terminal's place; the area stays measured, so a new tab still fits it.
         if let Some(page) = self.settings() {
-            return ui_id(term.child(body.child(page.clone())), "term");
+            let body = body.child(page.clone()).children(self.held_note(s, window, cx));
+            return ui_id(term.child(body), "term");
         }
         // So does the page of a file or the changes.
         if self.files_page_shown() {
             let body = body.child(self.files.page.clone()).children(self.zoom_pill(window, cx));
+            let body = body.children(self.held_note(s, window, cx));
             return ui_id(term.child(body), "term");
         }
         let body = match s.active.as_deref().and_then(|id| s.mirrors.element(id)) {
@@ -190,8 +192,7 @@ impl RootView {
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
         }
         .children(self.zoom_pill(window, cx))
-        // A message that waits for the line typed here.
-        .children(visible.and_then(|info| self.held_note(&info.held, window, cx)));
+        .children(self.held_note(s, window, cx));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
             body.flex()

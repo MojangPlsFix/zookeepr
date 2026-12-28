@@ -22,7 +22,7 @@ if status is-interactive; and not set -q __zk_integrated
     end
 
     function __zk_report_cwd
-        printf '\e]7;file://%s%s\a' (hostname) (string escape --style=url -- $PWD)
+        printf '\e]7;file://%s%s\a' $hostname (string escape --style=url -- $PWD)
     end
 
     # The terminal's own CLI first in PATH (config.fish may have reset it), the prompt wrapped once, and the cwd.

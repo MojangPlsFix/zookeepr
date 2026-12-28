@@ -8,7 +8,7 @@ use zookeepr_proto::mgmt::CORE_STOP_RESUME;
 use zookeepr_proto::msg::TERMINAL_JOBS;
 use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::since::WHEEL;
-use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
+use zookeepr_proto::terminal::{TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
 
 use super::{EnvConn, Pending, Update, params};
 use crate::vm::paste::send::Part;
@@ -97,6 +97,15 @@ impl EnvConn {
             AGENT_MARK_UNREAD,
             json!({ "id": terminal }),
             Pending::Fire(AGENT_MARK_UNREAD),
+        )
+    }
+
+    /// `terminal.line_empty {id}`: the messages that wait there go in. False without a live connection.
+    pub fn line_empty(&mut self, terminal: &str) -> bool {
+        self.live_request(
+            TERMINAL_LINE_EMPTY,
+            json!({ "id": terminal }),
+            Pending::Fire(TERMINAL_LINE_EMPTY),
         )
     }
 

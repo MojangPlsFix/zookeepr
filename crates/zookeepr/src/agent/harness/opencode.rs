@@ -7,7 +7,7 @@
 //!
 //! Images: both attach a pasted image path (`component/prompt`: `resolvePastedAttachments` in 2, `onPaste` in 1).
 
-use crate::term::line::Composer;
+use crate::term::look::{Around, Look};
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
@@ -18,8 +18,7 @@ use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "opencode",
-    // Tab changes the agent.
-    composer: Composer::agent(false, false),
+    composer: Some(composer),
     name: "OpenCode",
     app_ids: &["opencode"],
     min_versions: &[Version(1, 15, 0), Version(2, 1, 0)],
@@ -66,6 +65,24 @@ pub(super) const SPEC: Spec = Spec {
         argv: &["upgrade"],
     }),
 };
+
+/// A box with an edge at its left, in it the input between two blank rows and the model below: tried with 2.6.7.
+fn composer(around: &Around) -> Look {
+    let inside = |row: &String| row.trim_start().strip_prefix('┃').map(|text| text.trim().to_owned());
+    let blank = |row: Option<&String>| row.and_then(inside).is_some_and(|text| text.is_empty());
+    let empty = blank(around.above.first())
+        && around.above.get(1).is_none_or(|row| inside(row).is_none())
+        && blank(around.below.first())
+        && around.below.get(2).is_some_and(|row| row.trim_start().starts_with('╹'));
+    // Before the first prompt it shows examples.
+    let rest: String = around.rest.iter().map(|cell| cell.text.as_str()).collect();
+    let before = around.before.trim_start().strip_prefix('┃').map(str::trim);
+    match before {
+        Some("") if empty && (rest.is_empty() || rest.starts_with("Ask anything…")) => Look::Empty,
+        Some(text) if !text.is_empty() && empty => Look::Text,
+        _ => Look::Unknown,
+    }
+}
 
 /// `opencode upgrade` of 1 takes every install's version from its npm package, which has no 2; that of 2 asks its own
 /// update service.

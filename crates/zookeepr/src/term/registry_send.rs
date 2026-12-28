@@ -9,11 +9,12 @@ use zookeepr_proto::model::{Shown, TermState};
 use zookeepr_proto::msg::{RejectReason, TerminalClosed};
 use zookeepr_proto::terminal::{TerminalClose, TerminalSend, TerminalSendKey, TerminalWait};
 
-use super::{Entry, Terminals, lock, not_running, report};
+use super::{Entry, Info, Terminals, lock, not_running, report};
+use crate::agent::harness::Harness;
 use crate::pty::Exit;
 use crate::status;
 use crate::term::queue::send_error;
-use crate::term::signals::{Signals, Watching};
+use crate::term::signals::{Message, Reads, Signals, Watching};
 use crate::term::waiting::{self, Over};
 use crate::term::{control, keys};
 
@@ -71,14 +72,22 @@ impl Wait {
     }
 }
 
-/// The agent state terminal `entry` shows, and whether an agent runs in it.
-fn shown_agent(entry: &Entry) -> (Option<Shown>, bool) {
+/// The agent state terminal `entry` shows, and who reads what is typed there.
+fn shown_agent(entry: &Entry) -> (Option<Shown>, Reads) {
     let info = lock(&entry.info);
-    (status::shown(&info.status), info.harness.is_some())
+    (status::shown(&info.status), reads(&info))
 }
 
 fn refused_input(entry: &Entry, reason: RejectReason) -> ErrorBody {
     ErrorBody::new(send_error(reason), format!("terminal {} refused the input", entry.id))
+}
+
+/// Who reads what is typed into the terminal of `info`.
+pub(super) fn reads(info: &Info) -> Reads {
+    match &info.harness {
+        Some(name) => Reads::Agent(Harness::from_key(name).and_then(|harness| harness.spec().composer)),
+        None => Reads::Program,
+    }
 }
 
 impl Terminals {
@@ -120,7 +129,7 @@ impl Terminals {
             .mode(zookeepr_vt::input::BRACKETED_PASTE)
             .map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
         let bytes = control::paste(&params.text, bracketed)?;
-        let (shown, agent) = shown_agent(&entry);
+        let (shown, reads) = shown_agent(&entry);
         if let Some(refused) = control::send_refusal(shown, params.force) {
             return Err(refused);
         }
@@ -134,34 +143,35 @@ impl Terminals {
         checked(&entry);
         let len = bytes.len();
         let signals = entry.session.signals();
-        let has_line = signals.has_line(agent);
+        let now = self.host.wall_ms();
         let mut state = signals.lock();
+        state.reads = reads;
         // What the app itself types is the user's own, but a message of his must not join what he is writing.
-        if params.enter
-            && !params.force
-            && (!app || whole)
-            && signals.line_in_the_way(&mut state, &vt, agent, self.host.wall_ms())
-        {
+        if params.enter && !params.force && (!app || whole) && state.line_in_the_way(&vt, app, now) {
             return Err(if app {
                 control::typing_refusal()
             } else {
                 control::held_refusal()
             });
         }
+        let message = (params.enter && !app).then(|| state.message(&vt)).flatten();
         let sent = if params.enter {
             entry.session.send_then(bytes, control::ENTER, control::ENTER_DELAY)
         } else {
             entry.session.send(bytes)
         };
         if sent.is_ok() {
+            state.message = message;
             if params.enter {
-                let text = !params.text.is_empty() || state.line.unfinished();
+                let text = !params.text.is_empty() || state.line.typed();
                 state.line.clear();
-                state.commands.submitted(self.host.wall_ms(), text);
+                state.typed_for = false;
+                state.commands.submitted(now, text);
                 state.sent.clone_from(&params.text);
-            } else if app && has_line {
-                state.line.text(params.text.chars().count());
+            } else if app {
+                state.line.text();
             } else if !params.text.is_empty() {
+                state.typed_for = true;
                 state.commands.text();
             }
         }
@@ -182,29 +192,26 @@ impl Terminals {
         let entry = self.running_entry(&params.id)?;
         let vt = entry.session.vt();
         let parts = keys::encode(&vt, &presses)?;
-        let (shown, agent) = shown_agent(&entry);
+        let (shown, reads) = shown_agent(&entry);
         if let Some(refused) = control::send_refusal(shown, params.force) {
             return Err(refused);
         }
         let len = parts.iter().map(Vec::len).sum();
         let signals = entry.session.signals();
+        let now = self.host.wall_ms();
         let mut state = signals.lock();
-        if effect.submits
-            && !params.force
-            && !app
-            && signals.line_in_the_way(&mut state, &vt, agent, self.host.wall_ms())
-        {
+        state.reads = reads;
+        if effect.submits && !params.force && !app && state.line_in_the_way(&vt, false, now) {
             return Err(control::held_refusal());
         }
         let sent = entry.session.send_parts(parts, control::ENTER_DELAY);
         if sent.is_ok() {
             // Keys before the Enter may have typed into the line.
-            let text = state.line.unfinished() || presses.len() > 1;
-            if effect.submits || effect.clears {
-                state.line.clear();
-            }
+            let text = state.line.typed() || presses.len() > 1;
+            state.typed_for = !effect.submits;
             if effect.submits {
-                state.commands.submitted(self.host.wall_ms(), text);
+                state.line.clear();
+                state.commands.submitted(now, text);
             }
         }
         drop(state);
@@ -247,15 +254,28 @@ impl Terminals {
     /// When the line that holds a message back in terminal `id` may be found gone though nothing happens there.
     pub fn line_due(&self, id: &TerminalId) -> Option<u64> {
         let entry = self.running_entry(id).ok()?;
-        let (signals, agent) = (entry.session.signals(), shown_agent(&entry).1);
         let vt = entry.session.vt();
-        signals.line_due(&signals.lock(), &vt, agent, self.host.wall_ms())
+        let state = entry.session.signals().lock();
+        state.line_due(&vt)
     }
 
-    /// Whether the user has an unfinished line in terminal `id`; `false` when it does not run.
-    pub fn unfinished_line(&self, id: &TerminalId) -> bool {
+    /// `terminal.line_empty`: the user says that nothing of his is in terminal `id`; the messages that wait go in.
+    pub fn line_empty(&self, id: &TerminalId) -> Result<(), ErrorBody> {
+        let entry = self.running_entry(id)?;
+        entry.session.signals().lock().line_empty();
+        entry.session.poke();
+        Ok(())
+    }
+
+    /// What became of the message sent into terminal `id` last ([`Message`]).
+    pub fn message(&self, id: &TerminalId) -> Option<Message> {
+        self.running_entry(id).ok()?.session.signals().lock().message
+    }
+
+    /// Whether the user has begun a line in terminal `id`; `false` when it does not run.
+    pub fn begun_line(&self, id: &TerminalId) -> bool {
         self.running_entry(id)
-            .is_ok_and(|entry| entry.session.signals().unfinished(shown_agent(&entry).1))
+            .is_ok_and(|entry| entry.session.signals().begun())
     }
 
     /// The signals of running terminal `id`, to wait on.

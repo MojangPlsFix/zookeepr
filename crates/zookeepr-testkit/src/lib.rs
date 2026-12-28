@@ -33,6 +33,7 @@ pub mod bus;
 pub mod cli;
 #[cfg(any(target_os = "linux", windows))]
 pub mod clock;
+pub mod composer;
 #[cfg(any(target_os = "linux", windows))]
 pub mod daemon;
 #[cfg(any(target_os = "linux", windows))]

@@ -50,6 +50,9 @@ __zk_precmd() {
     local code=$?
     if [ -n "$__zk_ran" ]; then
         printf '\e]133;D;%s\a' "$code"
+    else
+        # Behind a line that was thrown away, what the user's hooks print is no typed text.
+        printf '\e]133;P;k=s\a'
     fi
     __zk_ran=
     if [ "$PWD" != "$__zk_pwd" ]; then

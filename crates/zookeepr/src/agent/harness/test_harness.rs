@@ -3,7 +3,6 @@
 //!
 //! Images: it takes a pasted image path.
 
-use crate::term::line::Composer;
 use zookeepr_proto::skill::SkillTarget;
 
 use super::{Published, SessionId, Spec, Unrecorded, Updates, Version, operand_prompt, session_id_launch, words};
@@ -11,8 +10,7 @@ use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "zk-test-harness",
-    // Nothing is known: the doubtful case.
-    composer: Composer::agent(true, true),
+    composer: None,
     name: "Test Harness",
     app_ids: &["zk-test-harness"],
     min_versions: &[Version(1, 0, 0)],

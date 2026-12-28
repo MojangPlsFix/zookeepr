@@ -218,6 +218,8 @@ pub struct Cell {
     pub width: CellWidth,
     pub fg: Color,
     pub bg: Color,
+    /// Written dim, as programs write what is a hint and no text of the user's.
+    pub faint: bool,
 }
 
 /// Memory held by a terminal's screens (`GHOSTTY_TERMINAL_DATA_MEMORY_USAGE`), primary plus alternate.
@@ -588,6 +590,7 @@ impl Terminal {
             width,
             fg: color(style.fg_color),
             bg: color(style.bg_color),
+            faint: u32::from(style.flags) & GHOSTTY_STYLE_FLAG_FAINT != 0,
         })
     }
 }

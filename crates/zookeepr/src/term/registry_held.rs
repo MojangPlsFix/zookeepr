@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::ids::TerminalId;
@@ -150,6 +150,7 @@ impl Terminals {
             watch: self.watch.get().cloned(),
             program: program.clone(),
             told: Arc::clone(&self.told),
+            signals: OnceLock::new(),
         });
         self.running.fetch_add(1, Ordering::AcqRel);
         let quiet = Arc::new(AtomicBool::new(false));
@@ -194,8 +195,14 @@ impl Terminals {
                 ));
             }
         };
+        let _ = sink.signals.set(Arc::clone(session.signals()));
         // As the core before left it.
-        session.signals().restore(&session.vt(), rec.line_unfinished);
+        let shell_waits =
+            rec.kind == TermKind::Shell && session.foreground(Path::new(PROC), &Processes::default()).is_none();
+        let reads = super::send::reads(&lock(&info));
+        session
+            .signals()
+            .restore(&session.vt(), reads, rec.line_unfinished, shell_waits);
         if rec.line_unfinished
             && let Err(err) = self.records.update(&id, &mut |stored| stored.line_unfinished = false)
         {
@@ -261,8 +268,14 @@ impl Terminals {
             if !entry.session.input_drained(deadline) {
                 tracing::warn!(terminal = %entry.id, "input still queued at the handover");
             }
-            let agent = lock(&entry.info).harness.is_some();
-            let unfinished = entry.session.signals().line_left(&entry.session.vt(), agent);
+            let reads = super::send::reads(&lock(&entry.info));
+            let unfinished = {
+                let vt = entry.session.vt();
+                let mut state = entry.session.signals().lock();
+                state.reads = reads;
+                // He types no more: what the screen shows now is all the next core gets.
+                state.line_in_the_way(&vt, true, self.host.wall_ms())
+            };
             if unfinished
                 && let Err(err) = self
                     .records

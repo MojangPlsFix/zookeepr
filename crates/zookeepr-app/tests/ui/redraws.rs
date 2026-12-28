@@ -447,3 +447,40 @@ fn a_waiting_message_is_named_over_the_terminal() {
         },
     );
 }
+
+/// A message that waits in another tab is named too: one click shows that tab, the next one tells its core that the line
+/// there is empty.
+#[test]
+fn a_message_that_waits_goes_in_with_a_click() {
+    case(
+        "a_message_that_waits_goes_in_with_a_click",
+        None,
+        "c3-main",
+        "interact",
+        || {
+            let (mut d, root, (visible, here, _)) = quiet_app();
+            // Its core does not know this one: what it answers shows that it was asked.
+            let mut other = tab("wsl:Ubuntu", "t_00000977", &here);
+            d.deliver(upsert(&other));
+            d.app_draws();
+            other.held = vec!["claude".to_owned()];
+            d.deliver(upsert(&other));
+            assert!(d.app_draws() > 0, "it shows without anything else happening");
+            let active = |d: &mut Driver| d.cx.update(|cx| root.read(cx).active_tab().map(str::to_owned));
+            assert_eq!(active(&mut d), Some(visible));
+            d.click("term.held.action");
+            assert_eq!(active(&mut d).as_deref(), Some("t_00000977"));
+            d.capture().assert_inside("term.held", "term");
+            d.click("term.held.action");
+            d.settle_cores();
+            let notice =
+                d.cx.update(|cx| root.read(cx).notice().map(|notice| notice.text.clone()));
+            assert!(
+                notice
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("Could not send the message")),
+                "{notice:?}"
+            );
+        },
+    );
+}

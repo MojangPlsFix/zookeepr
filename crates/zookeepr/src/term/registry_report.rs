@@ -1,16 +1,17 @@
 //! A terminal's sink (the registry's `Report`): what the session reports becomes record updates and events.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
 use zookeepr_proto::notify::Attention;
 use zookeepr_proto::notify::ClipboardWrite;
 
 use super::super::session::{Mark, Sink, VtEvent};
+use super::super::signals::Signals;
 use super::super::{Facts, Host, Records, Watch};
 use super::told::{self, Told};
 use super::{Info, lock, record, upsert};
@@ -35,6 +36,8 @@ pub(super) struct Report {
     /// The terminal's OSC 7577 records, when it has a token.
     pub(super) program: Option<Arc<super::program::Watch>>,
     pub(super) told: Arc<Told>,
+    /// Its session's, once there is one.
+    pub(super) signals: OnceLock<Arc<Signals>>,
 }
 
 impl Report {
@@ -77,7 +80,16 @@ impl Report {
             _ => status.app.as_deref(),
         };
         let reports_done = harness::reports_done(app);
+        let turns = |status: &AgentStatus| matches!(status.word, Some(Word::Working | Word::Blocked));
+        let resting = !turns(status);
         let applied = attention::apply(status, event, reports_done, || self.host.watched(terminal), marks, now);
+        if resting
+            && turns(status)
+            && let Some(signals) = self.signals.get()
+            && signals.turn_began(now)
+        {
+            self.host.wake();
+        }
         if held && !marks.unread_hold {
             store_release(&*self.records, terminal);
         }

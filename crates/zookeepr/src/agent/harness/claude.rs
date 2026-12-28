@@ -3,7 +3,7 @@
 //! Images: it attaches a pasted image path (its drag-and-drop) and reads the clipboard only on `Ctrl+V` (Linux,
 //! WSL) or `Alt+V` (Windows, WSL), where WSL's BMP clipboard image fails (anthropics/claude-code#61609).
 
-use crate::term::line::Composer;
+use crate::term::look::{Around, Look};
 use std::path::{Path, PathBuf};
 
 use zookeepr_proto::skill::SkillTarget;
@@ -22,8 +22,7 @@ const PROJECT_MAX: usize = 200;
 
 pub(super) const SPEC: Spec = Spec {
     key: "claude",
-    // Prompt suggestions: "press Tab or Right arrow" (code.claude.com/docs, interactive mode).
-    composer: Composer::agent(true, true),
+    composer: Some(composer),
     name: "Claude Code",
     app_ids: &["claude-code"],
     min_versions: &[Version(2, 1, 295)],
@@ -145,6 +144,14 @@ pub(super) const SPEC: Spec = Spec {
         argv: &["update"],
     }),
 };
+
+/// Between two rules, behind its prompt: tried with 2.1.358. `!` puts it into another mode with another prompt.
+fn composer(around: &Around) -> Look {
+    if around.above.first().is_none_or(|row| !row.starts_with('─')) {
+        return Look::Unknown;
+    }
+    around.behind("❯ ", around.ruled() && around.hint_or_nothing())
+}
 
 /// `claude update` follows `autoUpdatesChannel` (default `latest`): the native installer from its own release server,
 /// an npm install from the package's dist-tags.

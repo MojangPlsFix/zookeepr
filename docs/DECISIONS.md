@@ -3155,7 +3155,7 @@ it does not know, at an unchanged version, and it refuses such a file.
 From the review of this wave.
 
 - **The wheel** as arrow keys (a full-screen program without mouse tracking) travels as its own frame kind, so it never
-  makes the user's line unfinished. Down, however typed, leaves an empty line empty: there is nothing newer to recall.
+  makes the user's line unfinished.
 - **`terminal wait --for TEXT`** ignores TEXT where it is part of what `terminal send` entered last; it then looks at
   the screen only, without that line.
 - **`terminal wait`** for a command still ends with the first command that ends. Telling a second command sent ahead
@@ -3244,29 +3244,37 @@ files the program reads by itself. A shell alias is seen, as the program gets it
 - `terminal wait` and `agent wait` whose core went away ask the next one again for the time left, for up to 30 s of
   looking; they start no core, so after `Quit zookeepr` they end with `unavailable`.
 
-## The user's line and a command's end: the rules (agent, 2026-12-27)
+## The user's line and a command's end: the rules (agent, 2026-12-28)
 
-Three rounds of review each fixed one key or one prompt and opened the next hole. These rules replace the single cases.
+Four rounds of review each fixed one key and opened the next hole: a key that usually empties a line does not always
+(Ctrl+C leaves a completion menu, Ctrl+U takes only what is before the cursor, Enter continues an open quote, Esc twice
+does something else in each agent). So no key ends a line.
 
-**What is known.** A shell's marks: `C` says it runs something and `D` that this ended; a prompt (`A`, `B`) may be drawn
-again at any time and says nothing by itself. The screen says something only once it has been left alone. The user's
-keys are always known.
+**The line.** Any key of the user's begins one, in every program. It ends only by proof; without one a message waits,
+and ends `busy` after a minute. The proofs:
 
-**The line.** A message never goes into a line of his; when in doubt it waits and ends `busy`, which says why.
+1. A shell that marks its prompts runs something (`C`).
+2. The screen shows an empty input. At a marked prompt (`B`) that is its input area. An agent keeps the cursor in its
+   composer, and how that looks empty is known per harness (`Spec::composer`). In any other program (a REPL, tmux, ssh,
+   powerlevel10k, which draws its own prompt) it is the prompt the line began at, standing again with nothing behind it.
+   It counts once no key came for 2 s, for a program also no output, and not while text he typed has never been seen.
+   In a shell a bare Esc holds until the next key: the shell reads the message as the rest of that key.
+3. An agent reports that a turn began, within 5 s behind an Enter that was his last key. This serves the versions whose
+   composer looks different.
 
-1. Keys make a line unfinished: text, or a key that can put text there. Which keys can put text into an empty input
-   differs between a shell and each agent's composer.
-2. It ends with Ctrl+C or Ctrl+U (Ctrl+U not where the input holds several lines). In an agent's composer and in a
-   running program also with Enter, in a composer also with Esc twice. Where a shell that marks its prompts reads (at a
-   prompt, and between a command's end and the next one) neither ends it: only the shell running something (`C`) does,
-   since Enter may only continue the line (an open quote, `for`).
-3. At a marked prompt, an input area the screen shows empty ends it, once neither a key nor output came for 2 s. The
-   screen never begins a line: a shell that draws its prompt again may write it where input goes.
+Text that stands in an agent's composer though nobody began a line holds too: the agent put it back by itself. Keys that
+answer an agent's question begin none.
 
-So, per program: a **marked shell** (bash, zsh, fish, PowerShell) holds his line and heals by itself from a key that
-put nothing there; an **unmarked shell** or program ends a line with Enter, Ctrl+C or Ctrl+U only; an **agent's
-composer** shows nothing zookeepr can read, so there only its keys count, and the table of them says which leave an
-empty composer empty.
+**Held though empty is harmless.** The app says that a message waits, also for a tab that is not shown, and one click
+("My line is empty: send it") lets it in. An agent has no command for that: only the user knows.
+
+**`ok` means that it went in.** Behind a message into an empty composer, `terminal send` and `agent send` watch it for up
+to 3 s: `taken:true` when the agent took it, the error `not_taken` when it still stands there, and neither where the
+screen does not say.
+
+What the five agents do with 22 key sequences is recorded from the real programs, with their versions, in
+`crates/zookeepr/tests/fixtures/composers`; `user_line` plays it. A new version that looks different makes messages wait,
+never join a line; record it again then.
 
 **`terminal wait`.**
 
@@ -3278,8 +3286,8 @@ empty composer empty.
    line that runs nothing (a syntax error), in a shell that says no `D` for it, is answered after 3 s.
 3. A prompt that stands 0.4 s without `B` takes input (powerlevel10k puts its own `PS1` over ours).
 
-Known and left: after a resize, a bash whose prompt is built by a command (starship) holds a line that Ctrl+W or
-completion left empty until Enter; a continuation typed ahead while a command ran is not held.
+Known and left: "Known and left" in ROADMAP.md.
+
 ## The provider's answer is the usage (user, 2026-12-27)
 
 A limit reset in Claude gives usage back inside a running window, and zookeepr kept the older, higher number until the

@@ -27,8 +27,19 @@ pub fn send_refusal(shown: Option<Shown>, force: bool) -> Option<ErrorBody> {
 
 /// A message that would be glued to the line the user is typing is not sent; `force` sends it anyway.
 pub fn held_refusal() -> ErrorBody {
-    ErrorBody::new(ErrorCode::Busy, "the user has an unfinished line in this terminal")
-        .with_hint("nothing was sent: it waits a while for him to send or clear it; try again later, or --force")
+    ErrorBody::new(ErrorCode::Busy, "the user may have an unfinished line in this terminal").with_hint(
+        "nothing was sent: it waited a while for him to send or clear it, or to click that it is empty (the window \
+         says so there); tell him, or try again later",
+    )
+}
+
+/// A message that was typed into an agent's input and still stands there.
+pub fn not_taken() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::NotTaken,
+        "the agent did not take the message: it stands in its input",
+    )
+    .with_hint("do not send it again: tell the user, or look at the agent's screen (`agent output`)")
 }
 
 /// The app's message would be glued to the line the user is typing.

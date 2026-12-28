@@ -2,7 +2,7 @@
 //!
 //! Images: it attaches pasted image paths (#3506) and reads the clipboard on its own key too.
 
-use crate::term::line::Composer;
+use crate::term::look::{Around, Look};
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
@@ -13,8 +13,7 @@ use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "omp",
-    // Tab on an empty composer lists files, and another takes one.
-    composer: Composer::agent(true, false),
+    composer: Some(composer),
     name: "omp",
     app_ids: &["omp", "oh-my-pi"],
     min_versions: &[Version(18, 10, 3)],
@@ -106,6 +105,17 @@ pub(super) const SPEC: Spec = Spec {
         argv: &["update"],
     }),
 };
+
+/// The last row of its frame, with a hint on keys at the right or a suggested prompt in a colour of its own: tried with
+/// 19.8.14. It leaves the cursor behind text it puts there.
+fn composer(around: &Around) -> Look {
+    let keys = around
+        .rest
+        .iter()
+        .find(|cell| !cell.blank())
+        .is_some_and(|cell| cell.text == "⇧");
+    around.behind("╰─ ", around.open_below() && (keys || around.in_another_color()))
+}
 
 /// `omp update` resolves every install's version from the npm registry, by its channel's dist-tag. A canary build is
 /// on the canary channel.
