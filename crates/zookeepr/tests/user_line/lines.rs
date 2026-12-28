@@ -6,6 +6,7 @@ use std::fs;
 use zookeepr_testkit::{PATIENCE, wait_for};
 
 use crate::rig::*;
+use crate::unix::*;
 
 /// What the user typed and saw, and whether his text was still there.
 struct Case {
@@ -36,6 +37,13 @@ const CASES: &[Case] = &[
         rc: PLAIN,
         held: true,
         steps: &[("half text", "half text"), ("\x1b[D\x1b[D\x1b[D\x1b[D\x15", "$ text")],
+    },
+    Case {
+        name: "typed before the shell said that the command starts",
+        shell: "bash",
+        rc: PLAIN,
+        held: true,
+        steps: &[("sleep 0.3; echo on\rhalf", "$ half")],
     },
     Case {
         name: "a picker that was left",

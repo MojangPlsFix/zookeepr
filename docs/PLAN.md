@@ -593,7 +593,7 @@ Scripts are embedded in `zookeepr` and written to the versioned core dir (`…/c
 | zsh | `ZDOTDIR=<dir>/zsh`, user's saved in `ZOOKEEPR_USER_ZDOTDIR`; our `.zshenv` restores it and adds `precmd`/`preexec` via `add-zsh-hook` | 7, 133 |
 | fish ≥ 3.1 | prepend `<dir>/fish` to `XDG_DATA_DIRS`; `vendor_conf.d/zookeepr.fish` | 7, 133 |
 | pwsh / Windows PowerShell | `-NoLogo -NoExit -EncodedCommand <b64>` wrapping `prompt` after profiles load; UTF-8 console (works under Restricted policy) | 7, 133 |
-| cmd | `PROMPT=$e]9;9;$P$e\$P$G` | OSC 9;9 cwd |
+| cmd | `PROMPT=$e]133;A$e\$e]9;9;$P$e\$P$G$e]133;B$e\` | OSC 9;9 cwd, OSC 133 A and B |
 
 One global switch (`shell_integration.enabled`) turns it off; there is no per-environment opt-out. `ZOOKEEPR_BIN_DIR` is re-prepended to `PATH` after rc files (some `/etc/profile`s reset PATH).
 

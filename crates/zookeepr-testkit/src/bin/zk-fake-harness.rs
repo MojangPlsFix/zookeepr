@@ -197,6 +197,7 @@ mod imp {
             let text = fs::read_to_string(self.home.join("fake").join(file)).map_err(err)?;
             let recording = Recording::parse(&text)?;
             let _raw = sys::Raw::on();
+            sys::every_key();
             let report = |state: &str| osc("7501", &format!("state={state}:app={app}"));
             for (n, case) in recording.cases.iter().enumerate() {
                 let paint = |step: usize| recording.paint(n, step);
@@ -525,6 +526,9 @@ mod sys {
     /// Nothing to set up: a PTY passes bytes as they are.
     pub fn console() {}
 
+    /// Raw mode has them all.
+    pub fn every_key() {}
+
     pub fn ppid() -> u32 {
         rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get() as u32)
     }
@@ -646,7 +650,7 @@ mod sys {
     /// `STATUS_CONTROL_C_EXIT`: how a process ended by Ctrl+C exits.
     const CONTROL_C_EXIT: u32 = 0xC000_013A;
 
-    pub use zookeepr_testkit::sys_windows::{console, ctrl_event, wait_signal};
+    pub use zookeepr_testkit::sys_windows::{console, ctrl_event, every_key, wait_signal};
 
     pub fn ppid() -> u32 {
         parent_pid().unwrap_or(0)

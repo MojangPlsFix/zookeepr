@@ -45,7 +45,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | # | Decision |
 |---|---|
 | D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.25.261221001** (since 2026-12-23, [below](#agent-decision-2026-12-23-conpty-125); before it 1.24.260710001, Herdr's tested pin, confirmed by S4): OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". See `docs/spikes/c-conpty.md`. |
-| D21 | Shell integration is on by default (one global switch, `[shell_integration] enabled`): OSC 7 (cwd) and OSC 133 (prompt/command) for bash, zsh, fish and pwsh, plus a cwd prompt for cmd. Existing prompt hooks are preserved. |
+| D21 | Shell integration is on by default (one global switch, `[shell_integration] enabled`): OSC 7 (cwd) and OSC 133 (prompt/command) for bash, zsh, fish and pwsh, plus a prompt for cmd that says the cwd and marks itself; cmd has nothing to say when a command starts, or its code. Existing prompt hooks are preserved. |
 | D22 | Terminal env: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, plus `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH), and the three `PI_*` variables of "Pictures in the terminals" (2026-12-25). No worktree path variables; `zookeepr worktree current` answers that. Stale `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` and `GHOSTTY_*` are stripped. |
 | D23 | Defaults for weak machines: scrollback 10,000 lines / 8 MiB per terminal (in the daemon), kitty graphics off (amended 2026-12-25: on, see "Pictures in the terminals"), no cursor blink, no ligatures, 64 KiB read buffer. A viewer that falls more than 4 MiB of live output behind gets a fresh repaint, not the backlog. Scrollback stays **in memory only**; screens are never written to disk. **[default]** |
 | D24 | Default Windows shell: pwsh 7 if installed, else Windows PowerShell. Default WSL/Linux shell: the user's login shell. **[default]** |
@@ -3253,7 +3253,8 @@ does something else in each agent). So no key ends a line.
 **The line.** Any key of the user's begins one, in every program. It ends only by proof; without one a message waits,
 and ends `busy` after a minute. The proofs:
 
-1. A shell that marks its prompts runs something (`C`).
+1. A shell that marks its prompts runs something (`C`), which takes what his last Enter sent, not what he typed behind it:
+   the mark comes later than the key, and a paste of several lines into PowerShell is several Enters.
 2. The screen shows an empty input. At a marked prompt (`B`) that is its input area. An agent keeps the cursor in its
    composer, and how that looks empty is known per harness (`Spec::composer`). In any other program (a REPL, tmux, ssh,
    powerlevel10k, which draws its own prompt) it is the prompt the line began at, standing again with nothing behind it.
