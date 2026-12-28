@@ -141,74 +141,71 @@ fn git_runs(process: &Value) -> bool {
 }
 
 #[test]
-fn a_repository_is_cloned_beside_the_project_added_last() {
+fn a_repository_goes_into_the_folder_that_is_chosen() {
     let t = setup();
-    let home = t.inst.path("home");
     let mut app = TestApp::connect(&t.inst);
-    let plan = |app: &mut TestApp, path: &str| app.ok("project.clone_plan", json!({"address": t.server.url(path)}));
-    let named = plan(&mut app, &format!("{NAME}.git"));
+    let mut plan = |path: &str, chosen: &str| {
+        let plan = app.ok(
+            "project.clone_plan",
+            json!({"address": t.server.url(path), "path": chosen}),
+        );
+        (plan["path"].as_str().unwrap().to_owned(), plan["exists"] == true)
+    };
+    let home = t.inst.path("home");
+    let work = t.work();
+    fs::create_dir_all(work.join("empty")).unwrap();
+    let there = |path: &Path, exists: bool| (s(path), exists);
+    let named = format!("{NAME}.git");
+    assert_eq!(plan(&named, "~"), there(&home.join(NAME), false));
+    assert_eq!(plan(&named, &s(&work)), there(&work.join(NAME), false));
+    assert_eq!(plan(&named, &format!("{}/", s(&work))), there(&work.join(NAME), false));
     assert_eq!(
-        (&named["path"], &named["name"], &named["exists"]),
-        (&json!(s(&home.join(NAME))), &json!(NAME), &json!(false)),
-        "without a project it is the home folder"
+        plan(&named, &s(&work.join("empty"))),
+        there(&work.join("empty").join(NAME), false),
+        "an empty folder is one like any other"
+    );
+    assert_eq!(
+        plan(&named, &s(&work.join("new/deep"))),
+        there(&work.join("new/deep"), false)
     );
 
-    // The last one added counts, also once the user moved it to the top.
-    for dir in ["one", "two"] {
-        let dir = t.work().join(dir).join("app");
-        fs::create_dir_all(&dir).unwrap();
-        t.ok(&["project", "add", "--folder", &s(&dir)]);
+    let zoo = work.join("zoo");
+    let done = t.ok(&["project", "clone", &t.server.url("o/zoo.git"), &s(&zoo)]);
+    assert_eq!(
+        (&done["root"], &done["kind"], &done["cloned"], &done["default_branch"]),
+        (&json!(s(&zoo)), &json!("git"), &json!(true), &json!("main"))
+    );
+    t.assert_clean(&work, &["empty", "zoo"]);
+    assert_eq!(names(&zoo), [".git", "noise.bin", "read me.txt"]);
+    // It is there now, whether the folder around it is chosen or it; another one of that name gets the next.
+    for chosen in [&work, &zoo] {
+        assert_eq!(plan("o/zoo", &s(chosen)), there(&zoo, true));
     }
-    let list = t.ok(&["project", "list"]);
-    t.ok(&["project", "move", list[1]["id"].as_str().unwrap(), "0"]);
-    let two = t.work().join("two");
-    let done = t.ok(&["project", "clone", &t.server.url(&format!("{NAME}.git"))]);
-    assert_eq!(
-        (
-            &done["root"],
-            &done["kind"],
-            &done["name"],
-            &done["cloned"],
-            &done["default_branch"]
-        ),
-        (
-            &json!(s(&two.join(NAME))),
-            &json!("git"),
-            &json!(NAME),
-            &json!(true),
-            &json!("main")
-        )
-    );
-    t.assert_clean(&two, &[NAME, "app"]);
-    assert_eq!(names(&two.join(NAME)), [".git", "noise.bin", "read me.txt"]);
-
-    // The same again adds what is there; another one of that name gets the next.
-    let again = t.ok(&["project", "clone", &t.server.url(&format!("{NAME}.git"))]);
-    assert_eq!((&again["id"], &again["cloned"]), (&done["id"], &json!(false)));
-    t.ok(&["project", "clone", &t.server.url("o/zoo")]);
-    let other = plan(&mut app, "p/zoo.git");
-    assert_eq!(
-        (&other["path"], &other["exists"]),
-        (&json!(s(&two.join("zoo-2"))), &json!(false))
-    );
-    let same = plan(&mut app, "o/zoo.git");
-    assert_eq!(
-        (&same["path"], &same["exists"]),
-        (&json!(s(&two.join("zoo"))), &json!(true))
-    );
+    assert_eq!(plan("p/zoo.git", &s(&work)), there(&work.join("zoo-2"), false));
 }
 
+/// As `git clone` does it: into the folder the command is run in.
 #[test]
-fn an_empty_repository_is_a_project_too() {
+fn a_command_without_a_folder_clones_into_its_own() {
     let t = setup();
     fs::create_dir_all(t.work()).unwrap();
-    let into = format!("{}/", s(&t.work()));
-    let done = t.ok(&["project", "clone", &t.server.url("empty.git"), &into]);
+    let clone = |path: &str| {
+        let address = t.server.url(path);
+        t.inst.cli().cwd(t.work()).args(["project", "clone", &address]).run()
+    };
+    let done = clone(&format!("{NAME}.git")).assert_ok().clone();
     assert_eq!(
-        (&done["root"], &done["kind"]),
-        (&json!(s(&t.work().join("empty"))), &json!("git"))
+        (&done["root"], &done["name"]),
+        (&json!(s(&t.work().join(NAME))), &json!(NAME))
     );
-    t.assert_clean(&t.work(), &["empty"]);
+    let again = clone(&format!("{NAME}.git")).assert_ok().clone();
+    assert_eq!((&again["id"], &again["cloned"]), (&done["id"], &json!(false)));
+    clone("o/zoo.git").assert_ok();
+    let refused = clone("p/zoo.git").assert_err("path_exists").clone();
+    assert!(refused["hint"].as_str().unwrap().contains("zoo-2"), "{refused}");
+    // An empty repository is a project too.
+    assert_eq!(clone("empty.git").assert_ok()["kind"], "git");
+    t.assert_clean(&t.work(), &[NAME, "empty", "zoo"]);
 }
 
 #[test]

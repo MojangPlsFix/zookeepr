@@ -13,14 +13,14 @@ use crate::ui::test_ids::ui_id;
 use crate::ui::theme;
 use crate::vm::clone::{self, Failed};
 use crate::vm::conn_state::not_connected;
-use crate::vm::palette::{Answer, Cloning};
+use crate::vm::palette::{Answer, Cloning, Palette, Step};
 
 impl RootView {
-    /// The add step asks where its address would go.
+    /// The folder step asks where its address would go.
     pub(super) fn plan_clone(&mut self, question: &ClonePlan, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
-        if let Some(answer) = s.envs[s.selected].plan_clone(question) {
-            self.clone_planned(question, answer, window, cx);
+        if let Err(why) = s.envs[s.selected].plan_clone(question) {
+            self.clone_planned(question, Err(why), window, cx);
         }
     }
 
@@ -42,9 +42,14 @@ impl RootView {
     pub(super) fn run_cloning(&mut self, cloning: &Cloning, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let conn = &mut s.envs[s.selected];
-        let (sent, typed) = match cloning {
-            Cloning::Clone { address, name, path } => (conn.clone_repository(address, name, path), address),
-            Cloning::Add { path } => (conn.add_project(path), path),
+        let sent = match cloning {
+            Cloning::Clone {
+                address,
+                name,
+                folder,
+                path,
+            } => conn.clone_repository(address, name, folder, path),
+            Cloning::Add { path } => conn.add_project(path),
         };
         if sent {
             self.typed_since = false;
@@ -52,12 +57,19 @@ impl RootView {
             self.notice = None;
         } else {
             let message = not_connected(&conn.spec.name);
-            self.add_project_failed(typed, &message, window, cx);
+            let again = match cloning {
+                Cloning::Clone {
+                    address, name, folder, ..
+                } => Palette::clone_to(address, name, folder),
+                Cloning::Add { path } => Palette::text(Step::AddProject, path),
+            };
+            self.open_text(again.refused(&message), false, window, cx);
         }
     }
 
-    /// A clone in environment `env` made no project. Shown, the notice says why, and the add step opens again with the
-    /// address unless the user is at something else; then it has it the next time. Any other environment says it when he
+    /// A clone in environment `env` made no project. Shown, the notice says why, and the step the fault is about opens
+    /// again, the folder's or the address's, with what was entered, unless the user is at something else; then it does the
+    /// next time. Any other environment says it when he
     /// comes back to it.
     pub(super) fn clone_failed(
         &mut self,
@@ -72,7 +84,7 @@ impl RootView {
             return;
         }
         self.notice = Some(failed.notice());
-        s.envs[env].clone_again(failed.address);
+        s.envs[env].clone_again(failed);
         cx.notify();
         if let Some(window) = window
             && !self.typed_since

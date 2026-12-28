@@ -117,7 +117,10 @@ mod tests {
             assert_eq!(Method::route(m), Some(Method::Clone));
             clone(&Conn::default(), &req)
         };
-        let began = ask(PROJECT_CLONE, json!({"address": "github.com/o/zoo", "focus": true}));
+        let began = ask(
+            PROJECT_CLONE,
+            json!({"address": "github.com/o/zoo", "path": "/w", "into": true}),
+        );
         assert!(
             matches!(&began, Action::Long { id: 7, op } if op.method() == PROJECT_CLONE),
             "{began:?}"

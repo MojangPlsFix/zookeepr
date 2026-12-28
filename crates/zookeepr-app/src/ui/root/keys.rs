@@ -7,7 +7,7 @@ use super::RootView;
 use crate::ui::actions;
 use crate::vm::a11y::Traverse;
 use crate::vm::close::DialogKey;
-use crate::vm::keymap::{self, Chord, Focus, Key, Route};
+use crate::vm::keymap::{self, Chord, Focus, Key, PaletteKey, Route};
 use crate::vm::palette::{Mode, Outcome};
 
 impl RootView {
@@ -157,6 +157,9 @@ impl RootView {
             Route::Global(id) => {
                 self.close_palette(window, cx);
                 self.run_action(id, window, cx);
+            }
+            Route::PaletteQuery if chord == Chord::bare(Key::Backspace) && view.read(cx).palette().is_emptied() => {
+                view.update(cx, |view, cx| view.handle_key(PaletteKey::Escape, window, cx));
             }
             Route::PaletteQuery | Route::Field | Route::List(_) | Route::Terminal | Route::Ignore => return,
         }

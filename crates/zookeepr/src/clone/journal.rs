@@ -1,5 +1,5 @@
 //! `clones.json` (PLAN §State files): the clones that run, so that a core which follows one that died ends their git and
-//! deletes what they left; and where the project added last is, beside which the next one is offered. Pure.
+//! deletes what they left. Pure.
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::statefile::{Schema, StateFile};
@@ -54,9 +54,6 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
     pub version: u32,
-    /// The root of the project added last.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub added: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clones: Vec<Entry>,
 }
@@ -65,7 +62,6 @@ impl Default for Book {
     fn default() -> Self {
         Book {
             version: SCHEMA.current,
-            added: None,
             clones: Vec::new(),
         }
     }

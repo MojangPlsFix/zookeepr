@@ -1,6 +1,6 @@
 //! What git's last lines mean for the user: one sentence each (pure). Git runs with `LC_ALL=C`; its own words go to the log.
 
-use zookeepr_proto::clone::CANCELLED;
+use zookeepr_proto::clone::{CANCELLED, FOLDER};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::repo_address::{Address, Scheme};
 
@@ -100,7 +100,8 @@ pub fn error(why: Why, address: &Address) -> ErrorBody {
         Why::DiskFull => ErrorBody::new(
             ErrorCode::GitFailed,
             format!("The disk is full: {name} was not cloned."),
-        ),
+        )
+        .with_detail(FOLDER),
         Why::UnknownKey => ErrorBody::new(
             ErrorCode::NeedsUser,
             format!("Can't sign in to {host}: its SSH key is not known on this machine yet."),
@@ -126,7 +127,8 @@ pub fn error(why: Why, address: &Address) -> ErrorBody {
         Why::Files => ErrorBody::new(
             ErrorCode::GitFailed,
             format!("{name} was received, but git could not write its files here."),
-        ),
+        )
+        .with_detail(FOLDER),
         Why::Other => ErrorBody::new(
             ErrorCode::GitFailed,
             format!("Git could not clone {name}. What it said is in the core's log."),
@@ -246,6 +248,8 @@ mod tests {
             for address in [&https, &ssh] {
                 let error = error(why, address);
                 assert_eq!(error.code, code, "{why:?}");
+                let folder = matches!(why, Why::DiskFull | Why::Files).then_some(FOLDER);
+                assert_eq!(error.detail.as_deref(), folder, "{why:?}: is another folder of use");
                 assert!(
                     error.message.ends_with('.') && !error.message.contains('\n'),
                     "{}",
