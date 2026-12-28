@@ -3513,3 +3513,26 @@ From the user: "File Viewer should be able to show: Markdown rendered and SVGs r
 - **`ui.json` is version 4**, for the kinds shown as code. As with version 3, the app of the release before starts with its default view, says
   that the file is newer and does not write over it.
 - `pulldown-cmark` reads the Markdown (small, no dependencies of its own but `unicase`); `resvg` is what GPUI has in the app already.
+
+## More kinds of files in the file page (user, 2026-12-28)
+
+To a list of suggestions he said "small and easy things sure gifs too": changed pictures side by side, CSV as a table, logs with their
+colours, GIFs that move. Chosen for him by the agent:
+
+- **Changed pictures** (PNG, JPEG, GIF, WebP, SVG) stand where `Binary file` stood: the old one and the new one with their sizes in px and
+  bytes. The core has a new method, `changes.file`, that gives either side as the comparison names it (index and file, commit and index,
+  merge base and file), within the limits of pictures; a core without it leaves `Binary file`. The sides are asked for when their row is
+  in sight and read again with the file's diff. An SVG turns to its lines by a button in its header, `v` or the palette, which is the
+  choice kept for every SVG; a file with comments shows its lines.
+- **A CSV or TSV file** is a table of the terminal's monospace, with the head at the top, rows of one height, columns as wide as their
+  content up to 40 characters and numbers at the right (of a column: when most of its cells are numbers, so that one `n/a` does not turn
+  it). The separator is the most frequent of `,`, `;` and tab in the first row. A selection is a rectangle of cells, copied with tabs as
+  spreadsheets paste it; nothing is computed. A cut file leaves out its broken last row and says so below the rows.
+- **A text with colour codes**, whatever its name, is the same page of lines without them: comments, named lines and `n` work there, and a
+  comment quotes the file as written. A link or a `--line` therefore keeps the colours, unlike for the other kinds. Every other escape
+  sequence is dropped; none reaches past its line. Italic, faint, reverse, underline and strikethrough are drawn too.
+- **A GIF or animated WebP** plays on the page, in a Markdown text and among the changes while it is painted and the window is shown, and
+  loops whatever its file says. A click stops and starts it; with less motion it stands until a click. A picture inside a link is opened by
+  a click and cannot be stopped. A frame may have 4 million pixels and all that play at once 8 million; past that a picture shows its first
+  frame. One thread per playing picture decodes one frame ahead and ends with it; no timer is armed for a picture that stands.
+- **`ui.json` is version 5**, for tables and logs among the kinds shown as code.

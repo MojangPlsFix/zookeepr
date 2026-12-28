@@ -1,16 +1,21 @@
 //! How a file is shown: as its code, or as what the code is for. A kind of file that has more looks than its code is a line in
-//! [`Kind`]; what it takes to draw it is asked for with [`Files::undrawn`] and comes back with [`Files::drawn`].
+//! [`Kind`]; what it takes to draw it is asked for with [`Files::undrawn`] and comes back with [`Files::drawn`] or
+//! [`Files::tabled`].
 
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use super::{Files, Page};
-use crate::vm::files::ask::Call;
+use crate::vm::files::block::Key;
+use crate::vm::files::code::Dress;
 use crate::vm::files::doc::Doc;
 use crate::vm::files::tree;
+use crate::vm::files::view::CodeView;
 use crate::vm::markdown;
 use crate::vm::markdown::view::View;
+use crate::vm::table::Table;
+use crate::vm::table::view::TableView;
 
 /// The files that are more than their code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +23,10 @@ use crate::vm::markdown::view::View;
 pub enum Kind {
     Markdown,
     Svg,
+    /// CSV and TSV.
+    Table,
+    /// A text with a terminal's colour codes, whatever it is called: the same page of lines, in those colours.
+    Log,
 }
 
 /// What stands on the page.
@@ -28,6 +37,8 @@ pub enum Look {
     Text,
     /// A picture made of the code.
     Drawing,
+    /// The cells of the code ([`Shown::table`]).
+    Table,
 }
 
 /// Lines of a `README` without an ending that are looked at.
@@ -40,6 +51,7 @@ impl Kind {
         match name.rsplit_once('.') {
             Some((_, "md" | "markdown")) => Some(Kind::Markdown),
             Some((_, "svg")) => Some(Kind::Svg),
+            Some((_, "csv" | "tsv")) => Some(Kind::Table),
             None if name == "readme" => doc.filter(|doc| reads_as_markdown(doc)).map(|_| Kind::Markdown),
             _ => None,
         }
@@ -49,6 +61,8 @@ impl Kind {
         match self {
             Kind::Markdown => Look::Text,
             Kind::Svg => Look::Drawing,
+            Kind::Table => Look::Table,
+            Kind::Log => Look::Code,
         }
     }
 }
@@ -67,7 +81,7 @@ fn reads_as_markdown(doc: &Doc) -> bool {
 #[derive(Clone, Debug, Default)]
 pub struct Shown {
     /// The kinds he looks at as code.
-    code: Vec<Kind>,
+    pub(super) code: Vec<Kind>,
     /// Something named a line of this file: its code is shown until he turns it or opens another.
     line_named: bool,
     /// What was drawn last, and why it could not be.
@@ -76,9 +90,18 @@ pub struct Shown {
     drawing: Option<Arc<Doc>>,
     /// A Markdown file.
     pub text: View,
+    /// A CSV or TSV file.
+    pub table: TableView,
+    /// The file has colour codes, and this is it without them, in their colours.
+    pub(super) coloured: bool,
+    colours: CodeView,
     /// Where to go once it is drawn.
     line: Option<u32>,
     heading: Option<String>,
+    /// Which comparison the changed pictures are of, counted.
+    pub(super) comparison: u32,
+    /// Changed files whose pictures may be others now.
+    pub(super) renewed: Vec<zookeepr_proto::files::ChangeId>,
 }
 
 impl Files {
@@ -90,6 +113,7 @@ impl Files {
     pub fn set_as_code(&mut self, kinds: &[Kind]) {
         if self.shown.code != kinds {
             self.shown.code = kinds.to_vec();
+            self.sync_shows();
         }
     }
 
@@ -100,8 +124,61 @@ impl Files {
     /// The kind of the file on the page, when it can be shown as more than its code.
     pub fn kind(&self) -> Option<Kind> {
         match self.page()? {
-            Page::File(path) => Kind::of(path, self.file_doc().map(|doc| &**doc)),
+            Page::File(path) => {
+                let named = Kind::of(path, self.file_doc().map(|doc| &**doc));
+                named.or(self.shown.coloured.then_some(Kind::Log))
+            }
             Page::Changes => None,
+        }
+    }
+
+    /// Whether the lines on the page are those in the colours of their terminal codes.
+    fn in_colours(&self) -> bool {
+        self.kind() == Some(Kind::Log) && !self.is_code_meant(Kind::Log)
+    }
+
+    /// The lines of the file on the page as they are shown.
+    pub(super) fn file_view(&self) -> &CodeView {
+        match self.in_colours() {
+            true => &self.shown.colours,
+            false => &self.file,
+        }
+    }
+
+    pub(super) fn file_view_mut(&mut self) -> &mut CodeView {
+        match self.in_colours() {
+            true => &mut self.shown.colours,
+            false => &mut self.file,
+        }
+    }
+
+    /// The text of the file on the page was read; `colours`: what its terminal codes make of it.
+    pub(super) fn text_read(&mut self, path: &str, doc: Arc<Doc>, colours: Option<(Arc<Doc>, Dress)>) {
+        self.file.read(Ok(doc));
+        self.shown.coloured = colours.is_some();
+        if let Some((clean, dress)) = colours {
+            self.shown.colours.show_file(path);
+            self.shown.colours.read(Ok(Arc::clone(&clean)));
+            self.shown.colours.dress(&Key::Plain(path.to_owned()), &clean, dress);
+        }
+        if let Some(line) = self.line.take() {
+            self.show_file_line(line);
+        }
+    }
+
+    /// Marks line `line` of the file and goes there.
+    pub(super) fn show_file_line(&mut self, line: u32) {
+        self.file.show_line(line);
+        if self.shown.coloured {
+            self.shown.colours.show_line(line);
+        }
+    }
+
+    /// The comments in the lines in colours are those in the file's.
+    pub(super) fn colour_remarks(&mut self) {
+        if self.shown.coloured {
+            let remarks = self.file.blocks.first().map(|block| block.remarks.clone());
+            self.shown.colours.set_remarks(|_| remarks.clone().unwrap_or_default());
         }
     }
 
@@ -119,6 +196,10 @@ impl Files {
 
     /// Whether a file of `kind` on the page is to be code.
     fn is_code_meant(&self, kind: Kind) -> bool {
+        // Lines in colours are lines: what names one shows it as they are.
+        if kind == Kind::Log {
+            return self.shown.code.contains(&kind);
+        }
         // Where he writes on lines he sees them.
         let writes = self.comments.open().is_some_and(|open| {
             let path = &open.anchor.path;
@@ -127,30 +208,71 @@ impl Files {
         self.shown.line_named || writes || self.shown.code.contains(&kind)
     }
 
+    /// Whether the page has something [`Files::turn_look`] turns.
+    pub fn turns(&self) -> bool {
+        self.turns_changes() || (self.kind().is_some() && self.undrawable().is_none())
+    }
+
+    /// Whether what the page's switch turns is code now.
+    pub fn shows_code(&self) -> bool {
+        match self.page() {
+            Some(Page::Changes) => self.shown.code.contains(&Kind::Svg),
+            _ => self
+                .kind()
+                .is_none_or(|kind| self.undrawable().is_some() || self.is_code_meant(kind)),
+        }
+    }
+
     /// Turns between the code and what it is for, which counts for every file of this kind; what he reads stays there.
     pub fn turn_look(&mut self) {
+        if self.turns_changes() {
+            if self.shown.code.contains(&Kind::Svg) {
+                self.shown.code.retain(|kind| *kind != Kind::Svg);
+            } else {
+                self.shown.code.push(Kind::Svg);
+            }
+            return self.sync_shows();
+        }
         let Some(kind) = self.kind().filter(|_| self.undrawable().is_none()) else {
             return;
         };
-        if self.look() == Look::Code {
+        if kind == Kind::Log {
+            // The same lines, in another view.
+            let line = self.file_view().top_line();
+            match self.shown.code.contains(&kind) {
+                true => self.shown.code.retain(|other| *other != kind),
+                false => self.shown.code.push(kind),
+            }
+            self.file_view_mut().show_from(line);
+        } else if self.is_code_meant(kind) {
             let line = self.file.top_line();
             self.close_writing();
             self.shown.line_named = false;
             self.shown.code.retain(|other| *other != kind);
             self.go_to_line(line);
         } else {
-            let line = self.shown.text.line();
+            let line = self.line_read();
             self.shown.code.push(kind);
-            if kind == Kind::Markdown {
+            if let Some(line) = line {
                 self.file.show_from(line);
             }
+        }
+        self.sync_shows();
+    }
+
+    /// The line of the source he reads, where what he looks at is made of its lines.
+    fn line_read(&self) -> Option<u32> {
+        match self.look() {
+            Look::Text => Some(self.shown.text.line()),
+            Look::Table => Some(self.shown.table.line()),
+            Look::Code | Look::Drawing => None,
         }
     }
 
     /// A line of the file is meant: its code is shown, from what he reads now when `here`.
     pub(super) fn name_line(&mut self, here: bool) {
-        if here && self.look() == Look::Text {
-            self.file.show_line(self.shown.text.line());
+        if let Some(line) = self.line_read().filter(|_| here) {
+            self.file.show_line(line);
         }
         self.shown.line_named = matches!(self.page(), Some(Page::File(_)));
     }
@@ -161,6 +283,8 @@ impl Files {
         (self.shown.line, self.shown.heading) = (None, None);
         if !same {
             (self.shown.text, self.shown.drawn, self.shown.drawing) = (View::default(), None, None);
+            self.shown.table = TableView::default();
+            (self.shown.coloured, self.shown.colours) = (false, CodeView::default());
         }
     }
 
@@ -190,6 +314,7 @@ impl Files {
         let shown = &mut self.shown;
         if let Some(line) = shown.line.take() {
             shown.text.show_line(line);
+            shown.table.show_line(line);
         }
         if let Some(at) = shown.heading.take().and_then(|name| shown.text.page().anchor(&name)) {
             shown.text.show(at);
@@ -201,7 +326,8 @@ impl Files {
         if self.shown.drawing.is_some() || !self.showing().page || self.is_drawn() {
             return None;
         }
-        let kind = self.kind().filter(|kind| !self.is_code_meant(*kind))?;
+        let drawn = |kind: &Kind| kind.look() != Look::Code && !self.is_code_meant(*kind);
+        let kind = self.kind().filter(drawn)?;
         let found = (kind, Arc::clone(self.file_doc()?));
         self.shown.drawing = Some(Arc::clone(&found.1));
         Some(found)
@@ -232,6 +358,19 @@ impl Files {
         self.file.tell(why);
     }
 
+    /// `doc` is read as the table `table`. One that nobody waits for any more changes nothing.
+    pub fn tabled(&mut self, doc: &Arc<Doc>, table: Arc<Table>) {
+        let waited = self
+            .shown
+            .drawing
+            .as_ref()
+            .is_some_and(|of| Arc::ptr_eq(of, doc) || of == doc);
+        if waited || self.file_doc().is_some_and(|of| Arc::ptr_eq(of, doc)) {
+            self.shown.table.read(table);
+            self.drawn(doc, Ok(None));
+        }
+    }
+
     /// The SVG `doc` was drawn, or `why` it was not: of the file on the page, unless `path` is one of its pictures.
     pub fn svg_drawn(&mut self, path: &str, doc: &Arc<Doc>, why: Option<String>) {
         let here = matches!(self.page(), Some(Page::File(of)) if of == path);
@@ -243,25 +382,6 @@ impl Files {
     #[cfg(feature = "ui-test")]
     pub(super) fn is_drawing(&self) -> bool {
         self.shown.drawing.is_some() || !self.pictures.is_empty()
-    }
-
-    // The pictures in it.
-
-    /// Asks for the picture `path` of the worktree, once.
-    pub fn want_picture(&mut self, path: &str) {
-        if self.live && !self.pictures.contains(path) {
-            self.pictures.insert(path.to_owned());
-            self.ask(Call::Picture(path.to_owned()));
-        }
-    }
-
-    /// The picture `path` came, or will not; false when nobody waits for it any more.
-    pub fn pictured(&mut self, path: &str) -> bool {
-        self.pictures.remove(path)
-    }
-
-    pub fn waits_for_picture(&self, path: &str) -> bool {
-        self.pictures.contains(path)
     }
 }
 

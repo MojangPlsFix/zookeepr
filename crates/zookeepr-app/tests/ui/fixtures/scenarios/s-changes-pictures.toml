@@ -1,0 +1,21 @@
+# docs/ui/FIXTURES.md `s-changes-pictures`: changed pictures among the changes, the old one beside the new one.
+id = "s-changes-pictures"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+id = "w_ui_mockups"
+fields = { files = "gallery", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.side.changes"
+
+[[step]]
+click = "changes.row:unstaged/assets/chart.png"

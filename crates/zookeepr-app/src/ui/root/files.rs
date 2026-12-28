@@ -242,6 +242,7 @@ impl RootView {
                     lines: worktree.status.as_ref().and_then(|status| status.lines),
                     counts: worktree.status.as_ref().and_then(counts),
                     comments: conn.has_comments(),
+                    versions: conn.has_versions(),
                     focused: window.is_window_active(),
                     working: conn.terminals.iter().any(|t| works(&t)),
                 }

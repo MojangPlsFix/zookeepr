@@ -8,11 +8,14 @@ use std::time::{Duration, Instant};
 use gpui::{Context, RenderImage, Task};
 
 use super::*;
+use crate::vm::files::compare::Of;
 use crate::vm::files::doc::Doc;
 use crate::vm::files::reply::Content;
 use crate::vm::files::state::Page;
 use crate::vm::markdown;
 use crate::vm::markdown::view::View;
+use crate::vm::table::view::TableView;
+use crate::vm::table::{Table, separator};
 
 /// A text that is not read by then is shown as its code.
 const READING_MAX: Duration = Duration::from_secs(5);
@@ -24,9 +27,9 @@ pub(in crate::ui::files) struct Drawn {
     /// The kinds of files he looks at as code, in every worktree.
     pub(super) as_code: Vec<Kind>,
     pictures: Pictures,
-    /// The file they are of.
-    of: Option<(Place, String)>,
-    wanted: Vec<(String, Want)>,
+    /// The page they are of.
+    of: Option<(Place, Page)>,
+    wanted: Vec<(Of, Want)>,
     settling: Option<Task<()>>,
 }
 
@@ -63,15 +66,22 @@ impl Hub {
         act: impl FnOnce(&mut View, &dyn Fn(&str) -> Shown) -> R,
     ) -> R {
         let pictures = &self.drawn.pictures;
-        act(&mut self.files.shown.text, &|path| pictures.shown(path))
+        act(&mut self.files.shown.text, &|path| {
+            pictures.shown(&Of::Path(path.to_owned()))
+        })
     }
 
-    pub(in crate::ui::files) fn shown_picture(&self, path: &str) -> Shown {
-        self.drawn.pictures.shown(path)
+    pub(in crate::ui::files) fn shown_picture(&self, of: &Of) -> Shown {
+        self.drawn.pictures.shown(of)
+    }
+
+    /// The bytes of the file of the picture `of`, 0 while it is not here.
+    pub(in crate::ui::files) fn picture_bytes(&self, of: &Of) -> u64 {
+        self.drawn.pictures.bytes(of)
     }
 
     /// The pictures in sight, and how wide.
-    pub(in crate::ui::files) fn want_pictures(&mut self, wanted: Vec<(String, Want)>, cx: &mut Context<Self>) {
+    pub(in crate::ui::files) fn want_pictures(&mut self, wanted: Vec<(Of, Want)>, cx: &mut Context<Self>) {
         if self.drawn.wanted == wanted {
             return;
         }
@@ -80,30 +90,41 @@ impl Hub {
         drop_images(gone, cx);
         // An SVG on the page is here already, or on its way.
         if self.files.kind() != Some(Kind::Svg) {
-            asks.iter().for_each(|path| self.files.want_picture(path));
+            asks.iter().for_each(|of| self.files.want_picture(of));
         }
         self.settle(cx);
     }
 
-    pub(super) fn picture_came(&mut self, path: &str, reply: Result<Reply, String>, cx: &mut Context<Self>) {
-        if !self.files.waits_for_picture(path) {
+    pub(super) fn picture_came(&mut self, of: &Of, reply: Result<Reply, String>, cx: &mut Context<Self>) {
+        if !self.files.waits_for_picture(of) {
             return;
         }
-        let source = match reply {
-            Ok(Reply::Read(Content::Picture(file))) => Some(Source::File(file)),
-            Ok(Reply::Read(Content::Text(doc))) if !doc.more => Some(Source::Svg(doc)),
+        let (content, bytes) = match reply {
+            Ok(Reply::Read(content)) => (Some(content), 0),
+            Ok(Reply::Version(content, bytes)) => (Some(content), bytes),
+            _ => (None, 0),
+        };
+        let source = match content {
+            Some(Content::Picture(file)) => Some(Source::File(file)),
+            Some(Content::Text(doc)) if !doc.more => Some(Source::Svg(doc)),
             _ => None,
         };
-        if !self.drawn.pictures.came(path, source) {
-            self.files.pictured(path);
+        if !self.drawn.pictures.came(of, source, bytes) {
+            self.files.pictured(of);
         }
         self.settle(cx);
         cx.notify();
     }
 
     pub(super) fn draw(&mut self, cx: &mut Context<Self>) {
+        let renewed = self.files.take_renewed();
+        if !renewed.is_empty() {
+            let is = |of: &Of| matches!(of, Of::Version { id, .. } if renewed.contains(id));
+            self.drawn.pictures.outdate(is);
+            self.drawn.wanted.clear();
+        }
         let of = match (&self.place, self.files.page()) {
-            (Some(place), Some(Page::File(path))) => Some((place.clone(), path.clone())),
+            (Some(place), Some(page)) => Some((place.clone(), page.clone())),
             _ => None,
         };
         if self.drawn.of != of {
@@ -111,13 +132,17 @@ impl Hub {
             self.drawn.wanted.clear();
             drop_images(self.drawn.pictures.clear(), cx);
         }
-        if let Some((Kind::Markdown, doc)) = self.files.undrawn() {
-            self.read_text(doc, cx);
+        match self.files.undrawn() {
+            Some((Kind::Markdown, doc)) => self.read_text(doc, cx),
+            Some((Kind::Table, doc)) => self.read_table(doc, cx),
+            // An SVG is drawn as the pictures are.
+            _ => {}
         }
-        if let (Some(doc), Some((_, path))) = (self.files.svg().cloned(), &self.drawn.of) {
-            self.drawn.pictures.came(path, Some(Source::Svg(Arc::clone(&doc))));
+        if let (Some(doc), Some((_, Page::File(path)))) = (self.files.svg().cloned(), &self.drawn.of) {
+            let of = Of::Path(path.clone());
+            self.drawn.pictures.came(&of, Some(Source::Svg(Arc::clone(&doc))), 0);
             // It may be the same again, which is not drawn twice.
-            let end = self.drawn.pictures.end(path).filter(|_| !self.files.is_drawn());
+            let end = self.drawn.pictures.end(&of).filter(|_| !self.files.is_drawn());
             if let Some(why) = end {
                 self.files.svg_drawn(path, &doc, why);
             }
@@ -137,7 +162,7 @@ impl Hub {
                 };
                 files.drawn(&doc, drawn.map(Some));
                 // What it names may be another picture by now.
-                hub.drawn.pictures.outdate();
+                hub.drawn.pictures.outdate(|_| true);
                 hub.drawn.wanted.clear();
                 hub.settle(cx);
                 cx.notify();
@@ -154,6 +179,32 @@ impl Hub {
             });
         })
         .detach();
+    }
+
+    fn read_table(&mut self, doc: Arc<Doc>, cx: &mut Context<Self>) {
+        let place = self.place.clone();
+        let name = match self.files.page() {
+            Some(Page::File(path)) => path.clone(),
+            _ => return,
+        };
+        cx.spawn(async move |hub, cx| {
+            let of = Arc::clone(&doc);
+            let read = move || Table::read(of.whole(), separator(&name, of.whole()), of.more);
+            let table = cx.background_executor().spawn(async move { Arc::new(read()) }).await;
+            let _ = hub.update(cx, |hub, cx| {
+                if let Some(files) = hub.files_of(place.as_ref()) {
+                    files.tabled(&doc, table);
+                    hub.settle(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Changes what is known of the table on the page, in the frame that draws it.
+    pub(in crate::ui::files) fn lay_out_table<R>(&mut self, act: impl FnOnce(&mut TableView) -> R) -> R {
+        act(&mut self.files.shown.table)
     }
 
     /// The files of `place`, which may not be the current one any more.
@@ -190,9 +241,9 @@ impl Hub {
                 let old = hub.drawn.pictures.made(&job, made);
                 drop_images(old, cx);
                 if let Some(files) = hub.files_of(place.as_ref()) {
-                    files.pictured(&job.path);
-                    if let Some(doc) = job.doc() {
-                        files.svg_drawn(&job.path, doc, why);
+                    files.pictured(&job.of);
+                    if let (Some(doc), Of::Path(path)) = (job.doc(), &job.of) {
+                        files.svg_drawn(path, doc, why);
                     }
                 }
                 hub.settle(cx);

@@ -394,6 +394,11 @@ impl Document for UiState {
                 // Up to alpha 7 a file was always shown as its code.
                 apply: Ok,
             },
+            Migration {
+                from: 4,
+                // Version 4 had no tables to keep as code.
+                apply: Ok,
+            },
         ],
     };
 

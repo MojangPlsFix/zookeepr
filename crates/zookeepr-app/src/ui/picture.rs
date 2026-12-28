@@ -89,6 +89,8 @@ pub struct Made {
     pub size: (f32, f32),
     /// Its lines would be lost on the page.
     pub ground: bool,
+    /// It has more pictures, which [`crate::ui::animation`] plays.
+    pub moves: bool,
 }
 
 /// The first picture of a picture file, whoever wrote it; `None` when it is none or beyond the limits. It takes its time.
@@ -122,6 +124,7 @@ pub fn decode_to(file: &[u8], width: u32) -> Option<Made> {
         size: (wide as f32, high as f32),
         ground: crate::svg::lost(&on_black),
         image: render(pixels),
+        moves: crate::ui::animation::moves(file),
     })
 }
 
@@ -132,6 +135,7 @@ pub fn drawn(drawing: crate::svg::Drawing) -> Option<Made> {
         image: Arc::new(RenderImage::new([Frame::new(pixels)])),
         size: drawing.size,
         ground: drawing.ground,
+        moves: false,
     })
 }
 

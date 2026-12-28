@@ -364,12 +364,15 @@ impl<'a> Shaper<'a> {
         for (width, height, picture, shown) in row.drain(..) {
             let bounds = rect(x, place.y + high - height, width, height);
             match shown {
-                Some(Shown::Ready { image, ground, .. }) => {
+                Some(Shown::Ready {
+                    image, ground, moving, ..
+                }) => {
                     self.ready += 1;
                     let inset = px(if ground { self.px(look::GROUND) } else { 0.0 });
                     laid.pictures.push(Placed {
                         bounds: bounds.extend(gpui::Edges::all(-inset)),
                         image,
+                        moving,
                         ground: ground.then_some(bounds),
                         link: picture.link,
                         #[cfg(feature = "ui-test")]

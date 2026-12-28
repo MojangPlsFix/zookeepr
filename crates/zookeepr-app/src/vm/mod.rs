@@ -5,6 +5,7 @@
 pub mod a11y;
 pub mod about;
 pub mod agents;
+pub mod ansi;
 pub mod app_asks;
 pub mod ask;
 pub mod attach_plan;
@@ -84,6 +85,7 @@ pub mod status;
 pub mod status_pace;
 pub mod stray;
 pub mod syntax;
+pub mod table;
 pub mod tabs;
 pub mod terminal_input;
 pub mod text_edit;

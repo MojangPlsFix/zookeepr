@@ -1,13 +1,15 @@
 //! A file that is shown as what its code is for: a Markdown text, or the drawing of an SVG. The text is laid out and painted by
 //! [`markdown`]; here is what the pointer and the keys do to it, and where its links lead.
 
-use gpui::{Anchor, AnyView, Modifiers, anchored, deferred, point};
+use gpui::{Anchor, AnyView, HitboxBehavior, Modifiers, anchored, deferred, point};
 
 use super::*;
 use crate::svg::Fit;
+use crate::ui::animation;
 use crate::ui::files::pictures::Want;
 use crate::ui::markdown::{self, Drawing, GROUND, Scene, Shown, Sizes, Under};
 use crate::ui::tabs::link_tooltip;
+use crate::vm::files::compare::Of;
 use crate::vm::files::goes::{self, Goes};
 use crate::vm::links;
 use crate::vm::markdown::view::View;
@@ -72,6 +74,9 @@ impl FilesPage {
 
     /// The line of the source under the pointer, else of the first block in sight.
     pub(super) fn text_line(&self, cx: &App) -> u32 {
+        if self.look(cx) == Look::Table {
+            return self.hub.read(cx).files().shown.table.line();
+        }
         let text = &self.hub.read(cx).files().shown.text;
         let under = self.pointer.and_then(|at| self.under(at));
         let block = under.and_then(|under| text.page().blocks.get(under.pos.block));
@@ -157,9 +162,9 @@ impl FilesPage {
         });
         let want = |(src, wide): &(std::sync::Arc<str>, Option<f32>)| {
             let width = wide.map(|wide| Want::Width((wide * device).round().max(1.0) as u32));
-            Some((goes::picture(src, &path)?, width.unwrap_or(own)))
+            Some((Of::Path(goes::picture(src, &path)?), width.unwrap_or(own)))
         };
-        let wanted: Vec<(String, Want)> = scene.wanted.iter().filter_map(want).collect();
+        let wanted: Vec<(Of, Want)> = scene.wanted.iter().filter_map(want).collect();
         self.hub.update(cx, |hub, cx| hub.want_pictures(wanted, cx));
         self.reading.scene = Rc::new(scene);
         let hand = hovered.is_some_and(|link| match self.goes(link, cx) {
@@ -191,16 +196,23 @@ impl FilesPage {
 
     fn text_canvas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (scroll, scene, page) = (self.scroll.clone(), Rc::clone(&self.reading.scene), cx.entity());
+        let movers = Rc::clone(&scene);
         canvas(
-            move |bounds, _, _| {
+            move |bounds, window, _| {
                 let now = scroll.0.get();
                 scroll.0.set(Scrolling {
                     viewport: bounds,
                     ..now
                 });
+                // Where a click stops and starts a picture.
+                let at = |(moving, place)| (moving, window.insert_hitbox(place, HitboxBehavior::Normal));
+                movers.moving(bounds).map(at).collect::<Vec<_>>()
             },
-            move |bounds, (), window, cx| {
+            move |bounds, movers, window, cx| {
                 scene.paint(bounds, window, cx);
+                for (moving, hitbox) in &movers {
+                    animation::clicks(moving, hitbox, window, cx);
+                }
                 // Heard in the whole window: the pointer may leave the text with the button down.
                 let (moved, up, left) = (page.clone(), page.clone(), page);
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -272,9 +284,12 @@ impl FilesPage {
             let around = 2.0 * (look::PADDING + if ground { markdown::look::GROUND } else { 0.0 });
             ((width - around).max(1.0), (height - around).max(1.0))
         };
-        let shown = self.hub.read(cx).shown_picture(&path);
+        let of = Of::Path(path);
+        let shown = self.hub.read(cx).shown_picture(&of);
         let (want, drawn) = match shown {
-            Shown::Ready { image, size, ground } => {
+            Shown::Ready {
+                image, size, ground, ..
+            } => {
                 let (wide, high) = room(ground);
                 let part = (wide / size.0).min(high / size.1).min(1.0);
                 let (wide, high) = (size.0 * part, size.1 * part);
@@ -291,7 +306,7 @@ impl FilesPage {
                 (Want::Own(fit), None)
             }
         };
-        self.hub.update(cx, |hub, cx| hub.want_pictures(vec![(path, want)], cx));
+        self.hub.update(cx, |hub, cx| hub.want_pictures(vec![(of, want)], cx));
         let drawn = drawn.map(|(image, wide, high, ground)| {
             let picture = ui_id(img(image).w(px(wide)).h(px(high)), "page.picture");
             let frame = div().when(ground, |d| {
@@ -395,6 +410,9 @@ impl FilesPage {
     }
 
     pub(super) fn scroll_text(&mut self, x: f32, y: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.look(cx) == Look::Table {
+            return self.scroll_table(x, y, cx);
+        }
         let wide = self.reading.scene.wide(f32::from(at.y - self.scroll.viewport().top()));
         self.text(cx, |text| {
             text.scroll_by(-y);
@@ -407,6 +425,9 @@ impl FilesPage {
     // The keys.
 
     pub(super) fn reading_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.look(cx) == Look::Table {
+            return self.table_key(event, window, cx);
+        }
         let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
         let line = STEP_LINES * markdown::look::LINE * self.measure.map_or(1.0, |m| m.font / TERMINAL_FONT_PX);
         let aside = |by: f32, this: &Self, cx: &mut Context<Self>| {

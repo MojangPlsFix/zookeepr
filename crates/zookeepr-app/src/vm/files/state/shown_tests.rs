@@ -1,7 +1,9 @@
 use serde_json::json;
 
 use super::*;
+use crate::vm::files::ask::Call;
 use crate::vm::files::comments::Anchor;
+use crate::vm::files::compare::Of;
 use crate::vm::files::reply::{Content, Reply};
 use crate::vm::files::state::{Showing, Status};
 
@@ -183,19 +185,20 @@ fn a_heading_is_gone_to_once_the_text_is_there() {
 fn a_picture_is_asked_for_once() {
     let mut files = reading("a.md", "![x](x.png)\n");
     files.take_asks();
-    files.want_picture("x.png");
-    files.want_picture("x.png");
+    let x = Of::Path("x.png".into());
+    files.want_picture(&x);
+    files.want_picture(&x);
     let asks = files.take_asks();
     assert_eq!(asks.len(), 1);
     assert_eq!(
         asks[0].params(),
         json!({ "worktree": "w", "path": "x.png", "own": true })
     );
-    assert!(files.waits_for_picture("x.png") && files.pictured("x.png") && !files.pictured("x.png"));
-    files.want_picture("x.png");
+    assert!(files.waits_for_picture(&x) && files.pictured(&x) && !files.pictured(&x));
+    files.want_picture(&x);
     files.set_live(false, 0);
-    assert!(!files.waits_for_picture("x.png"));
-    files.want_picture("x.png");
+    assert!(!files.waits_for_picture(&x));
+    files.want_picture(&x);
     assert!(files.take_asks().is_empty());
 }
 
@@ -225,4 +228,65 @@ fn a_drawing_ends_for_the_file_that_waits_for_it() {
     files.drawn(&old, Err("it is broken".into()));
     assert_eq!(files.undrawable(), None, "that was of the other file");
     assert!(draw(&mut files) && files.is_drawn());
+}
+
+/// A file with a terminal's colour codes is its lines without them; turned, it is what was written. A line that is named
+/// shows in the colours, and a comment quotes the file.
+#[test]
+fn a_text_with_colour_codes_is_read_without_them() {
+    let text = "plain\n\u{1b}[31mred\u{1b}[0m\nlast\n";
+    let mut files = Files::new("w", []);
+    files.set_status(
+        Status {
+            git: true,
+            comments: true,
+            ..Status::default()
+        },
+        0,
+    );
+    files.set_live(true, 0);
+    files.open_file("build.log", None, 0);
+    files.show(SHOWN, 0);
+    let asks = files.take_asks();
+    let read = asks
+        .iter()
+        .find(|ask| matches!(ask.call, Call::Read(_)))
+        .expect("asked");
+    let answer = json!({ "kind": "text", "text": text, "size": text.len() });
+    let reply = Reply::of(read, Ok(answer));
+    files.answer(read, reply, 0);
+
+    let line = |files: &Files| {
+        let doc = files.view().and_then(|view| view.blocks[0].doc.clone()).expect("read");
+        doc.text(1).to_owned()
+    };
+    assert_eq!(
+        (files.kind(), files.look(), line(&files).as_str()),
+        (Some(Kind::Log), Look::Code, "red")
+    );
+    assert!(!files.shows_code() && files.turns() && files.undrawn().is_none());
+
+    files.open_file("build.log", Some(2), 0);
+    assert_eq!(line(&files), "red", "a line that is named is in the colours");
+
+    assert!(files.comment_here());
+    let on = files.comments.open().map(|open| open.anchor.first);
+    assert_eq!((on, line(&files).as_str()), (Some(2), "red"));
+    files.write("why");
+    files.take_asks();
+    assert!(files.save_writing());
+    let quoted = files.take_asks().into_iter().find_map(|ask| match ask.call {
+        Call::AddComment { quote, .. } => Some(quote.code),
+        _ => None,
+    });
+    assert_eq!(
+        quoted,
+        Some(vec!["\u{1b}[31mred\u{1b}[0m".to_owned()]),
+        "as the file has it"
+    );
+
+    files.turn_look();
+    assert!(files.shows_code());
+    assert_eq!(line(&files), "\u{1b}[31mred\u{1b}[0m");
+    assert_eq!(files.as_code(), [Kind::Log]);
 }

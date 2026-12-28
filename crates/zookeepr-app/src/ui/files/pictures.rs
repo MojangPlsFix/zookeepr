@@ -1,5 +1,5 @@
-//! The pictures of the file on the page: an SVG itself, and those a Markdown text names. Each is made as wide as it is drawn,
-//! one at a time on a background thread, and made anew when that changed for good.
+//! The pictures of the page: an SVG itself, those a Markdown text names, and the sides of changed ones. Each is made as
+//! wide as it is drawn, one at a time on a background thread, and made anew when that changed for good.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,6 +9,7 @@ use gpui::RenderImage;
 use crate::svg::Fit;
 use crate::ui::markdown::Shown;
 use crate::ui::picture::{self, Made};
+use crate::vm::files::compare::Of;
 use crate::vm::files::doc::Doc;
 
 /// What the pictures out of sight may take of the memory, in bytes.
@@ -31,6 +32,8 @@ pub(super) enum Want {
 
 struct Entry {
     source: Option<Source>,
+    /// The bytes of its file, where it is told.
+    bytes: u64,
     made: Option<Made>,
     /// What it was made for, or could not be.
     done: Option<Want>,
@@ -44,14 +47,14 @@ struct Entry {
 
 /// A picture to be made: [`Job::run`] on a background thread, then [`Pictures::made`].
 pub(super) struct Job {
-    pub(super) path: String,
+    pub(super) of: Of,
     source: Source,
     want: Want,
 }
 
 #[derive(Default)]
 pub(super) struct Pictures {
-    entries: HashMap<String, Entry>,
+    entries: HashMap<Of, Entry>,
     busy: bool,
 }
 
@@ -124,27 +127,41 @@ impl Entry {
 }
 
 impl Pictures {
-    /// What there is of the picture at `path`.
-    pub(super) fn shown(&self, path: &str) -> Shown {
-        match self.entries.get(path) {
-            Some(Entry { made: Some(made), .. }) => Shown::Ready {
+    /// The bytes of the file of the picture `of`, 0 while it is not here.
+    pub(super) fn bytes(&self, of: &Of) -> u64 {
+        self.entries.get(of).map_or(0, |entry| entry.bytes)
+    }
+
+    /// What there is of the picture `of`.
+    pub(super) fn shown(&self, of: &Of) -> Shown {
+        match self.entries.get(of) {
+            Some(Entry {
+                made: Some(made),
+                source,
+                ..
+            }) => Shown::Ready {
                 image: Arc::clone(&made.image),
                 size: made.size,
                 ground: made.ground,
+                moving: match source {
+                    Some(Source::File(file)) if made.moves => Some(Arc::clone(file)),
+                    _ => None,
+                },
             },
             Some(Entry { failed: Some(_), .. }) => Shown::Missing,
             _ => Shown::Waiting,
         }
     }
 
-    /// The pictures in sight and how they are wanted. The paths returned are to be asked of the core, and the pictures are
-    /// not needed any more.
-    pub(super) fn want(&mut self, wanted: Vec<(String, Want)>) -> (Vec<String>, Vec<Arc<RenderImage>>) {
+    /// The pictures in sight and how they are wanted. Those returned are to be asked of the core, and the images are not
+    /// needed any more.
+    pub(super) fn want(&mut self, wanted: Vec<(Of, Want)>) -> (Vec<Of>, Vec<Arc<RenderImage>>) {
         self.entries.values_mut().for_each(|entry| entry.seen = false);
         let mut asks = Vec::new();
-        for (path, want) in wanted {
-            let entry = self.entries.entry(path.clone()).or_insert_with(|| Entry {
+        for (of, want) in wanted {
+            let entry = self.entries.entry(of.clone()).or_insert_with(|| Entry {
                 source: None,
+                bytes: 0,
                 made: None,
                 done: None,
                 failed: None,
@@ -154,7 +171,7 @@ impl Pictures {
             });
             (entry.want, entry.seen) = (want, true);
             if entry.stale {
-                asks.push(path);
+                asks.push(of);
             }
         }
         let kept: usize = self.entries.values().map(Entry::size).sum();
@@ -170,29 +187,31 @@ impl Pictures {
         (asks, gone)
     }
 
-    /// What the picture at `path` is made of; `None` when there is none. True when it is to be made of that.
-    pub(super) fn came(&mut self, path: &str, source: Option<Source>) -> bool {
-        let Some(entry) = self.entries.get_mut(path) else {
+    /// What the picture `of` is made of, whose file has `bytes`; `None` when there is none. True when it is to be made of
+    /// that anew; in another size alone it is made when that settled.
+    pub(super) fn came(&mut self, of: &Of, source: Option<Source>, bytes: u64) -> bool {
+        let Some(entry) = self.entries.get_mut(of) else {
             return false;
         };
-        entry.stale = false;
+        (entry.stale, entry.bytes) = (false, bytes);
         if entry.source.is_none() || entry.source != source {
             entry.failed = source.is_none().then(String::new);
             entry.source = source;
             entry.done = None;
         }
-        entry.is_due()
+        entry.done.is_none() && entry.is_due()
     }
 
-    /// How it went with the picture at `path` as it is now, once it was made: why it could not be.
-    pub(super) fn end(&self, path: &str) -> Option<Option<String>> {
-        let entry = self.entries.get(path)?;
+    /// How it went with the picture `of` as it is now, once it was made: why it could not be.
+    pub(super) fn end(&self, of: &Of) -> Option<Option<String>> {
+        let entry = self.entries.get(of)?;
         entry.done.map(|_| entry.failed.clone())
     }
 
-    /// The file on the page changed: its pictures may have, too.
-    pub(super) fn outdate(&mut self) {
-        self.entries.values_mut().for_each(|entry| entry.stale = true);
+    /// The pictures `those` says may be others now.
+    pub(super) fn outdate(&mut self, those: impl Fn(&Of) -> bool) {
+        let mut found = self.entries.iter_mut().filter(|(of, _)| those(of));
+        found.by_ref().for_each(|(_, entry)| entry.stale = true);
     }
 
     /// Another file: the pictures that are not needed any more.
@@ -209,10 +228,10 @@ impl Pictures {
         }
         let due =
             |entry: &Entry| entry.seen && entry.is_due() && (settled || entry.made.is_none() || entry.done.is_none());
-        let (path, entry) = self.entries.iter().find(|(_, entry)| due(entry))?;
+        let (of, entry) = self.entries.iter().find(|(_, entry)| due(entry))?;
         self.busy = true;
         Some(Job {
-            path: path.clone(),
+            of: of.clone(),
             source: entry.source.clone()?,
             want: entry.want,
         })
@@ -232,7 +251,7 @@ impl Pictures {
         self.busy = false;
         let entry = self
             .entries
-            .get_mut(&job.path)
+            .get_mut(&job.of)
             .filter(|entry| entry.source.as_ref() == Some(&job.source));
         let Some(entry) = entry else {
             return made.ok().map(|made| made.image);

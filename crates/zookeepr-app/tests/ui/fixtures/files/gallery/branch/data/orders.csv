@@ -1,0 +1,55 @@
+﻿Order;Date;Customer;City;Items;Total €;Note
+1001;2026-11-01;Ada Lovelace;London;1;12,50;
+1002;2026-11-02;Grace Hopper;New York;8;149,85;"Gift wrap; deliver Monday"
+1003;2026-11-03;Alan Turing;Wilmslow;2;287,20;
+1004;2026-11-04;Emmy Noether;Göttingen;9;424,55;"Called twice.
+Wants the invoice by mail"
+1005;2026-11-05;Konrad Zuse;Berlin;3;561,90;
+1006;2026-11-06;Margaret Hamilton;Boston;10;699,25;A very long note that goes on about the packaging, the courier and the way the door bell does not work
+1007;2026-11-07;Katherine Johnson;Hampton;4;836,60;
+1008;2026-11-08;Edsger Dijkstra;Nuenen;11;973,95;
+1009;2026-11-09;Ada Lovelace;London;5;1.111,30;
+1010;2026-11-10;Grace Hopper;New York;12;1.248,65;"Gift wrap; deliver Monday"
+1011;2026-11-11;Alan Turing;Wilmslow;6;1.386,00;
+1012;2026-11-12;Emmy Noether;Göttingen;13;1.523,35;"Called twice.
+Wants the invoice by mail"
+1013;2026-11-13;Konrad Zuse;Berlin;7;1.660,70;
+1014;2026-11-14;Margaret Hamilton;Boston;1;1.798,05;A very long note that goes on about the packaging, the courier and the way the door bell does not work
+1015;2026-11-15;Katherine Johnson;Hampton;8;1.935,40;
+1016;2026-11-16;Edsger Dijkstra;Nuenen;2;72,75;
+1017;2026-11-17;Ada Lovelace;London;9;210,10;
+1018;2026-11-18;Grace Hopper;New York;3;347,45;"Gift wrap; deliver Monday"
+1019;2026-11-19;Alan Turing;Wilmslow;10;484,80;
+1020;2026-11-20;Emmy Noether;Göttingen;4;622,15;"Called twice.
+Wants the invoice by mail"
+1021;2026-11-21;Konrad Zuse;Berlin;11;759,50;
+1022;2026-11-22;Margaret Hamilton;Boston;5;896,85;A very long note that goes on about the packaging, the courier and the way the door bell does not work
+1023;2026-11-23;Katherine Johnson;Hampton;12;1.034,20;
+1024;2026-11-24;Edsger Dijkstra;Nuenen;6;1.171,55;
+1025;2026-11-25;Ada Lovelace;London;13;1.308,90;
+1026;2026-11-26;Grace Hopper;New York;7;1.446,25;"Gift wrap; deliver Monday"
+1027;2026-11-27;Alan Turing;Wilmslow;1;1.583,60;
+1028;2026-11-28;Emmy Noether;Göttingen;8;1.720,95;"Called twice.
+Wants the invoice by mail"
+1029;2026-11-01;Konrad Zuse;Berlin;2;1.858,30;
+1030;2026-11-02;Margaret Hamilton;Boston;9;1.995,65;A very long note that goes on about the packaging, the courier and the way the door bell does not work
+1031;2026-11-03;Katherine Johnson;Hampton;3;133,00;
+1032;2026-12-04;Edsger Dijkstra;Nuenen;10;270,35;
+1033;2026-12-05;Ada Lovelace;London;4;407,70;
+1034;2026-12-06;Grace Hopper;New York;11;545,05;"Gift wrap; deliver Monday"
+1035;2026-12-07;Alan Turing;Wilmslow;5;682,40;
+1036;2026-12-08;Emmy Noether;Göttingen;12;819,75;"Called twice.
+Wants the invoice by mail"
+1037;2026-12-09;Konrad Zuse;Berlin;6;957,10;
+1038;2026-12-10;Margaret Hamilton;Boston;13;1.094,45;A very long note that goes on about the packaging, the courier and the way the door bell does not work
+1039;2026-12-11;Katherine Johnson;Hampton;7;1.231,80;
+1040;2026-12-12;Edsger Dijkstra;Nuenen;1;1.369,15;
+1041;2026-12-13;Ada Lovelace;London;8;1.506,50;
+1042;2026-12-14;Grace Hopper;New York;2;1.643,85;"Gift wrap; deliver Monday"
+1043;2026-12-15;Alan Turing;Wilmslow;9;1.781,20;
+1044;2026-12-16;Emmy Noether;Göttingen;3;1.918,55;"Called twice.
+Wants the invoice by mail"
+1045;2026-12-17;Konrad Zuse;Berlin;10;55,90;
+1046;2026-12-18;Margaret Hamilton;Boston;4;193,25;A very long note that goes on about the packaging, the courier and the way the door bell does not work
+1047;2026-12-19;Katherine Johnson;Hampton;11;330,60;
+1048;2026-12-20;Edsger Dijkstra;Nuenen;5;467,95;

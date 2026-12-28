@@ -35,6 +35,7 @@ pub(super) struct Boxed {
 pub(super) struct Placed {
     pub(super) bounds: Bounds<Pixels>,
     pub(super) image: Arc<RenderImage>,
+    pub(super) moving: Option<Arc<[u8]>>,
     pub(super) ground: Option<Bounds<Pixels>>,
     pub(super) link: Option<u32>,
     #[cfg(feature = "ui-test")]
