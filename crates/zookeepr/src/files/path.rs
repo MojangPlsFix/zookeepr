@@ -240,6 +240,8 @@ mod tests {
             ("a/b", &[("a/b", "../d/./e")], Some("d/e")),
             ("a/b", &[("a", "c"), ("c", "x/y"), ("x/y/b", "../z")], Some("x/z")),
             ("a/b", &[("a", "c/../d")], Some("d/b")),
+            ("a/b", &[("a", "./c")], Some("c/b")),
+            ("a/b", &[("a", "nul")], Some("nul/b")),
             ("a/b", &[("a", "..")], None),
             ("a/b", &[("a/b", "../../x")], None),
             ("a/b", &[("a", "c/../../d")], None),
@@ -252,5 +254,17 @@ mod tests {
         assert!(Way::new(false, "../x").is_err());
         let mut windows = Way::new(true, "a").unwrap();
         assert!(windows.step().unwrap() && windows.follow(Path::new("nul")).is_err());
+        let mut windows = Way::new(true, "a").unwrap();
+        assert!(windows.step().unwrap() && windows.follow(Path::new("b")).is_ok());
+    }
+
+    #[test]
+    fn as_many_links_as_that_are_followed_and_no_more() {
+        let chain: Vec<(String, String)> = (0..=LINKS_MAX)
+            .map(|n| (format!("l{n}"), format!("l{}", n + 1)))
+            .collect();
+        let chain: Vec<(&str, &str)> = chain.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(way("l1", &chain), Some(format!("l{}", LINKS_MAX + 1)));
+        assert_eq!(way("l0", &chain), None);
     }
 }

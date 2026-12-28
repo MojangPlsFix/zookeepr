@@ -207,6 +207,11 @@ fn markdown_row(page: bool) -> (Vec<Frame>, usize) {
     let (x, y) = area.center();
     let dy = if page { -area.h } else { -60.0 };
     move_to(&mut app.driver, (x, y));
+    // To the code and back: nothing of the text is laid out.
+    app.driver.keys("v").frame();
+    let turned = Instant::now();
+    app.driver.keys("v").frame();
+    println!("its first frame, laid out and drawn: {:.1} ms", ms(turned.elapsed()));
     let first = |app: &mut App| {
         app.read(|r, cx| {
             let text = &r.files_hub().read(cx).files().shown.text;
