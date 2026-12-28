@@ -33,7 +33,7 @@ impl Driver {
             .and_then(|tabs| tabs.iter().find(|t| t["id"] == like.as_str()))
             .map(|t| t["cwd"].clone())
             .unwrap_or_else(|| panic!("FakeCore: no terminal {like} listed: {listed}"));
-        let dir = test_home(false);
+        let dir = test_home();
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
         let mut bytes = Vec::new();
         for (state, msg) in reports {

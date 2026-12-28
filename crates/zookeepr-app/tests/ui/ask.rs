@@ -235,7 +235,7 @@ fn nothing_a_server_sends_touches_the_question() {
     wait_title(&mut app, "Build box asks:");
     app.driver.type_text("half");
     let work = crate::conn::add_work_project(&core.env());
-    let asked = core.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]);
+    let asked = app.cli(&core, &["terminal", "new", "--focus", "--cwd", &work]);
     let other = asked["id"].as_str().expect("an id").to_owned();
     app.wait("the mark", |a| a.read(|r, _| r.is_marked(0, &other)));
     let round = json!([{"harness": "claude", "round": 1, "name": "Claude Code", "phase": "asking", "sessions": 1}]);
@@ -296,7 +296,7 @@ fn a_command_takes_no_key_of_a_password() {
     app.wait("the question", |a| title(a).is_some());
     app.driver.type_text("hun");
     let work = crate::conn::add_work_project(&core.env());
-    let made = core.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]);
+    let made = app.cli(&core, &["terminal", "new", "--focus", "--cwd", &work]);
     let other = made["id"].as_str().expect("an id").to_owned();
     app.wait("the mark", |a| a.read(|r, _| r.is_marked(0, &other)));
     app.driver.type_text("ter").advance(std::time::Duration::from_secs(2));

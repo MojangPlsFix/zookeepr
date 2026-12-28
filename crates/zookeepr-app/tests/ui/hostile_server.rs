@@ -69,7 +69,7 @@ fn a_server_takes_the_focus_only_while_it_is_selected() {
     app.new_tab_and_run("echo mine", "mine");
     app.driver.advance(std::time::Duration::from_secs(2));
     let before = shown(&mut app);
-    let asked = server.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]);
+    let asked = app.cli(&server, &["terminal", "new", "--focus", "--cwd", &work]);
     assert_eq!(asked["focused"], true, "the app was asked");
     let tab = asked["id"].as_str().expect("an id").to_owned();
     app.wait("the mark", |a| a.read(|r, _| r.is_marked(1, &tab)));
@@ -209,15 +209,6 @@ fn a_flood_of_a_server_leaves_the_window_its_turns() {
     });
 }
 
-/// `zookeepr` of the server's core, while the window goes on: what it answers.
-fn asked_by(app: &mut App, server: &Home, args: &[&str]) -> Value {
-    std::thread::scope(|scope| {
-        let asked = scope.spawn(|| server.cli(args, &[]));
-        app.wait("the server's answer", |_| asked.is_finished());
-        asked.join().expect("the command")
-    })
-}
-
 /// AC-SSH-74: a `--focus` of a server is answered the same whatever the user does, so it cannot tell when he types or
 /// what is open; and it takes the place of nothing of this computer that waits for him to stop.
 #[test]
@@ -231,7 +222,7 @@ fn a_server_learns_nothing_from_a_focus_and_replaces_no_local_one() {
     app.driver.advance(std::time::Duration::from_secs(2));
     let args = ["terminal", "new", "--focus", "--cwd", &work];
     let answer = |app: &mut App| {
-        let made = asked_by(app, &server, &args);
+        let made = app.cli(&server, &args);
         (made["focused"].clone(), made["focus"].clone())
     };
     let idle = answer(&mut app);
@@ -268,7 +259,7 @@ fn a_server_is_not_told_what_he_reads() {
     });
     let open_file = |app: &mut App, name: &str, focus: &[&str]| {
         let args = ["files", "open", name, "--worktree", &work];
-        asked_by(app, &server, &[&args, focus].concat())
+        app.cli(&server, &[&args, focus].concat())
     };
     let shown = open_file(&mut app, "a.txt", &["--focus"]);
     app.wait("the page", |a| a.read(|r, _| r.files_page_shown()));

@@ -232,7 +232,7 @@ impl Home {
     }
 
     fn beside_turn() -> Home {
-        let root = test_home(false);
+        let root = test_home();
         std::fs::create_dir_all(root.join("fakehome")).expect("home");
         Home {
             root,
@@ -524,6 +524,16 @@ impl App {
     pub(crate) fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
         let root = self.root.clone();
         self.driver.cx.update(|cx| f(root.read(cx), cx))
+    }
+
+    /// [`Home::cli`] while the app goes on: a command that asks the app for something (`--focus`) waits for its answer, two
+    /// seconds long when nobody runs it.
+    pub(crate) fn cli(&mut self, home: &Home, args: &[&str]) -> serde_json::Value {
+        std::thread::scope(|scope| {
+            let asked = scope.spawn(|| home.cli(args, &[]));
+            self.wait("the command's answer", |_| asked.is_finished());
+            asked.join().unwrap_or_else(|why| std::panic::resume_unwind(why))
+        })
     }
 
     /// Draws frames and lets the reader threads deliver until `done` holds.

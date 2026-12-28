@@ -62,12 +62,10 @@ fn zookeepr(dir: &Path) -> Launch {
         ("zookeepr", script)
     };
     let program = dir.join(file);
-    std::fs::write(&program, text).expect("the stand-in");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
+    crate::harness::script(&program, &text);
+    #[cfg(windows)]
+    std::fs::write(&program, text).expect("the stand-in");
     Launch {
         program,
         args: Vec::new(),
@@ -109,7 +107,7 @@ impl App {
             },
         });
         app_config.set_ssh_hosts(Arc::new(|| ["build", "web-1", "web-2"].map(str::to_owned).to_vec()));
-        let home = crate::harness::test_home(true);
+        let home = crate::harness::test_home();
         let native = zookeepr(&home);
         let envs = app_config.environments(native);
         let backend = match std::env::var_os(PICTURES) {

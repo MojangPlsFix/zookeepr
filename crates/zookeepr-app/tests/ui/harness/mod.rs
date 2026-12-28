@@ -27,6 +27,7 @@ pub mod usage_fixture;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 pub use render::Backend;
@@ -64,23 +65,55 @@ pub fn test_bin(name: &str) -> PathBuf {
     path
 }
 
-/// The `zookeepr` binary under test.
+/// The `zookeepr` binary under test. On Unix it lies beside the homes in a folder named after its build, as an installed one
+/// does: every core then starts from a second name for it and not from a copy of 20 MB that it reads, writes and syncs.
 pub fn zookeepr_bin() -> PathBuf {
-    test_bin("zookeepr")
+    static NAMED: LazyLock<PathBuf> = LazyLock::new(|| {
+        let bin = test_bin("zookeepr");
+        if cfg!(windows) {
+            return bin;
+        }
+        let said = std::process::Command::new(&bin).arg("--version").output();
+        let said = said.unwrap_or_else(|e| panic!("{}: {e}", bin.display()));
+        let build = String::from_utf8_lossy(&said.stdout).trim().replace("zookeepr ", "");
+        let dir = test_home().join(build.replace('+', "-"));
+        let named = dir.join("zookeepr");
+        std::fs::create_dir(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
+        // By another process, as [`script`].
+        let copied = std::process::Command::new("cp").args([&bin, &named]).status();
+        assert!(copied.is_ok_and(|status| status.success()), "copy {}", bin.display());
+        named
+    });
+    NAMED.clone()
+}
+
+/// The program `path` with `text`, for a test that starts it. Another process writes it: a file this one has open for
+/// writing goes on to every program another case starts at that moment, and Linux starts no file that is open so (`Text file
+/// busy`).
+#[cfg(unix)]
+pub fn script(path: &Path, text: &str) {
+    use std::io::Write as _;
+    let mut shell = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"cat >"$0" && chmod 755 "$0""#])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+    let written = shell.stdin.take().map(|mut stdin| stdin.write_all(text.as_bytes()));
+    let ended = shell.wait();
+    assert!(
+        written.is_some_and(|written| written.is_ok()) && ended.is_ok_and(|status| status.success()),
+        "write {}",
+        path.display()
+    );
 }
 
 /// A new home for a real core: one of the testkit's instance roots, owned by this process. The first call prunes
-/// the roots of test processes that died before cleaning up, with whatever still runs there. FakeCore homes (whose
-/// projects are their own repositories) live under `target/zk/`, on the binaries' filesystem; a home whose cases
-/// add plain folders (`conn`, `tray`) lives under `/tmp/zk` (`C:\zkt`), outside this checkout, where a folder would
-/// resolve to the workspace's own repository.
-pub fn test_home(in_checkout: bool) -> PathBuf {
-    use zookeepr_testkit::instance::{TMP_ROOTS, unique_base, unique_base_in};
-    if in_checkout {
-        unique_base(None)
-    } else {
-        unique_base_in(std::path::Path::new(TMP_ROOTS))
-    }
+/// the roots of test processes that died before cleaning up, with whatever still runs there. They lie under `/tmp/zk`
+/// (`C:\zkt`): outside this checkout, where a plain folder would resolve to the workspace's own repository, and mostly
+/// in memory, where the many synced writes of a core cost nothing.
+pub fn test_home() -> PathBuf {
+    zookeepr_testkit::instance::unique_base_in(std::path::Path::new(zookeepr_testkit::instance::TMP_ROOTS))
 }
 
 /// Removes a home after its cores were killed: on Windows a killed core still holds its files for a moment, so

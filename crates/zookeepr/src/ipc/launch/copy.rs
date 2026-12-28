@@ -151,7 +151,7 @@ pub fn ensure(layout: &Layout, version: &str, source: &Path) -> io::Result<Versi
     if let Some(copy) = published(layout, source) {
         return Ok(copy);
     }
-    let key = versions::version_key(version, &hash_file(source)?);
+    let key = exe_build(source, version)?;
     let dir = layout.core_version_dir(&key);
     let bin = dir.join(exe_name());
     let ready = |copied| VersionedCopy {

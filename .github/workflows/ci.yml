@@ -798,7 +798,8 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-      options: --init --user root
+      # /tmp in memory: the homes of some 300 cores lie there, and each syncs what it writes.
+      options: --init --user root --tmpfs /tmp:exec
     timeout-minutes: 45
     permissions:
       contents: read
