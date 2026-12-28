@@ -195,16 +195,19 @@ fn what_is_typed_into_a_comment_reaches_no_terminal() {
     let (dir, other) = (repo.dir.clone(), other.to_str().expect("UTF-8").to_owned());
     repo.home.cli(&["project", "add", "--folder", &other], &[]);
     let dir = dir.to_str().expect("UTF-8");
-    let new = |repo: &Repo, args: &[&str]| {
+    let new = |repo: &mut Repo, args: &[&str]| {
         let args: Vec<&str> = ["terminal", "new"].iter().chain(args).copied().collect();
-        repo.home.cli(&args, &[])["id"].as_str().expect("an id").to_owned()
+        repo.app.cli(&repo.home, &args)["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
     };
     let active = |a: &mut App| a.read(|r, _| r.active_tab().map(str::to_owned));
-    let far = new(&repo, &["--focus", "--cwd", &other]);
+    let far = new(&mut repo, &["--focus", "--cwd", &other]);
     repo.app.wait("the other folder's shell", |a| {
         active(a).as_deref() == Some(far.as_str())
     });
-    let near = new(&repo, &["--focus", "--cwd", dir]);
+    let near = new(&mut repo, &["--focus", "--cwd", dir]);
     repo.app
         .wait("the shell", |a| active(a).as_deref() == Some(near.as_str()));
     repo.wait("git", |a| a.read(|r, cx| r.files_hub().read(cx).files().git()));

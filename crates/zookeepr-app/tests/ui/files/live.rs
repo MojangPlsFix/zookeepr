@@ -363,8 +363,8 @@ fn a_file_is_given_to_the_agent() {
     home.fake_claude_launch("print up\nemit 7501 state=working app=claude\nwait input a.txt\nprint given\nwait input \\r\nprint sent\nwait ctl\n");
     let mut repo = Repo::start_in(home, true);
     let dir = repo.dir.to_str().expect("UTF-8").to_owned();
-    repo.home
-        .cli(&["agent", "spawn", "claude", "--focus", "--cwd", &dir], &[]);
+    repo.app
+        .cli(&repo.home, &["agent", "spawn", "claude", "--focus", "--cwd", &dir]);
     repo.app.wait("the agent", |a| {
         a.read(|r, _| r.terminals().iter().any(|t| t.status.is_some())) && a.screen().is_some_and(|s| s.contains("up"))
     });

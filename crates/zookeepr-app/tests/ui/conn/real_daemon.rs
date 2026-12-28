@@ -14,7 +14,8 @@ fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
     let mut app = App::open(&home);
     app.connected(&mut home);
     let project = home.add_project();
-    let spawned = home.cli(
+    let spawned = app.cli(
+        &home,
         &[
             "agent",
             "spawn",
@@ -23,7 +24,6 @@ fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
             "--cwd",
             project.to_str().expect("UTF-8"),
         ],
-        &[],
     );
     let id = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
     app.wait("the agent's tab showing it", |a| {
@@ -65,7 +65,7 @@ fn real_daemon_a_closed_tab_is_opened_again_and_shown() {
     app.connected(&mut home);
     let project = home.add_project();
     let cwd = project.to_str().expect("UTF-8");
-    let spawned = home.cli(&["terminal", "new", "--focus", "--cwd", cwd], &[]);
+    let spawned = app.cli(&home, &["terminal", "new", "--focus", "--cwd", cwd]);
     let id = spawned["id"].as_str().expect("terminal id").to_owned();
     let active = |a: &mut App| a.read(|r, _| r.active_tab().map(str::to_owned));
     app.wait("the new tab", |a| active(a).as_deref() == Some(id.as_str()));
@@ -105,14 +105,14 @@ fn real_daemon_keys_typed_while_a_tab_reopens_reach_only_it() {
     std::fs::create_dir_all(&other).expect("a second folder");
     let (cwd, other) = (project.to_str().expect("UTF-8"), other.to_str().expect("UTF-8"));
     home.cli(&["project", "add", "--folder", other], &[]);
-    let new_tab = |home: &Home, cwd: &str| {
-        let spawned = home.cli(&["terminal", "new", "--focus", "--cwd", cwd], &[]);
+    let new_tab = |app: &mut App, home: &Home, cwd: &str| {
+        let spawned = app.cli(home, &["terminal", "new", "--focus", "--cwd", cwd]);
         spawned["id"].as_str().expect("terminal id").to_owned()
     };
     let active = |a: &mut App| a.read(|r, _| r.active_tab().map(str::to_owned));
-    let closed = new_tab(&home, other);
+    let closed = new_tab(&mut app, &home, other);
     app.wait("the tab to close", |a| active(a).as_deref() == Some(closed.as_str()));
-    let kept = new_tab(&home, cwd);
+    let kept = new_tab(&mut app, &home, cwd);
     app.wait("the tab that stays", |a| active(a).as_deref() == Some(kept.as_str()));
     home.cli(&["terminal", "close", &closed, "--force"], &[]);
     app.driver.keys("ctrl-shift-r");
@@ -257,7 +257,7 @@ fn real_daemon_first_attach_asks_for_the_window_grid() {
     let work = add_work_project(&home.env());
     app.wait("the project's worktree", |a| a.read(has_worktree));
     let id = |made: serde_json::Value| made["id"].as_str().expect("terminal id").to_owned();
-    let shown = id(home.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]));
+    let shown = id(app.cli(&home, &["terminal", "new", "--focus", "--cwd", &work]));
     app.wait("the shown tab's paint", |a| {
         a.read(|r, cx| {
             r.active_tab() == Some(shown.as_str())
@@ -291,7 +291,8 @@ fn real_daemon_agent_glyph_follows_blocked_working_done_seen() {
     let mut app = App::open(&home);
     app.connected(&mut home);
     let project = home.add_project();
-    let spawned = home.cli(
+    let spawned = app.cli(
+        &home,
         &[
             "agent",
             "spawn",
@@ -300,7 +301,6 @@ fn real_daemon_agent_glyph_follows_blocked_working_done_seen() {
             "--cwd",
             project.to_str().expect("UTF-8"),
         ],
-        &[],
     );
     let id = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
     // The status pacing (a glyph shows for a minimum dwell) runs on the test clock: each poll lets it pass.

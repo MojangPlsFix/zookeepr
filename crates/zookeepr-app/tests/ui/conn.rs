@@ -526,6 +526,16 @@ impl App {
         self.driver.cx.update(|cx| f(root.read(cx), cx))
     }
 
+    /// [`Home::cli`] while the app goes on: a command that asks the app for something (`--focus`) waits for its answer, two
+    /// seconds long when nobody runs it.
+    pub(crate) fn cli(&mut self, home: &Home, args: &[&str]) -> serde_json::Value {
+        std::thread::scope(|scope| {
+            let asked = scope.spawn(|| home.cli(args, &[]));
+            self.wait("the command's answer", |_| asked.is_finished());
+            asked.join().unwrap_or_else(|why| std::panic::resume_unwind(why))
+        })
+    }
+
     /// Draws frames and lets the reader threads deliver until `done` holds.
     pub(crate) fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
         let start = Instant::now();

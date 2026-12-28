@@ -171,8 +171,8 @@ fn comments_go_to_an_agent_and_come_from_it() {
     let mut repo = Repo::start_in(home, true);
     let dir = repo.dir.to_str().expect("UTF-8").to_owned();
     let made = repo
-        .home
-        .cli(&["agent", "spawn", "claude", "--focus", "--cwd", &dir], &[]);
+        .app
+        .cli(&repo.home, &["agent", "spawn", "claude", "--focus", "--cwd", &dir]);
     let agent = made["terminal"]["id"].as_str().expect("an id").to_owned();
     repo.app.wait("the agent", |a| {
         a.read(|r, _| r.terminals().iter().any(|t| t.status.is_some())) && a.screen().is_some_and(|s| s.contains("up"))
@@ -376,8 +376,8 @@ fn a_message_is_dropped(tray: bool) {
     home.fake_claude_launch("print up\nemit 7501 state=working app=claude\nwait ctl\n");
     let mut repo = Repo::start_in(home, true);
     let dir = repo.dir.to_str().expect("UTF-8").to_owned();
-    repo.home
-        .cli(&["agent", "spawn", "claude", "--focus", "--cwd", &dir], &[]);
+    repo.app
+        .cli(&repo.home, &["agent", "spawn", "claude", "--focus", "--cwd", &dir]);
     repo.app.wait("the agent at work", |a| {
         a.read(|r, _| {
             let mut states = r.terminals().iter().filter_map(|t| t.status.as_ref()?.state);

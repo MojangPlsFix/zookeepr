@@ -126,8 +126,8 @@ fn a_path_stands_apart_from_a_half_typed_word() {
     );
     let mut repo = Repo::start_in(home, true);
     let dir = repo.dir.to_str().expect("UTF-8").to_owned();
-    repo.home
-        .cli(&["agent", "spawn", "claude", "--focus", "--cwd", &dir], &[]);
+    repo.app
+        .cli(&repo.home, &["agent", "spawn", "claude", "--focus", "--cwd", &dir]);
     repo.app.wait("the agent", |a| {
         a.read(|r, _| r.terminals().iter().any(|t| t.status.is_some())) && a.screen().is_some_and(|s| s.contains("up"))
     });
@@ -196,7 +196,6 @@ fn deliver(repo: &mut Repo, event: serde_json::Value) {
 }
 
 const TABLE: [Way; 14] = [
-    ("a click on a notification or a row of the tray", true, errand),
     (
         "the window he comes back to, by the taskbar or Alt-Tab",
         true,
@@ -206,6 +205,7 @@ const TABLE: [Way; 14] = [
             crate::stat::focus(&mut repo.app.driver);
         },
     ),
+    ("a click on a notification or a row of the tray", true, errand),
     ("a second start of the app", true, |repo, tabs| {
         deliver(repo, json!({"ev": "app.activate", "seq": 1, "terminal": tabs.there}));
     }),
@@ -227,8 +227,8 @@ const TABLE: [Way; 14] = [
         repo.app.driver.keys("ctrl-shift-o").type_text("beside").keys("enter");
     }),
     ("the end of his own shell", true, |repo, tabs| {
-        // The line is emptied as both shells know it.
-        for _ in "half a li".chars() {
+        // The line is emptied as both shells know it: what the rows before typed too.
+        for _ in 0..120 {
             repo.app.driver.keys("backspace");
         }
         repo.app.driver.type_text("exit").keys("enter");
@@ -317,11 +317,30 @@ fn tabs() -> (Repo, Tabs) {
     (repo, tabs)
 }
 
+/// The state [`tabs`] made, for the next of a table: nothing open, no mark, and the user in front of `here` with half a line
+/// that he typed a while ago. A core with its tabs for every row took a tenth of the whole suite's time.
+fn again(repo: &mut Repo, tabs: &Tabs) {
+    repo.app.driver.keys("escape escape escape");
+    // A tab comes only when nothing of his is open, and loses its mark by that.
+    for (seq, tab) in [&tabs.there, &tabs.far, &tabs.here].into_iter().enumerate() {
+        deliver(repo, json!({"ev": "app.activate", "seq": seq, "terminal": tab}));
+        repo.app.wait("the tab in front", |a| {
+            active(a).as_ref() == Some(tab) && a.screen().is_some()
+        });
+    }
+    for tab in [&tabs.there, &tabs.far, &tabs.here] {
+        assert!(!repo.app.read(|r, _| r.is_marked(0, tab)), "a mark is left");
+    }
+    repo.app.driver.advance(Duration::from_secs(12));
+    repo.app.driver.type_text("half a li");
+}
+
 /// AC-FILES-35: keys are dropped only when something else brought the terminal forward while he typed, and he is told.
 #[test]
 fn keys_are_dropped_only_when_the_terminal_came_without_him() {
+    let mut kept = None;
     for (name, his, way) in TABLE {
-        let (mut repo, tabs) = tabs();
+        let (mut repo, tabs) = kept.take().unwrap_or_else(tabs);
         way(&mut repo, &tabs);
         let front = active(&mut repo.app).expect("a tab");
         repo.app.driver.type_text("z");
@@ -331,6 +350,10 @@ fn keys_are_dropped_only_when_the_terminal_came_without_him() {
             repo.app.wait(name, |a| {
                 active(a).as_ref() == Some(&front) && a.screen().is_some_and(|s| s.contains('z'))
             });
+        }
+        if repo.app.read(|r, _| r.terminals().len() == 3) {
+            again(&mut repo, &tabs);
+            kept = Some((repo, tabs));
         }
     }
 }
@@ -366,26 +389,6 @@ const OVERLAYS: [Over; 15] = [
         "Edit project",
         |repo| run(repo, "project.rename"),
         |r, _| is_open(r.edit_modal().is_some()),
-    ),
-    (
-        "a question before a tab closes",
-        |repo| {
-            // One the shell of each system starts as a program.
-            let (program, busy) = match cfg!(windows) {
-                true => ("ping", "ping -n 600 127.0.0.1"),
-                false => ("sleep", "sleep 600"),
-            };
-            repo.app.driver.keys("enter").type_text(busy).keys("enter");
-            let tab = active(&mut repo.app).expect("a tab");
-            let home = &repo.home;
-            repo.app.wait("the program", |_| {
-                foreground(home, &tab).is_some_and(|name| name.to_ascii_lowercase().starts_with(program))
-            });
-            repo.app.driver.keys("ctrl-shift-w");
-            repo.app
-                .wait("the question", |a| a.read(|r, cx| r.dialog(cx).is_some()));
-        },
-        |r, cx| is_open(r.dialog(cx).is_some()),
     ),
     (
         "the settings",
@@ -434,14 +437,38 @@ const OVERLAYS: [Over; 15] = [
                 .map(|open| open.text.clone())
         },
     ),
+    // The last: its program holds the shell.
+    (
+        "a question before a tab closes",
+        |repo| {
+            // One the shell of each system starts as a program.
+            let (program, busy) = match cfg!(windows) {
+                true => ("ping", "ping -n 600 127.0.0.1"),
+                false => ("sleep", "sleep 600"),
+            };
+            repo.app.driver.keys("enter").type_text(busy).keys("enter");
+            let tab = active(&mut repo.app).expect("a tab");
+            let home = &repo.home;
+            repo.app.wait("the program", |_| {
+                foreground(home, &tab).is_some_and(|name| name.to_ascii_lowercase().starts_with(program))
+            });
+            repo.app.driver.keys("ctrl-shift-w");
+            repo.app
+                .wait("the question", |a| a.read(|r, cx| r.dialog(cx).is_some()));
+        },
+        |r, cx| is_open(r.dialog(cx).is_some()),
+    ),
 ];
 
 /// AC-FILES-39: what a command brings leaves a mark and takes nothing away while something of his is open, however long he
 /// thinks; what he types stays there, and none of it reaches a terminal.
 #[test]
 fn a_command_takes_nothing_from_him_that_is_open() {
-    for (name, open, wrote) in OVERLAYS {
-        let (mut repo, tabs) = tabs();
+    let (mut repo, tabs) = tabs();
+    for (row, (name, open, wrote)) in OVERLAYS.into_iter().enumerate() {
+        if row > 0 {
+            again(&mut repo, &tabs);
+        }
         open(&mut repo);
         repo.app.driver.type_text("abc");
         for ask in [&tabs.there, &tabs.far] {
@@ -475,8 +502,11 @@ fn a_command_takes_nothing_from_him_that_is_open() {
 /// gets its mark, and what is open stays with what he wrote there.
 #[test]
 fn a_second_start_raises_the_window_over_what_is_open() {
-    for (name, open, wrote) in OVERLAYS {
-        let (mut repo, tabs) = tabs();
+    let (mut repo, tabs) = tabs();
+    for (row, (name, open, wrote)) in OVERLAYS.into_iter().enumerate() {
+        if row > 0 {
+            again(&mut repo, &tabs);
+        }
         open(&mut repo);
         repo.app.driver.type_text("abc");
         let raised = |repo: &mut Repo| repo.app.read(|r, _| r.activations());
@@ -502,8 +532,11 @@ fn a_second_start_raises_the_window_over_what_is_open() {
 /// A click on a notification or a tab in the tray asks for that tab: it comes whatever is open, and hears him.
 #[test]
 fn a_click_on_a_notification_shows_its_tab_over_what_is_open() {
-    for (name, open, _) in OVERLAYS {
-        let (mut repo, tabs) = tabs();
+    let (mut repo, tabs) = tabs();
+    for (row, (name, open, _)) in OVERLAYS.into_iter().enumerate() {
+        if row > 0 {
+            again(&mut repo, &tabs);
+        }
         open(&mut repo);
         errand(&mut repo, &tabs);
         assert_eq!(active(&mut repo.app).as_ref(), Some(&tabs.there), "{name}");
@@ -545,11 +578,7 @@ fn a_command_with_focus_is_told_whether_its_tab_came() {
             run(&mut repo, "palette.open");
         }
         let Repo { app, home, .. } = &mut repo;
-        let answer = std::thread::scope(|scope| {
-            let asked = scope.spawn(|| home.cli(&["terminal", "new", "--cwd", &dir, "--focus"], &[]));
-            app.wait("the command's answer", |_| asked.is_finished());
-            asked.join().expect("the command")
-        });
+        let answer = app.cli(home, &["terminal", "new", "--cwd", &dir, "--focus"]);
         assert_eq!(answer["focus"], focus, "{answer}");
         assert_eq!(answer["focused"], focus == "shown", "{answer}");
     }
