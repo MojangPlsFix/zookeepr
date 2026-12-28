@@ -695,21 +695,21 @@ Both moved here on 2026-12-23 (user):
 
 The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). Alpha 7 is now:
 
-- [ ] **Files and changes in a sidebar** (user, 2026-12-27; DECISIONS "Files and changes in a sidebar"):
-  - [ ] The core: folders, files, finding, changes, diffs, staging, and the commands `zookeepr files` and `zookeepr changes`.
-  - [ ] The app: the sidebar, the tab for a file and for the changes, one column or side by side.
-  - [ ] `+` and `−` for one block.
-  - [ ] Comments in both directions.
-- [ ] **Windows PCs as servers**, before the web app (user, 2026-12-26). First the spike of "Remote servers over SSH" below, with
+- [x] **Files and changes in a sidebar** (user, 2026-12-27; DECISIONS "Files and changes in a sidebar"):
+  - [x] The core: folders, files, finding, changes, diffs, staging, and the commands `zookeepr files` and `zookeepr changes`.
+  - [x] The app: the sidebar, the tab for a file and for the changes, one column or side by side.
+  - [x] `+` and `−` for one block.
+  - [x] Comments in both directions.
+- [x] **Windows PCs as servers**, before the web app (user, 2026-12-26). First the spike of "Remote servers over SSH" below, with
   what [Herdr's code](research/ideas-herdr.md) shows: join the core that the app on that PC runs, never start an elevated one.
-- [ ] **What was chosen from Rex and Herdr** (user, 2026-12-26; DECISIONS "What we take from Rex, Pi roam and Herdr"):
-  - [ ] `zookeepr terminal send-key`: keys such as Ctrl+C, Esc and the arrows, never into a blocked agent without saying so.
-  - [ ] `zookeepr terminal wait`: until a program ends, with its exit code, or until a text appears (`--for`).
-  - [ ] A message of an agent waits while the user has an unfinished line in that terminal.
-  - [ ] An agent typed by hand comes back with its options, those that are safe to repeat.
-  - [ ] A closed tab can be opened again: the last 20, at most 7 days, both numbers in the settings.
-  - [ ] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
-  - [ ] Programs may write to the clipboard (OSC 52), never read it.
+- [x] **What was chosen from Rex and Herdr** (user, 2026-12-26; DECISIONS "What we take from Rex, Pi roam and Herdr"):
+  - [x] `zookeepr terminal send-key`: keys such as Ctrl+C, Esc and the arrows, never into a blocked agent without saying so.
+  - [x] `zookeepr terminal wait`: until a program ends, with its exit code, or until a text appears (`--for`).
+  - [x] A message of an agent waits while the user has an unfinished line in that terminal.
+  - [x] An agent typed by hand comes back with its options, those that are safe to repeat.
+  - [x] A closed tab can be opened again: the last 20, at most 7 days, both numbers in the settings.
+  - [x] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
+  - [x] Programs may write to the clipboard (OSC 52), never read it.
   - [x] The history of quiet tabs is compressed, if a measurement shows that it pays.
 - [ ] **Loose ends of Quit and of pictures** (the review before alpha 6, 2026-12-26):
   - [x] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
