@@ -53,7 +53,7 @@ fn size(page: &Page<'_>) -> (f32, f32) {
 pub fn sizes(pdf: &Pdf) -> Result<Vec<(f32, f32)>, String> {
     match pdf.pages().len() {
         0 => Err("it has no pages".to_owned()),
-        ..=PAGES_MAX => Ok(pdf.pages().iter().map(size).collect()),
+        1..=PAGES_MAX => Ok(pdf.pages().iter().map(size).collect()),
         _ => Err("it has too many pages".to_owned()),
     }
 }
