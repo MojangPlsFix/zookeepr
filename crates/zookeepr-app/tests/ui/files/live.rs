@@ -493,13 +493,13 @@ fn a_worktree_shows_its_branch_where_its_name_does_not_say_it() {
                 .collect::<Vec<bool>>()
         }
     };
-    let mut beside = shown(&mut repo);
+    let beside = shown(&mut repo);
     repo.app
         .wait("the branches", |a| beside(a) == [false, true, true, false]);
 
     let s5 = repo.dir.with_file_name("s5");
     git(&repo.home, &s5, &["switch", "-q", "-c", "s5"]);
-    let mut beside = shown(&mut repo);
+    let beside = shown(&mut repo);
     repo.app
         .wait("the name says it", |a| beside(a) == [false, true, false, false]);
 }
