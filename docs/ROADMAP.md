@@ -793,8 +793,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - The page of a worktree deleted on disk shows its last changes until the next look at it, about 45 s; staging there is refused.
   - After a crash of the core a half-typed line in a program that marks nothing is forgotten, so a message can join it; at
     a shell's prompt and in an agent's composer the screen still shows it.
-  - A message waits though nothing is there, until a click, the next key or the next command: after a bare Esc in a shell (a click within half a second of it, in bash's
-    vi mode, leaves the message waiting); in
+  - A message waits though nothing is there, until a click, the next key or the next command: after a bare Esc in a shell; in
     a program that shows no prompt before the cursor (a dev server he pressed a key in); after a password he did not enter; in
     Claude's `!` mode; in a menu that was left open.
   - In a bash whose `PROMPT_COMMAND` is set as text again after the integration (`source ~/.bashrc`), only `C` still comes: a

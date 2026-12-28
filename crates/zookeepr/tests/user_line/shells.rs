@@ -222,10 +222,9 @@ fn wait_for_a_text_looks_below_the_line_that_was_just_entered() {
 #[test]
 fn a_message_let_in_behind_a_bare_esc_goes_in_whole() {
     for shell in shells() {
-        // How long the vi modes wait for the rest of a key: half a second, if nobody says otherwise.
         let vi = match shell.file_name().and_then(|name| name.to_str()) {
-            Some("bash") => "set -o vi\nbind 'set keyseq-timeout 1'",
-            Some("zsh") => "bindkey -v\nKEYTIMEOUT=1",
+            Some("bash") => "set -o vi",
+            Some("zsh") => "bindkey -v",
             _ => "fish_vi_key_bindings",
         };
         for rc in ["", vi] {
@@ -237,14 +236,25 @@ fn a_message_let_in_behind_a_bare_esc_goes_in_whole() {
             leave_alone(&inst);
             let message = "printf 'one-%s\\n' 1\nprintf 'two-%s\\n' 2";
             let call = waiting(&inst, &["terminal", "send", &t, message], HELD);
+            let before = screen(&inst, &t);
             app.ok("terminal.line_empty", json!({"id": t}));
-            // The shell's answer to the key takes real time, and the message waits for a minute of the test's clock.
-            for _ in 0..25 {
+            // The key comes after half a second of real time, which the test's clock does not know. Fish shows nothing of it.
+            if !shell.ends_with("fish") {
+                wait_for("the end of the key", PATIENCE, || {
+                    (screen(&inst, &t) != before).then_some(())
+                });
+            }
+            // The shell's answer to the key takes real time, and the message waits for a minute of the test's clock. On a
+            // slow machine bash's vi mode may still wait for the rest of the Esc and swallow what ends it: he clicks again.
+            for round in 0..25 {
                 if call.is_finished() {
                     break;
                 }
                 leave_alone(&inst);
                 std::thread::sleep(std::time::Duration::from_millis(100));
+                if round % 5 == 4 {
+                    app.ok("terminal.line_empty", json!({"id": t}));
+                }
             }
             let out = call.join().unwrap();
             assert_eq!(out["ok"], true, "{shell:?} {rc}: {out}");
@@ -253,7 +263,10 @@ fn a_message_let_in_behind_a_bare_esc_goes_in_whole() {
                 (screen.contains("one-1") && screen.contains("two-2")).then_some(())
             });
             let screen = screen(&inst, &t);
-            assert!(!screen.contains("200~"), "{shell:?} {rc}: {screen}");
+            let refused = ["not found", "bad pattern", "(arg:"]
+                .iter()
+                .any(|of| screen.contains(of));
+            assert!(!refused, "{shell:?} {rc}: {screen}");
         }
     }
 }

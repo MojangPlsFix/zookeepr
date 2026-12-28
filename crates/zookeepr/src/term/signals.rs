@@ -62,6 +62,8 @@ pub struct State {
     keys_ms: u64,
     output_ms: u64,
     finders: Vec<Arc<Mutex<Finder>>>,
+    /// The last key was the Ctrl+C of [`State::line_empty`].
+    ended: bool,
 }
 
 /// Ends a begun key in bash, zsh and fish, in their vi modes too (tried: Ctrl+G does not in bash's), and leaves an empty
@@ -173,12 +175,19 @@ impl State {
     /// The user says that nothing of his is there. Behind a bare Esc a message would be read as the rest of that key: what
     /// is returned ends it, typed for him at a shell that shows an empty input. That goes before the message, which waits
     /// until the shell has taken it. `None` where nobody can say what would end it.
+    ///
+    /// Bash in vi mode swallows a Ctrl+C that comes while it waits for the rest of the key (`control::KEY_WAIT`), and still
+    /// takes a message for commands. A slow one may do so all the same: until the screen shows an empty input his word does not do, and he can have it
+    /// pressed again.
     pub fn line_empty(&mut self, vt: &Terminal, now: u64) -> Option<&'static [u8]> {
-        if matches!(self.reads, Reads::Program) && self.line.escape() {
-            if self.marked(vt) != Some(true) {
+        let again = self.ended && self.line.begun();
+        if matches!(self.reads, Reads::Program) && (again || self.line.escape()) {
+            let empty = self.marked(vt)?;
+            if !(empty || again) {
                 return None;
             }
             self.typed(self.line.read(CTRL_C), None, now);
+            self.ended = true;
             return Some(CTRL_C);
         }
         self.line.clear();
@@ -191,6 +200,7 @@ impl State {
         if typed.any() {
             self.keys_ms = now;
             self.typed_for = false;
+            self.ended = false;
         }
         let place = vt.and_then(|vt| self.place(vt));
         self.line.take(typed, now, place);
