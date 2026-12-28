@@ -381,9 +381,11 @@ fn cmd_prompt_osc_9_9() {
     let mut rig = Rig::start(&cmd, &[("PROMPT", "$P$G")]);
     assert_eq!(rig.argv, [OsString::from(&cmd)]);
     assert_eq!(rig.env_var("PROMPT").as_deref(), Some(shell_integration::CMD_PROMPT));
-    assert_eq!(shell_integration::CMD_PROMPT, "$e]9;9;$P$e\\$P$G");
+    assert_eq!(shell_integration::CMD_PROMPT, r"$e]133;A$e\$e]9;9;$P$e\$P$G$e]133;B$e\");
     let out = rig.run_until(r"cd /d C:\Windows", r"C:\Windows>", |bytes| {
         marks(bytes).iter().any(|t| t == r"cwd:C:\Windows") && String::from_utf8_lossy(bytes).contains(r"C:\Windows>")
     });
-    assert_eq!(last_cwd(&marks(&out)), Some(r"C:\Windows"));
+    let tokens = marks(&out);
+    assert_eq!(last_cwd(&tokens), Some(r"C:\Windows"));
+    assert_in_order(&tokens, &["A", r"cwd:C:\Windows", "B"]);
 }

@@ -187,6 +187,20 @@ fn a_line_that_is_over_is_empty() {
     assert!(line.begun() && line.unseen() && line.typed());
 }
 
+/// The shell says that a command starts some time after the Enter: what was typed or pasted behind it is no part of it.
+#[test]
+fn a_command_takes_only_what_enter_sent() {
+    let mut line = after(&["ls\r"]);
+    line.sent();
+    assert!(!line.begun());
+    for keys in [&["ls\r", "next"][..], &["one\rtwo"], &["ls\r", "\x1b[A"]] {
+        let mut line = after(keys);
+        line.shows(Look::Text, None);
+        line.sent();
+        assert!(line.begun() && line.unseen(), "{keys:?}");
+    }
+}
+
 #[test]
 fn malformed_sequences_never_panic() {
     for bytes in [

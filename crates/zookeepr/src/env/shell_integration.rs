@@ -43,8 +43,9 @@ pub const PWSH: Script = Script {
 /// Every script, in write order.
 pub const SCRIPTS: [Script; 4] = [BASH, ZSH, FISH, PWSH];
 
-/// `PROMPT` of cmd: the cwd as OSC 9;9, then the usual `$P$G` (AC-SHELL-05).
-pub const CMD_PROMPT: &str = r"$e]9;9;$P$e\$P$G";
+/// `PROMPT` of cmd: the cwd as OSC 9;9 and the usual `$P$G`, marked as a prompt (AC-SHELL-05). cmd has no hook that could
+/// say when a command starts.
+pub const CMD_PROMPT: &str = r"$e]133;A$e\$e]9;9;$P$e\$P$G$e]133;B$e\";
 
 /// Where the scripts of the versioned core dir `core_version_dir` live.
 pub fn shell_dir(core_version_dir: &Path) -> PathBuf {
@@ -536,7 +537,7 @@ mod tests {
 
     #[test]
     fn cmd_gets_the_prompt_and_windows_names_ignore_case() {
-        assert_eq!(CMD_PROMPT, "$e]9;9;$P$e\\$P$G");
+        assert_eq!(CMD_PROMPT, r"$e]133;A$e\$e]9;9;$P$e\$P$G$e]133;B$e\");
         let mut env = vars(&[("Prompt", "$P$G"), ("A", "1")]);
         let out = inject(
             Kind::Cmd,
