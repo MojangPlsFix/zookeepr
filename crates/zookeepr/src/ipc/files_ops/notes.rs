@@ -59,8 +59,27 @@ fn beyond(group: ChangeGroup, side: Side) -> Option<ChangeGroup> {
     }
 }
 
+/// The notes of a file that was renamed are on it under its new name, as git tells it.
+fn follow_renames(view: &View<'_>, notes: &mut [Note]) {
+    let there = |path: &str| files::inside(view.root, path).is_ok_and(|full| full.is_file());
+    let mut renames = None;
+    for note in notes.iter_mut().filter(|note| !there(&note.path)) {
+        let mut path = note.path.as_str();
+        let renames = renames.get_or_insert_with(|| changes::renames(view));
+        for (old, new) in renames.iter() {
+            if old == path {
+                path = new;
+            }
+        }
+        if path != note.path && there(path) {
+            note.path = path.to_owned();
+        }
+    }
+}
+
 /// `notes` with where their lines are now, each file side read once. A side that cannot be read has none of them.
-fn placed(view: &View<'_>, notes: Vec<Note>) -> Vec<PlacedNote> {
+fn placed(view: &View<'_>, mut notes: Vec<Note>) -> Vec<PlacedNote> {
+    follow_renames(view, &mut notes);
     let mut read = HashMap::new();
     let mut find = |note: &Note, group: ChangeGroup| {
         let against = match &note.against {
@@ -127,9 +146,7 @@ fn made(view: &View<'_>, params: NoteAdd, by: Author, now_ms: u64) -> Result<Pla
         side: params.side,
         first,
         last,
-        code: quote.code,
-        before: quote.before,
-        after: quote.after,
+        quote,
         text: book::text(&params.text)?,
         state: if by == Author::User {
             NoteState::Draft

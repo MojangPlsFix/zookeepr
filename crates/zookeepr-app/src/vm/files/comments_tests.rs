@@ -15,9 +15,10 @@ pub(crate) fn note(id: &str, group: ChangeGroup, first: u32, code: &str) -> Plac
             side: notes::Side::New,
             first,
             last: first,
-            code: vec![code.to_owned()],
-            before: Vec::new(),
-            after: Vec::new(),
+            quote: Quote {
+                code: vec![code.to_owned()],
+                ..Quote::default()
+            },
             text: format!("about {id}"),
             author: Author::User,
             created_ms: 0,
@@ -91,7 +92,7 @@ fn a_comment_stands_under_its_own_line_or_says_why_not() {
     // A range stands under its last line that is shown.
     let mut range = note("n1", Unstaged, 13, "thirteen");
     (range.note.last, range.at) = (20, Some((13, 20)));
-    range.note.code = ["thirteen", "fourteen"].map(str::to_owned).to_vec();
+    range.note.quote.code = ["thirteen", "fourteen"].map(str::to_owned).to_vec();
     assert_eq!(is(&range), Ok((Side::New, 14)));
 }
 
@@ -174,11 +175,30 @@ fn a_closed_box_keeps_its_text() {
         (None, Some(&Item::Note("n1".to_owned())))
     );
 
-    // Saved while the answer was not heard: it is not offered to be saved again.
-    let mut saved = note("n2", ChangeGroup::Unstaged, 1, "x");
+    // Another comment with the same words is no reason to throw these away.
+    let mut saved = note("n2", ChangeGroup::Unstaged, 9, "x");
     saved.note.text = "half a".to_owned();
-    comments.set(vec![saved]);
+    comments.set(vec![saved.clone()]);
+    assert!(comments.writing(first).is_some());
+
+    // Saved while the answer was not heard: it is not offered to be saved again.
+    comments.reopen(first);
+    comments.open_mut().expect("a box").saving = true;
+    comments.close();
+    comments.dropped();
+    comments.set(vec![saved.clone()]);
     assert_eq!(comments.writing(first), None);
+
+    // One that did not arrive stays, also when another says the same later.
+    let lost = comments.write(anchor(3), Quote::default(), None);
+    comments.open_mut().expect("a box").text = "other".to_owned();
+    comments.open_mut().expect("a box").saving = true;
+    comments.close();
+    comments.dropped();
+    comments.set(vec![saved.clone()]);
+    saved.note.text = "other".to_owned();
+    comments.set(vec![saved]);
+    assert!(comments.writing(lost).is_some());
 }
 
 #[test]
@@ -345,7 +365,11 @@ fn a_box_goes_with_its_lines() {
         last,
     };
     let was = Doc::plain("fn a() {\n  one();\n}\nfn b() {\n  two();\n}\n", false);
-    let id = comments.write(anchor(5, 6), Quote::of(&was.numbered(Side::New), 5, 6), None);
+    let id = comments.write(
+        anchor(5, 6),
+        Quote::of(&was.numbered(Side::New), 5, 6, was.is_whole()),
+        None,
+    );
     comments.open_mut().expect("a box").text = "words".to_owned();
     let mut look = |doc: Option<&Doc>| {
         let shown = Shown {

@@ -85,13 +85,9 @@ pub struct Note {
     /// The first and last line when it was made, from 1.
     pub first: u32,
     pub last: u32,
-    /// Those lines then, without endings; a long range only as far as is kept.
-    pub code: Vec<String>,
-    /// The lines beside them then, by which they are told from others that read the same.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub before: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub after: Vec<String>,
+    /// How those lines and the ones beside them read to who wrote it: by that they are found again.
+    #[serde(flatten)]
+    pub quote: Quote,
     pub text: String,
     pub author: Author,
     pub created_ms: u64,

@@ -74,6 +74,11 @@ impl CodeView {
         })
     }
 
+    /// How far below the view's top row `row` of block `at` begins, in sight or not.
+    pub fn row_top(&self, at: usize, row: usize) -> f32 {
+        (self.tops[at] - self.position()) as f32 + self.blocks[at].top(row, self.metrics)
+    }
+
     /// Scrolls no more than it takes for row `row` of block `at` to be in sight, with what is above it when both fit.
     pub fn show_row(&mut self, at: usize, row: usize) {
         let (block, m) = (&self.blocks[at], self.metrics);

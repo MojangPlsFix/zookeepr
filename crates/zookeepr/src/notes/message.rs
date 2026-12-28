@@ -90,7 +90,12 @@ fn part(placed: &PlacedNote) -> String {
     if placed.at.is_none() {
         part.push_str(" (these lines have changed since)");
     }
-    let code: Vec<String> = note.code.iter().map(|line| clean(line).replace('\n', " ")).collect();
+    let code: Vec<String> = note
+        .quote
+        .code
+        .iter()
+        .map(|line| clean(line).replace('\n', " "))
+        .collect();
     let fence = fence(&code);
     let _ = writeln!(part, ":\n{fence}\n{}\n{fence}\n{}", code.join("\n"), clean(&note.text));
     part
@@ -133,6 +138,7 @@ pub fn explain(base: Option<&str>) -> String {
 mod tests {
     use zookeepr_proto::files::{Against, ChangeGroup};
     use zookeepr_proto::notes::{Author, Note, NoteState};
+    use zookeepr_proto::quote::Quote;
 
     use super::*;
 
@@ -147,9 +153,10 @@ mod tests {
                 side: Side::New,
                 first: at,
                 last: at,
-                code: vec![code.into()],
-                before: Vec::new(),
-                after: Vec::new(),
+                quote: Quote {
+                    code: vec![code.into()],
+                    ..Quote::default()
+                },
                 text: text.into(),
                 author: Author::User,
                 created_ms: 0,

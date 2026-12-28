@@ -43,7 +43,7 @@ const COMMENTS_MAX: usize = 1_000;
 /// Nothing in the comment `placed` hides or turns the text around it.
 fn show(placed: &mut PlacedNote) {
     let note = &mut placed.note;
-    for text in note.code.iter_mut().chain([&mut note.text]) {
+    for text in note.quote.code.iter_mut().chain([&mut note.text]) {
         let odd = |c: char| (c.is_control() && !matches!(c, '\n' | '\t')) || hidden(c);
         if text.contains(odd) {
             *text = text.replace(odd, "\u{fffd}");
@@ -208,6 +208,6 @@ mod tests {
             panic!("no comments")
         };
         assert_eq!(notes[0].note.text, "one\n\ttwo\u{fffd}[2J");
-        assert_eq!(notes[0].note.code, ["a\u{fffd}b"]);
+        assert_eq!(notes[0].note.quote.code, ["a\u{fffd}b"]);
     }
 }

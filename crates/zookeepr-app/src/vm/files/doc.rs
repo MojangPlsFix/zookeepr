@@ -198,6 +198,11 @@ impl Doc {
         found.map(|at| at as u32)
     }
 
+    /// Every line of the file is here.
+    pub fn is_whole(&self) -> bool {
+        self.gaps.is_empty() && !self.more
+    }
+
     /// The lines of `side` by their number less one; `None` for those that are not here.
     pub fn numbered(&self, side: Side) -> Vec<Option<&str>> {
         let mut lines = Vec::new();

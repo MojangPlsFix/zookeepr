@@ -31,6 +31,11 @@ pub enum Call {
     /// The folder, empty for the worktree's root.
     List(String),
     Read(String),
+    /// The file `path`, to know whether the code of box `of` stands in it once.
+    Stands {
+        of: u32,
+        path: String,
+    },
     Find(String),
     Changes(Comparison),
     Diff {
@@ -107,7 +112,7 @@ impl Ask {
     pub fn method(&self) -> &'static str {
         match self.call {
             Call::List(_) => FILES_LIST,
-            Call::Read(_) => FILES_READ,
+            Call::Read(_) | Call::Stands { .. } => FILES_READ,
             Call::Find(_) => FILES_FIND,
             Call::Changes(_) => CHANGES_LIST,
             Call::Diff { .. } => CHANGES_DIFF,
@@ -133,7 +138,7 @@ impl Ask {
         let worktree = self.worktree.clone();
         match self.call.clone() {
             Call::List(dir) => json(FilesList { worktree, dir }),
-            Call::Read(path) => json(FilesRead { worktree, path }),
+            Call::Read(path) | Call::Stands { path, .. } => json(FilesRead { worktree, path }),
             Call::Find(text) => json(FilesFind { worktree, text }),
             Call::Changes(of) => json(ChangesList {
                 worktree,
@@ -206,7 +211,7 @@ impl Ask {
     pub fn answer(&self, value: Value) -> Result<Answer, String> {
         Ok(match self.call {
             Call::List(_) => Answer::List(read(value)?),
-            Call::Read(_) => Answer::Read(read(value)?),
+            Call::Read(_) | Call::Stands { .. } => Answer::Read(read(value)?),
             Call::Find(_) => Answer::Find(read(value)?),
             Call::Changes(_) => Answer::Changes(read(value)?),
             Call::Diff { .. } => Answer::Diff(read(value)?),

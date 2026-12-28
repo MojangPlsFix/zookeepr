@@ -302,7 +302,7 @@ fn saved(repo: &mut Repo) -> (Option<(u32, u32)>, Vec<String>) {
     repo.app.read(|r, cx| {
         let files = r.files_hub().read(cx).files();
         let placed = &files.comments.notes()[0];
-        (placed.at, placed.note.code.clone())
+        (placed.at, placed.note.quote.code.clone())
     })
 }
 
@@ -359,9 +359,15 @@ fn a_comment_whose_lines_go_while_he_writes_is_on_no_others() {
 }
 
 /// AC-FILES-23: a message that waits for the end of an agent's turn goes with its core: he is told, and the comments are
-/// there to be sent again.
+/// there to be sent again. In the tray nobody could see it: the next window tells him.
 #[test]
 fn a_message_that_a_restart_of_the_core_drops_is_told() {
+    for tray in [false, true] {
+        a_message_is_dropped(tray);
+    }
+}
+
+fn a_message_is_dropped(tray: bool) {
     let home = Home::new();
     home.fake_claude_launch("print up\nemit 7501 state=working app=claude\nwait ctl\n");
     let mut repo = Repo::start_in(home, true);
@@ -384,18 +390,34 @@ fn a_message_that_a_restart_of_the_core_drops_is_told() {
     repo.app.driver.click("page.send").keys("enter");
     repo.wait("it waits", |a| a.driver.layout().has_id("page.sending"));
 
+    let (root, window) = (repo.app.root.clone(), repo.app.driver.window);
+    if tray {
+        repo.app
+            .driver
+            .cx
+            .update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+    }
     let pid = repo.app.read(|r, _| r.core_pid());
     repo.home.restart_core();
     repo.app.wait("the new core", |a| {
         a.read(|r, _| r.core_pid().is_some() && r.core_pid() != pid)
     });
     repo.home.pids.extend(repo.app.read(|r, _| r.core_pid()));
+    if tray {
+        let cx = &mut repo.app.driver.cx;
+        cx.update_window(window, |_, window, cx| {
+            root.update(cx, |r, cx| r.attach_window(window, cx))
+        })
+        .expect("the window");
+    }
     let told = repo.app.read(|r, _| r.notice().map(|notice| notice.text.clone()));
     assert!(
         told.as_deref().is_some_and(|told| told.starts_with("Not sent")),
         "{told:?}"
     );
-    repo.wait("the button again", |a| a.driver.layout().has_id("page.send"));
+    if !tray {
+        repo.wait("the button again", |a| a.driver.layout().has_id("page.send"));
+    }
     assert_eq!(kept(&repo), [users("draft", "my words")]);
 }
 
@@ -411,4 +433,43 @@ fn a_tooltip_does_not_come_over_what_its_button_opened() {
     d.keys("escape");
     d.hover("page.split").hover("page.menu").advance(second);
     assert!(d.layout().has_id("tooltip"), "again once it is closed");
+}
+
+/// Those of the rail neither.
+#[test]
+fn a_tooltip_of_the_rail_does_not_come_over_what_its_button_opened() {
+    let settings = crate::root_wiring::through_root::config(&crate::harness::config::MemConfig::default(), Vec::new());
+    let mut repo = Repo::start_as(Home::new(), true, Some(settings));
+    let d = &mut repo.app.driver;
+    let second = std::time::Duration::from_secs(1);
+    d.hover("rail.config").advance(second);
+    assert!(d.layout().has_id("tooltip"));
+    d.hover("files.head")
+        .hover("rail.config")
+        .click("rail.config")
+        .advance(second);
+    assert!(repo.app.read(|r, _| r.settings().is_some()));
+    assert!(!repo.app.driver.layout().has_id("tooltip"));
+}
+
+/// A switch that was pressed says what a press does now, also when its tooltip was already on its way.
+#[test]
+fn the_tooltip_of_a_switch_says_what_it_does_now() {
+    let mut repo = repo(Home::new());
+    let second = std::time::Duration::from_secs(1);
+    let says = |d: &mut crate::harness::render::Driver| {
+        let lines = d.text_dump().flow();
+        let of = |words: &str| lines.iter().any(|line| line.contains(words));
+        (of("Hide spacing"), of("Show spacing"))
+    };
+    let d = &mut repo.app.driver;
+    d.hover("page.spacing").advance(second);
+    let before = says(d);
+    assert!(before.0 != before.1, "it names what a press does");
+    d.hover("page.split")
+        .hover("page.spacing")
+        .click("page.spacing")
+        .advance(second);
+    let after = says(d);
+    assert!(after != before, "{after:?}");
 }

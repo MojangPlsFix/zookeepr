@@ -8,7 +8,7 @@ use super::RootView;
 use super::status::{tab_harness, tab_status};
 use crate::icons::Icon;
 use crate::ui::files::page;
-use crate::vm::files::comments::{Item, Message, Stands, takers};
+use crate::vm::files::comments::{Comments, Item, Message, Stands, takers};
 use crate::vm::files::state::Files;
 use crate::vm::palette::{Group, Lead, Mode, Palette, PaletteItem};
 use crate::vm::projects::tab_worktree;
@@ -70,7 +70,7 @@ impl RootView {
             ADD => self.files_page_shown(),
             NEXT | PREV => !files.comments.is_empty(),
             EDIT => users || matches!(target, Some(Item::Writing(_))),
-            DONE => note.is_some(),
+            DONE => note.is_some_and(|placed| !Comments::is_draft(&placed.note)),
             REMOVE => target.is_some(),
             SEND => files.comments.drafts() > 0 && files.sending().is_none(),
             EXPLAIN => !files.list.files().is_empty() && files.sending().is_none(),

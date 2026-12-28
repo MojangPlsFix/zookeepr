@@ -20,11 +20,11 @@ pub fn quote(content: &str, first: u32, last: u32) -> Result<Quote, ErrorBody> {
             lines.len()
         )));
     }
-    Ok(Quote::of(&lines, first, last))
+    Ok(Quote::of(&lines, first, last, true))
 }
 
-/// Where the lines are that read `said` to who writes about them, and how they read now; `None` for the place when they are
-/// gone, with what was said.
+/// Where the lines are that read `said` to who writes about them, and what is kept of them: that alone, never what stands
+/// there or beside them now, as the file may have changed since he looked. `None` for the place when they are gone.
 ///
 /// # Errors
 /// `bad_request` for a range or a quote that cannot be one of a file.
@@ -40,22 +40,20 @@ pub fn meant(content: &str, first: u32, last: u32, said: &Quote) -> Result<(Quot
     {
         return Err(ErrorBody::bad_request("the quote is not of these lines"));
     }
-    let said = Quote::cut(said);
-    match said.find_alike(first, last, &lines(content)) {
-        Some((first, last)) => Ok((quote(content, first, last)?, Some((first, last)))),
-        None => Ok((said, None)),
+    let lines = lines(content);
+    let mut said = Quote::cut(said);
+    let at = said.find(first, last, &lines);
+    if let Some((first, last)) = at {
+        // Who sees a part of a file does not know whether the code stands in it once.
+        said.alone |= said.is_whole(first, last, &lines) && Quote::of(&lines, first, last, true).alone;
     }
+    Ok((said, at))
 }
 
 /// Where the lines of `note` are in `content` now; `None` when their text is not there.
 #[must_use]
 pub fn now(note: &Note, content: &str) -> Option<(u32, u32)> {
-    let quote = Quote {
-        code: note.code.clone(),
-        before: note.before.clone(),
-        after: note.after.clone(),
-    };
-    quote.find(note.first, note.last, &lines(content))
+    note.quote.find(note.first, note.last, &lines(content))
 }
 
 #[cfg(test)]
@@ -75,7 +73,7 @@ mod tests {
         let was = "one\ntwo words\nthree\n";
         let said = quote(was, 2, 2).unwrap();
         let (now, at) = meant("new\none\ntwo words\nthree\n", 2, 2, &said).unwrap();
-        assert_eq!((now.code, at), (vec!["two words".to_owned()], Some((3, 3))));
+        assert_eq!((now, at), (said.clone(), Some((3, 3))), "with what he saw");
         let (kept, at) = meant("one\n", 2, 2, &said).unwrap();
         assert_eq!(
             (kept, at),
