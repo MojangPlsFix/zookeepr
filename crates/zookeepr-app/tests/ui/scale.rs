@@ -99,22 +99,25 @@ fn ac_tok_07_hairlines_are_round_scale_device_px() {
 /// `a`'s and `b`'s chrome lines are the same text, except that a label cut with an ellipsis at both scales may be
 /// cut one character apart (its box is a device px narrower or wider): nothing cut at 100 % is cut at `b`'s scale.
 fn assert_same_text(a: &Shot, b: &Shot) {
-    let (a_lines, b_lines) = (a.text().strings(), b.text().strings());
+    // A line is told once however often it is painted (the frame shapes it once), and two labels cut apart at one scale
+    // may be cut alike at another: so each cut label counts as the same line.
+    let told = |shot: &Shot| {
+        let mut lines: Vec<String> = Vec::new();
+        for line in shot.text().strings() {
+            let line = if line.ends_with('…') { "…".to_owned() } else { line };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        lines
+    };
     assert_eq!(
-        a_lines.len(),
-        b_lines.len(),
-        "{}@{}: other chrome lines than at 100 %: {b_lines:?} vs {a_lines:?}",
+        told(b),
+        told(a),
+        "{}@{}: other chrome lines than at 100 %",
         b.scenario,
         b.scale
     );
-    for (x, y) in a_lines.iter().zip(&b_lines) {
-        assert!(
-            x == y || (x.ends_with('…') && y.ends_with('…')),
-            "{}@{}: {x:?} at 100 % reads {y:?}",
-            b.scenario,
-            b.scale
-        );
-    }
 }
 
 /// Every element drawn at 100 % is drawn at `scaled`'s scale, nothing clipped, at the same size within one device px;

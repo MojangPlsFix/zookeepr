@@ -19,8 +19,12 @@ use gpui::{
 };
 
 use crate::ui::theme;
+
 use crate::vm::text_edit::{MASK, Motion, TextEdit, scroll_for_caret};
 use zookeepr_proto::ssh_ask::Secret;
+
+mod lines;
+pub use lines::{Wrapped, measure};
 
 /// Bytes a field for a secret holds before its buffer grows: more than `ssh` takes.
 const SECRET_ROOM: usize = 1024;
@@ -145,6 +149,8 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// Its text wraps and has line breaks, shaped as it was painted last.
+    wrapped: Option<Wrapped>,
     /// The text is a secret: bullets stand for it on the screen, for assistive technology and the input method, and it is
     /// never copied.
     masked: bool,
@@ -172,6 +178,7 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            wrapped: None,
             masked: false,
         }
     }
@@ -307,8 +314,12 @@ impl TextInput {
         }
     }
 
-    /// The byte offset under window x `x`.
-    fn index_for_x(&self, x: Pixels) -> usize {
+    /// The byte offset under `at` of the window.
+    fn index_at(&self, at: Point<Pixels>) -> usize {
+        if let (Some(wrapped), Some(bounds)) = (&self.wrapped, &self.last_bounds) {
+            return wrapped.index_at(at - bounds.origin);
+        }
+        let x = at.x;
         match (self.last_bounds.as_ref(), self.last_layout.as_ref()) {
             (Some(bounds), Some(line)) => self.text_at(line.closest_index_for_x(x - bounds.left() + self.scroll_x)),
             _ => 0,
@@ -317,7 +328,7 @@ impl TextInput {
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
-        let offset = self.index_for_x(event.position.x);
+        let offset = self.index_at(event.position);
         match event.click_count {
             0 | 1 => {
                 self.is_selecting = true;
@@ -339,7 +350,7 @@ impl TextInput {
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_selecting {
-            let offset = self.index_for_x(event.position.x);
+            let offset = self.index_at(event.position);
             self.edit.select_to(offset);
             self.after_edit(false, window, cx);
         }
@@ -437,6 +448,9 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let range = self.edit.range_from_utf16(&range_utf16);
+        if let Some(wrapped) = &self.wrapped {
+            return Some(wrapped.caret(range.start, bounds.origin));
+        }
         let (start, end) = (self.x_for_index(range.start)?, self.x_for_index(range.end)?);
         Some(Bounds::from_corners(
             point(bounds.left() + start, bounds.top()),
@@ -465,6 +479,9 @@ impl EntityInputHandler for TextInput {
         let local = self.last_bounds?.localize(&point)?;
         if self.edit.is_empty() {
             return Some(0);
+        }
+        if let Some(wrapped) = &self.wrapped {
+            return Some(self.edit.offset_to_utf16(wrapped.index_at(local)));
         }
         let line = self.current_layout()?;
         let utf8 = self.text_at(line.closest_index_for_x(local.x + self.scroll_x));
@@ -508,8 +525,8 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &Right, window, cx| this.motion(Motion::Right, false, window, cx)))
             .on_action(cx.listener(|this, _: &WordLeft, window, cx| this.motion(Motion::WordLeft, false, window, cx)))
             .on_action(cx.listener(|this, _: &WordRight, window, cx| this.motion(Motion::WordRight, false, window, cx)))
-            .on_action(cx.listener(|this, _: &Home, window, cx| this.motion(Motion::Home, false, window, cx)))
-            .on_action(cx.listener(|this, _: &End, window, cx| this.motion(Motion::End, false, window, cx)))
+            .on_action(cx.listener(|this, _: &Home, window, cx| this.line_end(false, false, window, cx)))
+            .on_action(cx.listener(|this, _: &End, window, cx| this.line_end(true, false, window, cx)))
             .on_action(cx.listener(|this, _: &SelectLeft, window, cx| this.motion(Motion::Left, true, window, cx)))
             .on_action(cx.listener(|this, _: &SelectRight, window, cx| this.motion(Motion::Right, true, window, cx)))
             .on_action(
@@ -518,14 +535,17 @@ impl Render for TextInput {
             .on_action(
                 cx.listener(|this, _: &SelectWordRight, window, cx| this.motion(Motion::WordRight, true, window, cx)),
             )
-            .on_action(cx.listener(|this, _: &SelectHome, window, cx| this.motion(Motion::Home, true, window, cx)))
-            .on_action(cx.listener(|this, _: &SelectEnd, window, cx| this.motion(Motion::End, true, window, cx)))
+            .on_action(cx.listener(|this, _: &SelectHome, window, cx| this.line_end(false, true, window, cx)))
+            .on_action(cx.listener(|this, _: &SelectEnd, window, cx| this.line_end(true, true, window, cx)))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| this.select_all_text(window, cx)))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .child(TextElement { input: cx.entity() })
+            .map(|d| match &self.wrapped {
+                Some(_) => self.with_lines_keys(d, cx),
+                None => d.child(TextElement { input: cx.entity() }),
+            })
     }
 }
 

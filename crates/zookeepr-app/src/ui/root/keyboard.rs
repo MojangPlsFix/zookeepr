@@ -6,7 +6,7 @@
 //! gives a button of the chrome no focus (`ui::tabs::keep_focus`), so what it opened returns the keys to where they were;
 //! only a button reached with the keyboard gets them back.
 
-use gpui::{Context, FocusHandle, Focusable as _, Window};
+use gpui::{Context, FocusHandle, Focusable as _, KeyDownEvent, MouseDownEvent, Window};
 
 use super::RootView;
 
@@ -22,7 +22,7 @@ impl RootView {
     }
 
     /// Where the keys belong while something is open over the page: in the topmost of it, as it is drawn.
-    fn overlay_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
+    pub(super) fn overlay_focus(&self, cx: &gpui::App) -> Option<FocusHandle> {
         let of = |handle: FocusHandle| Some(handle);
         None.or_else(|| of(self.ask_view()?.focus_handle(cx)))
             .or_else(|| of(self.edit_modal()?.focus_handle(cx)))
@@ -34,8 +34,8 @@ impl RootView {
             .or_else(|| of(self.usage_popover()?.focus_handle(cx)))
     }
 
-    /// The focus to what the user has in front: the topmost thing open, else the settings page, else the visible
-    /// terminal, else the window itself, where the shortcuts work.
+    /// The focus to what the user has in front: the topmost thing open, else the settings page, else the page of the
+    /// files, else the visible terminal, else the window itself, where the shortcuts work.
     pub(super) fn focus_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handle) = self.overlay_focus(cx) {
             window.focus(&handle, cx);
@@ -45,12 +45,69 @@ impl RootView {
             page.update(cx, |page, cx| page.refocus(window, cx));
             return;
         }
+        if self.files_page_shown() {
+            self.files.page.update(cx, |page, cx| page.refocus(window, cx));
+            return;
+        }
+        let now = cx.background_executor().now();
         let terminal = self.session.as_ref().is_some_and(|s| {
-            let active = s.active.as_deref();
-            active.is_some_and(|id| s.mirrors.focus(id, window, cx))
+            let Some(id) = s.active.as_deref() else { return false };
+            if !s.mirrors.is_focused(id, window, cx) && self.front.hands.missed(id, now) {
+                s.mirrors.drop_strays(id, cx);
+                self.front.told = false;
+            }
+            s.mirrors.focus(id, window, cx)
         });
         if !terminal {
             window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Before anything takes the key: whether he writes or does something ([`crate::vm::stray`]).
+    pub(super) fn note_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+        let stroke = &event.keystroke;
+        let m = stroke.modifiers;
+        let chord = crate::ui::actions::chord_from_keystroke(stroke);
+        if chord.and_then(|chord| self.keymap.action_for(chord)).is_some() {
+            self.acted(cx);
+            return;
+        }
+        let active = self.active_tab().map(str::to_owned).zip(self.session.as_ref());
+        let terminal = active.filter(|(id, s)| s.mirrors.is_focused(id, window, cx));
+        let terminal = terminal.map(|(id, _)| id);
+        let boxed = self.files.page.read(cx).writes(window, cx);
+        let chorded = m.control || m.alt || m.platform;
+        if chorded && terminal.is_none() {
+            return;
+        }
+        let over = self.overlay_focus(cx).is_some();
+        let texts = self.palette.is_some();
+        let now = cx.background_executor().now();
+        let hands = &mut self.front.hands;
+        if over {
+            // Whatever closes it while he writes in it takes nothing of that into a terminal; his answer opens what he likes.
+            match stroke.key.as_str() {
+                "enter" | "escape" => hands.came(),
+                "space" if !texts => hands.acted(),
+                // Going from one of its buttons to the next writes nothing.
+                "tab" | "up" | "down" | "left" | "right" | "home" | "end" => hands.acted(),
+                _ => hands.wrote(now, None),
+            }
+            return;
+        }
+        match stroke.key.as_str() {
+            _ if chorded => hands.entered(now),
+            "escape" => hands.acted(),
+            "enter" if terminal.is_some() => hands.entered(now),
+            "enter" | "space" if !boxed && terminal.is_none() => hands.acted(),
+            _ => hands.wrote(now, terminal.as_deref()),
+        }
+    }
+
+    /// Likewise for a press of the pointer: one on the page of the files goes on with what is there.
+    pub(super) fn note_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !(self.files_page_shown() && self.files.page.read(cx).covers(event.position)) {
+            self.acted(cx);
         }
     }
 

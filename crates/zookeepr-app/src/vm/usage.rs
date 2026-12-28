@@ -59,11 +59,11 @@ pub const fn provider_name(provider: Provider) -> &'static str {
     }
 }
 
-/// `ui-spec [icons] claude|codex|copilot`.
+/// `ui-spec [icons] claude|openai|copilot`.
 pub const fn provider_icon(provider: Provider) -> Icon {
     match provider {
         Provider::Claude => Icon::Claude,
-        Provider::Codex => Icon::Codex,
+        Provider::Codex => Icon::OpenAi,
         // Only the providers of `Provider::ALL` are drawn.
         Provider::Copilot | Provider::Unknown => Icon::Copilot,
     }

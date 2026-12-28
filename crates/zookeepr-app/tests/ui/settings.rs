@@ -518,6 +518,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             checks: true,
             ..Line::development("0.1.0-alpha.6")
         },
+        editor: None,
         about: &About {
             own: Own {
                 version: "0.1.0-alpha.6".into(),
@@ -528,7 +529,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
             cores: Vec::new(),
         },
     });
-    let named: [(&str, &[(&str, &str)]); 7] = [
+    let named: [(&str, &[(&str, &str)]); 8] = [
         (
             "General",
             &[
@@ -540,6 +541,13 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         ),
         ("Terminal", &[("Font size: 13 px", "Button")]),
         ("Environments", &[("Show Arch", "Switch")]),
+        (
+            "Files and changes",
+            &[
+                ("Editor for files: Automatic", "RadioButton"),
+                ("Editor for files program", "Button"),
+            ],
+        ),
         ("Agents", &[("Open Agents page", "Button")]),
         ("Usage", &[("Claude", "Switch")]),
         ("Log", &[("Log detail: Info", "RadioButton"), ("Show errors", "Button")]),

@@ -117,19 +117,33 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M4
 
 #### AC-USE-11 — Daemon-side statusline merge rules
-- **Statement:** The daemon emits no `usage.changed` and keeps its stored reading for each of these posts:
-  - a post identical to the previous one within 30 s;
+- **Statement:** While Claude can be polled, the daemon emits no `usage.changed` and keeps its stored reading for each of these posts:
+  - a post with only what its terminal posted before;
   - a post with an older `resets_at` than the stored window;
-  - a post with a lower `used_pct` for the same window (reset within ±60 s);
+  - a post with a lower `used_pct` for the same window (reset within ±60 s); this one asks for a poll (AC-USE-48);
   - a post whose `config_dir` differs from the daemon's Claude credential root.
   
-  A post with a higher `used_pct` or a newer reset replaces the stored window.
+  A post with a higher `used_pct` or a newer reset replaces the stored window. With `usage.claude.poll = false`, or after a failed poll, a post's new values replace the stored ones, lower or not.
 - **Verify:** unit
 - **Test:** `crates/zookeepr/src/usage/merge.rs::tests::statusline_dedupe_and_stale_window`
 - **Source:** PLAN §Scheduler and triggers; research/usage-orca-parity.md (stale-window rule); M4.Q5
 - **Milestone:** M4
 
 ### Providers
+
+#### AC-USE-47 — A poll's answer replaces what is held
+- **Statement:** A newer poll (or cached answer) replaces the provider's windows, lower or not and whatever source the held ones came from; a window it does not name is removed. After a Claude limit reset (five hours 0 % with a new reset time, a model week lower with the same one) both the next poll and a manual reload show the new numbers.
+- **Verify:** unit
+- **Test:** `crates/zookeepr/src/usage/merge_tests.rs::a_poll_replaces_what_is_held_lower_or_not`; `crates/zookeepr/src/usage/timeline_tests.rs::a_limit_reset_shows_with_the_next_poll_and_at_once_with_a_reload`
+- **Source:** DECISIONS "The provider's answer is the usage"
+- **Milestone:** Alpha 7
+
+#### AC-USE-48 — A status line never brings an old number back
+- **Statement:** A statusline value lower than the held one asks for one Claude poll, no earlier than 30 s after the last request and inside the watch, switch, backoff and `Retry-After` rules. Posts that only repeat what their terminal posted before ask for nothing. After a poll has lowered a window, a statusline does not raise it to the old value until a poll shows as much.
+- **Verify:** unit
+- **Test:** `crates/zookeepr/src/usage/timeline_tests.rs::an_idle_session_does_not_bring_the_old_numbers_back`; `crates/zookeepr/src/usage/timeline_tests.rs::a_reset_while_claude_works_is_asked_about_within_the_minimum_gap`
+- **Source:** DECISIONS "The provider's answer is the usage"
+- **Milestone:** Alpha 7
 
 #### AC-USE-12 — Claude OAuth request and mapping
 - **Statement:**
@@ -172,7 +186,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M4
 
 #### AC-USE-15 — OAuth poll skipped while the statusline is fresh
-- **Statement:** With a Claude statusline reading less than 5 min old (injected clock), an automatic Claude fetch makes 0 OAuth calls. A manual refresh in the same state makes 1 call. At 5 min or older, the automatic fetch makes 1 call.
+- **Statement:** With a Claude statusline reading less than 5 min old (injected clock), an automatic Claude fetch makes 0 OAuth calls. A manual refresh in the same state makes 1 call. At 5 min or older, the automatic fetch makes 1 call. A lower statusline value asks for one anyway (AC-USE-48).
 - **Verify:** unit
 - **Test:** `crates/zookeepr/src/usage/scheduler.rs::tests::oauth_skipped_while_statusline_fresh`
 - **Source:** PLAN §Sources and priority; M4.Q4
@@ -596,14 +610,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** PLAN §Terminal environment (`ZOOKEEPR_ALLOW_ELEVATED`), Risk 15c; research/core-daemon.md §Open questions 8; M5.D2
 - **Milestone:** M5
 
-#### AC-SEC-10 — OSC 52 clipboard writes and reads are disabled
+#### AC-SEC-10 — A program can write the clipboard with OSC 52, never read it
 - **Statement:**
-  - **Write.** The raw-mode probe program writes `ESC ] 52 ; c ; aGVsbG8= BEL`, then an OSC 52 query `ESC ] 52 ; c ; ? BEL`, then DA1. The only bytes it reads back are the DA1 reply `CSI ? 62 ; 22 c`. Using DA1 as a fence means the test needs no wait.
-  - **No event.** No stream-0 event (`notify`, `bell` or any clipboard-like event) is emitted for the OSC 52 sequences.
-  - **Both modes.** This holds detached and with an app attached.
-- **Verify:** integration
-- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_and_read_ignored`; `crates/zookeepr-testkit/src/probe.rs::writes_are_the_query_then_its_fence`
-- **Source:** D44; PLAN §Security; M1.T1, M1.X1
+  - **Read.** The raw-mode probe program writes `ESC ] 52 ; c ; aGVsbG8= BEL`, then an OSC 52 query `ESC ] 52 ; c ; ? BEL`, then DA1. The only bytes it reads back are the DA1 reply `CSI ? 62 ; 22 c`. Using DA1 as a fence means the test needs no wait.
+  - **Write.** The one stream-0 event is `clipboard` with the text, detached and with an app attached, and only the current app gets it.
+  - **In the app** the text goes to the system's clipboard, from a background tab and a server too, with no notice; not with `[terminal] clipboard_write = false`, and never more than 1 MiB, whatever a server sends. An agent cannot change the setting.
+- **Verify:** integration; UI
+- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_reaches_the_app_and_read_is_ignored`; `crates/zookeepr-testkit/src/probe.rs::writes_are_the_query_then_its_fence`; `crates/zookeepr-app/tests/ui/servers.rs::a_program_of_a_server_writes_the_clipboard_unless_switched_off`
+- **Source:** D44 as amended (DECISIONS "Programs may write the clipboard"); M1.T1, M1.X1
 - **Milestone:** M1
 
 #### AC-SEC-11 — Credentials go only to the two provider hosts
@@ -637,7 +651,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - what is persisted (argv, cwd, titles, status `msg`) and that screens and scrollback are never written to disk;
   - the elevated-daemon refusal and `ZOOKEEPR_ALLOW_ELEVATED`;
   - token handling (read per request, never refreshed, stored, logged or sent to the app; hard-coded hosts; no redirects);
-  - OSC 52 is disabled.
+  - a program can write the clipboard with OSC 52 and never read it, the risk of that and the setting that stops it.
   
   Each item is ticked against the file.
 - **Verify:** manual (release checklist item "security.md"; status `human-pending` until recorded)
@@ -792,7 +806,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Other workflows.**
     - `e2e-nightly.yml` (`schedule` and `workflow_dispatch` only, `fail-fast: false`) defines `build-linux`, `build-windows`, `int-linux-full`, `e2e-linux-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`, `int-windows-full`, `e2e-windows-full`, `e2e-wsl`, `flake-hunt` and `report`.
     - `e2e-wsl` runs on `windows-2025` with WSL1 distros, as in `ci.yml`; no job in any workflow names a self-hosted runner.
-    - `test-weekly.yml` defines `flake-review`.
+    - `test-weekly.yml` defines `flake-review`, `binary-size` and `binary-size-windows` (AC-BUD-16).
     - `release.yml` defines `e2e-gate`, which the publishing job lists in `needs`; it requires every e2e group, the nightly's `int-linux-full`, `int-windows-full`, `systemd-linux`, `offline-guard`, `git-matrix` and `shell-matrix` jobs (DECISIONS 2026-12-22; not `flake-hunt` or `report`) and, for a stable tag, the passing WSL2 record of the tagged commit (`refs/notes/e2e-wsl2`, written by `just win-e2e-wsl2`).
   - **Capabilities.** Every workflow step that runs tests has a `ZOOKEEPR_TEST_CAPS`, and every capability a test can skip for is declared by a job on that test's OS (`docs/testing/E2E.md` §2.7).
   - **No retries.** No nextest profile sets `retries`, and no workflow or `justfile` recipe passes `--retries`.
@@ -856,7 +870,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Statement:** The `x86_64-unknown-linux-musl` release `zookeepr`:
   - is reported by `ldd` as "not a dynamic executable";
   - is reported by `file` as statically linked;
-  - is at most 10 MB;
+  - is at most 11 MB;
   - runs `--version` and the S1 parse test in a clean `ubuntu:22.04` container and in `alpine:3` (no glibc), exiting 0.
 - **Verify:** integration (CI); wsl (manual: run in a freshly installed WSL Ubuntu, M0 S1)
 - **Test:** `ci/smoke-2204.sh`; `.github/workflows/ci.yml::smoke-2204/cli-needs-no-packages` (partly: see ci/test-pointer-allow.txt)
@@ -963,12 +977,12 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-BUILD-25 — The weekly report computes the caught ratio and gates the release at 90 %
 - **Statement:**
-  - **Ratio.** `ci/mutants-report.sh` merges the `outcomes.json` of every shard directory it is given and computes `(caught + timeout) / (caught + timeout + missed)`; unviable mutants are excluded and zero mutants gives n/a and passes, except with `--full-tree N` (the whole tree's N shards): then it also fails unless there are N shard directories, each with a readable result whose baseline succeeded, and at least one mutant was judged. It exits non-zero when the ratio is below 90 %, checked as `100 × (caught + timeout) ≥ 90 × (caught + timeout + missed)`. Canned cases: 90 caught + 10 missed passes; 89 + 11 fails; 80 caught + 10 timeout + 10 missed passes; 88 caught + 1 timeout + 11 missed fails; adding 500 unviable changes neither result; two shards of 50/0 and 39/11 (caught/missed) merge to 89 % and fail.
+  - **Ratio.** `ci/mutants-report.sh` merges the `outcomes.json` of every shard directory it is given and computes `(caught + timeout) / (caught + timeout + missed)`; unviable mutants are excluded and zero mutants gives n/a and passes, except with `--full-tree N` (the N shards of a weekly run): then it also fails unless there are N shard directories of one run, each with a readable result whose baseline succeeded and with a result for every mutant of its `plan.json`; it judges the critical modules and the week's part of the others apart, each must hold a judged mutant and reach 90 %, and the part must do so by three standard deviations of a sample of its size (DECISIONS 2026-12-27). It exits non-zero when the ratio is below 90 %, checked as `100 × (caught + timeout) ≥ 90 × (caught + timeout + missed)`. Canned cases: 90 caught + 10 missed passes; 89 + 11 fails; 80 caught + 10 timeout + 10 missed passes; 88 caught + 1 timeout + 11 missed fails; adding 500 unviable changes neither result; two shards of 50/0 and 39/11 (caught/missed) merge to 89 % and fail.
   - **Outputs.** It writes `report.md` and `report.html` with the totals, the ratio, a per-file table, every missed mutant with its diff file, and every skip with `file:line` and reason.
-  - **Weekly shape.** `mutants-weekly.yml` has `schedule` and `workflow_dispatch`, a shard matrix whose `--shard k/N` denominator equals the matrix size with identical arguments in every shard, `fail-fast: false`, artifact upload with `if: always()`, and a `report` job (`needs: shard`, `if: always()`) that uploads `mutants-report` and appends `report.md` to the job summary.
-  - **Release gate.** `release.yml` has a `mutation-gate` job that the publishing job needs; it uses a full run whose every shard job succeeded, the newest of the tagged commit, or else the last one of an ancestor, if its report is green and it is at most 10 days old (DECISIONS 2026-12-25), judges its shards with `--full-tree` and fails below 90 %. A shard with missed mutants succeeds: the ratio judges them.
+  - **Weekly shape.** `mutants-weekly.yml` has `schedule` and `workflow_dispatch`, a shard matrix whose `--shard k/N` denominator equals the matrix size with identical arguments in every shard and one `--part` for all, `ci/mutants-plan.py` giving the shards every mutant of `ci/mutants-critical.txt` and `ci/mutants-weekly.txt` and a third of the others, another each week, none twice and none lost, `fail-fast: false`, artifact upload with `if: always()`, and a `report` job (`needs: shard`, `if: always()`) that uploads `mutants-report` and appends `report.md` to the job summary.
+  - **Release gate.** `release.yml` has a `mutation-gate` job that the publishing job needs; it uses a weekly or dispatched run whose every shard job succeeded, the newest of the tagged commit, or else the last one of an ancestor, if its report is green and it is at most 10 days old (DECISIONS 2026-12-25), judges its shards with `--full-tree` and fails below 90 %. A shard with missed mutants succeeds: the ratio judges them.
 - **Verify:** unit (script matrix); integration (workflow lint); manual (first dispatch recorded in `docs/mutation-baseline.md`)
-- **Test:** `ci/tests/mutants_report.sh`; `justfile::ci-lint` (rules `mutants-weekly-shape`, `release-mutation-gate`); `.github/workflows/mutants-weekly.yml::report`; `.github/workflows/release.yml::mutation-gate`
+- **Test:** `ci/tests/mutants_report.sh`; `ci/mutants-plan.py` (`--selftest`); `ci/tests/mutants_cargo.sh`; `justfile::ci-lint` (rules `mutants-weekly-shape`, `release-mutation-gate`); `.github/workflows/mutants-weekly.yml::report`; `.github/workflows/release.yml::mutation-gate`
 - **Source:** D18a ("a weekly full run on `main` (sharded) keeps the caught ratio … at or above 90 %, published as a report"); PLAN §Mutation testing; M2.X2, M5.X6
 - **Milestone:** M2 (report and full run, M2.X2), M5 (release gate, M5.X6)
 
@@ -1346,6 +1360,16 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D55, D8, User decisions 2026-12-22 (update notice)
 - **Milestone:** M5
 
+#### AC-PKG-33 — An installer says what the system lacks
+- **Statement:** Where zookeepr can never run, an install ends with a non-zero exit code and one sentence that says what is missing and what to do, and has changed nothing.
+  - **`install.sh`**, before it downloads: macOS, a Unix-like shell on Windows (it gives the PowerShell command), another system, a processor other than x86_64, no glibc, or one before 2.35. Then a `zookeepr` that does not run.
+  - **What may come later** does not end a first install. Its last line says why the window does not open yet: a library that `zookeepr-app` cannot load, by its name, or, on a display, a window that does not open (`--smoke`), with the packages for Ubuntu and Debian; where the display cannot be reached, that, and no driver. Without a display, or where the temporary folder runs no programs, it does not say so. An update ends there (AC-PKG-31).
+  - **`install.ps1`**, before it downloads: a processor other than x64, asked of the computer and not of the PowerShell, or a Windows before build 19044. After the unpacking, before anything is installed: programs whose `--version` does not run. Where a policy of Windows refused one or a DLL of it (Smart App Control, App Control, AppLocker), it says so. A version installed before stays.
+- **Verify:** integration; windows (Pester)
+- **Test:** `dist/tests/install_sh.sh::case_says_what_the_system_lacks`; `dist/tests/install_sh.sh::case_names_the_runtime_packages`; `dist/tests/install_ps1.Tests.ps1::says_what_the_system_lacks`; `dist/tests/install_ps1.Tests.ps1::install_of_programs_that_do_not_run_changes_nothing`
+- **Source:** D3, D55; the user, 2026-12-27 ("The website")
+- **Milestone:** M5
+
 ---
 
 ## LIC — licensing and notices (D19, D28/D28a licensing)
@@ -1565,9 +1589,9 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M0, M5
 
 #### AC-BUD-16 — Binary sizes
-- **Statement:** The release `zookeepr` (musl) is ≤ 10 MB. `zookeepr-app` is ≤ 25 MB on Windows and ≤ 40 MB on Linux, including fonts (DECISIONS 2026-12-18: GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). CI fails when either limit is exceeded.
+- **Statement:** The release `zookeepr` (musl) is ≤ 11 MB. `zookeepr-app` is ≤ 32 MB on Windows and ≤ 42 MB on Linux, including fonts (DECISIONS 2026-12-27, "The programs back under their size budget"; GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). `ci/size-check.py` fails when a limit is exceeded, on the binaries a release packs and once a week on a build with the same profile. A program that is over its budget for now is held at the size it had when that was recorded there, and the check names the budget and what is missing each time.
 - **Verify:** integration (CI artifact check)
-- **Test:** `.github/workflows/ci.yml::linux/binary-size`; `.github/workflows/release.yml::windows/binary-size`
+- **Test:** `.github/workflows/release.yml::linux/binary-size`; `.github/workflows/release.yml::windows/binary-size`; `.github/workflows/test-weekly.yml::binary-size/binary-size`
 - **Source:** D13, D28; PLAN §Performance budgets
 - **Milestone:** M0 (`zookeepr`), M1 (app with fonts)
 
@@ -1646,9 +1670,9 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D45 | Security only | AC-SEC-01 to AC-SEC-09, AC-SEC-13 to AC-SEC-17 | The elevated-daemon refusal comes from PLAN/research (no D-number); its error shape is proposed here. |
 | D48 | Usage sources | AC-USE-01 to AC-USE-20, AC-USE-46, AC-LIC-09 | PLAN's chaining (`--chain <b64>`) is followed for user-scoped settings only. It supersedes research/usage-orca-parity.md's "`--chain` dropped". |
 | D49 | Per-environment daemon readings | AC-USE-21, AC-USE-22, AC-USE-44 | Showing only the selected environment is UI (USAGE area). Cross-environment substitution is deferred and gets no criteria. |
-| D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-SEC-18, AC-BUD-03, AC-PKG-30 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
+| D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-USE-47, AC-USE-48, AC-SEC-18, AC-BUD-03, AC-PKG-30 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
 | D51 | Token handling and display data | AC-USE-12, AC-USE-14, AC-USE-17, AC-USE-22, AC-USE-23, AC-USE-35, AC-USE-39, AC-USE-40, AC-USE-41, AC-USE-42, AC-USE-43, AC-SEC-11, AC-SEC-12, AC-BUILD-09, AC-BUILD-19 | The popover, icons and short text line are UI (USAGE area). "Errors hide the value" is tested at the data level (AC-USE-40). |
-| D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24 to AC-PKG-28, AC-PKG-30 to AC-PKG-32, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
+| D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24 to AC-PKG-28, AC-PKG-30 to AC-PKG-33, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
 | D44 (OSC 52 clause) | Security | AC-SEC-10 | — |
 
 ## Test files
@@ -1657,7 +1681,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 |---|---|---|
 | `crates/zookeepr/src/agent/harness.rs` (unit `tests`) | USE-01, USE-02, USE-03, USE-05, USE-46 | M4.Q11 (on M3.A3's `HarnessSpec`) |
 | `crates/zookeepr/tests/usage_reporter.rs` | USE-01, USE-04, USE-06, USE-07, USE-08, USE-09, USE-10, USE-46 | M4.Q10, M4.Q11 |
-| `crates/zookeepr/src/usage/merge.rs` (unit) | USE-11, USE-38, USE-39, USE-40 | M4.Q5 |
+| `crates/zookeepr/src/usage/merge.rs` (unit) | USE-11, USE-38, USE-39, USE-40, USE-47, USE-48 | M4.Q5 |
 | `crates/zookeepr/src/usage/claude.rs` (unit) | USE-12, USE-13, USE-14 | M4.Q8 |
 | `crates/zookeepr/src/usage/codex.rs` (unit) | USE-16, USE-17, USE-18 | M4.Q9 |
 | `crates/zookeepr/src/usage/copilot.rs` (unit) | USE-19, USE-20 | M4.Q12 |

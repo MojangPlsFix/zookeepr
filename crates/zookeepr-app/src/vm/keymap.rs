@@ -242,7 +242,7 @@ pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab and the z
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
-pub const DEFAULT_KEYS: [(&str, &[&str]); 38] = [
+pub const DEFAULT_KEYS: [(&str, &[&str]); 43] = [
     ("palette.open", &["Ctrl+Shift+P"]),
     ("tab.new", &["Ctrl+Shift+T"]),
     // Quick launch (user decision 2026-12-14): one chord per program, fixed whatever the chooser shows.
@@ -254,6 +254,9 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 38] = [
     // No chord: `Ctrl+Shift+6` is `Ctrl+^` to the programs of everyone, whether they have OpenCode or not.
     ("tab.new_opencode", &[]),
     ("tab.close", &["Ctrl+Shift+W"]),
+    // A letter, so every layout has it where the letter is.
+    ("tab.reopen", &["Ctrl+Shift+R"]),
+    ("tab.closed", &[]),
     ("tab.next", &["Ctrl+Tab"]),
     ("tab.prev", &["Ctrl+Shift+Tab"]),
     ("worktree.next", &["Ctrl+Shift+]"]),
@@ -264,6 +267,9 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 38] = [
     ("sidebar.focus", &["Ctrl+Shift+E"]),
     ("agents.focus", &["Ctrl+Shift+A"]),
     ("sidebar.toggle", &["Ctrl+Shift+B"]),
+    ("files.toggle", &["Ctrl+Shift+G"]),
+    ("change.next", &["Ctrl+Shift+."]),
+    ("change.prev", &["Ctrl+Shift+,"]),
     ("edit.copy", &["Ctrl+Shift+C"]),
     ("edit.paste", &["Ctrl+Shift+V", "Ctrl+V"]),
     ("edit.find", &["Ctrl+Shift+F"]),

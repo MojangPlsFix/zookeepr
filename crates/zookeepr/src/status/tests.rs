@@ -317,6 +317,7 @@ fn watched_needs_the_terminal_visible_in_a_focused_window() {
         visible,
         focused,
         selected_project: None,
+        selected_worktree: None,
         visible_terminal: shown.cloned(),
     };
     assert!(watched(&view(true, true, Some(&t)), &t));

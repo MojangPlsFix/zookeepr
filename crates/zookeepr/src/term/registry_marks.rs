@@ -22,8 +22,17 @@ impl Terminals {
         }
     }
 
+    /// The entry of `id`, once no start is under way: a starting program's reports reach its record before its entry
+    /// is listed, and a mark made then on the record alone would be lost to the entry.
+    fn settled(&self, id: &TerminalId) -> Option<Arc<Entry>> {
+        self.find(id).ok().or_else(|| {
+            drop(lock(&self.lifecycle));
+            self.find(id).ok()
+        })
+    }
+
     pub(super) fn release_hold(&self, id: &TerminalId) {
-        if let Ok(entry) = self.find(id) {
+        if let Some(entry) = self.settled(id) {
             lock(&entry.info).marks.unread_hold = false;
         }
         report::store_release(&*self.records, id);
@@ -31,7 +40,7 @@ impl Terminals {
 
     /// Terminal `id` was looked at: its latest result is seen (D39), live or a record of an earlier run.
     pub fn seen(&self, id: &TerminalId) {
-        if let Ok(entry) = self.find(id) {
+        if let Some(entry) = self.settled(id) {
             let mut info = lock(&entry.info);
             if !info.removed && report::seen(&mut info, self.host.wall_ms()) {
                 status_changed(id, &info.status, &*self.host, &*self.records);
@@ -47,7 +56,7 @@ impl Terminals {
     /// `agent.mark_unread`: terminal `id`'s finished, seen result is unseen again, durably, and published. It is no
     /// new report: nothing is raised. `conflict` while there is no finished turn to mark.
     pub fn mark_unread(&self, id: &TerminalId) -> Result<serde_json::Value, ErrorBody> {
-        let entry = self.find(id).ok();
+        let entry = self.settled(id);
         let mut info = entry.as_ref().map(|entry| lock(&entry.info));
         let mut status = match &info {
             Some(info) if !info.removed => info.status.clone(),

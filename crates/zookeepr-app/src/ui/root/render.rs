@@ -154,7 +154,7 @@ impl RootView {
             .active
             .as_deref()
             .and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
-        if let Some(info) = visible.filter(|_| self.settings.is_none())
+        if let Some(info) = visible.filter(|_| self.settings.is_none() && !self.files_page_shown())
             && let Some(tab_bar) = resume::bar(info)
         {
             term = term.child(self.tab_bar(info.id.as_str(), tab_bar, window, cx));
@@ -178,13 +178,21 @@ impl RootView {
         );
         // The settings page takes the terminal's place; the area stays measured, so a new tab still fits it.
         if let Some(page) = self.settings() {
-            return ui_id(term.child(body.child(page.clone())), "term");
+            let body = body.child(page.clone()).children(self.held_note(s, window, cx));
+            return ui_id(term.child(body), "term");
+        }
+        // So does the page of a file or the changes.
+        if self.files_page_shown() {
+            let body = body.child(self.files.page.clone()).children(self.zoom_pill(window, cx));
+            let body = body.children(self.held_note(s, window, cx));
+            return ui_id(term.child(body), "term");
         }
         let body = match s.active.as_deref().and_then(|id| s.mirrors.element(id)) {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
         }
-        .children(self.zoom_pill(window, cx));
+        .children(self.zoom_pill(window, cx))
+        .children(self.held_note(s, window, cx));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
             body.flex()
@@ -501,6 +509,7 @@ impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_spinner(window, cx);
         self.fit_panel(window, cx);
+        self.sync_files(window, cx);
         self.time_notice(cx);
         self.fit_settings(window, cx);
         self.sync_cell(window.scale_factor());
@@ -518,6 +527,7 @@ impl RootView {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .capture_key_down(cx.listener(Self::capture_key))
             .capture_key_up(cx.listener(Self::capture_key_up))
+            .capture_any_mouse_down(cx.listener(Self::note_press))
             // Nor does a press on what has no focus of its own (a banner's button, an empty place) take the keys away.
             // On the settings page it ends the typing in a field.
             .on_any_mouse_down(cx.listener(|this, _, window, _| {
@@ -655,19 +665,24 @@ impl RootView {
         let term = div()
             .relative()
             .flex_1()
-            .min_h_0()
-            .w_full()
+            .min_w_0()
+            .h_full()
             .flex()
             .flex_col()
             .child(self.connected_term(s, banner, window, cx));
+        // Under the strip, which goes on over the sidebar.
+        let beside = div().w(px(self.files_width(cx) as f32)).flex_none();
+        let term = div().flex_1().min_h_0().w_full().flex().child(term).child(beside);
         let work = div()
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
             .flex_col()
             .child(s.tabs.clone())
-            .child(term);
+            .child(term)
+            .children(self.files_sidebar(s, cx));
         let closing_over = closing.is_some();
         row = row.child(work).children(closing);
         if self.panel_shown() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28, AC-PKG-31): checksum refusal, layout,
+# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28, AC-PKG-31, AC-PKG-33): checksum refusal, layout,
 # desktop entry, no write outside the data directory, opt-in links, upgrade, uninstall and the piped one-line install.
 # Every case runs under a throwaway HOME; downloads come from a local directory (ZOOKEEPR_RELEASE_URL, `zk_release`),
 # never the network. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an
@@ -247,6 +247,67 @@ case_piped_one_line_install() {
 
 # What the app's "Update now" runs (AC-PKG-31): the release in a folder replaces the installed one under the running app,
 # or nothing at all.
+# AC-PKG-33: where zookeepr cannot run, one sentence says why, and nothing is written.
+case_says_what_the_system_lacks() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name out before
+    stub() { printf '#!/bin/sh\n%s\n' "$2" >"$home/bin-stub/$1"; chmod +x "$home/bin-stub/$1"; }
+    system() { stub uname "case \$1 in -s) echo '$1' ;; *) echo '$2' ;; esac"; stub getconf "$3"; }
+    refused() { # PATTERN…
+        local want
+        before=$(cd "$home" && find . | sort)
+        out=$(run "$rel/install.sh" 2>&1) && bad "installed in spite of: $*"
+        for want in "$@"; do grep -q -- "$want" <<<"$out" || bad "it does not say '$want': $out"; done
+        [[ $(grep -c . <<<"$out") -le 2 ]] || bad "more than a sentence: $out"
+        [[ $(cd "$home" && find . | sort) == "$before" ]] || bad "$1: something was written"
+    }
+    system Darwin arm64 'exit 1'; refused 'no zookeepr for macOS'
+    system MINGW64_NT-10.0 x86_64 'exit 1'; refused 'in PowerShell: irm https.*install.ps1 | iex'
+    system FreeBSD amd64 'exit 1'; refused 'no zookeepr for FreeBSD'
+    system Linux aarch64 'echo glibc 2.39'; refused '(aarch64)' 'x86_64'
+    system Linux x86_64 'exit 1'; refused 'needs a Linux with glibc'
+    system Linux x86_64 'echo glibc 2.34'; refused 'too old' 'glibc 2.34' 'Ubuntu 22.04'
+    # What may still come, a library or a driver, is said in the end: zookeepr is installed.
+    lacks() { # PATTERN…: of the last line
+        local want
+        rm -rf "${home:?}/$share"
+        out=$(run "$rel/install.sh" 2>&1) || bad "refused: $out"
+        [[ -x $home/$share/zookeepr/bin/zookeepr-app ]] || bad "$1: not installed"
+        for want in "$@"; do tail -n1 <<<"$out" | grep -q -- "$want" || bad "it does not end with '$want': $out"; done
+    }
+    system Linux x86_64 'echo glibc 2.35'
+    app() { # SCRIPT: the release's app
+        printf '#!/bin/sh\n%s\n' "$1" >"$rel/$tree_name/bin/zookeepr-app"
+        tar -czf "$rel/zookeepr-$ver-linux-x86_64.tar.gz" -C "$rel" "$tree_name"
+        (cd "$rel" && sha256sum "zookeepr-$ver-linux-x86_64.tar.gz" >SHA256SUMS)
+    }
+    app 'echo "zookeepr-app: error while loading shared libraries: libxkbcommon-x11.so.0: cannot open shared object file: No such file or directory" >&2; exit 127'
+    lacks 'library libxkbcommon-x11.so.0 is missing' 'sudo apt install .*libxkbcommon-x11-0'
+    app '[ "$1" = --smoke ] || exit 0; echo "zookeepr-app: smoke FAILED: no GPU" >&2; exit 1'
+    zk_display=:0 lacks 'window does not open here yet: no GPU;' 'graphics driver with Vulkan'
+    # A display that is none of this computer's, or gone: the app ends without a word of its own.
+    app '[ "$1" = --smoke ] || exit 0; echo "thread main panicked at platform.rs:379:" >&2; exit 101'
+    zk_display=:55 lacks 'the display :55 cannot be reached'
+    ! grep -q 'Vulkan\|apt install' <<<"$out" || bad "it blames the driver for the display: $out"
+    app '[ "$1" = --smoke ] || exit 0; echo "zookeepr-app: smoke FAILED: no GPU" >&2; exit 1'
+    # Without a display nobody knows, nor where /tmp runs no programs.
+    lacks 'start it from your application menu'
+    app 'exit 126'
+    zk_display=:0 lacks 'start it from your application menu'
+    printf '#!/bin/sh\necho "bad CPU" >&2; exit 1\n' >"$rel/$tree_name/bin/zookeepr"
+    rm -rf "${home:?}/$share"
+    app 'exit 0'
+    refused 'does not run on this system: bad CPU'
+}
+
+# The list of packages is that of the release notes and of the test on a clean Ubuntu.
+case_names_the_runtime_packages() {
+    local package
+    while read -r package _; do
+        [[ -z $package || $package == '#'* ]] || grep -q "^PACKAGES=.*[' ]${package}[ ']" "$installer" || bad "$package is not named"
+    done <"$root/ci/runtime-packages.txt"
+}
+
 case_update_replaces_all_or_nothing() {
     new_home; make_release "$work/rel-$case_name"
     local rel=$work/rel-$case_name d=$home/$share/zookeepr dir=$home/up out before
@@ -284,7 +345,7 @@ case_update_replaces_all_or_nothing() {
     printf '#!/bin/sh\n[ "$1" = --smoke ] || exit 0\necho "zookeepr-app: smoke FAILED: no GPU" >&2\necho later >&2\nexit 1\n' \
         >"$rel/$tree_name/bin/zookeepr-app"
     repack
-    zk_display=:0 refused "an app without a window" 'cannot open its window on this system: no GPU$'
+    zk_display=:0 refused "an app without a window" 'the new version cannot open its window on this system: no GPU;'
     # Half of the files cannot be written (the binaries can): none is replaced and no copy is left.
     new_update v3
     chmod 0555 "$home/$share/applications"
@@ -364,6 +425,20 @@ case_purge_spares_your_files() {
         bad "purge failed: $out"
     [[ -f $project/core/main.c && ! -e $project/core.json ]] || bad "purge took a project called zookeepr"
     grep -q 'holds others' <<<"$out" || bad "it does not say what stays: $out"
+    # The core's copies are in ~/.local/share wherever XDG_DATA_HOME leads, and its socket is in the runtime dir.
+    local elsewhere=(env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" XDG_DATA_HOME="$home/data" XDG_RUNTIME_DIR="$home/rt" bash "$rel/install.sh")
+    core_there() { mkdir -p "$home/$share/zookeepr/core/0.1.0-01234567" "$home/rt/zookeepr"; : >"$home/rt/zookeepr/core.sock"; : >"$home/rt/zookeepr/mine"; }
+    "${elsewhere[@]}" >/dev/null 2>&1 || bad "install with XDG_DATA_HOME failed"
+    core_there
+    out=$("${elsewhere[@]}" --uninstall --purge 2>&1) || bad "purge failed: $out"
+    [[ ! -e $home/$share/zookeepr && ! -e $home/data/zookeepr && ! -e $home/rt/zookeepr/core.sock ]] || bad "purge left the core's copies or socket: $out"
+    [[ -e $home/rt/zookeepr/mine ]] || bad "purge took a file from the runtime dir"
+    # Another installation there is not this one's.
+    run "$rel/install.sh" >/dev/null 2>&1 || bad "reinstall failed"
+    "${elsewhere[@]}" >/dev/null 2>&1 || bad "install with XDG_DATA_HOME failed"
+    core_there
+    "${elsewhere[@]}" --uninstall --purge >/dev/null 2>&1 || bad "purge failed"
+    [[ -x $home/$share/zookeepr/bin/zookeepr && -d $home/$share/zookeepr/core/0.1.0-01234567 ]] || bad "purge took another installation"
     # A manifest that somebody changed names no file of yours.
     run "$rel/install.sh" >/dev/null 2>&1 || bad "reinstall failed"
     mkdir -p "$home/$share/other"; echo mine >"$home/$share/other/data"
@@ -628,8 +703,10 @@ os.waitpid(pid, 0)'
     rm -f "$home/stop.log"
     out=$(in_terminal "$versioned" --uninstall --force 2>&1) || bad "uninstall --force in its own terminal failed: $out"
     grep -q 'uninstall finishes on its own' <<<"$out" || bad "uninstall --force did not detach: $out"
-    unhooked() { local _; for _ in $(seq 100); do [[ -e $dest/bin ]] || return 0; sleep 0.05; done; return 1; }
-    unhooked || bad "uninstall --force left the binaries"
+    # It is over with its last word: until then it takes the files of its manifest, also those a new install would put there.
+    log=$(sed -n 's/.*(log: \(.*\)).*/\1/p' <<<"$out")
+    for _ in $(seq 100); do grep -q 'uninstalled; ' "$log" 2>/dev/null && break; sleep 0.05; done
+    [[ ! -e $dest/bin ]] || bad "uninstall --force left the binaries: $(cat "$log")"
     [[ ! -L $home/.local/bin/zookeepr ]] || bad "uninstall --force left the links"
     [[ $(cat "$home/stop.log" 2>/dev/null) == "$stopped_and_unhooked" ]] || bad "detached plain uninstall: $(cat "$home/stop.log" 2>/dev/null)"
     [[ -d $terminal_bin && -d $versioned ]] || bad "a plain uninstall removed data"

@@ -15,6 +15,7 @@
 //!   changes that are over before it looks (a short blocked spell, an exit and a resume) land meanwhile.
 //! - `usage.fetch` blocks the answer of the usage fixture transport (`usage::fixture_sys`) to a logged request, so
 //!   a manual reload lands while an automatic fetch is in flight (E2E-10, AC-USE-33).
+//! - `git.apply` blocks a finished git refresh before it is applied, so the app looks at another worktree meanwhile.
 //! - `serve.signals` blocks `core serve` once it serves, before its stop takes SIGTERM, so a TERM lands in the
 //!   window between the socket answering and the drain being reachable (AC-CORE-19).
 //! - `serve.drain` blocks `core serve` once a stop is accepted, before it drains, so a kill or a second start lands
@@ -49,6 +50,8 @@ pub const SESSION_READY: &str = "agent.session_ready";
 pub const SESSION_UPDATE: &str = "agent.session_update";
 #[cfg(feature = "test-hooks")]
 pub const AGENT_WAIT: &str = "agent.wait";
+#[cfg(feature = "test-hooks")]
+pub const GIT_APPLY: &str = "git.apply";
 #[cfg(feature = "test-hooks")]
 pub const SERVE_SIGNALS: &str = "serve.signals";
 #[cfg(feature = "test-hooks")]
@@ -160,6 +163,12 @@ impl Holds {
         self.wait(method);
         #[cfg(not(feature = "test-hooks"))]
         let _ = method;
+    }
+
+    /// A finished git refresh waits here before it is applied.
+    pub fn before_git_apply(&self) {
+        #[cfg(feature = "test-hooks")]
+        self.wait(GIT_APPLY);
     }
 
     /// `core serve` waits here once it serves, before its stop takes SIGTERM.

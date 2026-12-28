@@ -5,7 +5,8 @@
 //! Font Mono glyphs the spec names (codicons, devicons, Font Logos, Font Awesome, Material Design; licences in
 //! `licenses/symbols-nerd-font/`), exported by [`glyph_svg`], so their shapes and placement are those of the
 //! codepoints: the view box is the font's 2048-unit em square with the baseline at the ascent, which is where the
-//! glyph sat in an `icon` px line box. OpenCode's mark is in no font: its asset is drawn by hand in the same box. A glyph the user picks for a project or group (D31: the curated set or the
+//! glyph sat in an `icon` px line box. The marks of Codex, Pi, omp and OpenCode are in no font, nor is today's of Windows:
+//! their assets are drawings of their own. A glyph the user picks for a project or group (D31: the curated set or the
 //! Custom search) is drawn the same way from the embedded font at runtime ([`glyph_path`]). The font itself stays
 //! the fallback only for text programs produce (terminal cells, titles). No GPUI here: `ui::icons` serves these
 //! bytes as GPUI's asset source and paints them.
@@ -75,17 +76,22 @@ macro_rules! icons {
 icons! {
     /// cod-claude: the Claude harness and usage provider.
     Claude = "claude", '\u{ec82}';
-    /// cod-openai: the Codex harness and usage provider.
-    Codex = "codex", '\u{ec81}';
-    Pi = "pi", '\u{f03ff}';
-    Omp = "omp", '\u{f0400}';
+    /// The Codex harness: its own mark, from LobeHub's icons (MIT, github.com/lobehub/lobe-icons).
+    Codex = "codex";
+    /// cod-openai: the usage of Codex, which is an OpenAI account's.
+    OpenAi = "openai", '\u{ec81}';
+    /// Pi's mark (MIT, github.com/earendil-works/pi).
+    Pi = "pi";
+    /// omp's mark (MIT, github.com/can1357/oh-my-pi).
+    Omp = "omp";
     /// OpenCode's mark (MIT, github.com/anomalyco/opencode).
     OpenCode = "opencode";
     /// cod-terminal: a shell tab.
     Shell = "shell", '\u{ea85}';
     /// The Copilot usage provider.
     Copilot = "copilot", '\u{ec1e}';
-    EnvWindows = "env_windows", '\u{e70f}';
+    /// Windows' mark since Windows 11, four squares; the font has the slanted one before it.
+    EnvWindows = "env_windows";
     EnvUbuntu = "env_ubuntu", '\u{f31b}';
     EnvLinux = "env_linux", '\u{f17c}';
     EnvArch = "env_arch", '\u{f303}';
@@ -97,6 +103,19 @@ icons! {
     Config = "config", '\u{eb51}';
     /// Hide/Show panel.
     PanelToggle = "panel_toggle", '\u{ebf3}';
+    /// Opens and closes the sidebar "Files and changes".
+    FilesToggle = "files_toggle", '\u{ebf4}';
+    /// The tab of a file, and of the changes.
+    File = "file", '\u{ea7b}';
+    Diff = "diff", '\u{eae1}';
+    /// Out of the next commit.
+    Remove = "remove", '\u{eb3b}';
+    /// Comments on the changes; the text of one is changed.
+    Comment = "comment", '\u{ea6b}';
+    Edit = "edit", '\u{ea73}';
+    /// The old lines beside the new ones; spacing changes hidden.
+    SplitView = "split_view", '\u{eb56}';
+    Whitespace = "whitespace", '\u{eb7d}';
     ChevronDown = "chevron_down", '\u{eab4}';
     /// The older match of the find line.
     ChevronUp = "chevron_up", '\u{eab7}';

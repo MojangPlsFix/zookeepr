@@ -1,4 +1,4 @@
-# dist/install.ps1 against a fake release zip, natively on Windows (AC-PKG-07, 08, 09, 11, 12, 13, 25, 27, 28, 29, 31).
+# dist/install.ps1 against a fake release zip, natively on Windows (AC-PKG-07, 08, 09, 11, 12, 13, 25, 27, 28, 29, 31, 33).
 #
 # Pester 3.4 (Windows PowerShell 5.1) and Pester 5 (the windows-2025 runner): assertions are plain `throw`s, and
 # state lives in one hashtable, so the file runs the same under both. Run:
@@ -59,7 +59,8 @@ class Stub {
             if (Console.In.ReadToEnd().Contains("agent hooks remove")) line += " +script";
             if (a.Length > 5 && a[1] == "Ubuntu" && a[5] == "stop") code = 3;
         }
-        if (!string.IsNullOrEmpty(log)) File.AppendAllText(log, line + "\n");
+        // Every install asks the programs for their version first; the log is for what else runs.
+        if (!string.IsNullOrEmpty(log) && !(a.Length > 0 && a[0] == "--version")) File.AppendAllText(log, line + "\n");
         if (name == "wsl.exe") return code;
         // A program of a broken release: one that does not run here, or an app that ends right after its start.
         if (File.Exists(me + ".broken")) { Console.Error.WriteLine("libnew.dll not found"); return 3; }
@@ -932,6 +933,50 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             Assert-True ((Get-Content -Raw $copy) -ceq (Get-Content -Raw $ctx.Installer)) 'the entry runs the older release''s install.ps1'
             $r = Invoke-Installer @('-Uninstall', '-Quiet', '-InstallDir', $sb.Install, '-StartMenuDir', $menu) $copy
             Assert-True ($r.Code -eq 0 -and -not (Test-Path $sb.Install) -and -not (Test-Path $sb.Uninstall)) "the older release's quiet uninstall: $($r.Out)"
+        }
+    }
+
+    # AC-PKG-33: the decision by itself; that this computer passes, every other install here shows.
+    It 'says_what_the_system_lacks' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile($ctx.Installer, [ref]$null, [ref]$null)
+        $decide = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-SystemFault' }, $true)
+        Assert-True ($null -ne $decide) 'no Get-SystemFault in install.ps1'
+        . ([scriptblock]::Create($decide.Extent.Text))
+        foreach ($build in 19044, 19045, 20348, 26100) {
+            Assert-True (-not (Get-SystemFault $build 'AMD64')) "build $build is refused"
+        }
+        Assert-True ((Get-SystemFault 19043 'AMD64') -match 'too old .*build 19043.*22H2.*run this again') "19043: $(Get-SystemFault 19043 'AMD64')"
+        Assert-True ((Get-SystemFault 26200 'ARM64') -match 'ARM64.*Intel or AMD') "ARM64: $(Get-SystemFault 26200 'ARM64')"
+        Assert-True ((Get-SystemFault 26200 'x86') -match '64-bit') "x86: $(Get-SystemFault 26200 'x86')"
+    }
+
+    # AC-PKG-33: a first install, too, tries the programs before it says it is done; the codes are those seen on Windows 11 with
+    # Smart App Control on (2026-12-27).
+    It 'install_of_programs_that_do_not_run_changes_nothing' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile($ctx.Installer, [ref]$null, [ref]$null)
+        $decide = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-Blocked' }, $true)
+        Assert-True ($null -ne $decide) 'no Test-Blocked in install.ps1'
+        . ([scriptblock]::Create($decide.Extent.Text))
+        Assert-True (Test-Blocked 4551 -1) 'a program that a policy refused'
+        Assert-True (Test-Blocked 1260 -1) 'a program that AppLocker refused'
+        Assert-True (Test-Blocked $null 0xC0E90002) 'a program whose DLL a policy refused'
+        foreach ($code in -1, 3, 0xC0000135) { Assert-True (-not (Test-Blocked $null $code)) "exit code $code is no policy" }
+        Assert-True (-not (Test-Blocked 2 -1)) 'a missing file is no policy'
+        Invoke-InShells 'norun' {
+            $sb = $ctx.Sb
+            $broken = New-Release (Join-Path $sb.Root 'rel1') 'v1' 'zookeepr.exe.broken'
+            $r = Invoke-Installer @('-Archive', $broken.Zip)
+            Assert-True ($r.Code -ne 0 -and $r.Out -match 'zookeepr does not run on this system: zookeepr\.exe: libnew\.dll not found') "no reason: $($r.Out)"
+            Assert-True ($r.Out -notmatch 'installed to|started') "it said it was done: $($r.Out)"
+            Assert-True (-not (Test-Path $sb.Install) -and -not (Test-Path $sb.Lnk) -and -not (Test-Path $sb.Uninstall)) 'something was installed'
+            Assert-True ((Get-App).Count -eq 0) 'the app was started'
+            # Over a version that runs: that one stays.
+            $good = New-Release (Join-Path $sb.Root 'rel2') 'v2'
+            $r = Invoke-Installer @('-Archive', $good.Zip, '-NoLaunch'); Assert-True ($r.Code -eq 0) "install failed: $($r.Out)"
+            $before = Get-Snapshot $sb.Install
+            $r = Invoke-Installer @('-Archive', $broken.Zip)
+            Assert-True ($r.Code -ne 0 -and (Test-SameSnapshot $before (Get-Snapshot $sb.Install))) "the version that runs was touched: $($r.Out)"
+            Assert-True (-not (Test-Path "$($sb.Install).old") -and -not (Test-Path "$($sb.Install).new")) 'a staging or backup dir was left'
         }
     }
 

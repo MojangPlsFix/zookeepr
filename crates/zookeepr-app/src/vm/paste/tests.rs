@@ -3,6 +3,32 @@
 
 use super::*;
 
+/// AC-SSH-96: a Windows server's terminals are quoted for by its own shell, and never take a path of this computer.
+#[test]
+fn a_servers_system_and_shell_decide_the_quoting() {
+    let on = |shell: &str, windows| PasteTarget::new("ssh:pc", shell, windows, None, None, true);
+    for (shell, windows, path, text) in [
+        (
+            r"C:\Windows\System32\cmd.exe",
+            true,
+            r"C:\a b\c.txt",
+            "\"C:\\a b\\c.txt\" ",
+        ),
+        ("pwsh.exe", true, r"C:\a b\it's.txt", r"'C:\a b\it''s.txt' "),
+        ("", true, r"C:\Users\u\x.png", r"C:\Users\u\x.png "),
+        (r"C:\Program Files\Git\bin\bash.exe", true, r"C:\x.png", r"'C:\x.png' "),
+        ("/bin/bash", false, "/tmp/a b", "'/tmp/a b' "),
+        // Whatever it calls its shell, a Linux server's is a Unix one.
+        ("cmd.exe", false, "/tmp/%x%", "/tmp/%x% "),
+    ] {
+        let target = on(shell, windows);
+        assert_eq!(target.server.as_deref(), Some("pc"));
+        assert_eq!(paths_text(&[path.to_owned()], &target).as_deref(), Ok(text), "{shell}");
+    }
+    let refused = paths_text(&[r"C:\100%.txt".to_owned()], &on("cmd.exe", true));
+    assert!(matches!(refused, Err(Refusal::Cmd { .. })), "{refused:?}");
+}
+
 fn wsl_target() -> PasteTarget {
     PasteTarget::new("wsl:Ubuntu", "/bin/bash", true, Some("/mnt/"), None, true)
 }
@@ -64,7 +90,7 @@ fn the_target_follows_environment_and_shell() {
     let linux = PasteTarget::new("native", "/bin/bash", false, None, None, true);
     assert_eq!((linux.shell, linux.wsl, linux.server), (ShellKind::Posix, None, None));
     for shell in ["/bin/bash", "/bin/tcsh", "/usr/bin/pwsh"] {
-        let server = PasteTarget::new("ssh:build", shell, true, Some("/mnt/"), None, true);
+        let server = PasteTarget::new("ssh:build", shell, false, Some("/mnt/"), None, true);
         assert_eq!((server.shell, server.wsl), (ShellKind::Posix, None), "{shell}");
         assert_eq!(server.server.as_deref(), Some("build"));
     }
@@ -339,4 +365,60 @@ fn a_refused_multi_line_paste_asks_first() {
     assert_eq!(dialog.subject(), crate::vm::close::Subject::Tab("t_1"));
     assert_eq!(confirm_dialog("t_1", "a\rb\r\rc".into()).title, "Paste 3 lines?");
     assert_eq!(confirm_dialog("t_1", "\r".into()).title, "Paste 2 lines?");
+}
+
+#[test]
+fn a_word_goes_on_until_a_space_or_enter() {
+    for typed in [
+        "a",
+        "fix ä",
+        "\x1b[200~x y\x1b[201~",
+        "\x1b[97u",
+        "\x1b[65;2u",
+        "\x1b[84;20;116;1;0;1_",
+    ] {
+        assert!(super::in_word(typed.as_bytes(), false), "{typed:?}");
+    }
+    for typed in [
+        "a ",
+        "\r",
+        "\x03",
+        "\x15",
+        "\x1b\r",
+        "\x1b[13u",
+        "\x1b[13;2u",
+        "\x1b[200~x \x1b[201~",
+        "\x1b[32u",
+        "\x1b[32;57;32;1;0;1_",
+        "\x1b[13;28;13;1;0;1_",
+        "\x1b[85;22;21;1;8;1_",
+    ] {
+        assert!(!super::in_word(typed.as_bytes(), true), "{typed:?}");
+    }
+    for typed in [
+        "\x7f",
+        "\x1b[C",
+        "\x1b[127u",
+        "\x1b[57442u",
+        "",
+        "\x1bb",
+        "\x1b[37;75;0;1;0;1_",
+        "\x1b[8;14;8;1;0;1_",
+    ] {
+        assert!(
+            super::in_word(typed.as_bytes(), true) && !super::in_word(typed.as_bytes(), false),
+            "{typed:?}"
+        );
+    }
+}
+
+/// A paste is its text, whatever its last byte: `_` and `u` end a key's record only where a key sent it.
+#[test]
+fn a_pasted_word_that_ends_like_a_key_record_is_a_word() {
+    for word in ["name_", "menu", "a;1u", "x;_"] {
+        let pasted = format!("\x1b[200~{word}\x1b[201~");
+        assert!(super::in_word(pasted.as_bytes(), false), "{word}");
+    }
+    assert!(!super::in_word(b"\x1b[200~u \x1b[201~", true));
+    assert!(super::in_word(b"\x1b[200~\x1b[201~", true), "nothing was pasted");
 }

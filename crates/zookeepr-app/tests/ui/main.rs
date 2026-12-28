@@ -20,6 +20,7 @@ mod env_edit;
 mod env_snapshot;
 mod env_switch;
 mod errors;
+mod files;
 mod filter;
 mod find;
 mod frames;
@@ -53,6 +54,8 @@ mod scale;
 mod scroll;
 mod scrollbars;
 mod search;
+#[cfg(unix)]
+mod server_admin;
 mod server_files;
 mod server_state;
 mod servers;

@@ -67,9 +67,10 @@ impl EnvConn {
         trust::is_server(&self.spec.id)
     }
 
-    /// Whether request `id` asked for a part of a picture.
-    fn is_picture(&self, id: u64) -> bool {
-        matches!(self.pending.get(&id), Some(Pending::Picture { .. }))
+    /// Whether what request `id` asked for is held to its limits where it is read: a part of a picture, and the files and
+    /// changes of a worktree, whose names lead back to them.
+    fn is_content(&self, id: u64) -> bool {
+        matches!(self.pending.get(&id), Some(Pending::Picture { .. } | Pending::Files(_)))
     }
 
     /// [`EnvConn::on_item`], within a server's limits. `taken` says whether another environment has a terminal of this
@@ -103,8 +104,8 @@ impl EnvConn {
             _ => {}
         }
         let item = match item {
-            // Pixels, which `vm/pictures.rs` holds to their size and never takes for text.
-            Item::Msg(DaemonMsg::Response(response)) if self.is_picture(response.id) => {
+            // `vm/pictures.rs`, `vm/files/reply.rs`.
+            Item::Msg(DaemonMsg::Response(response)) if self.is_content(response.id) => {
                 Item::Msg(DaemonMsg::Response(response))
             }
             Item::Msg(msg) => Item::Msg(self.limits.tame(msg)),
@@ -127,7 +128,8 @@ impl EnvConn {
             self.limits.errors_again = false;
             self.read_errors();
         }
-        let mut updates: Vec<Update> = updates.drain(..).filter_map(own).collect();
+        let windows = self.windows_server();
+        let mut updates: Vec<Update> = updates.drain(..).filter_map(|update| own(update, windows)).collect();
         if updates
             .iter()
             .any(|u| matches!(u, Update::Terminals | Update::Projects | Update::TerminalCreated { .. }))
@@ -214,12 +216,12 @@ fn is_errors(item: &Item) -> bool {
 
 /// `update` as far as it is a server's to bring about: it neither shows the window as a second start of the app does nor
 /// empties the app's own list of errors.
-fn own(update: Update) -> Option<Update> {
+fn own(update: Update, windows: bool) -> Option<Update> {
     match update {
         Update::Activate(_) | Update::ErrorsCleared => None,
         Update::Errors(errors) => Some(Update::Errors(zookeepr_proto::errors::tidy(errors))),
         Update::Completed { prefix, mut paths } => {
-            paths.retain(|path| trust::own_path(path));
+            paths.retain(|path| trust::own_path(path, windows));
             Some(Update::Completed { prefix, paths })
         }
         update => Some(update),
@@ -261,6 +263,9 @@ impl Limits {
                         let outcome = OpOutcome::Ok(value);
                         EventBody::OpDone(OpDone { op, outcome })
                     }
+                    // Text for the clipboard is not cut to a shorter one: it goes there whole or not at all
+                    // (`vm::config::Terminal::takes_clipboard`), and nothing of it is kept.
+                    body @ EventBody::Clipboard(_) => body,
                     body => self.cut_typed(body),
                 };
                 DaemonMsg::Event(Event { seq, body })

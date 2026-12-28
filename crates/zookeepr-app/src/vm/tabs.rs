@@ -54,6 +54,7 @@ pub const MIN_DRAG_GAP: f32 = CAPTION_BUTTON_WIDTH;
 pub const TOOLTIP_CLOSE_TAB: &str = "Close tab  Ctrl+Shift+W";
 pub const TOOLTIP_NEW_TAB: &str = "New tab  Ctrl+Shift+T";
 pub const TOOLTIP_SHOW_PANEL: &str = "Show panel  Ctrl+Shift+B";
+pub const TOOLTIP_FILES: &str = "Files and changes  Ctrl+Shift+G";
 /// `panel.head.hide` (AC-PANEL-02); the panel head shares the strip's toggle glyph.
 pub const TOOLTIP_HIDE_PANEL: &str = "Hide panel  Ctrl+Shift+B";
 /// The caption buttons' accessible names, minimize to close. They have no tooltip: over maximize Windows opens its snap
@@ -178,7 +179,7 @@ pub struct StripInput {
     /// `tabs.add` is drawn: there is a current worktree for a new tab. Without a project there is none, and the
     /// strip holds only the caption buttons (AC-STATE-01; no terminals outside projects).
     pub add: bool,
-    /// `project › worktree` of the tabs ([`place_line`]), the tab tooltip's second line; `None` while unknown.
+    /// `project › worktree (branch)` of the tabs ([`place_line`]), the tab tooltip's second line; `None` while unknown.
     pub place: Option<String>,
 }
 
@@ -220,6 +221,11 @@ pub enum TabsEvent {
     Choose(Chooser),
     /// The collapsed-panel show-panel tool (`sidebar.toggle`).
     ShowPanel,
+    /// The tab of a file or the changes is chosen, or closed.
+    Page,
+    ClosePage,
+    /// The button of the sidebar "Files and changes" (`files.toggle`).
+    Files,
     /// The zoom label: the terminal zoom goes back to 100 %.
     ResetZoom,
     /// The caption close button (Linux CSD; on Windows the OS sends the close request).
@@ -254,7 +260,7 @@ mod harness;
 mod layout;
 #[path = "tabs/pending.rs"]
 mod pending;
-pub use layout::LayoutInput;
+pub use layout::{Files, LayoutInput, StripButton, StripLayout, StripPage};
 pub use pending::{PENDING_PREFIX, PendingTab, PendingTabs};
 
 /// The new-tab chooser: entries and the preselected one (Enter creates it).
@@ -357,10 +363,13 @@ pub fn short_name(raw: &str, max: usize) -> String {
     name
 }
 
-/// The tab tooltip's second line, `project › worktree`, each name cleaned as a title; `None` when either is empty.
-pub fn place_line(project: &str, worktree: &str) -> Option<String> {
+/// The tab tooltip's second line, `project › worktree`, and in brackets the `branch` the worktree's name does not say,
+/// each name cleaned as a title; `None` when one of the two names is empty.
+pub fn place_line(project: &str, worktree: &str, branch: Option<&str>) -> Option<String> {
     let [project, worktree] = [project, worktree].map(clean);
-    (!project.is_empty() && !worktree.is_empty()).then(|| format!("{project} › {worktree}"))
+    let branch = branch.map(clean).filter(|branch| !branch.is_empty());
+    let branch = branch.map_or_else(String::new, |branch| format!(" ({branch})"));
+    (!project.is_empty() && !worktree.is_empty()).then(|| format!("{project} › {worktree}{branch}"))
 }
 
 /// The tab that takes the place of the closed active tab: the next one to its right that is still listed, else the
@@ -487,49 +496,6 @@ pub enum Hit {
     Min,
     Max,
     Close,
-}
-
-/// The strip's regions for one width, strip-relative logical px.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StripLayout {
-    pub label: Option<Span>,
-    /// The clipped window onto the tabs; as wide as the tabs until they overflow.
-    pub viewport: Span,
-    /// The tabs' scroll offset inside the viewport.
-    pub offset: f32,
-    pub add: Span,
-    /// The free gap between `+` and the zoom label or the caption buttons.
-    pub drag: Span,
-    /// The terminal zoom label, at the gap's right end.
-    pub zoom: Option<Span>,
-    /// Minimize, maximize, close.
-    pub caption: Option<[Span; 3]>,
-}
-
-impl StripLayout {
-    /// Strip x → tab content x (the coordinates of [`TabStrip::spans`]).
-    pub fn content_x(&self, strip_x: f32) -> f32 {
-        strip_x - self.viewport.x + self.offset
-    }
-
-    /// Hit-test of a strip-relative point.
-    pub fn hit(&self, x: f32, y: f32) -> Hit {
-        if !(0.0..HEIGHT).contains(&y) {
-            return Hit::Client;
-        }
-        if let Some([min, max, close]) = self.caption {
-            for (span, hit) in [(min, Hit::Min), (max, Hit::Max), (close, Hit::Close)] {
-                if span.contains(x) {
-                    return hit;
-                }
-            }
-        }
-        if self.drag.contains(x) {
-            Hit::Caption
-        } else {
-            Hit::Client
-        }
-    }
 }
 
 /// One tab as drawn.
@@ -730,6 +696,7 @@ impl TabStrip {
             add: self.add,
             label_width,
             zoom_width: None,
+            files: Files::default(),
             content: spans.last().map_or(0.0, |(_, s)| s.right()),
             active: spans
                 .iter()

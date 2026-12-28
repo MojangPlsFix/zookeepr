@@ -9,6 +9,9 @@
 //!   restarts silently, and only the user's confirmation sends the unguarded `core.restart {if_idle:false}`, once.
 //! - **On a server** ([`Upgrade::server_welcome`]) only an older core is one to replace: other computers may use it too, with
 //!   newer versions, and two of them would restart each other's core at every connect.
+//! - **On Windows** a core that a login over the network started and one of the desktop differ in what their programs can use,
+//!   and each kind of login finds the other's. A core of the other kind stays ([`Upgrade::others_welcome`]): replacing it
+//!   would change its kind, which only the user does, and two apps of different versions would do it to each other for ever.
 //! - **Mismatch** (`refused`, another protocol): only the stable management envelope (`core.status`, `core.stop`,
 //!   `core.restart`) goes to that core: no `events.subscribe`, no `terminal.attach`, nothing else.
 
@@ -58,6 +61,17 @@ impl Upgrade {
         let ours =
             expected.filter(|ours| matches!((version(build), version(ours)), (Some(core), Some(app)) if core <= app));
         Upgrade::welcome(build, ours)
+    }
+
+    /// The `welcome` of a core that the other kind of login started: of whatever build, it stays.
+    pub fn others_welcome() -> (Upgrade, Welcomed) {
+        (Upgrade::Current, Welcomed::Connect)
+    }
+
+    /// Whether a core of `build` is newer than `ours`, or one of them cannot be read: this app must not start its own in
+    /// that one's place, which could not read what it saved.
+    pub fn is_newer(build: &str, ours: Option<&str>) -> bool {
+        ours.is_some_and(|ours| build != ours && Upgrade::server_welcome(build, Some(ours)).1 == Welcomed::Connect)
     }
 
     /// The answer to the guarded restart (`Ok`: accepted) of a core that welcomed with `live_terminals`: the next
@@ -115,6 +129,21 @@ mod tests {
     use super::*;
 
     const OLD: &str = "0.0.1+0ld0ld00";
+
+    #[test]
+    fn only_a_build_that_is_older_or_the_same_is_replaced_by_this_one() {
+        const APP: &str = "0.1.0-alpha.7+32be7311";
+        for (core, newer) in [
+            ("0.0.1+0ld0ld00", false),
+            (APP, false),
+            ("99.0.0+00000000", true),
+            ("?", true),
+        ] {
+            assert_eq!(Upgrade::is_newer(core, Some(APP)), newer, "{core}");
+        }
+        assert!(!Upgrade::is_newer("99.0.0+00000000", None));
+        assert_eq!(Upgrade::others_welcome(), (Upgrade::Current, Welcomed::Connect));
+    }
 
     fn busy(live_terminals: u32, pending: u32) -> Busy {
         Busy {

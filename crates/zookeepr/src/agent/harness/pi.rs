@@ -3,15 +3,21 @@
 //! Images: its own image paste saves the image and inserts its path, which the model reads with its `read` tool: a
 //! pasted path is the same.
 
+use crate::term::look::{Around, Look};
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
 
 use super::{Hook, Published, SessionId, Spec, Unrecorded, Updates, Version, operand_prompt, session_id_launch, words};
 use crate::agent::hooks::Roots;
+use crate::agent::options::Arg;
+
+use crate::term::own_marks::Zones;
 
 pub(super) const SPEC: Spec = Spec {
     key: "pi",
+    composer: Some(composer),
+    zones: Some(Zones::Open),
     name: "Pi",
     app_ids: &["pi"],
     min_versions: &[Version(1, 1, 0)],
@@ -25,6 +31,47 @@ pub(super) const SPEC: Spec = Spec {
     unrecorded: Unrecorded::Invalid,
     transcript: None,
     hook: Some((Hook::Extension, hook_dir)),
+    packages: &["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"],
+    options: &[
+        ("--model", Arg::Name),
+        ("--models", Arg::Name),
+        ("-t", Arg::Name),
+        ("--tools", Arg::Name),
+        ("-xt", Arg::Name),
+        ("--exclude-tools", Arg::Name),
+        ("--thinking", Arg::Word),
+        ("--provider", Arg::Word),
+        ("-nt", Arg::Switch),
+        ("--no-tools", Arg::Switch),
+        ("-nbt", Arg::Switch),
+        ("--no-builtin-tools", Arg::Switch),
+        ("-ne", Arg::Switch),
+        ("--no-extensions", Arg::Switch),
+        ("--no-mcp", Arg::Switch),
+        ("-a", Arg::Switch),
+        ("--approve", Arg::Switch),
+        ("-na", Arg::Switch),
+        ("--no-approve", Arg::Switch),
+        ("--api-key", Arg::Skipped),
+        ("--system-prompt", Arg::Skipped),
+        ("--append-system-prompt", Arg::Skipped),
+        ("--session", Arg::Skipped),
+        ("--session-id", Arg::Skipped),
+        ("--session-dir", Arg::Skipped),
+        ("--fork", Arg::Skipped),
+        ("-n", Arg::Skipped),
+        ("--name", Arg::Skipped),
+        ("--mode", Arg::Skipped),
+        ("--export", Arg::Skipped),
+        ("-e", Arg::Name),
+        ("--extension", Arg::Name),
+        ("--skill", Arg::Skipped),
+        ("--prompt-template", Arg::Skipped),
+        ("--theme", Arg::Skipped),
+        ("--use-theme", Arg::Skipped),
+        ("--tui-mode", Arg::Skipped),
+        ("--agent-dir", Arg::Skipped),
+    ],
     skill: SkillTarget::Agents,
     parent_session_env: None,
     statusline: false,
@@ -43,6 +90,17 @@ pub(super) const SPEC: Spec = Spec {
         argv: &["update"],
     }),
 };
+
+/// Between two rules, with no prompt: tried with 1.12.0.
+fn composer(around: &Around) -> Look {
+    if around.before.is_empty() && around.rest.is_empty() && around.ruled() {
+        Look::Empty
+    } else if around.framed() {
+        Look::Text
+    } else {
+        Look::Unknown
+    }
+}
 
 fn hook_dir(roots: &Roots) -> Option<&Path> {
     Some(&roots.pi)

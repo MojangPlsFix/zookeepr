@@ -8,6 +8,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{
     AgentStatus, EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermKind, TermState, TerminalRec,
@@ -16,6 +17,7 @@ use zookeepr_proto::model::{
 
 use super::groups::Choices;
 use super::path::{PathStyle, normalize};
+use super::tabs_file::{self, Tabs};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
 use crate::agent::typed;
@@ -87,11 +89,25 @@ enum Durability {
 pub struct Service<I> {
     ws: Workspace,
     writer: Arc<Writer>,
+    /// `tabs.json`; none for one that did not load, which stays as it is.
+    tabs: Option<Arc<Writer>>,
     ids: I,
 }
 
 fn internal(e: impl fmt::Display) -> ErrorBody {
     ErrorBody::new(ErrorCode::Internal, format!("cannot persist workspace.json: {e}"))
+}
+
+/// What `tabs.json` beside `file` holds and where to write it; none when it cannot be read.
+fn tabs_beside(env: &Env, file: &Path) -> Option<(Option<Tabs>, Arc<Writer>)> {
+    let path = file.with_file_name(tabs_file::FILE);
+    match load::<Tabs>(env, &path, &tabs_file::SCHEMA) {
+        Ok(loaded) => Some((loaded.value, Writer::new(env.clone(), path))),
+        Err(err) => {
+            tracing::warn!(file = %path.display(), %err, "starting without closed tabs; the file stays as it is");
+            None
+        }
+    }
 }
 
 impl<I: FnMut() -> u32> Service<I> {
@@ -105,6 +121,7 @@ impl<I: FnMut() -> u32> Service<I> {
         ids: I,
     ) -> Result<(Self, LoadReport), OpenError> {
         let loaded = load::<Workspace>(&env, &file, &SCHEMA).map_err(OpenError::Load)?;
+        let tabs = tabs_beside(&env, &file);
         let writer = Writer::new(env, file);
         let mut ws = loaded
             .value
@@ -114,7 +131,13 @@ impl<I: FnMut() -> u32> Service<I> {
             let bytes = to_bytes(&ws).map_err(OpenError::Serialize)?;
             writer.commit(&bytes).map_err(OpenError::Publish)?;
         }
-        let service = Self { ws, writer, ids };
+        let tabs = tabs.map(|(held, tabs)| {
+            if let Some(held) = held {
+                held.give(&mut ws);
+            }
+            tabs
+        });
+        let service = Self { ws, writer, tabs, ids };
         Ok((service, loaded.report))
     }
 
@@ -122,10 +145,19 @@ impl<I: FnMut() -> u32> Service<I> {
     /// none. Only [`Service::open`] starts one or says whose it is.
     pub fn open_idle(env: Env, file: PathBuf, ids: I) -> Result<Option<Self>, LoadError> {
         let ws = load::<Workspace>(&env, &file, &SCHEMA)?.value;
-        Ok(ws.map(|ws| Self {
-            ws,
-            writer: Writer::new(env, file),
-            ids,
+        Ok(ws.map(|mut ws| {
+            let tabs = tabs_beside(&env, &file).map(|(held, tabs)| {
+                if let Some(held) = held {
+                    held.give(&mut ws);
+                }
+                tabs
+            });
+            Self {
+                ws,
+                writer: Writer::new(env, file),
+                tabs,
+                ids,
+            }
         }))
     }
 
@@ -161,6 +193,13 @@ impl<I: FnMut() -> u32> Service<I> {
     /// Sees to it that the file follows `next`, which the caller adopts at once: durable ones are in it, with
     /// everything that waited.
     fn write(&self, durability: Durability, next: &Workspace) -> Result<(), ErrorBody> {
+        // First, and at once: it changes seldom, and a closed tab's note is on disk before its record is gone.
+        if let Some(tabs) = &self.tabs
+            && tabs_file::changed(&self.ws, next)
+        {
+            let bytes = to_bytes(&Tabs::of(next)).map_err(internal)?;
+            tabs.commit(&bytes).map_err(internal)?;
+        }
         match durability {
             Durability::Sync => {
                 let bytes = to_bytes(next).map_err(internal)?;
@@ -331,13 +370,39 @@ impl<I: FnMut() -> u32> Service<I> {
         self.apply(Durability::Sync, |ws, _| Ok(((), ws.remove_terminal(id)?)))
     }
 
+    /// Drops the note of the closed tab `id` that was opened again.
+    pub fn forget_closed(&mut self, id: &TermId) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| {
+            ws.closed.retain(|note| note.terminal.id != *id);
+            Ok(((), Vec::new()))
+        })
+    }
+
     /// Lifecycle transitions (start reconcile, stop, restart, shutdown): every record for which `next` returns a
     /// new state takes it. State changes decide resume eligibility, so they are durable before this returns; on
     /// a failed write neither the file nor the records change. Returns the ids that changed, in record order. A
     /// record that stops running ends its agent's working or blocked turn as an exit (D38) at its last known time.
     pub fn set_terminal_states(
         &mut self,
+        next: impl FnMut(&TerminalRec) -> Option<TermState>,
+    ) -> Result<Vec<TermId>, ErrorBody> {
+        self.transition(next, false)
+    }
+
+    /// [`Service::set_terminal_states`] of a stop, restart or shutdown: what ends here was ended on purpose, so a resume
+    /// still in its early window is not taken for one that was lost in it, and the next start resumes it. The start
+    /// reconcile keeps the mark: ending in a crash is what the mark is for.
+    pub fn stop_terminals(
+        &mut self,
+        next: impl FnMut(&TerminalRec) -> Option<TermState>,
+    ) -> Result<Vec<TermId>, ErrorBody> {
+        self.transition(next, true)
+    }
+
+    fn transition(
+        &mut self,
         mut next: impl FnMut(&TerminalRec) -> Option<TermState>,
+        on_purpose: bool,
     ) -> Result<Vec<TermId>, ErrorBody> {
         self.update_terminals(|rec| {
             let Some(state) = next(rec).filter(|state| *state != rec.state) else {
@@ -346,6 +411,9 @@ impl<I: FnMut() -> u32> Service<I> {
             if rec.state == TermState::Running {
                 let at = rec.status.since_ms;
                 crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
+                if on_purpose && let Some(typed) = &mut rec.typed_agent {
+                    typed.resumed = false;
+                }
             }
             rec.state = state;
             true
@@ -527,6 +595,15 @@ impl<I: FnMut() -> u32> Service<I> {
     pub fn forget_terminal(&mut self, id: &TermId) -> Result<Outcome<()>, ErrorBody> {
         let mut next = self.ws.clone();
         let events = next.remove_terminal(id)?;
+        self.swap_in(Durability::Sync, next)?;
+        Ok(Outcome { value: (), events })
+    }
+
+    /// [`Service::forget_terminal`] of a tab that is closed at `now_ms`: the same one write keeps a note of it
+    /// ([`Workspace::close_terminal`]).
+    pub fn close_terminal(&mut self, id: &TermId, now_ms: u64, limits: ClosedLimits) -> Result<Outcome<()>, ErrorBody> {
+        let mut next = self.ws.clone();
+        let events = next.close_terminal(id, now_ms, limits)?;
         self.swap_in(Durability::Sync, next)?;
         Ok(Outcome { value: (), events })
     }

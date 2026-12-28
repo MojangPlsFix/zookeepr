@@ -113,6 +113,7 @@ struct Entry {
     info: Arc<Mutex<Info>>,
     /// Its OSC 7577 records, when it has a token.
     program: Option<Arc<program::Watch>>,
+    seen: compress::Seen,
 }
 
 struct Info {
@@ -150,6 +151,8 @@ struct Info {
     sessions: u32,
     /// The prompt returned since the latest root report ([`report::returned`]).
     prompt_back: bool,
+    /// Who sent the messages that wait for the user's line.
+    held: Vec<String>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -414,6 +417,7 @@ impl Terminals {
                     quiet,
                     unread_hold: false,
                     typed_agent: None,
+                    line_unfinished: None,
                 })?;
                 (worktree, None)
             }
@@ -466,6 +470,7 @@ impl Terminals {
             typed: typed.typed,
             sessions,
             prompt_back: false,
+            held: Vec::new(),
         }));
         let key = {
             let mut inner = self.lock();
@@ -482,6 +487,8 @@ impl Terminals {
             watch: self.watch.get().cloned(),
             program: resume_watch.clone(),
             told: Arc::clone(&self.told),
+            signals: OnceLock::new(),
+            own_marks: Default::default(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -498,7 +505,7 @@ impl Terminals {
             &spec,
             settings.scrollback,
             hooks,
-            sink,
+            Arc::clone(&sink) as Arc<dyn Sink>,
             self.holders.get().map(Arc::as_ref),
             note.as_deref(),
         );
@@ -515,6 +522,7 @@ impl Terminals {
             }
             spawn_failed(format!("{}: {err}", command.to_string_lossy()))
         })?;
+        let _ = sink.signals.set(Arc::clone(session.signals()));
         // This run's identity (the duplicate guard's, and whose OSC 7577 records resume): durable before anyone can
         // crash on it, and before those records are saved under it.
         if let Some(pid_start) = program::run(session.pid())
@@ -539,6 +547,7 @@ impl Terminals {
             session,
             info,
             program: resume_watch,
+            seen: compress::Seen::default(),
         });
         let replaced = self.insert(Arc::clone(&entry));
         let record = report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
@@ -556,6 +565,11 @@ impl Terminals {
         let mut inner = self.lock();
         let Some(at) = inner.entries.iter().position(|other| other.id == entry.id) else {
             inner.entries.push(entry);
+            let first = inner.entries.len() == 1;
+            drop(inner);
+            if first {
+                self.look_for_quiet();
+            }
             return None;
         };
         let old = std::mem::replace(&mut inner.entries[at], entry);
@@ -564,7 +578,7 @@ impl Terminals {
     }
 
     /// An id no live terminal and no record has.
-    fn fresh_id(&self) -> TerminalId {
+    pub(crate) fn fresh_id(&self) -> TerminalId {
         let records = self.records.terminals();
         let mut ids = random_ids();
         loop {
@@ -683,6 +697,9 @@ impl Terminals {
 
     /// The timer reached the coalescing deadline terminal `key` asked for: its reports due then go out.
     pub fn flush(&self, key: u64) {
+        if key == compress::QUIET_KEY {
+            return self.compress_quiet();
+        }
         let entry = self.lock().entries.iter().find(|entry| entry.key == key).cloned();
         if let Some(entry) = entry {
             flush_due(&entry, None);
@@ -710,6 +727,8 @@ fn flush_due(entry: &Entry, now: Option<Instant>) {
 }
 
 /// The wire records: live, dormant, and their `upsert` event.
+#[path = "registry_compress.rs"]
+mod compress;
 #[path = "registry_resume.rs"]
 mod resume;
 use resume::{Runs, Taken};
@@ -807,9 +826,10 @@ mod program;
 #[path = "registry_typed.rs"]
 mod typed;
 
-/// `terminal.send` and the guarded `terminal.close` (M3.C2).
+/// `terminal.send|send_key|wait` and the guarded `terminal.close` (M3.C2).
 #[path = "registry_send.rs"]
 mod send;
+pub use send::Wait;
 
 #[path = "registry_agent.rs"]
 mod agent;

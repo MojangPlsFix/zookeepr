@@ -11,9 +11,11 @@ use super::{EnvConn, Pending, Update};
 use crate::conn::Before;
 use crate::vm::conn_state::{Banner, Phase};
 use crate::vm::env_chooser::{self, Notice};
+use crate::vm::network_login;
 use crate::vm::rail::EnvState;
 use crate::vm::server::{Destination, Server};
 use crate::vm::server_state::{self, Linger, Link, ServerBanner};
+use crate::vm::upgrade::Upgrade;
 
 impl EnvConn {
     /// The server this environment is.
@@ -31,6 +33,11 @@ impl EnvConn {
             destination,
             name: Some(self.spec.name.clone()),
         })
+    }
+
+    /// The user signed in as an administrator there, which only a Windows server says.
+    pub fn as_administrator(&self) -> bool {
+        self.link.as_ref().is_some_and(super::Link::administrator)
     }
 
     fn server_link<'a>(&'a self, server: &'a Server) -> Link<'a> {
@@ -70,7 +77,12 @@ impl EnvConn {
     /// The banner above the terminal at `now`.
     pub fn banner(&self, now: u64) -> Option<Banner> {
         let banner = self.state.banner(now, &self.spec.name);
-        let Some(server) = self.server() else { return banner };
+        let Some(server) = self.server() else {
+            return banner.or_else(|| self.network_banner(None));
+        };
+        if banner.is_none() {
+            return self.network_banner(Some(&server));
+        }
         match banner {
             Some(Banner::Degraded { .. }) => {
                 let core = self.welcome.as_ref();
@@ -88,8 +100,31 @@ impl EnvConn {
                 Some(Banner::Server(server_state::gone_banner(&server)))
             }
             Some(Banner::Stopped) => Some(Banner::Server(server_state::stopped_banner(&server))),
-            Some(Banner::Update { .. } | Banner::SafeMode | Banner::Taken { .. } | Banner::Server(_)) | None => banner,
+            Some(
+                Banner::Update { .. }
+                | Banner::Restarting
+                | Banner::SafeMode
+                | Banner::Taken { .. }
+                | Banner::Server(_),
+            )
+            | None => banner,
         }
+    }
+
+    /// What the core's programs lack because a login over the network started it, until the user read it.
+    fn network_banner(&self, server: Option<&Server>) -> Option<Banner> {
+        let core = self.welcome.as_ref()?;
+        let shown = self.state.phase() == Phase::Connected && !self.network_read && !self.moving;
+        if !shown || !core.warnings.iter().any(|w| w == network_login::CODE) {
+            return None;
+        }
+        let newer = Upgrade::is_newer(&core.build, self.link_build.as_deref());
+        Some(Banner::Server(network_login::banner(server, newer)))
+    }
+
+    /// The user read [`EnvConn::network_banner`].
+    pub fn read_network(&mut self) {
+        self.network_read = true;
     }
 
     /// The muted second line of the rail's tooltip at `now`.

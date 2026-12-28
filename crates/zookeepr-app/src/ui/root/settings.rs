@@ -62,6 +62,7 @@ impl RootView {
             view.update(cx, |view, cx| view.refocus(window, cx));
             return;
         }
+        self.look_for_editor(cx);
         let Some(page) = self.build_settings(cx) else { return };
         let invoker = self.chrome_focus(window, cx);
         let last = self.settings_category;
@@ -114,8 +115,9 @@ impl RootView {
         self.refocus(open.invoker, window, cx);
     }
 
-    /// A terminal is shown in the page's place; the focus is the caller's.
+    /// A terminal is shown in the page's place, and in that of the files under it; the focus is the caller's.
     pub(super) fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_files_page(window, cx);
         if self.take_settings(cx).is_some() {
             self.settings_shown(window, cx);
         }
@@ -128,10 +130,11 @@ impl RootView {
         Some(open)
     }
 
-    /// Before each frame: the open page follows the work column's width.
+    /// Before each frame: the open page follows the width of the work column, which the files may share.
     pub(super) fn fit_settings(&self, window: &Window, cx: &mut Context<Self>) {
         let Some(view) = self.settings() else { return };
-        let width = panel::work_width(f32::from(window.viewport_size().width), self.panel_width());
+        let beside = self.panel_width() + self.files_width(cx);
+        let width = panel::work_width(f32::from(window.viewport_size().width), beside);
         view.update(cx, |view, cx| view.fit(width, cx));
     }
 
@@ -203,6 +206,10 @@ impl RootView {
             keymap: &self.keymap,
             version: &self.version_line(cx),
             about: &self.about(cx),
+            editor: self
+                .editor()
+                .filter(|editor| editor.automatic)
+                .map(|editor| editor.name.as_str()),
         }))
     }
 

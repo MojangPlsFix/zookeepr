@@ -45,7 +45,6 @@ fn status(terminal: &TerminalInfo, state: &str, seq: u64) -> Item {
 fn quiet_app() -> (Driver, Entity<RootView>, (String, String, String)) {
     let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
     crate::stat::focus(&mut d);
-    d.settle_cores();
     let root = root_of(&mut d);
     let places = d.cx.update(|cx| {
         let root = root.read(cx);
@@ -413,5 +412,82 @@ fn the_newest_status_is_stored_though_the_strip_still_shows_the_one_before() {
     );
 }
 
+#[path = "redraws/held.rs"]
+mod held;
 #[path = "redraws/tray.rs"]
 mod tray;
+
+/// The note has stood there long enough for a click to be meant for it.
+const SETTLED: Duration = Duration::from_millis(600);
+
+/// A message that waits for the line the user is typing is named over the terminal (`term.held`), and goes with the
+/// record once it was delivered.
+#[test]
+fn a_waiting_message_is_named_over_the_terminal() {
+    case(
+        "a_waiting_message_is_named_over_the_terminal",
+        None,
+        "c3-main",
+        "interact",
+        || {
+            let (mut d, root, (visible, here, _)) = quiet_app();
+            let mut shown =
+                d.cx.update(|cx| {
+                    let shown = root.read(cx).terminals().iter().find(|t| t.id.as_str() == visible);
+                    shown.cloned()
+                })
+                .unwrap_or_else(|| tab("wsl:Ubuntu", &visible, &here));
+            d.capture().assert_absent("term.held");
+            shown.held = vec!["claude".to_owned()];
+            d.app_draws();
+            d.deliver(upsert(&shown));
+            assert!(d.app_draws() > 0, "it shows without anything else happening");
+            let shot = d.capture();
+            shot.assert_inside("term.held", "term");
+            shown.held.clear();
+            d.app_draws();
+            d.deliver(upsert(&shown));
+            assert!(d.app_draws() > 0, "and goes");
+            d.capture().assert_absent("term.held");
+        },
+    );
+}
+
+/// A message that waits in another tab is named too: one click shows that tab, the next one tells its core that the line
+/// there is empty.
+#[test]
+fn a_message_that_waits_goes_in_with_a_click() {
+    case(
+        "a_message_that_waits_goes_in_with_a_click",
+        None,
+        "c3-main",
+        "interact",
+        || {
+            let (mut d, root, (visible, here, _)) = quiet_app();
+            // Its core does not know this one: what it answers shows that it was asked.
+            let mut other = tab("wsl:Ubuntu", "t_00000977", &here);
+            d.deliver(upsert(&other));
+            d.app_draws();
+            other.held = vec!["claude".to_owned()];
+            d.deliver(upsert(&other));
+            assert!(d.app_draws() > 0, "it shows without anything else happening");
+            let active = |d: &mut Driver| d.cx.update(|cx| root.read(cx).active_tab().map(str::to_owned));
+            assert_eq!(active(&mut d), Some(visible));
+            d.advance(SETTLED);
+            d.click("term.held.show:wsl:Ubuntu/t_00000977");
+            assert_eq!(active(&mut d).as_deref(), Some("t_00000977"));
+            d.capture().assert_inside("term.held", "term");
+            d.advance(SETTLED);
+            d.click("term.held.send:wsl:Ubuntu/t_00000977");
+            d.settle_cores();
+            let notice =
+                d.cx.update(|cx| root.read(cx).notice().map(|notice| notice.text.clone()));
+            assert!(
+                notice
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("Could not send the message")),
+                "{notice:?}"
+            );
+        },
+    );
+}

@@ -50,7 +50,7 @@ fn fixture() -> Fixture {
     };
     let model = Model::new(
         Arc::new(Hub::with_idle(hook, 1, 0)),
-        Arc::new(Git::new(Search::new(None, false, Box::new(|| None)))),
+        Arc::new(Git::new(Search::new(None, false, Box::new(|| None)), true)),
     );
     *model.lock() = Some(projects);
     Fixture {
@@ -64,6 +64,7 @@ fn fixture() -> Fixture {
 pub(super) fn record(n: u32) -> TerminalRec {
     let dir = EnvPath("/r".to_owned());
     TerminalRec {
+        line_unfinished: None,
         id: TermId::from_u32(n),
         worktree: dir.clone(),
         kind: TermKind::Shell,
@@ -227,13 +228,11 @@ fn an_upload_under_way_finds_its_terminal_once_the_drain_took_the_model() {
         last: false,
     };
     let (first, unknown) = (part(1, Some(6)), part(TERMINALS + 1, Some(6)));
-    for part in [&first, &unknown] {
-        terms.start_upload(1, part);
-    }
-    assert!(terms.put_part(1, &first).is_ok());
+    let [of_first, of_unknown] = [&first, &unknown].map(|part| terms.upload_of(1, part));
+    assert!(terms.put_part(1, of_first.clone(), &first).is_ok());
     let taken = model.take().expect("the drain takes it");
-    assert!(terms.put_part(1, &part(1, None)).is_ok());
-    let refused = terms.put_part(1, &unknown).expect_err("no such terminal");
+    assert!(terms.put_part(1, of_first, &part(1, None)).is_ok());
+    let refused = terms.put_part(1, of_unknown, &unknown).expect_err("no such terminal");
     assert_eq!(refused.code, ErrorCode::TerminalNotFound);
     assert_eq!(model.terminals(), taken.workspace().terminals);
     drop(terms);

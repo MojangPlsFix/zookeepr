@@ -165,7 +165,11 @@ impl RootView {
         self.follow_unstopped(window, cx);
         self.follow_question(window, cx);
         let covered = self.covered();
-        if std::mem::replace(&mut self.was_covered, covered) && !covered {
+        let was = std::mem::replace(&mut self.was_covered, covered);
+        if covered != was {
+            tabs::cover(covered, window, cx);
+        }
+        if was && !covered {
             cx.defer_in(window, |this, window, cx| this.open_waiting(window, cx));
         }
     }
@@ -199,7 +203,9 @@ impl RootView {
             if self.dialog(cx) != question.as_ref() {
                 self.withdraw_question(window, cx);
             }
-        } else if let Some(question) = question {
+        } else if let Some(question) = question
+            && !self.is_typing(window, cx)
+        {
             self.open_dialog(question, window, cx);
         }
     }

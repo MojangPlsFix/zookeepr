@@ -57,6 +57,7 @@ pub(crate) mod tests {
             stdout_truncated: false,
             stderr_truncated: false,
             elapsed: Duration::ZERO,
+            bytes: Vec::new(),
         })
     }
 

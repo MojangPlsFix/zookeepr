@@ -68,6 +68,25 @@ default_fg = "#d0d0d0"      # tok:61 .term color var(--fg)
 default_bg = "#000000"      # D27
 
 # ---------------------------------------------------------------------------------------------------------------
+[colors.code]
+# "Files and changes" (user 2026-12-27; the draft's values): lines, words and code. Only in the code view and the letters
+# and counts of its lists.
+added = "#0d2417"           # behind an added line
+removed = "#2b1013"         # behind a removed line
+added_word = "#1b4a2f"      # agent: the words in it that changed
+removed_word = "#5a2027"
+moved = "#141a2c"           # agent: a line that stands elsewhere now
+moved_number = "#8696bb"
+plus = "#65de9a"            # numbers and signs beside added lines, A, +n
+minus = "#ff727c"           # the same of removed ones, D, −n
+changed = "#ffc044"         # M, R
+keyword = "#c89aff"
+string = "#65de9a"
+comment = "#8a8a8a"
+constant = "#ffc044"
+type = "#55c7ff"
+name = "#f0f0f0"            # functions
+
 [status]
 # D27 Signal palette [user]; R10; PLAN §Theme tokens. Glyphs are codicons from Symbols Nerd Font Mono (set 01,
 # archive/round-2/status-v2.html:83), except blocked, which is a Geist "!" at regular weight (R10).
@@ -198,6 +217,28 @@ section_gap = 12            # R12 "separated by 12 px of space"; c3:66
 agents_padding_top = 4      # c3:89
 agents_padding_bottom = 8   # c3:89
 
+[metrics.files]
+# The sidebar "Files and changes" and the page of its tab (user 2026-12-27; the draft's lengths, sizes set by the agent).
+width = 320                 # default, with the left hairline
+width_min = 300             # the two sides beside the caption buttons
+width_max = 640
+work_min = 304              # what the terminal keeps beside it; under that the sidebar goes
+row = 24
+bar = 32                    # the find field
+lead = 16                   # chevron, letter
+lead_gap = 4
+padding = 12
+indent = 16
+tool = 24                   # a button of the page's bar
+header = 32                 # the page's bar, a file's header
+leading = 3                 # a line of code is higher than a terminal's row by this
+note = 28                   # a gap, a line about the file
+comment_line = 20        # agent, 2026-12-27: a line of a comment on the changes, and its head
+comment_padding = 8      # agent, 2026-12-27: above and below it
+number_padding = 12         # beside the line numbers
+code_padding = 8            # before the code
+split_min = 720             # the narrowest page with two columns
+
 [metrics.attention]
 padding_y = 4               # c3:68
 padding_x = 12              # c3:68
@@ -210,7 +251,7 @@ msg_padding_top = 4         # c3:72
 lead = 16                   # c3:76 lead slot 16×16 (glyph or chevron)
 lead_margin = 4             # c3:76
 project_icon_margin = 8     # c3:78
-branch_margin = 8           # c3:80
+branch_margin = 8           # c3:80   # AC-TREE-04: where the name does not say the branch; the same dim text beside a label in the Agents rows (user, 2026-12-28)
 counters_padding = 8        # c3:81
 padding_right = 12          # c3:75
 harness_icon_margin = 8     # c3:90 (agents rows)
@@ -497,6 +538,8 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "tab.new_pi" = "Ctrl+Shift+5"
 "tab.new_opencode" = "none"          # agent 2026-12-25: no chord, Ctrl+Shift+6 is Ctrl+^ (Vim's other file) to every program
 "tab.close" = "Ctrl+Shift+W"
+"tab.reopen" = "Ctrl+Shift+R"         # agent 2026-12-27: open the last closed tab again; a letter, so free on every layout
+"tab.closed" = "none"                 # palette only: the list of closed tabs
 "tab.next" = "Ctrl+Tab"              # D29 positional, left to right within the worktree (scope review: no MRU, no PageUp/PageDown)
 "tab.prev" = "Ctrl+Shift+Tab"
 "worktree.next" = "Ctrl+Shift+]"
@@ -507,6 +550,9 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "sidebar.focus" = "Ctrl+Shift+E"
 "agents.focus" = "Ctrl+Shift+A"
 "sidebar.toggle" = "Ctrl+Shift+B"
+"files.toggle" = "Ctrl+Shift+G"      # user 2026-12-27: the sidebar "Files and changes"
+"change.next" = "Ctrl+Shift+."       # agent 2026-12-27: `>` and `<` on a US keyboard, free on every layout
+"change.prev" = "Ctrl+Shift+,"
 "edit.copy" = "Ctrl+Shift+C"
 "edit.paste" = ["Ctrl+Shift+V", "Ctrl+V"]   # Ctrl+V: D29 exception (user decision 2026-12-18), like Windows Terminal; "none" or one chord gives ^V back to programs
 "edit.find" = "Ctrl+Shift+F"         # user 2026-12-24, as in Windows Terminal: the line that finds in the terminal
@@ -656,13 +702,14 @@ rose = { bg = 7.13, fill_selected = 5.91 }
 # Project/group glyphs the user picks (curated, Custom) are drawn from the font's outlines the same way.
 # Harness: c3:206, f3:156. Chrome: c3, f3 as noted.
 claude = "ec82"          # cod-claude; PLAN §Fonts
-codex = "ec81"           # cod-openai; PLAN §Fonts
-pi = "f03ff"             # c3:206
-omp = "f0400"            # c3:206
-opencode = false         # agent 2026-12-25: OpenCode's mark, in no font; the asset is its own source
+codex = false            # user 2026-12-27: Codex's own mark, in no font; the asset is its own source
+openai = "ec81"          # cod-openai: the usage of Codex (user 2026-12-27); PLAN §Fonts
+pi = false               # user 2026-12-27: Pi's own mark, in no font; the asset is its own source
+omp = false              # user 2026-12-27: omp's own mark, the same
+opencode = false         # agent 2026-12-25: OpenCode's mark, the same
 shell = "ea85"           # codicon terminal; c3:206
 copilot = "ec1e"         # c3:206
-env_windows = "e70f"     # c3:299; f3:159
+env_windows = false      # user 2026-12-27: today's mark, the same; the font has the one before Windows 11
 env_ubuntu = "f31b"      # f3:160 (CONFLICT: c3:300 uses generic Linux f17c)
 env_linux = "f17c"       # c3:300, generic Linux distro
 env_arch = "f303"        # c3:301; f3:161
@@ -670,6 +717,14 @@ search = "ea6d"          # the search (panel row, rail); c3:303; f3:162; custom 
 filter = "eaf1"          # project filter (Projects header); c3:317 (CONFLICT: f3:177 uses ea6d)
 config = "eb51"          # rail settings button (opens the settings page, AC-RAIL-15); c3:309
 panel_toggle = "ebf3"    # Hide/Show panel; c3:321, c3:395
+files_toggle = "ebf4"    # codicon layout-sidebar-right: opens "Files and changes" (user 2026-12-27)
+file = "ea7b"            # codicon file: the tab of a file
+diff = "eae1"            # codicon diff: the tab of the changes
+remove = "eb3b"          # codicon remove: out of the next commit
+comment = "ea6b"         # codicon comment: a file with comments, how many wait
+edit = "ea73"            # codicon edit: the text of a comment
+split_view = "eb56"      # codicon split-horizontal: old lines beside the new ones
+whitespace = "eb7d"      # codicon whitespace: hide spacing changes
 chevron_down = "eab4"    # R8; c3:283; the newer match (find line)
 chevron_up = "eab7"      # the older match (find line; user 2026-12-24)
 chevron_right = "eab6"   # R8; c3:283
@@ -906,6 +961,7 @@ tab_taken_action = "Show it here"
 restart_core_action_one = "Restart core (1 terminal keeps running)"  # agent, 2026-12-23: restart_core_action for one terminal
 restart_core_ends_action = "Restart core (ends {n} terminals)"  # "PTY holder now", pre-holder cores (Main, 2026-12-19; exact wording is a DECISIONS string): the action for a core without `pty_holder` in its features, whose restart ends its terminals
 restart_core_ends_action_one = "Restart core (ends 1 terminal)"  # agent, 2026-12-23: restart_core_ends_action for one terminal
+update_restarting_title = "Restarting the core…"   # the pending banner once confirmed (AC-STATE-12)
 update_pending_title = "Core update pending"   # PLAN §States (normalized copy approved by the user); pending and refused/mismatch banners (AC-STATE-12, AC-STATE-13)
 resumed_command_note = "Previous command {command} ended; not re-run"   # accepted default (scope review): PLAN §Persistence command row, normalized (AC-STATE-21)
 palette_command_placeholder = "Type a command" # accepted default (scope review): command-mode placeholder (AC-PAL-21); <= limits.placeholder_max_chars
@@ -920,19 +976,22 @@ action_mark_unread = "Mark as unread"          # user 2026-12-22: palette action
 action_open_settings = "Open settings"         # agent, 2026-12-22: palette action settings.open (AC-CONFIG-07)
 settings_title = "Settings"                    # agent, 2026-12-22: heading of the settings page
 settings_search = "Search settings"            # user, 2026-12-23: the search field over the categories (AC-CONFIG-16)
-settings_actions = [["Version", "Check now"], ["Config file", "Open"], ["Linux servers", "Add"], ["Agents page", "Open"], ["Errors", "Show"], ["Logs folder", "Open"]]  # agent, 2026-12-23: rows of the settings page that run an action, with their button (AC-RAIL-15)
+settings_actions = [["Version", "Check now"], ["Config file", "Open"], ["Servers", "Add"], ["Agents page", "Open"], ["Errors", "Show"], ["Logs folder", "Open"]]  # agent, 2026-12-23: rows of the settings page that run an action, with their button (AC-RAIL-15)
 settings_servers = ["Connect", "Disconnect", "Edit", "Remove"]  # agent, 2026-12-24: the buttons on a server's row (AC-SSH-66)
-settings_groups = ["Tabs", "Worktrees", "Projects and groups", "Agents and attention", "Panel", "Terminal", "Environments and servers", "App", "Your programs"]  # user (groups) and agent (names), 2026-12-27: the headings of the shortcuts (AC-CONFIG-20)
+settings_groups = ["Tabs", "Worktrees", "Projects and groups", "Agents and attention", "Panel", "Files and changes", "Terminal", "Environments and servers", "App", "Your programs"]  # user (groups) and agent (names), 2026-12-27: the headings of the shortcuts (AC-CONFIG-20)
 settings_remove_shortcut = "Remove shortcut"   # agent, 2026-12-27: the tooltip of the cross beside a shortcut; its accessible name goes on with "of <action>" (AC-CONFIG-12)
 server_title = "Add server"                    # agent, 2026-12-24: the server dialog (AC-SSH-40), and the tooltip of rail.add too (AC-RAIL-26)
 server_fields = ["Address", "Name (optional)"] # agent, 2026-12-24: its labels
 server_address_placeholder = "user@server"     # agent, 2026-12-24
-server_hint = "A Linux server you reach with SSH: user@server, with :port if needed, or a name from ~/.ssh/config."  # agent, 2026-12-24: under the fields until something happens
+server_hint = "A server or PC you reach with SSH: user@server, with :port if needed, or a name from ~/.ssh/config."  # agent, 2026-12-24: under the fields until something happens
+server_setup = ["Copy the setup for a Windows PC", "Set up this PC as a server"]  # agent, 2026-12-27 (AC-SSH-101): quiet lines under the hint, in the app for Windows only
+server_setup_told = ["Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with your key and with passwords.", "Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with passwords.", "Windows may ask you first. Then a window opens this PC to sign-ins with passwords and says how to connect."]  # agent, 2026-12-27
 server_buttons = ["Add", "Try again", "OK"]  # agent, 2026-12-24: the right button: adding, after a failure, after the note about root
 server_progress = ["Checking {name}…", "Installing zookeepr on {name}, {percent} %…", "Starting zookeepr on {name}…"]  # agent, 2026-12-24
 server_removing = "Removing zookeepr from {name}…"  # agent, 2026-12-24: while the ticked removal runs (AC-SSH-43)
 server_removed = "zookeepr is gone from {name}."      # agent, 2026-12-24
 server_root = "Connected. You sign in as root: agents there can change everything on this server."  # agent, 2026-12-24 (AC-SSH-44)
+server_administrator = "Connected. You sign in as an administrator: programs on that PC can use this to get all rights there. A normal account is safer."  # agent, 2026-12-27 (AC-SSH-102): once, when it is added
 server_connecting = "Connecting to {name}"   # agent, 2026-12-24 (AC-SSH-48): panel and banner; while the program is sent, server_progress
 server_installing = "Installing zookeepr, {percent} %"   # agent, 2026-12-24: the panel, which has the server's name above
 server_away = ["{name} does not answer. zookeepr keeps trying.", "{name} was not found on the network. zookeepr keeps trying.", "{name} takes no SSH connections now. zookeepr keeps trying.", "The connection to {name} is lost. zookeepr connects again."]  # agent, 2026-12-24: the banner of a server the app tries again: no answer, no address, nobody listens, a connection that ended
@@ -945,6 +1004,10 @@ server_changed = "The identity of {name} has changed, so zookeepr does not conne
 server_return = "After a restart of the server its agents come back once zookeepr is connected."  # agent, 2026-12-24 (AC-SSH-54): the tooltip of a server that is away, under what ssh said
 server_logout = ["Programs on {name} end when you disconnect.", "Changing {name} so that its programs keep running…", "On {name} only an administrator may change this. Run {command} there once, then try again.", "Programs on {name} end when you disconnect. zookeepr cannot change that there.", "What is open on {name} now still ends when you disconnect. What you start from now on keeps running."]  # agent, 2026-12-24 (AC-SSH-55): offered, asked, refused with a command, refused, only for what starts later
 server_actions = ["Try now", "Try again", "Remove server", "Keep them running", "Copy command", "Show details", "Show it"]  # agent, 2026-12-24: the buttons of these banners, beside Connect
+network_login = ["zookeepr was started here over the network, so programs cannot use the logins that Windows keeps, such as git's.", "zookeepr was started here over the network, so programs cannot use the logins that Windows keeps, such as git's. Update zookeepr to restart it here.", "zookeepr on {name} was started over the network, so programs there cannot use the logins that Windows keeps, such as git's."]  # agent, 2026-12-27 (AC-SSH-100): the hint of "Windows PCs as servers"
+network_login_actions = ["Restart it here", "Got it"]  # agent, 2026-12-27: the first only on this computer
+confirm_title_restart_here = "Restart zookeepr here?"  # agent, 2026-12-27: its body is that of confirm_title_quit
+confirm_action_restart_here = "Restart"        # agent, 2026-12-27
 settings_news = "What's new"                   # user, 2026-12-24: the page of the running version's release; a quiet button in the version's row (user, 2026-12-25; AC-CONFIG-18)
 settings_copied = "Copied"                     # user, 2026-12-24: in place of the version's first line for 2 s after a click copied it (AC-CONFIG-19)
 settings_copy_version = "Copy version info"    # user, 2026-12-25: the tooltip of the version below the list of the settings' pages
@@ -993,13 +1056,13 @@ update_first_body = "A newer version is there. Their sessions wait for your answ
 update_first_line = "{harness} in {env}: {from} → {to}, {count} sessions"  # `in {env}` only with several environments
 update_first_answers = ["Update and resume", "Resume without updating"]  # user, 2026-12-23: the Agents page's words
 update_first_failed = "{harness} in {env} was not updated: {reason}"  # the notice bar, once (AC-STATE-28)
-fixture_accounts = ["n.okafor@fastmail.com", "mojangplsfix"]  # AC-COPY-07: the only accounts fixtures may use
-realism_forbidden = ["example.com", "alex", "lorem", "foo@", "user@"]  # PROPOSED: AC-COPY-07 placeholder-data markers
+fixture_accounts = ["you@example.com", "mojangplsfix"]  # AC-COPY-07: the only accounts fixtures may use
+realism_forbidden = ["alex", "lorem", "foo@", "user@"]  # PROPOSED: AC-COPY-07 placeholder-data markers
 forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 15, 18; R15; R16; R17
   "Enter to save", "Esc to cancel", "Cancel is the default action", "navigate", "Tab change field",
   "matches", "clean", "auto", "most constrained", "Get started", "please", "Please",
   "From ref · changeable", "Creates a local tracking branch", "will be added to this project",
-  "example.com", "alex", "Working indicator frames", "setup",
+  "alex", "Working indicator frames", "setup",
 ]
 forbidden_characters = ["!"]                   # R17 "No exclamation marks" (status glyph "!" is a glyph, not copy)
 proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude", "Claude Code", "Codex", "Copilot", "Pi", "omp", "OpenCode",

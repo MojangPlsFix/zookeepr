@@ -55,12 +55,12 @@ pub struct PasteTarget {
 
 impl PasteTarget {
     /// The target of a terminal in environment `env` whose core reports default shell
-    /// `shell` and, for a distro, `automount_root` (default `/mnt/`). `host_windows`: the app runs on Windows, so the
-    /// native environment's shell is PowerShell or cmd.
+    /// `shell` and, for a distro, `automount_root` (default `/mnt/`). `on_windows`: that core runs on
+    /// Windows, so its shell is PowerShell or cmd.
     pub fn new(
         env: &str,
         shell: &str,
-        host_windows: bool,
+        on_windows: bool,
         automount_root: Option<&str>,
         harness: Option<Harness>,
         takes_files: bool,
@@ -73,10 +73,9 @@ impl PasteTarget {
             }
             Ok(EnvId::Ssh(key)) => {
                 server = Some(key.to_string());
-                (ShellKind::Posix, None)
+                (shell_kind(shell, on_windows), None)
             }
-            Ok(EnvId::Native) | Err(_) if host_windows => (windows_shell(shell), None),
-            Ok(EnvId::Native) | Err(_) => (ShellKind::Posix, None),
+            Ok(EnvId::Native) | Err(_) => (shell_kind(shell, on_windows), None),
         };
         PasteTarget {
             shell,
@@ -88,9 +87,12 @@ impl PasteTarget {
     }
 }
 
-/// The quoting of a native Windows terminal whose shell is `shell`: cmd for `cmd.exe`, POSIX for a Unix shell
-/// (Git Bash, MSYS2), else PowerShell (the default shell).
-fn windows_shell(shell: &str) -> ShellKind {
+/// The quoting of a terminal whose shell is `shell`. On Windows: cmd for `cmd.exe`, POSIX for a Unix shell (Git Bash,
+/// MSYS2), else PowerShell (the default shell).
+fn shell_kind(shell: &str, on_windows: bool) -> ShellKind {
+    if !on_windows {
+        return ShellKind::Posix;
+    }
     let name = shell.rsplit(['\\', '/']).next().unwrap_or(shell).to_ascii_lowercase();
     let name = name.strip_suffix(".exe").unwrap_or(&name);
     match name {
@@ -410,6 +412,37 @@ pub fn png_bytes(format: ImageFormat, bytes: Vec<u8>, max: usize) -> Result<Vec<
 pub mod send;
 pub mod sends;
 pub mod uploads;
+
+/// Whether the text cursor stands behind a word, not a space, once `typed` went to the program; `before`: whether it did
+/// before. What a key without text does to the line is not known, so it stays as it was.
+pub fn in_word(typed: &[u8], before: bool) -> bool {
+    // A paste is its text, whatever its last byte: nothing in it is a key.
+    if let Some(pasted) = typed.strip_prefix(b"\x1b[200~") {
+        let text = pasted.strip_suffix(b"\x1b[201~").unwrap_or(pasted);
+        return text.last().map_or(before, |last| *last > b' ');
+    }
+    // The key a protocol names by its code: `ESC [ code … u`, and ConPTY's records, `ESC [ key ; scan ; code ; … _`.
+    let mut keys = typed.rsplit(|b| *b == 0x1b).next().unwrap_or_default();
+    let code = match (typed, keys.split_off_last().copied()) {
+        ([0x1b, b'[', ..], Some(b'u')) => Some(0),
+        ([0x1b, b'[', ..], Some(b'_')) => Some(2),
+        _ => None,
+    };
+    if let Some(at) = code {
+        let code = keys.strip_prefix(b"[").unwrap_or(keys);
+        let code = code.split(|b| matches!(b, b';' | b':')).nth(at).unwrap_or_default();
+        return match std::str::from_utf8(code).ok().and_then(|code| code.parse::<u32>().ok()) {
+            Some(0 | 8 | 127 | 57_344..) | None => before,
+            Some(code) => code > 32,
+        };
+    }
+    match typed {
+        [0x1b, b'\r'] => false,
+        [0x1b, ..] => before,
+        [.., 0x7f | 0x08] | [] => before,
+        [.., last] => *last > b' ',
+    }
+}
 
 #[cfg(test)]
 mod tests;

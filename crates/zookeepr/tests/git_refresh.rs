@@ -12,7 +12,7 @@ use zookeepr::exec::{self, ExecError, ExecRequest};
 use zookeepr::git::porcelain::{EntryKind, Status};
 use zookeepr::git::refresh::{Outcome, Scope};
 use zookeepr::git::script::Untracked;
-use zookeepr::git::{Callback, Mode, Refresher, Runner};
+use zookeepr::git::{Callback, First, Mode, Refresher, Runner};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -286,6 +286,42 @@ fn single_flight_with_one_pending_rerun() {
         .filter(|c| (c[0] == "sh" || c.iter().any(|a| a == "list")) && c.contains(&repo.root))
         .count();
     assert_eq!(refreshes, 2, "one run held, then exactly one rerun for the 3 triggers");
+}
+
+/// AC-GIT-33: with real git the worktree somebody looks at has its values first, and the rest has all the others.
+#[test]
+fn the_worktree_he_looks_at_is_left_out_of_the_rest() {
+    let repo = repo("first");
+    let (run, calls) = runner(&repo.tmp, Vec::new());
+    let r = Refresher::new(Mode::native(), Arc::clone(&run));
+    // As the core knows it: from git's list (the temporary folder may have a short name), in this system's spelling.
+    let listing = refresh(&r, &repo.root, Scope::Project)
+        .batch
+        .worktrees
+        .expect("a listing");
+    let listed = listing.into_iter().find(|w| name(&w.path) == name(&repo.a));
+    let looked_at = listed
+        .expect("the worktree")
+        .path
+        .replace('/', std::path::MAIN_SEPARATOR_STR);
+    calls.lock().unwrap().clear();
+    let (tx, rx) = mpsc::channel();
+    let (tx, a) = (Mutex::new(tx), looked_at.clone());
+    r.set_first(First {
+        worktree: Box::new(move |_| Some(a.clone())),
+        done: Box::new(move |_, outcome| tx.lock().unwrap().send(outcome.clone()).unwrap()),
+        run,
+    });
+    let rest = refresh(&r, &repo.root, Scope::Project);
+    let first = rx.try_recv().expect("before the rest");
+    let names = |o: &Outcome| o.batch.status.iter().map(|(path, _)| name(path)).collect::<Vec<_>>();
+    assert_eq!(names(&first), [name(&repo.a)]);
+    assert!(first.batch.status[0].1.is_some());
+    let listed = rest.batch.worktrees.as_ref().expect("a listing").len();
+    assert_eq!(names(&rest).len(), listed - 1);
+    assert!(!names(&rest).contains(&name(&repo.a)));
+    let of = |call: &&Vec<String>| call[0] != "sh" && call.contains(&looked_at);
+    assert_eq!(calls.lock().unwrap().iter().filter(of).count(), 1, "once");
 }
 
 /// On Linux a project refresh is one `sh`: the runner sees one call, and every git it starts is that shell's

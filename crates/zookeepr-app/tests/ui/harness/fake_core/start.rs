@@ -95,6 +95,7 @@ impl FakeCore {
             env_order: base.app.env_order.clone(),
             collapsed,
             ids,
+            counters: Default::default(),
         }
     }
 }
@@ -124,7 +125,7 @@ impl Seeding<'_> {
     fn env(&self, env: &str) -> Seeded {
         let (base_id, base) = (self.base_id, self.base);
         // One home per environment, pruned by the next run if this process dies before its reaper cleans up.
-        let home = test_home(true);
+        let home = test_home();
         // The fake `HOME` is the `ZOOKEEPR_HOME` itself, so the isolated core's setup files (`<ZOOKEEPR_HOME>/skills/…`)
         // read `~/skills/…` on every machine instead of this checkout's temp path (the s4-skills frames).
         let user_home = home.clone();
@@ -149,7 +150,7 @@ impl Seeding<'_> {
         let mut own_fakes = None;
         if !harnesses.is_empty() {
             // In a home of their own: an isolated core runs nothing of its `HOME`, which is its own home here.
-            let fakes = test_home(true);
+            let fakes = test_home();
             fake_harnesses(&fakes, &user_home, &harnesses);
             launch.env = with_fakebin(launch.env, &fakes);
             // Windows knows the user's own installs, which are updated, by the user's folders: they are in this one.
@@ -220,6 +221,7 @@ impl Seeding<'_> {
             std::fs::write(test.join(file), text).unwrap_or_else(|e| panic!("write {file}: {e}"));
         }
         setup::publish(&home, &own);
+        super::seed::publish_comments(&home, &worktrees, expand);
 
         let mut client = Client::open(&launch, home.join("state/core.log"));
         reap_at_exit(&launch, client.pid, &home);
@@ -329,6 +331,8 @@ impl Seeding<'_> {
             screens,
             pictures,
         };
+        let dirty = worktrees.iter().filter(|w| w.git.dirty || w.files.is_some());
+        let dirty = dirty.map(|w| seed.ids[&w.id].clone()).collect();
         Seeded {
             core: EnvCore {
                 home,
@@ -336,6 +340,7 @@ impl Seeding<'_> {
                 launch,
                 expect,
                 selection,
+                dirty,
             },
             ids: seed.ids,
             collapsed: seed.collapsed,

@@ -50,8 +50,10 @@ pub struct WorktreeCreated {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_terminal: Option<TerminalId>,
     pub persistence: Persistence,
-    /// Whether the attached app was asked to show the worktree.
+    /// Whether the worktree is in front: as `focus` says, or else that the app was asked.
     pub focused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<crate::msg::FocusOutcome>,
 }
 
 /// `worktree.remove` params: `id` is a worktree selector (`w_…` id, `<project>/<branch-or-slug>`, a path, or

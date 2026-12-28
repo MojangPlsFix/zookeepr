@@ -248,6 +248,25 @@ impl Mirrors {
         true
     }
 
+    /// What is typed now was not meant for tab `id`.
+    pub fn drop_strays(&self, id: &str, cx: &mut Context<RootView>) {
+        if let Some(m) = self.0.get(id) {
+            m.view.update(cx, |view, cx| view.drop_strays(cx));
+        }
+    }
+
+    /// What is typed from now on is meant for tab `id`.
+    pub fn hear(&self, id: &str, cx: &mut Context<RootView>) {
+        if let Some(m) = self.0.get(id) {
+            m.view.update(cx, |view, _| view.hear());
+        }
+    }
+
+    /// Whether what is typed into tab `id` is dropped now.
+    pub fn is_deaf(&self, id: &str, cx: &gpui::App) -> bool {
+        self.0.get(id).is_some_and(|m| m.view.read(cx).is_deaf(cx))
+    }
+
     /// Whether tab `id`'s view has the focus.
     pub fn is_focused(&self, id: &str, window: &Window, cx: &gpui::App) -> bool {
         let view = self.0.get(id).map(|m| m.view.read(cx));

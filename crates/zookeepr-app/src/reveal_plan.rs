@@ -4,9 +4,12 @@
 
 use zookeepr_proto::model::EnvId;
 
+use crate::editor_plan::Start;
 use crate::vm::remove::HostOs;
 use crate::vm::wsl_id;
 use crate::wsl;
+
+pub const EXPLORER: &str = "explorer.exe";
 
 /// Whether opening a folder of environment `env` is offered at all: not for a server, nor for an id this build does not
 /// know.
@@ -14,25 +17,20 @@ pub fn offered(env: &str) -> bool {
     matches!(env.parse(), Ok(EnvId::Native | EnvId::Wsl(_)))
 }
 
-/// The program and argument that open `path` of environment `env` in the file manager.
+/// What opens `path` of environment `env` in the file manager.
 /// `automount_root` is the one the distro's core reported (default `/mnt/`). An error for an environment this host
 /// cannot show and for a path [`wsl::linux_to_windows`] refuses.
-pub fn reveal(
-    host: HostOs,
-    env: &str,
-    path: &str,
-    automount_root: Option<&str>,
-) -> Result<(&'static str, String), String> {
+pub fn reveal(host: HostOs, env: &str, path: &str, automount_root: Option<&str>) -> Result<Start, String> {
     let id = env.parse().map_err(|e| format!("cannot open {path} of {env}: {e}"))?;
     match (host, id) {
-        (HostOs::Windows, EnvId::Native) => Ok(("explorer.exe", path.to_owned())),
+        (HostOs::Windows, EnvId::Native) => Ok(Start::new(EXPLORER, path)),
         (HostOs::Windows, EnvId::Wsl(distro)) => {
             let root = automount_root.unwrap_or(wsl_id::DEFAULT_AUTOMOUNT_ROOT);
             wsl::linux_to_windows(path, &distro, root)
-                .map(|windows| ("explorer.exe", windows))
+                .map(|windows| Start::new(EXPLORER, windows))
                 .map_err(|e| format!("cannot open {path} of {env}: {e}"))
         }
-        (HostOs::Linux, EnvId::Native) => Ok(("xdg-open", path.to_owned())),
+        (HostOs::Linux, EnvId::Native) => Ok(Start::new("xdg-open", path)),
         (HostOs::Linux, EnvId::Wsl(_)) | (_, EnvId::Ssh(_)) => Err(format!("cannot open {path} of {env} here")),
     }
 }
@@ -47,16 +45,16 @@ mod tests {
         assert_eq!(HostOs::from_os("linux"), HostOs::Linux);
         assert_eq!(
             reveal(HostOs::Windows, "native", r"C:\src\z", None),
-            Ok(("explorer.exe", r"C:\src\z".into()))
+            Ok(Start::new("explorer.exe", r"C:\src\z"))
         );
         // Native paths are passed as they are, whatever they hold.
         assert_eq!(
             reveal(HostOs::Windows, "native", r"C:\src\a..\..", Some("/win/")),
-            Ok(("explorer.exe", r"C:\src\a..\..".into()))
+            Ok(Start::new("explorer.exe", r"C:\src\a..\.."))
         );
         assert_eq!(
             reveal(HostOs::Linux, "native", "/home/n/../z.", None),
-            Ok(("xdg-open", "/home/n/../z.".into()))
+            Ok(Start::new("xdg-open", "/home/n/../z."))
         );
         assert_eq!(
             reveal(HostOs::Linux, "wsl:Ubuntu", "/home/n/z", None),
@@ -104,7 +102,7 @@ mod tests {
         ] {
             assert_eq!(
                 reveal(HostOs::Windows, "wsl:Arch", path, root),
-                Ok(("explorer.exe", windows.into())),
+                Ok(Start::new("explorer.exe", windows)),
                 "{path} under {root:?}"
             );
         }

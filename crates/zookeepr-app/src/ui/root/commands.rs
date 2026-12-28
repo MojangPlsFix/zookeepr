@@ -5,7 +5,9 @@ use gpui::{Context, Window};
 use zookeepr_proto::usage::USAGE_REFRESH;
 
 use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS};
+use super::comment_actions;
 use super::editing;
+use super::file_actions::{self, EDIT_COPY};
 use super::flows;
 use super::programs::own;
 use super::search::SESSION_GOTO;
@@ -13,8 +15,9 @@ use super::servers;
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH,
     PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SETTINGS_OPEN, SIDEBAR_FOCUS,
-    SIDEBAR_TOGGLE, SKILLS_OPEN, TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME,
-    WORKTREE_CREATE, WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
+    SIDEBAR_TOGGLE, SKILLS_OPEN, TAB_CLOSE, TAB_CLOSED, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV,
+    TAB_RENAME, TAB_REOPEN, WORKTREE_CREATE, WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV,
+    WORKTREE_REMOVE,
 };
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
@@ -59,6 +62,9 @@ impl RootView {
             self.change_zoom(cx, |zoom| zoom.set(pick.target, pick.step));
             return true;
         }
+        if self.files_page_shown() && self.page_action(id, window, cx) {
+            return true;
+        }
         if let Some(step) = ScrollStep::from_action(id) {
             // A covered terminal is not there to scroll.
             if !self.terminal_covered()
@@ -83,6 +89,7 @@ impl RootView {
                     None => Chooser::new(&[]),
                 };
                 let mut items = actions::command_items_with_envs(&self.keymap, &chooser, &|id| self.handles(id, cx));
+                self.name_switches(&mut items, cx);
                 if let Some(s) = &self.session {
                     programs::add_actions(&mut items, own(cx), &self.keymap);
                     items.extend(jump::worktree_items(
@@ -145,11 +152,15 @@ impl RootView {
                     self.close_tab(&id, window, cx);
                 }
             }
+            TAB_REOPEN => self.reopen_tab(None, window, cx),
+            TAB_CLOSED => self.list_closed(),
             TAB_NEXT => self.cycle_tab(true, window, cx),
             TAB_PREV => self.cycle_tab(false, window, cx),
             TAB_RENAME => self.open_rename(window, cx),
             TAB_MOVE_LEFT => self.move_tab(Move::Left, cx),
             TAB_MOVE_RIGHT => self.move_tab(Move::Right, cx),
+            id if file_actions::is_file(id) => self.run_file(id, window, cx),
+            id if comment_actions::is_comment(id) => self.run_comment(id, window, cx),
             id if editing::is_edit(id) => return self.run_edit(id, window, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => return self.run_flow(id, window, cx),
             id if servers::is_server(id) => self.run_server(id, window, cx),
@@ -189,12 +200,16 @@ impl RootView {
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             update::CHECK => self.updates.is_some(),
             SETTINGS_OPEN => cx.has_global::<AppConfig>() && self.session.is_some(),
+            EDIT_COPY => self.files_page_shown() && self.files.page.read(cx).selection(cx).is_some(),
+            id if file_actions::is_file(id) => self.file_handles(id, cx),
+            id if comment_actions::is_comment(id) => self.comment_handles(id, cx),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             id if servers::is_server(id) => self.server_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
             SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | SKILLS_OPEN
             | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME
             | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => self.session.is_some(),
+            TAB_REOPEN | TAB_CLOSED => self.session.as_ref().is_some_and(|s| s.env().keeps_closed()),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session
@@ -215,6 +230,7 @@ impl RootView {
             self.lists.jump.confirm(env);
         }
         let (env, project) = (self.menu_env.take(), self.menu_project.take());
+        let file = self.files.take_menu();
         self.close_palette(window, cx);
         if let Some(request) = moved {
             self.send_request(request, cx);
@@ -232,8 +248,13 @@ impl RootView {
             None => {
                 // A row of an environment's or a project's menu is about that one.
                 (self.menu_env, self.menu_project) = (env, project);
+                self.files.set_menu(file);
                 let ran = self.pick(id, window, cx) || self.run_action(id, window, cx);
                 (self.menu_env, self.menu_project) = (None, None);
+                // The list of agents for that file may be open now.
+                if self.palette.is_none() {
+                    self.files.set_menu(None);
+                }
                 ran
             }
         }

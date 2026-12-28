@@ -25,9 +25,9 @@ use crate::core::dispatch::StopKind;
 use crate::core::ending::{self, Loss};
 use crate::core::holder;
 use crate::core::info::{
-    BUILD_HOOK, DaemonInfo, LOGOUT_ENDS_TERMINALS, LOGOUT_ENDS_TERMINALS_NOTE, NO_INTEROP, OUTER_KILL_JOB,
-    OUTER_KILL_JOB_NOTE, PROTO_HOOK, build_override, env_info, kills_on_close, layout_paths, proto_override,
-    wsl_distro,
+    BUILD_HOOK, DaemonInfo, LOGOUT_ENDS_TERMINALS, LOGOUT_ENDS_TERMINALS_NOTE, NETWORK_LOGIN, NO_INTEROP,
+    OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, build_override, env_info, kills_on_close, layout_paths,
+    proto_override, wsl_distro,
 };
 use crate::core::keeper::{self, Keeper};
 use crate::core::lifecycle::{self, Deferred, Drain, final_state, load_of};
@@ -55,6 +55,9 @@ const EXIT_GATE: &str = "test.exit_gate";
 /// Windows test hook (E2E.md §2.13): the named Job Object `core serve` joins first, so the testkit's cleanup can
 /// kill the daemon's whole tree.
 pub const JOB_HOOK: &str = "ZOOKEEPR_TEST_JOB";
+
+/// Windows test hook: `none` stands in for the job the core was started in (E2E.md §2.10).
+const OUTER_JOB_HOOK: &str = "ZOOKEEPR_TEST_OUTER_JOB";
 
 /// A `test-hooks` override, read only in builds with that feature.
 pub(crate) fn hook(name: &str) -> Option<String> {
@@ -245,6 +248,10 @@ fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
             code = OUTER_KILL_JOB,
             "{OUTER_KILL_JOB_NOTE} The core runs in a kill-on-close job it could not leave; start zookeepr from the Start menu for durable terminals"
         );
+    }
+    if platform::sys_from_network() {
+        info.from_network();
+        tracing::info!(code = NETWORK_LOGIN, "a login over the network started this core");
     }
     info
 }
@@ -485,7 +492,7 @@ impl Drain for RealDrain<'_> {
         };
         let handed = &self.handed;
         let changed = service
-            .set_terminal_states(|rec| final_state(kind, &rec.state, handed.contains(rec.id.as_str())))
+            .stop_terminals(|rec| final_state(kind, &rec.state, handed.contains(rec.id.as_str())))
             .map_err(|err| err.to_string())?;
         tracing::info!(?kind, terminals = changed.len(), "committed final terminal states");
         Ok(())
@@ -533,7 +540,10 @@ fn serve() -> i32 {
         return 1;
     }
     // Read before the daemon joins its own job: the job it was started in decides durability (RA-F8).
-    let outer_job = platform::sys_job_limits();
+    let outer_job = match hook(OUTER_JOB_HOOK).as_deref() {
+        Some("none") => None,
+        _ => platform::sys_job_limits(),
+    };
     // Every child from here on is in the daemon's kill-on-close job (D10); without one, they may outlive a crash.
     let own_job = platform::sys_own_job();
     let layout = match crate::layout::resolve_current() {
@@ -610,10 +620,18 @@ fn serve() -> i32 {
     info.features.push(zookeepr_proto::msg::TERMINAL_JOBS.to_owned());
     info.features.push(zookeepr_proto::agent::AGENT_MARK_UNREAD.to_owned());
     info.features.push(zookeepr_proto::errors::ERRORS_LIST.to_owned());
-    info.features.push(zookeepr_proto::update::AGENT_UPDATE.to_owned());
-    info.features
-        .push(zookeepr_proto::update::AGENT_SESSION_UPDATE.to_owned());
-    info.features.push(zookeepr_proto::setup::SETUP_STATUS.to_owned());
+    let more = [
+        // All of `files.*` and `changes.*`.
+        zookeepr_proto::files::FILES_LIST,
+        zookeepr_proto::notes::CHANGES_NOTES,
+        zookeepr_proto::closed::TERMINAL_CLOSED,
+        zookeepr_proto::since::WHEEL,
+        zookeepr_proto::terminal::TERMINAL_LINE_EMPTY,
+        zookeepr_proto::update::AGENT_UPDATE,
+        zookeepr_proto::update::AGENT_SESSION_UPDATE,
+        zookeepr_proto::setup::SETUP_STATUS,
+    ];
+    info.features.extend(more.map(str::to_owned));
     if cfg!(target_os = "linux") && layout.platform == Platform::Linux {
         info.features.push(zookeepr_proto::linger::CORE_LINGER.to_owned());
     }
@@ -663,6 +681,7 @@ fn serve() -> i32 {
     };
     let server = started.bound;
     attach_usage(&server, &io.env, usage_json(&layout), layout.providers.claude.clone());
+    server.attach_notes(&io.env, &layout.state);
     server.tell_errors();
     register_network(&server, &layout);
     tracing::info!(

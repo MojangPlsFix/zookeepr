@@ -34,7 +34,7 @@ impl RootView {
     }
 
     /// Whether the find line over the visible terminal has the focus.
-    fn finding(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(super) fn finding(&self, window: &Window, cx: &gpui::App) -> bool {
         self.active_tab()
             .and_then(|tab| self.terminal_view(tab))
             .is_some_and(|view| view.read(cx).find_focused(window, cx))
@@ -76,7 +76,7 @@ impl RootView {
     /// frame has not drawn yet (a new or just selected one) still gets them, and no other tab's input handler
     /// does. A pending tab takes text keys too, since no input handler of its own exists yet.
     fn terminal_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.settings.is_some() {
+        if self.settings.is_some() || self.files_page_shown() {
             return false;
         }
         let Some(s) = self.session.as_ref() else { return false };
@@ -109,6 +109,8 @@ impl RootView {
     /// An open dialog takes its keys and swallows every other chord; while the palette is open its keys come
     /// first (palette → global → query field); otherwise the visible tab's view takes its keys.
     pub(super) fn capture_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_key(event, window, cx);
+        self.tell_dropped(event, window, cx);
         if self.ask_key(event, window, cx) {
             return;
         }
@@ -131,7 +133,7 @@ impl RootView {
         }
         // Enter on a tab whose resume failed starts it fresh (AC-STATE-15); every other key is the terminal's.
         if self.palette.is_none()
-            && self.settings.is_none()
+            && !self.terminal_covered()
             && chord.is_some_and(|c| c == Chord::bare(Key::Enter))
             && !self.finding(window, cx)
             && self.start_fresh_key(window, cx)

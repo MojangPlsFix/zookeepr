@@ -20,7 +20,8 @@ ci/ci-lint.py with itself as `lint` (its err/steps_of/runs_on/job_runs/job_artif
                      uploads `e2e-report` under `if: always()` for 90 days, opens flaky issues only on `main`, and
                      fails when a needed job did not succeed
   test-weekly-shape  test-weekly.yml exists; `schedule` + `workflow_dispatch` only; job `flake-review` runs
-                     ci/flake-review.py and uploads `flake-report` under `if: always()` for 90 days
+                     ci/flake-review.py and uploads `flake-report` under `if: always()` for 90 days; `binary-size` and
+                     `binary-size-windows` check the sizes with the real release profile
   ci-failures-shape  (AC-BUILD-29) ci-failures.yml exists; triggers `schedule`, `workflow_dispatch` and `workflow_run` of
                      `ci` (`completed`, branches `[main]`) only; top-level `permissions: {}`; its one job `recurring`
                      runs only for a failed workflow_run, has exactly `contents: read`, `actions: read`, `issues: write`,
@@ -178,9 +179,16 @@ def check_e2e_nightly(lint, root: Path, rel: str, doc, pins: dict) -> None:
         err("report must fail when a needed job did not succeed")
 
 
-def check_test_weekly(lint, rel: str, doc) -> None:
+def check_test_weekly(lint, rel: str, doc, pins: dict) -> None:
     jobs = doc.get("jobs") or {}
     triggers(lint, WEEKLY, rel, doc)
+    lint.check_toolchain_pins(rel, doc, pins)
+    for name, needle in (("binary-size", "just size-check"), ("binary-size-windows", "ci/size-check.py ")):
+        job = jobs.get(name) or {}
+        if needle not in lint.job_runs(job):
+            lint.err(WEEKLY, f"{rel}: job `{name}` must run `{needle.strip()}` (AC-BUD-16)")
+        if "CARGO_PROFILE_RELEASE" in json.dumps([doc.get("env"), job]):
+            lint.err(WEEKLY, f"{rel}: job `{name}` must build with the release profile as it is")
     fr = jobs.get("flake-review")
     if fr is None:
         lint.err(WEEKLY, f"{rel}: job `flake-review` is missing")
@@ -247,4 +255,4 @@ def check(lint, pins: dict) -> None:
         if name == "e2e-nightly.yml":
             check_e2e_nightly(lint, root, rel, doc, pins)
         else:
-            check_test_weekly(lint, rel, doc)
+            check_test_weekly(lint, rel, doc, pins)

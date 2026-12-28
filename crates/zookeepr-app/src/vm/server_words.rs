@@ -11,6 +11,8 @@ pub const CHECKING: &str = "Checking {name}…";
 pub const INSTALLING: &str = "Installing zookeepr on {name}, {percent} %…";
 pub const STARTING: &str = "Starting zookeepr on {name}…";
 pub const ROOT: &str = "Connected. You sign in as root: agents there can change everything on this server.";
+/// To a server that runs Windows ([`super::ssh_deploy::Answer::Administrator`]).
+pub const ADMINISTRATOR: &str = "Connected. You sign in as an administrator: programs on that PC can use this to get all rights there. A normal account is safer.";
 
 /// How far a connection that comes about is; `installing`: how much of the program was sent, where it had to be.
 pub fn progress(name: &str, installing: Option<u8>) -> String {
@@ -92,12 +94,14 @@ pub fn failure(server: &Server, end: &End) -> String {
             part(words)
         ),
         End::Failed(words) => format!("{} Fix that there, then try again.", says(name, words)),
-        End::Unsupported(system) => {
-            format!(
-                "{name} is a {} system. zookeepr runs on Linux x86_64 servers only for now.",
-                part(system)
-            )
-        }
+        End::Unsupported(system) if system.starts_with("Windows") => format!(
+            "{name} runs {}, which zookeepr does not run on. It needs 64-bit Windows 10 (version 1809) or 11, or Windows Server 2019 or newer.",
+            part(system)
+        ),
+        End::Unsupported(system) => format!(
+            "{name} is a {} system. zookeepr runs on Linux x86_64 and Windows only for now.",
+            part(system)
+        ),
         End::NotInstalled(words) if words.contains("No space left") => {
             format!("The disk of {name} is full. Free 30 MB there, then try again.")
         }
@@ -186,6 +190,10 @@ mod tests {
                 ["The connection to My box says: “Bad owner", "sh”. Fix that there"],
             ),
             (End::Unsupported("Linux aarch64".into()), ["Linux aarch64", "x86_64"]),
+            (
+                End::Unsupported("Windows build 14393 (AMD64)".into()),
+                ["runs Windows build 14393 (AMD64),", "Server 2019 or newer"],
+            ),
             (
                 End::NotInstalled("head: write error: No space left on device".into()),
                 ["disk of My box is full", "try again"],

@@ -14,6 +14,7 @@ pub mod conn;
 pub mod dozen;
 #[cfg(feature = "test-hooks")]
 pub mod e2e_control;
+pub mod editor_plan;
 pub mod errors;
 pub mod font_files;
 pub mod icons;
@@ -21,12 +22,15 @@ pub mod icons;
 pub mod motion_sys;
 #[cfg(feature = "gui")]
 pub mod notify_sys;
+#[cfg(feature = "gui")]
 pub mod open_path;
+pub mod open_plan;
 pub mod os_name;
 pub mod reveal_plan;
 pub mod run_sys;
 pub mod signal;
 pub mod ssh_deploy;
+mod ssh_errand;
 pub mod ssh_hosts;
 pub mod ssh_remove;
 #[cfg(feature = "gui")]
@@ -35,9 +39,12 @@ pub mod tray_sys;
 pub mod ui;
 pub mod update_sys;
 pub mod vm;
+#[cfg(all(feature = "gui", target_os = "linux"))]
+pub mod wake_sys;
 #[cfg(feature = "gui")]
 pub mod watch_sys;
 #[cfg(windows)]
 pub mod win_job;
+pub mod windows_setup;
 pub mod wsl;
 pub mod wsl_deploy;

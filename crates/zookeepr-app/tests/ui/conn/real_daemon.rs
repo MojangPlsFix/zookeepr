@@ -14,7 +14,8 @@ fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
     let mut app = App::open(&home);
     app.connected(&mut home);
     let project = home.add_project();
-    let spawned = home.cli(
+    let spawned = app.cli(
+        &home,
         &[
             "agent",
             "spawn",
@@ -23,7 +24,6 @@ fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
             "--cwd",
             project.to_str().expect("UTF-8"),
         ],
-        &[],
     );
     let id = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
     app.wait("the agent's tab showing it", |a| {
@@ -55,6 +55,80 @@ fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
     app.wait("output of the new program", |a| {
         a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "fresh"))
     });
+}
+
+/// AC-TABS-33: a closed tab is opened again by `Ctrl+Shift+R` and from the list of `Reopen closed tab…`, and shown.
+#[test]
+fn real_daemon_a_closed_tab_is_opened_again_and_shown() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    let project = home.add_project();
+    let cwd = project.to_str().expect("UTF-8");
+    let spawned = app.cli(&home, &["terminal", "new", "--focus", "--cwd", cwd]);
+    let id = spawned["id"].as_str().expect("terminal id").to_owned();
+    let active = |a: &mut App| a.read(|r, _| r.active_tab().map(str::to_owned));
+    app.wait("the new tab", |a| active(a).as_deref() == Some(id.as_str()));
+    home.cli(&["terminal", "close", &id, "--force"], &[]);
+    app.wait("the tab closed", |a| active(a).is_none());
+    app.driver.keys("ctrl-shift-r");
+    // Not the pending tab that stands in for it: the terminal itself.
+    let opened = |t: &str, old: &str| t != old && t.starts_with("t_");
+    app.wait("the tab open again", |a| active(a).is_some_and(|t| opened(&t, &id)));
+    let again = active(&mut app).expect("a tab");
+    home.cli(&["terminal", "close", &again, "--force"], &[]);
+    app.wait("the tab closed again", |a| active(a).is_none());
+    app.driver.keys("ctrl-shift-p").type_text("reopen closed").keys("enter");
+    app.wait("the list", |a| {
+        a.read(|r, cx| {
+            let row = r
+                .palette()
+                .and_then(|p| p.read(cx).palette().selected().map(|row| row.id.to_string()));
+            row.is_some_and(|row| row.starts_with("closed:"))
+        })
+    });
+    app.driver.keys("enter");
+    app.wait("the listed tab open again", |a| {
+        active(a).is_some_and(|t| opened(&t, &again))
+    });
+}
+
+/// AC-TABS-33: what is typed right after `Ctrl+Shift+R` waits for the reopened tab, here one of another folder, and
+/// never reaches the program of the tab that was visible.
+#[test]
+fn real_daemon_keys_typed_while_a_tab_reopens_reach_only_it() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    let project = home.add_project();
+    let other = project.with_file_name("other");
+    std::fs::create_dir_all(&other).expect("a second folder");
+    let (cwd, other) = (project.to_str().expect("UTF-8"), other.to_str().expect("UTF-8"));
+    home.cli(&["project", "add", "--folder", other], &[]);
+    let new_tab = |app: &mut App, home: &Home, cwd: &str| {
+        let spawned = app.cli(home, &["terminal", "new", "--focus", "--cwd", cwd]);
+        spawned["id"].as_str().expect("terminal id").to_owned()
+    };
+    let active = |a: &mut App| a.read(|r, _| r.active_tab().map(str::to_owned));
+    let closed = new_tab(&mut app, &home, other);
+    app.wait("the tab to close", |a| active(a).as_deref() == Some(closed.as_str()));
+    let kept = new_tab(&mut app, &home, cwd);
+    app.wait("the tab that stays", |a| active(a).as_deref() == Some(kept.as_str()));
+    home.cli(&["terminal", "close", &closed, "--force"], &[]);
+    app.driver.keys("ctrl-shift-r");
+    // Pending, or the reopened one already: the core may answer before the key's frame is done.
+    let now = active(&mut app);
+    assert!(
+        now.as_deref().is_some_and(|t| t != kept),
+        "another tab at once: {now:?}"
+    );
+    app.driver.type_text("echo held-$((40+2))").keys("enter");
+    app.wait("the typed keys in the reopened tab", |a| {
+        active(a).is_some_and(|t| t != kept && !t.starts_with("pending:"))
+            && a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "held-42"))
+    });
+    let previous = home.cli(&["terminal", "read", &kept], &[]);
+    assert!(!previous.to_string().contains("held-"), "{previous}");
 }
 
 /// AC-STATE-08, AC-STATE-10 against a real core: `kill -9` of the core freezes the window behind the reconnect
@@ -183,7 +257,7 @@ fn real_daemon_first_attach_asks_for_the_window_grid() {
     let work = add_work_project(&home.env());
     app.wait("the project's worktree", |a| a.read(has_worktree));
     let id = |made: serde_json::Value| made["id"].as_str().expect("terminal id").to_owned();
-    let shown = id(home.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]));
+    let shown = id(app.cli(&home, &["terminal", "new", "--focus", "--cwd", &work]));
     app.wait("the shown tab's paint", |a| {
         a.read(|r, cx| {
             r.active_tab() == Some(shown.as_str())
@@ -217,7 +291,8 @@ fn real_daemon_agent_glyph_follows_blocked_working_done_seen() {
     let mut app = App::open(&home);
     app.connected(&mut home);
     let project = home.add_project();
-    let spawned = home.cli(
+    let spawned = app.cli(
+        &home,
         &[
             "agent",
             "spawn",
@@ -226,7 +301,6 @@ fn real_daemon_agent_glyph_follows_blocked_working_done_seen() {
             "--cwd",
             project.to_str().expect("UTF-8"),
         ],
-        &[],
     );
     let id = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
     // The status pacing (a glyph shows for a minimum dwell) runs on the test clock: each poll lets it pass.

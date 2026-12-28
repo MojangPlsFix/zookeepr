@@ -33,9 +33,13 @@ pub struct Client {
 
 impl Client {
     pub fn open(launch: &Launch, log: PathBuf) -> Client {
+        Client::open_as(Role::Cli, launch, log)
+    }
+
+    fn open_as(role: Role, launch: &Launch, log: PathBuf) -> Client {
         let inbox = Inbox::default();
         let link = Link::spawn(launch, &inbox, 0, 0).unwrap_or_else(|e| panic!("spawn {launch:?}: {e}"));
-        link.wire.hello(Role::Cli);
+        link.wire.hello(role);
         let pid = wait_for(&inbox, &log, "the core's welcome", |msg| match msg {
             DaemonMsg::Welcome(welcome) => Some(welcome.pid),
             _ => None,
@@ -61,6 +65,39 @@ impl Client {
             Reply::Ok(value) => value,
             other => panic!("{method} {params}: {other:?}"),
         }
+    }
+
+    /// The link of a window that is not there.
+    pub(super) fn window(launch: &Launch, log: PathBuf) -> Client {
+        Client::open_as(Role::App, launch, log)
+    }
+
+    /// Has the core count the changed lines of `worktree` if it has no count: it counts the one shown in a focused window,
+    /// and keeps the count while a window shows it.
+    pub(super) fn count(&mut self, worktree: &str) {
+        let start = Instant::now();
+        while !self.counted(worktree) {
+            self.show(worktree, true);
+            self.show(worktree, false);
+            assert!(
+                start.elapsed() < PATIENCE,
+                "FakeCore: the lines of {worktree} were never counted"
+            );
+            std::thread::sleep(POLL);
+        }
+    }
+
+    fn show(&mut self, worktree: &str, focused: bool) {
+        self.call(
+            "app.view",
+            json!({ "visible": true, "focused": focused, "selected_worktree": worktree }),
+        );
+    }
+
+    fn counted(&mut self, worktree: &str) -> bool {
+        let all = self.call("worktree.list", json!({}));
+        let own = all.as_array().and_then(|all| all.iter().find(|w| w["id"] == worktree));
+        own.is_some_and(|w| !w["status"]["lines"].is_null())
     }
 
     /// Waits until terminal `id`'s program reported its status to the core.

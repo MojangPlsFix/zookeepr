@@ -709,10 +709,10 @@ fn the_filter_shows_matches_unfolded_with_marks() {
 #[test]
 fn the_filter_searches_hidden_names_and_branches() {
     let mut tree = c3_tree();
-    // `fix/pty` is the unshown branch of `fix`.
+    // `fix/pty` is the branch of `fix`, shown since the name does not say it.
     tree.set_query("PTY");
     assert_eq!(keys(&tree), [(P_ZK.into(), 0), (W_FIX.into(), 1)]);
-    assert_eq!(tree.marks()[1], Marks::default(), "nothing shown to highlight");
+    assert_eq!(tree.marks()[1].branch, Some(4..7), "highlighted where it shows");
     // A project's own name under its alias.
     let (mut projects, worktrees) = c3();
     projects[2].project.alias = Some("Config".into());

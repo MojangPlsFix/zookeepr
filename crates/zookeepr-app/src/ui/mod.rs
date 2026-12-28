@@ -13,6 +13,7 @@ pub mod edit_modal;
 pub mod env_chooser;
 pub mod errors;
 pub mod file_manager;
+pub mod files;
 #[cfg(feature = "ui-test")]
 pub mod fixture;
 pub mod fonts;

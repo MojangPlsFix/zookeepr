@@ -14,7 +14,11 @@ cat >"$work/bin/cargo" <<'S'
 #!/usr/bin/env bash
 # stub: `cargo mutants --output DIR …` writes $STUB_OUTCOMES (when set) to DIR/mutants.out and exits $STUB_RC
 # `cargo mutants --list …` prints $STUB_LIST (default: one mutant) instead.
-[[ $1 == mutants ]] || { echo "stub cargo: unexpected $*" >&2; exit 99; }
+[[ ${0##*/} != cargo || $1 == mutants ]] || { echo "stub cargo: unexpected $*" >&2; exit 99; }
+if [[ " $* " == *" --list --json "* ]]; then
+    jq -nc '[range(40) | {name: "crates/x/src/a.rs:\(.):1: replace f\(.) -> bool with true", file: "crates/x/src/a.rs", package: "x", genre: "FnValue"}]'
+    exit 0
+fi
 if [[ " $* " == *" --list "* ]]; then
     printf '%s' "${STUB_LIST-x.rs:1:1: replace f -> bool with true
 }"
@@ -44,6 +48,7 @@ fi
 exit "${STUB_RC:-0}"
 S
 chmod +x "$work/bin/cargo"
+cp "$work/bin/cargo" "$work/bin/cargo-mutants" # the gate starts it itself, with its own CARGO
 echo "diff --git a/x b/x" >"$work/diff.patch"
 : >"$work/empty.patch"
 
@@ -82,17 +87,20 @@ grep -q -- '--in-diff .* --package foo' "$work/o$n/stub-args" || check "pr: --in
 grep -q -- '--jobs 2' "$work/o$n/stub-args" || check "pr: --jobs 2 missing"
 
 # shard mode: results are published on 0, 2 and 3; anything else fails the shard.
-STUB_TOTAL=3 gate "shard clean" 0 0 caught-only shard --shard 0/8
+STUB_TOTAL=3 gate "shard clean" 0 0 caught-only shard --shard 0/2 --part 0/3
 grep -Fq 'mutants-progress: 3 of 3 checked' "$work/log$n" || check "a successful shard did not log its count"
-STUB_TOTAL=0 gate "shard empty" 0 0 - shard --shard 0/8
+STUB_TOTAL=0 gate "shard empty" 0 0 - shard --shard 0/2 --part 0/3
 grep -Fq 'mutants-progress: 0 of 0 checked' "$work/log$n" || check "an empty shard did not log 0 of 0"
-gate "shard missed (exit 2)" 0 2 timeout-missed shard --shard 0/8
-gate "shard timeouts (exit 3)" 0 3 caught-timeout shard --shard 0/8
-STUB_TOTAL=3 gate "shard baseline failing (exit 4)" 1 4 - shard --shard 0/8
+gate "shard missed (exit 2)" 0 2 timeout-missed shard --shard 0/2 --part 0/3
+gate "shard timeouts (exit 3)" 0 3 caught-timeout shard --shard 0/2 --part 0/3
+STUB_TOTAL=3 gate "shard baseline failing (exit 4)" 1 4 - shard --shard 0/2 --part 0/3
 grep -Fq 'mutants-progress: 0 of 3 checked' "$work/log$n" || check "a failed baseline was counted as a mutant"
-gate "shard internal (exit 70)" 1 70 - shard --shard 0/8
-gate "shard args" 0 0 caught-only shard --shard 3/8 --sharding round-robin --no-shuffle
-grep -q -- '--shard 3/8 --sharding round-robin --no-shuffle' "$work/o$n/stub-args" || check "shard: arguments not passed: $(cat "$work/o$n/stub-args")"
+gate "shard internal (exit 70)" 1 70 - shard --shard 0/2 --part 0/3
+STUB_TOTAL=1 gate "shard plan" 0 0 caught-only shard --shard 1/2 --part 2/3
+grep -qE -- '--config .*/mutants.toml' "$work/o$n/stub-args" || check "shard: no narrowed config: $(cat "$work/o$n/stub-args")"
+jq -e '.shard == 1 and .shards == 2 and .part == 2 and .parts == 3 and .total == 40 and (.mutants | length > 0)' \
+    "$work/o$n/mutants.out/plan.json" >/dev/null || check "shard: no plan beside its results"
+gate "shard without a part" 64 0 - shard --shard 0/2
 
 # Exercise the same runner with a short interval, and require a partial count before the child can exit.
 mkdir -p "$work/live"

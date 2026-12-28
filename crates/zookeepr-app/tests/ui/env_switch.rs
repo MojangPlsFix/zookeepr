@@ -18,10 +18,10 @@ use crate::harness::fake_core::config;
 use crate::harness::{scenario::Fixture, test_bin};
 use crate::pal::terminal_focused;
 
-const FAKE: &str = "wsl:Fake";
+pub(crate) const FAKE: &str = "wsl:Fake";
 
 /// Both cores connected, `native` selected and in a project; the second home's core is the distro `Fake`.
-fn two_envs() -> (App, Home, Home) {
+pub(crate) fn two_envs() -> (App, Home, Home) {
     let mut native = Home::new();
     let mut fake = Home::beside(&native);
     let distros = vec![Distro {
@@ -39,7 +39,7 @@ fn two_envs() -> (App, Home, Home) {
     (app, native, fake)
 }
 
-fn switch(app: &mut App, env: &str) {
+pub(crate) fn switch(app: &mut App, env: &str) {
     app.driver.click(&format!("rail.env:{env}"));
     assert_eq!(
         app.read(|r, _| r.selected_env().map(str::to_owned)).as_deref(),
@@ -191,7 +191,7 @@ fn ac_key_12_focus_requested_from_the_other_environment_selects_it() {
         assert_eq!(made["focused"], true, "the focus request reached the app: {made}");
         made["id"].as_str().expect("terminal id").to_owned()
     };
-    let made = id(fake.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]));
+    let made = id(app.cli(&fake, &["terminal", "new", "--focus", "--cwd", &work]));
     app.wait("the focused tab", |a| {
         a.read(|r, _| r.active_tab().map(str::to_owned)).as_deref() == Some(made.as_str())
     });
@@ -214,7 +214,7 @@ fn ac_key_12_focus_requested_from_the_other_environment_selects_it() {
         })
         .detach();
     });
-    let later = id(fake.cli(&["terminal", "new", "--focus", "--cwd", &other], &[]));
+    let later = id(app.cli(&fake, &["terminal", "new", "--focus", "--cwd", &other]));
     let start = std::time::Instant::now();
     while !shown.get() {
         assert!(
@@ -306,7 +306,7 @@ fn spawn_setup(native: &Home, app: &mut App) -> (String, String) {
 /// The `[[spawn]]` of fixture `scenario` run through the CLI of `home`'s core in `cwd`: a program that reports the
 /// fixture's status for its harness (OSC 7501, as an agent's program does) and holds its screen. Returns the new
 /// terminal's id.
-fn spawn(home: &Home, scenario: &str, cwd: &str) -> String {
+fn spawn(app: &mut App, home: &Home, scenario: &str, cwd: &str) -> String {
     let fixture = Fixture::raw(scenario);
     let spawn = &fixture["spawn"][0];
     let text = |key: &str| {
@@ -329,7 +329,7 @@ fn spawn(home: &Home, scenario: &str, cwd: &str) -> String {
         args.push("--focus");
     }
     args.extend(["--", emit, "--screen", screen]);
-    home.cli(&args, &[])["id"].as_str().expect("terminal id").to_owned()
+    app.cli(home, &args)["id"].as_str().expect("terminal id").to_owned()
 }
 
 /// AC-KEY-11 (`s-cli-spawn`): an agent opened through the CLI without `--focus`, in another worktree and then in the
@@ -352,7 +352,7 @@ fn ac_key_11_a_cli_tab_without_focus_steals_nothing() {
     let agents_before = agents(&mut app);
 
     app.driver.type_text("k");
-    spawn(&native, "s-cli-spawn", &other);
+    spawn(&mut app, &native, "s-cli-spawn", &other);
     let added = expect["agents_added"].as_integer().expect("agents_added") as usize;
     app.wait("the agent listed", |a| agents(a) == agents_before + added);
     assert_eq!(shown(&mut app), before, "an agent in another worktree");
@@ -407,7 +407,9 @@ fn ac_key_12_a_focus_flag_selects_the_new_tab_and_raises_the_window() {
                 .map(|w| w.id.as_str().to_owned())
         })
         .expect("the other worktree is listed");
-    let made = spawn(&native, "s-focus-requested", &other);
+    // He typed the last command a while ago.
+    app.driver.advance(std::time::Duration::from_secs(2));
+    let made = spawn(&mut app, &native, "s-focus-requested", &other);
     app.wait("the requested tab shown", |a| {
         a.read(|r, _| r.active_tab().map(str::to_owned)).as_deref() == Some(made.as_str())
     });

@@ -5,7 +5,7 @@ use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::msg::{TERMINAL_LIST, TerminalInfo, TerminalNew};
-use zookeepr_proto::terminal::{TerminalScope, TerminalSend, TerminalSent};
+use zookeepr_proto::terminal::{TerminalScope, TerminalSend, TerminalSendKey, TerminalSent};
 
 use super::hub::ClientId;
 use super::server::Shared;
@@ -113,15 +113,26 @@ fn fault_overflow() -> Option<ErrorBody> {
     None
 }
 
+/// `terminal.send_key`.
+pub fn send_key(shared: &Shared, params: &TerminalSendKey, app: bool) -> Result<Value, ErrorBody> {
+    sent(shared.terminals.send_key(params, app)?, false)
+}
+
+/// The `{sent}` answer for `written` bytes, and Enter's with `enter`.
+fn sent(written: usize, enter: bool) -> Result<Value, ErrorBody> {
+    serde_json::to_value(TerminalSent {
+        sent: control::sent(written, enter),
+        taken: false,
+    })
+    .map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))
+}
+
 /// `terminal.send`: the text, then Enter [`control::ENTER_DELAY`] after the text reached the PTY, admitted as one
 /// input that the terminal's writer delivers in order.
-pub fn send(shared: &Shared, params: &TerminalSend) -> Result<Value, ErrorBody> {
+pub fn send(shared: &Shared, params: &TerminalSend, app: bool) -> Result<Value, ErrorBody> {
     if let Some(fault) = fault_overflow() {
         return Err(fault);
     }
-    let written = shared.terminals.send(params)?;
-    serde_json::to_value(TerminalSent {
-        sent: control::sent(written, params.enter),
-    })
-    .map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))
+    let written = shared.terminals.send_from(params, app)?;
+    sent(written, params.enter)
 }

@@ -15,11 +15,12 @@
 //! `[resume] enabled = false` stop everything.
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
+use zookeepr_proto::model::{TermKind, TermState, TerminalRec, TypedAgent};
 
 use super::program::{Identity, codex_thread};
 use crate::agent::harness::{Harness, Unrecorded};
 use crate::agent::launch::Kind;
+use crate::agent::options;
 use crate::agent::typed::{self, Session};
 
 /// `stopped` reasons of terminals that do not come back.
@@ -176,14 +177,20 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
     })
 }
 
-/// The hand-typed agent `rec` comes back with ([`crate::agent::typed::resume_argv`]): its harness and the table's
-/// resume argv; `None` when the record does not validate, names a session file that is gone, or was relaunched and
-/// lost again within the early window.
-fn typed(rec: &TerminalRec, world: &dyn World) -> Option<(Harness, Vec<String>)> {
+/// The hand-typed agent `rec` comes back with in `cwd` ([`crate::agent::typed::resume_argv`]): its harness and the
+/// table's resume argv with its options; `None` when the record does not validate, names a session file that is gone, or
+/// was relaunched and lost again within the early window.
+fn typed(rec: &TerminalRec, world: &dyn World, cwd: &str) -> Option<(Harness, Vec<String>)> {
     let typed = rec.typed_agent.as_ref().filter(|typed| !typed.resumed)?;
-    let (harness, argv, path) = typed::resume_argv(typed)?;
+    let is_dir = |folder: &str| world.is_dir(&typed::from_cwd(cwd, folder));
+    let (harness, argv, path) = typed::resume_argv(typed, &is_dir)?;
     let there = |path| world.transcript(harness, path) == Some(true);
     path.is_none_or(there).then_some((harness, argv))
+}
+
+/// Whether `typed`'s restrictions can all be repeated ([`options::restriction_lost`]).
+fn resumes_whole(typed: &TypedAgent) -> bool {
+    !options::restriction_lost(&typed.options)
 }
 
 /// What makes two hand-typed agents one session: harness, id and file, and the cwd the shell comes back in.
@@ -266,7 +273,7 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
     Decision::Respawn(match &rec.kind {
         TermKind::Shell => {
             let cwd = first_dir(world, &[last, start]);
-            match typed(rec, world) {
+            match typed(rec, world, &cwd) {
                 Some((harness, argv)) => Respawn::Typed { harness, argv, cwd },
                 None => Respawn::Shell { cwd },
             }
@@ -472,7 +479,8 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
             Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, respawn)),
-            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.is_some() => {
+            // One left out for a restriction stays on the record until its shell has said so.
+            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.as_ref().is_some_and(resumes_whole) => {
                 plan.shells.push(rec.id.clone());
                 plan.forget.push(rec.id.clone());
             }

@@ -12,6 +12,8 @@ tab.new_omp = agent spawn
 tab.new_pi = agent spawn
 tab.new_opencode = agent spawn
 tab.close = terminal close
+tab.reopen = terminal reopen
+tab.closed = terminal closed
 tab.next - the user's view: `terminal new --focus` and `agent spawn --focus` show a tab he asked for
 tab.prev - as tab.next
 tab.rename = terminal rename
@@ -43,6 +45,32 @@ project.move_up = project move
 project.move_down = project move
 worktree.move_up = worktree move
 worktree.move_down = worktree move
+files.toggle - the user's view; `files open` and `changes open` show him what an agent means
+files.find - the user's view; an agent finds with `files find`
+changes.show = changes open
+change.next - the user's view; `changes show` prints every change
+change.prev - the user's view
+changes.base = changes open
+changes.split - the user's view
+changes.spacing - the user's view; `changes list --ignore-spacing` leaves them out
+file.show = files open
+changes.stage = changes stage
+changes.unstage = changes unstage
+changes.stage_part = changes stage
+changes.unstage_part = changes unstage
+comment.add = changes note
+comment.next - the user's view; `changes notes` prints every comment
+comment.prev - the user's view
+comment.edit = changes note-edit
+comment.done = changes note-done
+comment.remove = changes note-remove
+comments.send - the user's words go to an agent by his click alone (DECISIONS "Files and changes in a sidebar")
+changes.explain - the user asks an agent for it; an agent leaves notes by itself with `changes note`
+file.give = terminal send
+file.copy_path - the user's clipboard
+file.copy_relative_path - the user's clipboard
+file.open_editor - opens a program of the user's
+file.reveal - opens the user's file manager
 edit.copy - the user's clipboard; an agent reads with `terminal read`
 edit.paste = terminal send
 edit.find - an agent searches the text of `terminal read --lines 2000` itself

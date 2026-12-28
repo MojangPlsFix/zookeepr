@@ -3,6 +3,7 @@
 //! Boundary: the only crate that uses `ghostty-vt-sys` (D14). Used by the daemon (authoritative VT) and the app
 //! (mirror). All `unsafe` FFI calls are confined here.
 
+mod anchor;
 mod callbacks;
 pub mod find;
 mod graphics;
@@ -10,14 +11,15 @@ pub mod input;
 pub mod link;
 mod paint;
 mod placeholder;
+mod prompt;
 pub mod render;
 mod terminal;
 pub mod text;
 mod wraps;
 
 pub use callbacks::{
-    Hooks, Notification, OscTerminator, ProgramStatus, PromptKind, ReportedCwd, SemanticPrompt, StatusKind,
-    StatusState, UNKNOWN_OSC_MAX_PAYLOAD, UnknownOsc,
+    CLIPBOARD_MAX, Hooks, Notification, OscTerminator, ProgramStatus, PromptKind, ReportedCwd, SemanticPrompt,
+    StatusKind, StatusState, UNKNOWN_OSC_MAX_PAYLOAD, UnknownOsc,
 };
 pub use graphics::{Output, Placed, Unfinished};
 pub use paint::Paint;

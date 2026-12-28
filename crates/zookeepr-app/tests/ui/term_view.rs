@@ -56,12 +56,19 @@ impl ByteSource for Feed {
 #[derive(Clone, Default)]
 pub struct Capture {
     pub sent: Rc<RefCell<Vec<Vec<u8>>>>,
+    /// Those of `sent` that were the wheel as arrow keys.
+    pub wheeled: Rc<RefCell<Vec<Vec<u8>>>>,
     pub resizes: Rc<RefCell<Vec<(u16, u16)>>>,
 }
 
 impl InputSink for Capture {
     fn send(&mut self, bytes: &[u8]) {
         self.sent.borrow_mut().push(bytes.to_vec());
+    }
+
+    fn wheel(&mut self, bytes: &[u8]) {
+        self.wheeled.borrow_mut().push(bytes.to_vec());
+        self.send(bytes);
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
@@ -522,6 +529,8 @@ fn term_view_wheel_scrolls_history_or_sends_arrows_on_the_alternate_screen() {
                 [b"\x1b[A\x1b[A".to_vec(), b"\x1b[B".to_vec()],
                 "alternate scroll sends arrows"
             );
+            // Not as typing: a message of an agent's does not wait for a line the wheel made.
+            assert_eq!(t.capture.wheeled.borrow().len(), 2);
         },
     );
 }
@@ -666,6 +675,8 @@ fn ac_term_10_ctrl_v_with_an_image_only_clipboard_reaches_the_program() {
                 "text: Ctrl+V pastes"
             );
 
+            t.driver.keys("enter");
+            t.take_sent();
             t.set_target(paste::wsl(false));
             t.set_clipboard_item(ClipboardItem {
                 entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(

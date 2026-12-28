@@ -1,15 +1,18 @@
 //! A terminal's sink (the registry's `Report`): what the session reports becomes record updates and events.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
 use zookeepr_proto::notify::Attention;
+use zookeepr_proto::notify::ClipboardWrite;
 
+use super::super::own_marks::OwnMarks;
 use super::super::session::{Mark, Sink, VtEvent};
+use super::super::signals::Signals;
 use super::super::{Facts, Host, Records, Watch};
 use super::told::{self, Told};
 use super::{Info, lock, record, upsert};
@@ -34,6 +37,9 @@ pub(super) struct Report {
     /// The terminal's OSC 7577 records, when it has a token.
     pub(super) program: Option<Arc<super::program::Watch>>,
     pub(super) told: Arc<Told>,
+    /// Its session's, once there is one.
+    pub(super) signals: OnceLock<Arc<Signals>>,
+    pub(super) own_marks: Mutex<OwnMarks>,
 }
 
 impl Report {
@@ -76,7 +82,16 @@ impl Report {
             _ => status.app.as_deref(),
         };
         let reports_done = harness::reports_done(app);
+        let turns = |status: &AgentStatus| matches!(status.word, Some(Word::Working | Word::Blocked));
+        let resting = !turns(status);
         let applied = attention::apply(status, event, reports_done, || self.host.watched(terminal), marks, now);
+        if resting
+            && turns(status)
+            && let Some(signals) = self.signals.get()
+            && signals.turn_began(now)
+        {
+            self.host.wake();
+        }
         if held && !marks.unread_hold {
             store_release(&*self.records, terminal);
         }
@@ -265,6 +280,24 @@ pub(super) fn status_changed(id: &TerminalId, status: &AgentStatus, host: &dyn H
 }
 
 impl Sink for Report {
+    fn changed(&self) {
+        self.host.wake();
+    }
+
+    fn is_shells(&self, mark: Mark) -> bool {
+        let (agent, shell) = {
+            let info = lock(&self.info);
+            let agent = info.harness.as_deref().and_then(Harness::from_key);
+            (agent, info.kind == TerminalKind::Shell)
+        };
+        let zones = agent.and_then(|agent| agent.spec().zones);
+        lock(&self.own_marks).is_shells(mark, zones) && (shell || agent.is_none())
+    }
+
+    fn prompt_stands(&self) -> bool {
+        lock(&self.own_marks).prompt_stands() && lock(&self.info).kind == TerminalKind::Shell
+    }
+
     fn input_rejected(&self, rejected: InputRejected) {
         self.host.publish(&EventBody::InputRejected(rejected));
     }
@@ -352,6 +385,10 @@ impl Sink for Report {
                 self.update(terminal, |info| info.cwd = cwd);
             }
             VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
+            VtEvent::Clipboard(text) => self.host.to_current_app(&EventBody::Clipboard(ClipboardWrite {
+                terminal: terminal.clone(),
+                text,
+            })),
             VtEvent::Activity => {
                 lock(&self.info).last_active_ms = self.host.wall_ms();
                 if let Some(watch) = &self.watch {
@@ -372,6 +409,10 @@ impl Sink for Report {
     fn flush_at(&self, _terminal: &TerminalId, at: Instant) {
         lock(&self.info).flush = Some(at);
         self.host.flush_at(self.key, at);
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.host.wall_ms()
     }
 }
 
@@ -420,6 +461,7 @@ mod tests {
 
     fn shell(status: AgentStatus) -> Info {
         Info {
+            held: Vec::new(),
             user_title: None,
             vt_title: String::new(),
             program: "sh".to_owned(),

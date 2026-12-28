@@ -4,6 +4,14 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
+# A name exported for a throwaway repository ends up on the commits of this one: "a <a@b>" and "Ada Brandt" on `main`.
+mine=$(git config user.email || true)
+for role in AUTHOR COMMITTER; do
+    email=$(git var "GIT_${role}_IDENT" | sed -E 's/.*<(.*)>.*/\1/')
+    [[ -z $mine || $email == "$mine" ]] ||
+        fail "this commit would be by <$email>, but your git is set to <$mine>: \`unset \${!GIT_AUTHOR_@} \${!GIT_COMMITTER_@}\` and commit again"
+done
+
 staged=$(git diff --cached --name-only --diff-filter=ACMRT)
 
 # Byte-exact files (`-text` in .gitattributes: licence texts, fixtures, THIRD-PARTY-NOTICES) keep their CRs: a tool

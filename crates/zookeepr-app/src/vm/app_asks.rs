@@ -43,6 +43,11 @@ pub fn unknown() -> ErrorBody {
     .with_hint("the user has to restart the zookeepr app")
 }
 
+/// What the user reads now would give way to a file he did not ask for.
+pub fn reads(what: &str) -> ErrorBody {
+    error(ErrorCode::Conflict, format!("the user is reading {what} there")).with_hint("--focus shows yours instead")
+}
+
 pub fn quitting() -> ErrorBody {
     error(ErrorCode::NotAvailable, "the zookeepr app is about to quit")
 }
@@ -170,7 +175,7 @@ pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
         ),
         End::Unsupported(_) => error(
             ErrorCode::NotConnected,
-            format!("{name} is no Linux x86_64 system, and zookeepr runs on no other server"),
+            format!("{name} runs a system that zookeepr does not run on"),
         ),
         End::Failed(_) => error(ErrorCode::NotConnected, unquoted(name, "was not connected")),
         End::NotInstalled(words) if !words.contains("No space left") => {

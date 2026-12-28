@@ -99,23 +99,72 @@ refused() {
     grep -q -- "$reason" "$work/log$n" || check "$name: output lacks '$reason': $(cat "$work/log$n")"
     grep -q -- "FAIL.*$reason" "$work/out$n/report.md" || check "$name: report.md lacks the refusal"
 }
-judge "full tree, two shards" 0 "93.3 %" --full-tree 2 "$work/g1" "$work/a"
-judge "full tree, one shard without mutants" 0 "90.0 %" --full-tree 2 "$work/a" "$work/h"
-judge "full tree, missed mutants below the threshold" 1 "89.0 %" --full-tree 2 "$work/g1" "$work/g2"
-refused "a shard missing" "1 of 2 shard results" --full-tree 2 "$work/a"
-mkdir -p "$work/noresult"
-refused "a shard without a result" "holds no outcomes.json" --full-tree 2 "$work/a" "$work/noresult"
-mkdir -p "$work/garbage" "$work/nooutcomes"
-printf '{"outcomes": [' >"$work/garbage/outcomes.json"
-printf '{}' >"$work/nooutcomes/outcomes.json"
-refused "a truncated result" "is unreadable" --full-tree 2 "$work/a" "$work/garbage"
-refused "a result without outcomes" "is unreadable" --full-tree 2 "$work/a" "$work/nooutcomes"
-mkdir -p "$work/badbase" "$work/nobase"
-printf '{"outcomes":[{"scenario":"Baseline","summary":"Failure"}]}' >"$work/badbase/outcomes.json"
-printf '{"outcomes":[]}' >"$work/nobase/outcomes.json"
-refused "a failed baseline" "no successful baseline" --full-tree 2 "$work/a" "$work/badbase"
-refused "no baseline" "no successful baseline" --full-tree 2 "$work/a" "$work/nobase"
-refused "nothing judged" "no mutant was judged" --full-tree 2 "$work/h" "$work/i"
+# shard NAME K N PART PARTS CRITICAL(caught missed) OTHERS(caught missed): $work/NAME with its plan; run_total CRITICAL OTHERS
+# then writes the counts of the whole run into the plans of the shards named after it.
+shard() {
+    local d=$work/$1
+    mkdir -p "$d"
+    jq -n --arg n "$1" --argjson c "$6" --argjson cm "$7" --argjson o "$8" --argjson om "$9" '
+      def mut($k; $s): {scenario: {Mutant: {name: "\($n) \($k)", file: "crates/x/src/\($k[0:1]).rs"}}, summary: $s};
+      {outcomes: ([{scenario: "Baseline", summary: "Success"}]
+        + [range(0;$c) | mut("c\(.)"; "CaughtMutant")] + [range(0;$cm) | mut("cm\(.)"; "MissedMutant")]
+        + [range(0;$o) | mut("o\(.)"; "CaughtMutant")] + [range(0;$om) | mut("om\(.)"; "MissedMutant")])}' >"$d/outcomes.json"
+    jq --argjson k "$2" --argjson n "$3" --argjson p "$4" --argjson m "$5" '{shard: $k, shards: $n, part: $p, parts: $m, total: 9000,
+        mutants: [.outcomes[].scenario | objects | .Mutant.name | {name: ., critical: test(" c")}]}' "$d/outcomes.json" >"$d/plan.json"
+}
+run_total() {
+    local d critical=$1 sampled=$2
+    shift 2
+    for d in "$@"; do
+        jq --argjson c "$critical" --argjson s "$sampled" '. + {critical: $c, sampled: $s}' "$work/$d/plan.json" >"$work/tmp"
+        mv "$work/tmp" "$work/$d/plan.json"
+    done
+}
+# pair NAME C CM O OM [PARTS]: a run of two shards, all of the critical modules' mutants in the first.
+pair() {
+    shard "$1-0" 0 2 1 "${6:-3}" "$2" "$3" 0 0
+    shard "$1-1" 1 2 1 "${6:-3}" 0 0 "$4" "$5"
+    run_total $(($2 + $3)) $(($4 + $5)) "$1-0" "$1-1"
+}
+tree() { judge "$1" "$2" "$3" --full-tree 2 "$work/$4-0" "$work/$4-1"; }
+pair ok 90 10 990 10;     tree "the whole tree's ratio counts the part three times" 0 "98.7 %" ok
+grep -qF '| critical modules, every mutant | 90 | 100 | 90.0 % | 90.0 % |' "$work/out$n/report.md" || check "the row of the critical modules"
+grep -qF '| the others, part 2 of 3 | 990 | 1000 | 99.0 % | 92.8 % |' "$work/out$n/report.md" || check "the row of the others"
+pair crit 89 11 1000 0;   tree "critical modules below 90 % behind good others" 1 "99.6 %" crit
+pair rest 1000 0 880 120; tree "others below 90 % behind good critical modules" 1 "91.0 %" rest
+pair near 100 0 928 72;   tree "a part of 1000 just short of its margin" 1 "93.0 %" near
+pair over 100 0 929 71;   tree "a part of 1000 just over it" 0 "93.1 %" over
+pair full 100 0 900 100 1; tree "all parts at once need no margin" 0 "90.9 %" full
+# A "delete field" mutant that the other shard has in its plan counts once.
+jq '.outcomes += [{scenario: {Mutant: {name: "ok-1 om0", file: "x"}}, summary: "MissedMutant"}]' "$work/ok-0/outcomes.json" >"$work/tmp"
+mv "$work/tmp" "$work/ok-0/outcomes.json"
+tree "a mutant run twice" 0 "98.7 %" ok
+
+full() { refused "$1" "$2" --full-tree 2 "$work/$3" "$work/$4"; }
+refused "a shard missing" "1 of 2 shard results" --full-tree 2 "$work/ok-0"
+broken() { rm -rf "${work:?}/$1" && cp -r "$work/ok-1" "$work/$1"; }
+broken noresult; rm "$work/noresult/outcomes.json"
+full "a shard without a result" "holds no outcomes.json" ok-0 noresult
+broken garbage; printf '{"outcomes": [' >"$work/garbage/outcomes.json"
+full "a truncated result" "is unreadable" ok-0 garbage
+broken nooutcomes; printf '{}' >"$work/nooutcomes/outcomes.json"
+full "a result without outcomes" "is unreadable" ok-0 nooutcomes
+broken badbase; printf '{"outcomes":[{"scenario":"Baseline","summary":"Failure"}]}' >"$work/badbase/outcomes.json"
+full "a failed baseline" "no successful baseline" ok-0 badbase
+broken nobase; printf '{"outcomes":[]}' >"$work/nobase/outcomes.json"
+full "no baseline" "no successful baseline" ok-0 nobase
+broken noplan; rm "$work/noplan/plan.json"
+full "a shard without its plan" "has no plan.json" ok-0 noplan
+broken cutoff; jq '.outcomes |= .[:-5]' "$work/ok-1/outcomes.json" >"$work/cutoff/outcomes.json"
+full "a shard that stopped early" "lacks 5 of the mutants it was given" ok-0 cutoff
+broken other; jq '.part = 2' "$work/ok-1/plan.json" >"$work/other/plan.json"
+full "shards of two weeks" "do not add up" ok-0 other
+broken fewer; jq '.mutants |= .[:-1]' "$work/ok-1/plan.json" >"$work/fewer/plan.json"
+full "a mutant in no plan" "do not add up" ok-0 fewer
+full "the same shard twice" "do not add up" ok-0 ok-0
+pair none 0 0 0 0;    full "nothing judged" "no mutant was judged" none-0 none-1
+pair nocrit 0 0 50 0; full "nothing of the critical modules" "no mutant of the critical modules" nocrit-0 nocrit-1
+pair noother 50 0 0 0; full "nothing of the others" "no mutant of the other modules" noother-0 noother-1
 
 [[ $fail -eq 0 ]] && echo "mutants_report: ok"
 exit "$fail"

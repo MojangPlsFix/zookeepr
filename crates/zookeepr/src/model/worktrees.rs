@@ -380,6 +380,12 @@ impl Workspace {
         })
     }
 
+    /// The status of the last scan of one worktree.
+    pub fn worktree_status(&self, reference: &str) -> Option<&GitStatus> {
+        let (p, w) = self.resolve_worktree(reference).ok()?;
+        self.facts.get(&self.projects[p].worktrees[w].path)?.status.as_ref()
+    }
+
     /// The git status scan of one worktree (M2.G4); `None` forgets it. Emits the worktree when it changed.
     pub fn set_worktree_status(
         &mut self,

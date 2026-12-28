@@ -2,10 +2,12 @@
 //! the debounced `workspace.json` writes and the fan-out of model changes as `upsert` / `remove` events.
 
 use std::ops::{Deref, DerefMut};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{AgentStatus, EnvPath, ProjectEvent, TermId, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, RecordKind, Reply, Response};
@@ -16,7 +18,8 @@ use crate::core::dispatch::{StopKind, shutting_down};
 use crate::core::lifecycle::final_state;
 use crate::ipc::hub::{ClientId, Hub};
 use crate::model::{Outcome, Service};
-use crate::store::{Due, to_bytes};
+use crate::notes::Shelf;
+use crate::store::{Due, Env, to_bytes};
 use crate::term::{Host, Records, control};
 
 /// The daemon's workspace model (M1.D11), with random project ids.
@@ -56,7 +59,7 @@ impl Shared {
             .projects
             .lock()
             .as_mut()
-            .map(|model| model.set_terminal_states(|rec| final_state(kind, &rec.state, false)));
+            .map(|model| model.stop_terminals(|rec| final_state(kind, &rec.state, false)));
         if let StopKind::Stop {
             for_good: true,
             removed,
@@ -82,6 +85,10 @@ pub(crate) struct Model {
     hub: Arc<Hub>,
     /// Told about the terminal events that trigger a git refresh (M2.G5).
     git: Arc<Git>,
+    /// `core.settings` `closed`: how many closed tabs are kept, and how long.
+    closed: Mutex<ClosedLimits>,
+    /// The notes on the worktrees' changes, which go with their worktree.
+    pub(crate) notes: Shelf,
 }
 
 #[derive(Default)]
@@ -99,7 +106,22 @@ impl Model {
             slot: Mutex::default(),
             hub,
             git,
+            closed: Mutex::default(),
+            notes: Shelf::default(),
         }
+    }
+
+    /// Drops the note of the closed tab `id` that was opened again.
+    pub(crate) fn forget_closed(&self, id: &TermId) -> Result<(), ErrorBody> {
+        self.change(|model| model.forget_closed(id)).unwrap_or(Ok(()))
+    }
+
+    pub(crate) fn keep_closed(&self, limits: ClosedLimits) {
+        *self.closed.lock().unwrap_or_else(PoisonError::into_inner) = limits;
+    }
+
+    pub(crate) fn closed_limits(&self) -> ClosedLimits {
+        *self.closed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn lock(&self) -> Held<'_> {
@@ -126,6 +148,11 @@ impl Model {
     pub(crate) fn publish(&self, events: &[ProjectEvent]) {
         for event in events {
             self.hub.publish(&upsert_or_remove(event));
+            if let ProjectEvent::RemoveWorktree { id } = event
+                && self.notes.forget(id.as_str())
+            {
+                self.hub.to_apps_but(None, &EventBody::Notes { worktree: id.clone() });
+            }
         }
     }
 
@@ -198,6 +225,13 @@ impl Model {
             // Arms the timer for that.
             drop(self.lock());
         }
+    }
+}
+
+impl super::Server {
+    /// Takes the notes of `notes.json` in the state directory `state`, and keeps them there.
+    pub fn attach_notes(&self, env: &Env, state: &Path) {
+        self.shared.projects.notes.open(env, &state.join(crate::notes::FILE));
     }
 }
 
@@ -285,6 +319,12 @@ impl Records for Model {
         self.change(|model| model.forget_terminal(id)).unwrap_or(Ok(()))
     }
 
+    fn close(&self, id: &TermId, now_ms: u64) -> Result<(), ErrorBody> {
+        let limits = self.closed_limits();
+        self.change(|model| model.close_terminal(id, now_ms, limits))
+            .unwrap_or(Ok(()))
+    }
+
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
         self.change(|model| {
             model
@@ -297,6 +337,10 @@ impl Records for Model {
     fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
         self.change(|model| model.update_terminal(id, change).map(unchanged))
             .unwrap_or(Ok(()))
+    }
+
+    fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
+        Model::update_all(self, change)
     }
 
     fn set_cwd(&self, id: &TermId, cwd: &str) {

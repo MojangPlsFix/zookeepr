@@ -1,0 +1,138 @@
+//! The notes of closed tabs (`workspace.json` `closed`, the last closed last): what is kept of a tab that is closed,
+//! how many and how long, and which of them can still be opened. Pure.
+
+use zookeepr_proto::closed::{ClosedLimits, ClosedRec, ClosedTab};
+use zookeepr_proto::model::{AgentStatus, TermId, TermKind, TermState, TerminalRec};
+
+use crate::agent::harness::Harness;
+use crate::agent::launch::start_flags;
+
+const DAY_MS: u64 = 86_400_000;
+
+/// The note of the tab `rec` closed at `now_ms`: its session or folder, not its program. A command's tab comes back as a
+/// shell, and no command line is kept but an agent's that holds no prompt, whose options a session with nothing to
+/// resume starts with. `None` for a kind this build does not know.
+pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
+    let (kind, argv) = match &rec.kind {
+        TermKind::Shell | TermKind::Command { .. } => (TermKind::Shell, Vec::new()),
+        TermKind::Agent { harness, .. } => {
+            let flags = Harness::from_key(harness).and_then(|harness| start_flags(harness, &rec.argv));
+            let argv = flags.map(|_| rec.argv.clone()).unwrap_or_default();
+            (rec.kind.clone(), argv)
+        }
+        TermKind::Unknown => return None,
+    };
+    Some(ClosedRec {
+        closed_ms: now_ms,
+        terminal: TerminalRec {
+            line_unfinished: None,
+            id: rec.id.clone(),
+            worktree: rec.worktree.clone(),
+            kind,
+            argv,
+            start_cwd: rec.start_cwd.clone(),
+            last_cwd: rec.last_cwd.clone(),
+            title_user: rec.title_user.clone(),
+            size: rec.size,
+            state: TermState::Lost,
+            status: AgentStatus::default(),
+            created_by: rec.created_by.clone(),
+            pid_start: None,
+            retry: None,
+            session_ambiguous: rec.session_ambiguous,
+            typed_agent: rec.typed_agent.clone().map(|typed| zookeepr_proto::model::TypedAgent {
+                resumed: false,
+                ..typed
+            }),
+            quiet: rec.quiet,
+            unread_hold: false,
+        },
+    })
+}
+
+/// Drops the notes older than `limits.days` and all but the last `limits.tabs`.
+pub fn prune(closed: &mut Vec<ClosedRec>, now_ms: u64, limits: ClosedLimits) {
+    let oldest = now_ms.saturating_sub(u64::from(limits.days).saturating_mul(DAY_MS));
+    closed.retain(|note| note.closed_ms >= oldest);
+    let over = closed.len().saturating_sub(limits.tabs as usize);
+    closed.drain(..over);
+}
+
+/// The folder `note` comes back in: where it was last, else where it started, else its worktree; `None` when the
+/// worktree's folder is gone. `is_dir` says what is a folder now.
+pub fn folder<'a>(note: &'a ClosedRec, is_dir: &dyn Fn(&str) -> bool) -> Option<&'a str> {
+    let rec = &note.terminal;
+    if !is_dir(rec.worktree.as_str()) {
+        return None;
+    }
+    let last = rec.last_cwd.as_ref().map(|cwd| cwd.as_str());
+    let order = match rec.kind {
+        // An agent's session belongs to the folder it started in.
+        TermKind::Agent { .. } => [Some(rec.start_cwd.as_str()), last],
+        _ => [last, Some(rec.start_cwd.as_str())],
+    };
+    let found = order.into_iter().flatten().find(|cwd| is_dir(cwd));
+    Some(found.unwrap_or(rec.worktree.as_str()))
+}
+
+/// The harness whose conversation `rec` comes back with.
+fn harness(rec: &TerminalRec) -> Option<&str> {
+    match &rec.kind {
+        TermKind::Agent { harness, .. } => Some(harness),
+        _ => rec.typed_agent.as_ref().map(|typed| typed.harness.as_str()),
+    }
+}
+
+/// `note` as `terminal.closed` tells it; `None` when it cannot be opened.
+fn row(note: &ClosedRec, is_dir: &dyn Fn(&str) -> bool) -> Option<ClosedTab> {
+    let cwd = folder(note, is_dir)?.to_owned();
+    let rec = &note.terminal;
+    let harness = harness(rec);
+    let named = harness.map(|key| Harness::from_key(key).map_or(key, |known| known.name()));
+    let title = rec.title_user.as_deref().or(named).map_or_else(
+        || {
+            cwd.rsplit(['/', '\\'])
+                .find(|part| !part.is_empty())
+                .unwrap_or(&cwd)
+                .to_owned()
+        },
+        str::to_owned,
+    );
+    Some(ClosedTab {
+        id: rec.id.clone(),
+        title,
+        worktree: rec.worktree.0.clone(),
+        harness: harness.map(str::to_owned),
+        cwd,
+        closed_ms: note.closed_ms,
+    })
+}
+
+/// The closed tabs that can be opened again, the last closed first.
+pub fn rows(closed: &[ClosedRec], now_ms: u64, limits: ClosedLimits, is_dir: &dyn Fn(&str) -> bool) -> Vec<ClosedTab> {
+    let mut kept = closed.to_vec();
+    prune(&mut kept, now_ms, limits);
+    kept.iter().rev().filter_map(|note| row(note, is_dir)).collect()
+}
+
+/// The note `terminal.reopen` opens: the one of tab `id`, else the last closed one whose worktree is there.
+pub fn choose<'a>(
+    closed: &'a [ClosedRec],
+    id: Option<&TermId>,
+    now_ms: u64,
+    limits: ClosedLimits,
+    is_dir: &dyn Fn(&str) -> bool,
+) -> Option<&'a ClosedRec> {
+    let shown = rows(closed, now_ms, limits, is_dir);
+    let id = match id {
+        Some(id) => shown.iter().find(|row| row.id == *id),
+        None => shown.first(),
+    }?
+    .id
+    .clone();
+    closed.iter().rev().find(|note| note.terminal.id == id)
+}
+
+#[cfg(test)]
+#[path = "closed_tests.rs"]
+mod tests;

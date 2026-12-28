@@ -370,11 +370,7 @@ fn ac_usage_06_content_matches_the_fixture() {
             let accounts: Vec<Option<&str>> = models.iter().map(|m| m.account.as_deref()).collect();
             assert_eq!(
                 accounts,
-                [
-                    Some("n.okafor@fastmail.com"),
-                    Some("n.okafor@fastmail.com"),
-                    Some("mojangplsfix")
-                ]
+                [Some("you@example.com"), Some("you@example.com"), Some("mojangplsfix")]
             );
             let rows: Vec<String> = Spec::get().raw["copy"]["usage_rows"]
                 .as_array()

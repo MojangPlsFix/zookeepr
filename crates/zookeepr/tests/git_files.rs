@@ -1,0 +1,214 @@
+//! `files.list|read|find` against real folders, with git and without: what is listed and greyed, what is read as what,
+//! nothing that waits on a FIFO or leads out of the worktree, and the best match first.
+
+mod view_repo;
+
+use std::fs;
+
+use view_repo::Repo;
+use zookeepr::files;
+use zookeepr_proto::error::ErrorCode;
+use zookeepr_proto::files::{EntryKind, FileContent, FileEntries};
+
+fn rows(entries: &FileEntries) -> Vec<(&str, EntryKind, bool)> {
+    entries
+        .entries
+        .iter()
+        .map(|e| (e.name.as_str(), e.kind, e.ignored))
+        .collect()
+}
+
+#[test]
+fn a_folder_is_listed_folders_first_with_the_ignored_marked() {
+    use EntryKind::{Dir, File};
+    let repo = Repo::with(&[
+        (".gitignore", "target/\n*.log\n"),
+        ("src/main.rs", "m\n"),
+        ("tracked.log", "t\n"),
+    ]);
+    // A tracked file is not ignored, whatever the patterns say.
+    repo.git(&["add", "-f", "tracked.log"]);
+    repo.write("target/debug/app", "x");
+    repo.write("src/debug.log", "x");
+    repo.write("Zed.txt", "x");
+    repo.write("abc.log", "x");
+    let root = files::list(&repo.root, "", Some(&repo.view())).unwrap();
+    assert_eq!(
+        rows(&root),
+        [
+            ("src", Dir, false),
+            ("target", Dir, true),
+            (".gitignore", File, false),
+            ("abc.log", File, true),
+            ("tracked.log", File, false),
+            ("Zed.txt", File, false),
+        ],
+        "and no .git"
+    );
+    assert!(!root.more);
+    let src = files::list(&repo.root, "src/", Some(&repo.view())).unwrap();
+    assert_eq!(rows(&src), [("debug.log", File, true), ("main.rs", File, false)]);
+    let inside_ignored = files::list(&repo.root, "target/debug", Some(&repo.view())).unwrap();
+    assert_eq!(rows(&inside_ignored), [("app", File, true)]);
+    let plain = files::list(&repo.root, "", None).unwrap();
+    assert!(plain.entries.iter().all(|e| !e.ignored));
+    for (dir, code) in [
+        ("nowhere", ErrorCode::PathNotFound),
+        ("Zed.txt", ErrorCode::PathNotFound),
+        ("..", ErrorCode::BadRequest),
+        ("src/../..", ErrorCode::BadRequest),
+        ("/", ErrorCode::BadRequest),
+    ] {
+        let err = files::list(&repo.root, dir, None).unwrap_err();
+        assert_eq!(err.code, code, "{dir}: {}", err.message);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn names_that_are_not_text_or_look_like_patterns() {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = Repo::with(&[(".gitignore", "a?b\n:x\n")]);
+    repo.write("a\nb", "x");
+    repo.write(":x", "x");
+    repo.write(":(top)y", "x");
+    fs::write(repo.path("").join(std::ffi::OsStr::from_bytes(b"caf\xe9")), "x").unwrap();
+    std::os::unix::fs::symlink("nowhere", repo.path("broken")).unwrap();
+    std::os::unix::fs::symlink(".git", repo.path("link")).unwrap();
+    let listed = files::list(&repo.root, "", Some(&repo.view())).unwrap();
+    let found: Vec<(&str, bool)> = listed.entries.iter().map(|e| (e.name.as_str(), e.ignored)).collect();
+    assert_eq!(
+        found,
+        [
+            ("link", false),
+            (".gitignore", false),
+            (":(top)y", false),
+            (":x", true),
+            ("a\nb", true),
+            ("caf\u{fffd}", false),
+            ("broken", false),
+        ]
+    );
+    assert_eq!(listed.entries[6].kind, EntryKind::Other);
+}
+
+#[test]
+fn a_file_is_text_a_picture_or_binary() {
+    let repo = Repo::with(&[("crlf", "a\r\nb\r\n"), ("sub/empty", "")]);
+    let text = |text: &str, size, more| FileContent::Text {
+        text: text.into(),
+        size,
+        more,
+    };
+    let read = |path: &str| files::read(&repo.root, path);
+    assert_eq!(read("crlf").unwrap(), text("a\r\nb\r\n", 6, false));
+    assert_eq!(read("sub/empty").unwrap(), text("", 0, false));
+    repo.write("latin1", b"caf\xe9\n");
+    assert_eq!(read("latin1").unwrap(), text("caf\u{fffd}\n", 5, false));
+    repo.write("pic.dat", b"\x89PNG\r\n\x1a\n\0\0\0");
+    assert_eq!(
+        read("pic.dat").unwrap(),
+        FileContent::Picture {
+            data: "iVBORw0KGgoAAAA=".into(),
+            size: 11
+        }
+    );
+    repo.write("bin", b"ab\0cd");
+    assert_eq!(read("bin").unwrap(), FileContent::Binary { size: 5 });
+    // Cut in the middle of a two-byte letter: the half is left out, not replaced.
+    let long = format!("x{}", "é".repeat(files::MAX_TEXT / 2));
+    repo.write("long", &long);
+    let FileContent::Text { text, size, more } = read("long").unwrap() else {
+        panic!("text");
+    };
+    assert_eq!((text.len(), size, more), (files::MAX_TEXT - 1, long.len() as u64, true));
+    assert!(text.ends_with('é'));
+    for (path, code) in [
+        ("nowhere", ErrorCode::PathNotFound),
+        ("sub", ErrorCode::BadRequest),
+        ("sub/", ErrorCode::BadRequest),
+        ("", ErrorCode::BadRequest),
+        ("../gitconfig", ErrorCode::BadRequest),
+        ("/etc/hostname", ErrorCode::BadRequest),
+    ] {
+        let err = read(path).unwrap_err();
+        assert_eq!(err.code, code, "{path}: {}", err.message);
+    }
+}
+
+/// Opening a FIFO waits for a writer that never comes.
+#[cfg(unix)]
+#[test]
+fn a_fifo_and_a_device_are_refused_at_once() {
+    let repo = Repo::with(&[("f", "x\n")]);
+    let made = std::process::Command::new("mkfifo")
+        .arg(repo.path("fifo"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    std::os::unix::fs::symlink("/dev/zero", repo.path("zero")).unwrap();
+    for path in ["fifo", "zero"] {
+        let err = files::read(&repo.root, path).unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadRequest, "{path}: {}", err.message);
+    }
+    let listed = files::list(&repo.root, "", None).unwrap();
+    assert!(
+        listed
+            .entries
+            .iter()
+            .any(|e| e.name == "fifo" && e.kind == EntryKind::Other)
+    );
+}
+
+#[test]
+fn find_looks_at_what_git_has_and_does_not_ignore() {
+    let repo = Repo::with(&[
+        (".gitignore", "build/\n"),
+        ("src/ipc/conn.rs", "c"),
+        ("src/conn_pool.rs", "c"),
+        ("docs/conn.md", "c"),
+        ("gone/conn.rs", "c"),
+    ]);
+    repo.write("src/new_conn.rs", "c");
+    repo.write("build/conn.o", "c");
+    fs::remove_file(repo.path("gone/conn.rs")).unwrap();
+    let found = files::find(&repo.root, "conn", Some(&repo.view())).unwrap();
+    assert_eq!(
+        found.paths,
+        ["docs/conn.md", "src/ipc/conn.rs", "src/conn_pool.rs", "src/new_conn.rs"]
+    );
+    assert!(!found.partial);
+    for n in 0..150 {
+        repo.write(&format!("many/file{n:03}"), "x");
+    }
+    let many = files::find(&repo.root, "file", Some(&repo.view())).unwrap();
+    assert_eq!(many.paths.len(), files::MAX_FOUND);
+}
+
+#[test]
+fn without_git_find_walks() {
+    let repo = Repo::unborn();
+    repo.write("a/b/needle.txt", "x");
+    repo.write("needle", "x");
+    repo.write(".git/needle", "x");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&repo.root, repo.path("a/loop")).unwrap();
+    let found = files::find(&repo.root, "NEEDLE", None).unwrap();
+    assert_eq!(found.paths, ["needle", "a/b/needle.txt"]);
+    assert!(!found.partial);
+}
+
+/// The rights of a folder are no fault of zookeepr: containers leave folders of root in many a repository.
+#[cfg(unix)]
+#[test]
+fn a_folder_one_may_not_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let repo = Repo::with(&[("d/f", "x")]);
+    let rights = |mode| fs::set_permissions(repo.path("d"), fs::Permissions::from_mode(mode)).unwrap();
+    rights(0o000);
+    let refused = files::list(&repo.root, "d", None);
+    let read = files::read(&repo.root, "d/f");
+    rights(0o755);
+    assert_eq!(refused.unwrap_err().code, ErrorCode::NotAvailable);
+    assert_eq!(read.unwrap_err().code, ErrorCode::NotAvailable);
+}

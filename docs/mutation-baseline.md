@@ -18,8 +18,30 @@ First full nightly run of `mutants-weekly.yml` (M2.X2) on the logic modules buil
 | Mutation suite (nextest profile `mutants`, build excluded) | 8–9 s (`just mutants-filter-check`, budget 60 s) |
 | `mutants-canary` job | about 1.5 min with warm caches: red, green and hang cases plus the report on the real outcomes |
 
-The shard count stays at 8 (about 410 mutants each); with more modules landing, raise it when a shard passes
-about 90 min.
+The table is the first run's. The shard count is raised when a shard passes about 90 min on an average runner.
+
+## The weekly run since 2026-12-27
+
+Both runs on the same code of `main` (15 932 mutants), dispatched, so that all shards run at once:
+
+| | Whole tree ([52054512833](https://github.com/MojangPlsFix/zookeepr/actions/runs/52054512833)) | Critical whole, a third of the rest ([52108335417](https://github.com/MojangPlsFix/zookeepr/actions/runs/52108335417)) |
+|---|---|---|
+| Mutants tested | 15 932 | 7 639 (3 333 critical, 4 306 others) |
+| Shards, workers in each | 16, 2 | 12, 4 |
+| Start to end | 3 h 35 | 1 h 55 |
+| Shortest and longest shard | 2 h 08, 3 h 33 | 40 min, 1 h 54 (the second longest 1 h 14) |
+| Caught, timeout, missed, unviable | 13 963, 0, 49, 1 920 | 6 715, 1, 19, 904 |
+
+The second run's own `report` and `mutants-canary` jobs failed on an expression that the runner's jq 1.7 does not read; it is repaired, and
+the repaired report passes the twelve shards with 99.6 %. The longest shard held `usage/http.rs` (157 mutants of about 98 s: only
+`fast_usage_http` catches them). `ci/mutants-plan.py` now counts such files at their weight, and `ci/mutants-cargo.sh` builds the target
+with the module's name before the others: 11 % less CPU time for a sample of the core's files, 25 % for the app's. Since then
+`ci/mutants-weekly.txt` adds 1 307 mutants. The Saturday run keeps to six shards at a time and so takes three rounds.
+
+The first full run on `main` ([52146992706](https://github.com/MojangPlsFix/zookeepr/actions/runs/52146992706), 9 883 mutants of alpha 7): 96.2 %
+caught, 256 missed, shards of 54 to 116 minutes. The longest had a runner 1.45 times slower than the median (its baseline took 239 s, not
+165), which no plan can know; the next (96) had the files whose mutants were missed or caught late. With the weights of that run and
+fourteen shards a replay gives 52 to 76 minutes on the median runner and at most 109 on that slow one; not run yet.
 
 ## Test memory cap
 
@@ -43,7 +65,7 @@ a `schedule` or `workflow_dispatch` run of the tagged commit whose artifacts hol
 2026-12-25 the last one of an ancestor, if it is green and at most 10 days old; with neither it dispatches the workflow on the tag and waits), downloads the shards and lets `ci/mutants-report.sh` judge them, the one
 place the ratio and the threshold live. The release run's `mutation-gate` artifact and job summary hold that report:
 the release numbers, the missed mutants (none allowed to drop the ratio below 90 %) and the skip list. The table above
-is the first nightly; the numbers of a release are in its own report, because a fresh nightly takes about two hours
+is the first nightly; the numbers of a release are in its own report, because a fresh run takes over an hour
 on hosted runners and cannot be made at the desk.
 
 Scope at the start of the M5 gate (`cargo mutants --list`, nothing run): **7 838 mutants in 160 files**, 980 per shard

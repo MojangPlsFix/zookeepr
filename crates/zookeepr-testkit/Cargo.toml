@@ -19,6 +19,7 @@ test-hooks = []
 zookeepr-proto.workspace = true
 zookeepr-vt.workspace = true
 # Wire messages, CLI envelopes, `fake.log`, `timeline.jsonl` and the wire transcripts (all JSON).
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The fake harness's `<h>/fake/plan.toml` (testing/E2E.md §2.4), read as a plain table; already in the tree (app).
 toml = "1"
@@ -36,9 +37,9 @@ rustix = { version = "1.1", features = ["fs", "net", "process", "pty", "termios"
 signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 
 # `FakeSessionBus` (`src/bus.rs`, testing/E2E.md §2.1): the fake StatusNotifierWatcher and the tray-menu clicks on a
-# private session bus, blocking (no async runtime); the same zbus and features as the app's tray (already in the tree).
+# private session bus, through `zbus::block_on` (no async runtime); the same zbus and features as the app's tray.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 # `zk-probe`'s Windows console (`src/probe/windows.rs`): console modes, key-event reads under a deadline and raw
 # writes; the kit's process table, identity, termination, socket files and named pipes (`src/sys_windows.rs`); the
@@ -47,7 +48,7 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 # Already in the tree through the daemon and the app.
 # `uds_windows`: the daemon's `AF_UNIX` socket on Windows, pinned as the daemon pins it.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Wdk_System_SystemInformation", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Wdk_Storage_FileSystem", "Wdk_System_SystemInformation", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 uds_windows = "=1.2.1"
 
 [[bin]]

@@ -166,7 +166,7 @@ pub fn subcommand(line: &Value) -> String {
     while i < argv.len() {
         match argv[i] {
             "-c" | "-C" => i += 2,
-            "--no-optional-locks" => i += 1,
+            "--no-optional-locks" | "--literal-pathspecs" => i += 1,
             sub => return sub.to_owned(),
         }
     }

@@ -31,29 +31,74 @@ terminal closed and ends with `removed:true` or a "left behind" notice, never a 
 Real-distro scratch runs of the same rows need `ci/wsl/setup.ps1` (M3.B2, on `agent/s9` at the time of writing, not
 on `wave15`): once it lands, `just win-wsl-setup` provides the distro and these rows can run in it.
 
-## Website claims, 0.1.0-alpha.6 (2026-12-25)
+## Website claims, alpha 7 (2026-12-27)
 
-What backs `site/index.html`, for the release check of the page. Not evidence for a criterion. The page has no measured figure on
-purpose (DECISIONS "The website").
+What backs `site/index.html`, for the release check of the page. Not evidence for a criterion. The page has no measured figure and no
+list of requirements on purpose (DECISIONS "The website"); those stand in the README, and the installers say what a system lacks.
 
 | On the page | Backed by |
 |---|---|
-| Windows, WSL and servers; what goes on there | README "Environments", `docs/security.md` "Servers over SSH" |
 | Attention, notification, tray | README "Quit semantics", "Agents"; CHANGELOG alpha 5 |
-| What survives closing, an update and a reboot | README "Updates", "Auto-resume" |
-| What agents may do, and that it is no sandbox | `zookeepr skill` (`GUIDE.md`), `docs/security.md` "Trust boundary" |
-| Names and icons, own programs, settings, shortcuts, find, links, usage | README "Environments", "Keyboard", "Using Claude, Codex or Copilot usage" |
-| Pictures that programs show; pasted pictures and dropped files | README "Pictures in the terminal", "Linux servers over SSH"; CHANGELOG alpha 6 |
-| Rust, no Electron, no web view | `Cargo.toml`, README |
-| Before you install | README "Install", "Status and roadmap", DECISIONS D3 |
-| The pictures | `just site-assets shots` (scenes `s-site`, `s-site-edit`, `s-site-picture` with the chart of `ci/site-demo/chart.py`, `s-resuming`); the window at the top, the notification and the commands are drawn in the page |
+| Changes since the last commit or against main, comments sent as one message | README "Features"; `changes/files-and-changes.md`, `changes/notes-on-changes.md` |
+| What survives closing, an update and a reboot; a closed tab | README "Updates", "Auto-resume"; `changes/closed-tabs.md` |
+| Linux servers, and Windows PCs from Windows; pasted screenshots there | README "Servers over SSH"; `changes/windows-servers.md` |
+| What agents may do | `zookeepr skill` (`GUIDE.md`), `docs/security.md` "Trust boundary" |
+| The limits of Claude, Codex and Copilot | README "Using Claude, Codex or Copilot usage" |
+| No account, no telemetry | `docs/security.md` |
+| The window to try out | drawn in `site/demo-*.js` after the scenes `c3-main`, `f3-confirm`, `s-files`, `s-file`, `s-changes`, `s-comments*` and `s-site*`; Attention over all systems, the notification, the question before a working agent's tab closes, the choice "Send comments to" and the answer of `worktree create` are the program's |
+| "Install zookeepr from … and read its skill." | README "For an agent that installs it" |
+| The picture without JavaScript | `just site-assets shots` (scene `s-site`) |
 
-The comparison, read on 2026-12-25:
+"Thank you", read on 2026-12-27:
 
 | Claim | Source |
 |---|---|
-| Orca: an IDE with chat, editor, diff review and browser | <https://orca.dev/docs> |
-| Herdr: panes, in a terminal | <https://herdr.dev/tui/docs/concepts/> |
-| Herdr: panes, in a desktop app whose layouts and mods can be changed | <https://github.com/herdrdev/herdr-app> |
-| tmux: runs in a terminal, panes, keeps programs running when detached | <https://github.com/tmux/tmux/wiki/Getting-Started> |
-| zookeepr: one layout, no panes, chat, editor or diff review | DECISIONS D2 |
+| Herdr: who is waiting | PLAN "What we take" (its sidebar and the order blocked, done, working, idle) |
+| Some of our terminal code comes from Herdr | `THIRD-PARTY-NOTICES`, the files with "Derived from herdr-…" |
+| Orca: worktrees side by side, comments on a change | DECISIONS D1; "Files and changes in a sidebar", <https://orca.dev/docs/review/annotate-ai-diff> |
+| Rex: agents that use a terminal themselves | `research/ideas-rex.md` §1, points 1 to 3; DECISIONS "What we take from Rex, Pi roam and Herdr" |
+| The three logos, only scaled | `assets/logo.svg` in herdrdev/herdr; `resources/build/icon.png` in stablyai/orca; `Logos/rex-icon.png` in <https://blob.superlogical.com/public/Press-Kit/PressKit.zip> |
+| Ghostty's engine runs in every terminal | libghostty-vt, `THIRD-PARTY-NOTICES` |
+
+## Alpha 7: a Windows PC as a server
+
+What the hosted runners cannot show (`docs/spikes/g-win-server.md` §9): they are servers without a desktop, a real network or the question for
+administrator rights. Two PCs with Windows 11, both with the release candidate; `A` is the one you sit at, `B` the server.
+
+| Step | Expected | Date | Build | Machine | Result |
+|---|---|---|---|---|---|
+| On `A`: Add server, `Copy the setup for a Windows PC`; on `B`: paste it into PowerShell as administrator | It installs, says what is open now (passwords, your key, private networks) and names `user@pc` | | | | human-pending |
+| On `B`, another day: `Set up this PC as a server` | Windows asks first; "No" changes nothing; "Yes" opens a window that says the same and closes with Enter | | | | human-pending |
+| Add `B` with a local, then with a Microsoft account; once as an administrator | It connects; the administrator is told once that a normal account is safer | | | | human-pending |
+| zookeepr open at `B` with a terminal; connect from `A` | The same terminals on both, and typing shows on both | | | | human-pending |
+| Nobody signed in at `B` after a restart; connect from `A`, start an agent, then sign in at `B` and open zookeepr | The agent is there; the banner says it was started over the network; `Restart it here` asks, then git's login works | | | | human-pending |
+| An agent in a terminal of `B`, as an administrator: `net session` | "Access is denied" | | | | human-pending |
+| `B` sleeps and wakes, changes from Wi-Fi to cable | `A` connects again by itself; the terminals ran on while `B` was awake | | | | human-pending |
+| Paste a picture and drop a file from `A`; add a project; the files sidebar | They arrive on `B`, and nothing opens on `A` by itself | | | | human-pending |
+| Smart App Control or another virus scan on `B` | It connects, or says why not | | | | human-pending |
+| Remove the server with "Also stop everything and remove zookeepr there", with and without zookeepr installed on `B` | Without: `%LOCALAPPDATA%\zookeepr` is gone. With: it stays, and the app says so | | | | human-pending |
+
+**Tried by an agent on 2026-12-27** (build 39c77491; one virtual Windows 11 Enterprise 25H2 with Secure Boot, TPM and the question for rights as
+Windows sets it; the real app, driven by mouse and keyboard; a second client over the home network). It replaces no row above.
+
+- **Setup:** the pasted text installed the server in 7 minutes and said what it opened. Pasted twice, it left one key. "No" to Windows changed nothing.
+- **Accounts:** a normal one with its password, an administrator with a key and with the hint. The agent of the administrator had the medium level and
+  got "Access is denied", while the login itself was elevated.
+- **One core, both sides:** joined in both directions. In a core from outside `cmdkey` cannot save a login; after `Restart it here` it can. The
+  button asked only while a program ran.
+- **Interruptions:** 45 s without network and 60 s with the whole machine paused: the same core and terminal, back 4 to 12 s after the PC answered.
+  A restart with nobody signed in: back after 34 s, the tab came again.
+- **Two versions:** the older client started the newer core that lay there; the older app at the desktop joined it and says to update.
+- **Work:** completion, project, worktree, files, changes, a pasted picture and a pasted file with an awkward name, the keys of a German keyboard.
+- **Default shell** `cmd`, Windows PowerShell and Git's bash. **Defender** with that day's signatures found nothing.
+- **Removal:** nothing of zookeepr was left in the profile; where it was installed it stayed, and the window said why.
+- **Smart App Control switched on blocks zookeepr**, as our programs are not signed. Over SSH the window says so. With the README's command on a
+  Windows that never had zookeepr: the script itself runs; then Windows refuses `zookeepr-app.exe`, or lets it pass and refuses its `ghostty-vt.dll`
+  (box "Bad Image", 0xc0e90002), or `zookeepr.exe`; event 3077 names each. The same for the released alpha 6 and for a build of that day.
+  The installer of alpha 6 ends with "installed" and, in the case of the DLL, "started"; the new one tries both programs first, names the reason and
+  leaves nothing behind.
+- **How to test that:** "On" in the registry is not enough. The state may say On while Windows still lets every program pass, also for a minute after a
+  restart. A run counts only when a small program compiled on the spot is blocked right before it. What made it so: current signatures,
+  `MpCmdRun -RemoveDefinitions -DynamicSignatures`, `VerifiedAndReputablePolicyState` 1, restart. `CI\TestFlags` 0x300 logs what passes (3090).
+
+Not seen: a Microsoft account, real sleep (that machine has none), Wi-Fi, dragging a file with the mouse, a real agent with a login.

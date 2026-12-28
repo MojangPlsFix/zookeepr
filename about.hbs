@@ -45,8 +45,12 @@ Fonts, embedded unmodified:
 
 Chrome icon SVGs (crates/zookeepr-app/assets/icons/*.svg): glyph outlines exported unmodified from the Symbols Nerd
 Font Mono 3.5.1 file above (codicons CC-BY-4.0, Devicons MIT, Font Logos Unlicense, Font Awesome Free CC-BY-4.0,
-Material Design Icons Apache-2.0), under the same licence texts. opencode.svg alone is drawn by hand, after the mark of
-OpenCode (https://github.com/anomalyco/opencode, MIT, Copyright (c) 2025 opencode); no other icon source is used.
+Material Design Icons Apache-2.0), under the same licence texts. Three are drawn by hand, after the marks of the programs:
+opencode.svg (https://github.com/anomalyco/opencode, MIT, Copyright (c) 2025 opencode), pi.svg
+(https://github.com/earendil-works/pi, MIT, Copyright (c) 2026 Earendil Inc.) and omp.svg
+(https://github.com/can1357/oh-my-pi, MIT, Copyright (c) 2025 Mario Zechner, 2025-2026 Can Bölük, 2026 Stencil Labs, Inc.);
+env_windows.svg is four squares drawn by hand after the mark of Windows (a trademark of Microsoft). codex.svg is the outline from
+LobeHub's icons (https://github.com/lobehub/lobe-icons, MIT, Copyright (c) 2023 LobeHub). No other icon source is used.
 
 Website (site/, published with GitHub Pages; not part of the release archives): Geist 1.900 and JetBrains Mono 2.304
 as the upstream WOFF2 files of the release archives named in licenses/fonts.toml (Geist[wght].woff2 as
@@ -84,6 +88,17 @@ Herdr-derived files:
 - crates/zookeepr/src/resume/program.rs
 - crates/zookeepr/src/resume/program_tests.rs
 - crates/zookeepr/src/term/files.rs
+
+GPUI Component 1.1.0 (https://github.com/longbridge/gpui-component, Apache-2.0; the full text is in LICENSE and in the
+Apache-2.0 section below; it ships no NOTICE file). The file below contains code copied from it and starts with a
+"Derived from gpui-component 1.1.0 <path>, Apache-2.0; modified" header; the package itself is not used:
+- crates/zookeepr-app/src/vm/files/words.rs
+
+Syntax definitions (in zookeepr-app, through syntect's default set): the Sublime Text packages of
+https://github.com/sublimehq/Packages, under their licence: "If not otherwise specified (see below), files in this
+repository fall under the following license: Permission to copy, use, modify, sell and distribute this software is
+granted. This software is provided "as is" without express or implied warranty, and with no claim as to its suitability
+for any purpose."
 
 Overview:
 {{#each overview}}

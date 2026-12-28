@@ -611,6 +611,9 @@ pub(crate) struct RailTooltip(pub(crate) Tooltip);
 
 impl Render for RailTooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if crate::ui::tabs::is_covered(window, cx) {
+            return div().into_any_element();
+        }
         let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
             (
                 range,
@@ -643,6 +646,7 @@ impl Render for RailTooltip {
                 .hairline_frame(theme::LINE_STRONG, window),
             "tooltip",
         )
+        .into_any_element()
     }
 }
 

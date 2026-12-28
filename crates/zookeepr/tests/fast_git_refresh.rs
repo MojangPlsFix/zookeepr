@@ -13,7 +13,7 @@ use zookeepr::git::script::{
     list_request, list_result, parse_batch_output, refs_request, refs_result, status_request, status_result,
     uptime_span,
 };
-use zookeepr::git::{Callback, Mode, Refresher, Runner};
+use zookeepr::git::{Callback, First, Mode, Refresher, Runner};
 
 const WAIT: Duration = Duration::from_secs(10);
 const STATUS: &[u8] = b"# branch.oid abc\0# branch.head main\0";
@@ -33,6 +33,7 @@ fn out(code: i32, stdout: &[u8]) -> ExecOutput {
         stdout_truncated: false,
         stderr_truncated: false,
         elapsed: Duration::from_millis(5),
+        bytes: Vec::new(),
     }
 }
 
@@ -46,14 +47,14 @@ fn wt(path: &str) -> Worktree {
 
 #[test]
 fn batch_request_runs_the_script_on_stdin() {
-    let r = batch_request("/r -x", Untracked::No, 0);
+    let r = batch_request("/r -x", Untracked::No, 0, None);
     assert_eq!(r.argv, ["sh", "-s", "--", "/r -x", "no"]);
     assert_eq!(r.stdin.as_deref(), Some(BATCH_SCRIPT.as_bytes()));
     assert_eq!((r.env, r.cwd, r.max_output), (env(), None, MAX_OUTPUT));
     assert_eq!(r.timeout, Duration::from_secs(60));
-    assert_eq!(batch_request("/r", Untracked::Normal, 7).argv[4], "normal");
+    assert_eq!(batch_request("/r", Untracked::Normal, 7, None).argv[4], "normal");
     assert_eq!(
-        batch_request("/r", Untracked::Normal, 7).timeout,
+        batch_request("/r", Untracked::Normal, 7, None).timeout,
         Duration::from_secs(90)
     );
 }
@@ -437,7 +438,7 @@ fn batch_fills_missed_worktrees_with_direct_status() {
     assert_eq!(
         calls,
         [
-            batch_request("/p", Untracked::Normal, 0).argv,
+            batch_request("/p", Untracked::Normal, 0, None).argv,
             status_request("/p/n\nl", Untracked::Normal).argv
         ]
     );
@@ -566,4 +567,52 @@ fn native_mode() {
         Mode::native(),
         if cfg!(windows) { Mode::PerCommand } else { Mode::Batch }
     );
+}
+
+/// AC-GIT-33: the status of the worktree somebody looks at is read before anything else of its project and handed out at
+/// once; the rest of the refresh leaves it out, so nothing is read twice.
+#[test]
+fn the_worktree_he_looks_at_comes_first_and_once() {
+    for mode in [Mode::Batch, Mode::PerCommand] {
+        let (runner, log, entered, release) = fake(reply_ok(10), Some("/p"));
+        let r = Refresher::new(mode, Arc::clone(&runner));
+        let (tx, first) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        r.set_first(First {
+            worktree: Box::new(|root| (root == "/p").then(|| "/p/a".to_owned())),
+            done: Box::new(move |_, outcome| tx.lock().unwrap().send(outcome.clone()).unwrap()),
+            run: runner,
+        });
+        let (cb, rx) = sink();
+        r.request("/p", Scope::Project, cb());
+        // The rest is held.
+        entered.recv_timeout(WAIT).unwrap();
+        let one = first.recv_timeout(WAIT).unwrap();
+        assert_eq!((one.batch.worktrees, one.batch.status[0].0.as_str()), (None, "/p/a"));
+        assert!(rx.try_recv().is_err());
+        release.send(()).unwrap();
+        let rest = rx.recv_timeout(WAIT).unwrap().unwrap();
+        assert_eq!(rest.batch.worktrees.map(|w| w.len()), Some(2));
+        let calls = log.lock().unwrap().clone();
+        assert_eq!(calls[0], status_request("/p/a", Untracked::Normal).argv);
+        let of = |dir: &str| {
+            calls
+                .iter()
+                .filter(|c| c[0] != "sh" && is_status(c) && self::dir(c) == dir)
+                .count()
+        };
+        assert_eq!(of("/p/a"), 1, "{mode:?}");
+        if mode == Mode::Batch {
+            assert_eq!(
+                calls[1].last().map(String::as_str),
+                Some("/p/a"),
+                "the script passes it by"
+            );
+        }
+
+        // One that nobody looks at is as before.
+        r.request("/q", Scope::Project, cb());
+        rx.recv_timeout(WAIT).unwrap().unwrap();
+        assert!(first.try_recv().is_err());
+    }
 }

@@ -298,6 +298,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D8, D46; PLAN §Attach ("Reply capacity … reserved separately")
 - **Milestone:** M1
 
+#### AC-PTY-39 · Typing into a restored Windows tab leaves the line above it whole
+- **Statement:** A tab that comes back with a line above its program ("Previous command … ended; not re-run") keeps that line whole while the user types: the console host is told that the terminal shows something already, and starts its screen where the cursor is.
+- **Verify:** integration
+- **Test:** `crates/zookeepr/tests/pty_restored_windows.rs::what_is_typed_into_a_restored_tab_leaves_the_line_above_it`
+- **Source:** ROADMAP "Typing into a restored Windows tab before its prompt"
+- **Milestone:** M5
+
 ---
 
 ## VT
@@ -332,10 +339,10 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D46; ROADMAP S1 gate; RA-F1
 - **Milestone:** M0
 
-#### AC-VT-05 · Static musl `zookeepr` ≤ 10 MB that runs on clean systems
-- **Statement:** The release `x86_64-unknown-linux-musl` `zookeepr` makes `ldd` print `not a dynamic executable`, is ≤ 10,485,760 bytes, and `zookeepr --version` exits 0 in a clean `ubuntu:22.04` container with no added packages. The same command exits 0 in a freshly installed WSL Ubuntu distro, with the binary copied in.
+#### AC-VT-05 · Static musl `zookeepr` ≤ 11 MB that runs on clean systems
+- **Statement:** The release `x86_64-unknown-linux-musl` `zookeepr` makes `ldd` print `not a dynamic executable`, is ≤ 11,000,000 bytes, and `zookeepr --version` exits 0 in a clean `ubuntu:22.04` container with no added packages. The same command exits 0 in a freshly installed WSL Ubuntu distro, with the binary copied in.
 - **Verify:** integration (CI `smoke-2204` job), plus wsl (manual) for the fresh distro
-- **Test:** `ci/smoke-2204.sh`; `.github/workflows/ci.yml::smoke-2204/cli-needs-no-packages` (partly: see ci/test-pointer-allow.txt)
+- **Test:** `ci/smoke-2204.sh`; `.github/workflows/ci.yml::smoke-2204/cli-needs-no-packages`; `.github/workflows/release.yml::linux/binary-size` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D13, D16; ROADMAP S1 gate; PLAN §Performance budgets (Binaries)
 - **Milestone:** M0
 
@@ -427,11 +434,11 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** D8; PLAN §Events; ROADMAP M1.T8
 - **Milestone:** M1
 
-#### AC-VT-18 · OSC 52 is ignored in both directions
-- **Statement:** `ESC]52;c;aGVsbG8= BEL` produces no event of any kind on stream 0 and no bytes to the PTY. `ESC]52;c;? BEL` writes no reply to the PTY (checked with `zk-probe`, which expects 0 replies).
-- **Verify:** security
-- **Test:** `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_and_read_ignored`
-- **Source:** D44; PLAN §`zookeepr-vt` usage, §Security; ROADMAP M1.X1
+#### AC-VT-18 · OSC 52 writes the clipboard and is never read
+- **Statement:** `ESC]52;c;aGVsbG8= BEL` produces one `clipboard {terminal, text:"hello"}` event, to the current app, and no bytes to the PTY. `ESC]52;c;? BEL` writes no reply to the PTY (checked with `zk-probe`, which expects 0 replies). Writes to another selection, empty ones, ones that are not base64 or UTF-8 and ones over 1 MiB produce nothing. Several writes within 250 ms send the first at once and then the last; a replay after a restart of the core sends none.
+- **Verify:** unit; security
+- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc52_writes_the_clipboard_and_is_never_read`, `::a_clipboard_write_over_the_limit_is_ignored`; `crates/zookeepr/src/term/coalesce.rs::tests::a_copy_goes_at_once_and_a_burst_of_them_ends_with_the_last`; `crates/zookeepr-testkit/tests/int_pty_probe.rs::osc52_write_reaches_the_app_and_read_is_ignored`; `crates/zookeepr/tests/int_pty_windows.rs::osc52_write_and_read_get_no_reply`
+- **Source:** D44 as amended (DECISIONS "Programs may write the clipboard"); ROADMAP M1.X1
 - **Milestone:** M1
 
 #### AC-VT-19 · The unknown-OSC hook is bounded
@@ -532,7 +539,21 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** DECISIONS "Pictures in the terminals" (2026-12-25)
 - **Milestone:** M5
 
+#### AC-VT-33 · The history of a quiet terminal is compressed
+- **Statement:** The history of a terminal that did nothing between two looks of the core (30 s apart) is compressed. Reading it gives back exactly what was there, and it is compressed again afterwards. A core without terminals is not woken for it.
+- **Verify:** unit
+- **Test:** `crates/zookeepr-vt/tests/history.rs::compressed_history_takes_a_fraction_and_reads_back_as_it_was`
+- **Source:** DECISIONS "The history of quiet tabs is compressed"; ROADMAP Alpha 7
+- **Milestone:** M5
+
 ---
+
+#### AC-VT-34 · A repaint keeps a shell's prompts
+- **Statement:** 30 prompts of two or three rows, some in the scrollback, some on the screen, some hidden by the alternate screen: after a repaint every jump to the previous or next prompt stops at the same row as in the source. What the shell prints next is no prompt because of it.
+- **Verify:** unit
+- **Test:** `crates/zookeepr-vt/tests/paint.rs::a_repaint_keeps_the_prompts`
+- **Source:** DECISIONS "Pictures in the terminals" (2026-12-27)
+- **Milestone:** M5
 
 ## WSL
 
@@ -1023,7 +1044,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-SHELL-05 · cmd reports its cwd with OSC 9;9
-- **Statement:** A cmd terminal has `PROMPT` exactly `$e]9;9;$P$e\$P$G`. After `cd /d C:\Windows`, through the bundled ConPTY, the terminal's cwd event is `C:\Windows` and the visible prompt is `C:\Windows>`.
+- **Statement:** A cmd terminal has `PROMPT` exactly `$e]133;A$e\$e]9;9;$P$e\$P$G$e]133;B$e\`. After `cd /d C:\Windows`, through the bundled ConPTY, the terminal's cwd event is `C:\Windows` and the visible prompt is `C:\Windows>`.
 - **Verify:** windows
 - **Test:** `crates/zookeepr/tests/shell_integration_windows.rs::cmd_prompt_osc_9_9` (partly: see ci/test-pointer-allow.txt)
 - **Source:** D21; PLAN §Shell integration

@@ -31,7 +31,7 @@ mod upgrade;
 use std::hash::{BuildHasher as _, RandomState};
 use std::io::{BufReader, BufWriter, Write as _};
 use std::process::{ChildStdin, ChildStdout};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, LazyLock};
 use std::thread;
@@ -58,8 +58,12 @@ static RUN: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 const THREAD_STACK: usize = 128 << 10;
 
 /// The environment id and path an "Add project…" path goes to (M2.P7): a WSL UNC path to its distro with the Linux
-/// path, other Windows paths to the native core, anything else to `selected` ([`crate::wsl::project_target`]).
-pub fn project_target(path: &str, selected: &str) -> (String, String) {
+/// path, other Windows paths to the native core, anything else to `selected` ([`crate::wsl::project_target`]). A
+/// `windows_server` that is selected takes every path: a drive is its own there.
+pub fn project_target(path: &str, selected: &str, windows_server: bool) -> (String, String) {
+    if windows_server {
+        return (selected.to_owned(), path.to_owned());
+    }
     crate::wsl::project_target(path, selected)
 }
 
@@ -133,6 +137,7 @@ pub struct Incoming {
 pub struct Wire {
     tx: Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
+    wheel: Arc<AtomicBool>,
 }
 
 impl Wire {
@@ -140,6 +145,7 @@ impl Wire {
         Wire {
             tx,
             queued: Arc::default(),
+            wheel: Arc::default(),
         }
     }
 
@@ -200,7 +206,26 @@ impl Wire {
 
     /// One logical input (≤ 1 MiB) as a single DATA frame.
     pub fn data(&self, stream: u32, bytes: &[u8]) {
-        if let Ok(frame) = Frame::new(stream, Kind::Data, bytes.to_vec()) {
+        self.input(stream, Kind::Data, bytes);
+    }
+
+    /// As [`Self::data`], for input the user did not type; typed, as far as a core knows that has no frame for it.
+    pub fn wheel(&self, stream: u32, bytes: &[u8]) {
+        let kind = if self.wheel.load(Ordering::Relaxed) {
+            Kind::Wheel
+        } else {
+            Kind::Data
+        };
+        self.input(stream, kind, bytes);
+    }
+
+    /// Whether the core of this link knows [`Kind::Wheel`] (`welcome.features`).
+    pub fn takes_wheel(&self, takes: bool) {
+        self.wheel.store(takes, Ordering::Relaxed);
+    }
+
+    fn input(&self, stream: u32, kind: Kind, bytes: &[u8]) {
+        if let Ok(frame) = Frame::new(stream, kind, bytes.to_vec()) {
             self.frame(frame);
         }
     }
@@ -226,7 +251,7 @@ pub struct Link {
     /// The bridge's pid; 0 until it started (a WSL link starts it after the deploy, on its starter thread).
     pid: Arc<AtomicU32>,
     /// A server's `ssh`.
-    _ssh: Option<CloseOnDrop>,
+    ssh: Option<CloseOnDrop>,
 }
 
 /// Ends a server's `ssh` that is still signing in or installing when its link is dropped.
@@ -245,8 +270,13 @@ impl Link {
         Link {
             wire,
             pid: Arc::default(),
-            _ssh: None,
+            ssh: None,
         }
+    }
+
+    /// [`Session::administrator`].
+    pub fn administrator(&self) -> bool {
+        self.ssh.as_ref().is_some_and(|ssh| ssh.0.administrator())
     }
 
     /// The bridge's pid once it runs; `None` while a WSL link still deploys (or for an adopted wire).
@@ -272,7 +302,7 @@ impl Link {
             pump((stdin, stdout, process), queued, inbox, env, link, move || {
                 zookeepr.as_deref().and_then(native_build)
             })?;
-            return Ok(Link { wire, pid, _ssh: None });
+            return Ok(Link { wire, pid, ssh: None });
         };
         let session = Session::new(&launch.label);
         let ssh = matches!(before, Before::Server(_)).then(|| CloseOnDrop(Arc::clone(&session)));
@@ -307,7 +337,7 @@ impl Link {
                     push(Item::Ended(failed.text));
                 }
             })?;
-        Ok(Link { wire, pid, _ssh: ssh })
+        Ok(Link { wire, pid, ssh })
     }
 }
 
@@ -410,7 +440,7 @@ pub fn decode(frame: &Frame) -> Result<Item, String> {
         Payload::PaintEnd(_) => StreamFrame::PaintEnd,
         Payload::SizeApplied(size) => StreamFrame::SizeApplied(size),
         Payload::Close(reason) => StreamFrame::Close(reason),
-        Payload::Credit(_) | Payload::Resize(_) | Payload::Focus(_) => {
+        Payload::Credit(_) | Payload::Resize(_) | Payload::Focus(_) | Payload::Wheel(_) => {
             return Err(format!("unexpected {:?} frame from the core", frame.kind()));
         }
     };
@@ -553,11 +583,11 @@ mod tests {
     #[test]
     fn added_paths_go_to_the_environment_that_reads_them() {
         assert_eq!(
-            project_target(r"\\wsl$\Ubuntu\home\x", "native"),
+            project_target(r"\\wsl$\Ubuntu\home\x", "native", false),
             ("wsl:Ubuntu".into(), "/home/x".into())
         );
         assert_eq!(
-            project_target("/srv/repo", "wsl:Arch"),
+            project_target("/srv/repo", "wsl:Arch", false),
             ("wsl:Arch".into(), "/srv/repo".into())
         );
     }

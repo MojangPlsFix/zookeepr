@@ -12,12 +12,14 @@ pub mod tree;
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub use sys::{Pending, Pool, run, submit};
+pub use sys::{Pending, Pool, run, run_first, submit};
 
 /// Worker threads of the global pool.
 pub const WORKERS: usize = 2;
 /// Children running at once, across every pool in the process.
 pub const MAX_CONCURRENT: usize = 2;
+/// Children running at once beside those, for what the user looks at and waits for ([`run_first`]).
+pub const MAX_FIRST: usize = 2;
 /// Default per-stream output cap.
 pub const DEFAULT_MAX_OUTPUT: usize = 1024 * 1024;
 /// Default wall-clock limit.
@@ -37,6 +39,8 @@ pub struct ExecRequest {
     pub env: Vec<(String, String)>,
     /// Variables removed from the child's environment (applied before `env`).
     pub env_remove: Vec<String>,
+    /// Keep stdout's bytes too ([`ExecOutput::bytes`]): its text replaces what is not UTF-8.
+    pub keep_bytes: bool,
 }
 
 impl ExecRequest {
@@ -54,7 +58,15 @@ impl ExecRequest {
             max_output: DEFAULT_MAX_OUTPUT,
             env: Vec::new(),
             env_remove: Vec::new(),
+            keep_bytes: false,
         }
+    }
+
+    /// Keep stdout as bytes as well.
+    #[must_use]
+    pub fn keep_bytes(mut self) -> Self {
+        self.keep_bytes = true;
+        self
     }
 
     /// Remove `key` from the child's inherited environment.
@@ -104,6 +116,8 @@ pub struct ExecOutput {
     pub stderr: String,
     pub stdout_truncated: bool,
     pub stderr_truncated: bool,
+    /// Stdout as it came, up to the cap, where [`ExecRequest::keep_bytes`] asked for it; else empty.
+    pub bytes: Vec<u8>,
     /// Wall time from spawn to exit; time queued for a worker or a permit is not included.
     pub elapsed: Duration,
 }

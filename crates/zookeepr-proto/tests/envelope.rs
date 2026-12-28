@@ -152,6 +152,7 @@ fn request_response_shapes() {
         "prompt_unencodable",
         "spawn_failed",
         "input_overflow",
+        "not_taken",
         "usage_disabled",
         "update_failed",
         "not_available",

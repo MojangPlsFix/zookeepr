@@ -3,7 +3,7 @@ use crate::vm::server::{Destination, Server};
 use zookeepr_proto::model::ServerKey;
 
 fn dialog(address: &str) -> ServerDialog {
-    let mut dialog = ServerDialog::add();
+    let mut dialog = ServerDialog::add(false);
     let hosts = ["build", "web-1", "web-2", "db", "mail", "old", "web-3"];
     dialog.set_hosts(hosts.map(str::to_owned).to_vec());
     dialog.set_address(address);
@@ -118,6 +118,40 @@ fn a_new_server_is_connected_in_front_of_the_user() {
     assert_eq!(d.handle(DialogKey::Enter), Outcome::Done);
 }
 
+/// AC-SSH-101: only the app for Windows offers to prepare a Windows PC, while nothing connects, and only on a click.
+#[test]
+fn a_windows_pc_is_prepared_only_when_asked() {
+    assert_eq!(dialog("x").setups(), []);
+    let mut d = ServerDialog::add(true);
+    d.set_address("me@pc");
+    let offered: Vec<Stop> = d.setups().iter().map(|(stop, _)| *stop).collect();
+    assert_eq!(offered, [Stop::SetupCopy, Stop::SetupHere]);
+    for stop in [
+        Stop::Name,
+        Stop::SetupCopy,
+        Stop::SetupHere,
+        Stop::Cancel,
+        Stop::Primary,
+    ] {
+        assert_eq!(d.handle(DialogKey::Next), Outcome::Stay);
+        assert_eq!(d.focus(), stop);
+    }
+    for (stop, outcome) in [
+        (Stop::SetupCopy, Outcome::SetupCopy),
+        (Stop::SetupHere, Outcome::SetupHere),
+    ] {
+        d.set_focus(stop);
+        assert_eq!(d.handle(DialogKey::Space), outcome);
+    }
+    d.refuse("No.".into(), true);
+    d.note("Copied.".into());
+    assert_eq!((d.error(), d.line(), d.address()), (None, "Copied.", "me@pc"));
+    d.set_address("me@pc2");
+    assert_eq!(d.line(), HINT);
+    d.progress("Checking…".into());
+    assert_eq!(d.setups(), []);
+}
+
 /// Every text the spec has for servers is the app's.
 #[test]
 fn the_texts_are_the_specs() {
@@ -131,6 +165,8 @@ fn the_texts_are_the_specs() {
     assert_eq!(copy("server_fields"), list(&[ADDRESS, NAME]));
     assert_eq!(copy("server_address_placeholder"), ADDRESS_PLACEHOLDER.into());
     assert_eq!(copy("server_hint"), HINT.into());
+    assert_eq!(copy("server_setup"), list(&SETUP));
+    assert_eq!(copy("server_setup_told"), list(&SETUP_TOLD));
     assert_eq!(copy("server_buttons"), list(&[ADD, RETRY, OK]));
     let progress = [words::CHECKING, words::INSTALLING, words::STARTING];
     assert_eq!(copy("server_progress"), list(&progress));
@@ -138,6 +174,7 @@ fn the_texts_are_the_specs() {
     assert_eq!(copy("tooltip_env_menu"), rail::TOOLTIP_ENV_MENU.into());
     assert_eq!(copy("modal_edit_environment"), crate::vm::edit::EDIT_ENVIRONMENT.into());
     assert_eq!(copy("server_root"), words::ROOT.into());
+    assert_eq!(copy("server_administrator"), words::ADMINISTRATOR.into());
     let row = [
         env_chooser::CONNECT,
         settings::DISCONNECT,

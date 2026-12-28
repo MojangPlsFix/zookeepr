@@ -38,6 +38,14 @@ pub fn console() {
     }
 }
 
+/// Ctrl+C is a key like any other from now on, as an agent's composer reads it.
+pub fn every_key() {
+    // SAFETY: process-owned std handle.
+    unsafe {
+        SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), ENABLE_VIRTUAL_TERMINAL_INPUT);
+    }
+}
+
 /// The console control event standing in for a Unix signal: INT is Ctrl+C, BREAK is Ctrl+Break, TERM and
 /// HUP are the console closing (ConPTY torn down).
 pub fn ctrl_event(name: &str) -> Result<u32, String> {

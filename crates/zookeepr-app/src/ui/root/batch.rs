@@ -10,6 +10,7 @@ use gpui::{Context, Window};
 use super::search::searchable;
 use super::{Incoming, RootView, Session, Update};
 use crate::conn::env::EnvConn;
+use crate::vm::held_note;
 use crate::vm::resume::{self, Bar};
 use crate::vm::terminal_input::DrainTurn;
 use crate::vm::trust;
@@ -179,6 +180,8 @@ impl Changes {
 pub(super) struct Drawn {
     /// The visible tab's bar.
     bar: Option<Bar>,
+    /// The messages that wait for a line of the user's.
+    held: Option<held_note::Note>,
     /// The panel has its search row.
     searchable: bool,
 }
@@ -189,6 +192,7 @@ impl Drawn {
         let visible = visible.and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
         Drawn {
             bar: visible.and_then(resume::bar),
+            held: super::held_note::note(s, s.active.as_deref()),
             searchable: searchable(s, cx),
         }
     }
@@ -201,8 +205,11 @@ fn redraws_itself(update: &Update) -> bool {
         Update::Attached { .. }
             | Update::Closed { .. }
             | Update::Usage
+            | Update::Files { .. }
+            | Update::Comments(_)
             | Update::Errors(_)
             | Update::ErrorsCleared
+            | Update::Clipboard(_)
             | Update::Notify(_)
             | Update::Attention(_)
     )
@@ -224,6 +231,7 @@ impl RootView {
         self.flush_deferred_toasts(window.is_window_active(), cx);
         self.settle_questions(cx);
         self.settle_app_asks(cx);
+        self.sync_files(window, cx);
         self.open_waiting(window, cx);
         // Last, so the one frame that follows shows the output with everything else the batch brought.
         if let Some(s) = &self.session {
@@ -275,6 +283,9 @@ impl RootView {
         }
         for (env, change) in lists {
             self.lists_changed(env, change, cx);
+            if change.projects {
+                self.prune_files(env, cx);
+            }
             if change.terminals {
                 self.reread_versions(env, cx);
                 self.refresh_title(window, cx);

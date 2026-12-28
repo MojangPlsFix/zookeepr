@@ -5,6 +5,7 @@
 //! root: no reconnect, no new `events.subscribe`, the previous selection.
 
 use gpui::{AppContext as _, Context, Task, Window};
+use zookeepr_proto::msg::FocusOutcome;
 
 use super::batch::{Batch, Changes};
 use super::focus::Focus;
@@ -90,12 +91,17 @@ impl RootView {
                 // while the last record says `active=false`.
                 tracing::info!(target: "zookeepr::perf", active = window.is_window_active(), "window activation");
                 if window.is_window_active() {
+                    this.came(cx);
                     this.hurry_servers(cx);
                 }
                 this.push_views(window, cx)
             }));
             // Minimized or hidden: the working glyph stops turning (AC-PERF-02).
-            subs.push(cx.observe_window_visibility(window, |this, _, window, cx| this.sync_spinner(window, cx)));
+            subs.push(cx.observe_window_visibility(window, |this, _, window, cx| {
+                this.sync_spinner(window, cx);
+                this.sync_files(window, cx);
+            }));
+            subs.push(self.files_subscription(window, cx));
         }
         subs.extend(self.lists_subscriptions(window, cx));
         self.window_subs = subs;
@@ -119,6 +125,9 @@ impl RootView {
         self.push_views(window, cx);
         self.finish_errand(window, cx);
         self.open_waiting(window, cx);
+        if let Some(told) = self.files.hub.update(cx, |hub, _| hub.open()) {
+            self.files_notice(told, cx);
+        }
     }
 
     /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is
@@ -140,6 +149,7 @@ impl RootView {
         }
         self.dialog = None;
         self.take_settings(cx);
+        self.hide_files(cx);
         self.skills = None;
         self.passing = None;
         self.errors.close();
@@ -200,15 +210,48 @@ impl RootView {
     }
 
     /// The window shows `focus`. Without one it is asked for, unless only the tab gets a mark ([`RootView::heed`]).
-    pub(super) fn focus_asked(&mut self, focus: Focus, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(super) fn focus_asked(
+        &mut self,
+        focus: Focus,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> FocusOutcome {
         if let Some(window) = window {
-            self.activate(focus, window, cx);
-            return;
+            let conn = self.session.as_ref().and_then(|s| s.envs.get(focus.env()));
+            let Some(id) = conn.map(|conn| conn.spec.id.clone()) else {
+                return FocusOutcome::Marked;
+            };
+            let focus_env = focus.env();
+            let come = move |this: &mut Self, front: bool, window: &mut Window, cx: &mut Context<Self>| {
+                // The others may have moved up meanwhile.
+                let Some(focus) = this.env_index(&id).map(|env| focus.at(env)) else {
+                    return;
+                };
+                if front {
+                    this.activate(focus, window, cx);
+                } else {
+                    this.sign(&focus, cx);
+                    this.refresh_tabs(window, cx);
+                }
+            };
+            self.front.came_as = None;
+            if self.may_bring(focus_env, window, cx) {
+                self.bring(Box::new(come), window, cx);
+            } else {
+                come(self, false, window, cx);
+            }
+            return match self.front.came_as {
+                _ if self.front.is_waiting() => FocusOutcome::Waits,
+                Some(Asked::Show) => FocusOutcome::Shown,
+                _ => FocusOutcome::Marked,
+            };
         }
-        if self.heed(&focus, false, cx) == Asked::Show {
-            self.lists.focus_jump = Some(focus);
-            cx.emit(RootEvent::ShowWindow);
+        if self.heed(&focus, false, cx) != Asked::Show {
+            return FocusOutcome::Marked;
         }
+        self.lists.focus_jump = Some(focus);
+        cx.emit(RootEvent::ShowWindow);
+        FocusOutcome::Shown
     }
 
     /// The changed lists without a window: the rail, which the toasts and the title count read, the tree and the

@@ -66,6 +66,8 @@ pub const ACTIONS: &[ActionDef] = &[
     def("tab.new_pi", "New Pi tab", Ctx::Global),
     def("tab.new_opencode", "New OpenCode tab", Ctx::Global),
     def("tab.close", "Close tab", Ctx::Terminal),
+    def("tab.reopen", "Reopen last closed tab", Ctx::Global),
+    def("tab.closed", "Reopen closed tab…", Ctx::Palette),
     def("tab.next", "Next tab", Ctx::Global),
     def("tab.prev", "Previous tab", Ctx::Global),
     def("tab.rename", "Rename tab…", Ctx::Palette),
@@ -105,6 +107,40 @@ pub const ACTIONS: &[ActionDef] = &[
     def("project.move_down", "Move project down", Ctx::List),
     def("worktree.move_up", "Move worktree up", Ctx::List),
     def("worktree.move_down", "Move worktree down", Ctx::List),
+    def("files.toggle", "Toggle files and changes", Ctx::Global),
+    def("files.find", "Find a file", Ctx::Global),
+    def("changes.show", "Show changes", Ctx::Global),
+    def("change.next", "Next change", Ctx::Global),
+    def("change.prev", "Previous change", Ctx::Global),
+    def("changes.base", "Compare changes with…", Ctx::Palette),
+    def("changes.split", "Show changes side by side", Ctx::Global),
+    def("changes.spacing", "Hide spacing changes", Ctx::Global),
+    def("file.show", "Open file", Ctx::List),
+    def("changes.stage", "Stage file", Ctx::List),
+    def("changes.unstage", "Unstage file", Ctx::List),
+    def("changes.stage_part", "Stage change or selected lines", Ctx::Global),
+    def("changes.unstage_part", "Unstage change or selected lines", Ctx::Global),
+    def("comment.add", "Comment on lines", Ctx::Global),
+    def("comment.next", "Next comment", Ctx::Global),
+    def("comment.prev", "Previous comment", Ctx::Global),
+    def("comment.edit", "Edit comment", Ctx::List),
+    def("comment.done", "Mark comment done or not done", Ctx::List),
+    def("comment.remove", "Remove comment", Ctx::List),
+    def("comments.send", "Send comments to agent…", Ctx::Global),
+    def("changes.explain", "Ask an agent to explain…", Ctx::Global),
+    def("file.give", "Give file to agent…", Ctx::List),
+    def("file.copy_path", "Copy path of file", Ctx::List),
+    def("file.copy_relative_path", "Copy relative path of file", Ctx::List),
+    def("file.open_editor", "Open file in editor", Ctx::List),
+    def(
+        "file.reveal",
+        if cfg!(windows) {
+            "Show file in Explorer"
+        } else {
+            "Show file in file manager"
+        },
+        Ctx::List,
+    ),
     def("edit.copy", "Copy", Ctx::Terminal),
     def("edit.paste", "Paste", Ctx::Terminal),
     def("edit.find", "Find in terminal", Ctx::Terminal),
@@ -149,6 +185,30 @@ pub fn ids() -> impl Iterator<Item = &'static str> {
 
 fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
     PaletteItem::new(action.id, action.title).chord(keymap.chord_for(action.id))
+}
+
+/// What a switch does now and what it does once it is chosen, by its action: a menu and the palette name the first.
+const SWITCHES: [(&str, &str, &str); 5] = [
+    ("sidebar.toggle", "Show panel", "Hide panel"),
+    ("files.toggle", "Show files and changes", "Hide files and changes"),
+    (
+        "changes.split",
+        "Show changes side by side",
+        "Show changes in one column",
+    ),
+    ("changes.spacing", "Hide spacing changes", "Show spacing changes"),
+    ("comment.done", "Mark comment done", "Mark comment not done"),
+];
+
+/// Names each switch among `items` by what choosing it does; `on` says how it stands. The other name finds it too.
+pub fn name_switches(items: &mut [PaletteItem], on: &dyn Fn(&str) -> bool) {
+    for item in items {
+        let Some((id, off, turned)) = SWITCHES.iter().find(|(id, ..)| *id == item.id) else {
+            continue;
+        };
+        let (now, other) = if on(id) { (turned, off) } else { (off, turned) };
+        (item.title, item.keywords) = ((*now).into(), Some((*other).into()));
+    }
 }
 
 /// The `Ctrl+Shift+P` rows: every action `handles` accepts except `palette.open`, with chords from `keymap`, then

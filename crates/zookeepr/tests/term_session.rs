@@ -19,6 +19,7 @@ use rustix::fs::{CWD, FileType, Mode};
 use zookeepr::pty::{Exit, Size, Spawn};
 use zookeepr::term::attach::{Key, Outlet};
 use zookeepr::term::queue::{INPUT_CAP, MAX_INPUT, send_error};
+use zookeepr::term::signals::Reads;
 use zookeepr::term::{Session, Sink};
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::ids::TerminalId;
@@ -317,7 +318,7 @@ fn oversized_input_is_rejected_whole_with_an_event() {
     );
 
     assert_eq!(
-        term.session.input(7, vec![b'y'; MAX_INPUT + 1]),
+        term.session.input(7, vec![b'y'; MAX_INPUT + 1], Reads::Program, false),
         Err(RejectReason::TooLarge)
     );
     assert_eq!(
@@ -331,7 +332,9 @@ fn oversized_input_is_rejected_whole_with_an_event() {
     );
 
     // Exactly the cap is written whole, then the next input follows it.
-    term.session.input(7, vec![b'a'; MAX_INPUT]).unwrap();
+    term.session
+        .input(7, vec![b'a'; MAX_INPUT], Reads::Program, false)
+        .unwrap();
     term.session.send(b"Z".to_vec()).unwrap();
     let read = wait_file(&temp.file("in.bin"), MAX_INPUT + 1);
     assert!(read[..MAX_INPUT].iter().all(|&byte| byte == b'a'));
@@ -364,7 +367,10 @@ fn full_queue_admits_or_rejects_each_paste_whole() {
     assert_eq!(admitted.len(), 9, "8 MiB holds nine 900 KiB pastes");
 
     // A raw input while full: refused whole with an event.
-    assert_eq!(term.session.input(3, paste(b'!', body)), Err(RejectReason::Overflow));
+    assert_eq!(
+        term.session.input(3, paste(b'!', body), Reads::Program, false),
+        Err(RejectReason::Overflow)
+    );
     let rejected = term.events.take();
     assert_eq!(
         rejected,
@@ -389,7 +395,7 @@ fn raw_pastes_under_backpressure_are_never_split() {
     let mut admitted = Vec::new();
     for n in 0..40u8 {
         let fill = b'a' + n % 26;
-        if term.session.input(1, paste(fill, body)).is_ok() {
+        if term.session.input(1, paste(fill, body), Reads::Program, false).is_ok() {
             admitted.push((fill, body));
         }
     }
@@ -454,7 +460,10 @@ fn exit_keeps_the_screen_and_the_code() {
 
     assert_eq!(term.session.send(b"x".to_vec()), Err(RejectReason::NotRunning));
     assert_eq!(send_error(RejectReason::NotRunning), ErrorCode::NotRunning);
-    assert_eq!(term.session.input(5, b"late".to_vec()), Err(RejectReason::NotRunning));
+    assert_eq!(
+        term.session.input(5, b"late".to_vec(), Reads::Program, false),
+        Err(RejectReason::NotRunning)
+    );
     assert_eq!(
         term.events.take(),
         [

@@ -1,6 +1,7 @@
 //! A request the core refused or could not do: what the log says, and what the user reads where the action started.
 
 use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_SPAWN};
+use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_LIST};
 use zookeepr_proto::linger::CORE_LINGER;
@@ -10,7 +11,9 @@ use zookeepr_proto::msg::{
 };
 use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
-use zookeepr_proto::terminal::{TERMINAL_DETACHED, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE};
+use zookeepr_proto::terminal::{
+    TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE,
+};
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{
@@ -31,12 +34,14 @@ fn action(method: &str) -> Option<&'static str> {
         TERMINAL_ATTACH => "show the terminal",
         TERMINAL_CLOSE => "close the tab",
         TERMINAL_RESUME => "resume the agent",
+        TERMINAL_CLOSED => "list the closed tabs",
         TERMINAL_UPDATE => "change the tab",
         CORE_RESUME_ALL => "resume the terminals",
         CORE_RESTART => "restart the core",
         CORE_LINGER => "keep the programs running",
         USAGE_REFRESH => "reload the usage",
         AGENT_MARK_UNREAD => "mark the agent as unread",
+        TERMINAL_LINE_EMPTY => "send the message",
         PROJECT_UPDATE => "move the project",
         WORKTREE_UPDATE => "move the worktree",
         WORKTREE_MOVE => "move the worktree to the group",
@@ -76,7 +81,8 @@ fn method(pending: &Pending) -> &'static str {
         Pending::Branches { .. } => WORKTREE_BRANCHES,
         Pending::FsComplete { .. } => FS_COMPLETE,
         Pending::Close { .. } => TERMINAL_CLOSE,
-        Pending::Stop => CORE_STOP,
+        Pending::ClosedTabs => TERMINAL_CLOSED,
+        Pending::Stop | Pending::RestartHere => CORE_STOP,
         Pending::WorktreeCreate { .. } => WORKTREE_CREATE,
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
@@ -94,6 +100,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::PutFile { .. } => TERMINAL_PUT_FILE,
         Pending::PutPart { .. } => TERMINAL_PUT_PART,
         Pending::Picture { .. } => TERMINAL_PICTURE,
+        Pending::Files(ask) => ask.method(),
         Pending::Errors => ERRORS_LIST,
         Pending::Fire(method) => method,
     }
@@ -175,6 +182,7 @@ mod tests {
             (CORE_RESTART, "Could not restart the core: gone"),
             (USAGE_REFRESH, "Could not reload the usage: gone"),
             (AGENT_MARK_UNREAD, "Could not mark the agent as unread: gone"),
+            (TERMINAL_LINE_EMPTY, "Could not send the message: gone"),
             (PROJECT_UPDATE, "Could not move the project: gone"),
             (WORKTREE_UPDATE, "Could not move the worktree: gone"),
             ("worktree.move", "Could not move the worktree to the group: gone"),

@@ -1,0 +1,44 @@
+//! What the app sends that the release before (alpha 6) does not know. A core lists in `welcome.features` what it takes,
+//! and the app sends each only where it is listed: after an update the app is new while the core runs on. A new method
+//! or frame kind of the app's gets its line here; `zookeepr/tests/going_back.rs` holds the lines against the released
+//! core.
+
+use crate::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
+use crate::files::{CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_LIST, FILES_READ};
+use crate::notes::{
+    CHANGES_EXPLAIN, CHANGES_NOTE_ADD, CHANGES_NOTE_EDIT, CHANGES_NOTE_MARK, CHANGES_NOTE_REMOVE, CHANGES_NOTES,
+    CHANGES_SEND_NOTES,
+};
+use crate::terminal::TERMINAL_LINE_EMPTY;
+
+/// The feature of the frame kind `WHEEL`: an older core ends the connection at one.
+pub const WHEEL: &str = "input.wheel";
+
+/// Each method and the feature it needs.
+pub const METHODS: &[(&str, &str)] = &[
+    (FILES_LIST, FILES_LIST),
+    (FILES_READ, FILES_LIST),
+    (FILES_FIND, FILES_LIST),
+    (CHANGES_LIST, FILES_LIST),
+    (CHANGES_DIFF, FILES_LIST),
+    (CHANGES_BASES, FILES_LIST),
+    (CHANGES_STAGE, FILES_LIST),
+    (CHANGES_NOTES, CHANGES_NOTES),
+    (CHANGES_NOTE_ADD, CHANGES_NOTES),
+    (CHANGES_NOTE_EDIT, CHANGES_NOTES),
+    (CHANGES_NOTE_REMOVE, CHANGES_NOTES),
+    (CHANGES_NOTE_MARK, CHANGES_NOTES),
+    (CHANGES_SEND_NOTES, CHANGES_NOTES),
+    (CHANGES_EXPLAIN, CHANGES_NOTES),
+    (TERMINAL_CLOSED, TERMINAL_CLOSED),
+    (TERMINAL_REOPEN, TERMINAL_CLOSED),
+    (TERMINAL_LINE_EMPTY, TERMINAL_LINE_EMPTY),
+];
+
+/// The feature a core must list before `method` is sent to it.
+pub fn feature(method: &str) -> Option<&'static str> {
+    METHODS
+        .iter()
+        .find(|(name, _)| *name == method)
+        .map(|(_, feature)| *feature)
+}

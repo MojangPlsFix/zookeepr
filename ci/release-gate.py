@@ -27,8 +27,8 @@ Both gates judge a run of e2e-nightly.yml / mutants-weekly.yml (`gh`, GH_TOKEN a
     A run qualifies when every shard job `shard (k)` succeeded (a shard with missed mutants succeeds: the
     ratio judges them) and its artifacts hold every `mutants-shard-k` (the shard count is read from the weekly
     workflow). They are downloaded to DIR/shards; ci/mutants-report.sh `--full-tree`, the one place the 90 %
-    threshold lives, judges them in the next step of the job and fails a shard without a readable result or a
-    successful baseline, and a run that judged no mutant.
+    threshold lives, judges them in the next step of the job and fails a shard without a readable result, a successful baseline
+    or a result for every mutant it was given, and a run that judged no mutant.
 Exit codes: 0 gate passed, 1 gate failed, 64 usage.
 """
 import itertools
@@ -232,6 +232,9 @@ def judge_mutants(jobs: list, artifact_names: list, shards: int, reported: bool 
     missing = [f"mutants-shard-{k}" for k in range(shards) if f"mutants-shard-{k}" not in artifact_names]
     if missing:
         problems.append("no artifact: " + ", ".join(missing))
+    # A run of an older workflow cut the tree differently: its shards cannot be judged as this one's.
+    if f"mutants-shard-{shards}" in artifact_names:
+        problems.append(f"the run has more than the {shards} shards of today's workflow")
     return {"ok": not problems, "problems": problems}
 
 
@@ -479,7 +482,7 @@ def selftest() -> int:
         "## e2e-gate: FAILED"), "a stable tag without a record fails")
 
     # mutants
-    wf = "run: ci/mutants-gate.sh shard --shard ${{ matrix.k }}/8 --sharding round-robin"
+    wf = "run: ci/mutants-gate.sh shard --shard ${{ matrix.k }}/8 --part 0/3"
     check(shard_count(wf) == 8, "shard count")
     for bad_wf in ("nothing", wf + "\n" + wf.replace("/8", "/7")):
         try:
@@ -500,6 +503,7 @@ def selftest() -> int:
     v = judge_mutants(shards + others, names[:3] + names[4:], 8)
     check(v["problems"] == ["no artifact: mutants-shard-3"], f"a missing shard artifact: {v}")
     check(not judge_mutants(shards, names, 9)["ok"], "more shards than jobs and artifacts")
+    check(not judge_mutants(shards, names, 7)["ok"], "a run from before the shards were fewer")
     # the last good weekly run of an ancestor: its own verdict must be green too
     check(judge_mutants(shards + [job("report")], names, 8, reported=True)["ok"], "a good weekly run")
     v = judge_mutants(shards + others, names, 8, reported=True)

@@ -422,6 +422,7 @@ Crate `zookeepr-proto`; one protocol for the app, the CLI, the keepalive and the
 | 6 | PAINT_BEGIN | daemon→app | ≠ 0 | `{paint_seq, cols, rows, history_lines, recovery:bool}` |
 | 7 | PAINT_END | daemon→app | ≠ 0 | `{paint_seq}`; input to this stream is accepted again after it |
 | 8 | SIZE_APPLIED | daemon→app | ≠ 0 | `u32 seq, u16 cols, u16 rows`; ordered before any post-resize DATA |
+| 9 | WHEEL | app→daemon | ≠ 0 | bytes for the program that are not the user's typing: the wheel as arrow keys |
 
 ### Handshake and versioning
 
@@ -518,6 +519,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
 | `notify` | `{title?, body}` → `{shown}`; routed to every attached app as a `notify` event tagged with the caller's terminal; `shown:false` (dropped) with no app | CLI |
+| `changes.send_notes` / `changes.explain` | `{worktree, terminal, when:"now"\|"idle"}` → `{notes:[ids]}` / `{}` (`explain` also `against`): the user's draft notes as one message, or the request to leave notes, typed into the agent; `idle` waits for the end of its turn, at most 600 s. Notes become `sent` once delivered. `prompt_unencodable` (several lines into a terminal without bracketed paste), `target_blocked`, `not_an_agent`, `not_running`, `timeout` | app |
 | `usage.show` / `usage.refresh` | `show` = cached readings; `refresh` = long operation, throttled | app (↻, palette), no CLI verb |
 | `usage.claude_statusline` | `{terminal, config_dir?, five_hour?, seven_day?}` → ok | reporter (D48) |
 
@@ -542,6 +544,7 @@ List replies (`terminal.list`, `agent.list`, `project.list`, `worktree.list`, `u
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
 | `op.done` | `{op, ok\|err}` | final result of a long operation |
 | `usage.changed` | `{env, readings}` | only on change (1 % rounding) |
+| `notes` | `{worktree}`: its notes changed; read them with `changes.notes` | to apps |
 | `core` | `{safe_mode, resuming:[ids], persistence, warnings, updates?:[{harness, name, round, phase:"checking"\|"asking"\|"waiting"\|"updating"\|"failed", from?, to?, sessions?, waiting_for?:[{terminal, title, busy?, returns?, empty?, in_shell?}], error?}]}`; `updates`: the harnesses updated together with their sessions | banners; `Update agents before they resume?`; Agents page |
 
 ### Errors and backpressure
@@ -590,7 +593,7 @@ Scripts are embedded in `zookeepr` and written to the versioned core dir (`…/c
 | zsh | `ZDOTDIR=<dir>/zsh`, user's saved in `ZOOKEEPR_USER_ZDOTDIR`; our `.zshenv` restores it and adds `precmd`/`preexec` via `add-zsh-hook` | 7, 133 |
 | fish ≥ 3.1 | prepend `<dir>/fish` to `XDG_DATA_DIRS`; `vendor_conf.d/zookeepr.fish` | 7, 133 |
 | pwsh / Windows PowerShell | `-NoLogo -NoExit -EncodedCommand <b64>` wrapping `prompt` after profiles load; UTF-8 console (works under Restricted policy) | 7, 133 |
-| cmd | `PROMPT=$e]9;9;$P$e\$P$G` | OSC 9;9 cwd |
+| cmd | `PROMPT=$e]133;A$e\$e]9;9;$P$e\$P$G$e]133;B$e\` | OSC 9;9 cwd, OSC 133 A and B |
 
 One global switch (`shell_integration.enabled`) turns it off; there is no per-environment opt-out. `ZOOKEEPR_BIN_DIR` is re-prepended to `PATH` after rc files (some `/etc/profile`s reset PATH).
 
@@ -615,7 +618,15 @@ Scrollback 10,000 lines / 8 MiB per terminal in the daemon; pictures within the 
 
 ### Layout
 
-Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal, or the settings page in its place (AC-CONFIG-07); on Windows the tab strip doubles as titlebar. No splits or right panel. Panel width and visibility are persisted; the rail remains when the panel collapses.
+Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal, or the settings page in its place (AC-CONFIG-07); on Windows the tab strip doubles as titlebar. No splits. At its right edge the sidebar "Files and changes" opens over the full height below the strip (below). Panel width and visibility are persisted; the rail remains when the panel collapses.
+
+### Files and changes (DECISIONS 2026-12-27)
+
+The button at the right end of the strip (`+13 −6`, `Ctrl+Shift+G`) opens a sidebar right of the terminal, 320 px (300–640, dragged at its left edge; width, side and open folders in `ui.json`). In a window without room for the panel, 304 px of terminal and it, it is gone until there is. Its sides are **Files** (a tree read folder by folder, `Find a file`) and **Changes** (not committed: Staged and Not staged; or against a branch). What is read, a file or all changes in one scroll, stands in one tab, last in the strip, that is no terminal: the core never hears of it, and while it is in front no terminal counts as seen or gets a key.
+
+`vm/files/` decides everything without gpui: what to ask (`ask.rs`), when again (`pace.rs`), the tree, the list, a diff's rows (`doc.rs`), the scroll with its headers, selection and steps (`view.rs`), colours (`code.rs`: `syntect` on a background thread, per file, up to 20,000 lines) and changed words (`words.rs`: `similar`). `ui/files/hub.rs` holds it for the current worktree and carries questions to its core (`files.*`, `changes.*`); one question of a kind is on its way at a time, and an answer to a replaced one is dropped. `ui/files/code.rs` paints the lines in sight; the place is kept by the line at the top, so what changes above does not move it. Small comparisons are asked for whole, so that moved lines are found among all files; from 100 files or 5,000 lines on, eight files near the view at a time.
+
+Comments are the core's notes (`changes.*_note`), read again when it says they changed. `vm/files/comments.rs` says where each stands: under its line only while the line reads as the note's code, else at the top of its file with the reason. In a diff a comment and the open box are rows of their own height, measured by the painter (`view/remarks.rs`, `ui/files/page/talk.rs`); `state/talk.rs` holds what is written, sent and not yet saved, which lives as long as the window. The keys for comments are the page's own, none is global. `Send` and `Ask an agent to explain` are a choice in the palette (`root/comment_actions.rs`).
 
 ### Panel and rail (D26, D30b, D31)
 
@@ -662,6 +673,7 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `tab.new_opencode` | — | the same for OpenCode; `Ctrl+Shift+6` stays the program's (`Ctrl+^` in Vim) |
 | `program.<name>` | none | a tab of the `[[programs]]` entry of that name (AC-TABS-29) |
 | `tab.close` | `Ctrl+Shift+W` | D12 confirmation rule |
+| `tab.reopen` | `Ctrl+Shift+R` | opens the last closed tab again; `tab.closed` (palette) lists them |
 | `tab.next` / `tab.prev` | `Ctrl+Tab` / `Ctrl+Shift+Tab` | positional, left to right within the worktree, like a browser (D29); no MRU, no second scheme |
 | `tab.move_left` / `tab.move_right` | palette; drag in the strip | persisted tab order (daemon) |
 | `worktree.next` / `worktree.prev` | `Ctrl+Shift+]` / `Ctrl+Shift+[` | visible tree order; German `Ctrl+Shift++` / `Ctrl+Shift+Ü` |
@@ -672,6 +684,8 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `sidebar.focus` / `agents.focus` | `Ctrl+Shift+E` / `Ctrl+Shift+A` | list keys: ↑↓ ←→ Enter Esc, `[`/`]` env, Delete remove |
 | `sidebar.toggle` | `Ctrl+Shift+B` | layout C |
 | `project.move_up` / `project.move_down`, `worktree.move_up` / `worktree.move_down` | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` in a focused list | persisted user order (D26) |
+| `files.toggle` | `Ctrl+Shift+G` | user, 2026-12-27: opens the sidebar "Files and changes" with the keyboard in it, and closes it |
+| `change.next` / `change.prev` | `Ctrl+Shift+.` / `Ctrl+Shift+,` | the next change and the one before; from a terminal they show the changes first |
 | `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) | no right-click copy/paste; `Shift+Insert`/`Ctrl+Insert` follow the actions; `Ctrl+V` is a D29 exception (user, 2026-12-18) like Windows Terminal: `"edit.paste" = "none"` or `"Ctrl+Shift+V"` gives `^V` back to programs; a paste chord pastes text, else copied files (quoted, WSL paths translated), else the image as a file put on the terminal's core and its path pasted (`^V` with nothing pasteable or an older core); dropped files paste like copied ones; a middle click pastes when the program does not take the mouse (DECISIONS 2026-12-19) |
 | `scroll.page_up` / `scroll.page_down` / `scroll.top` / `scroll.bottom` | `Ctrl+Shift+PageUp` / `PageDown` / `Home` / `End` | the visible terminal's scrollback by a page (height less one line) or to an end; nothing is sent to the program. The alternate screen has no scrollback: its program gets plain `PageUp` / `PageDown` / `Ctrl+Home` / `Ctrl+End`. Rebind or `"none"` to give a program the chord itself |
 | `scroll.prompt_prev` / `scroll.prompt_next` | palette only | the previous / next OSC 133 prompt |
@@ -788,7 +802,7 @@ All git runs in the daemon's own environment through one function (`git/`): `git
 | G2 | resolve repo | `-C <p> rev-parse --path-format=absolute --show-toplevel --git-common-dir --is-bare-repository` | `project add`, `worktree current` | 10 s |
 | G3 | list worktrees | `-C <root> worktree list --porcelain [-z]` | load, refresh, after mutations | 10 s |
 | G4 | branches | `-C <root> for-each-ref --format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix) refs/heads refs/remotes/origin` | with G3 | 10 s |
-| G5 | status | `-C <wt> --no-optional-locks status --porcelain=v2 --branch -z [--untracked-files=no]` | refresh triggers; > 1.5 s → project switches to `-uno` | 10 s |
+| G5 | status | `-C <wt> --no-optional-locks status --porcelain=v2 --branch -z [--untracked-files=no]` | refresh triggers; > 1.5 s → project switches to `-uno` for 20 times as long (30 s to 10 min), then is tried again | 10 s |
 | G8 | default branch | `-C <root> for-each-ref --format=%(refname)%00%(symref) refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master` | create | 5 s |
 | G9 | validate branch | `check-ref-format --branch <b>` | create | 5 s |
 | G10 | fetch base | `-C <root> fetch --quiet --no-tags origin <default>` | create, best-effort, fixed 10 s timeout (D33) | 10 s |
@@ -871,9 +885,9 @@ The table is code (`agent/harness.rs`), not config. Session ids are generated by
 | Harness | Launch argv | Session id | Resume argv | Prompt | Icon | Notes |
 |---|---|---|---|---|---|---|
 | Claude Code | `claude --session-id <uuid> [--settings <statusline json>] [-- <prompt>]` | ours | `claude --resume <uuid> [--settings …]` | positional | `cod-claude` U+EC82 | ≥ 2.1.295 for 7501 (needs probe). No status inside tmux or with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`. Workspace-trust dialog on fresh worktrees shows only if Claude reports blocked. `--settings` statusline injection per D48 |
-| Codex | `codex [--no-daemon] [-- <prompt>]` | captured from Codex's authenticated per-pane **OSC 7577** saved-chat registration (openai/codex#66383) where the installed version emits it | `codex [--no-daemon] resume <uuid>`; otherwise `codex [--no-daemon] resume --last` in the worktree cwd, labelled `session_ambiguous` | positional | `cod-openai` U+EC81 | 7501 without probe, no `kind`; whether it reports `done` or only `idle` after a turn is verified in M3 and sets the harness's no-done flag. `--no-daemon` if `codex --help` lists it (probed once per env). OSC 7577 (Codex ≥ 0.176.0, eligible Unix launches only) arrives through libghostty's bounded unknown-OSC callback and is taken like any program's (User decisions 2026-12-20): the session id is the validated UUID of the chosen record's `codex resume <uuid>`, and a loss resumes the reported argv in the reported cwd (gone: the table resume below). An in-session chat switch updates the id. No rollout-file scanning; two panes are never bound to the same guessed id (D40) |
-| omp | `omp --session-id <uuid> [-- <prompt>]` | ours | `omp --session-id <uuid>` (open-or-create) | positional | `md-pi_box` U+F0400 | 7501 without probe, kinds permission/question; emits OSC 133 marks (see lifetime). Reads `~/.agents/skills` only |
-| Pi | `pi --session-id <uuid> [-- <prompt>]` | ours | `pi --session-id <uuid>` (open-or-create) | positional | `md-pi` U+F03FF | ≥ 1.1.0, probe required; never force `PI_PROGRAM_STATUS` |
+| Codex | `codex [--no-daemon] [-- <prompt>]` | captured from Codex's authenticated per-pane **OSC 7577** saved-chat registration (openai/codex#66383) where the installed version emits it | `codex [--no-daemon] resume <uuid>`; otherwise `codex [--no-daemon] resume --last` in the worktree cwd, labelled `session_ambiguous` | positional | own mark (`assets/icons/codex.svg`); its usage has OpenAI's, `cod-openai` U+EC81 | 7501 without probe, no `kind`; whether it reports `done` or only `idle` after a turn is verified in M3 and sets the harness's no-done flag. `--no-daemon` if `codex --help` lists it (probed once per env). OSC 7577 (Codex ≥ 0.176.0, eligible Unix launches only) arrives through libghostty's bounded unknown-OSC callback and is taken like any program's (User decisions 2026-12-20): the session id is the validated UUID of the chosen record's `codex resume <uuid>`, and a loss resumes the reported argv in the reported cwd (gone: the table resume below). An in-session chat switch updates the id. No rollout-file scanning; two panes are never bound to the same guessed id (D40) |
+| omp | `omp --session-id <uuid> [-- <prompt>]` | ours | `omp --session-id <uuid>` (open-or-create) | positional | own mark (`assets/icons/omp.svg`) | 7501 without probe, kinds permission/question; emits OSC 133 marks (see lifetime). Reads `~/.agents/skills` only |
+| Pi | `pi --session-id <uuid> [-- <prompt>]` | ours | `pi --session-id <uuid>` (open-or-create) | positional | own mark (`assets/icons/pi.svg`) | ≥ 1.1.0, probe required; never force `PI_PROGRAM_STATUS` |
 | OpenCode 1 and 2 | `opencode [--prompt=<prompt>]` | reported by the plugin of its setup (`ses_…`); without one a fresh start | `opencode --session <id>` | option | own mark (`assets/icons/opencode.svg`) | ≥ 1.15.0 or ≥ 2.1.0. 2 reports 7501 itself (needs probe), 1 through the plugin; never `done`: `idle` ends a turn. 2's shared service is left as the user has it |
 | shell | login shell (pwsh 7 / Windows PowerShell / passwd shell) | — | login shell in `last_cwd`, then the hand-typed agent's resume line if its record holds one (session source: Claude only, `<config dir>/sessions/<pid>.json`) | — | `cod-terminal` U+EA85; pwsh U+EBC7; cmd U+EBC4 | shell integration (D21) |
 
@@ -918,8 +932,8 @@ Agents resume through the harness resume argv with the id of the conversation th
 - Output: JSON on stdout for everything except `skill` and `--help`: `{"ok":true,"result":…}` / `{"ok":false,"error":{"code","message","hint"?}}`. Pretty when stdout is a TTY.
 - Exit codes: 0 ok · 1 command error (including a method deadline, `timeout`) · 2 usage error (clap) · 3 transport error (no socket, refused, **connect timeout**, `sandbox_denied`).
 - IDs opaque `p_…`, `w_…`, `t_…`. Selectors: `<project>` = id \| name; `<worktree>` = id \| `<project>/<branch-or-slug>` \| path \| `current`; `<terminal>` = id \| `current`. Omitted project/worktree default from `ZOOKEEPR_TERMINAL_ID`. Paths are in the caller's environment syntax, relative to its cwd.
-- CLI-created tabs never take focus unless `--focus` (D44); `--focus` sends `focus_requested` to the attached app, and is a no-op (`focused:false`) with no app attached.
-- Deadlines are **per method** and cover the daemon's full bounded execution: 10 s default; 120 s for what may wait for the login shell (20 s) and then for git: `project add`, `worktree list|rename|move`, `terminal new|list`, `agent spawn|list`; `worktree create` 900 s (fetch 10 s + add 600 s and margin); `worktree remove` 760 s (dirty check 30 s + terminal exit 10 s + remove 600 s + branch 10 s, plus margin); `core restart` 30 s; `agent wait` = `--timeout` + 5 s. Long operations return an op id first (see [Protocol › Requests](#requests-stream-0)); if the CLI deadline passes, it exits 1 with `timeout` and `hint:"op op_…: zookeepr status shows the result"` while the daemon finishes the operation.
+- CLI-created tabs never take focus unless `--focus` (D44); `--focus` asks the attached app (`app.ask` with the core's own `show`) and the result says what it did: `focused` and `focus` = `shown`, `waits` (the user types) or `marked`. An app that cannot answer is sent `focus_requested`; without `focus` in the result (also one that took over 2 s), `focused` only says that the app was asked. With no app attached it is a no-op (`focused:false`). A server is told nothing of what becomes of it (AC-SSH-74); `files open` and `changes open` answer `{}`.
+- Deadlines are **per method** and cover the daemon's full bounded execution: 10 s default; 120 s for what may wait for the login shell (20 s) and then for git: `project add`, `worktree list|rename|move`, `terminal new|list`, `agent spawn|list`, `files` and `changes`; `worktree create` 900 s (fetch 10 s + add 600 s and margin); `worktree remove` 760 s (dirty check 30 s + terminal exit 10 s + remove 600 s + branch 10 s, plus margin); `core restart` 30 s; `agent wait` and `terminal wait` = `--timeout` + 5 s; `terminal send|send-key` and `agent send` 70 s (60 s of waiting for the user's line). Long operations return an op id first (see [Protocol › Requests](#requests-stream-0)); if the CLI deadline passes, it exits 1 with `timeout` and `hint:"op op_…: zookeepr status shows the result"` while the daemon finishes the operation.
 
 ### Command table
 
@@ -951,9 +965,22 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `env connect <env>` | `[--timeout S=110]` | the `Env`, once connected | as `env add`; `conflict` (hidden) |
 | `env disconnect <env>` / `env hide <env>` | `[--force]` | the `Env` | `busy` (its terminals would end with the connection), `caller_inside` (hiding the caller's own) |
 | `env show <env>` / `env move <env> <order>` | — | the `Env` | `env_not_found` |
+| `files list [<dir>]` | `[--worktree W]` (the caller's when omitted, for every `files` and `changes` verb; paths are from its root) | `files.list` → `{entries:[{name, kind:"dir"\|"file"\|"other", ignored?}], more?}`: one folder, folders first, without `.git` | `path_not_found`, `bad_request` (out of the worktree) |
+| `files find <text>` | `[--worktree W]` | `files.find` → `{paths, partial?}`, at most 100, the best first: tracked and new files by git, a bounded walk without it | — |
+| `files open <path>` | `[--line N] [--focus] [--worktree W]` | `{}` from the app (`app.ask`), which shows the file | `path_not_found`, `not_available` |
+| `changes list` | `[--against BRANCH] [--ignore-spacing] [--worktree W]` | `changes.list` → `{files:[{group:"staged"\|"unstaged"\|"branch", path, old_path?, kind, added?, removed?, endings?}], more?}` | `not_a_repo`, `bad_request` (no such branch) |
+| `changes show [<path>…]` | `[--against BRANCH] [--ignore-spacing] [--context N] [--worktree W]` | `changes.list`, then `changes.diff` of what the paths name → `[{id:{group, path}, hunks, binary?, more?}]` | `bad_request` (nothing changed at a path), `not_a_repo` |
+| `changes bases` | `[--worktree W]` | `changes.bases` → `{usual?, branches}` | `not_a_repo` |
+| `changes stage <path>…` / `changes unstage <path>…` | `[--hunk N]… [--worktree W]` | `changes.stage` → `{}`; whole files or folders, `git add -A` / `git reset`; with `--hunk` blocks of one file (`changes.diff`, then `git apply --cached` of those lines); no file on disk changes; the status is refreshed first | `bad_request` (nothing changed at a path, or lines that cannot be taken alone), `conflict` (`stale_diff`: the file changed), `not_a_repo`, `git_failed` |
+| `changes open [<path>]` | `[--against BRANCH] [--focus] [--worktree W]` | `{}` from the app (`app.ask`), which shows the changes | `not_a_repo`, `bad_request`, `not_available` |
+| `changes note <path>:<line>[-<last>] <text>…` | `[--old] [--staged \| --against BRANCH] [--worktree W]` | `changes.note_add` → the note `{id, path, group, side, first, last, code, text, author, state, at}`; the core reads the lines. Through the app it is the user's `draft`; from an agent's terminal the agent's, from any other command "by a command", both `sent` and never part of the user's message | `bad_request` (no such lines, empty or too long text, 200 notes), `path_not_found`, `not_a_repo` |
+| `changes notes` | `[--worktree W]` | `changes.notes` → `{notes:[…]}` by file and line, `at` where the lines are now, absent when gone | `not_a_repo` |
+| `changes note-edit <id> <text>…` / `changes note-remove <id>` / `changes note-done <id>` | `[--worktree W]` | `changes.note_edit` / `changes.note_remove` / `changes.note_mark` → `{}`; a command (an agent's or another) edits and removes its own only, and marks the user's `done` | `bad_request` (no such note), `conflict` (not the agent's) |
 | `terminal new` | `[--worktree W \| --cwd DIR] [--title T] [--focus] [--program NAME \| -- argv…]` | `Terminal {id, title, env, project?, worktree?, cwd, kind, harness?, running, exit_code?, persistence, focused}` (no argv = shell) | `worktree_not_found`, `spawn_failed` |
 | `terminal list` | `[--project P \| --worktree W]` | `[Terminal]` in tab order | — |
-| `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter 100 ms after the text reached the PTY (≥ 50 ms as the program sees it; 50 ms for delivery and scheduler jitter under load) | `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
+| `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes, taken?}`; bracketed paste if mode 2004, Enter 100 ms after the text reached the PTY (≥ 50 ms as the program sees it; 50 ms for delivery and scheduler jitter under load) . With Enter it waits while the user has an unfinished line in that terminal (at most 60 s; the app's own sends never wait) | `busy` (his line stayed unfinished; `--force` sends at once), `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
+| `terminal send-key <t> <key>…` | `[--force]` | `{sent:bytes}`; `ctrl+c`, `esc`, arrows, `enter`, `tab`, `backspace`, `pageup`/`pagedown`, `home`/`end`, `f1`…`f24`, one character, each with `ctrl+`/`alt+`/`shift+`; encoded by the terminal's modes (DECCKM, kitty, `modifyOtherKeys`, win32-input). An `enter` waits for the user's line as `terminal send` does | `terminal_not_found`, `bad_request` (no such key), `target_blocked`, `not_running`, `busy` |
+| `terminal wait <t>` | `[--for TEXT] [--timeout S=110]` (at most 600) | `{terminal, reason?:"command"\|"idle"\|"exit"\|"text", exit_code?, signal?, timed_out}`; without `--for`: the end of the running command (shell integration: OSC 133) with its code, `idle` with the last code at an empty prompt, else the program's end; with `--for`: the text on the screen already or in later output, or the program's end | `terminal_not_found`, `not_running`, `bad_request` |
 | `terminal read <t>` | `[--lines N=60, max 2000]` | `{terminal, cols, rows, alt_screen, cursor:[x,y], text}` from the daemon VT | `terminal_not_found` |
 | `terminal rename <t> <name>` / `terminal move <t> <order>` | — | `{}`; an empty name brings the program's title back; the order counts within the worktree | `terminal_not_found` |
 | `terminal close <t>` | `[--force]` | `{closed}` (kills the process tree, removes the tab) | `busy` (agent working/blocked, needs `--force`) |
@@ -1041,6 +1068,9 @@ Buckets: Claude 5h/weekly/model-weekly; Codex 5h/weekly/monthly; Copilot `AIC` (
 
 ### Scheduler and triggers (D50)
 
+A poll's answer replaces the held windows, lower or not (usage can go down inside a window: a limit reset). A status
+line may only raise a value while Claude can be polled.
+
 **Automatic predicate.** An automatic network fetch for provider *p* happens only when **all** hold: `usage.<p>.enabled` (and `usage.claude.poll` for the Claude OAuth source), an app connection whose `app.view` is `visible && focused` with **this env selected**, and *p* is not inside a backoff/`Retry-After`/auth hold. Polling is on by default (D50): there is no master switch, no `usage.network` and no disclosure notice. The watch is connection-scoped: app EOF or `visible/focused:false` clears it and drops the timer.
 
 | Trigger | Behaviour |
@@ -1050,7 +1080,7 @@ Buckets: Claude 5h/weekly/model-weekly; Codex 5h/weekly/monthly; Copilot `AIC` (
 | credential file signature (len, mtime) changed | invalidate the cached reading for that provider, reset backoff and auth hold; fetch **only if the predicate holds** (else at the next time it does) |
 | regular | every 15 min while the predicate holds; no timer otherwise |
 | failure | per provider 30 s × 2^(n−1) up to 15 min; never before `Retry-After` (≤ 24 h); none for `missing_scope`, `no_subscription`, `unavailable` |
-| statusline post | ingested anytime (local, free); dedupe identical within 30 s |
+| statusline post | ingested anytime (local, free); what a terminal only repeats is nothing new; it raises values, and a lower one asks for one poll, 30 s after the last request at the earliest (DECISIONS "The provider's answer is the usage") |
 | manual (↻, palette `usage.refresh`; no CLI verb) | always allowed: bypasses the visible/focused watch, **not** the provider switches (→ `usage_disabled`), the ≥ 30 s per-provider minimum (inside → re-read local sources, return `throttled:[{provider,until_ms,reason}]`) or `Retry-After`; joins an in-flight fetch; one send per held token after a 401 |
 
 ### Display spec
@@ -1094,7 +1124,7 @@ pub struct Reading {
 |---|---|---|---|---|
 | `config.toml` (app) | `$XDG_CONFIG_HOME/zookeepr/` | — | `%APPDATA%\zookeepr\` | `<h>/config/` |
 | `ui.json`, `app-errors.json`, `app.lock`, `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json`, `app.log` | `$XDG_STATE_HOME/zookeepr/` | — | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
-| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
+| `workspace.json` (+`.bak`), `core.json` (+`.bak`), `usage.json`, `errors.json`, `notes.json`, `setup.json`, `core.log` (5 MiB, 1 rotation), `core.lock`, `spawn.lock`, `errors.lock`, `bin/` (the terminals' `zookeepr`, §Upgrades) | `$XDG_STATE_HOME/zookeepr/` | same, inside the distro | `%LOCALAPPDATA%\zookeepr\` | `<h>/state/` |
 | `core.sock`, reporter stamps `sl-<terminal>` | `$ZOOKEEPR_SOCKET` › `$XDG_RUNTIME_DIR/zookeepr/` (owned by us, 0700, **not under `/mnt/wslg`**) › `$XDG_STATE_HOME/zookeepr/run/` (owner-checked 0700); a running core or PTY holder keeps the instance in the run dir it was started with (`core.json.run_dir`) | same rule; anything under `/mnt/wslg` is rejected even if owner/mode checks pass (D45) | `%LOCALAPPDATA%\zookeepr\run\` | `<h>/run/` |
 | versioned core | `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/` | `~/.local/share/zookeepr/core/<ver>-<hash8>/` + `bin/zookeepr` link (D54) | `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\` | `<h>/core/` (WSL: `$HOME/.zookeepr-home/<hash8 of full Windows path>/core/`) |
 | skill stubs (D47) | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | same, distro home | `%USERPROFILE%\.claude\…`, `%USERPROFILE%\.agents\…` | `<h>/skills/{claude,agents}/` |
@@ -1202,8 +1232,9 @@ A wrong value falls back alone, to the one in force before; it and an unknown ke
   "display": { "fg": "#d0d0d0", "bg": "#000000", "cursor": "#d0d0d0", "cell": [8, 17], "grid": [130, 48] } }
 
 // ui.json (app, D9)
-{ "version": 1, "window": { "x": 120, "y": 80, "w": 1280, "h": 800, "maximized": false },
+{ "version": 3, "window": { "x": 120, "y": 80, "w": 1280, "h": 800, "maximized": false },
   "panel": { "width": 220, "visible": true, "agents_collapsed": false, "attention_height": null, "agents_height": null },
+  "files": { "width": 320, "visible": true, "side": "changes", "split": false, "open": { "wsl:Ubuntu": { "w_5d1c9a07": ["src"] } } },
   "env_order": ["native", "wsl:Ubuntu", "wsl:Arch"], "selected_env": "wsl:Ubuntu",
   "selection": { "wsl:Ubuntu": { "project": "p_9f0c11aa", "worktree": "w_5d1c9a07",
                                  "tab_per_worktree": { "w_5d1c9a07": "t_7a01c3e2" } } },
@@ -1230,7 +1261,9 @@ Every file zookeepr writes and reads back as state. The versions and the pure lo
 | `<run>/h-<key>.json` | 1 (none: 1) | the core that starts a holder → the holder and every later core | reads `token`, which never changes, and ignores the rest; never rewrites | the same |
 | `errors.json` (+`.bak`) | 1 | core → core, `zookeepr errors` | keeps new errors in the log only and never writes the file; `zookeepr errors` says it cannot read it | ladder |
 | `app-errors.json` (+`.bak`) | 1 | app (in a distro: its core, for the app) → app, `zookeepr errors` | as `errors.json` | ladder |
-| `ui.json` (+`.bak`) | 1 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
+| `notes.json` (+`.bak`) | 1 | core → next core | starts without notes, keeps new ones in memory and never writes the file | ladder |
+| `tabs.json` (+`.bak`) | 1 | core → next core | starts without closed tabs and typed options and never writes the file | ladder |
+| `ui.json` (+`.bak`) | 3 | app → app | runs on defaults and never saves | the ladder migrates it in memory; the next save writes it, the old bytes in `.bak` |
 | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` (+`.bak`) | 1 | app → app | draws nothing cached for that environment and never saves it | as `ui.json` |
 
 **A newer file** has a higher `version`, or, at the reader's own version, an enum value the reader does not have, or a key or value that reading it and writing it back would drop. It is never renamed, rewritten or replaced with defaults, as the primary or as the `.bak`. Refusing rather than carrying unknown records along is what loses nothing when two builds take turns: a build that cannot interpret a record would still prune, reorder or reconcile the records around it. So **every change of what a file holds raises its version**, adds the ladder rung and a new fixture, and leaves the old fixtures; the unknown-value and unknown-key rules only catch a change that forgot to.
@@ -1350,9 +1383,9 @@ What runs is decided by the job `changes` (`ci/affected.py`): on a draft PR what
 
 The D18b jobs share one build: `linux` and `windows` additionally run `just test-unit`, `just e2e-build` (the `test-hooks` binaries, the app with `ui-test,test-hooks`, the testkit helpers) and `cargo nextest archive`, and upload the archive (`test-bins-linux`, `test-bins-windows`, 1 day) for `int-e2e-linux` and `int-e2e-windows`. A job over its runtime budget fails with `budget exceeded`, not a retry. Journeys join the fast tier as their milestone lands: M1 runs E2E-03, E2E-04 step 1 and E2E-11 at wire level (`TestApp`/`Mirror`/`Cli`); E2E-06, E2E-13, E2E-14, E2E-16, E2E-17, E2E-20 and E2E-21 arrive in M2 with `AppDriver` (M2.X3, M2.X4).
 
-**Nightly E2E workflow** (`e2e-nightly.yml`, D18b; full job list in `testing/E2E.md §5.1`): `schedule` (daily 02:30 UTC) + `workflow_dispatch` on `main`. Jobs: `int-linux-full` and `e2e-linux-full` (4 shards each, `ZOOKEEPR_TEST_SCALE=nightly`, E2E-14 at 100 MB), `systemd-linux`, `offline-guard`, `git-matrix` (git 2.31.8 / 2.36.6 / distro / latest), `shell-matrix`, `int-windows-full`, `e2e-windows-full` (every journey with a Windows column, E2E-13 complete), `flake-hunt` (fast tier × 5 seeds) and `e2e-wsl` on `windows-2025` with WSL1 distros (the `wsl` tests of E2E-20 … E2E-23 and the WSL variants of E2E-03/04/14/15). `test-weekly.yml` builds the flake review. `release.yml` gains `e2e-gate`: the tagged commit's `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results must be green, and a stable tag needs the passing local WSL2 record of the commit (`just win-e2e-wsl2`, DECISIONS 2026-12-17).
+**Nightly E2E workflow** (`e2e-nightly.yml`, D18b; full job list in `testing/E2E.md §5.1`): `schedule` (daily 02:30 UTC) + `workflow_dispatch` on `main`. Jobs: `int-linux-full` and `e2e-linux-full` (4 shards each, `ZOOKEEPR_TEST_SCALE=nightly`, E2E-14 at 100 MB), `systemd-linux`, `offline-guard`, `git-matrix` (git 2.31.8 / 2.36.6 / distro / latest), `shell-matrix`, `int-windows-full`, `e2e-windows-full` (every journey with a Windows column, E2E-13 complete), `flake-hunt` (fast tier × 5 seeds) and `e2e-wsl` on `windows-2025` with WSL1 distros (the `wsl` tests of E2E-20 … E2E-23 and the WSL variants of E2E-03/04/14/15). `test-weekly.yml` builds the flake review and checks the size budgets on release builds (`ci/size-check.py`). `release.yml` gains `e2e-gate`: the tagged commit's `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results must be green, and a stable tag needs the passing local WSL2 record of the commit (`just win-e2e-wsl2`, DECISIONS 2026-12-17).
 
-**Weekly mutation workflow** (`mutants-weekly.yml`, D18a, delivered by M2.X2; details in [Mutation testing](#mutation-testing-d18a)): `schedule` (Saturdays) + `workflow_dispatch` on `main`; a `shard` matrix job runs `cargo mutants --shard k/16` on ubuntu-24.04 and uploads each shard's `mutants.out`; a `report` job merges them, publishes `mutants-report.md` + `mutants-report.html` (job summary and artifact), and fails when the caught ratio is below 90 %. `release.yml` requires a passing report, the last weekly one or the tagged commit's (M5.X6).
+**Weekly mutation workflow** (`mutants-weekly.yml`, D18a, delivered by M2.X2; details in [Mutation testing](#mutation-testing-d18a)): `schedule` (Saturdays) + `workflow_dispatch` on `main`; a `shard` matrix job runs its fourteenth of the week's mutants (`ci/mutants-gate.sh shard --shard k/14 --part p/3`) on ubuntu-24.04 and uploads each shard's `mutants.out`; a `report` job merges them, publishes `mutants-report.md` + `mutants-report.html` (job summary and artifact), and fails when the caught ratio is below 90 %. `release.yml` requires a passing report, the last weekly one or the tagged commit's (M5.X6).
 
 ### Release artifacts (D55)
 
@@ -1514,10 +1547,10 @@ The app keeps its view-model logic in `vm/` (no `gpui` import, checked) and its 
 
 **CI.**
 - **PR** (`mutants-pr-checks`, `-plan`, `-shard` and `mutants-pr` in `ci.yml`, ubuntu-24.04): `cargo mutants --in-diff <diff> --shard k/n --sharding round-robin --no-shuffle --jobs 2` via the gate script, with n = ⌈mutants in the diff / 40⌉ (1 to 8), so the shards end with the PR's other jobs. They run once the PR is ready for review. The diff is `git diff <PR base sha>...HEAD` cut to the modules of `ci/mutants-critical.txt` (`ci/mutants-critical-diff.sh`; DECISIONS 2026-12-25), computed once by the plan job and shared as an artifact; `mutants-pr` merges the shard results and fails on any missed mutant or any job that did not succeed. Only changed code is tested, so the cost scales with the PR.
-- **Weekly** (`mutants-weekly.yml`, M2.X2; nightly until 2026-12-25): `cargo mutants --shard k/16 --sharding round-robin --no-shuffle --jobs 2` for k = 0..15 (`fail-fast: false`, identical arguments in every shard), each uploading its `mutants.out` as `mutants-shard-k`. The baseline is not skipped, because `timeout_multiplier` needs it. `n` is chosen so every shard has ≥ 10 mutants and finishes in about 30 min; M2.X2 sets it from the measured mutant count. A `report` job (`if: always()`) downloads the shards, runs `ci/mutants-report.sh`, appends `report.md` to the job summary, uploads `mutants-report` (`report.md`, `report.html`, merged `outcomes`), and fails below 90 %.
+- **Weekly** (`mutants-weekly.yml`, M2.X2; nightly until 2026-12-25): `ci/mutants-gate.sh shard --shard k/14 --part p/3` for k = 0..13 (`fail-fast: false`, identical arguments in every shard; p from the week). `ci/mutants-plan.py` chooses every mutant of `ci/mutants-critical.txt` and `ci/mutants-weekly.txt` and a third of the others and cuts them into shards of equal time (DECISIONS 2026-12-27); each shard uploads its `mutants.out` with its plan as `mutants-shard-k`. The baseline is not skipped, because `timeout_multiplier` needs it. A `report` job (`if: always()`) downloads the shards, runs `ci/mutants-report.sh`, appends `report.md` to the job summary, uploads `mutants-report` (`report.md`, `report.html`, merged `outcomes`), and fails below 90 %.
 - **Release** (M5): `release.yml` job `mutation-gate` takes the shards of a run of the tagged commit, or of the last green weekly run of an ancestor at most 10 days old (dispatching the workflow if there is neither), and requires ≥ 90 %.
 
-**The 90 % threshold** is computed only in `ci/mutants-report.sh`, over the in-scope mutants of all shards: `ratio = (caught + timeout) / (caught + timeout + missed)`. A timeout counts as caught (the mutation hung or looped, which a test would also notice), and unviable mutants (they do not compile) are excluded from both sides. Pass is `ratio ≥ 0.90`, checked in integers (`100 × (caught + timeout) ≥ 90 × (caught + timeout + missed)`); zero mutants is a pass with the ratio shown as n/a. The report also lists every missed mutant with its diff file and every skip with its reason (D18a).
+**The 90 % threshold** is computed only in `ci/mutants-report.sh`, over the mutants of all shards, for the critical modules and for the week's part of the others on its own (the part with a margin for its size): `ratio = (caught + timeout) / (caught + timeout + missed)`. A timeout counts as caught (the mutation hung or looped, which a test would also notice), and unviable mutants (they do not compile) are excluded from both sides. Pass is `ratio ≥ 0.90`, checked in integers (`100 × (caught + timeout) ≥ 90 × (caught + timeout + missed)`); zero mutants is a pass with the ratio shown as n/a. The report also lists every missed mutant with its diff file and every skip with its reason (D18a).
 
 **Skips need a reason.** `#[mutants::skip]` (also inside `cfg_attr`, also `#![mutants::skip]` and `#[mutants::exclude_re(...)]`) is allowed only for a hang-prone function, a provably equivalent mutant, or code that cannot be tested in-process; a missed mutant is otherwise fixed by a better test. `just mutants-skips-check` greps `crates/**/*.rs` for those attributes and fails unless the line directly above each is `// mutants: <reason>` (reason ≥ 10 characters), and it fails on an `exclude_globs`/`exclude_re` entry in `.cargo/mutants.toml` without a `#` reason. `mutants-pr` runs it, and the report lists every skip with `file:line` and reason.
 
@@ -1557,7 +1590,7 @@ This is the **one canonical budget matrix**; M0 measures the GPUI-dependent rows
 | Keypress → photon | p50 ≤ 1 frame, p95 ≤ 2 frames at 60 Hz | high-speed capture, 30 presses (manual) |
 | CLI round trip `zookeepr status` | p95 ≤ 5 ms Linux/WSL, ≤ 10 ms Windows | `hyperfine -N --runs 50` |
 | Full redraw 200×60 on P2 (WARP, llvmpipe) | **≥ 30 fps** p5 frame rate — a gate, not a record | spike benchmark |
-| Binaries | `zookeepr` musl ≤ 10 MB; `zookeepr-app` ≤ 25 MB on Windows, ≤ 40 MB on Linux, incl. fonts (DECISIONS 2026-12-18) | CI artifact size |
+| Binaries | `zookeepr` musl ≤ 11 MB; `zookeepr-app` ≤ 32 MB on Windows, ≤ 42 MB on Linux, incl. fonts (DECISIONS 2026-12-27) | `ci/size-check.py` in `release.yml` and `test-weekly.yml` |
 | Auto-resume of 6 agents on P1 | no UI frame > 100 ms; ≤ 2 agent spawns concurrent | trace |
 
 ---

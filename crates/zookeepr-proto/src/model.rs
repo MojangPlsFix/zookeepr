@@ -6,6 +6,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::slug::slug;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ids::{ProjectId, WorktreeId};
@@ -343,6 +344,16 @@ pub struct GitStatus {
     /// Unix ms of the scan.
     #[serde(default)]
     pub checked_at_ms: u64,
+    /// The lines of the files against the last commit, line endings not counted; absent where not counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<LineCount>,
+}
+
+/// Lines added and removed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineCount {
+    pub added: u32,
+    pub removed: u32,
 }
 
 /// A worktree on the wire (`worktree list`, `upsert {kind:"worktree"}`): the persisted metadata joined with the
@@ -398,6 +409,20 @@ impl Worktree {
             (None, Some(commit)) => commit.get(..SHORT_COMMIT).unwrap_or(commit),
             (None, None) => &self.name,
         }
+    }
+
+    /// The branch (or short commit of a detached HEAD) to show dim beside [`Worktree::display_name`], absent where that
+    /// name already says it: also where it is the branch made fit for a folder, as `worktree create` does.
+    pub fn branch_beside(&self) -> Option<&str> {
+        let short = |commit: &String| commit.get(..SHORT_COMMIT).map_or(commit.len(), str::len);
+        let head = match (&self.branch, &self.detached) {
+            (Some(branch), _) => branch.as_str(),
+            (None, Some(commit)) => &commit[..short(commit)],
+            (None, None) => return None,
+        };
+        let name = self.display_name();
+        let folder = |windows| slug(head, windows).is_ok_and(|folder| folder == name);
+        (name != head && !folder(false) && !folder(true)).then_some(head)
     }
 }
 
@@ -592,6 +617,10 @@ pub struct TypedAgent {
     /// at the next start was lost again within it and is dropped (no relaunch loop).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumed: bool,
+    /// The options it was typed with that come back with it, as typed: those its harness lists as safe to repeat.
+    /// Filtered again before anything is launched. Kept in `tabs.json`, not with the record.
+    #[serde(skip)]
+    pub options: Vec<String>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -628,6 +657,11 @@ pub struct TerminalRec {
     /// terminal's last run: the Unix duplicate guard, and the run whose OSC 7577 record may resume.
     #[serde(default)]
     pub pid_start: Option<(u32, u64)>,
+    /// Whether the user had a line typed there and not entered when the core handed the terminal over: the next core keeps
+    /// messages out of it. `None` when no core said so: it crashed, or was one that did not know. Kept in `tabs.json`,
+    /// not with the record.
+    #[serde(skip)]
+    pub line_unfinished: Option<bool>,
     #[serde(default)]
     pub retry: Option<Retry>,
     /// A Codex resume without a captured id (`resume --last`, D40): its session is the latest in its directory, a

@@ -49,7 +49,7 @@ mod job;
 mod pipe;
 mod window;
 
-pub use console::{console, ctrl_event, wait_signal};
+pub use console::*;
 pub use files::{is_socket, pids_using};
 pub use job::{app_job, assign_current, breakaway_ok_job, in_job, kill_on_close_job, pid_in_job};
 pub use pipe::{pipe_accept, pipe_inbound, pipe_instance};

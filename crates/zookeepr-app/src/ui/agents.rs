@@ -15,6 +15,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::projects::dim_branch;
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::theme::Hairlines as _;
 use crate::{
@@ -648,14 +649,7 @@ impl AgentsView {
                     .child(glyph_slot(s, "panel.agents.row", cx)),
             )
             .child(div().flex_none().mr(px(HARNESS_MARGIN)).child(icon(s.harness.icon())))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(s.label.clone()),
-            )
+            .child(label_cell(s, zoom).flex_1())
             .children(tag)
             .children(time)
             .when(cursor, |d| d.child(outline(window)))
@@ -754,4 +748,17 @@ impl Render for AgentsView {
             .child(band(Split::Agents, -RESIZE_HIT - theme::HAIRLINE, &self.model));
         ui_id(section, "panel.agents").into_any_element()
     }
+}
+
+/// A row's label, with the branch of the worktree it names dim behind it where there is room.
+fn label_cell(s: &Session, zoom: ZoomStep) -> gpui::Div {
+    let label = div().min_w_0().overflow_hidden().text_ellipsis().child(s.label.clone());
+    let branch = s.label_branch().map(|branch| dim_branch(branch.to_owned(), zoom));
+    div()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .child(label)
+        .children(branch)
 }

@@ -1,6 +1,7 @@
 //! What a core asks the window to show: `app.activate` and `focus_requested`.
 
 use gpui::{Context, Window};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{Activate, FocusRequested};
 
 use super::RootView;
@@ -23,6 +24,34 @@ impl Focus {
             project: target.project.map(|p| p.as_str().to_owned()),
             worktree: target.worktree.map(|w| w.as_str().to_owned()),
             terminal: target.terminal.map(|t| t.as_str().to_owned()),
+        }
+    }
+
+    /// The environment it is about.
+    pub(super) fn env(&self) -> usize {
+        self.env
+    }
+
+    pub(super) fn at(self, env: usize) -> Focus {
+        Focus { env, ..self }
+    }
+
+    pub(super) fn worktree(env: usize, worktree: &str) -> Focus {
+        Focus {
+            env,
+            project: None,
+            worktree: Some(worktree.to_owned()),
+            terminal: None,
+        }
+    }
+
+    /// The tab `terminal` of environment `env`.
+    pub(super) fn tab(env: usize, terminal: TerminalId) -> Focus {
+        Focus {
+            env,
+            project: None,
+            worktree: None,
+            terminal: Some(terminal.as_str().to_owned()),
         }
     }
 
@@ -77,22 +106,59 @@ impl RootView {
         asked
     }
 
+    /// Whether what a program of environment `env` brings may take the one place in which something waits for the user
+    /// to stop typing. A server's never takes it from another, and one that only gets a mark does not go there.
+    pub(super) fn may_bring(&mut self, env: usize, window: &Window, cx: &mut Context<Self>) -> bool {
+        let now = self.now_ms(cx);
+        let covered = self.is_his(window, cx);
+        let waits = self.front.is_waiting();
+        let Some(s) = self.session.as_ref() else {
+            return true;
+        };
+        let place = Place {
+            selected: env == s.selected,
+            covered,
+        };
+        s.envs.get(env).is_none_or(|conn| {
+            let server = trust::is_server(&conn.spec.id);
+            !(server && waits) && conn.shows.may_wait(server, place, now)
+        })
+    }
+
+    /// The tab `focus` names gets a mark: it is not shown.
+    pub(super) fn sign(&mut self, focus: &Focus, cx: &mut Context<Self>) {
+        let conn = self.session.as_mut().and_then(|s| s.envs.get_mut(focus.env));
+        let marked = conn
+            .zip(focus.terminal.as_deref())
+            .is_some_and(|(conn, tab)| conn.mark(tab));
+        if marked {
+            self.refresh_rail(cx);
+            cx.notify();
+        }
+    }
+
     /// Whether tab `terminal` of environment `env` has the mark of one that asked to be shown.
     #[cfg(feature = "ui-test")]
     pub fn is_marked(&self, env: usize, terminal: &str) -> bool {
         self.session.as_ref().is_some_and(|s| s.envs[env].is_marked(terminal))
     }
 
-    pub(super) fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
-        if self.heed(&focus, self.covered(), cx) == Asked::Mark {
-            // The strip of the selected server shows the mark.
-            self.refresh_tabs(window, cx);
-            return;
-        }
+    pub(super) fn raise(&mut self, window: &Window) {
         if let Some(s) = self.session.as_mut() {
             s.activations += 1;
         }
         window.activate_window();
+    }
+
+    pub(super) fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
+        let asked = self.heed(&focus, self.covered(), cx);
+        self.front.came_as = Some(asked);
+        if asked == Asked::Mark {
+            // The strip of the selected server shows the mark.
+            self.refresh_tabs(window, cx);
+            return;
+        }
+        self.raise(window);
         self.show_focus(focus, window, cx);
         self.push_views(window, cx);
     }

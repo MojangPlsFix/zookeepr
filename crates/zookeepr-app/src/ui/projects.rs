@@ -105,6 +105,7 @@ const PANEL_SEARCH: &str = "panel.search";
 mod cells;
 mod header;
 
+pub(crate) use cells::dim_branch;
 use cells::{folder_cells, project_count, worktree_cells};
 
 /// What the tree asks of the root view.
@@ -424,7 +425,10 @@ impl ProjectsView {
         let element_id = format!("panel.tree.row:{key}");
         let (name, open) = match &row.kind {
             RowKind::Folder(folder) => (folder.name.clone(), Some(folder.open)),
-            RowKind::Worktree(worktree) => (worktree.name.clone(), None),
+            RowKind::Worktree(worktree) => match &worktree.branch {
+                Some(branch) => (format!("{}, {branch}", worktree.name), None),
+                None => (worktree.name.clone(), None),
+            },
         };
         let mut body = div()
             .id(SharedString::from(element_id.clone()))

@@ -695,52 +695,147 @@ Both moved here on 2026-12-23 (user):
 
 The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). Alpha 7 is now:
 
-- [ ] **Windows PCs as servers**, before the web app (user, 2026-12-26). First the spike of "Remote servers over SSH" below, with
+- [x] **Files and changes in a sidebar** (user, 2026-12-27; DECISIONS "Files and changes in a sidebar"):
+  - [x] The core: folders, files, finding, changes, diffs, staging, and the commands `zookeepr files` and `zookeepr changes`.
+  - [x] The app: the sidebar, the tab for a file and for the changes, one column or side by side.
+  - [x] `+` and `−` for one block.
+  - [x] Comments in both directions.
+- [x] **Windows PCs as servers**, before the web app (user, 2026-12-26). First the spike of "Remote servers over SSH" below, with
   what [Herdr's code](research/ideas-herdr.md) shows: join the core that the app on that PC runs, never start an elevated one.
-- [ ] **What was chosen from Rex and Herdr** (user, 2026-12-26; DECISIONS "What we take from Rex, Pi roam and Herdr"):
-  - [ ] `zookeepr terminal send-key`: keys such as Ctrl+C, Esc and the arrows, never into a blocked agent without saying so.
-  - [ ] `zookeepr terminal wait`: until a program ends, with its exit code, or until a text appears (`--for`).
-  - [ ] A message of an agent waits while the user has an unfinished line in that terminal.
-  - [ ] An agent typed by hand comes back with its options, those that are safe to repeat.
-  - [ ] A closed tab can be opened again: the last 20, at most 7 days, both numbers in the settings.
-  - [ ] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
-  - [ ] Programs may write to the clipboard (OSC 52), never read it.
-  - [ ] The history of quiet tabs is compressed, if a measurement shows that it pays.
+- [x] **What was chosen from Rex and Herdr** (user, 2026-12-26; DECISIONS "What we take from Rex, Pi roam and Herdr"):
+  - [x] `zookeepr terminal send-key`: keys such as Ctrl+C, Esc and the arrows, never into a blocked agent without saying so.
+  - [x] `zookeepr terminal wait`: until a program ends, with its exit code, or until a text appears (`--for`).
+  - [x] A message of an agent waits while the user has an unfinished line in that terminal.
+  - [x] An agent typed by hand comes back with its options, those that are safe to repeat.
+  - [x] A closed tab can be opened again: the last 20, at most 7 days, both numbers in the settings.
+  - [x] A server is connected again as soon as the PC wakes up; `ssh` compression is measured first.
+  - [x] Programs may write to the clipboard (OSC 52), never read it.
+  - [x] The history of quiet tabs is compressed, if a measurement shows that it pays.
 - [ ] **Loose ends of Quit and of pictures** (the review before alpha 6, 2026-12-26):
-  - [ ] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
-  - [ ] A unit whose processes cannot be read counts as one without any: nothing is named, and the holder leaves.
-  - [ ] What an agent's or a command's tab detached inside its own session is not named, nor a detached `codex` run.
-  - [ ] In a WSL distro without systemd, Quit does not name what was detached, though it ends when Windows stops the distro.
-  - [ ] `core stop` does not name agents that do not come back.
-  - [ ] Looking at a job's files can hang on a dead network mount, and with it `core stop`.
-  - [ ] A Windows program started from WSL with a name of over 15 characters is named although it stays open.
-  - [ ] A holder that drains looks for detached programs before the released terminal is hung up.
-  - [ ] A tmux started under a holder of alpha 5 still ends with the last tab there.
-  - [ ] On Windows, a program left by one that ended is not named below a PowerShell from the Store.
-  - [ ] A picture that cannot be made holds up the next large one for good (over 96 MiB of pixels in one view).
-  - [ ] Of more than four pictures of the same size, cell and depth the lowest are lost.
-- [ ] **Typing into a restored Windows tab before its prompt.** What is typed lands inside the "Previous command … ended" line and
-  overwrites a part of it. Seen in a test on native Windows with PowerShell (2026-12-26); the cause is not looked for yet.
+  - [x] What runs in a control group below the PTY holder's unit (rootless containers with cgroupfs) ends with Quit unasked.
+  - [ ] A detached `codex` run is not named: telling it from Codex's own daemon needs that daemon's command line, recorded once.
+  - [x] `core stop` does not name agents that do not come back.
+  - [x] Looking at a job's files can hang on a dead network mount, and with it `core stop`.
+  - [x] A Windows program started from WSL with a name of over 15 characters is named although it stays open.
+  - [ ] A holder that drains looks for detached programs before the released terminal is hung up. Looking later is not enough: it has
+    to learn that the released program is gone, which a dropped PTY no longer reports.
+  - [x] A picture that cannot be made holds up the next large one for good (over 96 MiB of pixels in one view).
+  - [x] Of more than four pictures of the same size, cell and depth the lowest are lost, though the program named them.
+- [x] **Typing into a restored Windows tab before its prompt.** What was typed landed inside the "Previous command … ended"
+  line: the console host did not know of the line and took the first row for its own. It now asks where the cursor is.
 - [ ] **The programs back under their size budget, and a check that keeps them there.** The musl core has 11.61 MB (budget 10; alpha 5
   had 11.05 already), the Linux app 41.19 MB (budget 40). Nothing measured it in CI (AC-BUD-16, AC-VT-05), so nobody saw it.
-  Find what grew; only the user raises a budget. The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
+  Find what grew; only the user raises a budget. (DECISIONS, same name.)
+  - [x] The Linux core and app, and the check in `release.yml` and `test-weekly.yml`.
+  - [x] Budgets with room again: 11 MB for the core, 42 and 32 for the app on Linux and Windows (user, 2026-12-27).
+  - [ ] The warm first frame, 303 ms p95 of 300, is measured again on a quiet PC.
+- [x] **The mutation run shorter and even** (user, 2026-12-27): the critical modules whole, a third of the others each week, fourteen shards
+  (DECISIONS "A shorter mutation run").
+  - [ ] A run of fourteen shards on `main` confirms the replayed times (`docs/mutation-baseline.md`).
+- [x] **Dependencies**: `miniz_oxide` 0.9, `windows-sys` 0.101, `zbus` 6.9 for a fix; what stays out has its reason in `ci/deps-held.toml`.
 - [ ] **What the third review of the pictures left** (2026-12-26), none of it met in ordinary use:
-  - [ ] A changed core can stall the app for seconds: 160,000 pictures with a place each take 12 s to read in.
-  - [ ] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
-  - [ ] The holder has the screens of all terminals in memory at once during a restart: 721 MB with twelve full ones.
-  - [ ] A terminal that prints all the time comes back from its last 1 MiB of output, without the scrollback before it.
+  - [x] Prompt marks are in no repaint: jumping to a prompt finds nothing after a restart of the core or in a tab opened again.
+  - [x] A terminal that prints all the time comes back from its last 1 MiB of output, without the scrollback before it.
   - [ ] Developers only: a glibc holder grows 17 MB per restart, and the picture tests need nextest, for they share the store.
 - [ ] **What the seventh review left** (2026-12-27), all of it old or rare:
-  - [ ] A repository added with `--folder` through a linked path never becomes a git project, though adding it again answers ok.
-  - [ ] A submodule project of alpha 5 at `.git/modules/…` stays beside the one at its top, and a linked worktree is in both under one id.
-  - [ ] Worktrees of a submodule land inside the checkout around it, which then shows them as untracked.
-  - [ ] A folder that waits for git and has a `.git` logs a line at every focus of the window.
-  - [ ] nushell and tcsh give no login `PATH`, so the core finds only its own git there.
+  - [ ] Worktrees of a submodule land inside the checkout around it, which then shows them as untracked. Needs the user: D33 puts
+    them beside the project.
+  - [x] A folder that waits for git and has a `.git` logs a line at every focus of the window.
   - [ ] The thumb of the settings' category column lies 2 to 3 px over the chosen category's fill and focus ring.
-  - [ ] The core reads the foreground of every adopted shell before it looks whether its status names an agent; on Windows that is a
+  - [x] The core reads the foreground of every adopted shell before it looks whether its status names an agent; on Windows that is a
     snapshot of all processes per shell at each start.
-  - [ ] An agent typed by hand that runs as `node` (an npm shim) is not recognised after a restart of the core.
+  - [x] An agent typed by hand that runs as `node` (an npm shim) is not recognised after a restart of the core.
   - [ ] In a 349×360 window with a config error, the control that has the focus is cut at the bottom until one scrolls.
+  - [x] A link on the screen's last row could not be followed where that row carries a wrap mark.
+  - [ ] An elevated program in front on Windows (`Start-Process -Verb RunAs`) is not named at closing: it cannot be read. Needs
+    one native check whether closing the tab ends it; if it does, its name alone is enough.
+  - [x] Tests: the testkit's `kill_tree` takes the creation times from the table it builds the tree from, and the search for
+    harnesses has rows for a kept `/mnt/wsl` and `/mnt/data`.
+- **Known and left** (looked at 2026-12-27, not worth it):
+  - A unit whose processes cannot be read counts as empty: `cgroup.procs` is readable by all, and a failed read means the unit is gone.
+  - What an agent's tab detached inside its own session is not named: nothing tells it from the agent's own helpers.
+  - A WSL distro without systemd names nothing detached: without a unit, that would be every process of the distro.
+  - A tmux under a holder of alpha 5 ends with the last tab there: that holder's code runs on and cannot be changed.
+  - A program left below a PowerShell from the Store is not named: Windows starts it outside the terminal's job.
+  - `--folder` through a linked path stays a folder, as `--folder` says; `project remove` and add give the git project.
+  - A submodule project of alpha 5 at `.git/modules/…` stays beside the one at its top: removing it once clears it.
+  - A tracked file of gigabytes costs seconds and much memory at each look; the app's poll waits ten times as long as the last answer took.
+  - A name that is no UTF-8 is listed with `\u{fffd}` and cannot be shown or staged.
+  - `send-key ctrl+m` has no encoding.
+  - Split index together with sparse index: `git apply --cached` of git 2.98 leaves a tree entry, also without zookeepr.
+  - A reopened agent tab has a new id and cannot edit its earlier notes.
+  - A second `terminal send` before the first command ended: the next wait is over with the first.
+  - `GIT_CONFIG_COUNT=1` in git's environment replaces a `GIT_CONFIG_*` set of the user's own, and `core.fsmonitor`
+    off also turns off git's own monitor: a full scan in a very large repository.
+  - `install.sh --purge` leaves the empty `~/.claude/skills` and `~/.agents/skills`.
+  - The README's `[keys]` example binds `session.goto` to `Ctrl+Shift+G`, now the sidebar's key.
+  - A server learns from `--focus` whether its tab came or waited, so whether you type.
+  - An agent's `done` reported while a crashed core is gone is lost: it stays `working` until its next report.
+  - A wait whose core was killed with no app running ends with `unavailable` after about 30 s: nothing starts a core.
+  - `worktree remove` of a worktree deleted on disk ends with git's own words; `--force` removes it.
+  - `project add` refuses the worktree of a bare repository.
+  - A usage error's JSON carries the first line only; the argument it names is on stderr.
+  - With `XDG_CONFIG_HOME` or `XDG_DATA_HOME` set, `status` still reports `~/.config` and `~/.local/share`.
+  - A frozen holder or core fails or delays calls until it runs again.
+  - On a disk that is full at start, the error names the socket, not the program copy that could not be written.
+  - The first `+` or `Ctrl+Shift+T` after a restart of the core opens a plain shell until the login `PATH` is known.
+  - Keys typed while the core restarts are lost, as AC-STATE-08 says; with quick typing that is two or three characters.
+  - An app with a core from before alpha 7's comments kept their text saves them by their line numbers alone; only unreleased builds are such.
+  - Each file with a note on its old side costs one `diff --raw` of the repository per `changes.notes`.
+  - nushell and tcsh give no login `PATH`: each needs a probe of its own, and tcsh has no login run with a command.
+  - A wrapped wide character after a gap leaves one cell without background, underline or link after a repaint.
+  - A changed core can stall the app for seconds with 160,000 pictures: only a server that was tampered with sends them, and it could as well send text.
+  - The holder has all screens in memory during a restart: 721 MB took twelve terminals full of colour, for the second it lasts; plain text of
+    the same length is 1 MB each. Writing them to disk instead is against D23.
+  - Of more than four pictures without a name on one place the lowest go: nothing tells them from the frames of an animation.
+  - A clock set back makes a Windows shell's children look older than it: closing still names them, as jobs.
+  - A folder of more than 50,000 entries shows a part of them in the order the disk gives, and says that more are not shown.
+  - The page of a worktree deleted on disk shows its last changes until the next look at it, about 45 s; staging there is refused.
+  - After a crash of the core a half-typed line in a program that marks nothing is forgotten, so a message can join it; at
+    a shell's prompt and in an agent's composer the screen still shows it. After the update from alpha 6 so is one at a shell's
+    prompt, or typed ahead of it: alpha 6 kept no marks and said nothing of lines.
+  - An agent that showed a question or a menu when the core crashed or alpha 6 was replaced holds messages until its composer
+    comes back, and one whose composer zookeepr does not know until its next turn behind an Enter, or a click.
+  - omp stands still for seconds now and then. Up pressed just then brings an old prompt back later, and until then its
+    composer looks empty, so a message can join that. Only text counts as unread: many keys change nothing and are answered by
+    nothing, and a message would wait behind each.
+  - Behind `/model` in Pi, `agent send` may say `not_taken` though the command was taken and its menu is open.
+  - What zsh's `push-line` (Esc q) put aside comes back by itself at the next prompt, and the message after that joins it.
+  - A message waits though nothing is there, until a click, the next key or the next command: after a bare Esc in a shell; in
+    a program that shows no prompt before the cursor (a dev server he pressed a key in), or only `> ` (node); after a password
+    he did not enter; in Claude's `!` mode; in a menu that was left open; after text typed ahead and taken back in one go.
+  - In a bash whose `PROMPT_COMMAND` is set as text again after the integration (`source ~/.bashrc`), only `C` still comes: a
+    `terminal wait` there ends with its timeout.
+  - A Claude typed by hand under alpha 6 and kept through the update comes back after a stop without its model and effort.
+  - In a PowerShell whose `prompt` is defined again later, a wait ends without the exit code.
+  - A prompt that draws itself every second is never quiet: a message waits there until he runs something or clicks.
+  - A message typed into an agent whose composer zookeepr does not know has no `taken`. The user's own comments are refused
+    there once he typed something, also when he cleared it, until that agent begins a turn: no message waits, so there is no click.
+  - The number in the strip can lag behind the list by up to 20 s after changes made outside, and the list shows a file as staged for some seconds
+    after a `git reset` elsewhere: nothing watches the files, both are looked at again.
+  - `Add server` shows the server in the rail before its checks have passed; Cancel takes it out again.
+  - A `SIGTERM` to the app reads as "did not close normally" at its next start.
+  - The tab of the changes or of a file is not there again after a restart of the app.
+  - A narrow tab shows `…` for its name once the close button appears, and on a full strip the page's tab covers the last
+    tab's state.
+  - An agent installed into a folder that is new on the login `PATH` is not found until the core restarts.
+  - Settings opened from the tray have the keyboard on the first switch.
+  - In a program that takes Windows' key records, closing a chooser with Enter sends it that key's release.
+  - In a repository without a remote, removing a worktree whose branch has no commit of its own still says its commits are
+    on no remote.
+  - A link in a repository that leads out of it shows what it leads to, as every editor does; the core reads it with the user's own rights.
+  - Text of a comment that was not saved is gone after a restart of the app, and after nine other worktrees.
+  - An agent at work costs the app frames for its spinner, with or without the sidebar: half a core under software drawing.
+  - No test feeds the holder's log time to `errors::prepare`: it hands it on to `Keeper::keep`, and the service is process-wide.
+  - Windows PCs as servers (security review, 2026-12-27): an older app at that PC's desktop starts its own core where none runs, also when a
+    newer one from outside ran before. It refuses the newer state and touches nothing.
+  - Smart App Control, where it is switched on, usually blocks zookeepr on a Windows PC, installed with the README's command as well as sent
+    over SSH. Microsoft's service judges each file anew, and not always alike: the released alpha 6 was blocked each time the block was really on.
+    The installer says so and installs nothing. Only signed releases change it.
+  - Removing zookeepr from a PC takes one that runs from an unzipped folder along: nothing there tells it from what an app brought.
+  - The setup for a Windows PC, confirmed with another person's password, prepares that administrator's account, and names it at its end.
+  - A Windows server that says it is Linux between a completion and Enter gets a typed drive path sent to this computer's core: a local folder,
+    never a share.
 
 ### Alpha 8
 

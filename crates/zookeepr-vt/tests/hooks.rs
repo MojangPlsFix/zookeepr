@@ -248,15 +248,41 @@ fn unknown_osc_bounded() {
     assert_eq!(row_text(&t, 0), "ok");
 }
 
+/// A write of the clipboard is reported; a query is never answered and the other selections, an empty write and
+/// one that is no text are ignored.
 #[test]
-fn osc52_is_ignored() {
+fn osc52_writes_the_clipboard_and_is_never_read() {
+    // AC-VT-18
     let (mut t, rec) = recorded();
     t.write(b"\x1b]52;c;aGVsbG8=\x07");
-    t.write(b"\x1b]52;c;?\x07");
-    t.write(b"\x1b]52;p;aGVsbG8=\x1b\\");
-    t.write(b"\x1b]52;c;?\x1b\\ok");
-    assert_eq!(rec.take(), vec![]);
+    t.write(b"\x1b]52;;d29ybGQ=\x1b\\");
+    assert_eq!(
+        rec.take(),
+        vec![Event::Clipboard("hello".into()), Event::Clipboard("world".into())]
+    );
+    t.write(b"\x1b]52;c;?\x07\x1b]52;p;?\x1b\\");
+    t.write(b"\x1b]52;p;aGVsbG8=\x07\x1b]52;s;aGVsbG8=\x07");
+    t.write(b"\x1b]52;c;\x07\x1b]52;c;not base64!\x07\x1b]52;c;//8=\x07ok");
+    assert_eq!(rec.take(), vec![], "no reply either");
     assert_eq!(row_text(&t, 0), "ok");
+}
+
+#[test]
+fn a_clipboard_write_over_the_limit_is_ignored() {
+    // AC-VT-18
+    let (mut t, rec) = recorded();
+    let write = |t: &mut Terminal, bytes: usize| {
+        // Base64 of `bytes` times "a", three at a time: "YWFh".
+        t.write(b"\x1b]52;c;");
+        t.write("YWFh".repeat(bytes / 3).as_bytes());
+        t.write(["", "YQ==", "YWE="][bytes % 3].as_bytes());
+        t.write(b"\x07");
+    };
+    write(&mut t, zookeepr_vt::CLIPBOARD_MAX);
+    let got = rec.take();
+    assert!(matches!(&got[..], [Event::Clipboard(text)] if text.len() == zookeepr_vt::CLIPBOARD_MAX));
+    write(&mut t, zookeepr_vt::CLIPBOARD_MAX + 1);
+    assert_eq!(rec.take(), vec![]);
 }
 
 #[test]

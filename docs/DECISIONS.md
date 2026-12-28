@@ -36,7 +36,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D16 | Toolchain: Rust **1.100.1** pinned in `rust-toolchain.toml`, edition 2024; libghostty-vt **1.1.0**; Zig **0.17.1** (pinned exactly; confirmed by S1). Linux builds libghostty-vt from source with `-Dcpu=baseline` (glibc for the app, musl for `zookeepr`). On Windows, libghostty-vt is the **official prebuilt `ghostty-vt.dll` plus its import lib** (`ghostty-vt-1.1.0-x86_64-windows-gnu.zip`), linked by MSVC with `+crt-static`, and the DLL ships beside both exes (S2 passed with this mode, so no Zig-built MSVC static lib and no Zig on Windows; MSVC can't link the GNU static lib). No VC++ redistributable is needed: the exes link the CRT statically and the DLL imports only OS DLLs (UCRT API sets). See `docs/spikes/a-ghostty.md#s2-windows`. |
 | D17 | Windows builds use the **native MSVC toolchain** on the Windows side, driven from WSL through interop, plus GitHub Actions. `cargo-xwin` is for `cargo check` only. **[user: most standard/compatible]** **[user, 2026-12-14]: Visual Studio 2026 everywhere**: the local toolchain is VS 2026 Build Tools 18.x (MSVC 14.5x, Windows 11 SDK 26100), and CI uses `windows-2025`, which carries VS 18 / MSVC 14.52 (runner-images#15373). Preflight finds the install with `vswhere`. |
 | D18 | CI: GitHub Actions on `ubuntu-24.04` runners (ubuntu-22.04 hosted runners retire 2027-04-17), building the glibc app inside a pinned Ubuntu 22.04 container so the glibc 2.35 baseline holds, plus a clean 22.04 smoke test; and `windows-2025` (Visual Studio 2026, MSVC 14.52; **[user, 2026-12-14]** VS 2026 everywhere, see D17; it replaced `windows-2022`). Steps: fmt, clippy `-D warnings`, tests, `cargo-deny`, notices check. Release profile: `lto = "fat"`, `codegen-units = 1`, `strip = true`. |
-| D18a | **Mutation testing** checks that the tests are good, not just green. **[user]** It uses `cargo-mutants` **27.1.0** with `cargo-nextest` **0.9.154** (M0.B10 pins; `just deps-check` before every release, [below](#dependencies-before-every-release-user-2026-12-25)). **Scope:** `zookeepr-proto`, the pure logic modules of `zookeepr` (state machines, classification, retry/backoff, status and completion generations, git porcelain parsing, path and socket resolution, usage scheduling, CLI envelope and error mapping) and the app's gpui-free logic modules (the view models `src/vm/*.rs`, including `vm/attention.rs`, the reconnect backoff `vm/reconnect.rs` and the mirror LRU policy `vm/mirror_lru.rs`). `mutants.toml` excludes FFI (`ghostty-vt-sys`, the `zookeepr-vt` glue), platform syscalls, GPUI rendering code (covered by the UI pixel tests) and generated bindings. **Gates** (since 2026-12-25, "Development speed"): a PR that is ready for review runs `cargo mutants --in-diff` on Linux over the modules of `ci/mutants-critical.txt`, and any *missed* mutant in their changed code fails it (a *timeout* counts as caught). A weekly full run on `main` (sharded) keeps the caught ratio for in-scope code at or above 90 %, published as a report; a release uses the last good one. Survivors may be silenced only with `#[mutants::skip]` plus a one-line reason comment, and every skip is listed in the report. **Self-validation:** whoever changes a module of that list runs `just mutants-diff` and treats a missed mutant like a failing test. The fix is a new or stronger test, never weaker code or a skip without a reason. |
+| D18a | **Mutation testing** checks that the tests are good, not just green. **[user]** It uses `cargo-mutants` **27.1.0** with `cargo-nextest` **0.9.154** (M0.B10 pins; `just deps-check` before every release, [below](#dependencies-before-every-release-user-2026-12-25)). **Scope:** `zookeepr-proto`, the pure logic modules of `zookeepr` (state machines, classification, retry/backoff, status and completion generations, git porcelain parsing, path and socket resolution, usage scheduling, CLI envelope and error mapping) and the app's gpui-free logic modules (the view models `src/vm/*.rs`, including `vm/attention.rs`, the reconnect backoff `vm/reconnect.rs` and the mirror LRU policy `vm/mirror_lru.rs`). `mutants.toml` excludes FFI (`ghostty-vt-sys`, the `zookeepr-vt` glue), platform syscalls, GPUI rendering code (covered by the UI pixel tests) and generated bindings. **Gates** (since 2026-12-25, "Development speed"): a PR that is ready for review runs `cargo mutants --in-diff` on Linux over the modules of `ci/mutants-critical.txt`, and any *missed* mutant in their changed code fails it (a *timeout* counts as caught). A weekly run on `main` (sharded) keeps the caught ratio for in-scope code at or above 90 %, published as a report; a release uses the last good one. Since 2026-12-27 it tests every mutant of those modules, of terminals, connections and updates, and a third of the others, the next third each week (["A shorter mutation run"](#a-shorter-mutation-run-user-and-agent-2026-12-27)). Survivors may be silenced only with `#[mutants::skip]` plus a one-line reason comment, and every skip is listed in the report. **Self-validation:** whoever changes a module of that list runs `just mutants-diff` and treats a missed mutant like a failing test. The fix is a new or stronger test, never weaker code or a skip without a reason. |
 | D18b | **End-to-end and complex integration tests** are a first-class suite. **[user]** **Integration tests** check one subsystem against real dependencies: real git repos, real PTYs, a real daemon process, real sockets and the filesystem under an isolated `ZOOKEEPR_HOME`, with fake harnesses (scripted programs that emit OSC 7501 and session ids) instead of real agents. **E2E tests** drive whole user journeys across process boundaries: `zookeepr-app` (headless test window), the per-environment daemons, `core connect` bridges, and the `zookeepr` CLI as called from inside a managed terminal. They cover daemon crash or restart with auto-resume, app close and reopen with live terminals, upgrades, and on Windows the native + WSL topology. A journey catalogue (`docs/testing/E2E.md`) maps every journey to its acceptance criteria. They run per PR on Linux (fast tier) and Windows, and nightly in full, including the WSL journeys on GitHub's Windows runner under WSL1, with the WSL2-only steps run locally before each release (2026-12-17). Flaky tests are quarantined with an issue link, never retried silently. |
 | D19 | License **Apache-2.0**, so Herdr code can be copied with attribution. `THIRD-PARTY-NOTICES` is generated by `cargo-about`, plus a `licenses/` folder for the fonts, libghostty-vt and ConPTY. **[user]** |
 
@@ -45,7 +45,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | # | Decision |
 |---|---|
 | D20 | PTY layer is our own small module, not `portable-pty`. Linux uses `rustix` (openpt/grantpt/unlockpt, setsid + TIOCSCTTY). Windows calls ConPTY directly through `windows-sys`. We **bundle and hash-pin Microsoft's redistributable ConPTY** (`conpty.dll` + `OpenConsole.exe`). The version is **`Microsoft.Windows.Console.ConPTY` 1.25.261221001** (since 2026-12-23, [below](#agent-decision-2026-12-23-conpty-125); before it 1.24.260710001, Herdr's tested pin, confirmed by S4): OSC 7/133/7501/9 and the DA1, DSR, CPR and `OSC 7501;?` replies pass both ways with pwsh 7. Inbox ConPTY fails the probe round trip (conhost answers DA1/DSR/CPR itself and drops the `OSC 7501;?` reply), so falling back to it shows "status degraded". See `docs/spikes/c-conpty.md`. |
-| D21 | Shell integration is on by default (one global switch, `[shell_integration] enabled`): OSC 7 (cwd) and OSC 133 (prompt/command) for bash, zsh, fish and pwsh, plus a cwd prompt for cmd. Existing prompt hooks are preserved. |
+| D21 | Shell integration is on by default (one global switch, `[shell_integration] enabled`): OSC 7 (cwd) and OSC 133 (prompt/command) for bash, zsh, fish and pwsh, plus a prompt for cmd that says the cwd and marks itself; cmd has nothing to say when a command starts, or its code. Existing prompt hooks are preserved. |
 | D22 | Terminal env: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, plus `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH), and the three `PI_*` variables of "Pictures in the terminals" (2026-12-25). No worktree path variables; `zookeepr worktree current` answers that. Stale `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` and `GHOSTTY_*` are stripped. |
 | D23 | Defaults for weak machines: scrollback 10,000 lines / 8 MiB per terminal (in the daemon), kitty graphics off (amended 2026-12-25: on, see "Pictures in the terminals"), no cursor blink, no ligatures, 64 KiB read buffer. A viewer that falls more than 4 MiB of live output behind gets a fresh repaint, not the backlog. Scrollback stays **in memory only**; screens are never written to disk. **[default]** |
 | D24 | Default Windows shell: pwsh 7 if installed, else Windows PowerShell. Default WSL/Linux shell: the user's login shell. **[default]** |
@@ -614,7 +614,7 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   Claude Code takes that as an image paste only on macOS and in WSL (anthropics/claude-code#101869), whereas `^V` also
   reaches its image paste on native Linux, so zookeepr sends the key. The cost: a shell gets `^V` (readline's quoted
   insert) where Windows Terminal sends nothing. The decision is `vm::terminal_input::clipboard_text`.
-- **`zookeepr-app` size budget: 25 MB on Windows, 40 MB on Linux** (Main, user delegated: "do what is best";
+- **`zookeepr-app` size budget: 25 MB on Windows, 40 MB on Linux** (raised on 2026-12-27; Main, user delegated: "do what is best";
   amends PLAN §Performance budgets "Binaries" and AC-BUD-16): the Linux release binary measured 36.3 MB with fat LTO,
   one codegen unit, strip and no debug info; Windows measured 21.5 MB. No single crate dominates (`std` 2.9 MiB, `zbus`
   2.1, `gpui` 1.5, `naga` 1.3, fonts 3.8 MB); GPUI's Linux platform hard-links zbus, accesskit_unix, ashpd and both
@@ -707,7 +707,8 @@ decision "Ctrl+V pastes in the terminal", AC-TERM-10 and PLAN §Keybindings.
   program's `^C`; it follows `edit.copy` (unbound, `Ctrl+C` is always `^C`). `Ctrl+Shift+C` and `Ctrl+Insert` keep
   copying without clearing. **OSC 52** stays
   off in both directions (D44), stricter than every audit point (write-only, capped, non-empty UTF-8, no queries,
-  coalesced, ignored during replay), so no setting is added. The decisions are `vm::paste`.
+  coalesced, ignored during replay), so no setting is added. (Writing is allowed since alpha 7: "Programs may write
+  the clipboard".) The decisions are `vm::paste`.
 - **Image paste per harness** (Main, user requirement "image paste works in every harness"): the route is chosen from
   the tab's harness (the agent tab's own, else its OSC 7501 `app`), and every supported harness takes the pasted path,
   so the path is the route wherever the core can hold the file (`vm::paste::image_route`):
@@ -2065,7 +2066,7 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
 - **How the connection is made** (agent, slice B): `/bin/sh` on the server runs `assets/ssh-connect.sh`, a readable script that
   the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`. A
   dead network ends a connection 12 to 18 s after its last sign of life (`ServerAliveInterval=6`, `ServerAliveCountMax=2`), and
-  `LogLevel=INFO` is set, since the reason of a failure is read from what `ssh` says. Where `sha256sum` is missing, POSIX
+  `LogLevel` is set, since the reason of a failure is read from what `ssh` says (`DEBUG1` since alpha 7: it also names the server's SSH program, which tells Windows). Where `sha256sum` is missing, POSIX
   `cksum` finds a damaged copy; the connection itself protects it on its way. The three options `ssh` knows since 8.7 are left
   out for an older one. `ZOOKEEPR_SSH_CONFIG=<file>` makes `ssh` use that config instead of the user's, for tests and trials.
 - **While a server is away** (agent, slice F):
@@ -2533,7 +2534,7 @@ budgets stay in force** and are changed there: `perf.md` and `just perf-budget` 
 - **Mutation tests** (amends D18a, the nightly run and the release gate of M5.X6): the pull request's gate covers the modules
   where a wrong decision deletes, breaks a state file or the protocol, resumes the wrong thing or lets somebody in
   (`ci/mutants-critical.txt`). In alpha 6 the gate over every module took 25 to 35 minutes of 41 and found missing assertions, no
-  bug a user could see. The whole tree runs on Saturdays on `main`. A release takes
+  bug a user could see. The whole tree runs on Saturdays on `main` (since 2026-12-27 a part of it, see "A shorter mutation run"). A release takes
   the last one, if its report is green, it is of an ancestor of the tagged commit and at most 10 days old; otherwise it runs the
   whole tree for the tagged commit, as before.
 - **The newest verdict counts**, in both release gates: a green run does not outvote a newer red one, of the same commit or, for
@@ -2619,7 +2620,8 @@ app needs of the core, research/refactor-2026-12.md W3.)
     every 1,024 stamps and takes no more than about 17,000 places a screen, whatever a core sends. That is far above the core's 4,096: the app's
     mirror has 10,000 lines of scrollback, and what a shorter one of the core dropped still has its place there.
   - Pictures of one z show in the order they came. chafa draws each frame of an animation over the last and deletes none, so of those that show at
-    exactly the same place the newest four stay, so what shines through stays right. A frame often takes longer to fetch than to show, and may be gone
+    exactly the same place the newest four without a name stay, so what shines through stays right; one with an id or a number is the program's to
+    delete and stays (2026-12-27). A frame often takes longer to fetch than to show, and may be gone
     before the app's question arrives; so beside them stay the frame being read, the last two that were read, and one on offer (`layers_gone`). The app
     finishes what it began and gives each place its turn. So an animation shows something on a link of any speed, and every still picture comes.
   - The app: 32 MiB of files, whole or not (48 MiB while the screen waits for more than fit), and 96 MiB of pixels, for all terminals. A picture
@@ -2645,6 +2647,9 @@ app needs of the core, research/refactor-2026-12.md W3.)
   pictures take what is left, the last shown first; a picture cut in the middle that does not fit is read past, not printed.
 - **A planned restart of the core hands the pictures over** with the screen. After a crash the next core has the last 1 MiB of a
   terminal's output (AC-CORE-56), with the pictures in it; a larger one is gone, with no trace of its bytes on the screen.
+- **A program that prints more than that 1 MiB while a planned restart is under way** keeps its scrollback (2026-12-27): the next core shows the
+  screen that was handed over and then the newest output; what came between is not there. A repaint also keeps the marks of a shell's prompts
+  (OSC 133), so the jumps from prompt to prompt work after a restart and in every new view.
 ## The end of the computer or the login is no error (agent, 2026-12-26)
 
 (Main's task after the user's PC was shut down on 2026-12-25 and both cores showed `PTY holder lost` the next morning. Extends
@@ -2686,8 +2691,34 @@ app needs of the core, research/refactor-2026-12.md W3.)
 - **[user]** "the weird benchmarks are back with 0.0ms": **no benchmark figures on the website.** They say nothing to a visitor.
   The page says in words what the app is and links to `docs/perf.md`.
 - **[user]** "maybe let's think how we can simplify the page a bit, currently very much text?": six features of at most two short
-  sentences with a picture each, one line per tool in the comparison, and only the limits one must know before installing. The
-  rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+  sentences with a picture each, and a few lines for each tool like ours. The rest is in the README, resume commands and shortcuts included. No film: it told the same as the window at the top.
+- **[user]** (2026-12-27) "for a potential user this info is completely useless … in the README we can be technical": **no technical
+  requirements and no list of what does not work on the page.** They stand in the README, and an installer says in one sentence what
+  the system lacks (AC-PKG-33): before it changes anything where zookeepr can never run, in the end where only the window lacks something. "alpha" stays as one word beside the name.
+- **[user]** (2026-12-27) "same about features. I saw we say that we support images, like duh obviously. We want to show real
+  features that not an out-of-the-box terminal has": a feature is on the page only if somebody would leave their terminal for it.
+  Which agent needs you, its changes and the answer on the line, work that survives, one window for all systems, agents that use
+  zookeepr, and the limits of the plans. The README's first screen follows the same rule.
+- **[user]** (2026-12-27) "maybe add rex instead of tmux, since herdr is already tmux with agent support? … feels like a dick measuring
+  contest. maybe like an homage to them and what differs them to us": a thank you, not a comparison. It first said for
+  each what we learned and what our way is; the user found that odd, so it is **plain thanks** to Herdr, Orca, Rex, Ghostty and
+  tmux, and nothing about us. Herdr, Orca and Rex stand with their logos, unchanged and small. **Ghostty's logo is never used**: its maintainers
+  allow it to nobody (<https://github.com/ghostty-org/ghostty/discussions/10272>). Sources: `checklists/release-evidence.md`. The README says the same.
+- **[user]** (2026-12-27) "the page is too long, maybe we can show the features too in like a presentation style … more interactive, like
+  simulating it": **one window that can be used, with six points**, instead of a list of features. It plays by itself
+  once, an agent that asks, and then waits. It shows nothing the app cannot do, in the app's own words, icons and colours.
+- **[user]** (2026-12-27) After two versions side by side: "Maybe we can keep the plain style from my old page. But the interactive demo without
+  needing to click the key is pretty nice if we improve upon the clunkyness": **the calm look stays, and the window is a model, not a slide
+  show.** One state (`site/demo-model.js`) that every click changes, drawn without replacing what stands (`demo-view.js`); the points only bring
+  the window to the right place (`demo.js`). What has a pointer does something, and what is not built has none. The raw look (marker,
+  dots, loose windows) was tried and left: commit `754eabef`.
+- **[user]** (2026-12-27) "it should at least hint better what to click? also the tabs should be able to move? Like a clickthrough.":
+  **a guide that never locks anything.** One ring marks the next useful thing to press, the line above says it in words, and each point is
+  a story of a few clicks that ends with `Next`. Nothing moves on by itself. After a detour the ring waits and then marks the way back.
+- **[user]** (2026-12-27) The header has the name and `Star on GitHub`, no chapters: the page is too short for them. No count of stars, no request.
+- (agent, 2026-12-27) **An agent can install zookeepr**: one sentence to copy, and the README tells the agent what to run and to ask first.
+- **Invented accounts are `you@example.com`** (agent, 2026-12-27): the address under a real mail provider could be somebody's. AC-COPY-07 allows
+  this one address, and it and AC-COPY-06 no longer refuse `example.com`; `alex`, `user@` and the like stay refused.
 - **[user]** "icons are missing": the page works opened from disk, so its icons are in the page and not in a file of their own.
 
 ## One Quit, which stops and comes back (user, 2026-12-26)
@@ -2830,6 +2861,20 @@ stands against ideas 7 and 11.
 - **Not done:** a lost record does not take back a program that still runs in a holder. `core stop` and Quit leave the same record when the core
   dies before it ended the programs, and those are to end.
 
+## Windows PCs as servers: like Herdr, but never with administrator rights (user, 2026-12-27)
+
+After the spike ([`spikes/g-win-server.md`](spikes/g-win-server.md)) he was asked its five questions on a page, and wanted to know how Herdr does each
+([`research/ideas-herdr.md`](research/ideas-herdr.md), section 7): "let's do it like herdr except the admin rights stuff".
+
+- **Agents never run with administrator rights**, also when the login is an administrator's (user). Herdr's terminal program runs them elevated.
+- **Joining, not moving:** a login over SSH joins the core that runs there, and the app at that desktop joins one that was started from
+  outside. No core moves by itself. Where a login kept by Windows is missing for that reason, a hint says so, with a button.
+- **Setting up the other PC is the user's** (user: "that's not for us to do, we just provide the connection via terminal + agent"): working `ssh`,
+  keys and logins. A button that prepares Windows' SSH server is welcome, last.
+- The dialog and the settings say "Servers" and "A server or PC you reach with SSH" (agent; were "Linux servers").
+- **From Linux too**, as Herdr: the app fetches Windows' program from the release and sends it. After the first version, which is Windows to
+  Windows.
+
 ## The settings page has a grid (user and agent, 2026-12-27)
 
 (The user, with a picture of the shortcuts in a wide window: margins and footer are ugly, "think how we can improve it"; the version needs
@@ -2901,3 +2946,434 @@ no git: nothing could be added there. Refines D37; amends AC-GIT-05, AC-GIT-06 a
   are formatted apart (`zookeepr-vt/src/wraps.rs`), since we link that library as it is released. The price: such a line does not
   become one again when the window gets wider.
 - **Insert mode is painted last**, as no wrapping is: it changes what the text before it does.
+
+## Files and changes in a sidebar (user, 2026-12-27)
+
+He wanted to see the files of the open folder and what changed in them, "simple, fast, not too much bloat", with "real UI", not a
+terminal editor. Planned with a clickable draft; he chose layout A. Amends D2 (no in-app diff) and D26 (no right panel). Comes in alpha 7,
+before Windows PCs as servers are released, together with what alpha 7 had already.
+
+- **A sidebar on the right (user)** beside the terminal, opened and closed by one button in the strip that shows `+13 −6`. Its two sides are
+  **Files** and **Changes**. A click opens a file in **one** tab of the strip that is used again; Esc goes back to the terminal.
+- **View only (user).** No editing, commit, push, discarding, history or pull requests: the agent or the user's editor does those.
+- **Files** works in every folder, with or without git: folders are read when opened, a file is found by its name, pictures show as pictures.
+  Marks of changed files and grey ignored ones need git. A file's menu copies the path, opens it in the editor, shows it in the file
+  manager, or gives it to the agent.
+- **Changes** needs git. Either **what is not committed**, in the groups Staged and Not staged (user), or **against a branch**: from where the
+  branch left it, so what others added to `main` since does not count. `+` and `−` stage a file (user) and, in a second step, one block.
+- **Reading:** one long scroll of all files, one column or side by side (user: a button), changed words, moved code in its own colour,
+  "Hide spacing changes", next and previous change, copying without `+` and `−`, current by itself while an agent works.
+- **Line endings** are neither hidden nor 500 red and green lines (user asked): a file that differs in them alone says so in one line, and
+  one that differs in more shows the rest with a note. Nothing repairs them.
+- **Comments in both directions (user), as the third step** (the idea is Orca's, which writes them on the lines too): his go to the agent together as one message, the agent's stand beside the code. A message that waits for the end of the agent's turn takes the comments of the click, as they read when it goes, none written later.
+  Nothing is sent to an agent that asks something, and nothing without his click.
+- **Agents** do all of it by command too (`zookeepr files`, `zookeepr changes`).
+- (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window, and nothing else.
+- (agent) **Git compares, the core reads its answer** where the files are, so WSL and servers work alike, and the app draws. No tool of its own, no
+  external diff, text conversion or file monitor a repository names runs for it. No file watcher (D36): the list follows the status refresh, and
+  while it shows and an agent works there, a slow poll.
+- (agent) **Parts of GPUI Component's diff view are taken over** (Apache-2.0), not the package: that was 5.1 MB in a trial, 6.4 with `syntect`.
+  `similar` finds changed words, `syntect` colours code.
+
+## The programs back under their size budget (agent, 2026-12-27)
+
+(The user, 2026-12-26: find what grew; only he raises a budget. Keeps the budgets of 2026-12-18. Numbers and what was measured:
+[`perf.md`](perf.md) "Binary sizes".)
+
+- **What runs now and then is built for size**, by crate, in `Cargo.toml`: HTTPS, the command line, JSON, settings, logs, D-Bus,
+  icons and pictures from the clipboard, and the core itself, whose work is done by libghostty-vt and the system. libghostty-vt, GPUI,
+  what it shapes and paints with, `png` and the app's own crate stay at the highest level. Against alpha 6 a
+  flood of output costs 3 % more CPU time in the core, at the same throughput, and full redraws 3.5 % more in the app (measured in the
+  review, 2026-12-27; an earlier measurement here said one percent and none). Without that the core would be 0.4 MB larger.
+- **GPUI's keyring and system notifications are left out** of the vendored Linux platform crate. zookeepr never called them, and they
+  brought a second D-Bus library. The bug rule of D25 stays: this changes a crate that is patched already.
+- **Unwinding stays** (`panic = "unwind"`, the tables, the backtraces): 1 MB in the core and 3 in the app. Only the C code of aws-lc has no
+  tables any more; it calls no Rust.
+- **A check holds the budgets** (`ci/size-check.py`): in `release.yml` on what it packs, and on Mondays in `test-weekly.yml` on a build
+  with the same profile, for a pull request builds without it. With the files and changes of alpha 7 in them the Linux core has
+  0.04 MB left, the Linux app 0.05.
+- **New budgets (user, 2026-12-27, "yes"):** the musl core 11 MB (was 10), the Linux app 42 (was 40), the Windows app 32 (was 25). Amends
+  2026-12-18. With the sidebar and its comments in them the three have 9.98, 39.97 and 29.98 MB. Building the app's own crate for size too
+  takes 3.3 MB off it, for 4 % more work per full redraw of a terminal: not done, speed comes first.
+
+## An agent typed by hand comes back with its options (agent, 2026-12-27)
+
+The user's choice 4 of "What we take from Rex, Pi roam and Herdr". The values are the agent's.
+
+- **What comes back** is what the harness table lists for each program: model, effort, profile, added folders that are
+  still there and permission settings, as typed. A permission bypass the user typed comes back too; zookeepr adds none
+  (AC-AGENT-28 stands for the table's own argv). A restriction of the tools is kept: without it the agent would have more
+  access than the user gave it.
+- **Never** a prompt, what picks a session or runs once, an option the table does not list, or a value that looks like a
+  key or password.
+- **Read from the process in front** of the shell when its hook reports the session, not from what was typed.
+- **A program that says how it is resumed** (OSC 7577) still comes back by its own words.
+
+## A server is back when the computer is (agent, 2026-12-27)
+
+The user's choice 9 of "What we take from Rex, Pi roam and Herdr".
+
+- **A wake-up or a new network address** tries every server that waits more than 5 s for its next attempt, once; the
+  backoff's steps then follow from the start, and the cap of 5 attempts a minute holds. A server that is connected is left
+  alone: `ssh`'s own keep-alive ends a dead link within seconds, and the first reconnect waits nothing.
+- **What the system says** is read, nothing is polled: Windows tells the tray's window; Linux cancels a timer on the wall
+  clock when it jumps and reports addresses over netlink.
+
+## Programs may write the clipboard (agent, 2026-12-27)
+
+The user's choice 11 of "What we take from Rex, Pi roam and Herdr": write, never read. Amends D44 and the audit point of
+2026-12-18 on OSC 52. The values are the agent's.
+
+- **Write only.** `OSC 52 ; c` (and the kitty protocol's write) with 1 byte to 1 MiB of UTF-8. A query is never answered;
+  the other selections, an empty write and a longer one are ignored. No notice.
+- **From every tab**, also a background one, to the app whose window had the focus last: the core sends it, not the view.
+  After a quiet spell it goes at once, further writes of that terminal at most 4 times a second, the last one winning. A
+  replay after a restart of the core writes nothing.
+- **A setting** `[terminal] clipboard_write`, default on; an agent cannot change it. The risk, that any output can
+  replace what is in the clipboard, is in `docs/security.md`.
+- **A server's text is not cut** to 4096 bytes as its other texts are: a shortened copy is worse than none.
+
+## A closed tab can be opened again (agent, 2026-12-27)
+
+Asked for with "What was chosen from Rex and Herdr". Decided while building:
+
+- **A note, not the program**: the core keeps the closed tab's record in `workspace.json`, written with the close
+  itself, so closing is not slower. A command line is kept only for an agent started without a prompt; status, message
+  and process are not kept.
+- **How many**: the last 20, for at most 7 days; `[terminal] closed_tabs` (0 to 100) and `closed_tab_days` (1 to 365).
+- **What comes back**: an agent resumes its conversation as after a restart; a shell, and a tab that ran a command,
+  opens a shell in its folder, else in its worktree's. The tab has a new id. A tab whose worktree is gone is not
+  offered, and removing a worktree notes nothing.
+- **A tab whose program ended by itself** and was closed for it is noted too.
+- **Keys**: `Ctrl+Shift+R` opens the last closed tab (a letter, so every layout has it); `Reopen closed tab…` in the
+  palette lists them. For agents: `zookeepr terminal closed` and `terminal reopen`.
+
+## `ssh` compression stays the user's setting (agent, 2026-12-27)
+
+zookeepr does not ask `ssh` for compression; `Compression yes` in the user's `ssh_config` switches it on, for one host
+or all.
+
+- **It cannot be a default that he can overrule**: an option on the command line beats every `ssh_config` line, so
+  `-o Compression=yes` would also override his `Compression no` (checked with `ssh -G`).
+- **What it would save** (zlib level 6, flushed as `ssh` does, on captured data): twelve seconds of `top` output 124 KB
+  to 6 KB, a diff 321 KB to 84 KB (77 MB/s of CPU), `rg` output 5 times, `ls` 7.6 times, screen paints 2 to 5 times in
+  under 0.1 ms, history paints 4 to 8 times in 1 to 3 ms. A one-byte key echo grows to about 7 bytes, which the packet
+  around it dwarfs. So it pays on a slow link.
+- **Not measured**: throughput and echo time over a real fast network with it on; the test containers did not answer.
+
+## The history of quiet tabs is compressed (agent, 2026-12-27)
+
+The roadmap asked for a measurement first. Built, because it pays for the core and cannot be felt.
+
+- **Memory of the core** with tabs full of history (12,000 lines of `ls -laR` in colour each), Linux, resident size:
+
+  | tabs | empty core | full | quiet |
+  |---|---|---|---|
+  | 1 | 19 MB | 27 MB | 22 MB |
+  | 10 | 19 MB | 89 MB | 30 MB |
+  | 30 | 18 MB | 224 MB | 50 MB |
+
+  History was four fifths of the core's memory at ten tabs, 6 to 8 MB a tab, and about a tenth of that compressed.
+- **The app** is not concerned: it keeps the history of at most three tabs (the visible one and two hidden), however
+  many there are. Its memory was not measured.
+- **How**: libghostty's own page compression, lossless and undone by reading, so no crate and no format of ours. The
+  core looks every 30 s; a terminal that did nothing since the last look is compressed, a step of at most about 1 ms
+  at a time (2.5 to 5 ms for a full tab). A core without terminals is not woken for it.
+- **What it costs on return**: reading a whole full history takes 1 to 5 ms longer (a paint of 10 ms became 11 ms at
+  80 columns, 4.5 ms became 10 ms at 200).
+- Not measured on Windows; where the library cannot give memory back it does nothing.
+
+## A shorter mutation run (user and agent, 2026-12-27)
+
+(The user: "3h long mutant build? is this really ok?" He agreed the same day to the full amount for the risky parts (terminals, updates,
+saving, connections) and a sample of the rest, for more than half the time saved. How is the agent's. Amends D18a, "Development
+speed", AC-BUILD-25.)
+
+- **Every mutant of the critical modules, a third of the others.** Critical are those that gate a pull request (`ci/mutants-critical.txt`)
+  and the rest of what the user named: terminals, connections, updates (`ci/mutants-weekly.txt`). The next third follows each week, so each mutant is
+  tested at least every three weeks. Its third comes from what it changes, not from its line, so edits above it move nothing.
+- **The unit tests of the changed module run first**, before anything else is compiled, then the crate's other unit tests, then the `fast_*`
+  target with the module's name, and only then the rest is built and run (`ci/mutants-cargo.sh`). Of 13,963 caught mutants of the last full run a unit test of the crate caught 88 %, one of the same module 68 %. The verdict is
+  the same: all 7,639 mutants of run 52108335417 came out as in the full run before it, one of them as a timeout instead of a failed test.
+- **Shards of equal time, not of equal number**: fourteen (twelve until the first full run) instead of sixteen, neighbours together, nearly always one crate per shard, a worker per
+  CPU. The first compile of the dependencies is shared within a shard (sccache).
+- **The gate says no less than before.** At least 90 % must be caught, a run counts for 10 days, every shard needs a green baseline. New: the
+  critical modules and the others are judged apart, so neither covers for the other; the sampled part must beat 90 % by three standard
+  deviations (about 91.6 %), so that a tree below 90 % passes by luck once in 700 runs; and every planned mutant must have a result.
+- **No kind of mutant is left out.** Those that do not compile cost 3 % of the time. Of the six kinds five had a missed one, and the sixth (a
+  match arm deleted) costs 4 %.
+- **Measured** on the same code: 1 h 55 instead of 3 h 35 from start to end, 12 hours of runner time instead of about 45. Eleven of the twelve shards took
+  40 to 74 minutes, one 114, because it held `usage/http.rs`, which no unit test covers. Since then such files weigh more in the cut and
+  the target named after them is built first. Replayed with the measured times, and with the modules added since, the shards take 57 to 79 minutes on
+  an average runner; the first full run on `main`
+  (52146992706) took 54 to 116, the longest on a runner 1.45 times slower than the median. Weighed with its times and cut in fourteen, the same mutants would take 52 to
+  76 on the median runner, 109 at most on that slow one. The limit stays at 120.
+- **What would change this**: a missed mutant in the two thirds of a week that let a real bug through.
+
+## Majors that stay out (agent, 2026-12-27)
+
+- **A new major is not taken for its number.** It stays out if the tree would then hold a second version of the crate, or if a program grows by
+  it. The reason stands in `ci/deps-held.toml`; `just deps-check` lists it beside the version and says when an entry holds nothing back.
+- Out for this: `jiff` 1, `windows` 0.101 and `x11rb` 0.14: GPUI 0.3.0 uses the older line of each. They come with the next GPUI. `zbus` 6 is in
+  all the same, for a fix (next section).
+- In: `miniz_oxide` 0.9 and `windows-sys` 0.101, whose lines were in the tree already. Their older lines stay for `png` and for `rustix`
+  and others.
+
+## A second D-Bus library for a fix (agent, 2026-12-27)
+
+- **RUSTSEC-2026-0724**: zbus before 6.9.0 stops reading at a message with an unknown header field, so any program of the same user can cut
+  another off the bus. No data and no rights are at risk. Without the bus our tray icon ignores clicks and no notification appears until
+  the app is started again.
+- **Our own use is on zbus 6.9.0**, one day after its release and against the seven days: only the fix of a named flaw may be taken early,
+  after its diff was read, and it stands in `ci/deps-held.toml` until it is old enough. A bare `cargo update` stops at it until 2027-01-02;
+  `cargo update <crate>` works.
+- **zbus 5 stays beside it** for GPUI's accesskit, atspi and ashpd: screen readers, the desktop's dark mode, file dialogs. There is no 5.x with the
+  fix. `deny.toml` ignores the advisory for them with that reason, to be looked at again by 2027-01-31. A fork was not made.
+- **It costs 0.8 MB in the Linux app**, which had 0.8 left. The code for Wayland and X11 messages is now built for size too, and 0.05 MB are left.
+- zbus 6 has no blocking calls any more: ours go through `zbus::block_on`, and a helper thread of zbus serves the tray's calls while nobody is in there.
+- **Windows** (native, 10 tabs): the core's physical memory (private working set) goes from 73 MB to 16 MB, its
+  working set from 98 MB to 41 MB. Its committed memory (private bytes) does not shrink: 76 MB full, 85 MB quiet. The
+  pages are handed back as unused, not decommitted, and the compressed copy is new.
+
+## Going back to the release before keeps working (agent, 2026-12-27)
+
+The review found that alpha 6 did not start on alpha 7's state once a tab had been closed: `workspace.json` held fields
+it does not know, at an unchanged version, and it refuses such a file.
+
+- **`workspace.json` stays version 3 as alpha 6 writes it.** Closed tabs and the options of agents typed by hand are in
+  `tabs.json` beside it, as the notes are in `notes.json`. Alpha 6 leaves both alone; going forward again they are
+  there. Options count only while the record still holds the session they belong to.
+- **`ui.json` is version 3** (the files sidebar). Alpha 6's app starts with its default view, says that the file is
+  newer and does not write over it (read in its code, not run).
+- **Checked nightly**: `tests/going_back.rs` runs the released core on a home this build filled. A later field that
+  alpha 6, or whatever was released last, cannot read fails there.
+- A home written by an unreleased build of 2026-12-27 that has closed tabs inside `workspace.json` is refused; it was
+  never released.
+
+## What a terminal shows back is no answer, and the wheel is no typing (agent, 2026-12-27)
+
+From the review of this wave.
+
+- **The wheel** as arrow keys (a full-screen program without mouse tracking) travels as its own frame kind, so it never
+  makes the user's line unfinished.
+- **`terminal wait --for TEXT`** ignores TEXT where it is part of what `terminal send` entered last; it then looks at
+  the screen only, without that line.
+- **`terminal wait`** for a command still ends with the first command that ends. Telling a second command sent ahead
+  from an answer to a running program is not possible from shell marks, and a guess could hang.
+- **`send-key ctrl+j`** counts as Enter.
+
+## The editor for files (user, 2026-12-27)
+
+- **`[files] editor`**, on the settings page under "Files and changes", because code in Notepad helps nobody. Empty is automatic: VS Code,
+  Cursor, Zed or Sublime Text, whichever is installed first in this order; without one, documents open in their own program and
+  the rest in the plain text editor, as before. On Linux `$VISUAL` and `$EDITOR` come first when they name a program with a window.
+- **A program with arguments, never a shell.** On Windows `code` is a batch file, which reads a file's name as commands, so
+  `Code.exe` behind it is started; a batch file with no known program behind it is refused with the advice to name its `.exe`.
+- **Not from a repository**: no relative folder of `PATH`, nothing inside the worktree the file is in.
+- A file or folder whose name holds a colon opens without its line: the editors would read a number behind it as one.
+- Pictures, PDFs and Office files keep their own program (agent): an editor for text shows nothing of them.
+- It starts a program, so it is the user's alone to change.
+- What is opened goes on when the app ends (agent): the job that ends the app's helpers would have closed the plain editor too.
+## A new app on the core of the release before (agent, 2026-12-27)
+
+After an update the core runs on until it is restarted. A wheel frame it did not know ended the connection.
+
+- **What the app sends that alpha 6 does not have** is listed in `zookeepr_proto::since` with the feature of
+  `welcome.features` it needs: files and changes, comments, closed tabs, the wheel frame. Without the feature it is not
+  sent and not offered; the wheel goes as plain input, as alpha 6's app sent it.
+- **Checked nightly** against the released binary: every method it does not know must be in that list or be the
+  command line's alone, a new frame kind fails a test, and the app's connection is run on the released core.
+
+## A restriction is repeated whole or not at all (agent, 2026-12-27)
+
+From the review. Where a value of an option that takes access away (claude `--disallowedTools` and `--tools`, pi and omp
+`--tools`, `-t`, `-xt`, a codex sandbox or approval option) cannot be kept, because it reads like a key or there are too
+many, the agent typed by hand is not started by itself: the shell comes back and says so. Also: a stop the user asked for
+within ten seconds of a resume does not count as that resume being lost.
+
+## Whose keys they are (user and agent, 2026-12-27)
+
+From the second review: what an agent brought to the front took the user's next command, and typing right after a click on a notification was lost.
+
+- **One rule**: keys are dropped only when something else changed the terminal in front while the user was typing. In doubt they go through: losing his words is as bad as sending them to the wrong place.
+- **What a command brings to the front waits** until he has not typed for a second, his Enter included. After 10 s it does not come any more; its tab has a mark. So a page of the files or a password field never gets half a sentence, and nothing needs to be dropped there.
+- **While something of his is open** (palette, search, a dialog or its password field, the settings, the find line, a comment, a filter) a command
+  takes nothing away and brings nothing: its tab has the mark. He may think for longer than a second in the middle of a name (third review).
+- **What cannot wait** (a tab that is closed, a worktree that is removed) takes no keys for a second and until he stops, and says so.
+- A click on a notification or in the tray, a second start of the app and going to its window are his doing like a click inside it.
+- **A second start always brings the window**, also with something of his open, which stays as it is (fourth review: it did nothing then).
+- **A comment is on the lines he saw** (fourth review: it was saved on others when an agent changed the file while he wrote). `changes.note_add`
+  carries how they read and the two lines on each side; the core finds them by that, and a line that reads like others only with something of
+  what stood beside it. When they are gone the comment is outdated from the start, with the old code: never on whatever stands at the number.
+  - Fifth review, measured on the last 400 commits here: a line that says nothing (`}`, an empty one) is no company; more than half of the up
+    to three telling lines on each side must be there; the same number alone is no proof, as a twin may have moved there. So 5 of 10,981
+    changed and 11 of 77,930 untouched lines near a change end on another line, and 2 % are outdated though they stayed (5 to 7 % of those
+    right beside a change, sixth review): in doubt he is told.
+  - Whether the code stood once in the file is kept too; the app reads the file for it when a box opens on a comparison.
+  - The core keeps what he saw, neighbours included, and never what stands there when he saves.
+- **Every worktree has its own words** (sixth review: the page has one field for all, and a box was told from another by a number that each
+  worktree counted from 1, so one text replaced another). Numbers of boxes and of questions to a core are of the whole app now.
+- **Over another file the box has its own room** above it and names the file it is about; a picture stays in sight.
+- A comment over another file takes at most half of the page and is scrolled then.
+- Known and left: a file renamed and committed between two looks says `cannot read` under the box; the text stays, and once saved the comment
+  is on the new name. A note on a file over 64 MB is refused with `there is no file` on that side. The tooltip of a row keeps the branch it had
+  until the pointer comes back. A branch switched outside while the app was away has its old name until its project is looked at.
+- **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.
+- A list of more than 5,000 changed files has no line count anywhere: a part of it was shown as the whole.
+
+## Pi and omp have their own marks (user, 2026-12-27)
+
+Both stood under the icon font's general π (`md-pi`, `md-pi_box`), which neither uses. Their assets are now drawn after the marks on
+https://pi.dev and https://omp.sh, in one colour like every chrome icon, as OpenCode's is; amends D28. The website uses the same outlines.
+All other marks were then held against the originals: Windows had the slanted one from before Windows 11 and is drawn as four squares now.
+Claude, OpenAI, Copilot, OpenCode, Ubuntu, Arch and Tux were right. Codex as an agent (tabs, lists, choosers) has its own mark, the cloud with
+`>_`; its usage keeps OpenAI's, which people know as the account that the limits belong to.
+
+## Which forms of a restriction count (agent, 2026-12-27)
+
+Second review. Besides the tool and sandbox flags: codex `-c`/`--config` of a permission key (`sandbox_mode`,
+`approval_policy`, `permissions.*`, `features.*`, `mcp_servers.*` and the like), its `--disable`, profiles, and short
+options with the value in the same word; claude `--settings`, `--setting-sources`, `--strict-mcp-config`, `--safe-mode`,
+`--bare`, `--permission-mode`; pi and omp `--no-tools`, `--no-mcp`, `--no-extensions`, extensions and hooks (one may be
+the gate), omp `--config` and `--only-mcp`. All are repeated as typed, or the agent is not resumed. Not seen, and so not
+repeated: environment variables set in front of the command (`OPENCODE_PERMISSION=…`, `CODEX_HOME=…`) and settings in
+files the program reads by itself. A shell alias is seen, as the program gets its arguments.
+
+## A restart or crash of the core, for lines and waits (agent, 2026-12-27)
+
+- After a crash the half-typed line is read from the restored screen (text in the shell's marked input area), so a
+  message still waits for it. Known and left: without shell integration and in an agent's own input nothing says it.
+- `terminal wait` and `agent wait` whose core went away ask the next one again for the time left, for up to 30 s of
+  looking; they start no core, so after `Quit zookeepr` they end with `unavailable`.
+
+## The user's line and a command's end: the rules (agent, 2026-12-28)
+
+Four rounds of review each fixed one key and opened the next hole: a key that usually empties a line does not always
+(Ctrl+C leaves a completion menu, Ctrl+U takes only what is before the cursor, Enter continues an open quote, Esc twice
+does something else in each agent). So no key ends a line.
+
+**The line.** Any key of the user's begins one, in every program. It ends only by proof; without one a message waits,
+and ends `busy` after a minute. The proofs:
+
+1. A shell that marks its prompts runs something (`C`), which takes what his last Enter sent, not what he typed behind it:
+   the mark comes later than the key, and a paste of several lines into PowerShell is several Enters. Text typed behind it
+   is there until the screen has shown it, or the shell has answered another key at its next prompt. omp and Pi mark
+   their own messages (`A B C`, omp also `D`) each time they draw them: those are no shell's (`Spec::zones`), so they end
+   neither a line nor a wait, nor the agent typed there by hand. A shell that resumes its agent while it starts says no `D`
+   behind it: there a prompt that stands at the end of a piece of output counts.
+2. The screen shows an empty input. At a marked prompt (`B`) that is its input area. An agent keeps the cursor in its
+   composer, and how that looks empty is known per harness (`Spec::composer`). In any other program (a REPL, tmux, ssh,
+   powerlevel10k, which draws its own prompt) it is the prompt the line began at, standing again with nothing behind it.
+   Behind an Enter, the last key, it may be another one: with the same start and the same last sign (`cd`), or one that
+   ends in `$ `, `# ` or `% ` (a shell behind a password). Not `> `, `quote> ` or psql's `db-# `, which ask for the rest.
+   It counts once no key came for 2 s, for a program also no output, and not while text he typed may still be unread: that
+   is until the screen has shown it, or the program wrote something after it and a second passed (omp stands still for
+   seconds now and then, and first writes something else). What a program that marks nothing does not show (a password)
+   stays unread. No look counts in the middle of a frame (mode 2026).
+   In a shell a bare Esc holds until the next key: the shell reads the message as the rest of that key. When he clicks that
+   his line is empty, zookeepr presses Ctrl+C there first (tried in bash, zsh and fish, in their vi modes too; Ctrl+G does not
+   do in bash's), where the marks show a shell at an empty input. Anywhere else nothing goes in, and he is told to press it.
+   The Ctrl+C goes 600 ms after the click: bash's vi mode swallows one that comes while it still waits for the rest of the Esc (500 ms), and
+   would take the message for commands. On a slow machine it may do so all the same: then another click presses Ctrl+C again, and only
+   an empty input on the screen lets the message in, no longer his word.
+   The button does what it said when it was drawn: a second click of a double click and any click in the half second after
+   it came do nothing (last look: the second click on `Show it` sent a message into his line).
+3. An agent reports that a turn began, within 5 s behind an Enter that was his last key. This serves the versions whose
+   composer looks different.
+
+**An agent's composer holds without proof too**, begun or not (review, round 6): anything in it but an empty first row is
+text, wherever in it the cursor stands, since it may come from before the update, from before a crash, or from the agent
+(Claude puts a stashed draft back). So does whatever stands where a composer was that zookeepr knows: a menu or a pager
+would read the message. `send-key` is for menus and does go in there. What stays certain, since an agent nobody typed in
+must not wait, the whole night through:
+
+- An agent idle, at work or with a queue shows an empty composer, and a message goes in at once. Measured with nobody
+  typing, at two window sizes, 56 messages to Claude, Codex, omp and Pi, at rest and at work: each went in within half a
+  second. omp shows its next suggestion for half a second before that can be told from text: so long one can wait.
+- Where a composer never looked as expected (a new version, one of an extension's), a message goes in as before.
+- What a command typed is not the user's until the agent took it: a message to an agent that is still starting may stay in
+  its input, and the next one does not wait for it.
+- omp's suggestion is known by its colour, that of omp's mark (`π`) in the status line. Without that mark or without
+  colours it holds only where he typed, or after a core that said nothing of the line.
+- After an update from alpha 6 or a crash no core says what he typed: an agent that shows no empty composer then (a draft,
+  a question, a menu, an omp in an extension's shape) holds until it shows one. A planned restart hands over, for
+  each terminal, whether he had a line there.
+
+Keys that answer an agent's question begin none.
+
+**Held though empty is harmless.** The app says that a message waits, also for a tab that is not shown, and one click
+("My line is empty: send it") lets it in. An agent has no command for that: only the user knows.
+
+**`ok` means that it went in.** Behind a message into an empty composer, `terminal send` and `agent send` watch it for up
+to 3 s: `taken:true` when the agent took it, the error `not_taken` when text still stands there, and neither where the
+screen does not say.
+
+What the five agents do with 28 key sequences is recorded from the real programs, with their versions, in
+`crates/zookeepr/tests/fixtures/composers`, for omp in each of its shapes; `user_line` plays it. Record it again when a
+version looks different. `user_line` also presses random keys in the shells, whose own word is the truth of what is in the
+line, and walks at random through the recordings; the message of a failure has the seed.
+
+**`terminal wait`.**
+
+1. `C` then `D`: the command ran; its code is known.
+2. A prompt without `C` ends a wait only when no `C` follows: a prompt drawn anew (a resize, a wrapped line or a
+   transient prompt on Enter, a slow part that arrived, the prompt of the command before) has its `C` behind it; an
+   empty line or a syntax error has none. Behind an Enter on an empty line it has to stand 0.4 s; behind one that sent
+   text, 3 s, since a loaded machine starts a command late and such a prompt is nearly always a redraw. The cost: a
+   line that runs nothing (a syntax error), in a shell that says no `D` for it, is answered after 3 s.
+3. A prompt that stands 0.4 s without `B` takes input (powerlevel10k puts its own `PS1` over ours).
+4. `--for` looks from where the last text was sent: libghostty remembers that row (the first one of a marked prompt) through
+   scrolling and new sizes. A cleared screen begins anew at its top. The alternate screen is looked at whole. The line
+   before was searched for, which a clock at the right of the prompt hid. While the shell has not begun the command, what
+   it shows may be its suggestion and does not count; one that never says when it begins (cmd) gets a second. In an agent,
+   and a program with a screen of its own when the text was sent, it is what stands below that text, as before.
+
+Known and left: "Known and left" in ROADMAP.md.
+
+## The provider's answer is the usage (user, 2026-12-27)
+
+A limit reset in Claude gives usage back inside a running window, and zookeepr kept the older, higher number until the
+window ended, the reload button included: it assumed that usage only grows inside a window. It does not (Claude and
+Codex both give resets). Amends D48, D50, PLAN §Usage, AC-USE-11 and AC-USE-15.
+
+- **A poll is the truth** (user): a newer answer replaces the held windows, lower or not, whatever they came from, and a
+  limit it no longer names goes. A cached answer (Copilot CLI) older than a held poll is ignored. So the reload button
+  always shows what the provider says now.
+- **A Claude status line may only raise a value** (agent). Several sessions post it, and one that has not asked anything
+  repeats its old numbers. What a terminal only repeats says nothing. A lower value in the same window asks for one poll,
+  as an automatic one (watched, polls on, no backoff or `Retry-After`), 30 s after the last request at the earliest, and
+  is shown only if the poll agrees. A later reset time is a new window and is taken. After a poll has lowered a window,
+  status lines do not raise it to the old number again until a poll shows as much.
+- **Without polls** (`usage.claude.poll = false`, or the last poll failed), the status line is all there is: what a
+  session newly says is shown, lower or higher. A reset then shows with the next answer of any running session.
+- **The model week** (Fable) is in no status line: it follows with the poll that the lower five hours ask for.
+- **Every environment's core reads for itself** (D49, unchanged): the app shows the selected environment's reading and
+  never mixes them. Another core may still hold the number from before a reset until it polls, when its environment is
+  selected and its reading is 5 min old, or with the reload button.
+
+## Going back after a restart with a half-typed line (agent, 2026-12-27)
+
+The word that a terminal's line is half typed at a hand-over is kept in `tabs.json`, not in `workspace.json`: the
+release before refuses a record with a field it does not know and does not start. Next to it is that a terminal has no such
+line: a terminal in neither list was left by a core that did not know, or crashed. `tests/going_back.rs` hands its
+terminals over to the released core, not only stops and starts it. The app's own files are not part of it.
+
+## A worktree shows its branch when its name does not say it (user, 2026-12-28)
+
+"Maybe add the real branch name there so I know it, in some dimm text … so I know that s5 is basically the next branch."
+Dim behind the name, as an aliased worktree had it: in the tree, the Agents rows, `Go to session` and the worktree rows
+of the palette. Not where the name is the branch, also as `worktree create` makes it fit for a folder. Attention rows are
+too narrow and do not show it; their tooltip does. The changes page names no worktree. A tab's tooltip has it in brackets
+behind the worktree ("the branch name you added, if you hover I don't see it there too").
+
+## The start with the sidebar open (user, 2026-12-28)
+
+From the user: "diff is still not working at the start. I needed to click a branch first even though it was selected. Also the branches were not loaded at first."
+
+- **The cause**, since the sidebar exists: to a core of another build the app says one thing first, whether it can restart, and sends nothing
+  else until that is answered. The sidebar took it for connected and asked at once; the app itself refused these questions, and nobody asked
+  again. So it was after every update with terminals open. It asks now once the core takes requests.
+- **From the first frame** the sidebar shows what the user left, of a core of this computer that is still to answer too, and says that it loads.
+- **What he looks at comes first**: the status of his worktree before those of the others, and beside the two git processes that refresh
+  projects two more for what somebody waits for. Two slow repositories held back every question of the sidebar.
+- The app does not wait for git to list its projects: it has the lists of its last run. The branches in them stay until git names others.

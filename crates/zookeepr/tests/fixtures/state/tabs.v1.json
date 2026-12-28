@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "closed": [
+    {
+      "closed_ms": 1760000000000,
+      "terminal": {
+        "id": "t_0000000c",
+        "worktree": "/home/u/src/app",
+        "kind": {
+          "type": "shell"
+        },
+        "argv": [],
+        "start_cwd": "/home/u/src/app",
+        "last_cwd": null,
+        "title_user": null,
+        "size": [
+          80,
+          24
+        ],
+        "state": {
+          "type": "lost"
+        },
+        "status": {
+          "word": null,
+          "kind": null,
+          "app": null,
+          "msg": null,
+          "seq": 0,
+          "completion_gen": 0,
+          "completion": null,
+          "seen_gen": 0,
+          "last_reason": null,
+          "since_ms": 0
+        },
+        "created_by": {
+          "type": "app"
+        },
+        "pid_start": null,
+        "retry": null,
+        "typed_agent": {
+          "harness": "claude",
+          "session_id": "0150dfa9-cfda-469c-aca4-03b1d25b2a8f"
+        }
+      }
+    }
+  ],
+  "options": [
+    {
+      "id": "t_0000000c",
+      "harness": "claude",
+      "session_id": "0150dfa9-cfda-469c-aca4-03b1d25b2a8f",
+      "options": [
+        "--model",
+        "opus"
+      ]
+    }
+  ]
+}

@@ -124,3 +124,41 @@ fn a_servers_image_icon_is_never_loaded_here() {
         assert_eq!(listed[0]["icon"].is_null(), !kept, "{env}: listed");
     }
 }
+
+/// AC-FILES-40: a core that has just started tells of a worktree before git told it the branch, in a list or by a status that
+/// came first: the branch the app knows stays until git says another.
+#[test]
+fn a_branch_that_is_known_stays_until_git_names_one() {
+    let (mut c, _, link) = live();
+    let told = |branch: Option<&str>, unstaged: Option<u32>| {
+        let mut record = worktree("w_00000001");
+        record["branch"] = json!(branch);
+        if let Some(unstaged) = unstaged {
+            record["status"] = json!({ "unstaged": unstaged });
+        }
+        record
+    };
+    let known: zookeepr_proto::model::Worktree = serde_json::from_value(told(Some("fix"), None)).expect("a worktree");
+    c.seed(Vec::new(), vec![known], Vec::new());
+    let is = |c: &EnvConn| {
+        let worktree = &c.worktrees()[0];
+        (
+            worktree.branch.clone(),
+            worktree.status.as_ref().map(|status| status.unstaged),
+        )
+    };
+    assert!(
+        c.read_worktrees(json!([told(None, None)])).expect("a list")[0]
+            .branch
+            .as_deref()
+            == Some("fix")
+    );
+    c.on_item(link, upsert(RecordKind::Worktree, told(None, Some(2))), 2);
+    assert_eq!(is(&c), (Some("fix".to_owned()), Some(2)));
+    c.on_item(link, upsert(RecordKind::Worktree, told(Some("other"), Some(2))), 3);
+    assert_eq!(is(&c), (Some("other".to_owned()), Some(2)));
+    let mut detached = told(None, Some(2));
+    detached["detached"] = json!("0123456");
+    c.on_item(link, upsert(RecordKind::Worktree, detached), 4);
+    assert_eq!(is(&c), (None, Some(2)), "at a commit it is on no branch");
+}

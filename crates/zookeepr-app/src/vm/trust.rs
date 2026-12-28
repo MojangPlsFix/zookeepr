@@ -39,13 +39,24 @@ pub struct Place {
 pub struct Shows(Option<u64>);
 
 impl Shows {
+    /// Whether a server would be shown its tab now: it is selected, nothing is open and it did not show one lately.
+    fn free(&self, place: Place, now_ms: u64) -> bool {
+        let lately = self.0.is_some_and(|at| now_ms.saturating_sub(at) < SHOW_EVERY_MS);
+        place.selected && !place.covered && !lately
+    }
+
+    /// Whether a program of an environment, a `server` or not, may be considered for the front at all: a server's that
+    /// only gets a mark never waits for the user to stop typing, so it takes nobody's place there.
+    pub fn may_wait(&self, server: bool, place: Place, now_ms: u64) -> bool {
+        !server || self.free(place, now_ms)
+    }
+
     /// A program of an environment, a `server` or not, asks to be shown at `now_ms` while the user is at `place`.
     pub fn asked(&mut self, server: bool, place: Place, now_ms: u64) -> Asked {
         if !server {
             return Asked::Show;
         }
-        let lately = self.0.is_some_and(|at| now_ms.saturating_sub(at) < SHOW_EVERY_MS);
-        if !place.selected || place.covered || lately {
+        if !self.free(place, now_ms) {
             return Asked::Mark;
         }
         self.0 = Some(now_ms);
@@ -106,8 +117,17 @@ pub fn grid(cols: u16, rows: u16) -> (u16, u16) {
 }
 
 /// A folder a server names for the add-project step, as its own path. Typed here, a share or a drive path goes to the
-/// native core, whose git would open it and sign in there.
-pub fn own_path(path: &str) -> bool {
+/// native core, whose git would open it and sign in there. One that runs `windows` has drive paths, and never a share: its
+/// core completes none.
+pub fn own_path(path: &str, windows: bool) -> bool {
+    if windows {
+        let rest = match path.as_bytes() {
+            [drive, b':', b'\\' | b'/', rest @ ..] if drive.is_ascii_alphabetic() => rest,
+            [b'~', rest @ ..] => rest,
+            _ => return false,
+        };
+        return !rest.contains(&b':') && !path.contains(char::is_control);
+    }
     let absolute = path.starts_with('/') && !path.starts_with("//");
     (absolute || path.starts_with('~')) && !path.contains(|c: char| c == '\\' || c.is_control())
 }
@@ -144,6 +164,23 @@ mod tests {
         );
         assert_eq!(shows.asked(true, here, 10 + SHOW_EVERY_MS - 1), Asked::Mark);
         assert_eq!(shows.asked(true, here, 10 + SHOW_EVERY_MS), Asked::Show);
+    }
+
+    /// One tab waits for the user to stop typing. A server's that would only be marked does not take that place from a tab
+    /// of this computer; asking whether it may wait shows nothing.
+    #[test]
+    fn a_server_waits_for_the_front_only_where_it_would_be_shown() {
+        let at = |selected, covered| Place { selected, covered };
+        let here = at(true, false);
+        let mut shows = Shows::default();
+        for place in [here, at(false, false), at(true, true)] {
+            assert!(shows.may_wait(false, place, 0), "this computer's own: {place:?}");
+            assert_eq!(shows.may_wait(true, place, 0), place == here, "a server's: {place:?}");
+        }
+        assert_eq!(shows.asked(true, here, 0), Asked::Show);
+        assert!(!shows.may_wait(true, here, SHOW_EVERY_MS - 1));
+        assert!(shows.may_wait(true, here, SHOW_EVERY_MS));
+        assert!(shows.may_wait(false, here, 1));
     }
 
     #[test]
@@ -203,7 +240,7 @@ mod tests {
     #[test]
     fn a_server_completes_only_its_own_paths() {
         for own in ["/home/u", "/", "~/src", "~"] {
-            assert!(own_path(own), "{own}");
+            assert!(own_path(own, false), "{own}");
         }
         for not in [
             r"\\evil\share",
@@ -215,7 +252,25 @@ mod tests {
             "src",
             "",
         ] {
-            assert!(!own_path(not), "{not:?}");
+            assert!(!own_path(not, false), "{not:?}");
+        }
+        for own in [r"C:\Users\u", "d:/src", "~", r"~\src", "~/src"] {
+            assert!(own_path(own, true), "{own}");
+        }
+        for not in [
+            r"\\evil\share",
+            "//evil/share",
+            r"\??\UNC\evil",
+            "/home/u",
+            "1:/x",
+            "C:",
+            "C:x",
+            r"C:\a:b",
+            "C:\\a\nb",
+            "src",
+            "",
+        ] {
+            assert!(!own_path(not, true), "{not:?}");
         }
     }
 }

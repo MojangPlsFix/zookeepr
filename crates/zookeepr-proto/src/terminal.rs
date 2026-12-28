@@ -108,6 +108,69 @@ fn yes() -> bool {
     true
 }
 
+/// `terminal.send_key` [`TerminalSendKey`] → [`TerminalSent`]: keys, encoded by the terminal's own modes.
+pub const TERMINAL_SEND_KEY: &str = "terminal.send_key";
+
+/// `terminal.line_empty` `{id}` → `{}`, from an app alone: the user says that nothing of his stands in the terminal, so
+/// the messages that wait for his line go in.
+pub const TERMINAL_LINE_EMPTY: &str = "terminal.line_empty";
+
+/// `terminal.wait` [`TerminalWait`] → [`TerminalWaited`]: answered when the command running there ends, or a
+/// text appears.
+pub const TERMINAL_WAIT: &str = "terminal.wait";
+
+/// How long, in seconds, a message waits for the user to send or clear the line he is typing before it fails.
+pub const SEND_HOLD_S: u64 = 60;
+
+/// `terminal.send_key` params: key names (`ctrl+c`, `esc`, `up`); `force` sends to a blocked agent, and an Enter
+/// into the user's unfinished line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalSendKey {
+    pub id: TerminalId,
+    pub keys: Vec<String>,
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// `terminal.wait` params: with `text`, until that appears; `timeout_s` as `agent.wait`'s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalWait {
+    pub id: TerminalId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_s: Option<u64>,
+}
+
+/// Why `terminal.wait` returned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitedFor {
+    /// The command running there ended.
+    Command,
+    /// No command runs: the shell is at its prompt. `exit_code` is the last command's.
+    Idle,
+    /// The terminal's program ended.
+    Exit,
+    /// The text appeared.
+    Text,
+    #[serde(other)]
+    Unknown,
+}
+
+/// `terminal.wait` result: `reason` is absent when it timed out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalWaited {
+    pub terminal: TerminalId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<WaitedFor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+    pub timed_out: bool,
+}
+
 /// `terminal.send` params: `enter` (default on) presses Enter after the text; `force` sends to a blocked agent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalSend {
@@ -123,6 +186,9 @@ pub struct TerminalSend {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalSent {
     pub sent: u64,
+    /// The agent it was typed into took it. Absent where nothing says so, and for a program that is no agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub taken: bool,
 }
 
 /// The line a resumed command's fresh shell shows first (AC-STATE-21, D41): `copy.resumed_command_note` with the
@@ -134,6 +200,14 @@ pub fn command_note(command: &str) -> String {
     note.extend(command.chars().map(|ch| if ch.is_control() { '?' } else { ch }));
     note.push_str(" ended; not re-run\x1b[39m\r\n");
     note
+}
+
+/// The line a shell shows that comes back without the agent the user had typed into it, because a tool restriction it
+/// was started with cannot be repeated: in the colours of [`command_note`].
+pub fn restriction_note(harness: &str) -> String {
+    format!(
+        "\x1b[38;2;138;138;138m{harness} was not resumed: it would come back without a tool restriction you gave it\x1b[39m\r\n"
+    )
 }
 
 /// `terminal.update` [`TerminalUpdate`] → `{}`: moves and/or renames a tab; both persist (debounced).

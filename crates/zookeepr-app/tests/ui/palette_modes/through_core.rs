@@ -81,11 +81,14 @@ fn every_palette_row_runs() {
     app.new_tab_and_run("echo ready", "ready");
     let opened: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
     let record = opened.clone();
-    let open = move |program: &str, arg: &str| {
-        record.borrow_mut().push((program.to_owned(), arg.to_owned()));
-        Ok(())
+    let desktop = file_manager::Desktop {
+        open: Box::new(move |start| {
+            record.borrow_mut().push((start.program.clone(), start.args.join("\n")));
+            Ok(())
+        }),
+        find: std::sync::Arc::new(|_| Ok(None)),
     };
-    app.driver.cx.update(|cx| file_manager::install(cx, Box::new(open)));
+    app.driver.cx.update(|cx| file_manager::install(cx, desktop));
     let folder = app.read(|r, cx| {
         let tree = r.projects().read(cx).tree();
         tree.selected().expect("the worktree").path.as_str().to_owned()

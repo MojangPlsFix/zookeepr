@@ -298,6 +298,7 @@ test-root:
 test-policy:
     {{ python }} ci/affected.py --selftest
     {{ python }} ci/target-prune.py --selftest
+    {{ python }} ci/size-check.py --selftest
     {{ python }} ci/test-policy.py --selftest
     {{ python }} ci/test-policy.py
 
@@ -853,6 +854,7 @@ ui-soft-gl *args:
 lint:
     cargo fmt --all -- --check
     {{ python }} ci/file-size-check.py
+    {{ python }} ci/owned-files-check.py
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo deny check
 
@@ -878,6 +880,7 @@ precheck:
     }
     step cargo fmt --all -- --check
     step {{ python }} ci/file-size-check.py
+    step {{ python }} ci/owned-files-check.py
     step just ac-ids
     step ci/merge-markers.sh
     step env CI_LINT_REQUIRE_ACTIONLINT=1 just ci-lint
@@ -953,6 +956,20 @@ notices-check:
         echo "THIRD-PARTY-NOTICES is stale: run \`just notices\` and commit the result" >&2
         exit 1
     fi
+
+# The size budgets of the shipped programs (ci/size-check.py, AC-BUD-16): of `files`, or of the release build of this tree.
+[group('release')]
+[unix]
+size-check *files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    files=({{ files }})
+    if ((${#files[@]} == 0)); then
+        just build-musl
+        cargo build --release --locked -p zookeepr-app
+        files=(target/x86_64-unknown-linux-musl/release/zookeepr target/release/zookeepr-app)
+    fi
+    {{ python }} ci/size-check.py "${files[@]}"
 
 # What is pinned and has a newer release, with age and kind: crates, Cargo.lock, toolchain, libraries, fonts, actions,
 # CI tools and images (ci/deps-check.py). Changes nothing; needs the network and `gh` signed in.
@@ -1140,6 +1157,7 @@ mutants-filter-check: _mutants-tools
 mutants-selftest:
     #!/usr/bin/env bash
     set -euo pipefail
+    {{ python }} ci/mutants-plan.py --selftest
     for t in ci/tests/mutants_*.sh; do
         echo "== $t"
         bash "$t"

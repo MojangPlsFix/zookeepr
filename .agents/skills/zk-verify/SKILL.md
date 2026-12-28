@@ -40,7 +40,8 @@ his focus. Start no window, console or `explorer.exe` on his by hand
 
 ## Mutation gate (D18a)
 
-- Zero missed mutants in changed code of the critical modules; `mutants-weekly.yml` judges the rest (90 %). A new module that
+- Zero missed mutants in changed code of the critical modules; `mutants-weekly.yml` judges them whole and a third of
+  the rest each week (90 %). A new module that
   deletes, writes state, speaks the protocol, resumes or guards joins the list.
 - Kill one with a fast unit test of the behaviour. Never weaken code, and never narrow `.cargo/mutants.toml` or the `mutants`
   nextest profile. `#[mutants::skip]` needs a `// mutants: <reason>` comment. Adding a new logic module's glob is expected.

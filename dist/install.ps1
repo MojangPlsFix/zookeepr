@@ -12,7 +12,7 @@
 
     The one-line install (nothing it fetches carries a Mark of the Web):
       irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
-      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.6
+      & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.7
 
     The release comes from, first match wins:
       -Archive FILE    a zookeepr-<ver>-windows-x86_64.zip, checked against SHA256SUMS (-Checksums, default: beside it)
@@ -383,7 +383,10 @@ function Invoke-Bounded([string]$File, [string[]]$Arguments, [int]$Ms, [string]$
     $psi.RedirectStandardError = $true
     $psi.RedirectStandardInput = $null -ne $Stdin
     if ($Encoding) { $psi.StandardOutputEncoding = $Encoding; $psi.EnvironmentVariables.Remove('WSL_UTF8') }
-    try { $p = [Diagnostics.Process]::Start($psi) } catch { return @{ Code = -1; Out = $_.Exception.Message } }
+    try { $p = [Diagnostics.Process]::Start($psi) } catch {
+        $why = $_.Exception.GetBaseException()
+        return @{ Code = -1; Out = $why.Message; Refused = $why.NativeErrorCode }
+    }
     $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
     if ($null -ne $Stdin) { $p.StandardInput.Write($Stdin); $p.StandardInput.Close() }
     if (-not $p.WaitForExit($Ms)) {
@@ -449,7 +452,7 @@ main() {
 # Whether $1 is a name that zookeepr gives something in one of its folders.
 ours() {
     case $1 in
-        core.json* | workspace.json* | usage.json* | agent-versions.json* | setup.json* | errors.json* | app-errors.json*) ;;
+        core.json* | workspace.json* | usage.json* | agent-versions.json* | setup.json* | errors.json* | app-errors.json* | tabs.json* | notes.json*) ;;
         ui.json* | config.toml* | core.log* | app.log* | holder.log* | core.lock | spawn.lock | errors.lock | app.lock) ;;
         harness-hooks-noticed | terminal-bin | terminal-bin.new-* | zookeepr-toast.png) ;;
         update/zookeepr-* | update/.zookeepr-update | update/SHA256SUMS | update/unpack.* | update/install.*) ;;
@@ -578,6 +581,12 @@ function Save-Options([string]$Dir, $Loc) {
     [IO.File]::WriteAllText((Join-Path $Dir $OptionsFile), $options)
 }
 
+# Whether Windows' own rules kept a program from starting: $Refused is the error of the start (a system integrity policy,
+# which is Smart App Control or App Control; or AppLocker), $Code the exit code where only a DLL of it was refused.
+function Test-Blocked([int]$Refused, [int]$Code) {
+    ($Refused -ge 4550 -and $Refused -le 4560) -or $Refused -eq 1260 -or (($Code -shr 16) -band 0xffff) -eq 0xC0E9
+}
+
 # The unpacked programs run on this system. `--version` opens no window and touches no state.
 function Assert-Runs([string]$Dir) {
     # What these children inherit: a missing DLL is an exit code, not a dialog waiting for someone.
@@ -586,8 +595,12 @@ function Assert-Runs([string]$Dir) {
         foreach ($name in 'zookeepr-app.exe', 'zookeepr.exe') {
             $r = Invoke-Bounded (Join-Path $Dir $name) @('--version') 30000
             if ($r.Code -eq 0) { continue }
+            if (Test-Blocked $r['Refused'] $r.Code) {
+                Fail ("Windows blocked ${name}, so nothing was installed or changed. Smart App Control does that, or a rule of your " +
+                    'company: they stop programs that are not signed and that Microsoft does not know, and zookeepr is not signed')
+            }
             $said = if ($r.Out) { @($r.Out -split "`r?`n")[-1] } else { 'exit code 0x{0:X8}' -f $r.Code }
-            Fail "the new version does not run on this system: ${name}: $said"
+            Fail "$(if ($Update) { 'the new version of ' })zookeepr does not run on this system: ${name}: $said"
         }
     } finally { $null = [Zookeepr.Install.Native]::SetErrorMode($mode) }
 }
@@ -795,7 +808,7 @@ function Assert-OwnDirs($Loc) {
 
 # The names zookeepr gives its files and folders below a settings or state folder (`ours` in $WslScript).
 $OwnNames = 'core.json*', 'workspace.json*', 'usage.json*', 'agent-versions.json*', 'setup.json*', 'errors.json*',
-    'app-errors.json*', 'ui.json*', 'config.toml*', 'core.log*', 'app.log*', 'holder.log*', 'core.lock', 'spawn.lock',
+    'app-errors.json*', 'tabs.json*', 'notes.json*', 'ui.json*', 'config.toml*', 'core.log*', 'app.log*', 'holder.log*', 'core.lock', 'spawn.lock',
     'errors.lock', 'app.lock', 'harness-hooks-noticed', 'terminal-bin', 'terminal-bin.new-*', 'zookeepr-toast.png',
     'update\zookeepr-*', 'update\.zookeepr-update', 'update\SHA256SUMS', 'update\unpack.*', 'update\install.*',
     'update\ready', 'update\error.txt', 'files\t_*', 'files\.staging*', 'hooks\*.json*', 'hooks\lock', 'resume\programs',
@@ -886,7 +899,26 @@ function Switch-Version($Loc, [string]$Version) {
     }
 }
 
+# Why zookeepr cannot run on Windows build $Build with a processor $Arch: what is missing and what to do; else nothing.
+# Build 19044 (21H2) is the same system as 22H2, and the long-term edition of Windows 10 ends there.
+function Get-SystemFault([int]$Build, [string]$Arch) {
+    if ($Arch -ne 'AMD64') {
+        "this computer has a processor of another kind ($Arch); zookeepr needs a 64-bit Intel or AMD one (x64); nothing was installed"
+    } elseif ($Build -lt 19044) {
+        "this Windows is too old for zookeepr (build $Build): update it to Windows 10 22H2, Windows 11 or Windows Server 2022, then run this again"
+    }
+}
+
+# Of the computer, not of this PowerShell, which may be a 32-bit or an emulated one.
+function Assert-System {
+    $machine = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+    $arch = (Get-ItemProperty -LiteralPath $machine).PROCESSOR_ARCHITECTURE
+    $fault = Get-SystemFault ([Environment]::OSVersion.Version.Build) $arch
+    if ($fault) { Fail $fault }
+}
+
 function Invoke-Install($Loc) {
+    if (-not $Update) { Assert-System }
     if (-not $Update) { Assert-NotRunning $Loc.Install }
     Assert-OwnDirs $Loc
     $parent = Split-Path -Parent $Loc.Install
@@ -909,9 +941,9 @@ function Invoke-Install($Loc) {
         if ((Test-Path -LiteralPath $Loc.Install) -and (Test-Path -LiteralPath $Loc.Previous)) {
             Remove-Tree $Loc.Previous
         }
+        # The last check, for an update while the app still runs: up to here a failure costs nothing.
+        Assert-Runs $Loc.Staging
         if ($Update) {
-            # The last check while the app still runs: up to here a failure costs nothing.
-            Assert-Runs $Loc.Staging
             Wait-AppQuit $Loc
             Assert-NotRunning $Loc.Install
         }

@@ -34,6 +34,11 @@ impl Records for Book {
         lock(&self.recs).clone()
     }
 
+    fn update_all(&self, change: &mut dyn FnMut(&mut TerminalRec) -> bool) -> Result<(), ErrorBody> {
+        lock(&self.recs).iter_mut().for_each(|rec| _ = change(rec));
+        Ok(())
+    }
+
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
         if let Some(err) = &self.refuse {
             return Err(err.clone());
@@ -54,6 +59,10 @@ impl Records for Book {
         recs.remove(at);
         lock(&self.log).push("remove".to_owned());
         Ok(())
+    }
+
+    fn close(&self, id: &TermId, _: u64) -> Result<(), ErrorBody> {
+        self.remove(id)
     }
 
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
@@ -134,6 +143,10 @@ impl Host for Events {
     fn to_apps(&self, body: &EventBody) -> bool {
         self.publish(body);
         true
+    }
+
+    fn to_current_app(&self, body: &EventBody) {
+        self.publish(body);
     }
 
     fn set_live(&self, _running: &std::sync::atomic::AtomicU32) {}
@@ -650,6 +663,7 @@ fn foreground_names_the_child_and_none_for_an_idle_shell() {
 
 fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> TerminalRec {
     TerminalRec {
+        line_unfinished: None,
         id: TermId::from_u32(id),
         worktree: EnvPath("/w".to_owned()),
         kind,

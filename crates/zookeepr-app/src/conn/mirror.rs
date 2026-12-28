@@ -28,6 +28,8 @@ pub trait ByteSource: 'static {
 pub trait InputSink: 'static {
     /// One logical input (PLAN §Protocol): a key, mouse or focus encoding, an IME commit, or a whole paste.
     fn send(&mut self, bytes: &[u8]);
+    /// The wheel as the program takes it where it does not track the mouse (arrow keys): input, but no typing.
+    fn wheel(&mut self, bytes: &[u8]);
     /// The grid the view now fits, in cells; the mirror has already been resized to it.
     fn resize(&mut self, cols: u16, rows: u16);
 }
@@ -160,6 +162,15 @@ impl InputSink for StreamSink {
         }
     }
 
+    fn wheel(&mut self, bytes: &[u8]) {
+        let port = self.0.borrow();
+        if port.open
+            && let Some((wire, stream)) = &port.wire
+        {
+            wire.wheel(*stream, bytes);
+        }
+    }
+
     fn resize(&mut self, cols: u16, rows: u16) {
         let mut port = self.0.borrow_mut();
         if !port.owner || !port.open {
@@ -274,15 +285,18 @@ mod tests {
         assert!(port.borrow().is_attached());
         let mut sink = StreamSink(port.clone());
         sink.send(b"a");
+        sink.wheel(b"w");
         port.borrow_mut().set_open(false);
         sink.send(b"b");
+        sink.wheel(b"b");
         port.borrow_mut().set_open(true);
         port.borrow_mut().detached();
         assert!(!port.borrow().is_attached());
         sink.send(b"c");
+        sink.wheel(b"c");
         let sent = frames(&rx);
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].parse_payload().unwrap(), Payload::Data(b"a"));
+        let payloads: Vec<_> = sent.iter().map(|frame| frame.parse_payload().unwrap()).collect();
+        assert_eq!(payloads, [Payload::Data(b"a"), Payload::Data(b"w")]);
     }
 
     /// Only the visible attachment resizes.

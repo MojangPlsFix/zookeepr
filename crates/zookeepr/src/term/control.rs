@@ -14,6 +14,10 @@ use zookeepr_proto::model::{EnvPath, Shown, TermId, TermState, TerminalRec};
 /// a saturated Windows 11 host was 17 ms, so 60 ms left Enter 43 ms behind the text on about one send in six.
 pub const ENTER_DELAY: Duration = Duration::from_millis(100);
 
+/// So long after an Esc a shell takes it for a key of its own at the latest: bash and zsh wait 500 ms and 400 ms in their vi
+/// modes, fish 30 ms.
+pub const KEY_WAIT: Duration = Duration::from_millis(600);
+
 /// The Enter key.
 pub const ENTER: &[u8] = b"\r";
 
@@ -23,6 +27,31 @@ pub fn send_refusal(shown: Option<Shown>, force: bool) -> Option<ErrorBody> {
         ErrorBody::new(ErrorCode::TargetBlocked, "the agent is waiting for the user's answer")
             .with_hint("pass --force to type into it anyway")
     })
+}
+
+/// A message that would be glued to the line the user is typing is not sent; `force` sends it anyway.
+pub fn held_refusal() -> ErrorBody {
+    ErrorBody::new(ErrorCode::Busy, "the user may have an unfinished line in this terminal").with_hint(
+        "nothing was sent: it waited a while for him to send or clear it, or to click that it is empty (the window \
+         says so there); tell him, or try again later",
+    )
+}
+
+/// A message that was typed into an agent's input and still stands there.
+pub fn not_taken() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::NotTaken,
+        "the agent did not take the message: it stands in its input",
+    )
+    .with_hint("do not send it again: tell the user, or look at the agent's screen (`agent output`)")
+}
+
+/// The app's message would be glued to the line the user is typing.
+pub fn typing_refusal() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Busy,
+        "You have started typing in this agent. Send or clear that first.",
+    )
 }
 
 /// `terminal.close` of an agent displaying `working` or `blocked` is refused unless `force`.
@@ -143,6 +172,7 @@ mod tests {
     fn removal_set_checks_running_agents_and_takes_every_terminal_of_the_worktree() {
         use zookeepr_proto::model::{AgentStatus, Creator, TermKind, Word};
         let rec = |id: u32, worktree: &str, state: TermState, word: Option<Word>| TerminalRec {
+            line_unfinished: None,
             id: TermId::from_u32(id),
             worktree: EnvPath(worktree.to_owned()),
             kind: TermKind::Shell,

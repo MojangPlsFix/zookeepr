@@ -14,12 +14,13 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 
 - [ ] The wave or milestone review council is finished and the release's ROADMAP items are ticked.
 - [ ] `just deps-check`, and update what it lists as outdated before the release is cut: majors with their changelogs
-      read, one commit per group, nothing under "Waiting" (younger than 7 days); say what stays and why.
+      read, one commit per group, nothing under "Waiting" (younger than 7 days). What stays gets its reason in
+      `ci/deps-held.toml`.
 - [ ] On a branch `release/<version>`: the version in `Cargo.toml` and `Cargo.lock`; then
       `python3 ci/release-changes.py collect <version> <date>` writes the `CHANGELOG.md` section from `changes/`. Write its
       `### In short` (at most six plain bullets, what the user must do first) and show it to the user.
       `ci/release-notes.sh <version>` must print the notes.
-- [ ] The website (`site/`, online with the merge to `main`): its statements, limits and pictures hold for this version, it is short and has no benchmark figure; what
+- [ ] The website (`site/`, online with the merge to `main`): its statements and pictures hold for this version, it is short and has no benchmark figure or requirement; what
       the release adds for users is on it or left out on purpose (user, 2026-12-25). Show the user the page.
 - [ ] `just lint`, `just notices-check`, `just licenses-check`, `just installers-check`, `just icons-check`.
 - [ ] Manual and `human-pending` evidence is in `docs/checklists/release-evidence.md`. Budget misses stay visible in
@@ -28,8 +29,9 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 - [ ] CI on `main` is green for the merge commit. Watch it too, not only the slow gates.
 - [ ] Then start the nightly on `main`: `gh workflow run e2e-nightly.yml --ref main`. The release reuses a run of the tagged
       commit.
-- [ ] The last Saturday's `mutants-weekly.yml` on `main` is green and at most 10 days old. If not, start it too: about two hours
-      on every hosted runner, so other CI queues behind it.
+- [ ] The last Saturday's `mutants-weekly.yml` on `main` is green, at most 10 days old and was cut into as many shards as the
+      workflow has today (the gate refuses one with fewer). If not, start it too: `gh workflow run mutants-weekly.yml --ref
+      main`, an hour and a quarter to two hours on fourteen of the twenty hosted runners.
 - [ ] Merge nothing until the tag is pushed, or tag the exact commit the nightly tested.
 - [ ] Green: tag that commit (annotated), push the tag, watch `release.yml`.
 - [ ] Verify what users get: the release is the latest, its files match `SHA256SUMS`, and both one-line install URLs
@@ -39,10 +41,10 @@ included, is published as the latest GitHub release, never as a prerelease, beca
 
 | Job | Proves |
 |---|---|
-| `linux`, `windows` | `just dist`, `just no-test-hooks`, the artifact manifest; on Windows the import check and `--smoke` |
+| `linux`, `windows` | `just dist`, `just no-test-hooks`, the size budgets (`just size-check`; over budget: find what grew, only the user raises one), the artifact manifest; on Windows the import check and `--smoke` |
 | `smoke-linux` | The package runs on Ubuntu 22.04 with the documented packages |
 | `e2e-gate` | The tagged commit's nightly jobs are green (`e2e-*`, `int-*-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`; not `flake-hunt`), and a stable tag has its WSL2 record |
-| `mutation-gate` | The last weekly mutation run (of an ancestor of the tag, at most 10 days old) or one of the tagged commit: every shard job succeeded and has a result with a good baseline, at least 90 % of mutants are caught, plus the skips check |
+| `mutation-gate` | The last weekly mutation run (of an ancestor of the tag, at most 10 days old) or one of the tagged commit: every shard job succeeded and has a good baseline and a result for each of its mutants, at least 90 % are caught of the critical modules and of the week's third of the others, plus the skips check |
 
 ## When it fails
 

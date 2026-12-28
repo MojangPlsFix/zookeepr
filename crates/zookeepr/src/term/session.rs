@@ -23,11 +23,12 @@
 //! Nothing here touches the disk: screens and scrollback live in memory only (D23).
 
 mod input;
+mod reporter;
 
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,18 +38,20 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{InputRejected, RejectReason, Scrollback};
 use zookeepr_proto::notify::Notify;
 use zookeepr_proto::picture::{PictureKey, PicturePart};
-use zookeepr_vt::{Hooks, Mode, Notification, ProgramStatus, ReportedCwd, SemanticPrompt, Terminal};
+use zookeepr_vt::{Hooks, Mode, ProgramStatus, Terminal};
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
-use super::coalesce::{self, Change, Coalescer};
+use super::coalesce::Change;
 use super::pictures::{self, Pictures};
 use super::program::Program;
+use super::signals::{Reads, Signals};
 use super::{flow, owner};
 use crate::core::holder::Replay;
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::{Held, Holders, Remote};
-use crate::pty::{self, Exit, Processes, Pty, Size, Spawn};
+use crate::pty::{self, Exit, Foreground, Processes, Pty, Size, Spawn};
 use input::{Input, Writer};
+use reporter::Reporter;
 
 /// Where a session reports what happens to it. Called from the session's PTY threads, from [`Session::input`]
 /// and from [`Session::flush`]. Calls from the reader thread ([`Sink::event`] other than from a flush, and
@@ -63,6 +66,22 @@ pub trait Sink: Send + Sync {
     fn event(&self, terminal: &TerminalId, event: VtEvent);
     /// A coalesced change is pending: call [`Session::flush`] at or after `at`. Called once per opened window.
     fn flush_at(&self, terminal: &TerminalId, at: Instant);
+    /// Whether `mark` is a shell's, not one that an agent writes for itself.
+    fn is_shells(&self, _mark: Mark) -> bool {
+        true
+    }
+    /// A piece of output was parsed: whether a prompt of the shell's stands at its end whose marks did not count.
+    fn prompt_stands(&self) -> bool {
+        false
+    }
+    /// The daemon's wall clock, which the user's line and a shell's prompt are timed by; the system's where there is
+    /// no daemon.
+    fn now_ms(&self) -> u64 {
+        crate::ipc::clock::real_wall_ms()
+    }
+    /// Something a wait looks for changed ([`Signals`]). Called only while someone waits; from the reader thread it
+    /// holds the VT.
+    fn changed(&self) {}
 }
 
 /// What a terminal's VT reports, in the order it was parsed (coalesced fields when their window ends).
@@ -80,6 +99,8 @@ pub enum VtEvent {
     Activity,
     /// An OSC 7501 program-status report (only with a `program_status` hook, which also answers the probe).
     Status(ProgramStatus<'static>),
+    /// Text a program put on the clipboard (OSC 52). At once after a quiet spell, else ≤ 4 Hz.
+    Clipboard(String),
 }
 
 /// One OSC 133 shell-integration mark.
@@ -136,25 +157,6 @@ pub struct Session {
 struct Parts {
     shared: Arc<Shared>,
     reporter: Arc<Reporter>,
-}
-
-/// Turns VT reports into sink events. Owned by the VT's hooks and the session, never by [`Shared`] (whose VT owns
-/// the hooks), so there is no reference cycle.
-struct Reporter {
-    terminal: TerminalId,
-    sink: Arc<dyn Sink>,
-    clock: Arc<dyn Clock>,
-    state: Mutex<Reported>,
-    /// A replay of output that was answered long ago: query replies are dropped and only the title and cwd are
-    /// reported.
-    quiet: Arc<AtomicBool>,
-}
-
-#[derive(Default)]
-struct Reported {
-    coalescer: Coalescer,
-    /// The latest reported cwd (also while its coalesced event is pending); `None` until a report or after a reset.
-    cwd: Option<String>,
 }
 
 struct Shared {
@@ -254,9 +256,19 @@ impl Session {
         safe_mode: bool,
     ) -> io::Result<Session> {
         let replay = held.replay(safe_mode);
+        let screen = (held.screen.as_ref()).filter(|_| matches!(replay, Replay::Exact { .. } | Replay::Gap));
+        // A screen is painted at the size it had. The core that handed it over may have resized the program since
+        // (alpha 6 does): painted at another size it would overwrite history, so the resize comes after.
+        let painted = screen
+            .filter(|screen| screen.cols > 0 && screen.rows > 0)
+            .map_or(held.size, |screen| Size {
+                cols: screen.cols,
+                rows: screen.rows,
+                ..held.size
+            });
         let parts = Parts::new(
             terminal,
-            held.size,
+            painted,
             scrollback,
             hooks,
             sink,
@@ -265,17 +277,26 @@ impl Session {
         )?;
         let (mut output, exited, writer) = parts.callbacks();
         quiet.store(true, Ordering::Release);
+        if let Some(screen) = screen {
+            let mut vt = parts.shared.vt();
+            parts.shared.pictures().take_over(&mut vt, &screen.paint);
+            let Size { cols, rows, cell } = held.size;
+            if painted != held.size {
+                vt.resize(cols, rows, cell.0.into(), cell.1.into())
+                    .map_err(io::Error::other)?;
+            }
+        }
         match replay {
             Replay::Exact { from } => {
-                if let Some(screen) = &held.screen {
-                    let mut vt = parts.shared.vt();
-                    parts.shared.pictures().take_over(&mut vt, &screen.paint);
-                }
                 // Output after the handed-over screen was never parsed: its replies and reports are due now.
                 quiet.store(false, Ordering::Release);
                 output(held.tail.get(from..).unwrap_or_default());
             }
-            Replay::Inexact => {
+            Replay::Gap | Replay::Inexact => {
+                if replay == Replay::Gap {
+                    // Whatever the screen ended in, its end is lost.
+                    output(b"\x18\r\n");
+                }
                 if held.raw_offset > 0 && pictures::starts_inside(&held.tail) {
                     // The rest of a picture is no text: a string nobody reads takes it.
                     output(b"\x1b_-");
@@ -351,6 +372,7 @@ impl Parts {
             clock,
             state: Mutex::default(),
             quiet: Arc::clone(&quiet),
+            signals: Arc::default(),
         });
         let reply: Reply = Arc::new({
             let input = Arc::clone(&input);
@@ -409,11 +431,12 @@ impl Parts {
                 holders,
                 &self.reporter.terminal.to_string(),
                 spec,
+                note.is_some(),
                 output,
                 exited,
                 writer,
             )?),
-            None => Program::Local(Pty::spawn(spec, output, exited, writer)?),
+            None => Program::Local(Pty::spawn_at(spec, note.is_some(), output, exited, writer)?),
         };
         Ok(self.session(program))
     }
@@ -440,6 +463,9 @@ impl Parts {
                 // Still under the VT lock: whoever sees the chunk on screen also sees its `activity` decision.
                 reporter.output();
                 shared.streams().output(&vt, bytes);
+                if reporter.signals.output(&vt, bytes, reporter.sink.now_ms()) {
+                    reporter.sink.changed();
+                }
             }
         };
         let exited = {
@@ -454,6 +480,8 @@ impl Parts {
                     shared.lost.load(Ordering::Acquire),
                     shared.killed.load(Ordering::Acquire),
                 );
+                reporter.signals.lock().exit = Some(exit);
+                reporter.poke();
                 // The sink first: a client that sees the streams' CLOSE also sees the ended record.
                 reporter.sink.exited(&reporter.terminal, exit);
                 let vt = shared.vt();
@@ -510,15 +538,64 @@ impl Session {
         self.shared.input.admit_then(bytes, tail.to_vec(), delay)
     }
 
+    /// Each of `parts` once `delay` has passed since the one before it was written, as one input
+    /// ([`Session::send_then`]).
+    pub fn send_parts(&self, parts: Vec<Vec<u8>>, delay: Duration) -> Result<(), RejectReason> {
+        self.shared.input.admit_parts(parts, delay)
+    }
+
+    /// The user's line, the commands and the end of this terminal.
+    pub fn signals(&self) -> &Arc<Signals> {
+        &self.reporter.signals
+    }
+
+    /// Wakes the waits after a change to [`Session::signals`].
+    pub fn poke(&self) {
+        self.reporter.poke();
+    }
+
     /// Raw input from attach stream `stream` (one `DATA` frame): admitted whole, or refused whole with an
-    /// `input_rejected` event to the sink.
-    pub fn input(&self, stream: u32, bytes: Vec<u8>) -> Result<(), RejectReason> {
-        let len = bytes.len() as u64;
-        self.send(bytes).inspect_err(|&reason| {
+    /// `input_rejected` event to the sink. It is the user typing: any key of his begins a line, unless he only answers
+    /// a question of the agent (`answering`). `reads`: who gets it.
+    pub fn input(&self, stream: u32, bytes: Vec<u8>, reads: Reads, answering: bool) -> Result<(), RejectReason> {
+        let signals = &self.reporter.signals;
+        let now = self.reporter.sink.now_ms();
+        let (typed, begun) = {
+            let state = signals.lock();
+            (state.line.read(&bytes), state.line.begun())
+        };
+        let counts = begun || !answering;
+        // Where a line begins, the screen shows its prompt. The VT is locked before the state.
+        let vt = (typed.any() && counts && !begun).then(|| self.vt());
+        // Held over the admission: a message goes in before these keys or waits for what they leave.
+        let mut state = signals.lock();
+        state.reads(reads);
+        state.commands.settle(now);
+        let len = bytes.len();
+        let admitted = self.send(bytes);
+        if admitted.is_ok() && counts {
+            if let Some(text) = typed.sent {
+                state.commands.submitted(now, text);
+            }
+            state.typed(typed, vt.as_deref(), now);
+        }
+        drop(state);
+        drop(vt);
+        self.told(stream, len, admitted)
+    }
+
+    /// Bytes for the program that are no typing of the user's.
+    pub fn wheel(&self, stream: u32, bytes: Vec<u8>) -> Result<(), RejectReason> {
+        self.told(stream, bytes.len(), self.send(bytes))
+    }
+
+    /// Reports a refused raw input of `len` bytes.
+    fn told(&self, stream: u32, len: usize, admitted: Result<(), RejectReason>) -> Result<(), RejectReason> {
+        admitted.inspect_err(|&reason| {
             self.reporter.sink.input_rejected(InputRejected {
                 terminal: self.terminal().clone(),
                 stream,
-                bytes: len,
+                bytes: len as u64,
                 reason,
             });
         })
@@ -527,14 +604,23 @@ impl Session {
     /// Emits the coalesced changes due at `now` (title before cwd). Called at the times [`Sink::flush_at`] asked
     /// for; an early call emits nothing.
     pub fn flush(&self, now: Instant) {
-        let changes = self.reporter.lock().coalescer.flush(now);
+        let (changes, next) = {
+            let mut state = self.reporter.lock();
+            // A flush before anything is due asks for nothing again: the time asked for still stands.
+            let due = state.coalescer.deadline().is_some_and(|due| due <= now);
+            let changes = state.coalescer.flush(now);
+            (changes, state.coalescer.deadline().filter(|_| due))
+        };
         for change in changes {
             let event = match change {
                 Change::Title(title) => VtEvent::Title(title),
                 Change::Cwd(cwd) => VtEvent::Cwd(cwd),
+                Change::Clipboard(text) => VtEvent::Clipboard(text),
             };
             self.reporter.emit(event);
         }
+        // What waits for a later time than this one is asked for again: the sink keeps one time a terminal.
+        self.reporter.schedule(next);
     }
 
     /// The working directory: the last one the shell reported, else the foreground process's, read from
@@ -556,6 +642,16 @@ impl Session {
         }
         let front = self.program.foreground(proc, seen).ok()?;
         (front.pid != self.pid()).then_some(front.comm)
+    }
+
+    /// The program in front with its command line, read now: what a program typed into this shell runs as. `None` while
+    /// the terminal's own program is in front, after it exited, or when the process cannot be read.
+    pub fn front(&self, proc: &Path) -> Option<Foreground> {
+        if self.exit().is_some() {
+            return None;
+        }
+        let front = self.program.foreground(proc, &Processes::default()).ok()?;
+        (front.pid != self.pid()).then_some(front)
     }
 
     /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits. Its attach streams close
@@ -695,95 +791,3 @@ impl Shared {
         self.streams().written(&vt, key, seq);
     }
 }
-
-impl Reporter {
-    fn lock(&self) -> MutexGuard<'_, Reported> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// `hooks` with the reporting hooks set to this reporter.
-    fn hooks(self: &Arc<Reporter>, hooks: Hooks) -> Hooks {
-        let this = Arc::clone(self);
-        let title = move |title: &str| {
-            let due = this.lock().coalescer.title(title, this.clock.now());
-            this.schedule(due);
-        };
-        let this = Arc::clone(self);
-        let cwd = move |cwd: ReportedCwd| this.cwd(cwd);
-        let this = Arc::clone(self);
-        let mark = move |mark: SemanticPrompt<'_>| this.emit(VtEvent::Mark(Mark::from(mark)));
-        let this = Arc::clone(self);
-        let notify = move |note: Notification<'_>| {
-            this.emit(VtEvent::Notify(Notify {
-                terminal: Some(this.terminal.clone()),
-                title: (!note.title.is_empty()).then(|| note.title.into_owned()),
-                body: note.body.into_owned(),
-            }));
-        };
-        let this = Arc::clone(self);
-        let reset = move || {
-            let now = this.clock.now();
-            let due = {
-                let mut state = this.lock();
-                state.cwd = None;
-                state.coalescer.title("", now)
-            };
-            this.schedule(due);
-        };
-        hooks
-            .on_title(title)
-            .on_cwd(cwd)
-            .on_semantic_prompt(mark)
-            .on_notification(notify)
-            .on_reset(reset)
-    }
-
-    fn cwd(&self, cwd: ReportedCwd) {
-        if !coalesce::is_local_host(cwd.host.as_deref(), &HOSTNAME) {
-            return;
-        }
-        let now = self.clock.now();
-        let due = {
-            let mut state = self.lock();
-            let due = state.coalescer.cwd(&cwd.path, now);
-            state.cwd = Some(cwd.path);
-            due
-        };
-        self.schedule(due);
-    }
-
-    fn output(&self) {
-        let now = self.clock.now();
-        if self.lock().coalescer.output(now) {
-            self.emit(VtEvent::Activity);
-        }
-    }
-
-    fn schedule(&self, due: Option<Instant>) {
-        if let Some(at) = due {
-            self.sink.flush_at(&self.terminal, at);
-        }
-    }
-
-    fn emit(&self, event: VtEvent) {
-        if self.quiet.load(Ordering::Acquire) && !matches!(event, VtEvent::Title(_) | VtEvent::Cwd(_)) {
-            return;
-        }
-        self.sink.event(&self.terminal, event);
-    }
-}
-
-impl From<SemanticPrompt<'_>> for Mark {
-    fn from(mark: SemanticPrompt<'_>) -> Mark {
-        match mark {
-            SemanticPrompt::PromptStart(_) => Mark::PromptStart,
-            SemanticPrompt::InputStart => Mark::InputStart,
-            SemanticPrompt::OutputStart { .. } => Mark::OutputStart,
-            SemanticPrompt::CommandEnd { exit_code } => Mark::CommandEnd { exit_code },
-        }
-    }
-}
-
-/// This machine's name, for telling local OSC 7 reports from remote ones; empty when unreadable (then only
-/// host-less and `localhost` reports count).
-static HOSTNAME: LazyLock<String> = LazyLock::new(crate::pty::hostname);

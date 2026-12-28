@@ -3,6 +3,7 @@
 //! Images: it attaches a pasted image path (its drag-and-drop) and reads the clipboard only on `Ctrl+V` (Linux,
 //! WSL) or `Alt+V` (Windows, WSL), where WSL's BMP clipboard image fails (anthropics/claude-code#61609).
 
+use crate::term::look::{Around, Look};
 use std::path::{Path, PathBuf};
 
 use zookeepr_proto::skill::SkillTarget;
@@ -12,6 +13,7 @@ use super::{
     words,
 };
 use crate::agent::hooks::Roots;
+use crate::agent::options::Arg;
 
 /// `--settings <json>`: the M4 statusline injection slot (D48).
 const SETTINGS: &str = "--settings";
@@ -20,6 +22,8 @@ const PROJECT_MAX: usize = 200;
 
 pub(super) const SPEC: Spec = Spec {
     key: "claude",
+    composer: Some(composer),
+    zones: None,
     name: "Claude Code",
     app_ids: &["claude-code"],
     min_versions: &[Version(2, 1, 295)],
@@ -50,6 +54,52 @@ pub(super) const SPEC: Spec = Spec {
         ],
     }),
     hook: Some((Hook::SettingsJson, hook_dir)),
+    packages: &["@anthropic-ai/claude-code"],
+    options: &[
+        ("--model", Arg::Name),
+        ("--fallback-model", Arg::Name),
+        ("--agent", Arg::Name),
+        ("--effort", Arg::Word),
+        ("--permission-mode", Arg::Word),
+        ("--dangerously-skip-permissions", Arg::Switch),
+        ("--allow-dangerously-skip-permissions", Arg::Switch),
+        ("--restricted", Arg::Switch),
+        ("--strict-mcp-config", Arg::Switch),
+        ("--safe-mode", Arg::Switch),
+        ("--disable-slash-commands", Arg::Switch),
+        ("--no-chrome", Arg::Switch),
+        ("--bare", Arg::Switch),
+        ("--add-dir", Arg::Folders),
+        ("--disallowedTools", Arg::Names),
+        ("--disallowed-tools", Arg::Names),
+        ("--tools", Arg::Names),
+        ("--append-system-prompt", Arg::Skipped),
+        ("--system-prompt", Arg::Skipped),
+        ("--system-prompt-snapshot", Arg::Skipped),
+        ("--settings", Arg::Name),
+        ("--setting-sources", Arg::Name),
+        ("--session-id", Arg::Skipped),
+        ("-n", Arg::Skipped),
+        ("--name", Arg::Skipped),
+        ("--agents", Arg::Skipped),
+        ("--betas", Arg::Skipped),
+        ("--mcp-config", Arg::Skipped),
+        ("--allowedTools", Arg::Skipped),
+        ("--allowed-tools", Arg::Skipped),
+        ("--plugin-dir", Arg::Skipped),
+        ("--plugin-url", Arg::Skipped),
+        ("--json-schema", Arg::Skipped),
+        ("--input-format", Arg::Skipped),
+        ("--output-format", Arg::Skipped),
+        ("--max-budget-usd", Arg::Skipped),
+        ("--debug-file", Arg::Skipped),
+        ("--permission-prompt-tool", Arg::Skipped),
+        ("--permission-prompts", Arg::Skipped),
+        ("--file", Arg::Skipped),
+        ("--environment", Arg::Skipped),
+        ("--autocompact", Arg::Skipped),
+        ("--remote-control-session-name-prefix", Arg::Skipped),
+    ],
     skill: SkillTarget::Claude,
     parent_session_env: None,
     statusline: true,
@@ -95,6 +145,17 @@ pub(super) const SPEC: Spec = Spec {
         argv: &["update"],
     }),
 };
+
+/// Between two rules, behind its prompt: tried with 2.1.358. `!` puts it into another mode with another prompt.
+fn composer(around: &Around) -> Look {
+    if around.before == "❯ " && around.ruled() && (around.rest.is_empty() || around.hint()) {
+        Look::Empty
+    } else if around.framed() {
+        Look::Text
+    } else {
+        Look::Unknown
+    }
+}
 
 /// `claude update` follows `autoUpdatesChannel` (default `latest`): the native installer from its own release server,
 /// an npm install from the package's dist-tags.

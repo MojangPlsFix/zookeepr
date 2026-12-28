@@ -196,6 +196,7 @@ fn each_server_asks_on_its_own_page() {
     let of_build = build.ask("dev@build's password: ");
     wait_title(&mut app, "Build box asks:");
     app.driver.type_text("half");
+    app.driver.advance(std::time::Duration::from_secs(2));
     select(&mut app, OTHER);
     wait_title(&mut app, "Other asks:");
     app.driver.type_text("123456").keys("enter");
@@ -204,6 +205,7 @@ fn each_server_asks_on_its_own_page() {
         sheet(&mut app).is_none(),
         "the other server's question is not shown here"
     );
+    app.driver.advance(std::time::Duration::from_secs(2));
     select(&mut app, BUILD);
     wait_title(&mut app, "Build box asks:");
     app.driver.type_text("whole").keys("enter");
@@ -228,11 +230,12 @@ fn nothing_a_server_sends_touches_the_question() {
     });
     let tab = app.read(|r, _| r.active_tab().map(str::to_owned));
     let job = Job::start(&mut app, 0);
+    app.driver.advance(std::time::Duration::from_secs(2));
     let caller = job.ask("dev@build's password: ");
     wait_title(&mut app, "Build box asks:");
     app.driver.type_text("half");
     let work = crate::conn::add_work_project(&core.env());
-    let asked = core.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]);
+    let asked = app.cli(&core, &["terminal", "new", "--focus", "--cwd", &work]);
     let other = asked["id"].as_str().expect("an id").to_owned();
     app.wait("the mark", |a| a.read(|r, _| r.is_marked(0, &other)));
     let round = json!([{"harness": "claude", "round": 1, "name": "Claude Code", "phase": "asking", "sessions": 1}]);
@@ -250,6 +253,58 @@ fn nothing_a_server_sends_touches_the_question() {
     assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), tab);
     app.driver.type_text(" more").keys("enter");
     assert_eq!(got(caller), (Some(0), "half more\n".into()));
+    job.end(&mut app);
+}
+
+/// A question that opens by itself waits until he does not type, and then takes what he types.
+#[test]
+fn a_question_waits_for_the_end_of_a_sentence() {
+    let home = Home::new();
+    let mut core = Home::beside(&home);
+    let mut app = App::open_envs(vec![core.spec_as(BUILD, "Build box"), home.spec()], None);
+    app.connected(&mut core);
+    app.new_tab_and_run("echo mine", "mine");
+    let job = Job::start(&mut app, 0);
+    app.driver.type_text("echo se");
+    let caller = job.ask("dev@build's password: ");
+    app.wait("the question to be known", |a| a.read(|r, _| r.is_asked()));
+    app.driver.type_text("cond");
+    assert_eq!(title(&mut app), None);
+    app.driver.advance(std::time::Duration::from_millis(1_100));
+    wait_title(&mut app, "Build box asks:");
+    app.driver.type_text("right").keys("enter");
+    assert_eq!(got(caller), (Some(0), "right\n".into()));
+    app.wait("the whole word", |a| {
+        a.screen().is_some_and(|s| s.contains("echo second"))
+    });
+    job.end(&mut app);
+}
+
+/// Nor does anything on this computer: a command with `--focus` leaves the password where it is typed, and only marks
+/// its tab.
+#[test]
+fn a_command_takes_no_key_of_a_password() {
+    let home = Home::new();
+    let mut core = Home::beside(&home);
+    let mut app = App::open_envs(vec![core.spec_as("native", "Here"), server(BUILD, "Build box")], None);
+    app.connected(&mut core);
+    app.new_tab_and_run("echo mine", "mine");
+    let tab = app.read(|r, _| r.active_tab().map(str::to_owned));
+    app.driver.advance(std::time::Duration::from_secs(2));
+    let job = Job::start(&mut app, 0);
+    let caller = job.ask("dev@build's password: ");
+    app.wait("the question", |a| title(a).is_some());
+    app.driver.type_text("hun");
+    let work = crate::conn::add_work_project(&core.env());
+    let made = app.cli(&core, &["terminal", "new", "--focus", "--cwd", &work]);
+    let other = made["id"].as_str().expect("an id").to_owned();
+    app.wait("the mark", |a| a.read(|r, _| r.is_marked(0, &other)));
+    app.driver.type_text("ter").advance(std::time::Duration::from_secs(2));
+    assert!(title(&mut app).is_some());
+    app.driver.type_text("2").keys("enter");
+    assert_eq!(got(caller), (Some(0), "hunter2\n".into()));
+    assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), tab);
+    assert!(!app.screen().expect("the shell").contains("ter"));
     job.end(&mut app);
 }
 

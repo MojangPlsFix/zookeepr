@@ -78,7 +78,10 @@ mod apply;
 mod ask;
 /// The cores' updates, batch by batch, and what of them is drawn.
 mod batch;
+/// Opening a closed tab again.
+mod closed;
 mod commands;
+mod comment_actions;
 /// The banner about problems in `config.toml` (AC-CONFIG-01).
 mod config;
 /// WSL distros installed or unregistered while the app runs (D37).
@@ -92,8 +95,13 @@ mod env_edit;
 mod envs;
 /// The kept errors: the count at the gear and the list.
 mod errors;
+mod file_actions;
+/// "Files and changes": the sidebar and the page of its tab.
+mod files;
 mod flows;
 mod focus;
+mod front;
+mod held_note;
 mod keyboard;
 mod keys;
 mod layout;
@@ -108,6 +116,7 @@ mod render;
 mod search;
 mod send;
 /// Linux servers over SSH: their dialog and what it does.
+mod server_remove;
 mod servers;
 mod session;
 /// The settings page (AC-CONFIG-07).
@@ -194,6 +203,8 @@ pub const PROJECT_REMOVE: &str = "project.remove";
 /// Tab and settings actions the root runs once connected.
 const TAB_NEW: &str = "tab.new";
 const TAB_CLOSE: &str = "tab.close";
+const TAB_REOPEN: &str = "tab.reopen";
+const TAB_CLOSED: &str = "tab.closed";
 const TAB_NEXT: &str = "tab.next";
 const TAB_PREV: &str = "tab.prev";
 const TAB_RENAME: &str = "tab.rename";
@@ -332,6 +343,8 @@ struct Session {
     activations: u64,
     /// `Quit zookeepr` was chosen and nothing is stopped yet.
     asking: Option<quit_stop::Asking>,
+    /// The environment whose core is to start again from this desktop (`vm/network_login.rs`), and whether it told what runs.
+    restarting: Option<(String, bool)>,
     /// The stop of `Quit zookeepr` runs: no reconnects; the app exits once every core answered.
     quit: Option<QuitStop>,
     /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.
@@ -447,6 +460,10 @@ pub struct RootView {
     servers: servers::Servers,
     /// What terminals asked of the app and wait for.
     app_asks: app_asks::AppAsks,
+    /// The sidebar "Files and changes" and its tab.
+    files: files::FilesUi,
+    /// The button of the note about waiting messages (`held_note`), and since when it is that one.
+    held: Cell<Option<(String, u64)>>,
     /// The open settings page, in the terminal's place.
     settings: Option<settings::OpenSettings>,
     /// The category the settings page last showed.
@@ -500,6 +517,8 @@ pub struct RootView {
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::remove::Notice>,
+    /// What comes to the front, and whether by him.
+    front: front::Front,
     /// What agents did to the servers, the oldest first, until the user dismisses each: shown when `notice` is empty.
     agent_notices: Vec<crate::vm::remove::Notice>,
     /// The notice that goes by itself, and the timer that ends it, while it shows.

@@ -365,6 +365,7 @@ fn visible_only_on_selected_env() {
         focused: true,
         selected_env: "wsl:B",
         selected_project: Some("p_1"),
+        selected_worktree: Some("w_1"),
         visible_terminal: Some("t_1"),
     };
     let b = view_for("wsl:B", &input);
@@ -374,6 +375,7 @@ fn visible_only_on_selected_env() {
             visible: true,
             focused: true,
             selected_project: Some("p_1".into()),
+            selected_worktree: Some("w_1".into()),
             visible_terminal: Some("t_1".into()),
         }
     );
@@ -393,6 +395,7 @@ fn ac_tabs_18_done_clears_only_with_tab_and_window_focused() {
         focused: true,
         selected_env: "wsl:Ubuntu",
         selected_project: Some("p_1"),
+        selected_worktree: Some("w_1"),
         visible_terminal: Some("t_done"),
     };
     assert!(

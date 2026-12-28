@@ -1,12 +1,14 @@
 //! What an update of a core does ([`RootView::apply`]), with and without a window. Every kind stands there by name, so one
 //! that is new does not compile until it is decided what it does in the tray.
 
-use gpui::{Context, Window};
+use gpui::{ClipboardItem, Context, Window};
 
 use super::batch::Changes;
 use super::focus::Focus;
 use super::{RootView, Update};
 use crate::ui::pictures::Ask;
+use crate::ui::window::AppConfig;
+use crate::vm::trust::is_server;
 
 impl RootView {
     /// Applies `update` of environment `env`; `window` is `None` while the app is in the tray only.
@@ -25,6 +27,12 @@ impl RootView {
                 self.versions_changed(env, cx);
                 self.refresh_tray(&self.sessions_now(cx), cx);
             }
+            // With no notice: a program that copies does so all the time.
+            Update::Clipboard(text) => {
+                if AppConfig::get(cx).config().terminal.takes_clipboard(&text) && !self.servers.holds_clipboard() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
             // OS notifications (M3.U9); the attention badges follow the status records instead. Tray-only nothing is
             // watched: every toast the vm allows is raised (AC-NOTIF-08).
             update @ (Update::Notify(_) | Update::Attention(_)) => {
@@ -38,6 +46,9 @@ impl RootView {
                     s.mirrors.picture(env, key, part.as_ref(), cx);
                 }
             }
+            Update::Comments(worktree) => self.comments_changed(env, &worktree, cx),
+            // The sidebar asks with a window; it asks again when one is shown.
+            Update::Files { ask, result } => self.files_answered(env, ask, result, cx),
             // An upload goes on and ends without a window too.
             Update::PartPut { terminal, result } => self.part_put(env, &terminal, result, cx),
             Update::Terminals | Update::Projects => {
@@ -61,8 +72,18 @@ impl RootView {
                 None => {}
             },
             // What it names is shown once the window it asks for is bound.
-            Update::Activate(target) => self.focus_asked(Focus::activate(env, target), window, cx),
-            Update::FocusRequested(target) => self.focus_asked(Focus::requested(env, target), window, cx),
+            Update::Activate(target) => {
+                let focus = Focus::activate(env, target);
+                // The user started the app again; a server only says so.
+                if self.session.as_ref().is_some_and(|s| is_server(&s.envs[env].spec.id)) {
+                    self.focus_asked(focus, window, cx);
+                } else {
+                    self.started_again(focus, window, cx);
+                }
+            }
+            Update::FocusRequested(target) => {
+                self.focus_asked(Focus::requested(env, target), window, cx);
+            }
             update @ (Update::WorktreeCreated { .. }
             | Update::WorktreeCreateFailed { .. }
             | Update::WorktreeRemoved { .. }
@@ -90,6 +111,7 @@ impl RootView {
             | Update::CloseChecked(_)
             | Update::CloseRefused(_)
             | Update::Refused(_)
+            | Update::ClosedTabs(_)
             | Update::FilePut { .. }) => {
                 if let Some(window) = window {
                     self.apply_shown(env, update, window, cx);
@@ -134,6 +156,9 @@ impl RootView {
     /// Environment `env`'s link ended; the mirrors of the hidden tabs `freed` go.
     fn link_lost(&mut self, env: usize, freed: &[String], mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.sending_lost(env, cx);
+        let Some(s) = self.session.as_mut() else { return };
+        let id = s.envs[env].spec.id.clone();
+        self.files.hub.update(cx, |hub, cx| hub.lost(&id, cx));
         let Some(s) = self.session.as_mut() else { return };
         s.mirrors.drop_ids(freed);
         s.mirrors.pictures_lost(env, cx);
@@ -210,6 +235,7 @@ impl RootView {
             }
             Update::TerminalCreated { request, terminal } => {
                 // The pending tab becomes the terminal's: its view, focus and held keys stay.
+                let mut reopened = None;
                 if let Some(pending) = s.pending.take(env, request) {
                     // Start fresh: the failed tab it replaces goes now that the new agent exists.
                     if let Some(old) = pending.replaces.as_deref()
@@ -218,11 +244,22 @@ impl RootView {
                         s.envs[env].close_terminal(old);
                     }
                     s.mirrors.rename(&pending.key, &terminal);
-                    if s.active.as_deref() == Some(pending.key.as_str()) {
+                    let looking = s.active.as_deref() == Some(pending.key.as_str());
+                    if looking {
                         s.active = Some(terminal.clone());
                     }
+                    reopened = pending.reopen.then_some(looking);
                 }
-                if selected {
+                // A reopened tab may belong to another worktree: that one shows, unless the user has moved on.
+                if let Some(looking) = reopened {
+                    if looking
+                        && selected
+                        && let Ok(id) = terminal.parse()
+                    {
+                        self.show_focus(Focus::tab(env, id), window, cx);
+                    }
+                    self.refresh_tabs(window, cx);
+                } else if selected {
                     self.show_tab(Some(terminal), window, cx);
                     self.refresh_tabs(window, cx);
                 }
@@ -231,9 +268,17 @@ impl RootView {
                 if let Some(pending) = s.pending.take(env, request) {
                     // The notice belongs to the selected environment (cleared when another is selected).
                     if selected {
-                        self.notice = Some(crate::vm::remove::spawn_failed(pending.agent, &message));
+                        self.notice = Some(match pending.reopen {
+                            true => crate::vm::closed_tabs::refused(&message),
+                            false => crate::vm::remove::spawn_failed(pending.agent, &message),
+                        });
                     }
                     self.drop_pending(vec![pending], window, cx);
+                }
+            }
+            Update::ClosedTabs(tabs) => {
+                if selected {
+                    self.show_closed(&tabs, window, cx);
                 }
             }
             Update::ProjectAdded(id) => {

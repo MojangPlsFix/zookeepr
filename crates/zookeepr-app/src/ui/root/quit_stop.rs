@@ -22,17 +22,21 @@ pub(super) enum Asking {
     Window,
 }
 
+fn program_facts(conn: &EnvConn) -> Env<'_> {
+    Env {
+        programs: conn.programs(),
+        resumes: conn.resumes_stopped(),
+        tells_jobs: conn.tells_jobs(),
+    }
+}
+
 /// What quitting would end now.
 fn stake(s: &Session, cx: &gpui::App) -> Stake {
     let rail = &s.rail.read(cx).model().envs;
     let conn = |env: &EnvButton| s.envs.iter().find(|conn| conn.spec.id == env.id);
     let (servers, own): (Vec<_>, Vec<_>) = rail.iter().partition(|env| is_server(&env.id));
     let connected = own.iter().filter(|env| env.state == EnvState::Connected);
-    let connected = connected.filter_map(|env| conn(env)).map(|conn| Env {
-        programs: conn.programs(),
-        resumes: conn.resumes_stopped(),
-        tells_jobs: conn.tells_jobs(),
-    });
+    let connected = connected.filter_map(|env| conn(env)).map(program_facts);
     // The rail has no entry before the first environment told anything.
     let starting = rail.is_empty() || own.iter().any(|env| env.state == EnvState::Starting);
     let busy = |env: &&EnvButton| conn(env).is_some_and(|conn| conn.terminals.iter().any(|t| t.running));
@@ -40,6 +44,11 @@ fn stake(s: &Session, cx: &gpui::App) -> Stake {
 }
 
 impl RootView {
+    /// `Quit zookeepr` was chosen and its question is not up yet: it reads which programs run.
+    pub fn quit_reading(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.asking.is_some())
+    }
+
     /// The palette's `core.stop` and the tray's item, with or without a window: quits, after the question about what would
     /// be lost when something is.
     pub fn quit(&mut self, cx: &mut Context<Self>) {
@@ -78,6 +87,10 @@ impl RootView {
     pub(super) fn quit_checked(&mut self, env: usize, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let id = s.envs[env].spec.id.clone();
+        if let Some((_, told)) = s.restarting.as_mut().filter(|(asked, _)| *asked == id) {
+            *told = true;
+            cx.notify();
+        }
         if let Some(Asking::Reads(reads, _)) = &mut s.asking {
             reads.done(&id);
             if reads.is_done() {
@@ -102,6 +115,9 @@ impl RootView {
     /// After every change of the root: opens the question that waits for a window.
     pub(super) fn follow_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
+        if let Some((id, _)) = s.restarting.take_if(|(_, told)| *told) {
+            return self.judge_restart(&id, window, cx);
+        }
         if !matches!(s.asking, Some(Asking::Window)) {
             return;
         }
@@ -118,6 +134,30 @@ impl RootView {
             .env_at(id)
             .and_then(|at| Some(self.session.as_ref()?.envs[at].spec.name.clone()));
         named.unwrap_or_else(|| id.to_owned())
+    }
+
+    /// The banner's "Restart it here" (`vm/network_login.rs`): the core tells first which programs run.
+    pub(super) fn ask_restart_here(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let conn = &mut s.envs[s.selected];
+        if s.asking.is_none() && conn.check_quit() {
+            s.restarting = Some((conn.spec.id.clone(), false));
+        }
+        cx.notify();
+    }
+
+    /// The core told what runs: it starts again at once when all of it comes back as it was, else after the question.
+    fn judge_restart(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(at) = s.envs.iter().position(|conn| conn.spec.id == id) else {
+            return;
+        };
+        let stake = Stake::of([program_facts(&s.envs[at])], false);
+        if stake.is_nothing() {
+            s.envs[at].restart_here();
+        } else if at == s.selected {
+            self.open_dialog(quit_stop::restart_dialog(&stake), window, cx);
+        }
     }
 
     /// Whether the open dialog is the question of `Quit zookeepr`.

@@ -120,13 +120,16 @@ pub fn command(script: &str) -> String {
 }
 
 /// What the server says when the script did not arrive as it was sent.
-const NOT_WHOLE: &str = "The script of zookeepr did not arrive whole. A login script there may read standard input.";
+pub(super) const NOT_WHOLE: &str =
+    "The script of zookeepr did not arrive whole. A login script there may read standard input.";
 
 /// An answer of the script.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     /// The program is there and becomes the bridge now.
     Ready { key: String, root: String },
+    /// The login has administrator rights on Windows; another answer follows.
+    Administrator,
     /// The script takes the program.
     Missing,
     /// The program that was sent is in place, and becomes the bridge now.
@@ -195,15 +198,21 @@ impl Listener {
     }
 }
 
+/// Whether `path` is a whole one, on Linux (`/…`) or on Windows (`C:\…`).
+fn is_full_path(path: &str) -> bool {
+    path.starts_with('/') || matches!(path.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
 fn answer(line: &str) -> Answer {
     let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
     let place = || {
         let (key, root) = rest.split_once(' ')?;
-        root.starts_with('/').then(|| (key.to_owned(), root.to_owned()))
+        is_full_path(root).then(|| (key.to_owned(), root.to_owned()))
     };
     match (word, place()) {
         ("ready", Some((key, root))) => Answer::Ready { key, root },
         ("installed", Some((key, root))) => Answer::Installed { key, root },
+        ("administrator", _) => Answer::Administrator,
         ("missing", _) => Answer::Missing,
         ("gone", _) => Answer::Gone,
         ("damaged", _) => Answer::Damaged { bytes: rest.to_owned() },
@@ -236,7 +245,13 @@ pub fn next(sent: bool, answer: Answer, bytes: u64) -> Step {
         Answer::Unsupported(system) => Step::End(End::Unsupported(system)),
         Answer::Gone if !sent => Step::End(End::Gone),
         Answer::Damaged { bytes: got } => failed(format!("The copy arrived damaged ({got} of {bytes} bytes).")),
-        Answer::CannotRun { root } => failed(format!("The server runs no programs from {root}.")),
+        Answer::CannotRun { root } if root.starts_with('/') => {
+            failed(format!("The server runs no programs from {root}."))
+        }
+        // zookeepr is not signed: Smart App Control lets nothing run that it does not know.
+        Answer::CannotRun { .. } => {
+            failed("Windows does not let zookeepr run. Smart App Control does that, or a company's rule.".into())
+        }
         other => failed(format!("Unexpected answer: {other:?}")),
     }
 }
@@ -405,9 +420,17 @@ mod tests {
                 root: "/r".into()
             }
         );
-        for bad in ["", "k", "k relative"] {
+        assert_eq!(
+            place("k C:\\Users\\Zoë M\\AppData\\Local\\zookeepr"),
+            Answer::Installed {
+                key: "k".into(),
+                root: "C:\\Users\\Zoë M\\AppData\\Local\\zookeepr".into()
+            }
+        );
+        for bad in ["", "k", "k relative", "k C:", "k C:x", "k 1:\\x", "k \\x"] {
             assert!(matches!(place(bad), Answer::Unknown(_)), "{bad:?}");
         }
+        assert_eq!(answer("administrator"), Answer::Administrator);
         assert_eq!(answer("missing"), Answer::Missing);
         assert_eq!(answer("gone"), Answer::Gone);
         assert_eq!(answer("damaged 3"), Answer::Damaged { bytes: "3".into() });
@@ -463,6 +486,13 @@ mod tests {
         assert_eq!(
             end(Answer::CannotRun { root: "/h/r".into() }),
             "The server runs no programs from /h/r."
+        );
+        // Seen on Windows 11 with Smart App Control on (2026-12-27).
+        assert_eq!(
+            end(Answer::CannotRun {
+                root: r"C:\Users\zoë\AppData\Local\zookeepr".into()
+            }),
+            "Windows does not let zookeepr run. Smart App Control does that, or a company's rule."
         );
         assert_eq!(
             next(false, Answer::Unsupported("Linux aarch64".into()), 5),

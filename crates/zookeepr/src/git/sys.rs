@@ -3,20 +3,38 @@
 //! `refresh` and `script`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use zookeepr_proto::model::EnvId;
 
 use super::list;
 use super::porcelain::Batch;
 use super::refresh::{self, Flights, Outcome, Report, Run, Scope};
 use super::script::{self, Untracked};
 use crate::exec::{self, ExecError, ExecOutput, ExecRequest};
+use crate::model::{PathStyle, normalize};
 
 /// Receives the outcome of a requested refresh, on the refresh thread.
 pub type Callback = Box<dyn FnOnce(&Result<Outcome, ExecError>) + Send>;
 /// Runs one command and waits for it; [`exec::run`] in the daemon.
 pub type Runner = Arc<dyn Fn(ExecRequest) -> Result<ExecOutput, ExecError> + Send + Sync>;
+
+/// The worktree looked at, by its project's root.
+pub type LookedAt = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+/// Receives the outcome of the project at that root.
+pub type Told = Box<dyn Fn(&str, &Outcome) + Send + Sync>;
+
+/// The worktree of a project whose status is read before those of its others: the one the user looks at.
+pub struct First {
+    /// Its path, by the project's root; `None` when nobody looks at one, or it is the only one.
+    pub worktree: LookedAt,
+    /// Gets the status alone as soon as it is there. It is not in the outcome that follows.
+    pub done: Told,
+    /// Runs git beside the refreshes of other projects.
+    pub run: Runner,
+}
 
 /// How a project refresh reaches git.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +63,7 @@ struct Inner {
     run: Runner,
     stopped: Arc<AtomicBool>,
     flights: Mutex<Flights<Callback>>,
+    first: OnceLock<First>,
 }
 
 /// The daemon's status refresher. Cloning shares the single-flight state.
@@ -76,8 +95,14 @@ impl Refresher {
                 run,
                 stopped,
                 flights: Mutex::new(Flights::default()),
+                first: OnceLock::new(),
             }),
         }
+    }
+
+    /// From now on `first` is read before the rest of its project. A second call changes nothing.
+    pub fn set_first(&self, first: First) {
+        let _ = self.inner.first.set(first);
     }
 
     /// The core is stopping: no refresh starts from now on (its `done` is dropped uncalled), and one in flight
@@ -93,7 +118,7 @@ impl Refresher {
         if self.inner.stopped.load(Ordering::Acquire) {
             return;
         }
-        let Some(run) = lock(&self.inner.flights).request(root, scope, done) else {
+        let Some(run) = lock(&self.inner.flights).request(root, scope, done, Instant::now()) else {
             return;
         };
         let slot = Arc::new(Mutex::new(Some(run)));
@@ -124,7 +149,7 @@ fn drive(
         for done in run.waiters.drain(..) {
             done(&result);
         }
-        match lock(&inner.flights).finish(root, report) {
+        match lock(&inner.flights).finish(root, report, Instant::now()) {
             Some(next) => run = next,
             None => return,
         }
@@ -132,12 +157,15 @@ fn drive(
 }
 
 fn execute(inner: &Inner, root: &str, run: &Run<Callback>) -> (Result<Outcome, ExecError>, Report) {
+    let first = first(inner, root, run);
+    let read = first.as_ref().map(|(worktree, _)| worktree.as_str());
     let done = match inner.mode {
-        Mode::Batch => batched(&inner.run, root, run.untracked, run.known),
-        Mode::PerCommand => per_command(&inner.run, root, &run.scope, run.untracked),
+        Mode::Batch => batched(&inner.run, root, run.untracked, run.known, read),
+        Mode::PerCommand => per_command(&inner.run, root, &run.scope, run.untracked, read),
     };
     match done {
-        Ok((batch, times)) => {
+        Ok((batch, mut times)) => {
+            times.extend(first.map(|(_, took)| took));
             let report = Report::of(&batch, &times);
             (
                 Ok(Outcome {
@@ -151,6 +179,31 @@ fn execute(inner: &Inner, root: &str, run: &Run<Callback>) -> (Result<Outcome, E
     }
 }
 
+/// Reads the status of the worktree the user looks at, where `run` covers it, and hands it out: which one that was and how
+/// long it took. `None` when it is left to the rest of the refresh.
+fn first(inner: &Inner, root: &str, run: &Run<Callback>) -> Option<(String, Duration)> {
+    let first = inner.first.get().filter(|_| !inner.stopped.load(Ordering::Acquire))?;
+    let worktree = (first.worktree)(root)?;
+    let covered = match &run.scope {
+        Scope::Worktrees(scope) if inner.mode == Mode::PerCommand => scope.contains(&worktree),
+        _ => true,
+    };
+    if !covered {
+        return None;
+    }
+    let out = (first.run)(script::status_request(&worktree, run.untracked)).ok()?;
+    let status = script::status_result(&out)?;
+    let outcome = Outcome {
+        batch: Batch {
+            status: vec![(worktree.clone(), Some(status))],
+            ..Batch::default()
+        },
+        untracked: run.untracked,
+    };
+    (first.done)(root, &outcome);
+    Some((worktree, out.elapsed))
+}
+
 /// G5 in each of `worktrees`, appended to `batch`; durations of the calls that ran go to `times`.
 fn statuses(run: &Runner, worktrees: Vec<String>, untracked: Untracked, batch: &mut Batch, times: &mut Vec<Duration>) {
     for wt in worktrees {
@@ -162,8 +215,14 @@ fn statuses(run: &Runner, worktrees: Vec<String>, untracked: Untracked, batch: &
     }
 }
 
-fn batched(run: &Runner, root: &str, untracked: Untracked, known: usize) -> Result<(Batch, Vec<Duration>), ExecError> {
-    let out = run(script::batch_request(root, untracked, known))?;
+fn batched(
+    run: &Runner,
+    root: &str,
+    untracked: Untracked,
+    known: usize,
+    read: Option<&str>,
+) -> Result<(Batch, Vec<Duration>), ExecError> {
+    let out = run(script::batch_request(root, untracked, known, read))?;
     let (mut batch, mut times) = script::parse_batch_output(out.stdout.as_bytes());
     // A shell that did not finish may have stopped anywhere in the listing, a record's end included.
     if out.code != Some(0) {
@@ -172,7 +231,8 @@ fn batched(run: &Runner, root: &str, untracked: Untracked, known: usize) -> Resu
     if let Some(listing) = &mut batch.worktrees {
         list::name_main(listing, root);
     }
-    let missed = refresh::reconcile(&mut batch);
+    let mut missed = refresh::reconcile(&mut batch);
+    missed.retain(|worktree| Some(worktree.as_str()) != read);
     statuses(run, missed, untracked, &mut batch, &mut times);
     Ok((batch, times))
 }
@@ -182,6 +242,7 @@ fn per_command(
     root: &str,
     scope: &Scope,
     untracked: Untracked,
+    read: Option<&str>,
 ) -> Result<(Batch, Vec<Duration>), ExecError> {
     let mut worktrees = script::list_result(&run(script::list_request(root))?);
     if let Some(listing) = &mut worktrees {
@@ -190,7 +251,14 @@ fn per_command(
     let refs = run(script::refs_request(root))
         .ok()
         .and_then(|o| script::refs_result(&o));
-    let targets = refresh::status_targets(scope, worktrees.as_deref());
+    let mut targets = refresh::status_targets(scope, worktrees.as_deref());
+    if let Some(read) = read {
+        // Git for Windows lists `C:/a` for what the core knows as `C:\a`.
+        let style = PathStyle::of(&EnvId::Native, cfg!(windows));
+        let spelled = |path: &str| normalize(style, path).unwrap_or_else(|_| path.to_owned());
+        let read = spelled(read);
+        targets.retain(|worktree| spelled(worktree) != read);
+    }
     let mut batch = Batch {
         worktrees,
         refs,

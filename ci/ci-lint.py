@@ -40,7 +40,7 @@ Rules:
                          did not succeed. ci-passed lists all four (the `ci-passed` rule)
   mutants-weekly-shape  (AC-BUILD-25, M2.X2) mutants-weekly.yml: `schedule` + `workflow_dispatch` only; job `shard`: ubuntu-24.04,
                          `fail-fast: false`, matrix `k` = 0..N-1, every shard runs `ci/mutants-gate.sh shard --shard k/N
-                         --sharding round-robin --no-shuffle` with N = the matrix size and uploads `mutants.out` as
+                         --part "$PART"` with N = the matrix size and PART from job `plan`, and uploads `mutants.out` as
                          `mutants-shard-k` under `if: always()`; job `report`: `needs: shard`, `if: always()`, downloads
                          `mutants-shard-*`, runs ci/mutants-report.sh, appends report.md to the job summary, uploads
                          `mutants-report` under `if: always()`, and fails when the shard job did not succeed; job
@@ -773,9 +773,11 @@ def check_mutants_weekly(rel: str, doc, pins: dict) -> None:
     n = len(ks) if ks else None
     runs = job_runs(shard)
     shard_cmds = re.findall(r"ci/mutants-gate\.sh shard(.*)", runs)
-    want = f" --shard ${{{{ matrix.k }}}}/{n} --sharding round-robin --no-shuffle"
+    want = f' --shard ${{{{ matrix.k }}}}/{n} --part "$PART"'
     if len(shard_cmds) != 1 or (n is not None and shard_cmds[0].rstrip() != want):
         err(rule, f"{rel}: shard must run exactly `ci/mutants-gate.sh shard{want}` (denominator = matrix size, same arguments in every shard); found {shard_cmds!r}")
+    if "needs.plan.outputs.part" not in json.dumps(shard) or "part=" not in job_runs(jobs.get("plan", {})):
+        err(rule, f"{rel}: every shard must take PART from the one output `part` of job `plan`")
     uploads = [s for s in steps_of(shard) if isinstance(s, dict) and str(s.get("uses", "")).startswith("actions/upload-artifact@")]
     if len(uploads) != 1:
         err(rule, f"{rel}: shard must upload exactly one artifact")

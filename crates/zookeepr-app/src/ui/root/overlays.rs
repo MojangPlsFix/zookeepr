@@ -8,6 +8,7 @@ use super::{RootEvent, RootView, not_connected};
 use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
 use crate::ui::skills::SkillsEvent;
+use crate::vm::closed_tabs;
 use crate::vm::errors::Command as ErrorsCommand;
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
@@ -112,6 +113,10 @@ impl RootView {
 
     /// A chosen palette row that is not an action: a worktree jump or a program for a new tab.
     pub(super) fn pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(tab) = closed_tabs::of_row(key) {
+            self.reopen_tab(Some(tab), window, cx);
+            return true;
+        }
         if let Some(worktree) = jump::worktree_of(key) {
             self.open_worktree(worktree, window, cx);
             return true;
@@ -131,7 +136,7 @@ impl RootView {
             }
             return self.start_program(name, window, cx);
         }
-        false
+        self.comment_pick(key, cx) || self.file_pick(key, window, cx)
     }
 
     /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.
@@ -157,6 +162,7 @@ impl RootView {
         self.chooser = None;
         self.menu_env = None;
         self.menu_project = None;
+        self.files.set_menu(None);
         self.start_prompt = None;
         self.search = None;
         // Over nothing it slides in; a step replacing an open palette stays put.
@@ -172,7 +178,8 @@ impl RootView {
             PaletteEvent::Complete(prefix) => {
                 if let Some(s) = this.session.as_mut() {
                     // Completed where the path would be added (M2.P7): a WSL UNC prefix by its distro.
-                    let (env, path) = crate::conn::project_target(prefix, &s.envs[s.selected].spec.id);
+                    let on = &s.envs[s.selected];
+                    let (env, path) = crate::conn::project_target(prefix, &on.spec.id, on.windows_server());
                     let routed = routed_prefix(prefix, path);
                     if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
                         conn.fs_complete(prefix, &routed);
@@ -221,6 +228,7 @@ impl RootView {
         self.chooser = None;
         self.menu_env = None;
         self.menu_project = None;
+        self.files.set_menu(None);
         self.start_prompt = None;
         self.search = None;
         self.lists.jump.dismiss();
@@ -298,7 +306,8 @@ impl RootView {
             (Mode::Text(Step::AddProject), Some(s)) => {
                 // A WSL UNC path goes to its distro's core with the Linux path (M2.P7); an environment the app
                 // does not list leaves the path to the selected core, which names the right one when it refuses.
-                let (env, path) = crate::conn::project_target(text, &s.envs[s.selected].spec.id);
+                let on = &s.envs[s.selected];
+                let (env, path) = crate::conn::project_target(text, &on.spec.id, on.windows_server());
                 let (at, path) = match s.envs.iter().position(|e| e.spec.id == env) {
                     Some(at) => (at, path),
                     None => (s.selected, text.to_owned()),

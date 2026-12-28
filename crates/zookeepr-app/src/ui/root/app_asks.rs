@@ -2,11 +2,13 @@
 //! functions as the user's clicks, with a window or in the tray, but never with a question of `ssh`. What is refused, and
 //! every word of an answer, is `vm/app_asks.rs`'s.
 
+use super::focus::Focus;
 use gpui::{Context, Window};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use zookeepr_proto::app_ask::{AppAsked, AppOp, EnvRemoved, EnvRow, Program};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::files::{Against, ChangeGroup, ChangeId};
 use zookeepr_proto::ids::TerminalId;
 
 use super::envs::gone;
@@ -17,6 +19,7 @@ use crate::vm::app_asks;
 use crate::vm::config::ChangeError;
 use crate::vm::config::servers::Step;
 use crate::vm::conn_state::Phase;
+use crate::vm::files::state::Files;
 use crate::vm::rail::NATIVE_ID;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server::Server;
@@ -207,6 +210,10 @@ impl RootView {
                 }
                 self.row_of(&row.id, cx).map(Done::Now)
             }
+            AppOp::Show(target) => {
+                let focus = self.focus_asked(Focus::activate(from, target), window, cx);
+                Ok(Done::Now(json!({ "focus": focus })))
+            }
             AppOp::UpdateCheck => {
                 self.check_updates_for_agent(cx);
                 Ok(Done::Later(String::new(), Waits::Update))
@@ -227,7 +234,36 @@ impl RootView {
                 let row = self.change_for_agent(&key, None, &who, cx)?;
                 value(&row).map(Done::Now)
             }
-            AppOp::Unknown => Err(app_asks::unknown()),
+            AppOp::FileOpen {
+                worktree,
+                path,
+                line,
+                focus,
+            } => {
+                let open = move |files: &mut Files, now| files.open_file(&path, line, now);
+                self.show_for_agent((from, &worktree), None, focus, open, window, cx)?;
+                Ok(Done::Now(json!({})))
+            }
+            AppOp::ChangesOpen {
+                against: Against::Unknown(_),
+                ..
+            }
+            | AppOp::Unknown => Err(app_asks::unknown()),
+            AppOp::ChangesOpen {
+                worktree,
+                against,
+                path,
+                focus,
+            } => {
+                let of = against.clone();
+                let open = move |files: &mut Files, now| {
+                    files.compare_with(of, now);
+                    let group = ChangeGroup::Branch;
+                    files.open_changes(path.map(|path| (ChangeId { group, path }, false)), now);
+                };
+                self.show_for_agent((from, &worktree), Some(&against), focus, open, window, cx)?;
+                Ok(Done::Now(json!({})))
+            }
         }
     }
 

@@ -67,6 +67,7 @@ now = "2026-12-13T14:32:00+00:00"
 
 [app]                                   # overrides of base [app]
 panel_visible = true
+files = "changes"                       # the sidebar is open on this side: files | changes
 
 # ordered model edits applied to the base before connect (set / insert / remove by id)
 [[delta]]
@@ -428,7 +429,7 @@ active = true
 [[usage]]
 env = "wsl:Ubuntu"
 provider = "claude"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [
   { key = "five_hour",     label = "5-hour",          used_pct = 42, resets_at = "2026-12-13T16:45:00+00:00" },  # "resets in 2h 13m"
@@ -439,7 +440,7 @@ windows = [
 [[usage]]
 env = "wsl:Ubuntu"
 provider = "codex"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [
   { key = "five_hour", label = "5-hour", used_pct = 82, resets_at = "2026-12-13T15:10:00+00:00" },  # "resets in 38m"
@@ -458,7 +459,7 @@ windows = [
 [[usage]]
 env = "native"
 provider = "claude"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:20:00+00:00"
 windows = [
   { key = "five_hour", label = "5-hour", used_pct = 12, resets_at = "2026-12-13T18:02:00+00:00" },
@@ -937,14 +938,14 @@ active = true
 [[usage]]
 env = "wsl:Ubuntu"
 provider = "claude"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [ { key = "five_hour", label = "5-hour", used_pct = 42, resets_at = "2026-12-13T16:45:00+00:00" }, { key = "weekly", label = "Weekly", used_pct = 18, resets_at = "2026-12-17T09:00:00+00:00" } ]
 
 [[usage]]
 env = "wsl:Ubuntu"
 provider = "codex"
-account = "n.okafor@fastmail.com"
+account = "you@example.com"
 fetched_at = "2026-12-13T14:29:00+00:00"
 windows = [ { key = "five_hour", label = "5-hour", used_pct = 82, resets_at = "2026-12-13T15:10:00+00:00" }, { key = "weekly", label = "Weekly", used_pct = 47, resets_at = "2026-12-14T14:20:00+00:00" } ]
 ```
@@ -991,7 +992,7 @@ WSL · Arch is stopped with the same cached snapshot as `base-c3`.
 | `c3-edit-custom-color` | c3-edit-project | default | `click modal.color:custom`, `type "#7fb4ca"` into the hex field (replacing its content) | `modal.picker.hex` | "Custom" outlined. Name-field icon tinted `#7fb4ca`. SV square (ring at 74.2, 25.0), hue strip (bar at 109.8), hex field with a `#7fb4ca` dot and caret. |
 | `c3-edit-worktree` | base-c3 | default | `dispatch worktree.rename target w_login` | `modal.name` with all text selected | Title "Rename worktree". Value "Login rework" on `input_selection`. Info row: git-branch icon U+EC6F + mono `feat/login`. No icon or colour rows. Buttons "Cancel" / "Save". |
 | `c3-rename` | base-c3 | default | `dispatch group.create target p_zookeepr`, `type "Experiments"`, `keys "enter"` | `modal.name` (caret), invalid | Title "New group in zookeepr". Name field: default folder icon, muted. Error line "Experiments already exists" in `error`, and the field hairline in `error`. Icon row: folder outlined. Colour row: none outlined. Buttons "Cancel" / "Create group". No `group.create` request reaches FakeCore. |
-| `c3-usage` | base-c3 | default | `click rail.usage:claude` | `usage.popover` (focus inside); popover | `rail.usage:claude` filled. Popover bottom edge aligned with the trigger's. Head: Claude icon and name, "3m ago", ↻; account `n.okafor@fastmail.com`; 5-hour 42% resets in 2h 13m; Weekly 18% resets Thu 09:00; Weekly · Sonnet 31% resets Thu 09:00, each over its bar. Codex's own popover: `n.okafor@fastmail.com`, 5-hour **82%** (`blocked`) resets in 38m; Weekly 47% resets Mon 14:20. Copilot's: `mojangplsfix`, Premium requests **93%** (`error`) resets Jan 1. |
+| `c3-usage` | base-c3 | default | `click rail.usage:claude` | `usage.popover` (focus inside); popover | `rail.usage:claude` filled. Popover bottom edge aligned with the trigger's. Head: Claude icon and name, "3m ago", ↻; account `you@example.com`; 5-hour 42% resets in 2h 13m; Weekly 18% resets Thu 09:00; Weekly · Sonnet 31% resets Thu 09:00, each over its bar. Codex's own popover: `you@example.com`, 5-hour **82%** (`blocked`) resets in 38m; Weekly 47% resets Mon 14:20. Copilot's: `mojangplsfix`, Premium requests **93%** (`error`) resets Jan 1. |
 | `c3-collapsed` | base-c3 | **900×700** @1 | `action sidebar.toggle` | `term`; none | No panel. The strip starts with the show-panel tool + muted `ui-mockups`, then the tabs. The rail starts with the search, set apart from the environments below it; its bottom is unchanged, usage icons included. |
 | `c3-keyboard` | base-c3 | default | `action sidebar.focus` (the cursor starts on the current row ui-mockups), `keys "down"` | `panel.tree.row:w_fix_pty` (cursor outline); ui-mockups keeps the fill | Cursor outline on fix-pty, selection fill on ui-mockups |
 | `f3-palette` | base-f3 | default | `action palette.open`, `type "work"` | `palette.query.input`; palette + scrim | Group "Actions":<br>1. `New worktree…` with chord Ctrl+Shift+N (selected)<br>2. `Next worktree` Ctrl+Shift+]<br>3. `Previous worktree` Ctrl+Shift+[<br>4. `Rename worktree…`<br>5. `Move worktree to group…`<br>6. `Remove worktree…`<br>Group "Worktrees":<br>7. [working] `Login rework`, mono muted `feat/login`, end text `zookeepr`<br>`work` bright in every title. The mockup also draws `Prune worktrees`; the app has no such action (worktree prune is cut). |
@@ -1039,7 +1040,7 @@ Base `c3-main` means base-c3 with no steps. "+" adds steps or deltas. Each scena
 
 #### 7.2.1 `s-keyboard-walk`
 
-Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the scope review, ACCEPTANCE §Proposed and derived values) is: `rail.env:native` → `rail.env:wsl:Ubuntu` → `rail.env:wsl:Arch` → `rail.add` → `rail.usage:claude` → `rail.usage:codex` → `rail.usage:copilot` → `rail.config` → `panel.head.more` → `panel.head.hide` → `panel.search` → attention list → `panel.filter.input` (while it is open) → tree → agents list → tab strip → `tabs.add` → `tabs.ctl:min` → `tabs.ctl:max` → `tabs.ctl:close` → back to the rail. Each list (attention, tree, agents, tab strip) is one Tab stop with roving focus moved by arrows. The terminal is not in the cycle: `Tab` there goes to the PTY, and chrome focus is entered with an action chord.
+Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the scope review, ACCEPTANCE §Proposed and derived values) is: `rail.env:native` → `rail.env:wsl:Ubuntu` → `rail.env:wsl:Arch` → `rail.add` → `rail.usage:claude` → `rail.usage:codex` → `rail.usage:copilot` → `rail.config` → `panel.head.more` → `panel.head.hide` → `panel.search` → attention list → `panel.filter.input` (while it is open) → tree → agents list → tab strip → `tabs.add` → `tabs.files` → `tabs.ctl:min` → `tabs.ctl:max` → `tabs.ctl:close` → back to the rail. Each list (attention, tree, agents, tab strip) is one Tab stop with roving focus moved by arrows. The terminal is not in the cycle: `Tab` there goes to the PTY, and chrome focus is entered with an action chord.
 
 | # | Step | Focus after the step |
 |---|---|---|
@@ -1048,7 +1049,7 @@ Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the sc
 | 3 | `keys "down"` | `panel.agents.row:t_update_ui_plan` |
 | 4 | `keys "tab"` | `tabs.tab:t_update_ui_plan` |
 | 5 | `keys "right"` ×2 | `tabs.tab:t_zsh`, then `tabs.tab:t_nvim` |
-| 6 | `keys "tab"` ×4 | `tabs.add`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close` |
+| 6 | `keys "tab"` ×5 | `tabs.add`, `tabs.files`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close` |
 | 7 | `keys "tab"` ×11 | `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.add`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.more`, `panel.head.hide`, `panel.search` |
 | 8 | `keys "tab"` | `panel.attention.row:t_update_ui_plan` |
 | 9 | `keys "down"` | `panel.attention.row:t_zk_codex` |
@@ -1069,7 +1070,7 @@ Base `c3-main`, focus `term`. The chrome Tab cycle (accepted default from the sc
 | 24 | `keys "escape"` | `panel.tree.row:w_fix_pty`; no `worktree.remove` |
 | 25 | `keys "up"`, then the tree walk of §7.2.2 from step 2 | as listed there |
 
-`expect.focus_ids` (the set the walk must cover, AC-A11Y-04): `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.add`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.more`, `panel.head.hide`, `panel.search`, `panel.filter.input`, `panel.attention.row:t_update_ui_plan`, `panel.attention.row:t_zk_codex`, `panel.tree.row:w_ui_mockups`, `panel.tree.row:w_fix_pty`, `panel.tree.row:w_login`, `panel.tree.row:g_experiments`, `panel.tree.row:p_herdr_app`, `panel.agents.row:t_zk_codex`, `panel.agents.row:t_update_ui_plan`, `tabs.tab:t_update_ui_plan`, `tabs.tab:t_zsh`, `tabs.tab:t_nvim`, `tabs.add`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close`, `usage.popover.refresh`, `palette.query.input`, `modal.name`, `modal.icon:owl`, `modal.icon:horse`, `modal.icon:duck`, `modal.color:clay`, `modal.color:sand`, `modal.btn:cancel`, `modal.btn:primary`, `dialog.btn:cancel`, `dialog.btn:action`.
+`expect.focus_ids` (the set the walk must cover, AC-A11Y-04): `rail.env:native`, `rail.env:wsl:Ubuntu`, `rail.env:wsl:Arch`, `rail.add`, `rail.usage:claude`, `rail.usage:codex`, `rail.usage:copilot`, `rail.config`, `panel.head.more`, `panel.head.hide`, `panel.search`, `panel.filter.input`, `panel.attention.row:t_update_ui_plan`, `panel.attention.row:t_zk_codex`, `panel.tree.row:w_ui_mockups`, `panel.tree.row:w_fix_pty`, `panel.tree.row:w_login`, `panel.tree.row:g_experiments`, `panel.tree.row:p_herdr_app`, `panel.agents.row:t_zk_codex`, `panel.agents.row:t_update_ui_plan`, `tabs.tab:t_update_ui_plan`, `tabs.tab:t_zsh`, `tabs.tab:t_nvim`, `tabs.add`, `tabs.files`, `tabs.ctl:min`, `tabs.ctl:max`, `tabs.ctl:close`, `usage.popover.refresh`, `palette.query.input`, `modal.name`, `modal.icon:owl`, `modal.icon:horse`, `modal.icon:duck`, `modal.color:clay`, `modal.color:sand`, `modal.btn:cancel`, `modal.btn:primary`, `dialog.btn:cancel`, `dialog.btn:action`.
 
 #### 7.2.2 `s-walk-tree`
 
@@ -1134,8 +1135,20 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-settings-search` | The `config` of `s-settings`; `click rail.config`, `click settings.search`, `type "claude"` | What the search finds, below the names of its categories; none is filled (AC-CONFIG-14, 16) |
 | `s-own-programs` | c3-main + `config` with the programs `lazygit` and `Dev server` and `"program.lazygit" = "Ctrl+Shift+6"`; `action tab.new` | The new-tab menu: Shell, then `lazygit` with its shortcut and `Dev server` without one, each with the terminal icon (AC-TABS-29, 30) |
 | `s-opencode` | c3-main + two agent tabs in `w_ui_mockups`: `t_opencode` (opencode, `OC \| Tab icons`, working) and `t_opencode_asks` (opencode, `OC \| Release notes`, blocked) | OpenCode's mark in the tabs and the Agents list, beside the other agents' (AC-TABS-32) |
+| `s-files` | c3-main + `w_ui_mockups` holds the files of `fixtures/files/storefront` (worktree field `files`: the trees `main`, `branch`, `staged` and `work`, each over the one before: the first commit, a commit of the branch, the index, the files); `action files.toggle`, `click "files.tree.row:src"`, `click "files.tree.row:src/cart"` | The sidebar with open folders, the marks of changed files and the ignored folder (AC-FILES-01, 03, 14) |
+| `s-changes` | s-files + `action files.toggle`, `click files.side.changes`, `click "changes.row:staged/src/cart/promo.ts"`, `dispatch change.next` | Staged and not staged, the diff in one column under its headers, the button of the change gone to (AC-FILES-05, 07, 15, 19) |
+| `s-changes-split` | s-files at 1600×900 + the same with `changes.row:unstaged/src/api/client.ts` and `click page.split` | Old beside new, changed words, moved lines and their legend (AC-FILES-07, 16) |
+| `s-file` | s-files + `dispatch files.find`, `type "cartsum"`, `keys "enter"` | What the search finds, the file with its colours (AC-FILES-04, 06, 17) |
+| `s-files-narrow` | s-files at 860×700 + `dispatch changes.show` | No sidebar and no button; the tab is read without them (AC-FILES-01, 18) |
+| `s-comments` | c3-main + `w_ui_mockups` with the files of `storefront` as in `s-files` and comments (worktree field `comments`: in the core's `notes.json` before it starts), + a Codex tab `t_promo_codes` that works; `dispatch changes.show` | An agent's under its line, his on two lines, one whose line is gone (AC-FILES-21, 22, 25) |
+| `s-comments-box` | s-comments + `[app] files = "changes"`, `click "changes.row:unstaged/src/cart/CartSummary.tsx"`, `keys` for the change after next and its comment with `type` | The box below the change, the count and the marks (AC-FILES-20, 24, 26) |
+| `s-comments-send` | s-comments + `dispatch changes.show`, `click page.send` | One that works twice, one that asks grey and last (AC-FILES-23, 27) |
+| `s-changes-none` | c3-main + a Codex tab in `w_fix_pty`; `click panel.tree.row:w_fix_pty`, `action files.toggle`, `click files.side.changes`, `dispatch changes.base`, `keys "enter"`, `dispatch changes.show` | Both say why there is nothing, at the top left (AC-FILES-28, 30) |
+| `s-changes-bases` | c3-main + a Codex tab in `w_scrollback_log`; the same up to `dispatch changes.base` | `main` says how far it is behind `origin/main` (AC-FILES-28, 31) |
+| `s-changes-menu` | s-files at 1600×900 + `dispatch changes.show`, `click page.spacing`, `click page.split`, `click page.menu` | Each switch says what choosing it does (AC-FILES-29, 32) |
 | `s-site` | base-site (`fixtures/base-site.toml`: `native`, `wsl:Ubuntu` and `ssh:build`, all connected, the server selected; invented names) + `config` with `[servers.build]` | For `ci/site-assets.sh`: the server is on the rail and its projects in the panel; Attention holds an OpenCode question and a finished Codex tab of the server |
-| `s-site-edit` | s-site + `dispatch env.edit`, `click "modal.icon:rocket"`, `click "modal.color:teal"` | For `ci/site-assets.sh`: the edit window over it, with the address, the name, the icon and the colour |
+| `s-site-changes` | s-site with the project `storefront`, its worktree `promo-codes` with `files/storefront` and two comments; `changes.show`, `files.toggle`, click `files.side.changes` | For `ci/site-assets.sh`: what the agent changed, two comments between the lines, and the list of files beside it |
+| `s-site-changes-narrow` | s-site-changes at 446×480 + `changes.show` | For `ci/site-assets.sh`: the changes and a comment, to read on a phone |
 | `s-site-picture` | s-site + `t_invoice_claude` as omp with the screen `site-picture` (written by `ci/site-demo/chart.py`) | For `ci/site-assets.sh`: the chart stands between the lines of text |
 | `s-site-usage` | s-site + `click rail.usage:claude` | For `ci/site-assets.sh`: Claude's limits with their bars, beside the rail's three providers |
 | `s-link` | c3-main with the screen `links` in `t_update_ui_plan`; `ctrl_hover [19, 6]` (Ctrl held, the pointer on that column and row of the terminal) | `PR #212` is underlined, its address and `Ctrl+click to open` in a tooltip below (AC-TERM-15, 16) |

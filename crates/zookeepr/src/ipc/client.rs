@@ -268,7 +268,7 @@ fn stop_records(layout: &Layout) -> Result<(), String> {
         removed: false,
     };
     model
-        .set_terminal_states(|rec| final_state(stop, &rec.state, false))
+        .stop_terminals(|rec| final_state(stop, &rec.state, false))
         .map(drop)
         .map_err(|err| err.message)
 }

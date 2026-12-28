@@ -4,7 +4,7 @@
 
 <p align="center"><b>Agents run wild. You hold the keys.</b></p>
 
-<p align="center">A terminal multiplexer for coding agents.<br>Claude Code, Codex, omp, Pi and OpenCode in real terminals, grouped by project and git worktree, with a status for every agent.<br>Windows with WSL, and Linux. Your Linux servers over SSH.</p>
+<p align="center">A terminal multiplexer for coding agents. See which one needs you, read what it changed, and answer on the line.<br>Claude Code, Codex, omp, Pi and OpenCode side by side: on Windows, in WSL, on Linux and on your servers.</p>
 
 <p align="center">
   <a href="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml"><img src="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -16,38 +16,48 @@
 
 ![zookeepr on Linux: an agent asks for permission and is answered, another finishes, then every process is killed like a power loss and the app starts again with both agents back in their sessions](docs/assets/demo.gif)
 
-<sub>The real app on Linux, recorded in real time by `just site-assets`. The agents in it are scripted stand-ins that speak the same status protocol (OSC 7501) as the real ones; DEV marks an instance beside an installed zookeepr.</sub>
+<sub>The real app, recorded in real time. The agents in it follow a script.</sub>
 
 ```powershell
-# Windows 10 22H2 / 11, in PowerShell
+# Windows, in PowerShell
 irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
 ```
 
 ```sh
-# Linux x86_64 (glibc 2.35+)
+# Linux
 curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 ```
 
-Both download the latest release and check it against its `SHA256SUMS`; details and the zip/tarball route are under [Install](#install).
+Other ways to install, and what your system needs: [Install](#install).
 
 ## Features
 
 <table>
 <tr><td width="52%">
 
-**Windows and WSL, side by side.** Windows itself and every WSL distro sit in the rail, each with its own projects, terminals and agents. Nothing to install inside WSL: the first connection copies zookeepr's small Linux core in. [Linux servers](#linux-servers-over-ssh) join them over SSH.
+**It tells you which agent needs you.** A blocked agent goes to the top of the panel with its question, a finished one stays until you look, and the rail counts them. Agents you are not looking at notify you when they block, fail or finish.
 
-</td><td><img src="docs/assets/app.png" width="400" alt="The window with a Linux server selected in the rail, below Windows and WSL Ubuntu"></td></tr>
+</td><td><img src="docs/assets/attention.png" width="200" alt="The Attention section"> <img src="docs/assets/agents-list.png" width="200" alt="The Agents list with every status"></td></tr>
 <tr><td>
 
-**Agents survive restarts and reboots.** Every terminal runs in a small PTY holder process, so closing the window, updating or a core crash leaves the programs running. After a reboot, agents come back in the same conversation (`claude --resume`, `codex resume`, `omp`/`pi --session-id`), including ones you started by hand (see [Auto-resume](#auto-resume)).
+**Read the changes, answer on the line.** The sidebar (`Ctrl+Shift+G`) shows the files of the worktree and what changed in them: not committed yet, staged, or against another branch. Stage files, blocks or single lines. Comment on lines, and **Send** gives the agent all your comments as one message; agents can leave comments for you too. It is for reading: the editing stays with your agent or your editor.
+
+</td><td><img src="docs/assets/changes.png" width="400" alt="An agent's changes with two comments between the lines, and the list of changed files"></td></tr>
+<tr><td>
+
+**Your work survives.** Every terminal runs in a small PTY holder process, so closing the window, updating or a core crash leaves the programs running. After a reboot, agents come back in the same conversation (`claude --resume`, `codex resume`, `omp --resume`, `pi --session`), including ones you started by hand (see [Auto-resume](#auto-resume)). `Ctrl+Shift+R` opens a tab again that you closed, an agent with its conversation.
 
 </td><td><img src="docs/assets/resuming-crop.png" width="400" alt="A Codex tab marked resuming, back in its session"></td></tr>
 <tr><td>
 
-**Attention and notifications.** A blocked agent goes to the top of the panel with its question, a finished one stays until you look, and the rail counts them. Agents you are not looking at notify you when they block, fail or finish.
+**Windows, WSL and servers in one window.** Windows itself and every WSL distro sit in the rail, each with its own projects, terminals and agents. Nothing to install inside WSL: the first connection copies zookeepr's small Linux core in. [Servers](#servers-over-ssh) join them over SSH: Linux, and from Windows also other Windows PCs and Windows Server.
 
-</td><td><img src="docs/assets/attention.png" width="200" alt="The Attention section"> <img src="docs/assets/agents-list.png" width="200" alt="The Agents list with every status"></td></tr>
+</td><td><img src="docs/assets/app.png" width="400" alt="The window with a Linux server selected in the rail, below Windows and WSL Ubuntu"></td></tr>
+<tr><td colspan="2">
+
+**Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input or single keys, waits for them to finish a turn, and reads and stages changes (`zookeepr files`, `zookeepr changes`). `zookeepr env` adds, connects and removes your servers and `zookeepr config` changes settings; the window tells you what they changed, and passwords and fingerprints stay with you. Agents run as your user, so this is a rule and no sandbox ([Security](docs/security.md#trust-boundary-your-user-account)). `zookeepr agent update` shows which agents have a newer version and runs their own updaters.
+
+</td></tr>
 <tr><td>
 
 **Usage meters.** Claude, Codex and Copilot limits in the rail, read from the credentials those tools already have, never stored, sent only to the provider.
@@ -58,23 +68,37 @@ Both download the latest release and check it against its `SHA256SUMS`; details 
 **Keyboard first.** Only `Ctrl+Shift` chords, `Ctrl+Tab` and the zoom keys are zookeepr's; everything else reaches the program, and every chord can be rebound. `Ctrl+Shift+P` lists every action with its key.
 
 </td><td><img src="docs/assets/palette-crop.png" width="400" alt="The command palette"></td></tr>
-<tr><td>
-
-**Pictures in the terminal.** Pictures that omp, Pi and other programs show appear between the text, on Windows, in WSL and on a server ([more](#pictures-in-the-terminal)).
-
-</td><td><img src="docs/assets/picture.png" width="400" alt="A bar chart between the lines of an agent's text"></td></tr>
 <tr><td colspan="2">
 
-**Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (inside WSL for a WSL tab, on the server for a server's) and pastes the path, which Claude Code, Codex, omp, Pi and OpenCode attach. Dropped files paste as paths, quoted for the shell or agent in front.
+**Image paste and drag-drop.** Paste a screenshot into any agent, also in WSL and on a server: zookeepr saves it next to the terminal (inside WSL for a WSL tab, on the server for a server's) and pastes the path, which Claude Code, Codex, omp, Pi and OpenCode attach. Dropped files paste as paths, quoted for the shell or agent in front.
 
-**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 290 ms (warm, p50, without a GPU).
+**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal; first frame 290 ms (warm, p50, without a GPU).
 
-**Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. `zookeepr env` adds, connects and removes your Linux servers and `zookeepr config` changes settings; the window tells you what they changed, and passwords and fingerprints stay with you. Agents run as your user, so this is a rule and no sandbox ([Security](docs/security.md#trust-boundary-your-user-account)). `zookeepr agent update` shows which agents have a newer version and runs their own updaters. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
+**Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
 
 </td></tr>
 </table>
 
 Screenshots come from the UI test harness at 2x, with its fixture data (`just site-assets`).
+
+## For an agent that installs it
+
+You are an agent and were asked to install zookeepr. It is a desktop app: it needs a person at a screen, and it is of no use in a container or on a server without one.
+
+1. **Ask your user first**: say what you are about to run, and wait for a yes. It installs for this user only and needs no administrator rights: do not use `sudo` or an elevated PowerShell.
+2. Run the one line for the system:
+   - **Windows**, in PowerShell: `irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex`. It starts the app at the end.
+   - **Linux** on a desktop: `curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash`
+   - **Inside WSL**: install it on Windows, not in the distro: `powershell.exe -NoProfile -Command "irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex"`. zookeepr brings what the distro needs by itself.
+   - **macOS** and ARM: there is no zookeepr yet. Say so and stop.
+3. If it ends with a sentence about what is missing, tell your user that sentence. Do not work around it, and install no packages without asking. On Linux it is installed even when only the window lacks something, and the guide below works.
+4. Read the guide for agents. It is a command of the program, which is on `PATH` only in zookeepr's own terminals:
+   - Windows: `& "$env:LOCALAPPDATA\Programs\zookeepr\zookeepr.exe" skill`
+   - Linux: `~/.local/share/zookeepr/bin/zookeepr skill`
+   - from inside WSL: `powershell.exe -NoProfile -Command '& "$env:LOCALAPPDATA\Programs\zookeepr\zookeepr.exe" skill'`
+
+   Where nothing can be installed, the same text is [`GUIDE.md`](crates/zookeepr/src/skill/GUIDE.md).
+5. Tell your user to open zookeepr from the Start menu or the launcher, to add a project there, and to start you in one of its terminals. From there you can open worktrees and start other agents, when they ask you to. Adding zookeepr's hook and skill to your own settings is their choice; the app asks them.
 
 ## Works with
 
@@ -82,8 +106,8 @@ Screenshots come from the UI test harness at 2x, with its fixture data (`just si
 |---|---|---|
 | Claude Code | `Ctrl+Shift+2` | `claude --resume <id>` |
 | Codex | `Ctrl+Shift+3` | `codex resume <id>` |
-| omp | `Ctrl+Shift+4` | `omp --session-id <id>` |
-| Pi | `Ctrl+Shift+5` | `pi --session-id <id>` |
+| omp | `Ctrl+Shift+4` | `omp --resume=<id>` |
+| Pi | `Ctrl+Shift+5` | `pi --session <id>` |
 | OpenCode 1 and 2 | the `+` menu | `opencode --session <id>` |
 
 OpenCode needs version 1.15.0 or 2.1.0, or newer. zookeepr learns its session, and the status of version 1, from the plugin
@@ -97,17 +121,29 @@ status reports. Other programs still run in terminals.
 
 ## Status and roadmap
 
-**Alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/). Inspired by [Herdr](https://github.com/herdrdev/herdr-app) and [Orca](https://github.com/stablyai/orca).
+**Alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/).
 
 - Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
-- The Linux app needs a Vulkan driver and `libxkbcommon-x11`, also on Wayland.
+- The Linux app needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12), a Vulkan driver and `libxkbcommon-x11`, also on Wayland. The installer says what is missing.
+- The Windows build is not signed.
 - Git is optional: every folder can be a project. Worktrees need git 2.31 or newer where the project is (Windows, the distro or the server).
 - Screen contents are not saved: a resumed agent redraws its own history.
-- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, a chat view, diff review. Deferred past v1: saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
+- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, a chat view, an editor. Deferred past v1: saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
 
 At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
 ![zookeepr at 900 × 700 with the panel hidden: the rail with the search on top, the worktree label in the tab strip and the terminal](docs/screenshots/zookeepr-900.png)
+
+## Thank you
+
+zookeepr would not exist without these.
+
+- [Herdr](https://herdr.dev/): showed us how much it helps to see who is waiting. Some of our terminal code comes from there.
+- [Orca](https://orca.dev/): showed us worktrees side by side, and comments right on a change.
+- [Rex](https://www.superlogical.com/rex): showed us how agents can use a terminal themselves.
+
+And [Ghostty](https://ghostty.org/), whose engine runs in every one of our terminals, and
+[tmux](https://github.com/tmux/tmux/wiki), which kept them running long before any of us.
 
 ## Install
 
@@ -125,7 +161,7 @@ It stops if zookeepr is running and does not touch `PATH`. Signing is not requir
 For a specific version, or to put zookeepr on your `PATH`:
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.6 -AddToPath
+& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.7 -AddToPath
 ```
 
 **Verify the installer first.** The one-liner runs `install.ps1` before anything checks it (the script then checks the zip). To check the script too, download it with `SHA256SUMS`, compare, then run it:
@@ -142,9 +178,11 @@ On Linux: `u=https://github.com/MojangPlsFix/zookeepr/releases/latest/download; 
 
 **From the zip.** Download `zookeepr-<version>-windows-x86_64.zip` and `SHA256SUMS` from the [Releases](../../releases) page, unzip, and run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It verifies the zip when the zip and `SHA256SUMS` sit beside the script or beside the unzipped folder; from a bare unzipped folder it installs without a check and says so. The unzipped folder also runs as it is: start `zookeepr-app.exe`, keeping the files of the zip together (`ghostty-vt.dll`, `conpty\`, `linux\`, `icons\` belong beside the executables).
 
-**Unsigned Windows builds.** Windows may warn when you open a browser-downloaded build. Check the zip against
-`SHA256SUMS`. The PowerShell installer does not guarantee that Windows security settings or workplace policies
-will allow an unsigned app to run.
+**Unsigned Windows builds.** zookeepr is not signed. Windows may warn when you open a browser-downloaded build; check the
+zip against `SHA256SUMS`. **Where Smart App Control is on, Windows usually blocks zookeepr**, also when you install it with the
+command above. It is on or off under Windows Security › App & browser control, and only on some PCs with Windows 11. It has no exception
+for a single app. The rules of a company can block zookeepr too. The installer tries the programs first: when Windows blocks one,
+it says so and installs nothing (since 0.1.0-alpha.7).
 
 **Uninstall** from Settings › Apps › Installed apps › zookeepr › Uninstall. It stops zookeepr and the terminals it keeps running, removes the setup it added to your agents (session hooks and skills, also in WSL; a skill you edited stays), the shortcut, the `PATH` entry and the start-at-login entry, and then asks "Also delete settings and history?" (No keeps them). The same from a terminal: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall` (add `-Purge` to delete your settings and saved state without asking; a folder of yours that holds them keeps your other files).
 
@@ -154,7 +192,13 @@ will allow an unsigned app to run.
 curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 ```
 
-It downloads the latest release and its `SHA256SUMS`, checks the tarball, copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher (`ZOOKEEPR_VERSION=<version>` before `bash` picks a version). Start **zookeepr** from the launcher.
+It downloads the latest release and its `SHA256SUMS`, checks the tarball, copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher (`ZOOKEEPR_VERSION=<version>` before `bash` picks a version). Start **zookeepr** from the launcher. The command needs `bash`.
+
+**Uninstall** with the same script; add `--purge` at the end to delete your settings and saved state too:
+
+```sh
+curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash -s -- --uninstall
+```
 
 **From the tarball.** Download `zookeepr-<version>-linux-x86_64.tar.gz` and `SHA256SUMS`, unpack, and run `./install.sh`. It verifies the tarball when both are beside the script (or beside the unpacked folder, named like the tarball), or when you pass `--version <version>` to download them; from a bare unpacked folder it installs without any check and says so. It puts `zookeepr` and `zookeepr-app` into `~/.local/bin` only with `--global`. `./install.sh --uninstall` removes it (`--purge` also deletes your settings and saved state).
 
@@ -184,7 +228,7 @@ An environment is a place where terminals run, each with its own core process:
 
 - **Native**: Windows itself on Windows, the machine you are on in Linux. Windows tabs run `pwsh` (PowerShell 7) if it is installed, otherwise Windows PowerShell.
 - **WSL distros** (Windows only): every distro you have, as `wsl:<name>`, in the rail on the left. `docker-desktop*` is never listed; hide others with `hidden = ["wsl:Name"]` under `[environments]`.
-- **Linux servers** you reach with SSH: see [below](#linux-servers-over-ssh).
+- **Servers** you reach with SSH: Linux, and from Windows also Windows PCs and Windows Server. See [below](#servers-over-ssh).
 
 Drag an environment's icon in the rail to move it, or press `Alt+↑` / `Alt+↓` while the icon has the focus. The palette has `Move environment up` and `down`.
 
@@ -194,7 +238,7 @@ Selecting a WSL distro that is not running asks before starting it; zookeepr nev
 
 A core stays running while it has terminals. A core with no terminals and no app connected exits after 60 seconds. In a WSL distro with systemd it stays, and keeps the distro running, while something you [left running outside its tab](#quit-semantics) still runs.
 
-### Linux servers over SSH
+### Servers over SSH
 
 A server works like a WSL distro: it has its own projects, terminals, agents and usage, and its programs run there, not on your PC.
 
@@ -202,7 +246,9 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 
 **Signing in.** zookeepr uses the SSH program of your PC, with your keys and settings. The first time it shows the server's fingerprint, and you decide whether it is the right one. If SSH needs a password, a passphrase or a code, a window asks for it. zookeepr never stores the answer and only asks after you click. With a key that needs no question it connects by itself, at its start and after a lost connection.
 
-**What it puts there.** One program of about 12 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
+**A Windows PC as a server.** From zookeepr on Windows you can add another PC with Windows 11, or a Windows Server 2019 or newer, in the same way. It must accept SSH: the **Add server** dialog copies the setup for the other PC, or runs it on this one (Windows asks for an administrator first). If zookeepr is open on that PC too, both show the same terminals.
+
+**What it puts there** (on a Linux server). One program of about 10 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
 
 **What keeps running:**
 
@@ -219,11 +265,11 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 
 **Limits:**
 
-- The server must run Linux on x86_64. Your PC needs OpenSSH 8.5 or newer; if it is missing or too old, zookeepr says so.
+- A server runs Linux on x86_64 or, reached from Windows, 64-bit Windows as above. Your PC needs OpenSSH 8.5 or newer; if it is missing or too old, zookeepr says so.
 - Your SSH agent and ports are not forwarded, even if your SSH settings ask for it. `git push` on the server needs a key or login of its own there. A link to `localhost` in a server's terminal does not open.
 - "Open in Explorer" and your own pictures as project icons are not offered for a server.
 
-**Remove one** with `Remove` on the settings page. This only takes it off your list: programs there go on, and you can add the server again. Tick **Also stop everything and remove zookeepr there** to end its terminals and delete what zookeepr put on the server. The tick needs a connection and leaves a zookeepr alone that was installed on the server itself. If you linked its folder to another place, only zookeepr's files go there. Another computer that uses the server then says that zookeepr was removed, and installs it again only when you click **Install again**. Uninstalling zookeepr from your PC changes nothing on your servers.
+**Remove one** with `Remove` on the settings page. This only takes it off your list: programs there go on, and you can add the server again. Tick **Also stop everything and remove zookeepr there** to end its terminals and delete what zookeepr put on the server. The tick needs a connection and leaves a zookeepr alone that was installed on the server itself, or whose window was opened on that PC. If you linked its folder to another place, only zookeepr's files go there. Another computer that uses the server then says that zookeepr was removed, and installs it again only when you click **Install again**. Uninstalling zookeepr from your PC changes nothing on your servers.
 
 What a server can and cannot do to your PC: [Security](docs/security.md#servers-over-ssh).
 
@@ -237,6 +283,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+T` | New tab (a chooser; Enter repeats the last kind) |
 | `Ctrl+Shift+1` … `5` | New shell / Claude Code / Codex / omp / Pi tab in the current worktree (only programs found on `PATH`); OpenCode has no key of its own until you give `tab.new_opencode` one |
 | `Ctrl+Shift+W` | Close tab (asks first if its agent is working or blocked) |
+| `Ctrl+Shift+R` | Open the tab again that you closed last |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (left to right, like a browser) |
 | `Ctrl+Shift+]`, `Ctrl+Shift+[` | Next, previous worktree |
 | `Ctrl+Shift+N` | New worktree |
@@ -246,6 +293,8 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+S` | Filter the projects list |
 | `Ctrl+Shift+E`, `Ctrl+Shift+A` | Focus the projects list, the agents list |
 | `Ctrl+Shift+B` | Show or hide the panel |
+| `Ctrl+Shift+G` | Files and changes of the worktree |
+| `Ctrl+Shift+.`, `Ctrl+Shift+,` | Next change, the change before |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` (or `Ctrl+V`) | Copy, paste (there is no right-click copy or paste) |
 | `Ctrl+Shift+PageUp`, `PageDown`, `Home`, `End` | Scroll the terminal by a page, to the top, to the bottom |
 | `Ctrl+=` / `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom the terminal text in, out, back to 100 % (`Ctrl`+wheel too) |
@@ -259,12 +308,12 @@ Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shi
 ```toml
 [keys]
 "palette.open" = "Ctrl+Shift+K"
-"session.goto" = "Ctrl+Shift+G"
+"session.goto" = "Ctrl+Shift+J"
 "zoom.out"     = "none"          # gives Ctrl+- back to the program
 "edit.paste"   = "Ctrl+Shift+V"  # gives Ctrl+V (^V) back to the program, keeps Ctrl+Shift+V
 ```
 
-The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.new_opencode`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `edit.copy`, `edit.paste`, `edit.find`, `scroll.page_up`, `scroll.page_down`, `scroll.top`, `scroll.bottom`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `scroll.prompt_prev`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
+The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.new_opencode`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `files.toggle`, `change.next`, `change.prev`, `edit.copy`, `edit.paste`, `edit.find`, `scroll.page_up`, `scroll.page_down`, `scroll.top`, `scroll.bottom`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `scroll.prompt_prev`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
 
 ### Your own programs in the `+` menu
 
@@ -312,7 +361,7 @@ The tray menu also names the agents that need you, longest waiting first; a clic
 Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a reboot, a holder that died, **Quit zookeepr** or `zookeepr core stop`, the next start brings back what was running:
 
 - **Shells** start again in the directory they were last in.
-- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, `opencode --session`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension, an OpenCode plugin) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
+- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp --resume`, `pi --session`, `opencode --session`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too, once they are set up: zookeepr asks "Set up your agents?" at the first start and adds a small session hook to each agent's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension, an OpenCode plugin) and the skill below. **Manage agents** in the palette shows it per environment and removes it again; `harness_hooks = false` under `[resume]` allows no hooks at all. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
 - **Other commands** come back as a fresh shell that says the command ended; they are not run again.
 - Programs that exited, agents you ended, tabs you closed and everything stopped by `zookeepr core stop --no-resume` or an uninstall do not resume.
 
@@ -341,7 +390,11 @@ Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear 
 
 ### Pictures in the terminal
 
-Programs that use the kitty graphics protocol show their pictures in zookeepr: omp and Pi, `yazi`, `kitten icat`, `chafa --format kitty` and others. They stay in place while you scroll and zoom, and are still there after zookeepr restarts. There is nothing to set up. Four things to know:
+Programs that use the kitty graphics protocol show their pictures in zookeepr: omp and Pi, `yazi`, `kitten icat`, `chafa --format kitty` and others. They stay in place while you scroll and zoom, and are still there after zookeepr restarts. There is nothing to set up.
+
+<img src="docs/assets/picture.png" width="500" alt="A bar chart between the lines of an agent's text">
+
+Four things to know:
 
 - **tmux inside zookeepr** keeps pictures to itself: a program there leaves an empty place. For omp, put `set -g allow-passthrough on` in `~/.tmux.conf`. To get text instead, set `PI_FORCE_IMAGE_PROTOCOL=none` for omp or `PI_IMAGE_PROTOCOL=none` for Pi before you start it in tmux.
 - **Another editor or terminal started from zookeepr** (`code .`): omp in it leaves empty places too, because it was told that its terminal shows pictures. Start it from elsewhere, or with `env -u PI_FORCE_IMAGE_PROTOCOL code .`.

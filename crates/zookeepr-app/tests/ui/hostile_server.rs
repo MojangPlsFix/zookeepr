@@ -67,8 +67,9 @@ fn a_server_takes_the_focus_only_while_it_is_selected() {
     let (mut app, _native, server) = open(false);
     let work = crate::conn::add_work_project(&server.env());
     app.new_tab_and_run("echo mine", "mine");
+    app.driver.advance(std::time::Duration::from_secs(2));
     let before = shown(&mut app);
-    let asked = server.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]);
+    let asked = app.cli(&server, &["terminal", "new", "--focus", "--cwd", &work]);
     assert_eq!(asked["focused"], true, "the app was asked");
     let tab = asked["id"].as_str().expect("an id").to_owned();
     app.wait("the mark", |a| a.read(|r, _| r.is_marked(1, &tab)));
@@ -79,6 +80,7 @@ fn a_server_takes_the_focus_only_while_it_is_selected() {
         a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "still-mine"))
     });
 
+    app.driver.advance(std::time::Duration::from_secs(2));
     // The user goes there: the tray leads to a server that has a question.
     let update = json!([{"harness": "claude", "round": 1, "name": "Claude Code", "phase": "asking", "sessions": 1}]);
     let core = json!({"ev": "core", "seq": 1, "safe_mode": false, "persistence": "durable", "updates": update});
@@ -205,4 +207,61 @@ fn a_flood_of_a_server_leaves_the_window_its_turns() {
     app.wait("its last line", |a| {
         a.screen().is_some_and(|s| s.lines().any(|l| l == "the end"))
     });
+}
+
+/// AC-SSH-74: a `--focus` of a server is answered the same whatever the user does, so it cannot tell when he types or
+/// what is open; and it takes the place of nothing of this computer that waits for him to stop.
+#[test]
+fn a_server_learns_nothing_from_a_focus_and_replaces_no_local_one() {
+    let (mut app, _native, server) = open(false);
+    let work = crate::conn::add_work_project(&server.env());
+    app.new_tab_and_run("echo other", "other");
+    let other = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("a tab");
+    app.new_tab_and_run("echo mine", "mine");
+    let mine = app.read(|r, _| r.active_tab().map(str::to_owned));
+    app.driver.advance(std::time::Duration::from_secs(2));
+    let args = ["terminal", "new", "--focus", "--cwd", &work];
+    let answer = |app: &mut App| {
+        let made = app.cli(&server, &args);
+        (made["focused"].clone(), made["focus"].clone())
+    };
+    let idle = answer(&mut app);
+    assert_eq!(idle, (json!(true), Value::Null), "asked, and no more");
+    app.driver.type_text("half a li");
+    assert_eq!(answer(&mut app), idle, "while he types");
+
+    // One of this computer waits for him; the server's does not take its place.
+    tell(
+        &mut app,
+        0,
+        json!({"ev": "focus_requested", "seq": 1, "env": "native", "terminal": other}),
+    );
+    assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), mine);
+    assert_eq!(answer(&mut app), idle);
+    app.driver.advance(std::time::Duration::from_millis(1_100));
+    assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), Some(other.clone()));
+    assert!(!app.read(|r, _| r.is_marked(0, &other)));
+
+    app.driver.keys("ctrl-shift-p");
+    assert_eq!(answer(&mut app), idle, "over the palette");
+}
+
+/// AC-SSH-74: nor is a server told what the user reads of its files.
+#[test]
+fn a_server_is_not_told_what_he_reads() {
+    let (mut app, _native, server) = open(true);
+    let work = crate::conn::add_work_project(&server.env());
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(std::path::Path::new(&work).join(name), "one\n").expect("a file");
+    }
+    app.wait("the server's project", |a| {
+        a.read(|r, _| !r.requests_pending() && !r.inbox_pending())
+    });
+    let open_file = |app: &mut App, name: &str, focus: &[&str]| {
+        let args = ["files", "open", name, "--worktree", &work];
+        app.cli(&server, &[&args, focus].concat())
+    };
+    let shown = open_file(&mut app, "a.txt", &["--focus"]);
+    app.wait("the page", |a| a.read(|r, _| r.files_page_shown()));
+    assert_eq!(open_file(&mut app, "b.txt", &[]), shown, "while he reads");
 }

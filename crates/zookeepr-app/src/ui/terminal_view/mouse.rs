@@ -89,6 +89,7 @@ impl TerminalView {
     pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Nothing here moves from under the pointer, and its output goes on.
         press::end(cx);
+        self.deaf.end();
         window.focus(&self.focus, cx);
         let Some(b) = button(event.button) else { return };
         if b == Button::Left && self.press_link(event.position, event.modifiers, event.click_count, cx) {
@@ -227,7 +228,7 @@ impl TerminalView {
                     self.encode_key(&key, &mut out)?;
                 }
                 if !self.input_hold.is_held() {
-                    self.sink.send(&out);
+                    self.sink.wheel(&out);
                 }
                 Ok(())
             }

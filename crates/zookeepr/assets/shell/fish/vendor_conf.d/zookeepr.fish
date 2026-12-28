@@ -22,7 +22,7 @@ if status is-interactive; and not set -q __zk_integrated
     end
 
     function __zk_report_cwd
-        printf '\e]7;file://%s%s\a' (hostname) (string escape --style=url -- $PWD)
+        printf '\e]7;file://%s%s\a' $hostname (string escape --style=url -- $PWD)
     end
 
     # The terminal's own CLI first in PATH (config.fish may have reset it), the prompt wrapped once, and the cwd.
@@ -44,6 +44,17 @@ if status is-interactive; and not set -q __zk_integrated
                 if set -q __zk_own_b
                     printf '\e]133;B\a'
                 end
+            end
+        end
+        # A right prompt is part of the prompt, not of what is typed at it.
+        if functions -q fish_right_prompt
+            functions -c fish_right_prompt __zk_user_fish_right_prompt
+            function fish_right_prompt
+                set -l last_status $status
+                printf '\e]133;P;k=r\a'
+                __zk_status $last_status
+                __zk_user_fish_right_prompt
+                printf '\e]133;B\a'
             end
         end
     end

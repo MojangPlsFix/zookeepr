@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::ErrorBody;
+use crate::files::Against;
 use crate::ids::TerminalId;
 use crate::msg::OpOutcome;
 
@@ -91,6 +92,10 @@ pub enum AppOp {
     },
     /// To place `order` on the rail, 0 first → [`EnvRow`].
     EnvMove { env: String, order: u32 },
+    /// The core's alone, for `--focus`: brings the target before the user → `{"focus": `[`FocusOutcome`]`}`.
+    ///
+    /// [`FocusOutcome`]: crate::msg::FocusOutcome
+    Show(crate::msg::Activate),
     /// The command of the user's own program `name` (`[[programs]]`) → [`Program`].
     Program { name: String },
     /// Asks for zookeepr's newest release now → [`UpdateChecked`]. Nothing is installed.
@@ -106,6 +111,30 @@ pub enum AppOp {
     ConfigSet { key: String, value: String },
     /// Back to the default → [`ConfigRow`].
     ConfigReset { key: String },
+    /// Shows a file in the app's tab for files → `{}`. The file is one of the environment that asks.
+    FileOpen {
+        /// A worktree selector as the caller wrote it; the core hands the app the worktree's id.
+        worktree: String,
+        /// Relative to the worktree's root, as `files.read` takes it.
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
+        /// Bring it before the user; without, nothing he looks at changes and no keyboard focus moves.
+        #[serde(default)]
+        focus: bool,
+    },
+    /// Shows what changed in a worktree in the app's sidebar → `{}`; with `path` at that file.
+    ChangesOpen {
+        /// As in [`AppOp::FileOpen`].
+        worktree: String,
+        #[serde(default)]
+        against: Against,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        /// As in [`AppOp::FileOpen`].
+        #[serde(default)]
+        focus: bool,
+    },
     /// One that a newer build asks: refused, never sent.
     #[serde(other)]
     Unknown,

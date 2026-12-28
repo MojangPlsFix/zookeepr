@@ -80,7 +80,7 @@ pub struct Section {
 pub const SHORTCUTS: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ABOUT: &str = "Choose a shortcut, then press the new keys. Escape cancels.";
 
-pub const SECTIONS: [Section; 6] = [
+pub const SECTIONS: [Section; 7] = [
     Section {
         title: "General",
         items: &[
@@ -146,6 +146,21 @@ pub const SECTIONS: [Section; 6] = [
                 "Scrollback memory",
                 "The most memory the kept lines of a terminal take.",
             ),
+            entry(
+                "terminal.clipboard_write",
+                "Programs may copy",
+                "Lets a program in a terminal put text on the clipboard. None can read it.",
+            ),
+            entry(
+                "terminal.closed_tabs",
+                "Closed tabs kept",
+                "How many closed tabs can be opened again. 0 keeps none.",
+            ),
+            entry(
+                "terminal.closed_tab_days",
+                "Closed tabs kept for",
+                "For how many days a closed tab can be opened again.",
+            ),
             later(
                 From::NewTerminals,
                 "shell.windows",
@@ -177,12 +192,21 @@ pub const SECTIONS: [Section; 6] = [
             // The servers stand below it.
             Item::Action(Action {
                 id: SERVER_ADD,
-                title: "Linux servers",
+                title: "Servers",
                 about: "Servers you reach with SSH. Terminals and agents run there and go on without zookeepr.",
                 button: "Add",
                 name: ADD_TITLE,
             }),
         ],
+    },
+    Section {
+        title: "Files and changes",
+        items: &[entry(
+            "files.editor",
+            "Editor for files",
+            "The program \"Open in\" starts, with its options; {path} and {line} can stand in them. Automatic takes VS Code, \
+             Cursor, Zed or Sublime Text, if installed.",
+        )],
     },
     Section {
         title: "Agents",

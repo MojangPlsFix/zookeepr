@@ -32,6 +32,8 @@ pub struct TextEdit {
     selection: Range<usize>,
     reversed: bool,
     marked: Option<Range<usize>>,
+    /// Line breaks stay.
+    lines: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +89,7 @@ impl TextEdit {
             selection: end..end,
             reversed: false,
             marked: None,
+            lines: false,
         }
     }
 
@@ -166,7 +169,14 @@ impl TextEdit {
 
     /// Replaces everything with `text` (line breaks flattened), caret at the end, composition cancelled.
     pub fn set_text(&mut self, text: &str) {
-        *self = Self::new(text);
+        let content = self.preset(text).into_owned();
+        let end = content.len();
+        *self = Self {
+            content,
+            selection: end..end,
+            lines: self.lines,
+            ..Self::default()
+        };
     }
 
     // ---- grapheme and word boundaries ------------------------------------------------------------------
@@ -355,11 +365,30 @@ impl TextEdit {
         self.delete_to(self.next_word_boundary(self.cursor()))
     }
 
-    /// Pasted text, line breaks flattened to spaces: replaces the composition when one is active, else the
+    /// One that keeps line breaks.
+    pub fn with_lines() -> Self {
+        TextEdit {
+            lines: true,
+            ..TextEdit::default()
+        }
+    }
+
+    fn preset<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        if !self.lines {
+            return sanitize(text, true);
+        }
+        let mut lines = text
+            .split('\n')
+            .map(|line| sanitize(line.strip_suffix('\r').unwrap_or(line), true));
+        let first = lines.next().unwrap_or_default();
+        Cow::Owned(lines.fold(first.into_owned(), |text, line| text + "\n" + &line))
+    }
+
+    /// Pasted text, line breaks flattened to spaces where they do not stay: replaces the composition when one is active, else the
     /// selection. True when the content changed.
     pub fn insert(&mut self, text: &str) -> bool {
         let range = self.target_range(None);
-        self.replace(range, &sanitize(text, true))
+        self.replace(range, &self.preset(text))
     }
 
     /// The text to copy; `None` without a selection.

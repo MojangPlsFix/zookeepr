@@ -241,6 +241,8 @@ pub struct Input<'a> {
     pub keymap: &'a Keymap,
     pub version: &'a Line,
     pub about: &'a About,
+    /// The editor automatic has found.
+    pub editor: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -311,6 +313,7 @@ fn unit(path: &str) -> &'static str {
     match path {
         "terminal.font_size" => " px",
         "terminal.scrollback_max_bytes" => " MiB",
+        "terminal.closed_tab_days" => " days",
         _ => "",
     }
 }
@@ -335,7 +338,7 @@ fn shown(path: &str, kind: Kind, value: &Value) -> String {
             .map_or_else(|| value.to_string(), |word| word_label(*word)),
         (Kind::Whole { .. } | Kind::Decimal { .. }, value) => format!("{}{}", shown_number(path, value), unit(path)),
         // A path is its field's to show.
-        (Kind::Shell, _) => AUTOMATIC.to_owned(),
+        (Kind::Shell | Kind::Program, _) => AUTOMATIC.to_owned(),
         (Kind::Environments, _) => "all shown".to_owned(),
     }
 }
@@ -367,6 +370,11 @@ pub fn typed(path: &str, text: &str) -> Result<Value, String> {
         Some(Kind::Decimal { min, max }) => {
             let (min, max, error) = range(min, max);
             Ok(Value::Float(decimal.filter(|n| (min..=max).contains(n)).ok_or(error)?))
+        }
+        Some(Kind::Program) => {
+            let value = Value::String(text.to_owned());
+            let wrong = Kind::Program.wrong(Some(&value));
+            wrong.map_or(Ok(value), |wrong| Err(format!("It {wrong}")))
         }
         _ if text.is_empty() => Ok(Value::String(AUTO.to_owned())),
         _ => Ok(Value::String(text.to_owned())),
@@ -629,6 +637,8 @@ impl Builder<'_> {
                             server_state::Act::Remove
                             | server_state::Act::Disconnect
                             | server_state::Act::KeepRunning
+                            | server_state::Act::RestartHere
+                            | server_state::Act::Read
                             | server_state::Act::Copy(_) => return None,
                         })
                     });
@@ -737,13 +747,21 @@ impl Builder<'_> {
                 .enumerate()
                 .map(|(i, word)| self.word(entry, i, word_label(*word), word.value(), value))
                 .collect(),
-            Kind::Shell => {
-                let own = value.as_str().filter(|text| *text != AUTO);
-                let automatic = self.word(entry, 0, AUTOMATIC.to_owned(), Value::String(AUTO.to_owned()), value);
-                let label = own.map_or_else(|| "Path".to_owned(), |path| cut_middle(path, SHOWN_PATH));
+            Kind::Shell | Kind::Program => {
+                let (none, what) = if kind == Kind::Shell {
+                    (AUTO, "Path")
+                } else {
+                    ("", "Program")
+                };
+                let own = value.as_str().filter(|text| *text != none);
+                let found = self.input.editor.filter(|_| kind == Kind::Program);
+                let label = found.map_or_else(|| AUTOMATIC.to_owned(), |found| format!("{AUTOMATIC}: {found}"));
+                let automatic = self.word(entry, 0, label, Value::String(none.to_owned()), value);
+                let label = own.map_or_else(|| what.to_owned(), |path| cut_middle(path, SHOWN_PATH));
                 let name = format!(
-                    "{} path{}",
+                    "{} {}{}",
                     entry.title,
+                    what.to_lowercase(),
                     own.map(|p| format!(": {p}")).unwrap_or_default()
                 );
                 let text = own.unwrap_or_default().to_owned();

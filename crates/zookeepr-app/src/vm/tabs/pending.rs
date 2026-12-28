@@ -12,6 +12,8 @@ pub struct PendingTab {
     pub previous: Option<String>,
     /// Opened by `agent.spawn` rather than `terminal.new`: a refusal is shown in the notice bar.
     pub agent: bool,
+    /// A closed tab opened again: it may belong to another worktree, which is shown once it exists.
+    pub reopen: bool,
     /// The failed tab a Start fresh spawn replaces: closed once the spawn is answered ok.
     pub replaces: Option<String>,
     pub(super) env: usize,
@@ -28,6 +30,15 @@ impl PendingTabs {
     /// A pending tab for `request` in environment `env`, opened while `previous` was visible; returns its key.
     pub fn open(&mut self, env: usize, request: u64, previous: Option<String>) -> String {
         self.push(env, request, previous, false, None)
+    }
+
+    /// As [`Self::open`] for a `terminal.reopen` `request`.
+    pub fn open_reopen(&mut self, env: usize, request: u64, previous: Option<String>) -> String {
+        let key = self.open(env, request, previous);
+        if let Some(pending) = self.0.last_mut() {
+            pending.reopen = true;
+        }
+        key
     }
 
     /// As [`Self::open`] for an `agent.spawn` `request`, which replaces the failed tab `replaces` when given.
@@ -54,6 +65,7 @@ impl PendingTabs {
             key: key.clone(),
             previous,
             agent,
+            reopen: false,
             replaces,
             env,
             request,

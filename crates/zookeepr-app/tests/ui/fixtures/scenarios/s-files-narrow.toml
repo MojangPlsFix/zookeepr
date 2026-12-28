@@ -1,0 +1,11 @@
+# docs/ui/FIXTURES.md `s-files-narrow`: `s-changes` in a window with room for the terminal and the panel alone: the
+# sidebar gave way, and its tab is read without it.
+id = "s-files-narrow"
+available = "M5"
+base = "s-files"
+scene = "app-root"
+size = [860.0, 700.0]
+scales = [1.0]
+
+[[step]]
+dispatch = "changes.show"

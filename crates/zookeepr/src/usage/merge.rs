@@ -1,21 +1,17 @@
-//! Merge and stale policy (M4.Q5; PLAN §Usage). Pure: how a new reading combines with the one held for the same
-//! provider, and when held values stop being trusted.
+//! Merge and stale policy (M4.Q5; DECISIONS "The provider's answer is the usage"). Pure: how a new reading combines
+//! with the one held for the same provider, and when held values stop being trusted.
 //!
-//! - Same window: the larger `used_pct` wins, with its reset time (usage only grows inside a window, so a lagging
-//!   source cannot lower it). Windows are the same when they reset within [`RESET_TOLERANCE_MS`] of each other (or neither resets).
-//!   A different window is a newer cycle: the later reset wins.
-//! - A reading from the same source observed before the held one is ignored.
+//! - A poll is the provider's answer: it replaces the held windows, lower or not, and a limit it no longer names is
+//!   gone. An answer observed before the held polled one (a cache) is ignored.
+//! - A Claude status line repeats what its session's last answer said, so it may be old. [`status_line`] lets it only
+//!   raise a value; one that says less asks for a poll. A window a poll lowered is not raised to the old value again.
 //! - A window whose reset has passed is dropped.
-//! - A Claude statusline only ticks while Claude runs: past [`STATUSLINE_FRESH_MS`] its windows no longer take
-//!   part in a merge with a poll, which replaces them.
 //! - An error keeps the held windows for [`KEEP_MS`] (24 h for `rate_limited` and `stale_token`), then clears
 //!   them. Signed-out (`missing_credentials`), `unavailable`, an `unavailable` status or another account clears
 //!   at once.
 
-use zookeepr_proto::usage::{Failure, Reading, Source, Status, WinKind, Window};
+use zookeepr_proto::usage::{Failure, Reading, Source, Status, Window};
 
-/// A statusline reading older than this no longer counts as live (a poll may replace it).
-pub const STATUSLINE_FRESH_MS: i64 = 10 * 60_000;
 /// How long held windows survive an error.
 pub const KEEP_MS: i64 = 30 * 60_000;
 /// How long held windows survive `rate_limited` and `stale_token` (nothing the user does in the meantime helps).
@@ -36,39 +32,12 @@ fn clears(failure: Option<Failure>) -> bool {
     matches!(failure, Some(Failure::MissingCredentials | Failure::Unavailable))
 }
 
-/// Whether `reading` is a live Claude statusline reading at `now_ms` (the OAuth poll is skipped while it is).
-pub fn statusline_fresh(reading: &Reading, now_ms: i64) -> bool {
-    reading.source == Source::ClaudeStatusline
-        && reading.status == Status::Ok
-        && now_ms.saturating_sub(reading.observed_at_ms) <= STATUSLINE_FRESH_MS
-}
-
 fn same_window(a: &Window, b: &Window) -> bool {
     match (a.resets_at_ms, b.resets_at_ms) {
         (Some(x), Some(y)) => (x - y).abs() <= RESET_TOLERANCE_MS,
         (None, None) => true,
         _ => false,
     }
-}
-
-/// The window two observations of one kind add up to.
-fn pick(old: Option<&Window>, old_at: i64, new: Option<&Window>, new_at: i64) -> Option<Window> {
-    let (old, new) = match (old, new) {
-        (Some(o), Some(n)) => (o, n),
-        (o, n) => return n.or(o).cloned(),
-    };
-    let newer = if new_at >= old_at { new } else { old };
-    if same_window(old, new) {
-        // The higher value wins with its own reset time; a tie keeps the held window, so jittering reset times
-        // never make a changed view.
-        return Some((if new.used_pct > old.used_pct { new } else { old }).clone());
-    }
-    // Different cycles: the one that resets later is the current one; with a reset on one side only, the newer
-    // observation is.
-    Some(match (old.resets_at_ms, new.resets_at_ms) {
-        (Some(o), Some(n)) => (if new.resets_at_ms == Some(o.max(n)) { new } else { old }).clone(),
-        _ => newer.clone(),
-    })
 }
 
 /// Windows whose reset is still ahead (or unknown).
@@ -91,6 +60,10 @@ pub fn merge(existing: Option<&Reading>, incoming: Reading, now_ms: i64) -> Read
         return settle(incoming, now_ms);
     };
     match incoming.status {
+        Status::Ok if incoming.source == Source::ClaudeStatusline => {
+            status_line(Some(old), incoming, &[], &[], true, now_ms)
+                .map_or_else(|| old.clone(), |posted| posted.reading)
+        }
         Status::Ok => merge_ok(old, incoming, now_ms),
         Status::Fetching => {
             let mut held = old.clone();
@@ -113,47 +86,30 @@ fn settle(mut reading: Reading, now_ms: i64) -> Reading {
     reading
 }
 
+fn other_account(a: &Reading, b: &Reading) -> bool {
+    matches!((&a.account, &b.account), (Some(a), Some(b)) if a != b)
+}
+
+/// What the provider answered to a poll (or a cache of such an answer).
 fn merge_ok(old: &Reading, new: Reading, now_ms: i64) -> Reading {
-    let other_account = matches!((&old.account, &new.account), (Some(a), Some(b)) if a != b);
-    if other_account {
+    if other_account(old, &new) {
         return settle(new, now_ms);
     }
-    let same_source = old.source == new.source;
-    if same_source && old.status == Status::Ok && new.observed_at_ms < old.observed_at_ms {
+    let polled = old.source != Source::ClaudeStatusline && old.status == Status::Ok;
+    if polled && new.observed_at_ms < old.observed_at_ms {
         return old.clone();
     }
-    // A lapsed statusline is replaced by a poll rather than maxed with it.
-    let old_trusted = !(old.source == Source::ClaudeStatusline
-        && new.source != Source::ClaudeStatusline
-        && !statusline_fresh(old, now_ms));
-    let old_windows: &[Window] = if old_trusted { &old.windows } else { &[] };
-    let mut kinds: Vec<_> = new.windows.iter().map(|w| &w.kind).collect();
-    if !same_source {
-        for w in old_windows {
-            if !kinds.contains(&&w.kind) {
-                kinds.push(&w.kind);
-            }
+    let mut windows = new.windows.clone();
+    for window in &mut windows {
+        // Reset times jitter: the held one stands, so that alone is no change.
+        if let Some(held) = old
+            .windows
+            .iter()
+            .find(|w| w.kind == window.kind && same_window(w, window))
+        {
+            window.resets_at_ms = held.resets_at_ms;
         }
     }
-    fn find<'a>(windows: &'a [Window], kind: &WinKind) -> Option<&'a Window> {
-        windows.iter().find(|w| &w.kind == kind)
-    }
-    let windows: Vec<Window> = kinds
-        .into_iter()
-        .filter_map(|kind| {
-            pick(
-                find(old_windows, kind),
-                old.observed_at_ms,
-                find(&new.windows, kind),
-                new.observed_at_ms,
-            )
-        })
-        .collect();
-    let newest = if new.observed_at_ms >= old.observed_at_ms || !old_trusted {
-        &new
-    } else {
-        old
-    };
     let merged = Reading {
         account: new.account.clone().or_else(|| old.account.clone()),
         account_label: new.account_label.clone().or_else(|| old.account_label.clone()),
@@ -161,8 +117,6 @@ fn merge_ok(old: &Reading, new: Reading, now_ms: i64) -> Reading {
         windows,
         failure: None,
         message: None,
-        source: newest.source,
-        observed_at_ms: newest.observed_at_ms,
         checked_at_ms: new.checked_at_ms.max(old.checked_at_ms),
         retry_at_ms: None,
         ..new
@@ -170,13 +124,105 @@ fn merge_ok(old: &Reading, new: Reading, now_ms: i64) -> Reading {
     settle(merged, now_ms)
 }
 
+/// What a Claude status line post leads to.
+#[derive(Debug, PartialEq)]
+pub struct Posted {
+    pub reading: Reading,
+    /// It says less than what is held: only a poll can say who is right.
+    pub ask: bool,
+}
+
+/// A status line's `post` against the `held` reading. `last` is what the same terminal posted before: what it only
+/// repeats says nothing new. `lowered` are the windows a poll lowered, as they stood before. With `polls`, a value
+/// only rises and a lower one asks for a poll; without one to ask, the status line is all there is. `None`: the post
+/// says nothing.
+pub fn status_line(
+    held: Option<&Reading>,
+    post: Reading,
+    last: &[Window],
+    lowered: &[Window],
+    polls: bool,
+    now_ms: i64,
+) -> Option<Posted> {
+    let mut windows = held.map_or_else(Vec::new, |held| live(&held.windows, now_ms));
+    let (mut taken, mut ask) = (false, false);
+    for new in live(&post.windows, now_ms) {
+        let old = windows.iter().position(|w| w.kind == new.kind);
+        // A window of before a poll lowered it, from a session that has not asked since.
+        let before = lowered.iter().find(|w| w.kind == new.kind && same_window(w, &new));
+        let Some(i) = old else {
+            if before.is_none_or(|before| !polls || pct(&new) < pct(before)) {
+                windows.push(new);
+                taken = true;
+            }
+            continue;
+        };
+        let held = &windows[i];
+        let renewed = !same_window(held, &new);
+        let past = matches!((held.resets_at_ms, new.resets_at_ms), (Some(h), Some(n)) if renewed && n < h);
+        if last.contains(&new) || past {
+            continue;
+        }
+        if polls && let Some(before) = before {
+            if !same_window(before, held) {
+                continue;
+            }
+            if pct(&new) >= pct(before) {
+                ask = true;
+                continue;
+            }
+        }
+        let less = pct(&new) < pct(held);
+        ask |= less && polls;
+        let later = matches!((held.resets_at_ms, new.resets_at_ms), (Some(h), Some(n)) if renewed && n > h);
+        if !polls || later || !less {
+            taken = true;
+            if renewed || !polls || new.used_pct > held.used_pct {
+                windows[i] = new;
+            }
+        }
+    }
+    let reading = match held {
+        Some(held) if !taken => ask.then(|| held.clone())?,
+        _ if !taken => return None,
+        Some(held) => Reading {
+            account: held.account.clone(),
+            account_label: held.account_label.clone(),
+            plan: held.plan.clone(),
+            windows,
+            checked_at_ms: now_ms.max(held.checked_at_ms),
+            ..post
+        },
+        None => Reading { windows, ..post },
+    };
+    Some(Posted { reading, ask })
+}
+
+/// The windows a poll lowered, as they stood before: `lowered` so far, then what `polled` says about `held`. One is
+/// forgotten once a poll shows that much again or its reset passes.
+pub fn lowered(lowered: &[Window], held: &Reading, polled: &Reading, now_ms: i64) -> Vec<Window> {
+    let mut windows = live(lowered, now_ms);
+    let says = |w: &Window| polled.windows.iter().find(|n| n.kind == w.kind);
+    windows.retain(|w| says(w).is_none_or(|n| !same_window(w, n) || pct(n) < pct(w)));
+    for old in &held.windows {
+        if says(old).is_none_or(|n| pct(n) >= pct(old)) {
+            continue;
+        }
+        match windows.iter_mut().find(|w| w.kind == old.kind) {
+            Some(known) if same_window(known, old) && pct(known) >= pct(old) => {}
+            Some(known) => *known = old.clone(),
+            None => windows.push(old.clone()),
+        }
+    }
+    windows
+}
+
 fn after_error(old: &Reading, err: Reading, now_ms: i64) -> Reading {
-    let other_account = matches!((&old.account, &err.account), (Some(a), Some(b)) if a != b);
     let age = now_ms.saturating_sub(old.observed_at_ms);
     let kept = live(&old.windows, now_ms);
     if err.status == Status::Unavailable
         || clears(err.failure)
-        || other_account
+        || other_account(old, &err)
         || kept.is_empty()
         || age > keep_limit_ms(err.failure)
     {

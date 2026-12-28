@@ -83,11 +83,17 @@ pub fn reap_orphans() -> Vec<u32> {
     Vec::new()
 }
 
+/// `(pid, ppid, creation time)` of every live process.
+#[cfg(windows)]
+fn table() -> Vec<(u32, u32, Option<u64>)> {
+    let processes = sys::processes().into_iter();
+    processes.map(|(pid, ppid)| (pid, ppid, sys::start_time(pid))).collect()
+}
+
 /// Pid → ppid of every live process, by [`true_parents`].
 #[cfg(windows)]
 fn ppids() -> BTreeMap<u32, u32> {
-    let table = sys::processes();
-    true_parents(table.into_iter().map(|(pid, ppid)| (pid, ppid, sys::start_time(pid))))
+    true_parents(table())
 }
 
 /// Pid → ppid of the processes `(pid, ppid, creation time)`: 0 where that parent is gone. Windows never changes a ppid and
@@ -123,9 +129,14 @@ pub fn descendants(root: u32) -> Vec<u32> {
 /// ended ([`true_parents`]), which can be a program of Windows itself. Returns whether `root` was killed.
 #[cfg(windows)]
 pub fn kill_tree(root: u32) -> bool {
-    let tree: Vec<_> = std::iter::once(root)
-        .chain(descendants(root))
-        .filter_map(|pid| Some((pid, start_time(pid)?)))
+    // The creation times of the tree come from the table it was built from: read later, a number could be another
+    // process's by then.
+    let table = table();
+    let ppids = true_parents(table.iter().copied());
+    let tree: Vec<_> = table
+        .into_iter()
+        .filter(|&(pid, ..)| pid == root || descends(&ppids, pid, root))
+        .filter_map(|(pid, _, created)| Some((pid, created?)))
         .collect();
     let killed: Vec<u32> = tree
         .into_iter()
@@ -272,14 +283,18 @@ fn own_children() -> Vec<u32> {
     out
 }
 
-/// Reaps exited children the kit does not wait for itself (reparented orphans); returns their pids.
+/// Reaps exited children that nobody here waits for (reparented orphans); returns their pids. One of this process's own
+/// session may be a `Command` that a parallel test, or the code it tests, still waits for: it stays, and counts as dead
+/// ([`alive`]). A core, its holders and what runs in a terminal have sessions of their own.
 #[cfg(target_os = "linux")]
 pub fn reap_orphans() -> Vec<u32> {
     // Held for the whole scan: see `spawn_owned`.
     let owned = OWNED.lock().unwrap_or_else(|e| e.into_inner());
+    let session = stat(std::process::id()).map(|s| s.session);
     let mut reaped = Vec::new();
     for child in own_children() {
-        if owned.contains(&child) || !stat(child).is_some_and(|s| s.state == 'Z') {
+        let orphan = stat(child).is_some_and(|s| s.state == 'Z' && Some(s.session) != session);
+        if owned.contains(&child) || !orphan {
             continue;
         }
         if let Some(p) = pid(child)
@@ -527,9 +542,13 @@ mod tests {
     fn orphans_are_reaped_owned_children_are_not() {
         init_subreaper();
         let me = std::process::id();
-        // An owned child that exits stays for its owner's `wait`.
-        let mut owned = std::process::Command::new("true").spawn().unwrap();
+        // An owned child that exits stays for its owner's `wait`, and so does one of this session that nobody named.
+        let mut owned = std::process::Command::new("setsid").arg("true").spawn().unwrap();
         own(owned.id());
+        let mut unnamed = std::process::Command::new("true").spawn().unwrap();
+        crate::wait_for("the unnamed child to exit", LOADED, || {
+            stat(unnamed.id()).is_some_and(|s| s.state == 'Z').then_some(())
+        });
         let owned_start = start_time(owned.id()).unwrap();
         crate::wait_for("the owned child to exit", LOADED, || {
             stat(owned.id()).is_some_and(|s| s.state == 'Z').then_some(())
@@ -538,7 +557,9 @@ mod tests {
             !alive(owned.id(), owned_start),
             "a zombie whose threads are gone has exited"
         );
-        assert!(!reap_orphans().contains(&owned.id()));
+        let reaped = reap_orphans();
+        assert!(!reaped.contains(&owned.id()) && !reaped.contains(&unnamed.id()));
+        assert!(unnamed.wait().unwrap().success());
         assert!(
             stat(owned.id()).is_some_and(|s| s.state == 'Z'),
             "still there for its owner"
@@ -546,7 +567,7 @@ mod tests {
         assert!(owned.wait().unwrap().success());
         disown(owned.id());
 
-        // A grandchild orphaned by its parent reparents here and is reaped. It blocks on a FIFO this test holds,
+        // A grandchild in a session of its own, orphaned by its parent, reparents here and is reaped. It blocks on a FIFO this test holds,
         // so it outlives its shell whatever the load (a shell may reap a background job that already ended).
         let dir = std::env::temp_dir().join(format!("zk-orphan-{me}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -557,7 +578,7 @@ mod tests {
         let out = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!(
-                "cat {} > /dev/null 2>&1 & echo $!",
+                "setsid cat {} > /dev/null 2>&1 & echo $!",
                 crate::sh_quote(fifo.to_str().unwrap())
             ))
             .stdin(std::process::Stdio::null())

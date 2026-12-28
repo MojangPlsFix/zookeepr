@@ -3,6 +3,7 @@
 #[test]
 fn a_typed_agent_writes_only_what_it_has() {
     let mut typed = super::TypedAgent {
+        options: Vec::new(),
         harness: "claude".into(),
         session_id: "s".into(),
         path: None,
@@ -15,6 +16,8 @@ fn a_typed_agent_writes_only_what_it_has() {
     );
     typed.seq = 7;
     typed.resumed = true;
+    typed.options = vec!["--model".into(), "opus".into()];
+    // The options are `tabs.json`'s, never the record's: the release before refuses a record it does not know.
     assert_eq!(
         serde_json::to_value(&typed).unwrap(),
         serde_json::json!({"harness": "claude", "session_id": "s", "seq": 7, "resumed": true})
@@ -371,4 +374,44 @@ fn a_result_stands_until_something_comes_after_it() {
     for word in [None, Some(Word::Working), Some(Word::Blocked)] {
         assert_eq!(result(word, Done, Reason::Done), None, "{word:?}");
     }
+}
+
+/// AC-TREE-04: the branch shows beside a worktree's name exactly where the name does not say it.
+#[test]
+fn a_branch_shows_only_where_the_name_does_not_say_it() {
+    let worktree = |main: bool, name: &str, alias: Option<&str>, branch: Option<&str>, detached: Option<&str>| {
+        let value = serde_json::json!({"id": "w_1", "project": "p_1", "env": "native", "name": alias.unwrap_or(name),
+            "path": "/w", "main": main, "order": 0, "alias": alias, "branch": branch, "detached": detached});
+        let worktree: Worktree = serde_json::from_value(value).expect("a worktree");
+        worktree.branch_beside().map(str::to_owned)
+    };
+    for (name, branch, shown) in [
+        ("s5", "next", true),
+        ("s1", "agent/s1", true),
+        ("login-fix", "login-fix", false),
+        ("feature-login", "feature/login", false),
+        ("CON_", "CON", false),
+    ] {
+        assert_eq!(
+            worktree(false, name, None, Some(branch), None).is_some(),
+            shown,
+            "{name} {branch}"
+        );
+    }
+    assert_eq!(
+        worktree(true, "z", None, Some("main"), None),
+        None,
+        "the main checkout reads as its branch"
+    );
+    assert_eq!(
+        worktree(true, "z", Some("Base"), Some("main"), None).as_deref(),
+        Some("main")
+    );
+    let commit = "0123456789abcdef";
+    assert_eq!(
+        worktree(false, "s5", None, None, Some(commit)).as_deref(),
+        Some("0123456")
+    );
+    assert_eq!(worktree(true, "z", None, None, Some(commit)), None);
+    assert_eq!(worktree(false, "s5", None, None, None), None);
 }

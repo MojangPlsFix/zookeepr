@@ -9,6 +9,7 @@
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
 #![allow(non_upper_case_globals)]
 
+use crate::anchor::Anchor;
 use crate::callbacks::{self, HookState, Hooks};
 use crate::find::Finder;
 use crate::graphics::{Split, Stamped};
@@ -218,6 +219,8 @@ pub struct Cell {
     pub width: CellWidth,
     pub fg: Color,
     pub bg: Color,
+    /// Written dim, as programs write what is a hint and no text of the user's.
+    pub faint: bool,
 }
 
 /// Memory held by a terminal's screens (`GHOSTTY_TERMINAL_DATA_MEMORY_USAGE`), primary plus alternate.
@@ -240,6 +243,7 @@ pub struct Terminal {
     pub(crate) split: Option<Split>,
     /// What came in of stamps: on the main screen and on the alternate one.
     pub(crate) stamped: [Stamped; 2],
+    pub(crate) anchor: Anchor,
 }
 
 // SAFETY: libghostty keeps no thread-affine state in a terminal or its search (no thread-locals, no thread handles); it
@@ -282,6 +286,7 @@ impl Terminal {
             finder: None,
             split: None,
             stamped: Default::default(),
+            anchor: Default::default(),
         };
         terminal.configure(max_lines, max_bytes)?;
         Ok(terminal)
@@ -536,6 +541,32 @@ impl Terminal {
         })
     }
 
+    /// A number that changes when the terminal did something after which compressing its scrollback is worthwhile
+    /// again.
+    pub fn compression_activity(&self) -> Result<u64, Error> {
+        let mut activity = 0;
+        // SAFETY: `raw` is this terminal's and `activity` a valid out pointer.
+        check("ghostty_terminal_compression_activity", unsafe {
+            ghostty_terminal_compression_activity(self.raw, &mut activity)
+        })?;
+        Ok(activity)
+    }
+
+    /// One bounded step of compressing the scrollback, which reading it undoes by itself: nothing it holds changes.
+    /// Whether another step has something to do.
+    pub fn compress_step(&mut self) -> Result<bool, Error> {
+        let mut result = GhosttyTerminalCompressionResult_GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED;
+        // SAFETY: `raw` is this terminal's, held exclusively, and `result` a valid out pointer.
+        check("ghostty_terminal_compress", unsafe {
+            ghostty_terminal_compress(
+                self.raw,
+                GhosttyTerminalCompressionMode_GHOSTTY_TERMINAL_COMPRESSION_MODE_INCREMENTAL,
+                &mut result,
+            )
+        })?;
+        Ok(result == GhosttyTerminalCompressionResult_GHOSTTY_TERMINAL_COMPRESSION_RESULT_PENDING)
+    }
+
     /// The cell at column `x`, row `y` of the active area.
     pub fn cell(&self, x: u16, y: u32) -> Result<Cell, Error> {
         let point = GhosttyPoint {
@@ -562,6 +593,7 @@ impl Terminal {
             width,
             fg: color(style.fg_color),
             bg: color(style.bg_color),
+            faint: u32::from(style.flags) & GHOSTTY_STYLE_FLAG_FAINT != 0,
         })
     }
 }

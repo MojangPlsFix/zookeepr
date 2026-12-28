@@ -41,6 +41,12 @@ impl Capped {
         self.dropped > 0
     }
 
+    /// The stored bytes.
+    #[must_use]
+    pub fn kept(&self) -> &[u8] {
+        &self.buf
+    }
+
     /// Lossy UTF-8 text of the stored bytes, followed by [`marker`] when anything was dropped.
     #[must_use]
     pub fn text(&self) -> String {

@@ -251,6 +251,64 @@ fn programs_are_kept_after_a_logout_by_a_click() {
     );
 }
 
+/// AC-SSH-100: at the desktop a core that was started over the network says what its programs lack, and starts again there
+/// only after the question about what ends.
+#[test]
+fn a_core_from_outside_is_told_and_moved_only_by_a_click() {
+    case(
+        "a_core_from_outside_is_told_and_moved_only_by_a_click",
+        None,
+        "s-server-state",
+        "interact",
+        || {
+            let mut app = App::start(SERVER);
+            let welcome = |core: u64| {
+                let welcome = json!({
+                    "proto": 2, "build": "0.1.0+00000000", "pid": 7, "started_ms": core, "ghostty": "x",
+                    "safe_mode": false, "live_terminals": 0, "persistence": "durable", "features": ["core.stop.resume"],
+                    "warnings": ["network_login"],
+                    "env": {"id": "native", "kind": "native", "home": "C:\\Users\\me", "shell": "powershell.exe", "uid": null},
+                });
+                Item::Msg(DaemonMsg::Welcome(serde_json::from_value(welcome).expect("a welcome")))
+            };
+            app.deliver(0, welcome(1));
+            let (key, text, actions) = app.banner().expect("a banner");
+            assert_eq!(
+                (key.as_str(), actions),
+                ("network_login", vec!["Restart it here".to_owned(), "Got it".to_owned()])
+            );
+            assert!(text.contains("started here over the network"), "{text}");
+            app.picture("network-login");
+            app.d.click("term.banner.action:Restart it here");
+            assert!(!app.d.capture().has_id("dialog.btn:action"), "it asks the core first");
+            // One idle program that would end, as the core lists it, whatever number the request has.
+            let listed = json!([{"id": "t_00000001", "title": "ping", "env": "native", "cwd": "C:\\", "kind": "command",
+                                 "running": true, "persistence": "durable", "program": "ping"}]);
+            for id in 1..40 {
+                let reply = Reply::Ok(listed.clone());
+                app.deliver(0, Item::Msg(DaemonMsg::Response(Response { id, reply })));
+                if app.d.capture().has_id("dialog.btn:action") {
+                    break;
+                }
+            }
+            let title = app.read(|root, cx| root.dialog(cx).map(|dialog| dialog.title.clone()));
+            assert_eq!(title.as_deref(), Some("Restart zookeepr here?"));
+            app.picture("network-restart");
+            app.d.click("dialog.btn:cancel");
+            assert!(app.banner().is_some(), "nothing happened");
+            app.d.click("term.banner.action:Got it");
+            assert_eq!(app.banner(), None);
+
+            app.d.click("rail.env:ssh:build");
+            app.deliver(1, welcome(2));
+            let (_, text, actions) = app.banner().expect("a banner");
+            assert!(text.contains("on Build box was started"), "{text}");
+            assert_eq!(actions, ["Got it"]);
+            app.picture("network-login-server");
+        },
+    );
+}
+
 /// This computer and a server, both connected.
 fn beside_a_server() -> App {
     let mut app = App::start(SERVER);

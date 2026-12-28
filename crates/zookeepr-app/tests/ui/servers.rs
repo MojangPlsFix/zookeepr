@@ -7,17 +7,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::Entity;
+use gpui::{ClipboardItem, Entity};
 use serde_json::json;
 use zookeepr_app::conn::{Item, Launch};
-use zookeepr_app::ui::root::RootView;
+use zookeepr_app::ui::root::{RootView, set_test_native_os};
 use zookeepr_app::vm::conn_state::Banner;
-use zookeepr_app::vm::rail::{Distro, EnvState};
-use zookeepr_app::vm::server::End;
+use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
+use zookeepr_app::vm::server::{End, Server};
+use zookeepr_app::vm::server_dialog::SETUP_TOLD;
+use zookeepr_app::windows_setup::Setup;
 use zookeepr_proto::msg::{DaemonMsg, Settings};
 
 use crate::harness::{Backend, case, config::MemConfig, render::Driver};
 use crate::root_wiring::through_root::{config, open_root_on, silent};
+
+std::thread_local! {
+    /// How often this computer would have been prepared as a server.
+    static SET_UP: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
 /// Names a folder to draw what the tests see into, for looking at it; else nothing is drawn.
 const PICTURES: &str = "ZK_SERVER_PICTURES";
@@ -27,13 +34,13 @@ type Attempts = Rc<RefCell<Vec<(String, bool)>>>;
 
 pub(crate) struct App {
     pub(crate) d: Driver,
-    root: Entity<RootView>,
+    pub(crate) root: Entity<RootView>,
     pub(crate) file: MemConfig,
     pub(crate) attempts: Attempts,
-    _home: Home,
+    pub(crate) _home: Home,
 }
 
-struct Home(PathBuf);
+pub(crate) struct Home(PathBuf);
 
 impl Drop for Home {
     fn drop(&mut self) {
@@ -55,12 +62,10 @@ fn zookeepr(dir: &Path) -> Launch {
         ("zookeepr", script)
     };
     let program = dir.join(file);
-    std::fs::write(&program, text).expect("the stand-in");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
+    crate::harness::script(&program, &text);
+    #[cfg(windows)]
+    std::fs::write(&program, text).expect("the stand-in");
     Launch {
         program,
         args: Vec::new(),
@@ -74,6 +79,11 @@ impl App {
     }
 
     pub(crate) fn start_with(text: &str, distros: Vec<Distro>) -> App {
+        App::launching(text, distros, |server| silent(server.destination.as_str(), None))
+    }
+
+    /// Servers are connected with what `launch` makes for them.
+    pub(crate) fn launching(text: &str, distros: Vec<Distro>, launch: impl Fn(&Server) -> Launch + 'static) -> App {
         let file = MemConfig::new(text);
         let mut app_config = config(&file, distros);
         let attempts = Attempts::default();
@@ -82,14 +92,22 @@ impl App {
             if asking {
                 made.borrow_mut().push((server.destination.as_str().to_owned(), true));
             }
-            let mut launch = silent(server.destination.as_str(), None);
+            let mut launch = launch(server);
             if asking {
                 launch.env.push(("ZK_ASKING".into(), "1".into()));
             }
             launch
         }));
+        // Never the real one, which prepares the computer the tests run on.
+        app_config = app_config.with_setup(Setup {
+            text: || ("the setup".to_owned(), true),
+            here: || {
+                SET_UP.with(|times| times.set(times.get() + 1));
+                Ok(())
+            },
+        });
         app_config.set_ssh_hosts(Arc::new(|| ["build", "web-1", "web-2"].map(str::to_owned).to_vec()));
-        let home = crate::harness::test_home(true);
+        let home = crate::harness::test_home();
         let native = zookeepr(&home);
         let envs = app_config.environments(native);
         let backend = match std::env::var_os(PICTURES) {
@@ -561,6 +579,74 @@ fn a_disconnected_server_stays_away_until_it_is_connected() {
     );
 }
 
+/// AC-SSH-95: a server that waits long for its next attempt is tried as soon as the computer woke up or has a network
+/// again, not when its wait is over.
+#[test]
+fn a_waiting_server_is_tried_at_once_when_the_computer_is_back() {
+    case(
+        "a_waiting_server_is_tried_at_once_when_the_computer_is_back",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let mut app = two_with_b_connected();
+            let trying = |app: &mut App| app.read(|root, _| root.bridge_pids().iter().any(|(id, _)| id == "ssh:b"));
+            app.fail(2, End::Lost);
+            // Away for over ten minutes: every attempt fails, and the next is five minutes off.
+            for _ in 0..2 {
+                assert!(trying(&mut app));
+                app.fail(2, End::Lost);
+                app.d.advance(Duration::from_secs(700));
+            }
+            assert!(trying(&mut app));
+            app.fail(2, End::Lost);
+            app.d.advance(Duration::from_secs(90));
+            assert!(!trying(&mut app), "it waits");
+
+            let root = app.root.clone();
+            app.d.cx.update(|cx| root.update(cx, |root, cx| root.hurry_servers(cx)));
+            app.d.capture();
+            assert!(trying(&mut app), "tried at once");
+        },
+    );
+}
+
+/// What a program copies reaches the clipboard, from a server that is not shown too and with no notice; with the
+/// setting off the clipboard keeps what it held. A server that does not keep the limit is not believed.
+#[test]
+fn a_program_of_a_server_writes_the_clipboard_unless_switched_off() {
+    case(
+        "a_program_of_a_server_writes_the_clipboard_unless_switched_off",
+        Some("AC-SEC-10"),
+        "s-servers",
+        "interact",
+        || {
+            for (setting, kept) in [
+                ("", "from a program"),
+                ("[terminal]\nclipboard_write = false\n", "mine"),
+            ] {
+                let mut app = App::start(&format!("{setting}{TWO}"));
+                app.d.click("rail.env:ssh:b");
+                app.welcome(1, 1000);
+                let read = |app: &mut App| app.d.cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
+                let told = |app: &mut App, text: String| {
+                    let event = json!({"seq": 1, "ev": "clipboard", "terminal": "t_00000001", "text": text});
+                    let event = serde_json::from_value(event).expect("an event");
+                    app.deliver(1, Item::Msg(DaemonMsg::Event(event)));
+                };
+                app.d
+                    .cx
+                    .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("mine".into())));
+                told(&mut app, "from a program".into());
+                assert_eq!(read(&mut app).as_deref(), Some(kept), "{setting:?}");
+                told(&mut app, "x".repeat((1 << 20) + 1));
+                assert_eq!(read(&mut app).as_deref(), Some(kept), "over the limit");
+                assert!(app.read(|root, _| root.notice().is_none()), "no notice");
+            }
+        },
+    );
+}
+
 #[test]
 fn servers_follow_a_file_edited_by_hand() {
     case(
@@ -700,6 +786,58 @@ fn ac_rail_27_environments_are_dragged() {
                 app.read(|root, _| root.ui_state().env_order.clone()),
                 ["ssh:b", "native", "ssh:a"]
             );
+        },
+    );
+}
+
+/// AC-SSH-101: the text for another PC is only copied, and this one is prepared only by the click on it.
+#[test]
+fn a_windows_pc_is_prepared_from_the_dialog() {
+    case(
+        "a_windows_pc_is_prepared_from_the_dialog",
+        None,
+        "s-server-dialog",
+        "interact",
+        || {
+            let mut app = App::start("");
+            app.d.cx.update(|cx| set_test_native_os(cx, NativeOs::Linux));
+            assert!(app.run("server.add"));
+            assert!(
+                !app.d.capture().has_id("server.setup:copy"),
+                "Linux connects to no Windows PC yet"
+            );
+            app.d.keys("escape");
+            app.d.cx.update(|cx| set_test_native_os(cx, NativeOs::Windows));
+            assert!(app.run("server.add"));
+            app.picture("dialog-windows");
+            app.d.click("server.setup:copy");
+            let copied = app
+                .d
+                .cx
+                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+            assert_eq!(copied.as_deref(), Some("the setup"));
+            // What an administrator pastes next is not replaced by a program.
+            app.welcome(0, 1000);
+            let event = json!({"seq": 1, "ev": "clipboard", "terminal": "t_00000001", "text": "planted"});
+            let event = serde_json::from_value(event).expect("an event");
+            app.deliver(0, Item::Msg(DaemonMsg::Event(event)));
+            let kept = app
+                .d
+                .cx
+                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+            assert_eq!(kept.as_deref(), Some("the setup"));
+            let line = |app: &mut App| {
+                app.read(|root, cx| {
+                    root.server_dialog()
+                        .map(|view| view.read(cx).dialog().line().to_owned())
+                })
+            };
+            assert_eq!(line(&mut app).as_deref(), Some(SETUP_TOLD[0]));
+            assert_eq!(SET_UP.with(std::cell::Cell::get), 0);
+            app.picture("dialog-windows-copied");
+            app.d.click("server.setup:here");
+            assert_eq!(SET_UP.with(std::cell::Cell::get), 1);
+            assert_eq!(line(&mut app).as_deref(), Some(SETUP_TOLD[2]));
         },
     );
 }

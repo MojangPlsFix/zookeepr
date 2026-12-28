@@ -83,6 +83,7 @@ impl RootView {
                         "visible": v.visible,
                         "focused": v.focused,
                         "selected_project": v.selected_project,
+                        "selected_worktree": v.selected_worktree,
                         "visible_terminal": v.visible_terminal,
                     })),
                 })
@@ -93,6 +94,7 @@ impl RootView {
                 Action::CloseTab { id, .. } => ("close_tab", Some(id.as_str()), Some(Kind::Terminal)),
                 Action::Paste { terminal, .. } => ("paste", Some(terminal.as_str()), Some(Kind::Terminal)),
                 Action::Quit => ("quit", None, None),
+                Action::RestartHere => ("restart_here", None, None),
                 Action::Leave => ("leave", None, None),
                 Action::StayOpen => ("stay_open", None, None),
                 Action::RemoveServer { .. } => ("remove_server", None, None),

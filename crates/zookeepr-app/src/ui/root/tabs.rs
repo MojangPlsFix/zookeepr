@@ -96,9 +96,10 @@ impl RootView {
         let tree = self.projects.read(cx).tree();
         let place = tree.selected().zip(tree.selected_project()).and_then(|(w, p)| {
             let project = p.project.alias.as_deref().unwrap_or(&p.project.name);
-            tabs_vm::place_line(project, w.display_name())
+            tabs_vm::place_line(project, w.display_name(), w.branch_beside())
         });
         let last_used = self.ui.new_tab_kind();
+        let page = self.files_page_shown();
         let Some(s) = self.session.as_mut() else { return };
         let mut input = StripInput::new(titlebar::chrome(window, cx));
         input.chooser = tabs_vm::chooser_entries(s.env().harnesses());
@@ -124,7 +125,7 @@ impl RootView {
                 msg: None,
             }))
             .collect();
-        input.active = active;
+        input.active = active.filter(|_| !page);
         input.worktree_label = label;
         input.panel_toggle = toggle;
         input.add = add;
@@ -132,6 +133,7 @@ impl RootView {
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
         self.feed_tree_status(cx);
+        self.sync_files(window, cx);
     }
 
     /// The user's choice of a tab: it shows, in the place of the settings page too.
@@ -157,7 +159,8 @@ impl RootView {
         if let Some(id) = &id {
             let env = &s.envs[s.selected];
             let open = env.state.accepts_input();
-            let console_host = CoreOs::of(&env.spec.id, native_host(cx)) == CoreOs::Windows;
+            let native = CoreOs::of(&env.spec.id, native_host(cx)) == CoreOs::Windows;
+            let console_host = native || env.windows_server();
             s.mirrors
                 .ensure(id, s.selected, &keymap, font, zoom, open, console_host, window, cx);
         }
@@ -344,6 +347,11 @@ impl RootView {
                 }
             }
             Action::Quit => self.stop_and_exit(cx),
+            Action::RestartHere => {
+                if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
+                    conn.restart_here();
+                }
+            }
             Action::Leave => {
                 // What did not stop is left alone, and nothing that did is started again.
                 s.quit = Some(QuitStop::start(&[], |_| true));
@@ -442,20 +450,27 @@ impl RootView {
     pub(super) fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.tab_ids(cx);
         let Some(s) = self.session.as_ref() else { return };
-        if ids.is_empty() {
+        // The tab of the files is the last one.
+        let count = ids.len() + usize::from(self.files.hub.read(cx).files().page().is_some());
+        if count == 0 {
             return;
         }
-        let at = s
-            .active
-            .as_ref()
-            .and_then(|a| ids.iter().position(|i| i == a))
-            .unwrap_or(0);
-        let next = if forward {
-            (at + 1) % ids.len()
+        let active = s.active.as_ref().and_then(|a| ids.iter().position(|i| i == a));
+        let at = if self.files_page_shown() {
+            ids.len()
         } else {
-            (at + ids.len() - 1) % ids.len()
+            active.unwrap_or(0)
         };
-        self.select_tab(Some(ids[next].clone()), window, cx);
+        let next = if forward {
+            (at + 1) % count
+        } else {
+            (at + count - 1) % count
+        };
+        let Some(id) = ids.get(next) else {
+            self.show_files_page(true, window, cx);
+            return;
+        };
+        self.select_tab(Some(id.clone()), window, cx);
         self.refresh_tabs(window, cx);
     }
 
@@ -477,6 +492,9 @@ impl RootView {
             }
             TabsEvent::Choose(chooser) => self.open_chooser(chooser, window, cx),
             TabsEvent::ShowPanel => self.toggle_panel(cx),
+            TabsEvent::Page => self.show_files_page(true, window, cx),
+            TabsEvent::ClosePage => self.close_files_page(window, cx),
+            TabsEvent::Files => self.toggle_files(window, cx),
             TabsEvent::ResetZoom => {
                 // The label goes away with the reset: keyboard focus on it moves to the terminal.
                 let held = self

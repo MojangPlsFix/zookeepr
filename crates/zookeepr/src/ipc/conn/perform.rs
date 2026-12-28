@@ -1,8 +1,11 @@
 //! What a connection's decided [`Action`]s do: the IO behind `core::dispatch`, on the reader thread or, where it waits, on a
 //! [`worker`]. The `project.*`, `worktree.*` and `group.*` requests are in [`super::projects`].
 
+use crate::ipc::hub::Focused;
 use std::sync::{Arc, PoisonError};
 use std::thread;
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::msg::Activate;
 
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
@@ -12,7 +15,6 @@ use zookeepr_proto::workspace::PROJECT_LIST;
 
 use super::projects::project;
 use super::{CLIENT_STACK, ClientQueue, encode};
-use crate::core::app;
 use crate::core::dispatch::{
     Action, AskOp, Outbound, ProjectOp, StopKind, TermOp, activate_reply, clock_reply, done, notify_reply, prefs_reply,
     result, snapshot,
@@ -21,7 +23,7 @@ use crate::core::fs_complete;
 use crate::core::list_order::{List, RecordReply};
 use crate::ipc::hub::{ClientId, Work};
 use crate::ipc::server::Shared;
-use crate::ipc::{agent_ops, agent_update, agent_verbs, fs_list, term_ops};
+use crate::ipc::{agent_ops, agent_update, agent_verbs, files_ops, fs_list, term_ops, term_waits};
 use crate::term::attach::Outlet;
 
 fn reply(queue: &ClientQueue, response: Response) -> bool {
@@ -104,9 +106,12 @@ pub(super) fn perform(
             id: request,
             op: ProjectOp::WorktreeList(params),
         } => worker((id, request), queue, shared, move |shared, _| {
-            shared
-                .git
-                .before_list(shared, params.project.as_deref(), params.refresh);
+            shared.git.before_list(
+                shared,
+                params.project.as_deref(),
+                params.refresh,
+                role == Some(Role::App),
+            );
             shared.hub.reply_list(id, List::Worktrees, || {
                 project(request, ProjectOp::WorktreeList(params.clone()), shared)
             });
@@ -153,11 +158,16 @@ pub(super) fn perform(
             reply(queue, activate_reply(request, shown))
         }
         // Off the reader: the app may connect a server first.
-        Action::Ask(request, AskOp::Ask { by, op, wait }) => {
+        Action::Ask(request, AskOp::Ask { by, op, wait, caller }) => {
             offload((id, request), queue, shared, work, move |shared| {
-                result(request, shared.hub.ask_app(id, by, &op, wait))
+                let answer =
+                    files_ops::for_the_app(shared, op, &caller).and_then(|op| shared.hub.ask_app(id, by, &op, wait));
+                result(request, answer)
             })
         }
+        Action::Files(request, op, caller) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, files_ops::perform(shared, id, *op, &caller))
+        }),
         Action::Ask(request, AskOp::Answer(answer)) => {
             shared.hub.app_answered(id, answer);
             reply(queue, done(request))
@@ -264,6 +274,14 @@ pub(super) fn perform(
 }
 
 /// Performs a `terminal.*` request of connection `id` on the registry, its admitted `work` pending until done.
+/// The `--focus` target of a tab.
+fn show_tab(terminal: TerminalId) -> Activate {
+    Activate {
+        terminal: Some(terminal),
+        ..Activate::default()
+    }
+}
+
 fn terminal(
     (id, request): (ClientId, u64),
     role: Option<Role>,
@@ -286,16 +304,15 @@ fn terminal(
                 .and_then(|params| terminals.create(params, by, &settings, display.as_ref()));
             // The result carries `focused`: whether the attached app was asked to show the tab (D44).
             let created = created.and_then(|info| {
-                let focused = focus
-                    && shared.hub.ask_focus(&app::focus_requested(
-                        &shared.info.env.id,
-                        None,
-                        None,
-                        Some(info.id.clone()),
-                    ));
+                let target = show_tab(info.id.clone());
+                let focused = if focus {
+                    shared.hub.focus(id, &shared.info.env.id, target)
+                } else {
+                    Focused::default()
+                };
                 let mut value =
                     serde_json::to_value(info).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
-                value["focused"] = Value::Bool(focused);
+                focused.write(&mut value);
                 Ok(value)
             });
             shared.reply_record(id, RecordReply::NewTerminal, result(request, created), None)
@@ -304,22 +321,45 @@ fn terminal(
         TermOp::List(scope, caller) => term_ops::list(shared, (id, request), &scope, &caller),
         // Off the reader: the plan may wait for the login shell's PATH and run `codex --help` once.
         TermOp::Spawn { params, by, caller } => worker((id, request), queue, shared, move |shared, _| {
-            let spawned = result(request, agent_ops::spawn(shared, params, by, &caller));
+            let spawned = result(request, agent_ops::spawn(shared, params, id, by, &caller));
             drop(work);
             shared.reply_record(id, RecordReply::SpawnedAgent, spawned, None);
         }),
-        TermOp::Send(params) => offload((id, request), queue, shared, work, move |shared| {
-            result(request, term_ops::send(shared, &params))
+        // Off the reader: a message waits while the user has an unfinished line there.
+        TermOp::Send(params, from) => offload((id, request), queue, shared, work, move |shared| {
+            let app = role == Some(Role::App);
+            let sent = term_waits::deliver(shared, id, &params.id, from.as_ref(), || {
+                term_ops::send(shared, &params, app)
+            });
+            result(
+                request,
+                sent.and_then(|sent| term_waits::taken(shared, id, &params.id, sent)),
+            )
+        }),
+        TermOp::SendKey(params, from) => offload((id, request), queue, shared, work, move |shared| {
+            let app = role == Some(Role::App);
+            let sent = term_waits::deliver(shared, id, &params.id, from.as_ref(), || {
+                term_ops::send_key(shared, &params, app)
+            });
+            result(request, sent)
+        }),
+        TermOp::LineEmpty(params) => {
+            let told = terminals.line_empty(&params.id).map(|()| serde_json::json!({}));
+            reply(queue, result(request, told))
+        }
+        // Off the reader, as `agent wait`.
+        TermOp::Wait(params) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, term_waits::wait(shared, id, &params))
         }),
         // Off the reader: up to 8 MiB decoded and written.
         TermOp::PutFile(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, shared.terminals.put_file(&params))
         }),
         TermOp::PutPart(params) => {
-            // On the reader, whose end drops it: a part that is carried out later finds none and leaves nothing.
-            terminals.start_upload(id, &params);
+            // On the reader, whose end drops it: a part that is carried out later is refused and leaves nothing.
+            let upload = terminals.upload_of(id, &params);
             offload((id, request), queue, shared, work, move |shared| {
-                result(request, shared.terminals.put_part(id, &params))
+                result(request, shared.terminals.put_part(id, upload, &params))
             })
         }
         TermOp::Detached => reply(queue, result(request, Ok(terminals.detached()))),
@@ -331,8 +371,15 @@ fn terminal(
                 result(request, agent_verbs::list(shared, &params, &caller))
             })
         }
-        TermOp::AgentSend(params) => offload((id, request), queue, shared, work, move |shared| {
-            result(request, agent_verbs::send(shared, &params))
+        TermOp::AgentSend(params, from) => offload((id, request), queue, shared, work, move |shared| {
+            let app = role == Some(Role::App);
+            let sent = term_waits::deliver(shared, id, &params.id, from.as_ref(), || {
+                agent_verbs::send(shared, &params, app)
+            });
+            result(
+                request,
+                sent.and_then(|sent| term_waits::taken(shared, id, &params.id, sent)),
+            )
         }),
         TermOp::AgentOutput(params) => reply(queue, result(request, agent_verbs::output(shared, &params))),
         // Off the reader: a waiter blocks until the turn ends, its timeout or its client leaves.
@@ -343,6 +390,23 @@ fn terminal(
         // round under way.
         TermOp::Resume(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, shared.resumer.resume_one(shared, &params.id))
+        }),
+        TermOp::Closed => reply(queue, result(request, shared.resumer.closed(shared))),
+        // Off the reader: a resume may wait for the login shell's PATH.
+        TermOp::Reopen(params) => offload((id, request), queue, shared, work, move |shared| {
+            let reopened = shared.resumer.reopen(shared, &params).and_then(|info| {
+                // As `terminal.new`: `focused` says whether the app was asked to show the tab.
+                let focused = if params.focus {
+                    shared.hub.focus(id, &shared.info.env.id, show_tab(info.id.clone()))
+                } else {
+                    Focused::default()
+                };
+                let mut value =
+                    serde_json::to_value(info).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
+                focused.write(&mut value);
+                Ok(value)
+            });
+            result(request, reopened)
         }),
         TermOp::ResumeAll => offload((id, request), queue, shared, work, move |shared| {
             result(

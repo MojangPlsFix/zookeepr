@@ -1,17 +1,33 @@
 //! What a terminal of this environment asks of the app (`app.asked`), and the app's answer.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use zookeepr_proto::app_ask::{APP_ANSWER, AppAnswer, AppAsked, AppOp};
 use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::msg::FocusRequested;
 
 use super::{EnvConn, Pending, Update};
 use crate::vm::app_asks;
 
 impl EnvConn {
     /// A core of this computer gets what it asks for. One behind SSH never does, whatever it calls itself: it is to learn
-    /// nothing about the user's other machines (AC-SSH-74).
+    /// nothing about the user's other machines (AC-SSH-74). To show a file or the changes of its own is answered `{}`
+    /// whatever he does, and so is a `--focus`, at once: what becomes of it is decided afterwards, as for the event,
+    /// since even that says when he types.
     pub(super) fn app_asked(&mut self, asked: AppAsked) -> Vec<Update> {
-        let refused = if self.on_server() {
+        if self.on_server()
+            && let AppOp::Show(target) = &asked.op
+        {
+            let target = target.clone();
+            self.answer(self.link_no, asked.ask, Ok(json!({})));
+            return vec![Update::FocusRequested(FocusRequested {
+                env: self.spec.id.clone(),
+                project: target.project,
+                worktree: target.worktree,
+                terminal: target.terminal,
+            })];
+        }
+        let own = matches!(asked.op, AppOp::FileOpen { .. } | AppOp::ChangesOpen { .. });
+        let refused = if self.on_server() && !own {
             app_asks::for_a_server()
         } else if asked.op == AppOp::Unknown {
             app_asks::unknown()

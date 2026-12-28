@@ -20,9 +20,9 @@ const SSH_LOGIN: &str = "ZOOKEEPR_SSH_LOGIN";
 /// What says that a caller comes from an SSH login: `sshd`'s own variable, or [`SSH_LOGIN`].
 pub const LOGIN_KEYS: [&str; 2] = [SSH_LOGIN, "SSH_CONNECTION"];
 
-/// Whether `caller` comes from an SSH login to a Linux host. Never in WSL, whose keeper decides what survives.
+/// Whether `caller` comes from an SSH login to this host. Never in WSL, whose keeper decides what survives.
 pub fn from_ssh(platform: Platform, caller: &Env) -> bool {
-    platform == Platform::Linux && LOGIN_KEYS.iter().any(|key| caller.get(key).is_some())
+    platform != Platform::Wsl && LOGIN_KEYS.iter().any(|key| caller.get(key).is_some())
 }
 
 /// Whether a login over SSH names a runtime dir that is not its own, whose owner is `named` (none when it is not
@@ -308,7 +308,7 @@ pub mod win {
 
     /// The daemon's Windows environment: the caller's whole environment (the session essentials `SystemRoot`,
     /// `PATH`, `USERPROFILE`, `TEMP`, … included; terminals build their own from `CreateEnvironmentBlock`), with
-    /// `overrides` replacing variables of the same name. Names compare case-insensitively, as on Windows, and the
+    /// `overrides` replacing variables of the same name, and without the addresses of an SSH login. Names compare case-insensitively, as on Windows, and the
     /// result is sorted by upper-cased name, as `CreateProcessW` expects of an environment block.
     pub fn merge_env(
         inherited: impl IntoIterator<Item = (OsString, OsString)>,
@@ -317,6 +317,7 @@ pub mod win {
         let mut vars: BTreeMap<String, (OsString, OsString)> = inherited
             .into_iter()
             .map(|(k, v)| (k.to_string_lossy().to_uppercase(), (k, v)))
+            .filter(|(name, _)| !matches!(name.as_str(), "SSH_CONNECTION" | "SSH_CLIENT" | "SSH_TTY"))
             .collect();
         for (k, v) in overrides {
             vars.insert(k.to_uppercase(), (OsString::from(k), OsString::from(v)));

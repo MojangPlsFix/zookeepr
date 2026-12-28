@@ -408,7 +408,7 @@ fn probe_attached_still_exactly_one_reply_each() {
 }
 
 #[test]
-fn osc52_write_and_read_ignored() {
+fn osc52_write_and_read_get_no_reply() {
     // AC-VT-18, AC-SEC-10: only the DA1 fence's reply comes back, detached and attached.
     let home = Home::new();
     let mut client = Client::connect(&home);

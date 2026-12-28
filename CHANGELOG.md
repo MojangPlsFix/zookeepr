@@ -7,6 +7,69 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0-alpha.7] - 2026-12-28
+
+### In short
+
+- Click Update now, then Restart core. Your terminals and agents keep running.
+- Files and changes: the new button at the top right shows the files of your folder and what changed. Stage from there, or open a file in your editor.
+- Comment on changed lines and send all comments to your agent at once.
+- Windows PCs as servers: click + on the left, as for Linux. The dialog prepares the other PC for you.
+- A message from another agent waits while you have a half-typed line, instead of joining it.
+- Closed a tab by mistake? Ctrl+Shift+R opens it again, and an agent comes back with its conversation.
+
+### New
+
+- A sidebar on the right with the files of the open folder and what changed in them: not committed yet, staged, or against another branch.
+- Comment on changed lines for your agent and send them all at once. Agents can leave comments for you, and explain their changes when you ask.
+- In the changes, a single block or line can be staged and unstaged, not only the whole file.
+- Files open in your editor at the line you look at: VS Code, Cursor, Zed or Sublime Text if installed, or the program you name on the settings page.
+- zookeepr on Windows connects to Windows PCs and Windows Server over SSH, as it does to Linux servers.
+- The dialog Add server prepares a Windows PC for SSH: copy the setup for another PC, or run it on this one.
+- A closed tab can be opened again (Ctrl+Shift+R, or "Reopen closed tab…" in the palette); an agent comes back with its conversation.
+- A worktree shows its branch when it has another name than its folder.
+- While a message waits for your line, the window says who sent it and in which tab, and lets it in with a click.
+- An agent you typed by hand comes back with its model, effort, folders and permission settings, not only with its session.
+- Programs can copy to your clipboard (OSC 52), from WSL and servers too. They never read it; Settings can switch it off.
+- Agents can wait for a command to end in a cmd.exe terminal too (terminal wait).
+- Agents can list and show files, read what changed, and stage files with `zookeepr files` and `zookeepr changes`.
+- The installer says in one sentence what your system lacks for zookeepr, and what to do.
+- A message to an agent now says whether the agent took it (taken, or the error not_taken).
+- Agents can press keys in a terminal and wait for a command to end or a text to appear (terminal send-key, terminal wait).
+
+### Changed
+
+- `agent wait` needs no `--until`.
+- A tab or page that an agent shows waits until you have stopped typing, and never closes what you have open.
+- The worktree you look at gets its numbers first, and a slow repository no longer holds back the branches of the others.
+- A message from an agent waits while you may have a half-typed line in that terminal; if it is empty, a click lets it in.
+- Codex, Pi and omp show their own logos, and Windows its present one.
+- The core takes much less memory with many tabs: the history of quiet ones is compressed (10 full tabs: 89 MB before, 30 MB after).
+- The bar that offers to restart the core says so once you have chosen it, and offers nothing more.
+- A server is connected again as soon as the computer wakes up or its network is back.
+- The Linux core is a sixth smaller, and the Linux app no larger, although files and changes came in.
+
+### Fixed
+
+- The notice after removing a worktree writes the branch's name as it is.
+- A program that prints without a pause keeps its scrollback when zookeepr restarts or updates.
+- On Linux, another program could cut the tray icon and the notifications off with one odd D-Bus message.
+- Removing a worktree together with its branch no longer also says the branch is kept.
+- A link on the last row of the screen can be followed in the cases where it could not.
+- Reading a repository's status no longer runs its `core.fsmonitor` program.
+- Jumping from prompt to prompt works after a restart or update of zookeepr, also in a tab that had been hidden.
+- Uninstalling with --purge on Linux also removes the core copies when XDG_DATA_HOME is set, and the socket folder.
+- Quit also asks about what runs in containers started from a terminal, and no longer names long Windows programs started from WSL.
+- "Restart core" no longer removes the newest history lines of the tab in view.
+- On Windows, typing into a restored tab no longer overwrites the line that says which command ended.
+- A project that was slow once shows its new files again after a pause, not only after a restart.
+- Core stop no longer hangs when a job has a file open on a network drive whose server is gone.
+- An agent installed through npm and typed by hand is still known as that agent after the core restarts.
+- An omp you started by hand in a shell stays listed as an agent after the window got another size.
+- A file sent to a server right after you cancelled another one could fail on a slow connection.
+- Usage follows a limit reset: the provider’s answer now replaces an older, higher number, also with the reload button.
+- The Windows installer says when Windows blocks zookeepr, such as with Smart App Control, and then installs nothing.
+
 ## [0.1.0-alpha.6] - 2026-12-27
 
 ### In short

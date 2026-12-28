@@ -7,15 +7,19 @@
 //!
 //! Images: both attach a pasted image path (`component/prompt`: `resolvePastedAttachments` in 2, `onPaste` in 1).
 
+use crate::term::look::{Around, Look};
 use std::path::Path;
 
 use zookeepr_proto::skill::SkillTarget;
 
 use super::{Hook, Options, Published, SessionId, Setup, Spec, Start, Unrecorded, Updates, Version, words};
 use crate::agent::hooks::Roots;
+use crate::agent::options::Arg;
 
 pub(super) const SPEC: Spec = Spec {
     key: "opencode",
+    composer: Some(composer),
+    zones: None,
     name: "OpenCode",
     app_ids: &["opencode"],
     min_versions: &[Version(1, 15, 0), Version(2, 1, 0)],
@@ -33,6 +37,22 @@ pub(super) const SPEC: Spec = Spec {
     unrecorded: Unrecorded::Fresh,
     transcript: None,
     hook: Some((Hook::TuiPlugin, hook_dir)),
+    packages: &["opencode-ai", "@opencode/cli"],
+    options: &[
+        ("-m", Arg::Name),
+        ("--model", Arg::Name),
+        ("--agent", Arg::Name),
+        ("--auto", Arg::Switch),
+        ("--yolo", Arg::Switch),
+        ("--dangerously-skip-permissions", Arg::Switch),
+        ("--prompt", Arg::Skipped),
+        ("-s", Arg::Skipped),
+        ("--session", Arg::Skipped),
+        ("--server", Arg::Skipped),
+        ("--port", Arg::Skipped),
+        ("--hostname", Arg::Skipped),
+        ("--log-level", Arg::Skipped),
+    ],
     skill: SkillTarget::Agents,
     parent_session_env: None,
     statusline: false,
@@ -46,6 +66,34 @@ pub(super) const SPEC: Spec = Spec {
         argv: &["upgrade"],
     }),
 };
+
+/// A box with an edge at its left, in it the input between two blank rows and the model below: tried with 2.6.7.
+fn composer(around: &Around) -> Look {
+    let inside = |row: &str| row.trim_start().strip_prefix('┃').map(|text| text.trim().to_owned());
+    let blank = |row: Option<String>| row.and_then(|row| inside(&row)).is_some_and(|text| text.is_empty());
+    let end = |row: &String| row.trim_start().starts_with('╹');
+    let single = || {
+        blank(around.above(1))
+            && around.above(2).is_none_or(|row| inside(&row).is_none())
+            && blank(around.below(1))
+            && around.below(3).as_ref().is_some_and(end)
+    };
+    // Before the first prompt it shows examples.
+    let rest: String = around.rest.iter().map(|cell| cell.text.as_str()).collect();
+    let example = rest.is_empty() || rest.starts_with("Ask anything…");
+    match inside(&around.before) {
+        Some(text) if text.is_empty() && example && single() => Look::Empty,
+        Some(_) => {
+            let after = (1..).map_while(|n| around.below(n)).find(|row| inside(row).is_none());
+            if after.as_ref().is_some_and(end) {
+                Look::Text
+            } else {
+                Look::Unknown
+            }
+        }
+        None => Look::Unknown,
+    }
+}
 
 /// `opencode upgrade` of 1 takes every install's version from its npm package, which has no 2; that of 2 asks its own
 /// update service.

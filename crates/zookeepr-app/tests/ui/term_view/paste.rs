@@ -95,7 +95,8 @@ fn ac_term_10_every_paste_chord_puts_an_image_and_pastes_its_path() {
                 [b"\x1b[200~/home/u/.local/state/zookeepr/files/t_1/image.png\x1b[201~".to_vec()]
             );
             t.update(|v, cx| v.paste_image_path("/home/a b/files/t_1/image.png", cx));
-            let escaped = "\x1b[200~/home/a\\ b/files/t_1/image.png\x1b[201~";
+            // Behind the first path, so a space keeps them apart.
+            let escaped = "\x1b[200~ /home/a\\ b/files/t_1/image.png\x1b[201~";
             assert_eq!(
                 t.take_sent(),
                 [escaped.as_bytes().to_vec()],
@@ -184,7 +185,7 @@ fn a_drop_on_a_server_is_sent_not_typed() {
             t.set_target(PasteTarget::new(
                 "ssh:build",
                 "/bin/tcsh",
-                true,
+                false,
                 None,
                 Some(Harness::Claude),
                 false,
@@ -268,4 +269,23 @@ fn ac_term_10_ctrl_c_copies_a_selection_else_interrupts() {
             assert!(t.take_propagated().is_empty());
         },
     );
+}
+
+/// A path behind half a word stands apart from it, also where ConPTY takes keys as records (mode 9001).
+#[test]
+fn a_path_behind_a_word_has_a_space_before_it() {
+    for mode in ["", "\x1b[?9001h"] {
+        let mut t = open();
+        t.feed(&format!("\x1b[?2004h{mode}"));
+        let path = |t: &mut Term| {
+            t.update(|v, cx| v.paste_image_path("/a.png", cx));
+            t.take_sent().concat()
+        };
+        t.driver.keys("a t");
+        t.take_sent();
+        assert_eq!(path(&mut t), b"\x1b[200~ /a.png\x1b[201~", "{mode:?}");
+        t.driver.keys("space");
+        t.take_sent();
+        assert_eq!(path(&mut t), b"\x1b[200~/a.png\x1b[201~", "{mode:?}");
+    }
 }

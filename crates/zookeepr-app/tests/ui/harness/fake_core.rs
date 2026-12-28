@@ -225,6 +225,8 @@ struct EnvCore {
     expect: Expect,
     /// The fixture's selection in the environment (`[app] selected`): project, worktree and tab, as the core's ids.
     selection: Option<(String, String, Option<String>)>,
+    /// Its worktrees with changes, by the core's ids.
+    dirty: Vec<String>,
 }
 
 /// A data base's environments, the connected ones each in its own real core.
@@ -239,6 +241,9 @@ pub struct FakeCore {
     collapsed: Vec<String>,
     /// Fixture id → the core's id (or a group's tree key).
     ids: HashMap<String, String>,
+    /// A window that is not there for each worktree with changes of the selected environment: its count of changed lines
+    /// stays while one shows it.
+    counters: Mutex<HashMap<String, Client>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -270,6 +275,19 @@ impl FakeCore {
     /// The core of environment `id`, when it has one.
     fn core_of(&self, id: &str) -> Option<&EnvCore> {
         self.envs.iter().find(|e| e.id == id)?.core.as_ref()
+    }
+
+    /// Every case begins with the changed lines counted, whether or not its window or that of the case before has the
+    /// focus. They are counted once for all of them, five gits each time.
+    fn count_lines(&self) {
+        let core = self.selected_core();
+        let mut counters = lock(&self.counters);
+        for id in &core.dirty {
+            let counter = counters
+                .entry(id.clone())
+                .or_insert_with(|| Client::window(&core.launch, core.home.join("state/core.log")));
+            counter.count(id);
+        }
     }
 }
 
@@ -305,6 +323,7 @@ pub fn connect(driver: &mut Driver, base: &str) {
     if let (_, Some(scenario)) = split_key(base) {
         super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));
     }
+    super::report::untimed(|| core.count_lines());
     let specs = core.specs();
     let root = driver
         .cx
@@ -350,7 +369,38 @@ pub fn connect(driver: &mut Driver, base: &str) {
         _turn: turn,
     });
     settle(driver);
+    await_lines(driver);
     show_usage(driver);
+}
+
+/// Waits until the window has the changed lines of the fixture's current worktree: the button in the strip is as wide as
+/// its numbers.
+fn await_lines(driver: &mut Driver) {
+    let Some(Connected { core, root, .. }) = &driver.core else {
+        return;
+    };
+    let (root, core) = (root.clone(), core.selected_core());
+    let Some(current) = core.expect.current.clone().filter(|id| core.dirty.contains(id)) else {
+        return;
+    };
+    let start = Instant::now();
+    loop {
+        let shown = driver.cx.update(|cx| {
+            let tree = root.read(cx).projects().read(cx).tree();
+            let status = tree.worktrees().iter().find(|w| w.id.as_str() == current);
+            status.is_some_and(|w| w.status.as_ref().is_some_and(|status| status.lines.is_some()))
+        });
+        if shown {
+            return;
+        }
+        assert!(
+            start.elapsed() < PATIENCE,
+            "{}: no changed lines of {current}",
+            driver.scenario
+        );
+        std::thread::sleep(POLL);
+        driver.frame();
+    }
 }
 
 /// The scenario's usage readings reach the app as the selected core's `usage.changed` would bring them (a core
@@ -387,10 +437,6 @@ fn show_usage(driver: &mut Driver) {
 impl Driver {
     /// Queues `item` as if the core of the environment the root shows had sent it ([`RootView::deliver`]), and
     /// returns once the app's event pump took it, at the current fake time.
-    ///
-    /// Running until parked is not enough: the cores' reader threads push to the same inbox, and one that took the
-    /// pump's waker may not have scheduled the pump yet when the scheduler parks. A push after it finds no waker
-    /// (the pump is due to run), so `item` would wait for that thread, past the steps that read its effect.
     pub fn deliver(&mut self, item: Item) {
         self.deliver_batch(vec![item]);
     }
@@ -410,19 +456,7 @@ impl Driver {
             let env = env.unwrap_or_else(|| panic!("FakeCore: the root shows no environment of its own"));
             root.update(cx, |root, _| items.into_iter().for_each(|item| root.deliver(env, item)));
         });
-        let start = Instant::now();
-        loop {
-            self.cx.run_until_parked();
-            if !self.cx.update(|cx| root.read(cx).inbox_pending()) {
-                return;
-            }
-            assert!(
-                start.elapsed() < PATIENCE,
-                "{}: the app never took a delivered item",
-                self.scenario
-            );
-            std::thread::yield_now();
-        }
+        self.cx.run_until_parked();
     }
 }
 
@@ -469,8 +503,11 @@ pub fn settle(driver: &mut Driver) {
             let with_status = worktrees.iter().filter(|w| w.status.is_some()).count();
             // An open new-worktree step is shown once `worktree.branches` answered (slower with per-call git on
             // Windows than the steps that open it).
-            // A `tab.close` step is decided once its `terminal.list` read answered (slower on Windows).
-            let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending()) || r.close_checking();
+            // A `tab.close` or quit step is decided once its `terminal.list` read answered (slower on Windows).
+            let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending())
+                || r.close_checking()
+                || r.quit_reading();
+            let files = r.files_hub().read(cx).files().at_rest();
             let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
             // An open Agents page has its answers: no section reading, no action in flight, the versions known.
             let skills = r.skills_page(cx).is_none_or(|page| {
@@ -496,7 +533,7 @@ pub fn settle(driver: &mut Driver) {
                 (tree.projects().len(), worktrees.len(), with_status),
                 (r.tab_ids(cx).len(), want_tabs, agents),
                 (active, screen),
-                (branches, skills && drawn >= pictures),
+                (branches, skills && files && drawn >= pictures),
             )
         });
         let (

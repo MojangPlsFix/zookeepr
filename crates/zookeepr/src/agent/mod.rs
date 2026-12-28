@@ -3,6 +3,7 @@
 pub mod harness;
 pub mod hooks;
 pub mod launch;
+pub mod options;
 pub mod probe;
 pub mod prompt;
 pub mod relaunch;

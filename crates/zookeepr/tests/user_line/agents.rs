@@ -1,0 +1,244 @@
+//! The user's keys in the composers of the agents, as the real programs answered them (`fixtures/composers`, each with
+//! the version it was recorded from): a message goes in where nothing of his is left, and waits where something is.
+
+use serde_json::json;
+#[cfg(target_os = "linux")]
+use zookeepr_testkit::composer::Case;
+use zookeepr_testkit::composer::Recording;
+use zookeepr_testkit::{Instance, TestApp};
+#[cfg(target_os = "linux")]
+use zookeepr_testkit::{PATIENCE, wait_for};
+
+use crate::random::{Random, walk};
+use crate::rig::*;
+
+/// A core with `agent` running `script` on the screen of `recorded`, and the user's app.
+fn agent(agent: &str, script: &str, recorded: &Recording) -> (Instance, String, TestApp, u32) {
+    let inst = Instance::builder()
+        .virtual_clock()
+        .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::term_waits=debug")
+        .fake_harnesses(&[agent])
+        .build();
+    inst.fake().plan("[default]\nscript = \"composer.zkfake\"\n");
+    inst.fake()
+        .script("composer.json", &serde_json::to_string(recorded).unwrap());
+    inst.fake().script("composer.zkfake", script);
+    inst.start_daemon_direct();
+    let cwd = inst.project().display().to_string();
+    let spawned = ok(&inst, &["agent", "spawn", agent, "--cwd", &cwd]);
+    let t = spawned["terminal"]["id"].as_str().unwrap().to_owned();
+    let (mut app, stream) = user(&inst, &t);
+    app.resize(stream, 1, recorded.cols, recorded.rows);
+    (inst, t, app, stream)
+}
+
+/// Plays the recording of `name`, whose turns are reported as `app_name`, and sends a message at the end of each case, or
+/// behind any step of it that `early` picks.
+fn plays(name: &str, app_name: &str, recorded: &Recording, what: &str, mut early: impl FnMut() -> bool) {
+    let script = format!("composer composer.json {app_name}\nwait ctl\n");
+    let (inst, t, mut app, stream) = agent(name, &script, recorded);
+    let t = t.as_str();
+    for (n, case) in recorded.cases.iter().enumerate() {
+        let what = format!("{what}, {}", case.name);
+        eprintln!("{what}");
+        shows(&inst, t, &Recording::marker(n, 0));
+        let message = format!("MSG-{n}");
+        let send = ["agent", "send", t, &message];
+        let mut call = None;
+        for (step, (keys, _)) in case.steps.iter().enumerate() {
+            app.input(stream, keys.as_bytes());
+            shows(&inst, t, &Recording::marker(n, step + 1));
+            if call.is_none() && !recorded.is_empty(n, step + 1) && early() {
+                call = Some(waiting(&inst, &send, HELD));
+            }
+        }
+        leave_alone(&inst);
+        let sent = if case.text {
+            let call = call.unwrap_or_else(|| waiting(&inst, &send, HELD));
+            assert!(
+                !call.is_finished() && !screen(&inst, t).contains(&message),
+                "{what}: {}",
+                screen(&inst, t)
+            );
+            // He says there is nothing of his.
+            app.ok("terminal.line_empty", json!({"id": t}));
+            call.join().unwrap()
+        } else {
+            let send_now = || inst.cli().args(send).run().envelope.unwrap();
+            call.map_or_else(send_now, |call| call.join().unwrap())
+        };
+        let shown = screen(&inst, t);
+        assert!(sent["result"]["sent"].is_u64(), "{what}: {sent}: {shown}");
+        if !case.text {
+            assert_eq!(sent["result"]["taken"], true, "{what}: {sent}: {shown}");
+        }
+    }
+}
+
+fn play(name: &str, app_name: &str, recording: &str) {
+    let recorded = Recording::parse(recording).unwrap();
+    plays(name, app_name, &recorded, &recorded.version, || false);
+}
+
+/// [`random::walk`]s through the recording.
+fn play_randomly(name: &str, app_name: &str, recording: &str) {
+    const WALKS: usize = 24;
+    let recorded = Recording::parse(recording).unwrap();
+    let (mut random, what) = Random::of(&format!("random drafts in {}", recorded.version));
+    let cases = (0..WALKS).map(|_| walk(&recorded, &mut random)).collect();
+    plays(name, app_name, &Recording { cases, ..recorded }, &what, || {
+        random.below(3) == 0
+    });
+}
+
+/// An agent that shows the message and does nothing with Enter did not take it: whoever sent it must hear that. Where
+/// something else took the composer's place, nobody can say.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_message_that_stays_in_the_composer_was_not_taken() {
+    let recorded = Recording::parse(include_str!("../fixtures/composers/claude.json")).unwrap();
+    let empty = String::from_utf8(recorded.empty()).unwrap().replace('\x1b', "\\e");
+    for (after, error) in [
+        (format!("{empty}hello\\e7\\e[1;1Hdrawn\\e8"), Some("not_taken")),
+        ("\\e[2JUpdating…\\r\\ndrawn".to_owned(), None),
+    ] {
+        // Its terminal shows what is typed, and nobody reads it.
+        let script = format!("emit raw \"{empty}\"\nwait ctl\nemit raw \"{after}\"\nwait ctl\n");
+        let (inst, t, _app, _) = agent("claude", &script, &recorded);
+        shows(&inst, &t, "❯");
+        let cli = inst.cli().args(["agent", "send", &t, "hello"]);
+        let call = std::thread::spawn(move || cli.run().envelope.unwrap());
+        shows(&inst, &t, "hello");
+        inst.fake()
+            .ctl(inst.fake().launches()[0]["pid"].as_u64().unwrap())
+            .next();
+        shows(&inst, &t, "drawn");
+        advance(&inst, 3_000);
+        let out = call.join().unwrap();
+        assert_eq!(out["error"]["code"].as_str(), error, "{out}: {}", screen(&inst, &t));
+        assert_eq!(out["result"]["taken"], json!(null), "{out}");
+    }
+}
+
+/// An agent that was still starting shows the message in its input and has not taken it: the next one goes in all the same,
+/// also when the first came by keys. Nobody else typed there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_message_that_came_too_early_holds_no_other() {
+    let recorded = Recording::parse(include_str!("../fixtures/composers/claude.json")).unwrap();
+    let empty = String::from_utf8(recorded.empty()).unwrap().replace('\x1b', "\\e");
+    for by_keys in [false, true] {
+        let script = format!("print starting\nwait ctl\nemit raw \"{empty}early\\e7\\e[1;1Hdrawn\\e8\"\nwait ctl\n");
+        let (inst, t, _app, _) = agent("claude", &script, &recorded);
+        shows(&inst, &t, "starting");
+        if by_keys {
+            ok(&inst, &["terminal", "send", &t, "early", "--no-enter"]);
+            ok(&inst, &["terminal", "send-key", &t, "enter"]);
+        } else {
+            ok(&inst, &["agent", "send", &t, "early"]);
+        }
+        inst.fake()
+            .ctl(inst.fake().launches()[0]["pid"].as_u64().unwrap())
+            .next();
+        shows(&inst, &t, "drawn");
+        let sent = ok(&inst, &["agent", "send", &t, "next"]);
+        assert!(sent["sent"].is_u64(), "by keys {by_keys}: {sent}");
+        shows(&inst, &t, "next");
+    }
+}
+
+/// A core that crashed says nothing of the user's lines: a draft in a composer is his, and an agent nobody typed in gets
+/// its message at once.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_draft_outlives_a_crash_of_the_core() {
+    let recorded = Recording::parse(include_str!("../fixtures/composers/claude.json")).unwrap();
+    let draft = recorded.cases.iter().find(|case| case.name == "a new line").unwrap();
+    for steps in [&draft.steps[..], &[]] {
+        let case = Case {
+            steps: steps.to_vec(),
+            ..draft.clone()
+        };
+        let recorded = Recording {
+            cases: vec![case],
+            ..recorded.clone()
+        };
+        let (inst, t, mut app, stream) = agent("claude", "composer composer.json claude-code\nwait ctl\n", &recorded);
+        shows(&inst, &t, &Recording::marker(0, 0));
+        for (step, (keys, _)) in steps.iter().enumerate() {
+            app.input(stream, keys.as_bytes());
+            shows(&inst, &t, &Recording::marker(0, step + 1));
+        }
+        inst.daemon().kill9();
+        drop(app);
+        inst.start_daemon_direct();
+        if steps.is_empty() {
+            let sent = ok(&inst, &["agent", "send", &t, "MSG"]);
+            assert_eq!(sent["taken"], true, "{sent}: {}", screen(&inst, &t));
+        } else {
+            leave_alone(&inst);
+            is_held(&inst, &t);
+        }
+    }
+}
+
+/// omp and Pi mark the messages of their transcript as a shell marks its prompts, each time they draw them: that ends
+/// neither them nor a wait for them.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agents_own_marks_end_nothing() {
+    for (name, end) in [("omp", "emit 133 D;0\n"), ("pi", "")] {
+        let inst = Instance::builder()
+            .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::term_waits=debug")
+            .fake_harnesses(&[name])
+            .build();
+        inst.fake().plan("[default]\nscript = \"marks.zkfake\"\n");
+        inst.fake().script(
+            "marks.zkfake",
+            &format!(
+                "emit 7501 state=idle app={name}\nwait ctl\nemit 133 A\nemit 133 B\nprint old\nemit 133 C\n{end}\
+                 print redrawn\nwait ctl\nexit 3\n"
+            ),
+        );
+        inst.start_daemon_direct();
+        inst.project();
+        let t = new_terminal(&inst);
+        let program = inst.path("fakebin").join(name);
+        ok(&inst, &["terminal", "send", &t, program.to_str().unwrap()]);
+        let agents = || ok(&inst, &["agent", "list"]).as_array().unwrap().len();
+        wait_for("the agent", PATIENCE, || (agents() == 1).then_some(()));
+        let pid = inst.fake().launches()[0]["pid"].as_u64().unwrap();
+        let call = waiting(&inst, &["terminal", "wait", &t, "--timeout", "60"], WATCHING);
+        inst.fake().ctl(pid).next();
+        shows(&inst, &t, "redrawn");
+        assert_eq!(agents(), 1, "{name} is still there");
+        inst.fake().ctl(pid).next();
+        let out = call.join().unwrap();
+        assert_eq!(out["result"]["exit_code"], 3, "{name}: {out}");
+        wait_for("its end", PATIENCE, || (agents() == 0).then_some(()));
+    }
+}
+
+/// Two tests per recording: its cases, and [`random::walk`]s through them.
+macro_rules! composers {
+    ($($cases:ident, $random:ident: $name:literal as $app:literal, $file:literal;)*) => {
+        $(#[test]
+        fn $cases() {
+            play($name, $app, include_str!(concat!("../fixtures/composers/", $file)));
+        }
+
+        #[test]
+        fn $random() {
+            play_randomly($name, $app, include_str!(concat!("../fixtures/composers/", $file)));
+        })*
+    };
+}
+
+composers! {
+    a_message_waits_for_text_in_claudes_composer, random_drafts_in_claude: "claude" as "claude-code", "claude.json";
+    a_message_waits_for_text_in_codexs_composer, random_drafts_in_codex: "codex" as "codex", "codex.json";
+    a_message_waits_for_text_in_omps_composer, random_drafts_in_omp: "omp" as "omp", "omp.json";
+    a_message_waits_for_text_in_omps_other_composers, random_drafts_in_omps_other_shapes: "omp" as "omp", "omp_shapes.json";
+    a_message_waits_for_text_in_pis_composer, random_drafts_in_pi: "pi" as "pi", "pi.json";
+    a_message_waits_for_text_in_opencodes_composer, random_drafts_in_opencode: "opencode" as "opencode", "opencode.json";
+}

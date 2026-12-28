@@ -17,6 +17,15 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/usage/**/*.rs",     # scheduler, merge/stale policy, backoff, provider mapping
   "crates/zookeepr/src/update/**/*.rs",    # the app's update: release choice, "In short", checksum check
   "crates/zookeepr/src/git/**/*.rs",       # porcelain parsers, command table
+  "crates/zookeepr/src/files/path.rs",     # which paths stay inside a worktree
+  "crates/zookeepr/src/files/rank.rs",     # the order of found files
+  "crates/zookeepr/src/changes/parse.rs",  # git's raw and numstat records
+  "crates/zookeepr/src/changes/patch.rs",  # hunks, moved lines, bounds and line endings of a patch
+  "crates/zookeepr/src/changes/part.rs",   # which lines a partial stage moves, and the patch of them
+  "crates/zookeepr/src/changes/ends.rs",   # the short gaps a diff closes
+  "crates/zookeepr/src/notes/book.rs",     # who may change which note
+  "crates/zookeepr/src/notes/place.rs",    # where a note's lines are now
+  "crates/zookeepr/src/notes/message.rs",  # what is typed into an agent, file text fenced and cleaned
   "crates/zookeepr/src/worktree/**/*.rs",  # create/reuse/remove decisions
   "crates/zookeepr/src/ssh_ask/**/*.rs",   # who may ask, which question an answer belongs to
   "crates/zookeepr/src/cli/**/*.rs",       # envelope and error mapping
@@ -40,10 +49,15 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/term/pictures.rs",  # pictures of a program: commands, answers, limits, what each deletion takes
   "crates/zookeepr/src/term/pictures/**/*.rs", # their keys and sizes, the store's budget, what the next core gets
   "crates/zookeepr/src/term/control.rs",   # terminal.send/close refusals, paste bytes, Enter delay
+  "crates/zookeepr/src/term/line.rs",      # the user's unfinished line: what his keys begin
+  "crates/zookeepr/src/term/look.rs",      # whether the screen shows an empty input
+  "crates/zookeepr/src/term/own_marks.rs", # which prompt marks are an agent's own and no shell's
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
   "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
+  "crates/zookeepr-app/src/open_plan.rs",  # which program opens a file
+  "crates/zookeepr-app/src/editor_plan.rs",  # the editor of the setting or the one found, and how it takes a line
   "crates/zookeepr-app/src/signal.rs",     # a change told from another thread to the UI thread
   "crates/zookeepr-app/src/icons.rs",      # chrome icon assets and font-outline SVG export (pinned by unit tests)
   "crates/zookeepr-app/src/conn/**/*.rs",  # client engine: per-environment protocol state, attach streams, frame decoding, pasted paths (IO shell functions in exclude_re)
@@ -113,6 +127,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
   "crates/zookeepr-app/src/watch_sys.rs",  # inotify and Windows folder notifications; decisions in vm/config/load.rs
+  "crates/zookeepr-app/src/wake_sys.rs",  # timerfd and netlink; when a server is tried again is decided in vm/conn_state.rs
   "crates/zookeepr-app/src/conn/ask.rs",  # IO shell: the `zookeepr ssh-ask` process and its pipes; decisions live in vm/ask.rs
   "crates/zookeepr/src/ssh_ask/sys.rs",    # IO shell: the socket, a thread per caller, stdio; decisions live in ssh_ask/mod.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests

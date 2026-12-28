@@ -32,6 +32,7 @@ mod imp {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use serde_json::{Value, json};
+    use zookeepr_testkit::composer::Recording;
     use zookeepr_testkit::emit::AnsiMix;
     use zookeepr_testkit::fake_harness::{
         Mode, claude_finds, claude_transcript, invocation, last_session, personality, session_line, version_line,
@@ -190,6 +191,50 @@ mod imp {
             true
         }
 
+        /// Plays a recording: each case's screens as its keys come, then takes one message, which stands in the
+        /// input until Enter sends it.
+        fn compose(&mut self, file: &str, app: &str) -> Result<(), String> {
+            let text = fs::read_to_string(self.home.join("fake").join(file)).map_err(err)?;
+            let recording = Recording::parse(&text)?;
+            let _raw = sys::Raw::on();
+            sys::every_key();
+            let report = |state: &str| osc("7501", &format!("state={state}:app={app}"));
+            for (n, case) in recording.cases.iter().enumerate() {
+                let paint = |step: usize| recording.paint(n, step);
+                self.out(&report(if case.working { "working" } else { "idle" }))?;
+                self.out(&paint(0))?;
+                for (step, (keys, _)) in case.steps.iter().enumerate() {
+                    if !self.read_until(None, |b| b.len() >= keys.len()) {
+                        return Err(format!("stdin ended in {:?}", case.name));
+                    }
+                    let got: Vec<u8> = self.pending.drain(..keys.len()).collect();
+                    if got != keys.as_bytes() {
+                        return Err(format!("{:?}: {got:?} instead of {keys:?}", case.name));
+                    }
+                    self.out(&paint(step + 1))?;
+                }
+                let mut message = Vec::new();
+                while !message.ends_with(b"\r") {
+                    if !self.read_until(None, |b| !b.is_empty()) {
+                        return Err("stdin ended before a message".to_owned());
+                    }
+                    let typed = std::mem::take(&mut self.pending);
+                    self.out(typed.strip_suffix(b"\r").unwrap_or(&typed))?;
+                    message.extend(typed);
+                }
+                let log = self.home.join("fake").join(format!("{}.composer.jsonl", self.pid));
+                append(
+                    &log,
+                    &json!({"case": case.name, "message": String::from_utf8_lossy(&message)}),
+                )?;
+                self.out(&recording.empty())?;
+                if !case.working {
+                    self.out(&report("working"))?;
+                }
+            }
+            Ok(())
+        }
+
         fn run(&mut self, cmd: Cmd) -> Result<Option<i32>, String> {
             match cmd {
                 Cmd::Emit(bytes) => self.out(&bytes)?,
@@ -268,6 +313,7 @@ mod imp {
                         .unwrap_or(0);
                     self.pending.drain(..at + bytes.len());
                 }
+                Cmd::Composer { file, app } => self.compose(&file, &app)?,
                 Cmd::WaitSignal(name) => sys::wait_signal(&name)?,
                 Cmd::Cli(args) => {
                     let start = Instant::now();
@@ -480,6 +526,9 @@ mod sys {
     /// Nothing to set up: a PTY passes bytes as they are.
     pub fn console() {}
 
+    /// Raw mode has them all.
+    pub fn every_key() {}
+
     pub fn ppid() -> u32 {
         rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get() as u32)
     }
@@ -601,7 +650,7 @@ mod sys {
     /// `STATUS_CONTROL_C_EXIT`: how a process ended by Ctrl+C exits.
     const CONTROL_C_EXIT: u32 = 0xC000_013A;
 
-    pub use zookeepr_testkit::sys_windows::{console, ctrl_event, wait_signal};
+    pub use zookeepr_testkit::sys_windows::{console, ctrl_event, every_key, wait_signal};
 
     pub fn ppid() -> u32 {
         parent_pid().unwrap_or(0)

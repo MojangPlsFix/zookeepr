@@ -411,3 +411,54 @@ fn facts_the_core_asks_instead_of_naming_a_harness() {
     let by_path = ALL.map(|h| typed_argv(h, SessionRef::Path("/s.jsonl")).is_some());
     assert_eq!(by_path, [false, false, true, true, false]);
 }
+
+/// What each agent's composer shows at every step of the recorded cases (`user_line` plays them).
+#[test]
+fn a_composer_is_empty_only_without_text_of_the_users() {
+    use zookeepr_testkit::composer::Recording;
+
+    use crate::term::look::{Around, Look};
+    let recordings = [
+        ("claude", include_str!("../../tests/fixtures/composers/claude.json")),
+        ("codex", include_str!("../../tests/fixtures/composers/codex.json")),
+        ("omp", include_str!("../../tests/fixtures/composers/omp.json")),
+        ("omp", include_str!("../../tests/fixtures/composers/omp_shapes.json")),
+        ("pi", include_str!("../../tests/fixtures/composers/pi.json")),
+        ("opencode", include_str!("../../tests/fixtures/composers/opencode.json")),
+    ];
+    for (key, recording) in recordings {
+        let composer = Harness::from_key(key).unwrap().spec().composer.unwrap();
+        let recording = Recording::parse(recording).unwrap();
+        for (n, case) in recording.cases.iter().enumerate() {
+            for step in 0..=case.steps.len() {
+                let mut vt =
+                    zookeepr_vt::Terminal::new(recording.cols, recording.rows, zookeepr_vt::Hooks::new()).unwrap();
+                vt.write(&recording.paint(n, step));
+                let look = composer(&Around::of(&vt).unwrap());
+                let what = format!("{}, {}, step {step}: {look:?}", recording.version, case.name);
+                assert_eq!(look == Look::Empty, recording.is_empty(n, step), "{what}");
+                if step == case.steps.len() {
+                    assert_eq!(look != Look::Empty, case.text, "{what}");
+                }
+            }
+        }
+    }
+}
+
+/// Without a mark whose colour its hints have, or without colours, nobody can say whose the text behind omp's cursor is.
+#[test]
+fn a_text_behind_omps_cursor_may_be_a_hint() {
+    use crate::term::look::{Around, Look};
+    let composer = Harness::Omp.spec().composer.unwrap();
+    for (row, status, look) in [
+        ("\x1b[38;5;8mnext", " \x1b[38;5;8mπ\x1b[0m · model", Look::Empty),
+        ("half", " \x1b[38;5;8mπ\x1b[0m · model", Look::Text),
+        ("\x1b[38;5;8mnext", " \x1b[38;5;8m⠙\x1b[0m · model", Look::Hint),
+        ("next", " π · model", Look::Hint),
+        ("", " model", Look::Empty),
+    ] {
+        let mut vt = zookeepr_vt::Terminal::new(40, 6, zookeepr_vt::Hooks::new()).unwrap();
+        vt.write(format!("❯ {row}\x1b[0m\r\n{status}\x1b[1;3H").as_bytes());
+        assert_eq!(composer(&Around::of(&vt).unwrap()), look, "{row:?} {status:?}");
+    }
+}

@@ -93,6 +93,7 @@ impl crate::store::Clock for Zero {
 
 fn rec(n: u32, state: TermState) -> TerminalRec {
     TerminalRec {
+        line_unfinished: None,
         id: TermId::from_u32(n),
         worktree: zookeepr_proto::model::EnvPath("/r".to_owned()),
         kind: zookeepr_proto::model::TermKind::Shell,
@@ -387,6 +388,7 @@ fn agent_sessions_are_durable_and_never_shared() {
     // What its hook reported stays while it is the same session and is over with the next one.
     let reports = |svc: &mut Service<_>, id: &TermId, session: &str| {
         let typed = zookeepr_proto::model::TypedAgent {
+            options: Vec::new(),
             harness: "codex".to_owned(),
             session_id: session.to_owned(),
             path: None,
@@ -457,4 +459,139 @@ fn random_ids_differ() {
     let mut ids = random_ids();
     let drawn: std::collections::HashSet<u32> = (0..8).map(|_| ids()).collect();
     assert!(drawn.len() > 1);
+}
+
+/// A resume that the user's Quit ends within its early window is not taken for one that was lost in it; one a crash
+/// ended is, so an agent that brings the computer down is not started again and again.
+#[test]
+fn a_stop_is_no_loss_of_a_resume_just_launched_and_a_crash_is() {
+    for on_purpose in [true, false] {
+        relaunch_mark_after(on_purpose);
+    }
+}
+
+fn relaunch_mark_after(on_purpose: bool) {
+    let fs = Arc::new(MapFs::default());
+    let env = Env {
+        fs: fs.clone(),
+        clock: Arc::new(Zero),
+        pid: 1,
+    };
+    let file = PathBuf::from("/s/workspace.json");
+    let mut ws = Workspace::new(EnvId::Native, false);
+    let mut shell = rec(1, TermState::Running);
+    shell.typed_agent = Some(zookeepr_proto::model::TypedAgent {
+        harness: "claude".into(),
+        session_id: "0150dfa9-cfda-469c-aca4-03b1d25b2a8f".into(),
+        path: None,
+        seq: 1,
+        resumed: true,
+        options: Vec::new(),
+    });
+    ws.terminals = vec![shell];
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    let mut service = Service::open_idle(env, file, || 7).unwrap().expect("there");
+    let lost = |_: &TerminalRec| Some(TermState::Lost);
+    if on_purpose {
+        service.stop_terminals(lost).unwrap();
+    } else {
+        service.set_terminal_states(lost).unwrap();
+    }
+    let typed = service.workspace().terminals[0].typed_agent.as_ref().expect("kept");
+    assert_eq!(typed.resumed, !on_purpose, "{on_purpose}");
+}
+
+fn typed_claude(session: &str, options: &[&str]) -> Option<zookeepr_proto::model::TypedAgent> {
+    Some(zookeepr_proto::model::TypedAgent {
+        harness: "claude".into(),
+        session_id: session.into(),
+        path: None,
+        seq: 1,
+        resumed: false,
+        options: options.iter().map(|&option| option.to_owned()).collect(),
+    })
+}
+
+/// The options of a hand-typed agent and the notes of closed tabs are on disk at once, in their own file, and come back
+/// only to the terminal and session they belong to.
+#[test]
+fn typed_options_and_closed_tabs_survive_the_next_start() {
+    let fs = Arc::new(MapFs::default());
+    let file = PathBuf::from("/s/workspace.json");
+    let start = || {
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        Service::open(env, file.clone(), EnvId::Native, false, || 7).unwrap().0
+    };
+    let options = |ws: &Workspace, n: usize| {
+        let typed = ws.terminals[n].typed_agent.clone();
+        typed.expect("typed").options
+    };
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = (1..=3).map(|n| rec(n, TermState::Running)).collect();
+    ws.terminals[1].typed_agent = typed_claude("one", &[]);
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+
+    let mut service = start();
+    let first = TermId::from_u32(1);
+    let types = |rec: &mut TerminalRec| rec.typed_agent = typed_claude("one", &["--model", "opus"]);
+    service.update_terminal(&first, types).unwrap();
+    let service = start();
+    assert_eq!(options(service.workspace(), 0), ["--model", "opus"]);
+    assert!(
+        options(service.workspace(), 1).is_empty(),
+        "another terminal with the same session"
+    );
+
+    // The same terminal, by then with another session.
+    let mut ws = service.workspace().clone();
+    ws.terminals[0].typed_agent = typed_claude("two", &[]);
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    let mut service = start();
+    assert!(options(service.workspace(), 0).is_empty());
+
+    let limits = zookeepr_proto::closed::ClosedLimits { tabs: 9, days: 7 };
+    service.close_terminal(&TermId::from_u32(3), 5, limits).unwrap();
+    let service = start();
+    let closed = &service.workspace().closed;
+    assert_eq!(
+        closed.iter().map(|note| &note.terminal.id).collect::<Vec<_>>(),
+        [&TermId::from_u32(3)]
+    );
+}
+
+/// The next core reads whether the user had a line in each terminal, or that nobody said so.
+#[test]
+fn what_is_known_of_the_users_lines_survives_the_next_start() {
+    let fs = Arc::new(MapFs::default());
+    let file = PathBuf::from("/s/workspace.json");
+    let start = || {
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        Service::open(env, file.clone(), EnvId::Native, false, || 7).unwrap().0
+    };
+    let mut ws = Workspace::new(EnvId::Native, false);
+    ws.terminals = (1..=3).map(|n| rec(n, TermState::Running)).collect();
+    fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+    for left in [[Some(true), Some(false), None], [None, Some(true), Some(false)]] {
+        let mut lines = left.into_iter();
+        let says = |rec: &mut TerminalRec| {
+            rec.line_unfinished = lines.next().unwrap();
+            true
+        };
+        start().update_terminals(says).unwrap();
+        let kept: Vec<_> = start()
+            .workspace()
+            .terminals
+            .iter()
+            .map(|rec| rec.line_unfinished)
+            .collect();
+        assert_eq!(kept, left);
+    }
 }

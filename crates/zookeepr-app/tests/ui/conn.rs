@@ -232,7 +232,7 @@ impl Home {
     }
 
     fn beside_turn() -> Home {
-        let root = test_home(false);
+        let root = test_home();
         std::fs::create_dir_all(root.join("fakehome")).expect("home");
         Home {
             root,
@@ -336,6 +336,12 @@ impl Home {
     /// Runs the `zookeepr` CLI against this home's core, with `extra` variables; its `result`.
     pub(crate) fn cli(&self, args: &[&str], extra: &[(&str, &str)]) -> serde_json::Value {
         cli(&self.env(), args, extra)
+    }
+
+    /// Starts this home's core without an app ([`starts_a_core`]).
+    pub(crate) fn start_core(&self) {
+        let args = ["project", "list"];
+        reply(&args, starts_a_core(command(&self.env(), &args, &[])));
     }
 
     /// `zookeepr core restart`: the CLI stops this home's core and starts the new one itself ([`starts_a_core`]).
@@ -453,7 +459,17 @@ impl App {
         config: Option<zookeepr_app::ui::window::AppConfig>,
         settings: Settings,
     ) -> App {
-        let backend = Backend::NoGpu;
+        App::open_in(specs, config, settings, Backend::NoGpu, (1000.0, 600.0))
+    }
+
+    /// In a window of `logical` px that `backend` draws.
+    pub(crate) fn open_in(
+        specs: Vec<EnvSpec>,
+        config: Option<zookeepr_app::ui::window::AppConfig>,
+        settings: Settings,
+        backend: Backend,
+        logical: (f32, f32),
+    ) -> App {
         let (mut cx, missing) = new_context(backend);
         // The palette text steps edit with the app's key bindings, as in production.
         cx.update(|cx| zookeepr_app::ui::text_input::bind_keys(cx).unwrap_or_else(|e| panic!("bind_keys: {e:?}")));
@@ -462,7 +478,6 @@ impl App {
         }
         let notifies = Rc::new(std::cell::Cell::new(0));
         let mut root = None;
-        let logical = (1000.0, 600.0);
         let window = Driver::open_view(&mut cx, logical, notifies.clone(), |window, cx| {
             let r = cx.new(|cx| RootView::new(UiState::default(), None, window, cx));
             root = Some(r.clone());
@@ -509,6 +524,16 @@ impl App {
     pub(crate) fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
         let root = self.root.clone();
         self.driver.cx.update(|cx| f(root.read(cx), cx))
+    }
+
+    /// [`Home::cli`] while the app goes on: a command that asks the app for something (`--focus`) waits for its answer, two
+    /// seconds long when nobody runs it.
+    pub(crate) fn cli(&mut self, home: &Home, args: &[&str]) -> serde_json::Value {
+        std::thread::scope(|scope| {
+            let asked = scope.spawn(|| home.cli(args, &[]));
+            self.wait("the command's answer", |_| asked.is_finished());
+            asked.join().unwrap_or_else(|why| std::panic::resume_unwind(why))
+        })
     }
 
     /// Draws frames and lets the reader threads deliver until `done` holds.

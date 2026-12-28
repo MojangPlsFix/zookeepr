@@ -84,11 +84,15 @@ fn ac_state_12_update_pending_restarts_only_on_consent() {
                 assert_eq!(restarts(&log, false), 0, "no unguarded restart before consent");
             }
             app.driver.click(&format!("term.banner.action:{action}"));
-            app.wait("the banner gone", |a| a.banner().is_none());
             if cfg!(unix) {
                 app.wait("the confirmed restart", |_| restarts(&log, false) == 1);
                 assert_eq!(restarts(&log, true), 1, "one guarded restart in all");
             }
+            // The bar stays until the link ends: a terminal that grew into its place would resize the draining core's.
+            let banner = app.banner().expect("the banner stays");
+            assert_eq!(banner.text(), copy("update_restarting_title"));
+            assert!(banner.actions().is_empty(), "nothing to click meanwhile");
+            assert_eq!(restarts(&log, false), usize::from(cfg!(unix)), "sent once");
             app.kill_bridge_trees();
             let _ = std::fs::remove_file(&log);
         },

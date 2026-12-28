@@ -327,6 +327,22 @@ Each is useful when the ones before it are there.
 1 and 2 can be built at the same time: one is the app, the other the core. **A release needs 1 to 4 and 6.** Without 4 two
 versions fight over one core.
 
+**Built** (2026-12-27): 1 to 6; the checklist for a real PC is in [`release-evidence.md`](../checklists/release-evidence.md). Other than planned: the entry in `config.toml` holds no `system`. The app remembers it while it runs
+and `ssh` says it at every connection, so a computer that starts another system gets the right script. After the app's start
+the first connection to Windows takes one more `ssh`, which ends before the sign-in; only a jump host that asks for a password asks twice then.
+
+Slice 4 follows the user's decision: joining, not moving. A core of the other kind of login is never replaced by an app, whatever the
+versions; where section 8 offers *Move it here*, a banner has the button *Restart it here*, and over SSH only *Got it*. An older
+app at the desktop therefore stays with a newer core from outside until that one stops. Slice 5 is two quiet lines in the add dialog of the app for
+Windows; the text to paste is `assets/windows-ssh-setup.ps1`.
+
+After the review the script starts nothing but the app's own checked program, and there is no `core\newest` on Windows: the folders' names say
+which version is the newest, and `core connect --program <folder>` starts that one's core. **Starting the bridge itself without
+administrator rights** from the script was looked at and left: it needs `CreateRestrictedToken` and `CreateProcessAsUser`, which PowerShell reaches
+only through a compiled helper in `%TEMP%` (again a folder that anybody of the user's programs can write) or through calls made up in memory, as
+malware makes them, which a virus scan may stop [inferred]. It would close little, as PowerShell itself already runs with all rights and
+reads the account's settings.
+
 ### Tests
 
 - **Pull request**, `windows-2025`: `sshd` is there and running [run]. A script makes a plain user and an administrator with a

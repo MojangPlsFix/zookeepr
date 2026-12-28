@@ -30,7 +30,8 @@ fn settings_default_to_the_config_defaults() {
                "resume":{"enabled":true,"max_parallel_agents":2,"harness_hooks":true},
                "agents":{"codex_no_daemon":"auto","check_updates":true},
                "usage":{"claude":{"enabled":true,"poll":true,"statusline":true},
-                        "codex":{"enabled":true},"copilot":{"enabled":true}}})
+                        "codex":{"enabled":true},"copilot":{"enabled":true}},
+               "closed":{"tabs":20,"days":7}})
     );
 }
 
@@ -146,6 +147,7 @@ fn terminal_shapes() {
     let new: TerminalNew = serde_json::from_value(json!({"argv":["sh"],"worktree":"w_1"})).unwrap();
     assert_eq!((new.argv, new.cwd, new.focus), (vec!["sh".to_owned()], None, false));
     let info = TerminalInfo {
+        held: Vec::new(),
         id: TerminalId::from_u32(1),
         title: "sh".into(),
         env: "native".into(),
@@ -215,6 +217,7 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
     // The envelope an app sees: a `terminal` upsert event carrying the record, then the same record from an
     // older daemon without the field.
     let info = TerminalInfo {
+        held: Vec::new(),
         id: TerminalId::from_u32(2),
         title: "bash".into(),
         env: "native".into(),

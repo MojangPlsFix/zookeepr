@@ -4,6 +4,7 @@
 
 use std::io;
 use std::path::Path;
+use std::ptr::null;
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -21,13 +22,12 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, OpenJobObjectW, QueryInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-    GetCurrentProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     TerminateProcess, UpdateProcThreadAttribute,
 };
 use windows_sys::core::BOOL;
-use zookeepr_proto::layout::Env;
 
 use super::PathKind;
 pub use super::windows_socket::Stream;
@@ -245,12 +245,12 @@ pub fn sys_rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn wide(s: &OsStr) -> Vec<u16> {
+pub(super) fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
 
 /// A process or thread handle closed on drop.
-struct Owned(HANDLE);
+pub(super) struct Owned(pub(super) HANDLE);
 
 impl Drop for Owned {
     fn drop(&mut self) {
@@ -360,6 +360,11 @@ fn inheritable(file: &std::fs::File) -> io::Result<HANDLE> {
 /// process group. Before resuming it, its job membership is checked: a daemon left in the caller's (kill) job is
 /// terminated and the start fails with `breakaway_denied`, as does a job that forbids breakaway.
 pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
+    spawn_detached(cmd, None)
+}
+
+/// [`sys_spawn_daemon`], as `token` where there is one, else as this process.
+pub(super) fn spawn_detached(cmd: &DaemonCommand, token: Option<&Owned>) -> Result<(), SpawnError> {
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&cmd.log)?;
     let nul = std::fs::OpenOptions::new().read(true).write(true).open("NUL")?;
     let log_handle = inheritable(&log)?;
@@ -375,7 +380,7 @@ pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
     if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &raw mut size) } == 0 {
         return Err(io::Error::last_os_error().into());
     }
-    let result = spawn_with(cmd, list, &handles);
+    let result = spawn_with(cmd, token, list, &handles);
     // SAFETY: `list` was initialized above and is deleted once, after its last use.
     unsafe { DeleteProcThreadAttributeList(list) };
     result
@@ -383,6 +388,7 @@ pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
 
 fn spawn_with(
     cmd: &DaemonCommand,
+    token: Option<&Owned>,
     list: LPPROC_THREAD_ATTRIBUTE_LIST,
     handles: &[HANDLE; 2],
 ) -> Result<(), SpawnError> {
@@ -416,22 +422,16 @@ fn spawn_with(
     let env = env_block(&cmd.env);
     let flags = win::DAEMON_FLAGS | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
     let mut pi = PROCESS_INFORMATION::default();
+    let (app, line, cwd) = (app.as_ptr(), line.as_mut_ptr(), cwd.as_ptr());
+    let (env, start, made) = (env.as_ptr().cast(), (&raw const info).cast(), &raw mut pi);
     // SAFETY: every string is NUL-terminated and outlives the call (`line` is writable, as required); the
     // environment block is double-NUL-terminated UTF-16; `info` is a complete STARTUPINFOEXW whose attribute
-    // list holds two valid inheritable handles.
+    // list holds two valid inheritable handles; `token` is an open primary token.
     let created = unsafe {
-        CreateProcessW(
-            app.as_ptr(),
-            line.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-            flags,
-            env.as_ptr().cast(),
-            cwd.as_ptr(),
-            (&raw const info).cast(),
-            &raw mut pi,
-        )
+        match token {
+            None => CreateProcessW(app, line, null(), null(), 1, flags, env, cwd, start, made),
+            Some(token) => CreateProcessAsUserW(token.0, app, line, null(), null(), 1, flags, env, cwd, start, made),
+        }
     };
     if created == 0 {
         let err = io::Error::last_os_error();
@@ -582,16 +582,6 @@ pub fn sys_join_job(name: &str) -> io::Result<()> {
 /// Windows needs no list: a directory whose executable runs cannot be renamed, so the collector skips it.
 pub fn sys_running_exes() -> io::Result<Vec<std::path::PathBuf>> {
     Ok(Vec::new())
-}
-
-/// Starts `cmd` detached from this process ([`sys_spawn_daemon`]); Windows has no user services to give it to.
-pub fn sys_start_detached(_unit: &str, _caller: &Env, cmd: &DaemonCommand) -> Result<(), SpawnError> {
-    sys_spawn_daemon(cmd)
-}
-
-/// [`sys_start_detached`] starts no services.
-pub fn sys_service_busy(_unit_prefix: &str, _caller: &Env) -> io::Result<bool> {
-    Ok(false)
 }
 
 #[cfg(test)]

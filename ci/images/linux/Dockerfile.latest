@@ -14,8 +14,8 @@ ARG BASE=ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c82
 FROM ${BASE} AS build
 ARG BASH_VERSION=5.3
 ARG BASH_SHA256=0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba
-ARG ZSH_VERSION=5.9.2
-ARG ZSH_SHA256=36fa734374b44783582cec09bcd67822e2f992c779ec1624ab5596df078d2f81
+ARG ZSH_VERSION=5.9.3
+ARG ZSH_SHA256=460a07591097aab196da8befad6941e9495bd8412d1470e2fc3fac6b74d40c26
 ARG FISH_VERSION=4.9.3
 ARG FISH_SHA256=8f643d10ad1abb0ef7072764c01ceb5cf61b2d373fda400cf60f0bad69b7e095
 ARG PWSH_VERSION=7.6.11
@@ -27,7 +27,8 @@ RUN set -eu; \
         libncurses-dev xz-utils; \
     get() { curl --fail --location --silent --show-error --retry 3 -o "$2" "$1"; echo "$3  $2" | sha256sum --check --strict -; }; \
     get "https://ftp.gnu.org/gnu/bash/bash-${BASH_VERSION}.tar.gz" /tmp/bash.tar.gz "$BASH_SHA256"; \
-    get "https://www.zsh.org/pub/old/zsh-${ZSH_VERSION}.tar.xz" /tmp/zsh.tar.xz "$ZSH_SHA256"; \
+    { get "https://www.zsh.org/pub/zsh-${ZSH_VERSION}.tar.xz" /tmp/zsh.tar.xz "$ZSH_SHA256" \
+        || get "https://www.zsh.org/pub/old/zsh-${ZSH_VERSION}.tar.xz" /tmp/zsh.tar.xz "$ZSH_SHA256"; }; \
     get "https://github.com/fish-shell/fish-shell/releases/download/${FISH_VERSION}/fish-${FISH_VERSION}-linux-x86_64.tar.xz" \
         /tmp/fish.tar.xz "$FISH_SHA256"; \
     get "https://github.com/PowerShell/PowerShell/releases/download/v${PWSH_VERSION}/powershell-${PWSH_VERSION}-linux-x64.tar.gz" \

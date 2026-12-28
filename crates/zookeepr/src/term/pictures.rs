@@ -8,6 +8,7 @@
 //! program names is ever opened. Not supported, and answered so: files and shared memory, animations (the first picture
 //! stays) and placements relative to others.
 
+mod answer;
 mod command;
 mod handover;
 mod loading;
@@ -25,6 +26,8 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::picture::{self, PICTURE_PART_MAX, PictureKey, PicturePart, Place, Read, STAMP_PLACES_MAX, Stamp};
 use zookeepr_vt::{Output, Terminal};
 
+use answer::Subject;
+pub use answer::typed;
 use command::{Keys, Picture, Refusal};
 pub use handover::{screen, starts_inside};
 use loading::Loading;
@@ -152,54 +155,6 @@ impl Io<'_> {
         vt.write(command);
         self.out.extend_from_slice(command);
     }
-}
-
-/// Whom an answer is about, as the program named it.
-struct Subject {
-    id: u32,
-    number: u32,
-    placement: u32,
-    quiet: u32,
-}
-
-impl Subject {
-    fn of(keys: &Keys) -> Subject {
-        Subject {
-            id: keys.get(b'i'),
-            number: keys.get(b'I'),
-            placement: keys.get(b'p'),
-            quiet: keys.get(b'q'),
-        }
-    }
-
-    /// Answers the program, unless it wants none or could not tell whom the answer is about.
-    fn answer(&self, result: Result<(), &str>, io: &mut Io<'_>) {
-        let wanted = match result {
-            Ok(()) => self.quiet == 0,
-            Err(_) => self.quiet < 2,
-        };
-        if !wanted || (self.id == 0 && self.number == 0) {
-            return;
-        }
-        let mut keys = Vec::new();
-        for (key, value) in [("i", self.id), ("I", self.number), ("p", self.placement)] {
-            if value > 0 {
-                keys.push(format!("{key}={value}"));
-            }
-        }
-        let text = result.err().unwrap_or("OK");
-        (io.reply)(format!("\x1b_G{};{text}\x1b\\", keys.join(",")).as_bytes());
-    }
-}
-
-/// `answer` as the program's terminal takes it in: a `console_host` (ConPTY) drops the strings of the protocol that come
-/// as text, so it gets them key by key (its win32-input-mode, which it asks every terminal for).
-pub fn typed(answer: &[u8], console_host: bool) -> Cow<'_, [u8]> {
-    if !console_host {
-        return Cow::Borrowed(answer);
-    }
-    let key = |byte: &u8| format!("\x1b[0;0;{byte};1;0;1_\x1b[0;0;{byte};0;0;1_");
-    Cow::Owned(answer.iter().map(key).collect::<String>().into_bytes())
 }
 
 impl Default for Pictures {
@@ -549,7 +504,14 @@ impl Pictures {
                 .or(on.stamps.keys().next())
                 .copied();
             let among = |stamp| newest.is_some_and(|newest| stamp >= newest) || on.stayed.contains(&stamp);
-            let under = spot.under(vt, among, z);
+            let mut under = spot.under(vt, among, z);
+            // What a program gave a name it can delete itself, so only frames without one go, and a picture shown again.
+            let ours = |n: &u32| {
+                on.stamps
+                    .get(n)
+                    .is_some_and(|was| was.image == id || on.unnamed(was.image))
+            };
+            under.retain(ours);
             let read = |shown: &Shown| on.images.get(&shown.image).and_then(|image| self.read.get(&image.key));
             let layers = under.iter().filter_map(|n| on.stamps.get(n));
             let layers = layers.map(|shown| (shown.order, read(shown).copied()).into());
@@ -757,6 +719,11 @@ impl Drop for Pictures {
 }
 
 impl Screen {
+    /// Whether the program gave image `id` neither an id nor a number.
+    fn unnamed(&self, id: u32) -> bool {
+        self.images.get(&id).is_some_and(|image| image.unnamed)
+    }
+
     /// The images that show anywhere.
     fn shown(&self) -> HashSet<u32> {
         let at_cells = self.stamps.values().map(|shown| shown.image);

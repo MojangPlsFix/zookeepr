@@ -18,15 +18,17 @@ use std::thread;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::TypedAgent;
 use zookeepr_proto::model::{Retry, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{TerminalInfo, TerminalNew};
-use zookeepr_proto::terminal::command_note;
+use zookeepr_proto::terminal::{command_note, restriction_note};
 
 use super::clock::DaemonClock;
 use super::hub::Hub;
 use super::server::Shared;
 use crate::agent::harness::{Harness, Unrecorded};
 use crate::agent::launch::{Kind, start_flags};
+use crate::agent::options;
 use crate::agent::sys::{Request, launch_settings};
 use crate::agent::update::gate::Starting;
 use crate::agent::update::rounds::Rounds;
@@ -39,6 +41,7 @@ use crate::resume::sched::{Lane, Sched};
 use crate::term::registry::Resumed;
 use crate::term::{Records, Watch};
 
+mod reopen;
 mod returns;
 pub(crate) use returns::returning;
 mod rounds;
@@ -78,6 +81,12 @@ struct Launched {
     updating: bool,
     /// The harness of that attempt.
     harness: Option<Harness>,
+}
+
+/// What a shell says that comes back without the agent `typed` for a restriction that would be gone.
+fn left_out(typed: Option<TypedAgent>) -> Option<String> {
+    let typed = typed.filter(|typed| options::restriction_lost(&typed.options))?;
+    Harness::from_key(&typed.harness).map(|harness| restriction_note(harness.name()))
 }
 
 /// What a plan is made for.
@@ -522,10 +531,7 @@ impl Resumer {
         let agent = respawn.is_agent();
         let mut run = Resumed::default();
         let (cwd, argv, note) = match respawn {
-            Respawn::Shell { cwd } => {
-                rec.typed_agent = None;
-                (cwd, Vec::new(), None)
-            }
+            Respawn::Shell { cwd } => (cwd, Vec::new(), left_out(rec.typed_agent.take())),
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Typed { harness, argv, cwd } => {
                 // A session whose transcript is gone has nothing to resume: the shell forgets it.

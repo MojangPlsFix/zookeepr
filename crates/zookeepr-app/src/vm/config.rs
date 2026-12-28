@@ -13,6 +13,7 @@ use crate::vm::env_look::Look;
 use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::NativeOs;
 use crate::vm::wsl_id;
+use zookeepr_proto::closed::ClosedLimits;
 use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UpdateBeforeResume,
@@ -24,7 +25,7 @@ mod edit;
 pub mod keys;
 mod load;
 mod notice;
-mod programs;
+pub(crate) mod programs;
 pub mod servers;
 
 pub use check::{Checked, Problem, Unparsable, check, keys_path};
@@ -154,6 +155,20 @@ pub struct Terminal {
     pub scrollback_lines: u32,
     /// D23, 8 MiB.
     pub scrollback_max_bytes: u64,
+    /// Whether programs in terminals may put text on the clipboard (OSC 52); they never read it.
+    pub clipboard_write: bool,
+    /// How many closed tabs can be opened again, enforced in the daemon.
+    pub closed_tabs: u32,
+    /// For how many days.
+    pub closed_tab_days: u32,
+}
+
+impl Terminal {
+    /// Whether `text`, which a program wrote, goes to the clipboard. The length is checked here too: what a server
+    /// sends is not trusted to keep the limit.
+    pub fn takes_clipboard(&self, text: &str) -> bool {
+        self.clipboard_write && !text.is_empty() && text.len() <= zookeepr_vt::CLIPBOARD_MAX
+    }
 }
 
 impl Default for Terminal {
@@ -163,6 +178,9 @@ impl Default for Terminal {
             line_height: LineHeight::DEFAULT,
             scrollback_lines: 10_000,
             scrollback_max_bytes: 8 * 1024 * 1024,
+            clipboard_write: true,
+            closed_tabs: ClosedLimits::default().tabs,
+            closed_tab_days: ClosedLimits::default().days,
         }
     }
 }
@@ -352,6 +370,14 @@ pub struct Usage {
     pub copilot: UsageProvider,
 }
 
+/// `[files]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Files {
+    /// The program files open in, with its arguments ([`crate::editor_plan`]); empty for the one found.
+    pub editor: String,
+}
+
 /// `[ui]` (D27).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -389,6 +415,7 @@ pub struct Config {
     pub servers: BTreeMap<String, servers::Entry>,
     /// The user's own programs, in file order.
     pub programs: Vec<Program>,
+    pub files: Files,
     pub resume: Resume,
     pub agents: Agents,
     pub notify: Notify,
@@ -409,6 +436,7 @@ pub enum Section {
     Environments,
     Servers,
     Programs,
+    Files,
     Resume,
     Agents,
     Notify,
@@ -420,7 +448,7 @@ pub enum Section {
 
 impl Section {
     /// Every section in file order.
-    pub const ALL: [Section; 14] = [
+    pub const ALL: [Section; 15] = [
         Section::App,
         Section::Terminal,
         Section::Shell,
@@ -428,6 +456,7 @@ impl Section {
         Section::Environments,
         Section::Servers,
         Section::Programs,
+        Section::Files,
         Section::Resume,
         Section::Agents,
         Section::Notify,
@@ -447,6 +476,7 @@ impl Section {
             Section::Environments => "environments",
             Section::Servers => "servers",
             Section::Programs => "programs",
+            Section::Files => "files",
             Section::Resume => "resume",
             Section::Agents => "agents",
             Section::Notify => "notify",
@@ -545,6 +575,10 @@ impl Config {
                     UpdateFirst::Never => UpdateBeforeResume::Never,
                 }),
             },
+            closed: ClosedLimits {
+                tabs: self.terminal.closed_tabs,
+                days: self.terminal.closed_tab_days,
+            },
             usage: UsageSwitches {
                 claude: ClaudeUsage {
                     enabled: usage.claude.enabled,
@@ -573,6 +607,7 @@ impl Config {
                 Section::Environments => self.environments != new.environments,
                 Section::Servers => self.servers != new.servers,
                 Section::Programs => self.programs != new.programs,
+                Section::Files => self.files != new.files,
                 Section::Resume => self.resume != new.resume,
                 Section::Agents => self.agents != new.agents,
                 Section::Notify => self.notify != new.notify,

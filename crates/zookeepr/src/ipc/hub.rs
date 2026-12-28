@@ -18,8 +18,10 @@ mod apps;
 mod asks;
 mod pulse;
 
+pub(crate) use apps::Focused;
+
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Instant;
@@ -226,6 +228,8 @@ pub(crate) struct Waiter {
     client: ClientId,
     ids: Vec<TerminalId>,
     deadline: u64,
+    /// When it looks again with nothing having changed ([`Hub::wait_at`]); 0: not before its deadline.
+    again: AtomicU64,
     inbox: Mutex<Inbox>,
 }
 
@@ -243,6 +247,7 @@ impl Waiter {
             client,
             ids,
             deadline,
+            again: AtomicU64::new(0),
             inbox: Mutex::default(),
         }
     }
@@ -679,7 +684,7 @@ impl Hub {
     fn arm_wait(&self, waits: &[Arc<Waiter>], after_ms: u64) {
         let at_ms = waits
             .iter()
-            .map(|waiter| waiter.deadline)
+            .flat_map(|waiter| [waiter.deadline, waiter.again.load(Ordering::Relaxed)])
             .filter(|&at| at > after_ms)
             .min();
         let reg = self.lock();
@@ -708,6 +713,14 @@ impl Hub {
         let mut waits = self.waits();
         waits.retain(|other| !Arc::ptr_eq(other, waiter));
         self.arm_wait(&waits, 0);
+    }
+
+    /// Wakes `waiter` at `at_ms` on the daemon clock, if that is before its deadline.
+    pub(crate) fn wait_at(&self, waiter: &Waiter, at_ms: u64) {
+        let waits = self.waits();
+        if waiter.again.swap(at_ms, Ordering::Relaxed) != at_ms {
+            self.arm_wait(&waits, 0);
+        }
     }
 
     /// The timer reached an `agent wait` timeout: wakes the waiters and keeps the timer on the next one.
@@ -762,12 +775,20 @@ impl Host for Hub {
         self.to_apps_but(None, body)
     }
 
+    fn to_current_app(&self, body: &EventBody) {
+        self.to_app(body);
+    }
+
     fn set_live(&self, running: &AtomicU32) {
         Hub::set_live(self, running);
     }
 
     fn flush_at(&self, key: u64, at: Instant) {
         self.arm(Deadline::Flush(key), at);
+    }
+
+    fn wake(&self) {
+        self.pulse.bump();
     }
 
     fn wall_ms(&self) -> u64 {

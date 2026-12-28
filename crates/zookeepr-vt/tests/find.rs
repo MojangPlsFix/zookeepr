@@ -308,6 +308,15 @@ fn a_line_joins_its_wrapped_rows_and_skips_the_padding_of_wide_characters() {
     }
 }
 
+/// A link on the screen's last row can be followed although the row says that it goes on: below a scroll region a
+/// line that wraps there stays on that row, and no row follows.
+#[test]
+fn a_last_row_with_a_wrap_mark_is_still_a_line() {
+    let mut t = term(5, 3);
+    t.write(b"\x1b[1;2r\x1b[3;1Habcdef");
+    assert!(t.line_around((0, 2), 10).unwrap().is_some());
+}
+
 #[test]
 fn a_cell_tells_its_osc_8_address() {
     let mut t = term(20, 3);
@@ -349,4 +358,22 @@ fn cost() {
             total(&mut t)
         );
     }
+}
+
+/// What is typed at a marked prompt is told from the prompt itself: an emptied input area is empty, a recalled
+/// command is not, and a program's output is no prompt.
+#[test]
+fn a_marked_prompt_tells_whether_something_is_typed_at_it() {
+    let mut t = term(20, 4);
+    assert_eq!(t.prompt_input_empty().unwrap(), None);
+    assert!(!t.has_prompts().unwrap());
+    t.write(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+    assert_eq!(t.prompt_input_empty().unwrap(), Some(true));
+    t.write(b"abc");
+    assert_eq!(t.prompt_input_empty().unwrap(), Some(false));
+    t.write(b"\x08\x08\x08\x1b[K");
+    assert_eq!(t.prompt_input_empty().unwrap(), Some(true));
+    t.write(b"ls\r\n\x1b]133;C\x07out\r\n");
+    assert_eq!(t.prompt_input_empty().unwrap(), None);
+    assert!(t.has_prompts().unwrap());
 }

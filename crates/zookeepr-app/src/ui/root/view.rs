@@ -7,10 +7,10 @@ use super::RootView;
 use crate::vm::conn_state::{ViewInput, view_for};
 
 impl RootView {
-    /// Whether something stands in the terminal's place or over most of it: the settings page, the Agents page or the
-    /// error list. Dialogs, the palette and the popovers are small and leave it readable around them.
+    /// Whether something stands in the terminal's place or over most of it: the settings page, the page of the
+    /// files, the Agents page or the error list. Dialogs, the palette and the popovers are small and leave it readable around them.
     pub(super) fn terminal_covered(&self) -> bool {
-        self.settings.is_some() || self.page_open()
+        self.settings.is_some() || self.files_page_shown() || self.page_open()
     }
 
     /// The terminal the user has in front of them while the window has the focus, and its environment (index into
@@ -56,12 +56,9 @@ impl RootView {
         if self.window.is_none() {
             return;
         }
-        let project = self
-            .projects
-            .read(cx)
-            .tree()
-            .selected_project()
-            .map(|p| p.project.id.as_str().to_owned());
+        let tree = self.projects.read(cx).tree();
+        let project = tree.selected_project().map(|p| p.project.id.as_str().to_owned());
+        let worktree = tree.selected_id().map(str::to_owned);
         let focused = window.is_window_active();
         let visible = self.seen_terminal().map(|(_, id)| id.to_owned());
         if focused && let Some(id) = &visible {
@@ -74,6 +71,7 @@ impl RootView {
             focused,
             selected_env: &selected_env,
             selected_project: project.as_deref(),
+            selected_worktree: worktree.as_deref(),
             visible_terminal: visible.as_deref(),
         };
         let views: Vec<_> = s.envs.iter().map(|e| view_for(&e.spec.id, &input)).collect();

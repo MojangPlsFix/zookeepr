@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 
 use serde_json::{Value, json};
-use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::app_ask::AppAsked;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::errors::KeptError;
@@ -21,9 +20,10 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::CORE_STATUS;
 use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH,
-    TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
+    APP_VIEW, Activate, CORE_RESUME_ALL, DISPLAY_SET, Display, FocusRequested, Settings, TERMINAL_ATTACH, TerminalInfo,
 };
+#[cfg(test)]
+use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
@@ -34,6 +34,7 @@ use super::{Item, Launch, Link, StreamFrame, Wire};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
+use crate::vm::files::ask::Ask;
 use crate::vm::harness_versions::HarnessVersions;
 use crate::vm::remove::{Notice, RemoveWorktree};
 use crate::vm::server::Destination;
@@ -48,8 +49,10 @@ use crate::vm::usage::UsageStore;
 pub const TAB_UPDATE_IDS: u64 = 1 << 48;
 
 mod asks;
+mod closed;
 mod exited;
 mod features;
+mod files;
 mod harnesses;
 mod incoming;
 mod kept;
@@ -133,6 +136,7 @@ enum Pending {
         typed: String,
         routed: String,
     },
+    ClosedTabs,
     /// `terminal.list` read before closing `terminal`, for its foreground program.
     CloseCheck {
         terminal: String,
@@ -149,6 +153,8 @@ enum Pending {
     StopReady,
     /// `core.stop` of `Quit zookeepr`.
     Stop,
+    /// `core.stop` of [`EnvConn::restart_here`].
+    RestartHere,
     /// `worktree.create` of the new-worktree step (a long operation).
     WorktreeCreate {
         branch: String,
@@ -193,6 +199,8 @@ enum Pending {
     },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
+    /// Answered as [`Update::Files`].
+    Files(Ask),
     /// The named method, whose result is not used.
     Fire(&'static str),
 }
@@ -202,6 +210,9 @@ enum Pending {
 pub enum Update {
     /// The phase, banner or persistence marker may have changed.
     Phase,
+    /// A program of this environment put text on the clipboard (OSC 52).
+    Clipboard(String),
+    ClosedTabs(Vec<zookeepr_proto::closed::ClosedTab>),
     /// The harnesses on PATH were read again (`core.status`).
     Harnesses,
     /// The usage readings changed, or a `usage.refresh` was answered ([`EnvConn::usage`]).
@@ -341,6 +352,13 @@ pub enum Update {
         key: PictureKey,
         part: Option<PicturePart>,
     },
+    /// The comments on the changes of a worktree are others now.
+    Comments(String),
+    /// The core's answer to what the sidebar asked, or why there is none.
+    Files {
+        ask: Ask,
+        result: Result<Value, String>,
+    },
     /// What the user asked for was refused or failed; the notice says why.
     Refused(Notice),
     /// The core's kept errors.
@@ -409,6 +427,10 @@ pub struct EnvConn {
     /// How much of the program was sent to a server that had none, in percent; `None` while nothing is sent.
     pub installing: Option<u8>,
     linger: Linger,
+    /// [`EnvConn::restart_here`] was sent: the core's end is this app's wish, and the next one starts at once.
+    moving: bool,
+    /// The user read what a core started over the network lacks (`vm/network_login.rs`); told once while the app runs.
+    network_read: bool,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
@@ -471,6 +493,8 @@ impl EnvConn {
             link_build: None,
             installing: None,
             linger: Linger::Untold,
+            moving: false,
+            network_read: false,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
             closing: Vec::new(),
@@ -601,7 +625,7 @@ impl EnvConn {
         let Some(link) = self
             .link
             .as_ref()
-            .filter(|_| self.answered && self.upgrade.sends(method))
+            .filter(|_| self.answered && self.upgrade.sends(method) && self.core_takes(method))
         else {
             return false;
         };
@@ -622,52 +646,6 @@ impl EnvConn {
         self.state.accepts_input() && self.request(method, params, pending)
     }
 
-    /// `terminal.new` of `argv` (empty: the default shell) in `cwd`, started at `grid` (cols, rows: the area it will
-    /// show in, so it is not resized at once); the request id its answer names, `None` when nothing was sent.
-    pub fn new_terminal(&mut self, cwd: Option<&str>, argv: &[String], grid: Option<(u16, u16)>) -> Option<u64> {
-        let mut params = json!({});
-        if let Some(cwd) = cwd {
-            params["cwd"] = json!(cwd);
-        }
-        if !argv.is_empty() {
-            params["argv"] = json!(argv);
-        }
-        if let Some((cols, rows)) = grid {
-            params["cols"] = json!(cols);
-            params["rows"] = json!(rows);
-        }
-        let request = self.next_id;
-        self.live_request(TERMINAL_NEW, params, Pending::TerminalNew { request })
-            .then_some(request)
-    }
-
-    /// `terminal.list` before closing tab `id`: the answer refreshes every tab's foreground program and ends in
-    /// [`Update::CloseChecked`], where the close confirmation is decided.
-    pub fn check_close(&mut self, id: &str) -> bool {
-        let pending = Pending::CloseCheck {
-            terminal: id.to_owned(),
-        };
-        self.live_request(TERMINAL_LIST, json!({}), pending)
-    }
-
-    /// `terminal.close` as the user confirmed it (or for a program that ended): forced past the daemon's
-    /// busy-agent guard (D44, AC-CLI-25). Kills the program and removes the tab.
-    pub fn close_terminal(&mut self, id: &str) -> bool {
-        self.live_request(
-            TERMINAL_CLOSE,
-            json!({ "id": id, "force": true }),
-            Pending::Fire(TERMINAL_CLOSE),
-        )
-    }
-
-    /// An unconfirmed `terminal.close`: the daemon refuses it while the tab's agent is busy.
-    pub fn try_close(&mut self, id: &str) -> bool {
-        let pending = Pending::Close {
-            terminal: id.to_owned(),
-        };
-        self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": false }), pending)
-    }
-
     /// `core.status {}`: the harnesses on PATH are read again; the answer comes as [`Update::Harnesses`].
     pub fn core_status(&mut self) -> bool {
         self.live_request(CORE_STATUS, json!({}), Pending::CoreStatus)
@@ -682,30 +660,6 @@ impl EnvConn {
     /// terminal; the list is read again after its answer.
     pub fn resume_all(&mut self) -> bool {
         self.live_request(CORE_RESUME_ALL, json!({}), Pending::ResumeAll)
-    }
-
-    /// `terminal.resume {id}`: the terminal's program starts again; its record follows as an upsert.
-    pub fn resume_terminal(&mut self, id: &str) -> bool {
-        self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire(TERMINAL_RESUME))
-    }
-
-    /// `agent.spawn` of `harness` in `place` (the core's default without one): a new agent tab the app shows
-    /// itself, behind a pending tab; the request id its answer ([`Update::TerminalCreated`] or
-    /// [`Update::TerminalNewFailed`]) names, `None` when nothing was sent.
-    pub fn spawn_agent(&mut self, harness: &str, place: Option<Place<'_>>) -> Option<u64> {
-        let mut params = AgentSpawn {
-            harness: harness.to_owned(),
-            ..AgentSpawn::default()
-        };
-        match place {
-            Some(Place::Worktree(id)) => params.worktree = Some(id.to_owned()),
-            Some(Place::Cwd(cwd)) => params.cwd = Some(cwd.to_owned()),
-            None => {}
-        }
-        let params = serde_json::to_value(params).unwrap_or(Value::Null);
-        let request = self.next_id;
-        self.live_request(AGENT_SPAWN, params, Pending::AgentSpawn { request })
-            .then_some(request)
     }
 
     /// `usage.refresh {}` (↻, palette `Reload usage`): every provider; false without a live connection.
@@ -723,6 +677,7 @@ impl EnvConn {
             let mut params = json!({ "visible": view.visible, "focused": view.focused });
             for (key, value) in [
                 ("selected_project", view.selected_project),
+                ("selected_worktree", view.selected_worktree),
                 ("visible_terminal", view.visible_terminal),
             ] {
                 if let Some(value) = value {

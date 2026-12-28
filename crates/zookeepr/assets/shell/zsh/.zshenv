@@ -40,17 +40,27 @@ if [[ -o interactive ]]; then
         local code=$?
         if [[ -n $__zk_ran ]]; then
             printf '\e]133;D;%s\a' "$code"
+        else
+            # Behind a line that was thrown away, what the user's hooks print is no typed text.
+            printf '\e]133;P;k=s\a'
         fi
         __zk_ran=
         __zk_report_cwd
         return $code
     }
 
-    # Last of the precmd hooks: marks the prompt (A before, B after) around whatever PROMPT the hooks before left.
+    # Last of the precmd hooks: marks the prompt (A before, B after) around whatever PROMPT the hooks before left. Its
+    # start is printed as well: powerlevel10k replaces the prompt afterwards, and so does a hook the user's files added
+    # after this one in the first round, whose hooks zsh runs as the list stood when it began.
     __zk_prompt_marks() {
         local code=$?
+        printf '\e]133;A\a'
         if [[ $PS1 != $'%{\e]133;A\a%}'* ]]; then
             PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'
+        fi
+        # A right prompt is part of the prompt, not of what is typed at it.
+        if [[ -n $RPROMPT && $RPROMPT != $'%{\e]133;P;k=r\a%}'* ]]; then
+            RPROMPT=$'%{\e]133;P;k=r\a%}'$RPROMPT$'%{\e]133;B\a%}'
         fi
         return $code
     }
@@ -65,17 +75,13 @@ if [[ -o interactive ]]; then
     }
 
     # Runs once, at the first prompt (after every startup file): the terminal's own CLI first in PATH, and the
-    # hooks in their place, the first before and the last after hooks the user's files added. zsh runs this round's
-    # hooks as the list stood when it began, so a hook the user's files added after this one (a theme such as Oh My
-    # Posh setting PS1) still runs after the marks went into PS1 and may replace them: the first prompt's start is
-    # printed here as well, or a program that ends before it (a resumed agent) would never see its prompt return.
+    # hooks in their place, the first before and the last after hooks the user's files added.
     __zk_first_precmd() {
         if [[ -n $ZOOKEEPR_BIN_DIR && ${path[1]} != $ZOOKEEPR_BIN_DIR ]]; then
             path=($ZOOKEEPR_BIN_DIR $path)
         fi
         precmd_functions=(__zk_precmd ${precmd_functions:#(__zk_precmd|__zk_prompt_marks|__zk_first_precmd)} __zk_prompt_marks)
         __zk_report_cwd
-        printf '\e]133;A\a'
         __zk_prompt_marks
     }
 

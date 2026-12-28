@@ -12,7 +12,7 @@ use zookeepr_proto::terminal::{
 
 use super::{Terminals, lock, not_found};
 use crate::term::files::{self, PutError};
-use crate::term::uploads::{Upload, UploadError};
+use crate::term::uploads::{SharedUpload, Upload, UploadError};
 
 /// Whether base64 text of `len` characters is longer than any encoding of `max` bytes, so it is refused before decoding.
 fn too_long(len: usize, max: usize) -> bool {
@@ -92,20 +92,35 @@ impl Terminals {
         })
     }
 
-    /// A part that starts an upload of connection `conn` makes room for it, in place of one it left unfinished.
-    pub fn start_upload(&self, conn: u64, params: &TerminalPutPart) {
-        if let Some(total) = params.total {
-            let upload = Arc::new(Mutex::new(Upload::new(total)));
-            lock(&self.uploads).insert((conn, params.id.clone()), upload);
-        }
+    /// The upload that a part of connection `conn` belongs to. One that starts an upload makes room for it, in place of
+    /// one left unfinished. Asked in the order the parts come: they are written elsewhere and later, and one of an upload
+    /// that was given up must neither get into the next nor end it.
+    pub fn upload_of(&self, conn: u64, params: &TerminalPutPart) -> Option<SharedUpload> {
+        let key = (conn, params.id.clone());
+        let Some(total) = params.total else {
+            return lock(&self.uploads).get(&key).cloned();
+        };
+        let upload = Arc::new(Mutex::new(Upload::new(total)));
+        lock(&self.uploads).insert(key, Arc::clone(&upload));
+        Some(upload)
     }
 
-    /// `terminal.put_part` of connection `conn`, whose upload [`Terminals::start_upload`] made. Every refusal ends the
-    /// upload and removes what came of it.
-    pub fn put_part(&self, conn: u64, params: &TerminalPutPart) -> Result<TerminalFilesPut, ErrorBody> {
+    /// `terminal.put_part` of connection `conn` for its `upload` ([`Terminals::upload_of`]), refused once that has ended.
+    /// Every refusal ends the upload and removes what came of it.
+    pub fn put_part(
+        &self,
+        conn: u64,
+        upload: Option<SharedUpload>,
+        params: &TerminalPutPart,
+    ) -> Result<TerminalFilesPut, ErrorBody> {
         let key = (conn, params.id.clone());
-        let found = lock(&self.uploads).get(&key).cloned();
-        let upload = found.ok_or_else(|| ErrorBody::bad_request("no files are being sent to this terminal"))?;
+        let lasts = |upload: &SharedUpload| {
+            let uploads = lock(&self.uploads);
+            uploads.get(&key).is_some_and(|now| Arc::ptr_eq(now, upload))
+        };
+        let upload = upload
+            .filter(lasts)
+            .ok_or_else(|| ErrorBody::bad_request("no files are being sent to this terminal"))?;
         let put = self.add_part(&mut lock(&upload), params);
         if put.is_err() || params.last {
             let mut uploads = lock(&self.uploads);

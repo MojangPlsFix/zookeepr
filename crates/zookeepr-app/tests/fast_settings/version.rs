@@ -47,6 +47,7 @@ fn the_versions_row_leads_to_its_news() {
             actions: &ACTIONS,
             keymap: &Keymap::defaults(),
             version: &line,
+            editor: None,
             about,
         })
     };

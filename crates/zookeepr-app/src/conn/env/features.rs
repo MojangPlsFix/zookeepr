@@ -2,11 +2,13 @@
 
 use serde_json::{Value, json};
 use zookeepr_proto::agent::AGENT_MARK_UNREAD;
+use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
 use zookeepr_proto::msg::TERMINAL_JOBS;
 use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
-use zookeepr_proto::terminal::{TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
+use zookeepr_proto::since::WHEEL;
+use zookeepr_proto::terminal::{TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
 
 use super::{EnvConn, Pending, Update, params};
 use crate::vm::paste::send::Part;
@@ -37,6 +39,17 @@ impl EnvConn {
         self.has_feature(TERMINAL_PUT_FILE)
     }
 
+    /// Whether it is a server that runs Windows, as its core says (`welcome`: only a Windows one has no user number). It
+    /// decides how that server's own terminals are written to, and nothing about this computer.
+    pub fn windows_server(&self) -> bool {
+        self.on_server() && self.welcome.as_ref().is_some_and(|w| w.env.uid.is_none())
+    }
+
+    /// Whether the core runs on Windows.
+    pub fn on_windows(&self) -> bool {
+        self.windows_server() || cfg!(windows) && self.spec.id == "native"
+    }
+
     /// Whether the core takes `agent.mark_unread`: only then is it offered.
     pub fn marks_unread(&self) -> bool {
         self.has_feature(AGENT_MARK_UNREAD)
@@ -54,6 +67,24 @@ impl EnvConn {
         self.has_feature(TERMINAL_JOBS) || (cfg!(windows) && self.spec.id == "native")
     }
 
+    /// Whether the core knows `method`: one newer than the release before it does so only where it says so.
+    pub(super) fn core_takes(&self, method: &str) -> bool {
+        zookeepr_proto::since::feature(method).is_none_or(|feature| self.has_feature(feature))
+    }
+
+    /// Whether the core keeps closed tabs and opens them again.
+    pub fn keeps_closed(&self) -> bool {
+        self.has_feature(TERMINAL_CLOSED)
+    }
+
+    /// What a `welcome` says the core has.
+    pub(super) fn welcome_features(&mut self, features: &[String]) {
+        self.state.set_features(features);
+        if let Some(link) = &self.link {
+            link.wire.takes_wheel(features.iter().any(|feature| feature == WHEEL));
+        }
+    }
+
     pub(super) fn has_feature(&self, name: &str) -> bool {
         self.welcome
             .as_ref()
@@ -66,6 +97,15 @@ impl EnvConn {
             AGENT_MARK_UNREAD,
             json!({ "id": terminal }),
             Pending::Fire(AGENT_MARK_UNREAD),
+        )
+    }
+
+    /// `terminal.line_empty {id}`: the messages that wait there go in. False without a live connection.
+    pub fn line_empty(&mut self, terminal: &str) -> bool {
+        self.live_request(
+            TERMINAL_LINE_EMPTY,
+            json!({ "id": terminal }),
+            Pending::Fire(TERMINAL_LINE_EMPTY),
         )
     }
 

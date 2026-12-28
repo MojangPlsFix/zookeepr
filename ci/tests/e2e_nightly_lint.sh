@@ -65,10 +65,12 @@ wf=.github/workflows/test-weekly.yml
 rule=test-weekly-shape
 break_it $wf $rule "no flake-review" 'flake-review. is missing' 's = s.replace("  flake-review:", "  review:")'
 break_it $wf $rule "report retention" 'flake-report' 's = s.replace("retention-days: 90", "retention-days: 5")'
+break_it $wf $rule "sizes unmeasured" 'binary-size. must run' 's = s.replace("run: just size-check", "run: true")'
+break_it $wf $rule "sizes of another profile" 'release profile as it is' 's = s.replace("env:\n", "env:\n  CARGO_PROFILE_RELEASE_LTO: thin\n", 1)'
 
 wf=.github/workflows/e2e-nightly.yml
 rule=test-caps
-break_it $wf $rule "job declares nothing" 'job .int-linux-full. runs tests without' 's = s.replace("      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston\n      ZOOKEEPR_TEST_SCALE", "      ZOOKEEPR_TEST_SCALE", 1)'
+break_it $wf $rule "job declares nothing" 'job .int-linux-full. runs tests without' 's = s.replace("      ZOOKEEPR_TEST_CAPS: unprivileged,dbus,sshd,zsh,fish,xvfb,weston,previous-release\n      ZOOKEEPR_TEST_SCALE", "      ZOOKEEPR_TEST_SCALE", 1)'
 break_it $wf $rule "a typo" 'unknown capability .fihs.' 's = s.replace("caps: unprivileged,zsh,fish\n", "caps: unprivileged,zsh,fihs\n", 1)'
 break_it $wf $rule "a test that runs nowhere" 'no CI job declares .pwsh.' 's = s.replace("zsh,fish,pwsh\n", "zsh,fish\n", 1)'
 break_it crates/x/tests/pwsh.rs $rule "wrong OS" 'no CI job on windows declares .pwsh.' 's = "#![cfg(windows)]\n" + s'

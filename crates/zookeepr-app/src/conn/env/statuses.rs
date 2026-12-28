@@ -27,7 +27,7 @@ impl EnvConn {
         let mut shown = false;
         for (id, view) in released {
             if let Some(info) = self.terminals.iter_mut().find(|t| t.id.as_str() == id)
-                && info.status.as_ref() != Some(&view)
+                && !info.status.as_ref().is_some_and(|shown| same(shown, &view))
             {
                 info.status = Some(view);
                 shown = true;
@@ -47,8 +47,21 @@ impl EnvConn {
         })
     }
 
+    /// Whether `view` says what terminal `id`'s latest status said, held or shown.
+    pub(super) fn said_before(&self, id: &str, view: &StatusView) -> bool {
+        self.status_now(id).is_some_and(|now| same(now, view))
+    }
+
     /// When the earliest held status is due (ms), if one is held.
     pub fn next_status_due(&self) -> Option<u64> {
         self.pace.next_due()
     }
+}
+
+/// Whether both say the same. A program that draws its screen again (after a resize) reports its status once more, and only
+/// the count of its reports is another: nothing shows that.
+fn same(a: &StatusView, b: &StatusView) -> bool {
+    let mut b = b.clone();
+    b.status.seq = a.status.seq;
+    *a == b
 }

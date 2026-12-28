@@ -264,7 +264,7 @@ fn label(agent: &Session) -> String {
     let place = agent
         .project_name
         .as_deref()
-        .and_then(|project| place_line(&name(project), &worktree));
+        .and_then(|project| place_line(&name(project), &worktree, None));
     let parts = [name(agent.harness.name()), place.unwrap_or(worktree)];
     join(parts.into_iter().filter(|part| !part.is_empty()))
 }
