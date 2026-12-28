@@ -67,28 +67,27 @@ impl Client {
         }
     }
 
-    /// Has the core count the changed lines of `worktrees` that have no count: it counts the one selected in a focused
-    /// window, so each is, for a moment, in one that is not there. That one shows `current` until it is dropped: the
-    /// core forgets the count of a worktree no window shows.
-    pub(super) fn count_lines(launch: &Launch, log: PathBuf, worktrees: &[String], current: Option<&str>) -> Client {
-        let mut app = Client::open_as(Role::App, launch, log);
-        for id in worktrees {
-            let start = Instant::now();
-            while !app.counted(id) {
-                app.show(Some(id), true);
-                assert!(
-                    start.elapsed() < PATIENCE,
-                    "FakeCore: the lines of {id} were never counted"
-                );
-                std::thread::sleep(POLL);
-            }
-        }
-        app.show(current, false);
-        app
+    /// The link of a window that is not there.
+    pub(super) fn window(launch: &Launch, log: PathBuf) -> Client {
+        Client::open_as(Role::App, launch, log)
     }
 
-    /// Shows `worktree` in a window that is not there; one with the focus has its changed lines counted.
-    pub(super) fn show(&mut self, worktree: Option<&str>, focused: bool) {
+    /// Has the core count the changed lines of `worktree` if it has no count: it counts the one shown in a focused window,
+    /// and keeps the count while a window shows it.
+    pub(super) fn count(&mut self, worktree: &str) {
+        let start = Instant::now();
+        while !self.counted(worktree) {
+            self.show(worktree, true);
+            self.show(worktree, false);
+            assert!(
+                start.elapsed() < PATIENCE,
+                "FakeCore: the lines of {worktree} were never counted"
+            );
+            std::thread::sleep(POLL);
+        }
+    }
+
+    fn show(&mut self, worktree: &str, focused: bool) {
         self.call(
             "app.view",
             json!({ "visible": true, "focused": focused, "selected_worktree": worktree }),

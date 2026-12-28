@@ -109,7 +109,7 @@ impl App {
             },
         });
         app_config.set_ssh_hosts(Arc::new(|| ["build", "web-1", "web-2"].map(str::to_owned).to_vec()));
-        let home = crate::harness::test_home(true);
+        let home = crate::harness::test_home();
         let native = zookeepr(&home);
         let envs = app_config.environments(native);
         let backend = match std::env::var_os(PICTURES) {

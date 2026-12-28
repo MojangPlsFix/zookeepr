@@ -95,6 +95,7 @@ impl FakeCore {
             env_order: base.app.env_order.clone(),
             collapsed,
             ids,
+            counters: Default::default(),
         }
     }
 }
@@ -124,7 +125,7 @@ impl Seeding<'_> {
     fn env(&self, env: &str) -> Seeded {
         let (base_id, base) = (self.base_id, self.base);
         // One home per environment, pruned by the next run if this process dies before its reaper cleans up.
-        let home = test_home(true);
+        let home = test_home();
         // The fake `HOME` is the `ZOOKEEPR_HOME` itself, so the isolated core's setup files (`<ZOOKEEPR_HOME>/skills/…`)
         // read `~/skills/…` on every machine instead of this checkout's temp path (the s4-skills frames).
         let user_home = home.clone();
@@ -149,7 +150,7 @@ impl Seeding<'_> {
         let mut own_fakes = None;
         if !harnesses.is_empty() {
             // In a home of their own: an isolated core runs nothing of its `HOME`, which is its own home here.
-            let fakes = test_home(true);
+            let fakes = test_home();
             fake_harnesses(&fakes, &user_home, &harnesses);
             launch.env = with_fakebin(launch.env, &fakes);
             // Windows knows the user's own installs, which are updated, by the user's folders: they are in this one.

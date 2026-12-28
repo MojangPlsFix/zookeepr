@@ -241,6 +241,9 @@ pub struct FakeCore {
     collapsed: Vec<String>,
     /// Fixture id → the core's id (or a group's tree key).
     ids: HashMap<String, String>,
+    /// A window that is not there for each worktree with changes of the selected environment: its count of changed lines
+    /// stays while one shows it.
+    counters: Mutex<HashMap<String, Client>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -275,12 +278,16 @@ impl FakeCore {
     }
 
     /// Every case begins with the changed lines counted, whether or not its window or that of the case before has the
-    /// focus. What is returned keeps the count until the case's own window shows the worktree.
-    fn count_lines(&self) -> Option<Client> {
+    /// focus. They are counted once for all of them, five gits each time.
+    fn count_lines(&self) {
         let core = self.selected_core();
-        let log = core.home.join("state/core.log");
-        let current = core.expect.current.as_deref();
-        (!core.dirty.is_empty()).then(|| Client::count_lines(&core.launch, log, &core.dirty, current))
+        let mut counters = lock(&self.counters);
+        for id in &core.dirty {
+            let counter = counters
+                .entry(id.clone())
+                .or_insert_with(|| Client::window(&core.launch, core.home.join("state/core.log")));
+            counter.count(id);
+        }
     }
 }
 
@@ -316,7 +323,7 @@ pub fn connect(driver: &mut Driver, base: &str) {
     if let (_, Some(scenario)) = split_key(base) {
         super::report::untimed(|| core.reset_setup(&setup::rows(scenario)));
     }
-    let counted = super::report::untimed(|| core.count_lines());
+    super::report::untimed(|| core.count_lines());
     let specs = core.specs();
     let root = driver
         .cx
@@ -362,16 +369,13 @@ pub fn connect(driver: &mut Driver, base: &str) {
         _turn: turn,
     });
     settle(driver);
-    if let Some(counter) = counted {
-        await_lines(driver, counter);
-    }
+    await_lines(driver);
     show_usage(driver);
 }
 
 /// Waits until the window has the changed lines of the fixture's current worktree: the button in the strip is as wide as
-/// its numbers. A refresh that came while `counter` showed another worktree took the count back, and in a window without
-/// the focus, as the case's may be, nothing is counted: `counter` has it done again.
-fn await_lines(driver: &mut Driver, mut counter: Client) {
+/// its numbers.
+fn await_lines(driver: &mut Driver) {
     let Some(Connected { core, root, .. }) = &driver.core else {
         return;
     };
@@ -394,8 +398,6 @@ fn await_lines(driver: &mut Driver, mut counter: Client) {
             "{}: no changed lines of {current}",
             driver.scenario
         );
-        counter.show(Some(&current), true);
-        counter.show(Some(&current), false);
         std::thread::sleep(POLL);
         driver.frame();
     }

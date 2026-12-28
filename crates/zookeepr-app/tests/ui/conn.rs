@@ -232,7 +232,7 @@ impl Home {
     }
 
     fn beside_turn() -> Home {
-        let root = test_home(false);
+        let root = test_home();
         std::fs::create_dir_all(root.join("fakehome")).expect("home");
         Home {
             root,

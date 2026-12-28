@@ -89,7 +89,7 @@ fn ac_rail_22_a_reload_connects_an_unhidden_distro_and_drops_a_hidden_one() {
         "s-hidden-distro",
         "interact",
         || {
-            let dir = crate::harness::test_home(true);
+            let dir = crate::harness::test_home();
             let (ubuntu, arch) = (dir.join("ubuntu-started"), dir.join("arch-started"));
             let hide = "[environments]\nhidden = [\"wsl:ubuntu\", \"wsl:Arch\"]\n";
             let fs = MemConfig::default();
@@ -216,7 +216,7 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
         "s-wsl-stopped",
         "interact",
         || {
-            let dir = crate::harness::test_home(true);
+            let dir = crate::harness::test_home();
             let marker: PathBuf = dir.join("arch-started");
             let fs = MemConfig::default();
             fs.put("");

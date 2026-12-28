@@ -17,7 +17,7 @@ fn ac_rail_23_a_distro_being_set_up_waits_at_the_start_too() {
         "s-wsl-stopped",
         "interact",
         || {
-            let dir = crate::harness::test_home(true);
+            let dir = crate::harness::test_home();
             let marker = dir.join("new-started");
             let new = Distro {
                 name: "New".into(),
@@ -95,7 +95,7 @@ fn ac_rail_23_distros_join_and_leave_while_the_app_runs() {
         "s-wsl-stopped",
         "interact",
         || {
-            let dir = crate::harness::test_home(true);
+            let dir = crate::harness::test_home();
             let marker = |name: &str| dir.join(format!("{name}-started"));
             let fs = MemConfig::default();
             fs.put("[environments]\nhidden = [\"wsl:Hidden\"]\n");
@@ -287,7 +287,7 @@ fn failing_wsl(dir: &Path) -> Launch {
 /// not, it is drawn stopped and `wsl.exe` is not called again, also when it is started outside the app; `Start Ubuntu`
 /// connects it.
 fn ubuntu_is_lost(tray: bool) {
-    let dir = crate::harness::test_home(true);
+    let dir = crate::harness::test_home();
     let calls = || std::fs::read_to_string(dir.join("calls")).map_or(0, |text| text.lines().count());
     let running = Arc::new(Mutex::new(true));
     let answer = running.clone();
