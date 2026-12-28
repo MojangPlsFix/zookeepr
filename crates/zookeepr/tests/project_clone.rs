@@ -28,7 +28,8 @@ fn setup() -> Setup {
 }
 
 fn with(builder: zookeepr_testkit::InstanceBuilder) -> Setup {
-    let inst = builder.build();
+    // On Windows a core of a test has no git without it.
+    let inst = builder.git_shim().build();
     let srv = inst.path("srv");
     let seed = inst.path("seed");
     fs::create_dir_all(srv.join("o")).unwrap();
