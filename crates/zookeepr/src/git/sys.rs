@@ -18,12 +18,17 @@ pub type Callback = Box<dyn FnOnce(&Result<Outcome, ExecError>) + Send>;
 /// Runs one command and waits for it; [`exec::run`] in the daemon.
 pub type Runner = Arc<dyn Fn(ExecRequest) -> Result<ExecOutput, ExecError> + Send + Sync>;
 
+/// The worktree looked at, by its project's root.
+pub type LookedAt = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+/// Receives the outcome of the project at that root.
+pub type Told = Box<dyn Fn(&str, &Outcome) + Send + Sync>;
+
 /// The worktree of a project whose status is read before those of its others: the one the user looks at.
 pub struct First {
     /// Its path, by the project's root; `None` when nobody looks at one, or it is the only one.
-    pub worktree: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    pub worktree: LookedAt,
     /// Gets the status alone as soon as it is there. It is not in the outcome that follows.
-    pub done: Box<dyn Fn(&str, &Outcome) + Send + Sync>,
+    pub done: Told,
     /// Runs git beside the refreshes of other projects.
     pub run: Runner,
 }

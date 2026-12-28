@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::files::state::Side;
 use zookeepr_proto::model::{ProjectView, Worktree};
 
@@ -102,7 +101,8 @@ fn changes_are_there(app: &mut App) -> bool {
 }
 
 /// The worktree on `branch` as the panel has it.
-fn worktree(r: &RootView, cx: &gpui::App, branch: &str) -> Option<Worktree> {
+#[cfg(unix)]
+fn worktree(r: &zookeepr_app::ui::root::RootView, cx: &gpui::App, branch: &str) -> Option<Worktree> {
     let tree = r.projects().read(cx).tree();
     let of = |w: &&Worktree| w.branch.as_deref() == Some(branch);
     tree.worktrees().iter().find(of).cloned()
