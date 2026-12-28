@@ -249,7 +249,12 @@ mod tests {
             ("a/b", &[("a/b", "/tmp/worktree/a/c")], None),
             ("a", &[("a", "b"), ("b", "a")], None),
         ] {
-            assert_eq!(way(path, links).as_deref(), end, "{path} {links:?}");
+            // As paths: Windows joins with its own separator.
+            assert_eq!(
+                way(path, links).as_deref().map(Path::new),
+                end.map(Path::new),
+                "{path} {links:?}"
+            );
         }
         assert!(Way::new(false, "../x").is_err());
         let mut windows = Way::new(true, "a").unwrap();
