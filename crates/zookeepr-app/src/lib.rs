@@ -34,6 +34,10 @@ mod ssh_errand;
 pub mod ssh_hosts;
 pub mod ssh_remove;
 #[cfg(feature = "gui")]
+pub mod svg;
+#[cfg(feature = "gui")]
+pub mod svg_sys;
+#[cfg(feature = "gui")]
 pub mod tray_sys;
 #[cfg(feature = "gui")]
 pub mod ui;

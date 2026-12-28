@@ -40,7 +40,7 @@ Other ways to install, and what your system needs: [Install](#install).
 </td><td><img src="docs/assets/attention.png" width="200" alt="The Attention section"> <img src="docs/assets/agents-list.png" width="200" alt="The Agents list with every status"></td></tr>
 <tr><td>
 
-**Read the changes, answer on the line.** The sidebar (`Ctrl+Shift+G`) shows the files of the worktree and what changed in them: not committed yet, staged, or against another branch. Stage files, blocks or single lines. Comment on lines, and **Send** gives the agent all your comments as one message; agents can leave comments for you too. It is for reading: the editing stays with your agent or your editor.
+**Read the changes, answer on the line.** The sidebar (`Ctrl+Shift+G`) shows the files of the worktree, Markdown and SVG rendered, and what changed in them: not committed yet, staged, or against another branch. Stage files, blocks or single lines. Comment on lines, and **Send** gives the agent all your comments as one message; agents can leave comments for you too. It is for reading: the editing stays with your agent or your editor.
 
 </td><td><img src="docs/assets/changes.png" width="400" alt="An agent's changes with two comments between the lines, and the list of changed files"></td></tr>
 <tr><td>

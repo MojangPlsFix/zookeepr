@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use super::{CodeView, Pos, Selected, Selection, Spot};
+use crate::vm::drawn::word_at;
 use crate::vm::files::doc::{Doc, Side};
 
 impl CodeView {
@@ -47,22 +48,7 @@ impl CodeView {
         let Some(text) = self.text_of(at, row, pos.spot.side).map(str::to_owned) else {
             return;
         };
-        let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-        let (from, to) = if line {
-            (0, text.len())
-        } else {
-            let same = |c: char, of: Option<char>| {
-                of.is_some_and(|of| word(of) == word(c) && of.is_whitespace() == c.is_whitespace())
-            };
-            let of = text[pos.byte..].chars().next();
-            let before = text[..pos.byte].char_indices().rev().take_while(|(_, c)| same(*c, of));
-            let after = text[pos.byte..].char_indices().take_while(|(_, c)| same(*c, of));
-            let from = before.last().map_or(pos.byte, |(at, _)| at);
-            (
-                from,
-                after.last().map_or(pos.byte, |(at, c)| pos.byte + at + c.len_utf8()),
-            )
-        };
+        let Range { start: from, end: to } = if line { 0..text.len() } else { word_at(&text, pos.byte) };
         let at = |byte| Pos {
             spot: pos.spot.clone(),
             byte,

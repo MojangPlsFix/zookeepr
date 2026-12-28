@@ -3470,3 +3470,35 @@ D22 stands: inside zookeepr's terminals `<state>/terminal-bin` is first on `PATH
   files in use. An install then names it and changes nothing, as before; it is only likelier now. A core is no obstacle, it runs from its own copy. (agent)
 - **Not on a Windows PC used as a server.** `ssh-connect.ps1` promises to change no setting there, its program lies in a folder of each version, and `Path` is a
   setting of that user's whole desktop. Who wants the command there installs zookeepr. (agent)
+- **`zookeepr` in every terminal of the distro:** the deploy links `~/.local/bin/zookeepr` to `~/.local/share/zookeepr/bin/zookeepr` where that folder
+  exists, else where the login shell's `PATH` names it (Fedora). The shell is asked only when a version is deployed, since starting one takes time. Whatever
+  has the name already stays, and beside a zookeepr installed in the distro itself nothing is linked: its installer has `--global`
+  for that. Uninstalling the Windows app takes the link away, without `-Purge` too.
+- **Not on servers.** Their deploy is another script, which promises to write only below `~/.local/share/zookeepr` ("Linux servers"), on computers that are
+  often not the user's alone. Extending it there is his to decide.
+## Markdown and SVG in the file page (user, 2026-12-28)
+
+From the user: "File Viewer should be able to show: Markdown rendered and SVGs rendered". Chosen for him by the agent:
+
+- **Rendered at first**, with one button, a key (`v`) and a palette entry to the code and back. The choice is kept per kind of file, for all
+  worktrees. The page keeps its place when it turns. What names a line (a comment, `n`, `file.md:12`, `--line`) shows the code of that
+  file once and chooses nothing.
+- **Text is 720 px wide at most**, in the middle, in Geist at the size of the code. Geist has no italic: Linux shows it upright and Windows
+  bends it, so emphasis is weight 500 on both. `<details>` is always open, for a page that is read has nothing to fold.
+- **Links** to the web open with `Ctrl` as those in the terminal, with the address in a tooltip: a text can say one address and mean another.
+  A file of the worktree and a heading open by a click; nothing else opens.
+- **Reading tells nobody.** No picture is loaded from the internet, it is a link with its text. Pictures of the worktree come through the
+  core, which refuses for them what a symlink leads to outside (`files.read` with `own`). A core older than alpha 8 does not know that word
+  and follows the link, as it does when the file is opened by hand; it goes with that core.
+- **An SVG is drawn in a process of its own**, the app started with `--draw-svg`. Only that ends a hostile file for sure: a parser that
+  overflows its stack takes its whole process along, and nothing in a thread can be stopped. It has 8 s and 1 GiB, one at a time.
+  Of all that a drawing can name only what is embedded in it is read; the default of the library opens any path, on Windows `\\server\share` too,
+  which would sign the user in at a stranger's server.
+- **A light ground** (`#f0f0f0` with 16 px around) under a drawing whose lines would be lost on black, decided from its pixels; all others stand on
+  black. A drawing without a size is 320 px on its longer side; nothing is blown up beyond its own.
+- **Limits of a text:** nesting 40, 200,000 blocks, 100,000 cells, 128 columns, 5 s. Past one the code is shown and one line says why.
+- **Its own blocks and its own painter**, not GPUI elements per block: only what is in sight is laid out, and a place is a block and the
+  pixels above it, so nothing jumps when what is above changes or was guessed wrong.
+- **`ui.json` is version 4**, for the kinds shown as code. As with version 3, the app of the release before starts with its default view, says
+  that the file is newer and does not write over it.
+- `pulldown-cmark` reads the Markdown (small, no dependencies of its own but `unicase`); `resvg` is what GPUI has in the app already.

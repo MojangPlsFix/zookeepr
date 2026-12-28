@@ -8,15 +8,21 @@ use gpui::{ClickEvent, Context, EventEmitter, RenderImage, Task};
 use serde_json::Value;
 use zookeepr_proto::files::ChangeId;
 
+use super::pictures::{Pictures, Source, Want};
+use crate::ui::markdown::Shown;
 use crate::ui::picture;
 use crate::vm::files::ask::{Ask, Call};
 use crate::vm::files::code::Dress;
+use crate::vm::files::goes::Goes;
 use crate::vm::files::reply::Reply;
+use crate::vm::files::state::shown::Kind;
 use crate::vm::files::state::{Files, Side, Status};
 use crate::vm::files::view::CodeView;
 
 /// Worktrees whose files are kept while another is current: with a file or the changes in their tab, where they were.
 pub(super) const AWAY_MAX: usize = 8;
+
+mod drawn;
 
 const UNSENT: &str = "Not sent: the core stopped before the agent was done. Send it again";
 
@@ -37,6 +43,8 @@ pub enum HubEvent {
     Went,
     /// The user has to be told.
     Say(String),
+    /// A link in the file on the page was pressed.
+    Follow(Goes),
     /// A file was opened to be read, or a change in the list was.
     OpenFile(String),
     OpenChange(ChangeId),
@@ -65,6 +73,7 @@ pub struct Hub {
     picture: Option<Picture>,
     /// A picture is being decoded.
     decoding: bool,
+    pub(super) drawn: drawn::Drawn,
     epoch: Instant,
     /// Without a window nobody hears what is said: the last of it, for the next one.
     unheard: Option<Option<String>>,
@@ -85,6 +94,7 @@ impl Hub {
             folders: Vec::new(),
             picture: None,
             decoding: false,
+            drawn: drawn::Drawn::default(),
             epoch: cx.background_executor().now(),
             unheard: None,
             #[cfg(feature = "ui-test")]
@@ -161,6 +171,7 @@ impl Hub {
                 self.folders = self.files.tree.open().map(str::to_owned).collect();
             }
             self.place = place;
+            self.files.set_as_code(&self.drawn.as_code);
             cx.notify();
         }
         self.files.set_status(status, now);
@@ -245,7 +256,12 @@ impl Hub {
         let env = env.to_owned();
         // Of megabytes maybe: read off this thread. Nothing is lost when another answer overtakes it: every one names its
         // question.
-        if answer.is_ok() && matches!(ask.call, Call::Diff { .. } | Call::Read(_) | Call::Stands { .. }) {
+        if answer.is_ok()
+            && matches!(
+                ask.call,
+                Call::Diff { .. } | Call::Read(_) | Call::Picture(_) | Call::Stands { .. }
+            )
+        {
             cx.spawn(async move |hub, cx| {
                 let (ask, reply) = cx
                     .background_executor()
@@ -280,6 +296,9 @@ impl Hub {
             }
             return;
         }
+        if let Call::Picture(path) = &ask.call {
+            return self.picture_came(path, reply, cx);
+        }
         let went = matches!(ask.call, Call::Send { .. }) && reply.is_ok();
         if let Some(say) = self.files.answer(ask, reply, now) {
             self.say(say, cx);
@@ -309,6 +328,7 @@ impl Hub {
         self.arm(cx);
         self.dress(cx);
         self.decode(cx);
+        self.draw(cx);
     }
 
     fn arm(&mut self, cx: &mut Context<Self>) {

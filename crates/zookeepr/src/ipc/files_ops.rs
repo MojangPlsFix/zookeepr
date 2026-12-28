@@ -95,6 +95,7 @@ pub(crate) fn perform(shared: &Shared, client: ClientId, op: FilesOp, caller: &C
             let at = at(&params.worktree)?;
             value(files::list(at.root(), &params.dir, at.view(&run).as_ref())?)
         }
+        FilesOp::Read(params) if params.own => value(files::read_own(at(&params.worktree)?.root(), &params.path)?),
         FilesOp::Read(params) => value(files::read(at(&params.worktree)?.root(), &params.path)?),
         FilesOp::Find(params) => {
             let at = at(&params.worktree)?;

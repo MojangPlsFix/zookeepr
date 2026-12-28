@@ -20,6 +20,7 @@ pub mod fonts;
 pub mod grid_paint;
 pub mod icon_picker;
 pub mod icons;
+pub mod markdown;
 pub mod motion;
 pub mod palette;
 pub mod panel;

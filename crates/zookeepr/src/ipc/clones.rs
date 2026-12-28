@@ -592,7 +592,10 @@ fn attempt(
             tracing::warn!(code = ?out.code, ?why, ssh, detail = %said, "git did not clone");
             Ok(Err(why))
         }
-        (Err(ExecError::NoProgram | ExecError::Spawn(_)), _) => Err(failure::no_git()),
+        (Err(err @ (ExecError::NoProgram | ExecError::Spawn(_))), _) => {
+            tracing::warn!(%err, "git did not start");
+            Err(failure::no_git())
+        }
         (Err(err), _) => {
             tracing::warn!(%err, "git broke off");
             Ok(Err(Why::Other))
@@ -611,7 +614,10 @@ fn has_own_ssh(
     let dir = dir.to_string_lossy();
     let run = |req| shared.git.search().run(req, exec::run_first);
     match run(git::probe_request(&dir)) {
-        Err(ExecError::NoProgram | ExecError::Spawn(_)) => return Err(failure::no_git()),
+        Err(err @ (ExecError::NoProgram | ExecError::Spawn(_))) => {
+            tracing::warn!(%err, "git did not start to say how it is configured");
+            return Err(failure::no_git());
+        }
         Err(err) => tracing::warn!(%err, "cannot read git's configuration for a clone"),
         Ok(_) => {}
     }

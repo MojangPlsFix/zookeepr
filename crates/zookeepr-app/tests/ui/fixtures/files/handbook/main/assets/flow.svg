@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 48 560 84" width="560" height="84" fill="none" stroke="#000" stroke-width="2" font-family="Geist, sans-serif" font-size="16">
+  <rect x="2" y="50" width="130" height="50" rx="4"/>
+  <rect x="215" y="50" width="130" height="50" rx="4"/>
+  <rect x="428" y="50" width="130" height="50" rx="4"/>
+  <path d="M132 75 H205 M345 75 H418 M197 69 L207 75 L197 81 M410 69 L420 75 L410 81"/>
+  <path d="M493 100 V130 H67 V108 M61 116 L67 106 L73 116"/>
+  <g fill="#000" stroke="none" text-anchor="middle">
+    <text x="67" y="81">Plan</text>
+    <text x="280" y="81">Build</text>
+    <text x="493" y="81">Review</text>
+  </g>
+</svg>

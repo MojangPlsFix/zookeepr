@@ -82,8 +82,66 @@ const ALLOC_MAX: u64 = 4 * PIXELS_MAX;
 /// A bigger one is shown scaled down to this.
 const SHOWN_MAX: u32 = 2_048;
 
+/// A picture made as wide as it is drawn.
+pub struct Made {
+    pub image: Arc<RenderImage>,
+    /// Its own size.
+    pub size: (f32, f32),
+    /// Its lines would be lost on the page.
+    pub ground: bool,
+}
+
 /// The first picture of a picture file, whoever wrote it; `None` when it is none or beyond the limits. It takes its time.
 pub fn decode(file: &[u8]) -> Option<Arc<RenderImage>> {
+    let pixels = read(file)?;
+    let longest = pixels.width().max(pixels.height());
+    Some(render(if longest > SHOWN_MAX {
+        scaled_down(pixels, SHOWN_MAX)
+    } else {
+        pixels
+    }))
+}
+
+/// [`decode`], at most `width` px wide.
+pub fn decode_to(file: &[u8], width: u32) -> Option<Made> {
+    let mut pixels = read(file)?;
+    let (wide, high) = pixels.dimensions();
+    let fit = f64::from(width.max(1)) / f64::from(wide);
+    let longest = (f64::from(wide.max(high)) * fit.min(1.0)).round().max(1.0) as u32;
+    if longest.min(SHOWN_MAX) < wide.max(high) {
+        pixels = scaled_down(pixels, longest.min(SHOWN_MAX));
+    }
+    let on_black: Vec<u8> = pixels
+        .pixels()
+        .flat_map(|pixel| {
+            let of = |channel: u8| (u32::from(channel) * u32::from(pixel[3]) / 255) as u8;
+            [of(pixel[0]), of(pixel[1]), of(pixel[2]), pixel[3]]
+        })
+        .collect();
+    Some(Made {
+        size: (wide as f32, high as f32),
+        ground: crate::svg::lost(&on_black),
+        image: render(pixels),
+    })
+}
+
+/// The SVG `drawing` as a picture.
+pub fn drawn(drawing: crate::svg::Drawing) -> Option<Made> {
+    let pixels = RgbaImage::from_raw(drawing.width, drawing.height, drawing.pixels)?;
+    Some(Made {
+        image: Arc::new(RenderImage::new([Frame::new(pixels)])),
+        size: drawing.size,
+        ground: drawing.ground,
+    })
+}
+
+fn render(mut pixels: RgbaImage) -> Arc<RenderImage> {
+    // GPUI's are BGRA.
+    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    Arc::new(RenderImage::new([Frame::new(pixels)]))
+}
+
+fn read(file: &[u8]) -> Option<RgbaImage> {
     let open = || {
         image::ImageReader::new(std::io::Cursor::new(file))
             .with_guessed_format()
@@ -99,13 +157,7 @@ pub fn decode(file: &[u8]) -> Option<Arc<RenderImage>> {
     limits.max_image_height = Some(SIDE_MAX);
     limits.max_alloc = Some(ALLOC_MAX);
     reader.limits(limits);
-    let mut pixels = reader.decode().ok()?.into_rgba8();
-    if pixels.width().max(pixels.height()) > SHOWN_MAX {
-        pixels = scaled_down(pixels, SHOWN_MAX);
-    }
-    // GPUI's are BGRA.
-    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-    Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
+    Some(reader.decode().ok()?.into_rgba8())
 }
 
 #[cfg(test)]
@@ -147,6 +199,30 @@ mod tests {
         assert_eq!(decode(&file(4_096, 8)).expect("decoded").size(0).width.0, 2_048);
         assert!(decode(&file(20_000, 1)).is_none());
         assert!(decode(b"no picture").is_none());
+    }
+
+    #[test]
+    fn a_picture_is_made_as_wide_as_it_is_drawn_and_says_whether_it_needs_a_ground() {
+        let file = |color: [u8; 4]| {
+            let mut file = std::io::Cursor::new(Vec::new());
+            let pixels = RgbaImage::from_fn(400, 100, |x, _| if x < 100 { Rgba(color) } else { Rgba([0; 4]) });
+            pixels.write_to(&mut file, image::ImageFormat::Png).expect("png");
+            file.into_inner()
+        };
+        let of = |file: &[u8], width| {
+            let made = decode_to(file, width).expect("decoded");
+            (
+                made.image.size(0).width.0,
+                made.image.size(0).height.0,
+                made.size,
+                made.ground,
+            )
+        };
+        assert_eq!(of(&file([0, 0, 0, 255]), 40), (40, 10, (400.0, 100.0), true));
+        assert_eq!(
+            of(&file([240, 240, 240, 255]), 1_000),
+            (400, 100, (400.0, 100.0), false)
+        );
     }
 
     fn whole(width: u32, height: u32) -> RenderImage {

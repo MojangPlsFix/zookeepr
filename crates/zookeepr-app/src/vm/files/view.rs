@@ -422,6 +422,32 @@ impl CodeView {
         });
     }
 
+    /// The number of the first line in sight.
+    pub fn top_line(&self) -> u32 {
+        let path = self.blocks.first().map(|block| block.path().to_owned());
+        path.and_then(|path| self.line_below(&path, 0.0)).unwrap_or(1)
+    }
+
+    /// Line `line` of the file shown alone comes to the top, without being marked.
+    pub fn show_from(&mut self, line: u32) {
+        let row = self
+            .blocks
+            .first()
+            .and_then(|block| Some(block.top(block.row_of(Side::New, line)?, self.metrics)));
+        self.scroll_to(f64::from(row.unwrap_or(0.0)));
+    }
+
+    /// `why` stands over the code of the file shown alone.
+    pub(super) fn tell(&mut self, why: Option<String>) {
+        if self.blocks.first().is_some_and(|block| block.told != why) {
+            self.keeping(|view| {
+                let block = &mut view.blocks[0];
+                block.told = why;
+                block.lay_out(false);
+            });
+        }
+    }
+
     /// How far into `block` the view begins for `row` to stand below the header with two lines before it.
     fn over_row(&self, block: &Block, row: usize) -> f64 {
         let lead = self.metrics.header + 2.0 * self.metrics.line;

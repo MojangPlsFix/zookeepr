@@ -1,7 +1,7 @@
 //! The files and changes of one worktree: what is shown of it, what has to be asked for that, and what the answers do.
 //! It decides alone; the window sends what [`Files::take_asks`] returns and gives the answers back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ use super::reply::{Content, Reply};
 use super::tree::{self, FileTree};
 use super::view::{CodeView, Taken};
 
+pub mod shown;
 mod talk;
 
 /// The two sides of the sidebar.
@@ -102,6 +103,10 @@ pub struct Files {
     going: Option<(ChangeId, bool)>,
     pub file: CodeView,
     picture: Option<Arc<[u8]>>,
+    /// What is drawn of the file, when that is more than its code.
+    pub shown: shown::Shown,
+    /// The pictures of its text that are on their way.
+    pictures: HashSet<String>,
     reading: Topic,
     /// The line to go to once the file is here.
     line: Option<u32>,
@@ -241,7 +246,12 @@ impl Files {
         let asked = [&self.listing, &self.basing, &self.reading, &self.commenting]
             .iter()
             .any(|topic| topic.waits());
-        !asked && self.comparing.is_none() && !self.dressing && !self.tree.waits() && !self.find.waits()
+        !asked
+            && self.comparing.is_none()
+            && !self.dressing
+            && !self.is_drawing()
+            && !self.tree.waits()
+            && !self.find.waits()
     }
 
     // What happens to it.
@@ -273,6 +283,7 @@ impl Files {
         }
         // What was asked is not answered any more.
         self.asks.clear();
+        self.pictures.clear();
         self.tree.dropped();
         for topic in [
             &mut self.listing,
@@ -649,6 +660,14 @@ impl Files {
         self.want_unread(now);
     }
 
+    /// Folder `dir` opens in the tree, with the cursor on it.
+    pub fn show_dir(&mut self, dir: &str, now: u64) {
+        self.reveal(dir, now);
+        if !self.tree.open().any(|open| open == dir) {
+            self.toggle_dir(dir, now);
+        }
+    }
+
     /// Folds or opens a row of the list of changes.
     pub fn toggle_change(&mut self, key: &changes::Key) {
         self.list.toggle(key);
@@ -659,10 +678,12 @@ impl Files {
     /// The tab shows file `path`, at `line`.
     pub fn open_file(&mut self, path: &str, line: Option<u32>, now: u64) {
         let page = Page::File(path.to_owned());
-        if self.page.as_ref() != Some(&page) {
+        let same = self.page.as_ref() == Some(&page);
+        if !same {
             self.reading.replace();
             self.picture = None;
         }
+        self.show_anew(same, line.is_some());
         self.page = Some(page);
         self.file.show_file(path);
         self.line = line;
@@ -714,6 +735,7 @@ impl Files {
         if !matches!(self.page, Some(Page::File(_))) {
             self.file = CodeView::default();
             self.picture = None;
+            self.show_anew(false, false);
             self.reading.replace();
         }
     }

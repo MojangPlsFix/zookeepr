@@ -1,0 +1,21 @@
+# docs/ui/FIXTURES.md `s-markdown-narrow`: the table and the code of the same README where the page is as narrow as it gets, scrolled to them.
+id = "s-markdown-narrow"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [880.0, 700.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+id = "w_ui_mockups"
+fields = { files = "handbook", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.tree.row:README.md"
+
+[[step]]
+keys = "pagedown pagedown"

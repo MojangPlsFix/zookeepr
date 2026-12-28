@@ -239,6 +239,30 @@ number_padding = 12         # beside the line numbers
 code_padding = 8            # before the code
 split_min = 720             # the narrowest page with two columns
 
+[metrics.markdown]
+# A Markdown file on the page of the files (agent, 2026-12-28), at 100 %: all of it goes along with the size of the terminal's text.
+text = 14
+line = 22
+headings = [24, 20, 17, 15, 14, 14]
+width = 720                 # a line of text is no longer
+margin = 24                 # beside the text; a sixteenth of a page under 384
+top = 24
+bottom = 48
+gap = 16                    # between two paragraphs
+gap_tight = 4               # between the items of a list without empty lines
+gap_heading = 32            # above the first two levels, a rule and the footnotes
+gap_below = 12              # below a heading, between the other items
+item = 24                   # what an item's text is moved to the right
+quote = 16                  # the same of a quote
+bar = 2                     # the line beside it
+code = 12                   # around the code
+cell_x = 12                 # around the text of a cell
+cell_y = 6
+ground = 16                 # around a picture on a light ground
+picture_gap = 8
+task = 14                   # the box of a task
+bullet = 5                  # the dot of an item
+
 [metrics.attention]
 padding_y = 4               # c3:68
 padding_x = 12              # c3:68
@@ -725,6 +749,7 @@ comment = "ea6b"         # codicon comment: a file with comments, how many wait
 edit = "ea73"            # codicon edit: the text of a comment
 split_view = "eb56"      # codicon split-horizontal: old lines beside the new ones
 whitespace = "eb7d"      # codicon whitespace: hide spacing changes
+code = "eac4"            # codicon code: the code of a Markdown file or an SVG (agent, 2026-12-28)
 chevron_down = "eab4"    # R8; c3:283; the newer match (find line)
 chevron_up = "eab7"      # the older match (find line; user 2026-12-24)
 chevron_right = "eab6"   # R8; c3:283

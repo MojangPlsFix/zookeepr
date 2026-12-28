@@ -20,7 +20,14 @@ fn console() {
     reason = "`--version` and the usage are a command's output"
 )]
 fn main() {
-    // First statement, before any thread exists (D25a).
+    // The process that draws one SVG: nothing of the app is started in it.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == zookeepr_app::svg_sys::FLAG)
+    {
+        zookeepr_app::svg_sys::serve();
+    }
+    // Before any thread exists (D25a).
     zookeepr_app::dozen::reexec_without_dozen();
     // The E2E control channel (testing/E2E.md §2.6): `--e2e-control stdio`, with or without `--background`.
     #[cfg(feature = "test-hooks")]

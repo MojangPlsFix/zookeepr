@@ -1,7 +1,7 @@
 //! Lengths and colours of the files' sidebar and page (`ui-spec [metrics.files]`, `[colors.code]`).
 
 use crate::ui::theme::{self, Color};
-use crate::vm::files::code::Ink;
+use crate::vm::syntax::Ink;
 
 /// A row of the sidebar.
 pub const ROW: f32 = 24.0;

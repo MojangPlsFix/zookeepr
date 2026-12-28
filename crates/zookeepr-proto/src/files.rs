@@ -62,6 +62,10 @@ pub struct FileEntries {
 pub struct FilesRead {
     pub worktree: String,
     pub path: String,
+    /// Not through a link that leads out of the worktree: a file names this one, not the user. A core before alpha 8
+    /// does not know it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

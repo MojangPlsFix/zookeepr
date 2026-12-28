@@ -1,6 +1,10 @@
 //! The paths `files.*` and `changes.*` take: relative to a worktree's root, `/` between their parts, never out of it.
 //! Pure.
 
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+
 use zookeepr_proto::error::ErrorBody;
 
 /// Names Windows opens as devices, wherever they stand and whatever follows their first dot.
@@ -64,6 +68,83 @@ pub fn is_share(target: &str) -> bool {
     !rest
         .strip_prefix(r"?\")
         .is_some_and(|local| local.as_bytes().get(1) == Some(&b':'))
+}
+
+/// Links on one way, as Linux counts them.
+const LINKS_MAX: usize = 40;
+
+/// The way to a path below the root, part by part, with the links on it followed by what they say.
+#[derive(Debug)]
+pub struct Way {
+    windows: bool,
+    path: String,
+    here: PathBuf,
+    ahead: VecDeque<OsString>,
+    links: usize,
+}
+
+impl Way {
+    /// # Errors
+    /// Those of [`below`].
+    pub fn new(windows: bool, path: &str) -> Result<Way, ErrorBody> {
+        Ok(Way {
+            windows,
+            path: below(windows, path)?.to_owned(),
+            here: PathBuf::new(),
+            ahead: path.split('/').map(OsString::from).collect(),
+            links: 0,
+        })
+    }
+
+    /// Goes on to the next part; false at the end.
+    ///
+    /// # Errors
+    /// `bad_request` when a link led out of the worktree.
+    pub fn step(&mut self) -> Result<bool, ErrorBody> {
+        while let Some(part) = self.ahead.pop_front() {
+            if part != ".." {
+                self.here.push(part);
+                return Ok(true);
+            }
+            if !self.here.pop() {
+                return Err(self.out());
+            }
+        }
+        Ok(false)
+    }
+
+    fn out(&self) -> ErrorBody {
+        ErrorBody::bad_request(format!("{:?} goes through a link out of the worktree", self.path))
+    }
+
+    /// Where it is, from the root.
+    #[must_use]
+    pub fn here(&self) -> &Path {
+        &self.here
+    }
+
+    /// Here is a link to `target`.
+    ///
+    /// # Errors
+    /// `bad_request` when that is out of the worktree, or one of too many.
+    pub fn follow(&mut self, target: &Path) -> Result<(), ErrorBody> {
+        self.links += 1;
+        if self.links > LINKS_MAX {
+            return Err(self.out());
+        }
+        self.here.pop();
+        for part in target.components().rev() {
+            match part {
+                Component::CurDir => {}
+                Component::Normal(part) if !self.windows || below(true, &part.to_string_lossy()).is_ok() => {
+                    self.ahead.push_front(part.to_owned());
+                }
+                Component::ParentDir => self.ahead.push_front("..".into()),
+                _ => return Err(self.out()),
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -138,5 +219,52 @@ mod tests {
         for target in [r"\\?\C:\x", r"C:\x", "../x", "/home/x"] {
             assert!(!is_share(target), "{target}");
         }
+    }
+
+    /// Follows `links` on the way to `path`; `None` when one leads out.
+    fn way(path: &str, links: &[(&str, &str)]) -> Option<String> {
+        let mut way = Way::new(false, path).unwrap();
+        while way.step().ok()? {
+            if let Some((_, target)) = links.iter().find(|(link, _)| Path::new(link) == way.here()) {
+                way.follow(Path::new(target)).ok()?;
+            }
+        }
+        Some(way.here().to_str().unwrap().to_owned())
+    }
+
+    #[test]
+    fn a_link_is_followed_within_the_worktree_alone() {
+        for (path, links, end) in [
+            ("a/b", &[][..], Some("a/b")),
+            ("a/b", &[("a", "c")], Some("c/b")),
+            ("a/b", &[("a/b", "../d/./e")], Some("d/e")),
+            ("a/b", &[("a", "c"), ("c", "x/y"), ("x/y/b", "../z")], Some("x/z")),
+            ("a/b", &[("a", "c/../d")], Some("d/b")),
+            ("a/b", &[("a", "./c")], Some("c/b")),
+            ("a/b", &[("a", "nul")], Some("nul/b")),
+            ("a/b", &[("a", "..")], None),
+            ("a/b", &[("a/b", "../../x")], None),
+            ("a/b", &[("a", "c/../../d")], None),
+            ("a/b", &[("a", "/etc")], None),
+            ("a/b", &[("a/b", "/tmp/worktree/a/c")], None),
+            ("a", &[("a", "b"), ("b", "a")], None),
+        ] {
+            assert_eq!(way(path, links).as_deref(), end, "{path} {links:?}");
+        }
+        assert!(Way::new(false, "../x").is_err());
+        let mut windows = Way::new(true, "a").unwrap();
+        assert!(windows.step().unwrap() && windows.follow(Path::new("nul")).is_err());
+        let mut windows = Way::new(true, "a").unwrap();
+        assert!(windows.step().unwrap() && windows.follow(Path::new("b")).is_ok());
+    }
+
+    #[test]
+    fn as_many_links_as_that_are_followed_and_no_more() {
+        let chain: Vec<(String, String)> = (0..=LINKS_MAX)
+            .map(|n| (format!("l{n}"), format!("l{}", n + 1)))
+            .collect();
+        let chain: Vec<(&str, &str)> = chain.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(way("l1", &chain), Some(format!("l{}", LINKS_MAX + 1)));
+        assert_eq!(way("l0", &chain), None);
     }
 }

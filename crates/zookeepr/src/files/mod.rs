@@ -207,7 +207,28 @@ fn text_of(mut bytes: Vec<u8>, cut: bool) -> String {
 /// # Errors
 /// `bad_request` for a path out of the worktree or what is no file, `path_not_found`.
 pub fn read(root: &str, rel: &str) -> Result<FileContent, ErrorBody> {
-    let full = inside(root, rel)?;
+    read_at(inside(root, rel)?, rel)
+}
+
+/// [`read`], but not through a link that leads out of the worktree. No such link is followed even to look where it ends:
+/// on the way there may be a share that is told who asks, or a folder that is mounted by asking.
+///
+/// # Errors
+/// As [`read`], and `bad_request` for such a link.
+pub fn read_own(root: &str, rel: &str) -> Result<FileContent, ErrorBody> {
+    let mut way = path::Way::new(cfg!(windows), rel)?;
+    let mut full = PathBuf::from(root);
+    while way.step()? {
+        full = [Path::new(root), way.here()].iter().collect();
+        if let Ok(target) = fs::read_link(&full) {
+            way.follow(&target)?;
+        }
+    }
+    read_at(full, rel)
+}
+
+/// The file at `full`, called `rel`.
+fn read_at(full: PathBuf, rel: &str) -> Result<FileContent, ErrorBody> {
     let Some((mut file, meta)) = open(&full).map_err(|err| io_error(rel, &err))? else {
         return Err(ErrorBody::bad_request(format!("{rel} is no file")));
     };
