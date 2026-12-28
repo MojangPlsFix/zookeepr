@@ -262,7 +262,24 @@ impl Terminals {
     /// `terminal.line_empty`: the user says that nothing of his is in terminal `id`; the messages that wait go in.
     pub fn line_empty(&self, id: &TerminalId) -> Result<(), ErrorBody> {
         let entry = self.running_entry(id)?;
-        entry.session.signals().lock().line_empty();
+        let vt = entry.session.vt();
+        let (_, reads) = shown_agent(&entry);
+        let mut state = entry.session.signals().lock();
+        state.reads = reads;
+        let Some(end) = state.line_empty(&vt, self.host.wall_ms()) else {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                "your last key there was Esc, and the message would be read as the rest of it: press Ctrl+C there first",
+            ));
+        };
+        let sent = if end.is_empty() {
+            Ok(())
+        } else {
+            entry.session.send(end.to_vec())
+        };
+        drop(state);
+        drop(vt);
+        sent.map_err(|reason| refused_input(&entry, reason))?;
         entry.session.poke();
         Ok(())
     }

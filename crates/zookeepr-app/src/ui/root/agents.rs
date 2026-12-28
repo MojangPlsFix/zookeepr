@@ -259,6 +259,13 @@ impl RootView {
         session.map(Target::of)
     }
 
+    /// The project or worktree that tab `tab` of `env` is in, as its row names it.
+    pub(super) fn label_of(&self, env: &str, tab: &str, cx: &gpui::App) -> Option<String> {
+        let sessions = self.lists.model.read(cx).sessions();
+        let session = sessions.iter().find(|s| s.env == env && s.tab == tab)?;
+        Some(session.label.clone())
+    }
+
     pub(super) fn mark_unread(&mut self, cx: &gpui::App) {
         if let Some((env, tab)) = self.mark_target(cx)
             && let Some(s) = self.session.as_mut()

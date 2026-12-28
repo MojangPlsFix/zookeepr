@@ -64,6 +64,10 @@ pub struct State {
     finders: Vec<Arc<Mutex<Finder>>>,
 }
 
+/// Ends a begun key in bash, zsh and fish, in their vi modes too (tried: Ctrl+G does not in bash's), and leaves an empty
+/// input empty.
+const CTRL_C: &[u8] = b"\x03";
+
 /// A session's [`State`] and who waits on it.
 #[derive(Default)]
 pub struct Signals {
@@ -166,10 +170,20 @@ impl State {
         (matches!(self.reads, Reads::Agent(_)) && self.look(vt).0 == Look::Empty).then_some(Message::Typed)
     }
 
-    /// The user says that nothing of his is there.
-    pub fn line_empty(&mut self) {
+    /// The user says that nothing of his is there. Behind a bare Esc a message would be read as the rest of that key: what
+    /// is returned ends it, typed for him at a shell that shows an empty input. That goes before the message, which waits
+    /// until the shell has taken it. `None` where nobody can say what would end it.
+    pub fn line_empty(&mut self, vt: &Terminal, now: u64) -> Option<&'static [u8]> {
+        if matches!(self.reads, Reads::Program) && self.line.escape() {
+            if self.marked(vt) != Some(true) {
+                return None;
+            }
+            self.typed(self.line.read(CTRL_C), None, now);
+            return Some(CTRL_C);
+        }
         self.line.clear();
         self.typed_for = true;
+        Some(b"")
     }
 
     /// The program got `typed` from the user at `now`; `vt` is its screen, for a line that begins now.

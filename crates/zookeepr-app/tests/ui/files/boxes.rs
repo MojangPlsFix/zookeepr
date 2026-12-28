@@ -243,6 +243,20 @@ fn over_another_file_the_box_has_its_own_room() {
         repo.app.driver.type_text("!");
     }
     assert_eq!(text(&mut repo.app).as_deref(), Some("words!!"));
+
+    // A long one leaves the picture its half, and shows where he writes.
+    for _ in 0..40 {
+        repo.app.driver.keys("shift-enter").type_text("more");
+    }
+    let layout = repo.app.driver.layout();
+    let (page, bar) = (layout.bounds_of("page"), layout.bounds_of("page.bar"));
+    let boxes = layout.ids_matching("page.comment:box");
+    let end = boxes.iter().map(|of| of.bounds.bottom()).fold(0.0, f32::max);
+    assert!(
+        end <= bar.bottom() + (page.bottom() - bar.bottom()) / 2.0 + 1.0,
+        "the box ends at {end} of {page:?}"
+    );
+    assert!(layout.has_id("page.picture"));
 }
 
 /// AC-FILES-22: the file is renamed while he writes. The box goes with it, and so does the comment.

@@ -215,3 +215,62 @@ fn wait_for_a_text_looks_below_the_line_that_was_just_entered() {
         release(&pipe);
     }
 }
+
+/// The last key was a bare Esc, for which a shell takes the start of the message too. He says that his line is empty: the
+/// message goes in whole, in the shells' vi modes too, where Esc leaves the insert mode.
+#[test]
+fn a_message_let_in_behind_a_bare_esc_goes_in_whole() {
+    for shell in shells() {
+        let vi = match shell.file_name().and_then(|name| name.to_str()) {
+            Some("bash") => "set -o vi",
+            Some("zsh") => "bindkey -v",
+            _ => "fish_vi_key_bindings",
+        };
+        for rc in ["", vi] {
+            let inst = instance_with(&shell, rc);
+            let t = new_terminal(&inst);
+            at_prompt(&inst, &t);
+            let (mut app, stream) = user(&inst, &t);
+            press(&mut app, stream, b"\x1b");
+            leave_alone(&inst);
+            // In their vi modes the shells wait half a second for the rest of the key.
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let message = "printf 'one-%s\\n' 1\nprintf 'two-%s\\n' 2";
+            let call = waiting(&inst, &["terminal", "send", &t, message], HELD);
+            app.ok("terminal.line_empty", json!({"id": t}));
+            // The shell's answer to the key takes real time, and the message waits for a minute of the test's clock.
+            for _ in 0..25 {
+                if call.is_finished() {
+                    break;
+                }
+                leave_alone(&inst);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let out = call.join().unwrap();
+            assert_eq!(out["ok"], true, "{shell:?} {rc}: {out}");
+            wait_for("both lines", PATIENCE, || {
+                let screen = screen(&inst, &t);
+                (screen.contains("one-1") && screen.contains("two-2")).then_some(())
+            });
+            let screen = screen(&inst, &t);
+            assert!(!screen.contains("200~"), "{shell:?} {rc}: {screen}");
+        }
+    }
+}
+
+/// Where no mark says that a shell is at an empty input nobody knows what would end the Esc: the message stays, and he is
+/// told what to do.
+#[test]
+fn a_message_behind_an_esc_in_another_program_is_not_let_in() {
+    let (inst, t) = shell_at_prompt(&shells()[0]);
+    let (command, _pipe) = blocked(&inst, "quiet", "true");
+    ok(&inst, &["terminal", "send", &t, &command]);
+    wait_for("the command running", PATIENCE, || {
+        (foreground(&inst, &t) == "zk-test-block").then_some(())
+    });
+    let (mut app, stream) = user(&inst, &t);
+    press(&mut app, stream, b"\x1b");
+    let refused = format!("{:?}", app.call("terminal.line_empty", json!({"id": t})));
+    assert!(refused.contains("press Ctrl+C there first"), "{refused}");
+    is_held(&inst, &t);
+}

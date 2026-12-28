@@ -176,6 +176,26 @@ impl Driver {
         self.down_up(Point { x: px(x), y: px(y) }, MouseButton::Left)
     }
 
+    /// A double click at the centre of `id`: the second one comes at the same place, whatever stands there by then.
+    pub fn double_click(&mut self, id: &str) -> &mut Self {
+        let (x, y) = self.aim(id);
+        self.click_at((x, y));
+        let (position, button, click_count) = (Point { x: px(x), y: px(y) }, MouseButton::Left, 2);
+        self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            click_count,
+            ..Default::default()
+        }));
+        self.dispatch(PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            click_count,
+            ..Default::default()
+        }));
+        self
+    }
+
     fn down_up(&mut self, position: Point<gpui::Pixels>, button: MouseButton) -> &mut Self {
         self.down(position, button);
         self.up(position, button)

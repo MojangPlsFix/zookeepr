@@ -12,6 +12,7 @@ use super::super::look;
 use super::{FilesPage, Measure, TITLE_WEIGHT};
 use crate::icons::Icon;
 use crate::ui::files::code;
+use crate::ui::files::rows::plain;
 use crate::ui::fonts::{mono_text_font, ui_font};
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
@@ -23,6 +24,7 @@ use crate::ui::theme::{self, Hairlines as _};
 use crate::vm::files::comments::{Anchor, Apart, Comments, Item, Remark, Writing, lines};
 use crate::vm::files::doc::{Drawn, Side};
 use crate::vm::files::state::Files;
+use crate::vm::files::tree;
 use crate::vm::files::view::{CodeView, Hit};
 use crate::vm::metrics::ZoomStep;
 use crate::vm::tabs::Harness;
@@ -217,7 +219,7 @@ impl FilesPage {
             Item::Writing(of) => {
                 let writing = files.comments.writing(*of)?;
                 if writing.open {
-                    self.writing(frame, &id, remark, writing, &room, m, cx)
+                    self.writing(frame, &id, remark, writing, &room, m, window, cx)
                 } else {
                     self.standing(frame, &id, writing, &room, m, cx)
                 }
@@ -240,10 +242,12 @@ impl FilesPage {
     }
 
     /// The open box for the top of the page and how high it is, while it stands in no file there: what it was about left the
-    /// comparison, is folded away or still to come, or he looks at another file. `alone`: no file is drawn at all.
+    /// comparison, is folded away or still to come, or he looks at another file: at most half of the `page` px, and scrolled then.
+    /// `alone`: no file is drawn at all.
     pub(super) fn loose_box(
         &self,
         alone: bool,
+        page: f32,
         m: &Measure,
         window: &Window,
         cx: &Context<Self>,
@@ -255,8 +259,18 @@ impl FilesPage {
             return None;
         }
         let room = Room::new(self, m, cx);
-        let text = room.box_rows(&open.text, window) as f32 * room.line;
-        let height = 2.0 * look::COMMENT_PADDING + room.line + text;
+        let around = 2.0 * look::COMMENT_PADDING + room.line;
+        let rows = room.box_rows(&open.text, window);
+        let fits = (((page / 2.0 - around) / room.line) as usize).max(BOX_LINES);
+        let height = around + rows.min(fits) as f32 * room.line;
+        let edit = self.field.read(cx).edit();
+        let caret = room.rows(&edit.content()[..edit.cursor()], window).saturating_sub(1);
+        if self.box_caret.replace(caret) != caret {
+            let (at, line) = (self.box_scroll.offset(), room.line);
+            let least = (caret + 1).saturating_sub(fits) as f32 * line;
+            let top = (-f32::from(at.y)).min(caret as f32 * line).max(least);
+            self.box_scroll.set_offset(gpui::point(at.x, px(-top)));
+        }
         let remark = Remark {
             item,
             under: Err(if open.gone { Apart::Outdated } else { Apart::Hidden }),
@@ -407,6 +421,7 @@ impl FilesPage {
         writing: &Writing,
         room: &Room,
         m: &Measure,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let Anchor { first, last, .. } = writing.anchor;
@@ -438,13 +453,14 @@ impl FilesPage {
         };
         // Over another file it says which one it is about.
         let own = |view: &CodeView| view.find_remark(&Item::Writing(writing.id)).is_some();
-        let place = match self.hub.read(cx).files().view().is_some_and(own) {
-            true => place,
-            false => format!(
-                "{}: {place}",
-                crate::ui::files::rows::plain(crate::vm::files::tree::name(&writing.anchor.path))
-            ),
+        let place = if self.hub.read(cx).files().view().is_some_and(own) {
+            place
+        } else {
+            let lines = lines((first, last)).to_lowercase();
+            let of = if writing.gone { OUTDATED.to_lowercase() } else { lines };
+            format!("{}, {of}", plain(tree::name(&writing.anchor.path)))
         };
+        let rows = room.rows(&writing.text, window).max(BOX_LINES);
         let of = Item::Writing(writing.id);
         let head = div()
             .h(px(room.line))
@@ -481,11 +497,14 @@ impl FilesPage {
                     .child(head)
                     .child(
                         div()
+                            .id("page.comment.scroll")
                             .w(px(room.width))
                             .flex_1()
                             .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.box_scroll)
                             .line_height(px(room.line))
-                            .child(self.field.clone()),
+                            .child(div().h(px(rows as f32 * room.line)).child(self.field.clone())),
                     ),
             )
     }
