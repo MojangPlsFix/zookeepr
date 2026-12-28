@@ -7,11 +7,14 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use zookeepr_proto::model::EnvId;
+
 use super::list;
 use super::porcelain::Batch;
 use super::refresh::{self, Flights, Outcome, Report, Run, Scope};
 use super::script::{self, Untracked};
 use crate::exec::{self, ExecError, ExecOutput, ExecRequest};
+use crate::model::{PathStyle, normalize};
 
 /// Receives the outcome of a requested refresh, on the refresh thread.
 pub type Callback = Box<dyn FnOnce(&Result<Outcome, ExecError>) + Send>;
@@ -249,7 +252,13 @@ fn per_command(
         .ok()
         .and_then(|o| script::refs_result(&o));
     let mut targets = refresh::status_targets(scope, worktrees.as_deref());
-    targets.retain(|worktree| Some(worktree.as_str()) != read);
+    if let Some(read) = read {
+        // Git for Windows lists `C:/a` for what the core knows as `C:\a`.
+        let style = PathStyle::of(&EnvId::Native, cfg!(windows));
+        let spelled = |path: &str| normalize(style, path).unwrap_or_else(|_| path.to_owned());
+        let read = spelled(read);
+        targets.retain(|worktree| spelled(worktree) != read);
+    }
     let mut batch = Batch {
         worktrees,
         refs,
