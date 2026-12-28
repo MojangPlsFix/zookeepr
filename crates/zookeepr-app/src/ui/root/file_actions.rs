@@ -8,7 +8,6 @@ use super::{RootView, Session};
 use crate::ui::file_manager::{self, OpenFile};
 use crate::ui::files::hub::Hub;
 use crate::ui::files::page;
-use crate::vm::files::state::shown::Look;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::{changes, tree};
 use crate::vm::palette::{Group, Mode, Palette, PaletteItem};
@@ -145,7 +144,7 @@ impl RootView {
             FIND => here && self.files.room.is_some(),
             SHOW_CHANGES | BASE | page::NEXT | page::PREV | page::SPACING => here && git,
             page::SPLIT => here && git && self.files.shown,
-            page::LOOK => self.files.shown && hub.files().kind().is_some() && hub.files().undrawable().is_none(),
+            page::LOOK => self.files.shown && hub.files().turns(),
             STAGE_PART | UNSTAGE_PART => {
                 let changes = self.files.shown && hub.files().page() == Some(&Page::Changes);
                 changes && !hub.files().changes.chosen(id == STAGE_PART, false).is_empty()
@@ -342,7 +341,7 @@ impl RootView {
             super::SIDEBAR_TOGGLE => self.panel_shown(),
             TOGGLE => self.files_open(cx),
             page::SPLIT => self.ui.files.split,
-            page::LOOK => files.look() == Look::Code,
+            page::LOOK => files.shows_code(),
             page::SPACING => files.ignore_spacing(),
             super::comment_actions::DONE => self.comment_is_done(cx),
             _ => false,

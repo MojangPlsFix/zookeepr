@@ -13,6 +13,7 @@ use crate::ui::markdown::Shown;
 use crate::ui::picture;
 use crate::vm::files::ask::{Ask, Call};
 use crate::vm::files::code::Dress;
+use crate::vm::files::compare::Of;
 use crate::vm::files::goes::Goes;
 use crate::vm::files::reply::Reply;
 use crate::vm::files::state::shown::Kind;
@@ -259,7 +260,7 @@ impl Hub {
         if answer.is_ok()
             && matches!(
                 ask.call,
-                Call::Diff { .. } | Call::Read(_) | Call::Picture(_) | Call::Stands { .. }
+                Call::Diff { .. } | Call::Read(_) | Call::Picture(_) | Call::Stands { .. } | Call::Version { .. }
             )
         {
             cx.spawn(async move |hub, cx| {
@@ -296,8 +297,17 @@ impl Hub {
             }
             return;
         }
-        if let Call::Picture(path) = &ask.call {
-            return self.picture_came(path, reply, cx);
+        match &ask.call {
+            Call::Picture(path) => return self.picture_came(&Of::Path(path.clone()), reply, cx),
+            Call::Version { id, old, of, .. } => {
+                let of = Of::Version {
+                    id: id.clone(),
+                    old: *old,
+                    of: *of,
+                };
+                return self.picture_came(&of, reply, cx);
+            }
+            _ => {}
         }
         let went = matches!(ask.call, Call::Send { .. }) && reply.is_ok();
         if let Some(say) = self.files.answer(ask, reply, now) {

@@ -27,7 +27,7 @@ use zookeepr_proto::closed::{TERMINAL_CLOSED, TERMINAL_REOPEN};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::errors::{ERRORS_APP, ERRORS_CLEAR, ERRORS_LIST};
 use zookeepr_proto::files::{
-    CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_LIST, FILES_READ,
+    CHANGES_BASES, CHANGES_DIFF, CHANGES_FILE, CHANGES_LIST, CHANGES_STAGE, FILES_FIND, FILES_LIST, FILES_READ,
 };
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
 use zookeepr_proto::linger::CORE_LINGER;
@@ -224,7 +224,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 91] = [
+pub const METHODS: [(&str, Method); 92] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -304,6 +304,7 @@ pub const METHODS: [(&str, Method); 91] = [
     (FILES_FIND, Method::Files),
     (CHANGES_LIST, Method::Files),
     (CHANGES_DIFF, Method::Files),
+    (CHANGES_FILE, Method::Files),
     (CHANGES_BASES, Method::Files),
     (CHANGES_STAGE, Method::Files),
     (notes::CHANGES_NOTES, Method::Files),

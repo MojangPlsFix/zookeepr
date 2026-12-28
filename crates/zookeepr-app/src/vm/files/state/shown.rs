@@ -6,7 +6,6 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::{Files, Page};
-use crate::vm::files::ask::Call;
 use crate::vm::files::doc::Doc;
 use crate::vm::files::tree;
 use crate::vm::markdown;
@@ -67,7 +66,7 @@ fn reads_as_markdown(doc: &Doc) -> bool {
 #[derive(Clone, Debug, Default)]
 pub struct Shown {
     /// The kinds he looks at as code.
-    code: Vec<Kind>,
+    pub(super) code: Vec<Kind>,
     /// Something named a line of this file: its code is shown until he turns it or opens another.
     line_named: bool,
     /// What was drawn last, and why it could not be.
@@ -79,6 +78,10 @@ pub struct Shown {
     /// Where to go once it is drawn.
     line: Option<u32>,
     heading: Option<String>,
+    /// Which comparison the changed pictures are of, counted.
+    pub(super) comparison: u32,
+    /// Changed files whose pictures may be others now.
+    pub(super) renewed: Vec<zookeepr_proto::files::ChangeId>,
 }
 
 impl Files {
@@ -90,6 +93,7 @@ impl Files {
     pub fn set_as_code(&mut self, kinds: &[Kind]) {
         if self.shown.code != kinds {
             self.shown.code = kinds.to_vec();
+            self.sync_shows();
         }
     }
 
@@ -127,8 +131,29 @@ impl Files {
         self.shown.line_named || writes || self.shown.code.contains(&kind)
     }
 
+    /// Whether the page has something [`Files::turn_look`] turns.
+    pub fn turns(&self) -> bool {
+        self.turns_changes() || (self.kind().is_some() && self.undrawable().is_none())
+    }
+
+    /// Whether what the page's switch turns is code now.
+    pub fn shows_code(&self) -> bool {
+        match self.page() {
+            Some(Page::Changes) => self.shown.code.contains(&Kind::Svg),
+            _ => self.look() == Look::Code,
+        }
+    }
+
     /// Turns between the code and what it is for, which counts for every file of this kind; what he reads stays there.
     pub fn turn_look(&mut self) {
+        if self.turns_changes() {
+            if self.shown.code.contains(&Kind::Svg) {
+                self.shown.code.retain(|kind| *kind != Kind::Svg);
+            } else {
+                self.shown.code.push(Kind::Svg);
+            }
+            return self.sync_shows();
+        }
         let Some(kind) = self.kind().filter(|_| self.undrawable().is_none()) else {
             return;
         };
@@ -145,6 +170,7 @@ impl Files {
                 self.file.show_from(line);
             }
         }
+        self.sync_shows();
     }
 
     /// A line of the file is meant: its code is shown, from what he reads now when `here`.
@@ -243,25 +269,6 @@ impl Files {
     #[cfg(feature = "ui-test")]
     pub(super) fn is_drawing(&self) -> bool {
         self.shown.drawing.is_some() || !self.pictures.is_empty()
-    }
-
-    // The pictures in it.
-
-    /// Asks for the picture `path` of the worktree, once.
-    pub fn want_picture(&mut self, path: &str) {
-        if self.live && !self.pictures.contains(path) {
-            self.pictures.insert(path.to_owned());
-            self.ask(Call::Picture(path.to_owned()));
-        }
-    }
-
-    /// The picture `path` came, or will not; false when nobody waits for it any more.
-    pub fn pictured(&mut self, path: &str) -> bool {
-        self.pictures.remove(path)
-    }
-
-    pub fn waits_for_picture(&self, path: &str) -> bool {
-        self.pictures.contains(path)
     }
 }
 

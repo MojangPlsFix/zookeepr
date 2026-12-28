@@ -7,6 +7,7 @@ use zookeepr_proto::files::{Change, ChangeGroup, ChangeId, ChangeKind};
 use super::changes;
 use super::code::Dress;
 use super::comments::Remark;
+use super::compare::{Height, Shows};
 use super::doc::{Doc, Line, Row, Side};
 
 /// Unchanged lines around a change: at first, then more with every opened gap.
@@ -91,6 +92,9 @@ pub struct Block {
     pub(super) context: usize,
     /// Beside others it did not fit into the answer.
     pub(super) alone: bool,
+    /// What the view shows as pictures, and how high these are here.
+    pub(super) shows: Shows,
+    pub(super) pictures: Height,
 }
 
 impl Block {
@@ -116,6 +120,8 @@ impl Block {
             stale: false,
             context: 0,
             alone: false,
+            shows: Shows::default(),
+            pictures: Height::default(),
         }
     }
 
@@ -202,6 +208,12 @@ impl Block {
             self.put_remarks();
             return;
         };
+        if self.is_pictured() {
+            self.rows = (0..self.notes.len() as u32).map(Row::Note).collect();
+            self.rows.push(Row::Pictures);
+            self.put_remarks();
+            return;
+        }
         if doc.binary {
             self.notes.push(BINARY.to_owned());
         } else if doc.lines.is_empty() && !doc.more && self.notes.is_empty() && !matches!(self.key, Key::Plain(_)) {
@@ -250,15 +262,17 @@ impl Block {
         }
     }
 
-    /// The heights of the comments' rows after one of them changed.
+    /// The heights of the rows of comments and pictures after one of them changed.
     pub(super) fn measure_remarks(&mut self) {
         let mut sum = 0.0;
         self.tall.clear();
         for (at, row) in (0..).zip(&self.rows) {
-            if let Row::Remark(of) = row {
-                sum += self.remarks[*of as usize].height.unwrap_or(UNMEASURED);
-                self.tall.push((at, sum));
-            }
+            sum += match row {
+                Row::Remark(of) => self.remarks[*of as usize].height.unwrap_or(UNMEASURED),
+                Row::Pictures => self.pictures.0,
+                _ => continue,
+            };
+            self.tall.push((at, sum));
         }
     }
 

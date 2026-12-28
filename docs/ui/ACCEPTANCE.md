@@ -123,6 +123,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-markdown` | `c3-main` | M5 | A README of a project as it is read, at 1280×1500. |
 | `s-markdown-narrow` | `c3-main` | M5 | Its table and code where the page is as narrow as it gets, at 880×700. |
 | `s-svg` | `c3-main` | M5 | A drawing with black lines on nothing, on its ground. |
+| `s-changes-pictures` | `c3-main` | M5 | Changed pictures among the changes, the old beside the new. |
 | `s-site` | `base-site` | M5 | The website's main picture: Windows, a WSL distro and a server over SSH, which is selected. |
 | `s-site-changes` | `s-site` | M5 | An agent's changes with two comments, and their list. |
 | `s-site-changes-narrow` | `s-site-changes` | M5 | The same in a window as wide as a phone. |
@@ -778,6 +779,9 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-FILES-52 | Golden: s-markdown matches its approved baseline. | `s-markdown` | golden | AC-FILES-42 | M5 |
 | AC-FILES-53 | Golden: s-markdown-narrow matches its approved baseline. | `s-markdown-narrow` | golden | AC-FILES-42 | M5 |
 | AC-FILES-54 | Golden: s-svg matches its approved baseline. | `s-svg` | golden | AC-FILES-50 | M5 |
+| AC-FILES-55 | A changed picture (PNG, JPEG, GIF, WebP) among the changes shows what it was and what it is in place of `Binary file`, side by side from 520 px on and else one above the other, each with its size in pixels and in bytes; of an added or deleted file the one there is. The two sides are those of the comparison: for `Not committed` the index and the file, or the last commit and the index. The core is asked for them when their row is in sight, within 6 MB a file and 40 megapixels; a side past that says so. A picture that is written again is read again with its diff. A core that does not give both sides leaves `Binary file`. | `s-changes-pictures` | interact, unit | DECISIONS "More kinds of files in the file page (user, 2026-12-28)" | M5 |
+| AC-FILES-56 | A changed SVG shows its two pictures too. The button in its header, `v` and the palette turn every SVG between its pictures and its lines, which is the choice kept for SVG files. A file with comments shows its lines, and so does one in conflict. | `s-changes-pictures` | interact, unit | DECISIONS "More kinds of files in the file page (user, 2026-12-28)" | M5 |
+| AC-FILES-57 | Golden: s-changes-pictures matches its approved baseline. | `s-changes-pictures` | golden | AC-FILES-55 | M5 |
 
 ### PERF · UI idle and animation cost
 
@@ -1059,7 +1063,7 @@ Orchestrator (2026-12-15), applying the scope review: AC-TREE-18 amended in plac
 ### Status class
 
 - **Can be `human-pending`** (manual primary or secondary; needs a recorded MAN-* result before the milestone's release gate): AC-TERM-11 (MAN-IME), AC-TRAY-20 (MAN-TRAY-WIN, MAN-TRAY-LINUX, MAN-TOAST-WIN, MAN-TOAST-LINUX), AC-A11Y-11 (MAN-SR).
-- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
+- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-FILES-57, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
 - `bench` parts (AC-FILES-13, AC-FILES-51, AC-TOK-16, AC-TRAY-01 secondary; AC-PERF-05–07, 09, 10) are `pass`/`fail` from the release `just perf` record (`docs/perf.md`); without a record for the build under test they count as `fail` at the release gate.
 - Every other criterion is `pass`/`fail`.
 

@@ -24,7 +24,7 @@ use self::parse::{Raw, UNMERGED};
 pub use bases::bases;
 pub use diff::diff;
 pub use list::{list, total};
-pub use side::{Sides, content, renames};
+pub use side::{Sides, content, file, renames};
 pub use stage::{stage, stage_part};
 
 use crate::files;

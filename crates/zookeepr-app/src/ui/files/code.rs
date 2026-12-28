@@ -130,7 +130,7 @@ pub fn pieces(view: &CodeView, marked: impl Fn(usize, usize, Side) -> bool) -> V
                     old.into_iter().for_each(|line| push(line, Side::Old));
                     new.into_iter().for_each(|line| push(line, Side::New));
                 }
-                Row::Gap(_) | Row::Note(_) | Row::Remark(_) => {}
+                Row::Gap(_) | Row::Note(_) | Row::Remark(_) | Row::Pictures => {}
             }
         }
     }

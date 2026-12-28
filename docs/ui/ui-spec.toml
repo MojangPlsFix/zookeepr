@@ -239,6 +239,12 @@ number_padding = 12         # beside the line numbers
 code_padding = 8            # before the code
 split_min = 720             # the narrowest page with two columns
 
+[metrics.compare]
+# A changed picture among the changes (agent, 2026-12-28): the old one and the new one.
+beside_min = 520            # the narrowest page with the two side by side
+height_max = 320            # a picture is drawn no higher
+waiting = 96                # the room of one that is still to come
+
 [metrics.markdown]
 # A Markdown file on the page of the files (agent, 2026-12-28), at 100 %: all of it goes along with the size of the terminal's text.
 text = 14

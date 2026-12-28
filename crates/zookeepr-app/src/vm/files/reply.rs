@@ -28,6 +28,8 @@ pub enum Content {
 pub enum Reply {
     List(FileEntries),
     Read(Content),
+    /// A side of a changed file, and the bytes it has.
+    Version(Content, u64),
     Find(FoundFiles),
     Changes(Changes),
     Diff(Vec<(ChangeId, Arc<Doc>)>),
@@ -52,7 +54,7 @@ fn show(placed: &mut PlacedNote) {
 }
 
 /// 12345 → "12.1 KB".
-fn size(bytes: u64) -> String {
+pub fn size(bytes: u64) -> String {
     match bytes {
         0..1024 => format!("{bytes} bytes"),
         1024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.0),
@@ -107,17 +109,31 @@ impl Reply {
                         .collect(),
                 )
             }
-            Answer::Read(content) => Reply::Read(match content {
-                FileContent::Text { text, .. } if text.is_empty() => Content::Note(EMPTY.to_owned()),
-                FileContent::Text { text, more, .. } => Content::Text(Arc::new(Doc::plain(&text, more))),
-                FileContent::Picture { data, size: bytes } => match base64::decode(&data) {
-                    Some(data) => Content::Picture(data.into()),
-                    None => Content::Note(format!("{BINARY}, {}", size(bytes))),
-                },
-                FileContent::Binary { size: bytes } => Content::Note(format!("{BINARY}, {}", size(bytes))),
-                FileContent::Unknown => Content::Note(UNKNOWN.to_owned()),
-            }),
+            Answer::Read(content) if matches!(ask.call, super::ask::Call::Version { .. }) => {
+                let bytes = match content {
+                    FileContent::Text { size, .. }
+                    | FileContent::Picture { size, .. }
+                    | FileContent::Binary { size } => size,
+                    FileContent::Unknown => 0,
+                };
+                Reply::Version(shown(content), bytes)
+            }
+            Answer::Read(content) => Reply::Read(shown(content)),
         })
+    }
+}
+
+/// What the page shows of a file's `content`.
+fn shown(content: FileContent) -> Content {
+    match content {
+        FileContent::Text { text, .. } if text.is_empty() => Content::Note(EMPTY.to_owned()),
+        FileContent::Text { text, more, .. } => Content::Text(Arc::new(Doc::plain(&text, more))),
+        FileContent::Picture { data, size: bytes } => match base64::decode(&data) {
+            Some(data) => Content::Picture(data.into()),
+            None => Content::Note(format!("{BINARY}, {}", size(bytes))),
+        },
+        FileContent::Binary { size: bytes } => Content::Note(format!("{BINARY}, {}", size(bytes))),
+        FileContent::Unknown => Content::Note(UNKNOWN.to_owned()),
     }
 }
 

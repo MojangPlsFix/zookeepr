@@ -17,6 +17,7 @@ mod boxes;
 mod front;
 mod hands;
 pub(crate) mod live;
+mod pictured;
 mod places;
 mod rendered;
 mod start;
@@ -105,6 +106,15 @@ fn ac_files_53_golden_s_markdown_narrow() {
 #[test]
 fn ac_files_54_golden_s_svg() {
     golden("ac_files_54_golden_s_svg", "AC-FILES-54", "s-svg");
+}
+
+#[test]
+fn ac_files_57_golden_s_changes_pictures() {
+    golden(
+        "ac_files_57_golden_s_changes_pictures",
+        "AC-FILES-57",
+        "s-changes-pictures",
+    );
 }
 
 fn interact(name: &str, ac: &str, scenario: &'static str, run: impl FnOnce(&mut Driver)) {

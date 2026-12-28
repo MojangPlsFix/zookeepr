@@ -38,6 +38,7 @@ use crate::vm::keymap::Chord;
 use crate::vm::metrics::{CellMetrics, TerminalFont, ZoomStep};
 
 mod bar;
+mod compare;
 mod heads;
 mod instead;
 mod parts;
@@ -339,7 +340,7 @@ impl FilesPage {
             "space" => self.page_by(if m.shift { -1.0 } else { 1.0 }, cx),
             "home" => self.to_end(false, cx),
             "end" => self.to_end(true, cx),
-            LOOK_KEY if !m.shift && self.hub.read(cx).files().kind().is_some() => self.turn_look(cx),
+            LOOK_KEY if !m.shift && self.hub.read(cx).files().turns() => self.turn_look(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -510,6 +511,7 @@ impl FilesPage {
             });
         });
         self.measure_comments(m, window, cx);
+        self.measure_compared(if m.split { 2.0 * m.column } else { m.column }, window, cx);
         let cx = &*cx;
         let files = self.hub.read(cx).files();
         let Some(view) = files.view() else {

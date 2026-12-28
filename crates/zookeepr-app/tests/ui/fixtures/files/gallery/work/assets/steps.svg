@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="70" viewBox="0 0 340 70" fill="none" stroke="#000" stroke-width="2" font-family="Geist, sans-serif" font-size="14">
+  <rect x="2" y="12" width="90" height="46" rx="4"/>
+  <rect x="125" y="12" width="90" height="46" rx="4"/>
+  <rect x="248" y="12" width="90" height="46" rx="4"/>
+  <path d="M92 35 H119 M111 29 L121 35 L111 41 M215 35 H242 M234 29 L244 35 L234 41"/>
+  <g fill="#000" stroke="none" text-anchor="middle">
+    <text x="47" y="40">Plan</text>
+    <text x="170" y="40">Build</text>
+    <text x="293" y="40">Review</text>
+  </g>
+</svg>

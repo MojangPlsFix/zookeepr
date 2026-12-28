@@ -14,6 +14,7 @@ use super::block::{Key, reason};
 use super::changes::{self, ChangeList};
 use super::code::Dress;
 use super::comments::{Comments, Message};
+use super::compare::Of;
 use super::doc::Doc;
 use super::find::Find;
 use super::pace::{Heard, IDLE_POLL_MS, Topic};
@@ -23,6 +24,7 @@ use super::view::{CodeView, Taken};
 
 pub mod shown;
 mod talk;
+mod versions;
 
 /// The two sides of the sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +64,8 @@ pub struct Status {
     pub focused: bool,
     /// The core keeps comments.
     pub comments: bool,
+    /// The core gives the old and new side of a changed file.
+    pub versions: bool,
 }
 
 /// A list asked no longer ago than that is as good as the core's first look, if both count the same files.
@@ -105,8 +109,8 @@ pub struct Files {
     picture: Option<Arc<[u8]>>,
     /// What is drawn of the file, when that is more than its code.
     pub shown: shown::Shown,
-    /// The pictures of its text that are on their way.
-    pictures: HashSet<String>,
+    /// The pictures of the page that are on their way.
+    pictures: HashSet<Of>,
     reading: Topic,
     /// The line to go to once the file is here.
     line: Option<u32>,
@@ -333,6 +337,7 @@ impl Files {
         if !before.comments && status.comments {
             self.want_comments(now);
         }
+        self.sync_shows();
         if before.git != status.git {
             self.listed = None;
             if !status.git && self.page == Some(Page::Changes) {
@@ -540,6 +545,7 @@ impl Files {
                     Err(why) => self.changes.compared(files, ask.serial, Vec::new(), Some(&why)),
                     Ok(_) => {}
                 }
+                self.renew(files);
                 self.pump();
             }
             (Call::Read(path), reply) => {
@@ -748,6 +754,7 @@ impl Files {
             self.base = Some(base.clone());
         }
         self.of.against = against;
+        self.shown.comparison += 1;
         self.switched = true;
         self.listing.replace();
         self.listed = None;

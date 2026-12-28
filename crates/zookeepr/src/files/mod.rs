@@ -239,28 +239,40 @@ fn read_at(full: PathBuf, rel: &str) -> Result<FileContent, ErrorBody> {
     };
     let mut bytes = Vec::new();
     read(&mut file, &mut bytes, SNIFF)?;
+    let limit = if picture(&bytes) {
+        MAX_PICTURE + 1
+    } else if binary(&bytes) {
+        0
+    } else {
+        MAX_TEXT + 1
+    };
+    read(&mut file, &mut bytes, limit)?;
+    Ok(content(bytes, size))
+}
+
+/// What is shown of a file of `size` bytes whose beginning `bytes` is: all of it, or more than what is shown of its
+/// kind.
+pub(crate) fn content(mut bytes: Vec<u8>, size: u64) -> FileContent {
     if picture(&bytes) {
-        read(&mut file, &mut bytes, MAX_PICTURE + 1)?;
-        return Ok(if bytes.len() > MAX_PICTURE {
+        return if bytes.len() > MAX_PICTURE {
             FileContent::Binary { size }
         } else {
             FileContent::Picture {
                 data: base64::encode(&bytes),
                 size,
             }
-        });
+        };
     }
     if binary(&bytes) {
-        return Ok(FileContent::Binary { size });
+        return FileContent::Binary { size };
     }
-    read(&mut file, &mut bytes, MAX_TEXT + 1)?;
     let more = bytes.len() > MAX_TEXT;
     bytes.truncate(MAX_TEXT);
-    Ok(FileContent::Text {
+    FileContent::Text {
         text: text_of(bytes, more),
         size,
         more,
-    })
+    }
 }
 
 /// The files below `root` without git, breadth first, and whether some were not looked at.

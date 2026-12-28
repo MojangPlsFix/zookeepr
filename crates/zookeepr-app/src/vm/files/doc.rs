@@ -56,6 +56,8 @@ pub enum Row {
     Note(u32),
     /// A comment, by its place among the file's.
     Remark(u32),
+    /// The old and the new picture of the file.
+    Pictures,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -393,7 +395,7 @@ impl Doc {
         match row {
             Row::Line(line) => of(line),
             Row::Both(old, new) => old.is_some_and(of) || new.is_some_and(of),
-            Row::Gap(_) | Row::Note(_) | Row::Remark(_) => false,
+            Row::Gap(_) | Row::Note(_) | Row::Remark(_) | Row::Pictures => false,
         }
     }
 
@@ -405,7 +407,7 @@ impl Doc {
                 Side::Old => old,
                 Side::New => new,
             },
-            Row::Gap(_) | Row::Note(_) | Row::Remark(_) => None,
+            Row::Gap(_) | Row::Note(_) | Row::Remark(_) | Row::Pictures => None,
         }
     }
 }

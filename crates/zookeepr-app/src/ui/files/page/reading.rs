@@ -8,6 +8,7 @@ use crate::svg::Fit;
 use crate::ui::files::pictures::Want;
 use crate::ui::markdown::{self, Drawing, GROUND, Scene, Shown, Sizes, Under};
 use crate::ui::tabs::link_tooltip;
+use crate::vm::files::compare::Of;
 use crate::vm::files::goes::{self, Goes};
 use crate::vm::links;
 use crate::vm::markdown::view::View;
@@ -157,9 +158,9 @@ impl FilesPage {
         });
         let want = |(src, wide): &(std::sync::Arc<str>, Option<f32>)| {
             let width = wide.map(|wide| Want::Width((wide * device).round().max(1.0) as u32));
-            Some((goes::picture(src, &path)?, width.unwrap_or(own)))
+            Some((Of::Path(goes::picture(src, &path)?), width.unwrap_or(own)))
         };
-        let wanted: Vec<(String, Want)> = scene.wanted.iter().filter_map(want).collect();
+        let wanted: Vec<(Of, Want)> = scene.wanted.iter().filter_map(want).collect();
         self.hub.update(cx, |hub, cx| hub.want_pictures(wanted, cx));
         self.reading.scene = Rc::new(scene);
         let hand = hovered.is_some_and(|link| match self.goes(link, cx) {
@@ -272,7 +273,8 @@ impl FilesPage {
             let around = 2.0 * (look::PADDING + if ground { markdown::look::GROUND } else { 0.0 });
             ((width - around).max(1.0), (height - around).max(1.0))
         };
-        let shown = self.hub.read(cx).shown_picture(&path);
+        let of = Of::Path(path);
+        let shown = self.hub.read(cx).shown_picture(&of);
         let (want, drawn) = match shown {
             Shown::Ready { image, size, ground } => {
                 let (wide, high) = room(ground);
@@ -291,7 +293,7 @@ impl FilesPage {
                 (Want::Own(fit), None)
             }
         };
-        self.hub.update(cx, |hub, cx| hub.want_pictures(vec![(path, want)], cx));
+        self.hub.update(cx, |hub, cx| hub.want_pictures(vec![(of, want)], cx));
         let drawn = drawn.map(|(image, wide, high, ground)| {
             let picture = ui_id(img(image).w(px(wide)).h(px(high)), "page.picture");
             let frame = div().when(ground, |d| {

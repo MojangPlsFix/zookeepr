@@ -1,7 +1,9 @@
 use serde_json::json;
 
 use super::*;
+use crate::vm::files::ask::Call;
 use crate::vm::files::comments::Anchor;
+use crate::vm::files::compare::Of;
 use crate::vm::files::reply::{Content, Reply};
 use crate::vm::files::state::{Showing, Status};
 
@@ -183,19 +185,20 @@ fn a_heading_is_gone_to_once_the_text_is_there() {
 fn a_picture_is_asked_for_once() {
     let mut files = reading("a.md", "![x](x.png)\n");
     files.take_asks();
-    files.want_picture("x.png");
-    files.want_picture("x.png");
+    let x = Of::Path("x.png".into());
+    files.want_picture(&x);
+    files.want_picture(&x);
     let asks = files.take_asks();
     assert_eq!(asks.len(), 1);
     assert_eq!(
         asks[0].params(),
         json!({ "worktree": "w", "path": "x.png", "own": true })
     );
-    assert!(files.waits_for_picture("x.png") && files.pictured("x.png") && !files.pictured("x.png"));
-    files.want_picture("x.png");
+    assert!(files.waits_for_picture(&x) && files.pictured(&x) && !files.pictured(&x));
+    files.want_picture(&x);
     files.set_live(false, 0);
-    assert!(!files.waits_for_picture("x.png"));
-    files.want_picture("x.png");
+    assert!(!files.waits_for_picture(&x));
+    files.want_picture(&x);
     assert!(files.take_asks().is_empty());
 }
 
