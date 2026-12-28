@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point,
+    AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
@@ -24,6 +24,20 @@ const STAGE: &str = "Stage this change";
 const UNSTAGE: &str = "Unstage this change";
 
 impl FilesPage {
+    /// The file of the changes he means: the one under the pointer, else the one he went to while it is in sight, else the
+    /// one at the top.
+    pub fn file_meant(&self, cx: &App) -> Option<String> {
+        let view = self.hub.read(cx).files().view()?;
+        let top = self.scroll.viewport().top();
+        let under = self.pointer.and_then(|at| view.hit(f32::from(at.y - top)));
+        let under = under.map(|(Hit::Header(at) | Hit::Row(at, _))| at);
+        let in_sight = |at: &usize| view.seen().iter().any(|seen| seen.block == *at);
+        let at = under
+            .or_else(|| view.gone_to().filter(in_sight))
+            .or(view.sticky().map(|(at, _)| at))?;
+        Some(view.blocks.get(at)?.path().to_owned())
+    }
+
     /// The change under the pointer.
     fn pointed(&self, view: &CodeView) -> Option<(usize, Range<usize>)> {
         let y = f32::from(self.pointer?.y - self.scroll.viewport().origin.y);
