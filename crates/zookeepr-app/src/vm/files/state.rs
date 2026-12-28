@@ -75,7 +75,6 @@ pub struct Files {
     status: Status,
     /// Its core is connected.
     live: bool,
-    serial: u64,
     asks: Vec<Ask>,
 
     pub tree: FileTree,
@@ -141,13 +140,13 @@ impl Files {
     }
 
     fn ask(&mut self, call: Call) -> u64 {
-        self.serial += 1;
+        let serial = super::ask::unique();
         self.asks.push(Ask {
             worktree: self.worktree.clone(),
-            serial: self.serial,
+            serial,
             call,
         });
-        self.serial
+        serial
     }
 
     // What is shown.
@@ -586,6 +585,14 @@ impl Files {
 
     /// New files, or another way of showing them.
     fn list_changed(&mut self, now: u64) {
+        for file in self.list.files() {
+            if file.kind == ChangeKind::Renamed
+                && let Some(old) = &file.old_path
+                && !self.list.files().iter().any(|other| other.path == *old)
+            {
+                self.comments.renamed(old, &file.path);
+            }
+        }
         let marks = self.list.marks();
         let came = came_or_went(self.tree.marks(), &marks);
         self.tree.set_marks(marks);

@@ -3207,9 +3207,15 @@ From the second review: what an agent brought to the front took the user's next 
   what stood beside it. When they are gone the comment is outdated from the start, with the old code: never on whatever stands at the number.
   - Fifth review, measured on the last 400 commits here: a line that says nothing (`}`, an empty one) is no company; more than half of the up
     to three telling lines on each side must be there; the same number alone is no proof, as a twin may have moved there. So 5 of 10,981
-    changed and 11 of 77,930 untouched lines near a change end on another line, and 2 % are outdated though they stayed: in doubt he is told.
+    changed and 11 of 77,930 untouched lines near a change end on another line, and 2 % are outdated though they stayed (5 to 7 % of those
+    right beside a change, sixth review): in doubt he is told.
   - Whether the code stood once in the file is kept too; the app reads the file for it when a box opens on a comparison.
   - The core keeps what he saw, neighbours included, and never what stands there when he saves.
+- **Every worktree has its own words** (sixth review: the page has one field for all, and a box was told from another by a number that each
+  worktree counted from 1, so one text replaced another). Numbers of boxes and of questions to a core are of the whole app now.
+- **Over another file the box has its own room** above it and names the file it is about; a picture stays in sight.
+- Known and left: a note on a file over 64 MB is refused with `there is no file` on that side. The tooltip of a row keeps the branch it had
+  until the pointer comes back. A branch switched outside while the app was away has its old name until its project is looked at.
 - **Explorer gets every path in quotes**: it takes a comma for the end of a path, and what stands before one may be a program.
 - A list of more than 5,000 changed files has no line count anywhere: a part of it was shown as the whole.
 

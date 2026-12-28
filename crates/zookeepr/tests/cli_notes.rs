@@ -574,6 +574,30 @@ fn a_waiting_send_takes_the_notes_of_the_click() {
     assert_eq!(drafts(&set.inst, &set.repo.root), 1);
 }
 
+/// A name that another file had before: the notes go with the one that was commented.
+#[test]
+fn notes_follow_the_last_file_of_a_name() {
+    let mut set = set();
+    let root = set.repo.root.clone();
+    let text = |of: &str| -> String { (1..30).map(|n| format!("{of} {n}\n")).collect() };
+    let commit = |set: &Set| {
+        set.repo.git(&root, &["add", "-A"]);
+        set.repo.git(&root, &["commit", "-qm", "next"]);
+    };
+    fs::write(root.join("f.txt"), text("old")).unwrap();
+    commit(&set);
+    set.repo.git(&root, &["mv", "f.txt", "legacy.txt"]);
+    commit(&set);
+    fs::write(root.join("f.txt"), text("new")).unwrap();
+    commit(&set);
+    fs::write(root.join("f.txt"), text("new").replace("new 5\n", "new five\n")).unwrap();
+    set.users(5, 5, "about five");
+    set.repo.git(&root, &["mv", "f.txt", "tools.txt"]);
+    commit(&set);
+    let note = &ok(&set.inst, &root, &["changes", "notes"])["notes"][0];
+    assert_eq!((&note["path"], &note["at"]), (&json!("tools.txt"), &json!([5, 5])));
+}
+
 /// The notes of a renamed file are on it under its new name: in the index, and after the commit.
 #[test]
 fn notes_follow_a_renamed_file() {

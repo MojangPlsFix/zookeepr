@@ -223,6 +223,8 @@ impl RootView {
         });
         if moved {
             self.files.list.update(cx, |list, cx| list.moved(window, cx));
+            self.files.page.update(cx, |page, cx| page.moved(window, cx));
+            self.files.set_menu(None);
         }
         if self.files.hub.read(cx).files().page().is_none() {
             self.files.shown = false;

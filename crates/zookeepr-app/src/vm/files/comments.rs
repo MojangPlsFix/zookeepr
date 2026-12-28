@@ -133,7 +133,6 @@ pub struct Comments {
     turned: HashMap<String, NoteState>,
     /// The comment gone to.
     current: Option<Item>,
-    last: u32,
     /// Changes with everything that may change which comments stand where.
     revision: u64,
 }
@@ -277,6 +276,19 @@ impl Comments {
         waits.map(|placed| placed.note.path.as_str()).collect()
     }
 
+    /// The file `old` is `new` now, and what is written for it goes along.
+    pub(super) fn renamed(&mut self, old: &str, new: &str) {
+        let mut of = self
+            .writings
+            .iter_mut()
+            .filter(|writing| writing.anchor.path == old)
+            .peekable();
+        if of.peek().is_some() {
+            self.revision += 1;
+        }
+        of.for_each(|writing| new.clone_into(&mut writing.anchor.path));
+    }
+
     pub(super) fn writings(&self) -> impl Iterator<Item = &Writing> + '_ {
         self.writings.iter()
     }
@@ -321,10 +333,11 @@ impl Comments {
             self.current = Some(Item::Writing(writing.id));
             return writing.id;
         }
-        self.last += 1;
+        // The page has one field for all of them.
+        let id = super::ask::unique() as u32;
         let text = note.and_then(|id| self.note(id)).map(|placed| placed.note.text.clone());
         self.writings.push(Writing {
-            id: self.last,
+            id,
             anchor,
             quote,
             gone: false,
@@ -334,8 +347,8 @@ impl Comments {
             saving: false,
             cut_off: false,
         });
-        self.current = Some(Item::Writing(self.last));
-        self.last
+        self.current = Some(Item::Writing(id));
+        id
     }
 
     /// The box closes; its text stays while there is something of his in it.

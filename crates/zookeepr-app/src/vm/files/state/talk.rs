@@ -38,6 +38,12 @@ impl Files {
         }
     }
 
+    /// One of them is another by now: what was read before that is not heard any more.
+    fn read_anew(&mut self, now: u64) {
+        self.commenting.replace();
+        self.want_comments(now);
+    }
+
     /// The core says that they changed.
     pub fn comments_changed(&mut self, now: u64) {
         self.want_comments(now);
@@ -474,6 +480,10 @@ impl Files {
                 // Its lines are elsewhere than on the screen: that is old.
                 let moved = placed.at != Some((anchor.first, anchor.last));
                 self.comments.add(*placed);
+                // A list that is on its way does not have it.
+                if self.commenting.waits() {
+                    self.read_anew(now);
+                }
                 if moved {
                     self.refresh(now);
                 }
@@ -490,14 +500,15 @@ impl Files {
                     self.comments.dropped();
                     self.comments.reopen(*of);
                 }
-                self.want_comments(now);
+                self.read_anew(now);
                 why
             }
             (Call::Stands { of, .. }, reply) => {
                 if let (Ok(Reply::Read(Content::Text(doc))), Some(writing)) = (reply, self.comments.writing(*of)) {
                     let (lines, at) = (doc.numbered(Side::New), &writing.anchor);
-                    let once = Quote::of(&lines, at.first, at.last, doc.is_whole()).alone;
-                    if once && writing.quote.is_whole(at.first, at.last, &lines) {
+                    let there = Quote::of(&lines, at.first, at.last, doc.is_whole());
+                    let same = there.code == writing.quote.code;
+                    if there.alone && same && writing.quote.is_whole(at.first, at.last, &lines) {
                         self.comments.stood_alone(*of);
                     }
                 }
@@ -509,7 +520,7 @@ impl Files {
                 reply.err()
             }
             (_, reply) => {
-                self.want_comments(now);
+                self.read_anew(now);
                 reply.err()
             }
         }

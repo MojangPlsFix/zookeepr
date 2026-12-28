@@ -430,25 +430,28 @@ impl Git {
         shared.terminals.discard(&synced.value, ExitWait::real(Duration::ZERO));
     }
 
-    /// Git lists the projects at `roots`, each on its own: their worktrees and branches are known before the statuses of all
-    /// of them, which can take long, and those of one do not wait for another's.
+    /// Git lists the projects at `roots` beside their refreshes: their worktrees and branches are known before the statuses of
+    /// all of them, which can take long.
     fn list_soon(&self, roots: Vec<String>) {
-        let Some(weak) = self.shared.get() else { return };
-        for root in roots {
-            let (weak, asked, at) = (weak.clone(), self.adoptions(&root), root.clone());
-            let spawned = thread::Builder::new().name("git-list".into()).spawn(move || {
+        let Some(weak) = self.shared.get().cloned() else { return };
+        for root in &roots {
+            self.refresh(root, Scope::Project, None);
+        }
+        // One after the other: where the disk of one is gone, the second place for what he waits for stays free.
+        let spawned = thread::Builder::new().name("git-list".into()).spawn(move || {
+            for root in roots {
                 let Some(shared) = weak.upgrade() else { return };
-                let listed = (shared.git.waited)(script::list_request(&at));
+                let asked = shared.git.adoptions(&root);
+                let listed = (shared.git.waited)(script::list_request(&root));
                 let mut worktrees = listed.ok().and_then(|out| script::list_result(&out));
                 if let Some(listing) = &mut worktrees {
-                    list::name_main(listing, &at);
-                    shared.git.apply_listing(&shared, &at, &list::listed(listing), asked);
+                    list::name_main(listing, &root);
+                    shared.git.apply_listing(&shared, &root, &list::listed(listing), asked);
                 }
-            });
-            if let Err(err) = spawned {
-                tracing::warn!(%root, %err, "cannot list a project ahead of its refresh");
             }
-            self.refresh(&root, Scope::Project, None);
+        });
+        if let Err(err) = spawned {
+            tracing::warn!(%err, "cannot list the projects ahead of their refreshes");
         }
     }
 

@@ -65,9 +65,11 @@ fn follow_renames(view: &View<'_>, notes: &mut [Note]) {
     let there = |path: &str| files::inside(view.root, path).is_ok_and(|full| full.is_file());
     let mut renames = None;
     for note in notes.iter_mut().filter(|note| !there(&note.path)) {
-        let mut path = note.path.as_str();
         let renames = renames.get_or_insert_with(|| changes::renames(view));
-        for (old, new) in renames.iter() {
+        // A name may have been used before: the last file of that name is the one that was commented.
+        let last = renames.iter().rposition(|(old, _)| *old == note.path);
+        let mut path = note.path.as_str();
+        for (old, new) in last.map_or(&[][..], |at| &renames[at..]) {
             if old == path {
                 path = new;
             }

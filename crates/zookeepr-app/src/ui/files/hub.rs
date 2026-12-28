@@ -16,7 +16,7 @@ use crate::vm::files::state::{Files, Side, Status};
 use crate::vm::files::view::CodeView;
 
 /// Worktrees whose files are kept while another is current: with a file or the changes in their tab, where they were.
-const AWAY_MAX: usize = 8;
+pub(super) const AWAY_MAX: usize = 8;
 
 const UNSENT: &str = "Not sent: the core stopped before the agent was done. Send it again";
 
