@@ -61,8 +61,12 @@ pub struct Scene {
     pub(super) x: f32,
     /// The links of each block's text.
     pub(super) links: Vec<Vec<(std::ops::Range<u32>, u32)>>,
-    /// The pictures in sight as they are written, with how wide each is drawn.
-    pub wanted: Vec<(Arc<str>, f32)>,
+    /// What of the text of each block is selected.
+    pub(super) selected: Vec<Option<std::ops::Range<usize>>>,
+    /// The pictures in sight as they are written, with how wide each is drawn once that is known.
+    pub wanted: Vec<(Arc<str>, Option<f32>)>,
+    /// How wide the text is.
+    pub width: f32,
     pub(super) ready: usize,
 }
 

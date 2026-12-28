@@ -396,7 +396,7 @@ impl View {
                     None => {}
                 }
             }
-            out.push_str(&block.text[range]);
+            out.extend(block.text[range].chars().filter(|c| *c != super::flow::PAD));
         }
         Some(out)
     }

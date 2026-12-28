@@ -7,6 +7,7 @@ pub mod hub;
 pub mod list;
 pub mod look;
 pub mod page;
+mod pictures;
 mod rows;
 
 pub use rows::{counts, plain};

@@ -10,23 +10,16 @@ use super::GROUND;
 use super::line::{Line, text_align};
 use super::scene::{Laid, Scene};
 use crate::ui::{test_ids, theme};
-use crate::vm::markdown::view::View;
 
 impl Scene {
-    /// Paints it in `bounds`, with what is selected in `view`.
-    pub fn paint(&self, view: &View, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let page = view.page();
+    /// Paints it in `bounds`.
+    pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            for (at, y, laid) in &self.blocks {
+            for ((at, y, laid), selected) in self.blocks.iter().zip(&self.selected) {
                 let origin = bounds.origin + point(px(self.x), px(*y));
-                let place = Bounds::new(
-                    origin,
-                    gpui::size(px(bounds.size.width.into()) - px(2.0 * self.x), px(laid.height)),
-                );
+                let place = Bounds::new(origin, gpui::size(px(self.width), px(laid.height)));
                 test_ids::record(cx, window, format!("page.text.block:{at}"), place);
-                let selected = view.selected(*at);
-                let whole = page.blocks[*at].text.is_empty();
-                paint_block(laid, origin, selected.filter(|_| !whole), window, cx);
+                paint_block(laid, origin, selected.clone(), window, cx);
             }
         });
     }

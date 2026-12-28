@@ -171,6 +171,11 @@ impl Doc {
             .map_or("", |line| &self.text[line.start as usize..line.end as usize])
     }
 
+    /// The whole text of a file without a comparison, each line with `\n` behind it.
+    pub fn whole(&self) -> &str {
+        &self.text
+    }
+
     /// The runs of lines that can be read on their own.
     pub(super) fn runs(&self) -> impl Iterator<Item = Range<usize>> + '_ {
         let ends = self.starts.iter().skip(1).copied().chain([self.lines.len() as u32]);

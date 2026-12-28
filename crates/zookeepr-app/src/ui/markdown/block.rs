@@ -17,7 +17,6 @@ use crate::icons::Icon;
 use crate::ui::fonts::{mono_text_font, tabular_font, ui_font};
 use crate::ui::theme::{self, Color};
 use crate::vm::drawn::Drawn;
-use crate::vm::markdown::table::widths;
 use crate::vm::markdown::view::{Measure, Room, View};
 use crate::vm::markdown::{Alert, Align, Block, Frame, Inks, Kind, Length, Marker, Page, Picture, Style};
 use crate::vm::syntax::Ink;
@@ -28,34 +27,34 @@ const BOLD: u16 = 600;
 
 /// How the plain text of a block is written.
 #[derive(Clone, Copy)]
-struct Base {
-    size: f32,
-    line: f32,
+pub(super) struct Base {
+    pub(super) size: f32,
+    pub(super) line: f32,
     weight: u16,
     color: Color,
 }
 
 /// Where a part of a block goes.
 #[derive(Clone, Copy)]
-struct Place {
-    x: f32,
-    y: f32,
-    width: f32,
-    align: Align,
+pub(super) struct Place {
+    pub(super) x: f32,
+    pub(super) y: f32,
+    pub(super) width: f32,
+    pub(super) align: Align,
 }
 
 pub(super) struct Shaper<'a> {
-    page: Arc<Page>,
+    pub(super) page: Arc<Page>,
     inks: Arc<Inks>,
-    look: &'a Look<'a>,
+    pub(super) look: &'a Look<'a>,
     /// The width of the text and where it begins.
     width: f32,
     x: f32,
-    tables: &'a mut HashMap<u32, Rc<[f32]>>,
+    pub(super) tables: &'a mut HashMap<u32, Rc<[f32]>>,
     left: HashMap<usize, f32>,
-    window: &'a Window,
+    pub(super) window: &'a Window,
     laid: HashMap<usize, Rc<Laid>>,
-    wanted: Vec<(Arc<str>, f32)>,
+    wanted: Vec<(Arc<str>, Option<f32>)>,
     ready: usize,
 }
 
@@ -70,7 +69,7 @@ pub(super) fn alert_color(alert: Alert, ink: fn(Ink) -> Color) -> Color {
     })
 }
 
-fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+pub(super) fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
@@ -102,7 +101,9 @@ impl<'a> Shaper<'a> {
     }
 
     /// The scene of the blocks `seen`, which were measured.
-    pub(super) fn scene(mut self, seen: Vec<(usize, f32)>) -> Scene {
+    pub(super) fn scene(mut self, view: &View, seen: Vec<(usize, f32)>) -> Scene {
+        // A row or a rule without text has nothing to be selected.
+        let selected = |at: &usize| view.selected(*at).filter(|_| !self.page.blocks[*at].text.is_empty());
         let links = |at: &usize| {
             let spans = self.page.blocks[*at].spans.iter();
             spans
@@ -111,21 +112,23 @@ impl<'a> Shaper<'a> {
         };
         Scene {
             links: seen.iter().map(|(at, _)| links(at)).collect(),
+            selected: seen.iter().map(|(at, _)| selected(at)).collect(),
             blocks: seen
                 .into_iter()
                 .filter_map(|(at, y)| Some((at, y, self.laid.remove(&at)?)))
                 .collect(),
             x: self.x,
+            width: self.width,
             wanted: self.wanted,
             ready: self.ready,
         }
     }
 
-    fn px(&self, length: f32) -> f32 {
+    pub(super) fn px(&self, length: f32) -> f32 {
         length * self.look.sizes.scale
     }
 
-    fn base(&self, block: &Block) -> Base {
+    pub(super) fn base(&self, block: &Block) -> Base {
         let (size, line, weight, color) = match block.kind {
             Kind::Heading(level) => {
                 let size = look::HEADINGS[usize::from(level.clamp(1, 6)) - 1];
@@ -186,7 +189,7 @@ impl<'a> Shaper<'a> {
         };
         let color = match style {
             Style { strike: true, .. } => theme::MUTED,
-            Style { bold: true, .. } | Style { italic: true, .. } | Style { code: true, .. } => theme::FG_STRONG,
+            Style { bold: true, .. } => theme::FG_STRONG,
             _ if link.is_some() => theme::FG_STRONG,
             _ => base.color,
         };
@@ -210,7 +213,7 @@ impl<'a> Shaper<'a> {
     }
 
     /// The runs of the bytes `range` of `block`.
-    fn runs(&self, block: &Block, range: &Range<usize>, base: &Base) -> Vec<TextRun> {
+    pub(super) fn runs(&self, block: &Block, range: &Range<usize>, base: &Base) -> Vec<TextRun> {
         let mut runs = Vec::new();
         let mut at = range.start;
         let first = block
@@ -293,7 +296,7 @@ impl<'a> Shaper<'a> {
     // Pictures.
 
     /// The size `picture` is drawn in, of its own `size`, where it has `room`.
-    fn picture_size(&self, picture: &Picture, (width, height): (f32, f32), room: f32) -> (f32, f32) {
+    pub(super) fn picture_size(&self, picture: &Picture, (width, height): (f32, f32), room: f32) -> (f32, f32) {
         let length = |of: Option<Length>| match of? {
             Length::Px(px) => Some(self.px(px as f32)),
             Length::Percent(part) => Some(room * part.min(100) as f32 / 100.0),
@@ -330,8 +333,10 @@ impl<'a> Shaper<'a> {
                 Shown::Waiting => (place.width.min(base.line), base.line),
                 Shown::Missing => (place.width, base.line),
             };
-            if !matches!(shown, Shown::Missing) {
-                self.wanted.push((Arc::clone(&picture.src), width));
+            match shown {
+                Shown::Ready { .. } => self.wanted.push((Arc::clone(&picture.src), Some(width))),
+                // One that was not there may come.
+                Shown::Waiting | Shown::Missing => self.wanted.push((Arc::clone(&picture.src), None)),
             }
             let (width, height) = (width + around, height + around);
             if !row.is_empty() && wide + gap + width > place.width {
@@ -413,7 +418,14 @@ impl<'a> Shaper<'a> {
     }
 
     /// Text and pictures of the bytes `range` of `block`, one below the other.
-    fn flow(&mut self, laid: &mut Laid, block: &Block, range: Range<usize>, base: &Base, place: Place) -> f32 {
+    pub(super) fn flow(
+        &mut self,
+        laid: &mut Laid,
+        block: &Block,
+        range: Range<usize>,
+        base: &Base,
+        place: Place,
+    ) -> f32 {
         let pictures = &block.pictures;
         let mut next = pictures.partition_point(|(before, _)| (*before as usize) < range.start);
         let (mut at, mut y) = (range.start, place.y);
@@ -423,8 +435,8 @@ impl<'a> Shaper<'a> {
             let to = picture.map_or(range.end, |(before, _)| *before as usize);
             let text = &block.text[at..to];
             // A line break beside a picture is none more.
-            let from = at + (text.len() - text.trim_start().len());
-            let end = from + block.text[from..to.max(from)].trim_end().len();
+            let from = at + (text.len() - text.trim_start_matches([' ', '\n']).len());
+            let end = from + block.text[from..to.max(from)].trim_end_matches([' ', '\n']).len();
             if end > from || (picture.is_none() && !any) {
                 y += self.text(laid, block, from..end, base, Place { y, ..place });
                 any = true;
@@ -547,7 +559,7 @@ impl<'a> Shaper<'a> {
     }
 
     /// Lets what begins with block `first` be scrolled to the side when it is `whole` px wide and has less room.
-    fn widen(&self, laid: &mut Laid, first: usize, from: f32, room: f32, whole: f32) {
+    pub(super) fn widen(&self, laid: &mut Laid, first: usize, from: f32, room: f32, whole: f32) {
         let most = whole - room;
         if most > 1.0 {
             laid.wide = Some(Wide {
@@ -560,102 +572,26 @@ impl<'a> Shaper<'a> {
         }
     }
 
-    /// How wide the columns of table `table` are in `room`.
-    fn columns(&mut self, table: u32, room: f32) -> Rc<[f32]> {
-        if let Some(known) = self.tables.get(&table) {
-            return Rc::clone(known);
-        }
-        let page = Arc::clone(&self.page);
-        let around = 2.0 * self.px(look::CELL_X);
-        let (mut natural, mut least) = (Vec::new(), Vec::new());
-        for column in &page.tables[table as usize].columns {
-            let (mut whole, mut word) = (0.0f32, 0.0f32);
-            for (at, cell) in &column.cells {
-                let block = &page.blocks[*at as usize];
-                let Some(cell) = block.cells.get(*cell as usize) else {
-                    continue;
-                };
-                let range = cell.start as usize..cell.end as usize;
-                let base = self.base(block);
-                let runs = self.runs(block, &range, &base);
-                let text = SharedString::from(block.text[range.clone()].to_owned());
-                let system = self.window.text_system();
-                let lines = system
-                    .shape_text(text, px(base.size), &runs, None, None)
-                    .unwrap_or_default();
-                for line in &lines {
-                    let layout = &line.unwrapped_layout;
-                    whole = whole.max(f32::from(layout.width));
-                    let mut from = 0;
-                    for part in line.text.split(' ') {
-                        let to = from + part.len();
-                        let width = layout.x_for_index(to) - layout.x_for_index(from);
-                        word = word.max(f32::from(width));
-                        from = to + 1;
-                    }
-                }
-                for (before, picture) in &block.pictures {
-                    if (cell.start..=cell.end).contains(before)
-                        && let Shown::Ready { size, .. } = (self.look.picture)(picture)
-                    {
-                        let (wide, _) = self.picture_size(picture, size, f32::MAX);
-                        whole = whole.max(wide);
-                        word = word.max(wide.min(self.px(look::WIDTH) / 8.0));
-                    }
-                }
-            }
-            // Rounded up, or its last word would not fit.
-            natural.push(whole.ceil() + around + 1.0);
-            // An address or a sum may be cut; a word is not.
-            least.push(word.min(self.px(look::WIDTH) / 4.0).ceil() + around + 1.0);
-        }
-        let widths: Rc<[f32]> = widths(&natural, &least, room).into();
-        self.tables.insert(table, Rc::clone(&widths));
-        widths
-    }
-
-    fn table_row(&mut self, laid: &mut Laid, block: &Block, base: &Base, place: Place) -> f32 {
-        let Kind::Row { table, head, last } = block.kind else {
-            return 0.0;
-        };
-        let widths = self.columns(table, place.width);
-        let (around, above) = (self.px(look::CELL_X), self.px(look::CELL_Y));
-        let page = Arc::clone(&self.page);
-        let table = &page.tables[table as usize];
-        let (mut x, mut high) = (place.x, base.line);
-        for (at, cell) in block.cells.iter().enumerate() {
-            let width = widths.get(at).copied().unwrap_or(0.0);
-            let place = Place {
-                x: x + around,
-                y: place.y + above,
-                width: (width - 2.0 * around).max(1.0),
-                align: table.columns.get(at).map_or(Align::Left, |column| column.align),
-            };
-            if cell.start < cell.end || block.pictures.iter().any(|(before, _)| *before == cell.start) {
-                let height = self.flow(laid, block, cell.start as usize..cell.end as usize, base, place);
-                high = high.max(height);
-            }
-            x += width;
-        }
-        let height = high + 2.0 * above;
-        let line = crate::vm::metrics::hairline(self.window.scale_factor());
-        let whole: f32 = widths.iter().sum();
-        if !last {
-            laid.boxes.push(Boxed {
-                bounds: rect(place.x, place.y + height - line, whole.min(place.width), line),
-                fill: Some(if head { theme::LINE_STRONG } else { theme::LINE }.into()),
-                line: None,
-                round: 0.0,
-                inside: false,
-            });
-        }
-        self.widen(laid, table.first as usize, place.x, place.width, whole);
-        height
-    }
-
     fn marker(&self, laid: &mut Laid, marker: Marker, base: &Base, x: f32, y: f32) {
         let text = match marker {
-            Marker::Bullet(deep) => if deep % 2 == 0 { "•" } else { "◦" }.to_owned(),
+            Marker::Bullet(deep) => {
+                let side = self.px(look::BULLET).round();
+                let right = x - self.px(look::ITEM) / 2.0;
+                let color = Rgba::from(theme::MUTED);
+                laid.boxes.push(Boxed {
+                    bounds: rect(
+                        (right - side / 2.0).round(),
+                        (y + (base.line - side) / 2.0).round(),
+                        side,
+                        side,
+                    ),
+                    fill: (deep % 2 == 0).then_some(color),
+                    line: Some(color),
+                    round: side / 2.0,
+                    inside: false,
+                });
+                return;
+            }
             Marker::Number(number) => format!("{number}."),
             Marker::Task(done) => {
                 let side = self.px(look::TASK).round();

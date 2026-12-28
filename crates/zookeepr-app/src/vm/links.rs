@@ -75,10 +75,15 @@ impl Placed {
 
     /// The address as the tooltip shows it.
     pub fn told(&self) -> String {
-        match self.url.char_indices().nth(TOLD_MAX) {
-            Some((cut, _)) => format!("{}…", &self.url[..cut]),
-            None => self.url.clone(),
-        }
+        told(&self.url)
+    }
+}
+
+/// `url` as a tooltip shows it.
+pub fn told(url: &str) -> String {
+    match url.char_indices().nth(TOLD_MAX) {
+        Some((cut, _)) => format!("{}…", &url[..cut]),
+        None => url.to_owned(),
     }
 }
 

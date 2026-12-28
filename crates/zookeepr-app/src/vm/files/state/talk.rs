@@ -147,6 +147,7 @@ impl Files {
         let Some(item) = self.comments.current().cloned() else {
             return;
         };
+        self.name_line(false);
         let Some(view) = self.view_mut() else { return };
         if let Some((at, row)) = view.find_remark(&item) {
             view.show_row(at, row);
@@ -167,6 +168,9 @@ impl Files {
 
     /// Opens it for what is selected, else for the change gone to or the first line in sight; false without any.
     pub fn comment_here(&mut self) -> bool {
+        if self.commentable() {
+            self.name_line(true);
+        }
         let anchor = self.view().and_then(CodeView::commented).filter(|_| self.commentable());
         let Some(anchor) = anchor else { return false };
         if let Some(view) = self.view_mut() {

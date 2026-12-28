@@ -70,7 +70,7 @@ fn told(page: &Page, block: &Block) -> String {
         from = at as usize;
     }
     out.push_str(&block.text[from..]);
-    out.replace('\n', "⏎").replace('\t', "|")
+    out.replace('\n', "⏎").replace('\t', "|").replace(flow::PAD, "")
 }
 
 fn blocks(text: &str) -> Vec<String> {
@@ -209,9 +209,9 @@ fn footnotes_stand_at_the_end_and_lead_back() {
             "h1 End",
             "notes",
             "  1. ex<→#fn-z:³>",
-            "  more <→#fnref-x:↑>",
-            "  2. why <b:b> <→#fnref-y:↑>",
-            "  3. zed <→#fnref-z:↑>",
+            "  more <→#fnref-x:↩>",
+            "  2. why <b:b> <→#fnref-y:↩>",
+            "  3. zed <→#fnref-z:↩>",
         ]
     );
     assert_eq!(

@@ -16,6 +16,7 @@ use crate::vm::syntax::Ink;
 mod block;
 mod line;
 mod paint;
+mod rows;
 mod scene;
 
 pub use scene::{Scene, Under};
@@ -51,10 +52,12 @@ pub mod look {
     /// Between two pictures, and the box of a task.
     pub const PICTURE_GAP: f32 = 8.0;
     pub const TASK: f32 = 14.0;
+    /// The dot of an item.
+    pub const BULLET: f32 = 5.0;
 }
 
 /// Behind a picture whose dark lines would be lost on the page.
-pub const GROUND: Color = theme::FG;
+pub const GROUND: Color = theme::FG_STRONG;
 
 /// The sizes a page is drawn in: the terminal's, whose zoom it follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,7 +122,7 @@ impl Drawing {
         }
         let mut shaper = block::Shaper::new(&page, view, room, look, &mut self.tables, window);
         let seen = view.lay_out(room, &mut shaper);
-        let scene = shaper.scene(seen);
+        let scene = shaper.scene(view, seen);
         if scene.ready != self.ready {
             self.tables.clear();
             self.ready = scene.ready;
@@ -161,6 +164,7 @@ mod tests {
             ("ground", look::GROUND),
             ("picture_gap", look::PICTURE_GAP),
             ("task", look::TASK),
+            ("bullet", look::BULLET),
         ];
         for (name, length) in lengths {
             assert_eq!(number(&table[name]), length, "{name}");

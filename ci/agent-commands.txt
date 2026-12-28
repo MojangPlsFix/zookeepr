@@ -54,6 +54,7 @@ changes.base = changes open
 changes.split - the user's view
 changes.spacing - the user's view; `changes list --ignore-spacing` leaves them out
 file.show = files open
+file.code - the user's view; an agent reads the file itself, and `files open --line` shows him its code
 changes.stage = changes stage
 changes.unstage = changes unstage
 changes.stage_part = changes stage

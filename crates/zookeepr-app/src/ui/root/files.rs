@@ -28,6 +28,7 @@ use crate::ui::window::AppConfig;
 use crate::vm::app_asks;
 use crate::vm::conn_state::Phase;
 use crate::vm::files::ask::Ask;
+use crate::vm::files::goes::Goes;
 use crate::vm::files::state::{Files, Page, Showing, Side, Status};
 use crate::vm::files::{bar, tree};
 use crate::vm::panel;
@@ -78,7 +79,11 @@ impl FilesUi {
         keymap: &crate::vm::keymap::Keymap,
         cx: &mut Context<RootView>,
     ) -> FilesUi {
-        let hub = cx.new(|cx| Hub::new(cx));
+        let hub = cx.new(|cx| {
+            let mut hub = Hub::new(cx);
+            hub.set_as_code(&ui.files.code);
+            hub
+        });
         let list = cx.new(|cx| FilesList::new(hub.clone(), ui.files.side, keymap.clone(), cx));
         let page = cx.new(|cx| FilesPage::new(hub.clone(), ui.files.split, cx));
         FilesUi {
@@ -201,7 +206,11 @@ impl RootView {
             self.look_for_editor(cx);
         }
         let covered = self.overlay_focus(cx).is_some();
-        self.files.page.update(cx, |page, _| page.covered = covered);
+        let server = self.files_server();
+        self.files.page.update(cx, |page, _| {
+            page.covered = covered;
+            page.set_server(server);
+        });
         let Some(s) = self.session.as_ref() else { return };
         let conn = s.env();
         let env = conn.spec.id.clone();
@@ -512,6 +521,7 @@ impl RootView {
             HubEvent::Say(why) => self.files_notice(why, cx),
             HubEvent::Went => self.files_told_over(cx),
             HubEvent::OpenFile(path) => self.open_file(&path, None, true, window, cx),
+            HubEvent::Follow(goes) => self.follow(goes, window, cx),
             HubEvent::OpenChange(id) => self.open_changes(Some((id, true)), true, window, cx),
             HubEvent::Side(side) => {
                 if self.ui.files.side != side {
@@ -531,6 +541,43 @@ impl RootView {
                 self.run_action(id, window, cx);
             }
         }
+    }
+
+    /// A link in the file on the page was pressed.
+    fn follow(&mut self, goes: Goes, window: &mut Window, cx: &mut Context<Self>) {
+        match goes {
+            Goes::Web(url) => {
+                let server = self.files_server();
+                match server.and_then(|server| crate::vm::links::refused(&url, &server)) {
+                    Some(why) => self.files_notice(why, cx),
+                    None => cx.open_url(&url),
+                }
+            }
+            Goes::Heading(name) => {
+                self.files
+                    .hub
+                    .update(cx, |hub, cx| hub.act(cx, |files, _| files.go_to_heading(&name)));
+            }
+            Goes::File { path, line, heading } => {
+                self.open_file(&path, line, true, window, cx);
+                if let Some(name) = heading {
+                    self.follow(Goes::Heading(name), window, cx);
+                }
+            }
+            Goes::Folder(path) => {
+                self.set_files_side(Side::Files, window, cx);
+                self.files
+                    .hub
+                    .update(cx, |hub, cx| hub.act(cx, |files, now| files.show_dir(&path, now)));
+            }
+            Goes::Nowhere => {}
+        }
+    }
+
+    /// The name of the server the files are on.
+    fn files_server(&self) -> Option<String> {
+        let spec = &self.session.as_ref()?.env().spec;
+        trust::is_server(&spec.id).then(|| spec.name.clone())
     }
 
     /// What was refused went after all: the notice about it is no longer true.
@@ -692,7 +739,7 @@ impl RootView {
     pub(super) fn files_keymap(&mut self, cx: &mut Context<Self>) {
         let keymap = self.keymap.clone();
         let chord = |id: &str| keymap.chord_for(id);
-        let chords = [page::PREV, page::NEXT, page::SPACING, page::SPLIT].map(chord);
+        let chords = [page::PREV, page::NEXT, page::SPACING, page::SPLIT, page::LOOK].map(chord);
         self.files.page.update(cx, |page, _| page.set_chords(chords));
         self.files.list.update(cx, |list, _| list.set_keymap(keymap));
     }

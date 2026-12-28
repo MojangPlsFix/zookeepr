@@ -96,6 +96,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "changes.split",
             "changes.spacing",
             "file.show",
+            "file.code",
             "changes.stage",
             "changes.unstage",
             "changes.stage_part",

@@ -88,8 +88,14 @@ impl Builder<'_> {
             "b" | "strong" => self.flow.open.bold += 1,
             "i" | "em" | "cite" | "var" | "dfn" => self.flow.open.italic += 1,
             "s" | "del" | "strike" => self.flow.open.strike += 1,
-            "code" | "tt" | "samp" => self.flow.open.code += 1,
-            "kbd" => self.flow.open.key += 1,
+            "code" | "tt" | "samp" => {
+                self.flow.pad();
+                self.flow.open.code += 1;
+            }
+            "kbd" => {
+                self.flow.pad();
+                self.flow.open.key += 1;
+            }
             "sup" => self.raised += 1,
             "sub" => self.lowered += 1,
             "br" => self.flow.break_line(),
@@ -178,8 +184,14 @@ impl Builder<'_> {
             "b" | "strong" => less(&mut self.flow.open.bold),
             "i" | "em" | "cite" | "var" | "dfn" => less(&mut self.flow.open.italic),
             "s" | "del" | "strike" => less(&mut self.flow.open.strike),
-            "code" | "tt" | "samp" => less(&mut self.flow.open.code),
-            "kbd" => less(&mut self.flow.open.key),
+            "code" | "tt" | "samp" => {
+                less(&mut self.flow.open.code);
+                self.flow.pad();
+            }
+            "kbd" => {
+                less(&mut self.flow.open.key);
+                self.flow.pad();
+            }
             "sup" => less(&mut self.raised),
             "sub" => less(&mut self.lowered),
             "a" => {

@@ -9,7 +9,7 @@ use super::super::hub::HubEvent;
 use super::super::list::FilesList;
 use super::super::look;
 use super::super::rows::{Tool, counts, name, plain, tool};
-use super::{FilesPage, NEXT, PREV, SEND, SPACING, SPLIT, TITLE_WEIGHT};
+use super::{FilesPage, LOOK, LOOK_KEY, NEXT, PREV, SEND, SPACING, SPLIT, TITLE_WEIGHT};
 use crate::icons::Icon;
 use crate::ui::fonts::ui_font;
 use crate::ui::root::UiZoom;
@@ -18,6 +18,7 @@ use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, Hairlines as _};
 use crate::vm::a11y::{self, activates};
 use crate::vm::files::comments::send_label;
+use crate::vm::files::state::shown::Look;
 use crate::vm::files::state::{Files, Page};
 use crate::vm::files::tree;
 use crate::vm::files::view::CodeView;
@@ -34,6 +35,8 @@ const MOVED: &str = "Moved";
 const TIP_MOVED: &str = "Lines on blue only moved: they stand unchanged at another place";
 const TIP_SEND: &str = "Send your comments to an agent of this worktree";
 const TIP_MENU: &str = "More actions";
+const TIP_CODE: &str = "Show code";
+const TIP_RENDERED: &str = "Show rendered";
 const SENDING: &str = "Goes when the agent is done";
 
 impl FilesPage {
@@ -75,11 +78,28 @@ impl FilesPage {
                     on: false,
                     off: false,
                 };
+                let look = files.kind().map(|_| {
+                    let code = files.look() == Look::Code;
+                    let tip = if code { TIP_RENDERED } else { TIP_CODE };
+                    let chord = self.chords[4].map_or_else(|| LOOK_KEY.to_uppercase(), |chord| chord.to_string());
+                    let look = Tool {
+                        id: "page.look",
+                        tip: files
+                            .undrawable()
+                            .map_or_else(|| format!("{tip}  {chord}"), str::to_owned)
+                            .into(),
+                        icon: Icon::Code,
+                        on: code,
+                        off: files.undrawable().is_some(),
+                    };
+                    tool(look, &self.tools[1], window, run(LOOK))
+                });
                 let bar = bar
                     .child(ui_id(div().flex_none().child(plain(tree::name(path))), "page.title"))
                     .child(muted(plain(tree::parent(path))))
                     .child(div().flex_1())
                     .children(send)
+                    .children(look)
                     .child(tool(more, &self.tools[0], window, menu));
                 Some(ui_id(bar, "page.bar").into_any_element())
             }

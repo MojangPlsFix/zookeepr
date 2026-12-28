@@ -1,0 +1,258 @@
+//! How a file is shown: as its code, or as what the code is for. A kind of file that has more looks than its code is a line in
+//! [`Kind`]; what it takes to draw it is asked for with [`Files::undrawn`] and comes back with [`Files::drawn`].
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Files, Page};
+use crate::vm::files::ask::Call;
+use crate::vm::files::doc::Doc;
+use crate::vm::files::tree;
+use crate::vm::markdown;
+use crate::vm::markdown::view::View;
+
+/// The files that are more than their code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Markdown,
+    Svg,
+}
+
+/// What stands on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Code,
+    /// Blocks of text, one below the other ([`Shown::text`]).
+    Text,
+    /// A picture made of the code.
+    Drawing,
+}
+
+/// Lines of a `README` without an ending that are looked at.
+const HEAD: u32 = 200;
+
+impl Kind {
+    /// The kind of the file `path`, as far as its name and what is known of it (`doc`) say.
+    pub fn of(path: &str, doc: Option<&Doc>) -> Option<Kind> {
+        let name = tree::name(path).to_ascii_lowercase();
+        match name.rsplit_once('.') {
+            Some((_, "md" | "markdown")) => Some(Kind::Markdown),
+            Some((_, "svg")) => Some(Kind::Svg),
+            None if name == "readme" => doc.filter(|doc| reads_as_markdown(doc)).map(|_| Kind::Markdown),
+            _ => None,
+        }
+    }
+
+    fn look(self) -> Look {
+        match self {
+            Kind::Markdown => Look::Text,
+            Kind::Svg => Look::Drawing,
+        }
+    }
+}
+
+/// Whether a text that does not say so is Markdown: it has a heading, a block of code or a link of it.
+fn reads_as_markdown(doc: &Doc) -> bool {
+    let of = |line: &str| {
+        let heading = line.trim_start_matches('#');
+        let level = line.len() - heading.len();
+        ((1..=6).contains(&level) && heading.starts_with(' ')) || line.starts_with("```") || line.contains("](")
+    };
+    (0..HEAD.min(doc.lines.len() as u32)).any(|line| of(doc.text(line)))
+}
+
+/// What is drawn of the file on the page.
+#[derive(Clone, Debug, Default)]
+pub struct Shown {
+    /// The kinds he looks at as code.
+    code: Vec<Kind>,
+    /// Something named a line of this file: its code is shown until he turns it or opens another.
+    line_named: bool,
+    /// What was drawn last, and why it could not be.
+    drawn: Option<(Arc<Doc>, Option<String>)>,
+    /// It is being drawn.
+    drawing: bool,
+    /// A Markdown file.
+    pub text: View,
+    /// Where to go once it is drawn.
+    line: Option<u32>,
+    heading: Option<String>,
+}
+
+impl Files {
+    /// The kinds of files he looks at as code.
+    pub fn as_code(&self) -> &[Kind] {
+        &self.shown.code
+    }
+
+    pub fn set_as_code(&mut self, kinds: &[Kind]) {
+        if self.shown.code != kinds {
+            self.shown.code = kinds.to_vec();
+        }
+    }
+
+    fn file_doc(&self) -> Option<&Arc<Doc>> {
+        self.file.blocks.first()?.doc.as_ref()
+    }
+
+    /// The kind of the file on the page, when it can be shown as more than its code.
+    pub fn kind(&self) -> Option<Kind> {
+        match self.page()? {
+            Page::File(path) => Kind::of(path, self.file_doc().map(|doc| &**doc)),
+            Page::Changes => None,
+        }
+    }
+
+    /// Why the file on the page cannot be shown as more. It stands while the file changes, until it can.
+    pub fn undrawable(&self) -> Option<&str> {
+        self.shown.drawn.as_ref()?.1.as_deref()
+    }
+
+    pub fn look(&self) -> Look {
+        match self.kind() {
+            Some(kind) if self.undrawable().is_none() && !self.is_code_meant(kind) => kind.look(),
+            _ => Look::Code,
+        }
+    }
+
+    /// Whether a file of `kind` on the page is to be code.
+    fn is_code_meant(&self, kind: Kind) -> bool {
+        // Where he writes on lines he sees them.
+        let writes = self.comments.open().is_some_and(|open| {
+            let path = &open.anchor.path;
+            self.page() == Some(&Page::File(path.clone()))
+        });
+        self.shown.line_named || writes || self.shown.code.contains(&kind)
+    }
+
+    /// Turns between the code and what it is for, which counts for every file of this kind; what he reads stays there.
+    pub fn turn_look(&mut self) {
+        let Some(kind) = self.kind().filter(|_| self.undrawable().is_none()) else {
+            return;
+        };
+        if self.look() == Look::Code {
+            let line = self.file.top_line();
+            self.close_writing();
+            self.shown.line_named = false;
+            self.shown.code.retain(|other| *other != kind);
+            self.go_to_line(line);
+        } else {
+            let line = self.shown.text.line();
+            self.shown.code.push(kind);
+            if kind == Kind::Markdown {
+                self.file.show_from(line);
+            }
+        }
+    }
+
+    /// A line of the file is meant: its code is shown, from what he reads now when `here`.
+    pub(super) fn name_line(&mut self, here: bool) {
+        if here && self.look() == Look::Text {
+            self.file.show_line(self.shown.text.line());
+        }
+        self.shown.line_named = matches!(self.page(), Some(Page::File(_)));
+    }
+
+    /// Another file comes on the page, or the same once more; `line`: at a line of its code.
+    pub(super) fn show_anew(&mut self, same: bool, line: bool) {
+        self.shown.line_named = line;
+        (self.shown.line, self.shown.heading) = (None, None);
+        if !same {
+            (self.shown.text, self.shown.drawn) = (View::default(), None);
+        }
+    }
+
+    /// The heading `name` of the Markdown file on the page comes to the top; once it is drawn, when it is not yet.
+    pub fn go_to_heading(&mut self, name: &str) {
+        self.shown.heading = Some(name.to_owned());
+        if self.is_drawn() {
+            self.arrive();
+        }
+    }
+
+    fn go_to_line(&mut self, line: u32) {
+        self.shown.line = Some(line);
+        if self.is_drawn() {
+            self.arrive();
+        }
+    }
+
+    fn is_drawn(&self) -> bool {
+        let drawn = self.shown.drawn.as_ref();
+        drawn.is_some_and(|(of, _)| self.file_doc().is_some_and(|doc| Arc::ptr_eq(doc, of)))
+    }
+
+    /// Goes where it was to go once it is drawn.
+    fn arrive(&mut self) {
+        let shown = &mut self.shown;
+        if let Some(line) = shown.line.take() {
+            shown.text.show_line(line);
+        }
+        if let Some(at) = shown.heading.take().and_then(|name| shown.text.page().anchor(&name)) {
+            shown.text.show(at);
+        }
+    }
+
+    /// The file on the page that is to be drawn: the caller does it and gives it to [`Files::drawn`].
+    pub fn undrawn(&mut self) -> Option<(Kind, Arc<Doc>)> {
+        if self.shown.drawing || !self.showing().page || self.is_drawn() {
+            return None;
+        }
+        let kind = self.kind().filter(|kind| !self.is_code_meant(*kind))?;
+        let found = (kind, Arc::clone(self.file_doc()?));
+        self.shown.drawing = true;
+        Some(found)
+    }
+
+    /// `doc` is drawn, or why it is not; its text when it has one.
+    pub fn drawn(&mut self, doc: &Arc<Doc>, drawn: Result<Option<Arc<markdown::Page>>, String>) {
+        self.shown.drawing = false;
+        let (page, why) = match drawn {
+            Ok(page) => (page, None),
+            Err(why) => (None, Some(format!("Shown as code: {why}"))),
+        };
+        self.shown.drawn = Some((Arc::clone(doc), why));
+        if let Some(page) = page {
+            self.shown.text.read(page);
+        }
+        if self.is_drawn() {
+            self.arrive();
+        }
+        let why = self.undrawable().map(str::to_owned);
+        self.file.tell(why);
+    }
+
+    /// The SVG `doc` was drawn, or `why` it was not: of the file on the page, unless `path` is one of its pictures.
+    pub fn svg_drawn(&mut self, path: &str, doc: &Arc<Doc>, why: Option<String>) {
+        let here = matches!(self.page(), Some(Page::File(of)) if of == path);
+        if here && self.kind() == Some(Kind::Svg) {
+            self.drawn(doc, why.map_or(Ok(None), Err));
+        }
+    }
+
+    #[cfg(feature = "ui-test")]
+    pub(super) fn is_drawing(&self) -> bool {
+        self.shown.drawing || !self.pictures.is_empty()
+    }
+
+    // The pictures in it.
+
+    /// Asks for the picture `path` of the worktree, once.
+    pub fn want_picture(&mut self, path: &str) {
+        if self.live && !self.pictures.contains(path) {
+            self.pictures.insert(path.to_owned());
+            self.ask(Call::Picture(path.to_owned()));
+        }
+    }
+
+    /// The picture `path` came, or will not; false when nobody waits for it any more.
+    pub fn pictured(&mut self, path: &str) -> bool {
+        self.pictures.remove(path)
+    }
+
+    pub fn waits_for_picture(&self, path: &str) -> bool {
+        self.pictures.contains(path)
+    }
+}

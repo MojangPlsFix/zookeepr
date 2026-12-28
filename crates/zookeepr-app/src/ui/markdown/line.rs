@@ -75,14 +75,22 @@ impl Line {
         };
         let (from, to) = (place(range.start), place(range.end));
         let mut boxes = Vec::new();
-        for (row, (bytes, left, right)) in self.rows().enumerate() {
+        let last = self.shaped.wrap_boundaries.len();
+        for (row, (mut bytes, left, full)) in self.rows().enumerate() {
+            let mut right = full;
+            // The space a row is broken at hangs over its end.
+            if row < last {
+                let kept = self.shaped.text[bytes.clone()].trim_end_matches(' ').len();
+                bytes.end = bytes.start + kept;
+                right = f32::from(self.shaped.unwrapped_layout.x_for_index(bytes.end));
+            }
             let (from, to) = (from.max(bytes.start), to.min(bytes.end));
             if from >= to {
                 continue;
             }
             let x = |byte: usize| f32::from(self.shaped.unwrapped_layout.x_for_index(byte));
             let (start, end) = (x(from), if to == bytes.end { right } else { x(to) });
-            let moved = self.x + shift(self.align, right - left, self.width) - left;
+            let moved = self.x + shift(self.align, full - left, self.width) - left;
             boxes.push(Bounds::new(
                 point(px(moved + start), px(self.y + row as f32 * self.row)),
                 size(px(end - start), px(self.row)),

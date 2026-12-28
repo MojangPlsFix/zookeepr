@@ -214,6 +214,7 @@ fn new_state() -> UiState {
             visible: true,
             side: Side::Changes,
             split: true,
+            code: vec![shown::Kind::Markdown],
             open: BTreeMap::from([("native".into(), BTreeMap::from([("w_1".into(), vec!["src".into()])]))]),
         },
         collapsed_projects: vec!["p_1c2d3e4f".into()],
@@ -428,7 +429,7 @@ fn recovery_from_bak_and_quarantine() {
 
 #[test]
 fn newer_or_unreadable_files_block_saving() {
-    for (primary, bak) in [(Some("{\"version\":4}"), None), (None, Some("{\"version\":9}"))] {
+    for (primary, bak) in [(Some("{\"version\":5}"), None), (None, Some("{\"version\":9}"))] {
         let fs = Fs::default();
         if let Some(p) = primary {
             fs.put(FILE_NAME, p.as_bytes());
@@ -475,7 +476,7 @@ fn quarantine_gives_up_after_1000_names() {
 #[test]
 fn parse_verdicts_and_defaults() {
     assert_eq!(parse(b"{\"version\":1}"), Kind::Ok(UiState::default()));
-    assert_eq!(parse::<UiState>(b"{\"version\":4}"), Kind::TooNew(4));
+    assert_eq!(parse::<UiState>(b"{\"version\":5}"), Kind::TooNew(5));
     assert_eq!(parse::<UiState>(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
     for bad in [
         &b"{}"[..],

@@ -116,6 +116,8 @@ icons! {
     /// The old lines beside the new ones; spacing changes hidden.
     SplitView = "split_view", '\u{eb56}';
     Whitespace = "whitespace", '\u{eb7d}';
+    /// The code of a file that is shown as what it is for.
+    Code = "code", '\u{eac4}';
     ChevronDown = "chevron_down", '\u{eab4}';
     /// The older match of the find line.
     ChevronUp = "chevron_up", '\u{eab7}';

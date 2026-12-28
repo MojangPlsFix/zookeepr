@@ -6,6 +6,11 @@ use zookeepr_proto::text::hidden;
 
 use super::{Picture, Span, Style};
 
+/// Stands on both sides of code and keys, whose box needs some room. A text has it nowhere else, and it is not copied.
+pub(super) const PAD: char = '\u{a0}';
+
+const SPACING: [char; 3] = [' ', '\n', '\t'];
+
 /// How often each look was opened and not closed yet.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Open {
@@ -88,6 +93,11 @@ impl Flow {
         }
     }
 
+    /// Room for the box of the code or the key that begins or ends here.
+    pub(super) fn pad(&mut self) {
+        self.text.push(PAD);
+    }
+
     /// The text goes on in the next line.
     pub(super) fn break_line(&mut self) {
         while self.text.ends_with(' ') {
@@ -101,7 +111,7 @@ impl Flow {
 
     /// The next cell begins; nothing of the one before reaches into it.
     pub(super) fn end_cell(&mut self, from: u32) -> Range<u32> {
-        let keep = self.text[from as usize..].trim_end().len();
+        let keep = self.text[from as usize..].trim_end_matches(SPACING).len();
         self.text.truncate(from as usize + keep);
         self.clamp();
         let cell = from..self.text.len() as u32;
@@ -132,7 +142,7 @@ impl Flow {
     /// Takes what was gathered, without spacing at its end.
     pub(super) fn take(&mut self) -> Flow {
         let mut taken = std::mem::take(self);
-        taken.text.truncate(taken.text.trim_end().len());
+        taken.text.truncate(taken.text.trim_end_matches(SPACING).len());
         taken.clamp();
         taken
     }

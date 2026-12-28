@@ -68,6 +68,8 @@ pub struct Block {
     pub dress: Option<Arc<Dress>>,
     /// The one line that stands for what cannot be shown.
     pub(super) say: Option<String>,
+    /// Why its code is shown and not what it is for.
+    pub(super) told: Option<String>,
     /// Lines about the file; [`Row::Note`] names them.
     pub notes: Vec<String>,
     pub rows: Vec<Row>,
@@ -102,6 +104,7 @@ impl Block {
             doc: None,
             dress: None,
             say: None,
+            told: None,
             notes: vec![LOADING.to_owned()],
             rows: vec![Row::Note(0)],
             low: vec![0],
@@ -179,6 +182,7 @@ impl Block {
             self.put_remarks();
             return;
         }
+        self.notes.extend(self.told.clone());
         if let Some(of) = &self.change
             && let Some(endings) = of.endings
         {

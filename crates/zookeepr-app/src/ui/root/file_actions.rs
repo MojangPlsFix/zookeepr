@@ -6,7 +6,9 @@ use zookeepr_proto::files::{Against, ChangeGroup, ChangeKind};
 use super::status::{tab_harness, tab_status};
 use super::{RootView, Session};
 use crate::ui::file_manager::{self, OpenFile};
+use crate::ui::files::hub::Hub;
 use crate::ui::files::page;
+use crate::vm::files::state::shown::Look;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::{changes, tree};
 use crate::vm::palette::{Group, Mode, Palette, PaletteItem};
@@ -59,6 +61,7 @@ pub(super) fn is_file(id: &str) -> bool {
         page::PREV,
         page::SPLIT,
         page::SPACING,
+        page::LOOK,
         STAGE_PART,
         UNSTAGE_PART,
     ]
@@ -142,6 +145,7 @@ impl RootView {
             FIND => here && self.files.room.is_some(),
             SHOW_CHANGES | BASE | page::NEXT | page::PREV | page::SPACING => here && git,
             page::SPLIT => here && git && self.files.shown,
+            page::LOOK => self.files.shown && hub.files().kind().is_some() && hub.files().undrawable().is_none(),
             STAGE_PART | UNSTAGE_PART => {
                 let changes = self.files.shown && hub.files().page() == Some(&Page::Changes);
                 changes && !hub.files().changes.chosen(id == STAGE_PART, false).is_empty()
@@ -201,6 +205,10 @@ impl RootView {
                 let split = self.ui.files.split;
                 self.changed(cx);
                 self.files.page.update(cx, |page, cx| page.set_split(split, cx));
+            }
+            page::LOOK => {
+                self.ui.files.code = self.files.hub.update(cx, Hub::turn_look);
+                self.changed(cx);
             }
             STAGE_PART | UNSTAGE_PART => {
                 self.files
@@ -334,6 +342,7 @@ impl RootView {
             super::SIDEBAR_TOGGLE => self.panel_shown(),
             TOGGLE => self.files_open(cx),
             page::SPLIT => self.ui.files.split,
+            page::LOOK => files.look() == Look::Code,
             page::SPACING => files.ignore_spacing(),
             super::comment_actions::DONE => self.comment_is_done(cx),
             _ => false,

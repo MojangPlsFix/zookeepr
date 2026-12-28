@@ -16,11 +16,11 @@ use super::{
 };
 use crate::vm::drawn::columns;
 
-const TOO_DEEP: &str = "Shown as code: its lists and quotes are nested too deep";
-const TOO_MANY: &str = "Shown as code: it has too many parts to be laid out";
-const TOO_WIDE: &str = "Shown as code: a row of a table in it is too long to be laid out";
-const CELLS: &str = "Shown as code: its tables have more than 100,000 cells";
-const TOO_LONG: &str = "Shown as code: it took too long to read";
+const TOO_DEEP: &str = "its lists and quotes are nested too deep";
+const TOO_MANY: &str = "it has too many parts to be laid out";
+const TOO_WIDE: &str = "a row of a table in it is too long to be laid out";
+const CELLS: &str = "its tables have more than 100,000 cells";
+const TOO_LONG: &str = "it took too long to read";
 /// Events between two looks at the time.
 const LOOK: usize = 4_096;
 /// A longer address leads nowhere.
@@ -229,9 +229,11 @@ impl<'a> Builder<'a> {
                 if let Some((alt, ..)) = &mut self.image {
                     alt.push_str(&code);
                 } else {
+                    self.flow.pad();
                     self.flow.open.code += 1;
                     self.flow.push(&code, None);
                     self.flow.open.code -= 1;
+                    self.flow.pad();
                 }
             }
             Event::Html(text) => match &mut self.html {
@@ -721,7 +723,7 @@ impl<'a> Builder<'a> {
         let link = self.link(&format!("#{to}"));
         if let Some(block) = self.page.blocks.last_mut().filter(|block| block.kind == Kind::Text) {
             let from = block.text.len() as u32 + 1;
-            block.text = format!("{} ↑", block.text).into();
+            block.text = format!("{} ↩", block.text).into();
             block.spans.push(super::Span {
                 range: from..block.text.len() as u32,
                 style: super::Style::default(),

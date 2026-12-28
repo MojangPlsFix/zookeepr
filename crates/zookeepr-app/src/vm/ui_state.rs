@@ -29,7 +29,7 @@ use zookeepr_proto::statefile::{self, Migration, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
 use crate::vm::files::bar;
-use crate::vm::files::state::Side;
+use crate::vm::files::state::{Side, shown};
 use crate::vm::metrics::{ZoomState, ZoomStep};
 use crate::vm::programs;
 use crate::vm::tabs::Harness;
@@ -239,6 +239,8 @@ pub struct FilesState {
     pub side: Side,
     /// A change shows its old lines beside the new ones where there is room.
     pub split: bool,
+    /// The kinds of files that are shown as their code, and not as what it is for.
+    pub code: Vec<shown::Kind>,
     /// Per environment id and worktree id: the open folders.
     pub open: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
@@ -250,6 +252,7 @@ impl Default for FilesState {
             visible: false,
             side: Side::default(),
             split: false,
+            code: Vec::new(),
             open: BTreeMap::new(),
         }
     }
@@ -379,6 +382,11 @@ impl Document for UiState {
             Migration {
                 from: 2,
                 // Up to alpha 6 there was no sidebar for the files, whose defaults are its first state.
+                apply: Ok,
+            },
+            Migration {
+                from: 3,
+                // Up to alpha 7 a file was always shown as its code.
                 apply: Ok,
             },
         ],
