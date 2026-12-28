@@ -120,6 +120,10 @@ pub(crate) fn perform(shared: &Shared, client: ClientId, op: FilesOp, caller: &C
             let at = at(&params.worktree)?;
             value(changes::diff(&at.need_view(&run)?, &params)?)
         }
+        FilesOp::Version(params) => {
+            let at = at(&params.worktree)?;
+            value(changes::file(&at.need_view(&run)?, &params)?)
+        }
         FilesOp::Bases(params) => {
             let at = at(&params.worktree)?;
             value(changes::bases(&at.need_view(&run)?)?)

@@ -81,7 +81,7 @@ pub enum PaletteEvent {
     /// The add-project text changed: ask `fs.complete` for this prefix and pass the answer to
     /// [`PaletteView::complete`].
     Complete(String),
-    /// The text is an address or the folder for one: ask the core where it would go and pass the answer to
+    /// The folder for an address was typed: ask the core where the repository would go and pass the answer to
     /// [`PaletteView::answer_clone`].
     Clone(ClonePlan),
     /// A click chose a row, or closed the palette from the scrim: the outcome, for the host to apply as it applies a

@@ -119,7 +119,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. The app looks for a newer release and updates itself on a click, never by itself ("Update notice", 2026-12-22). |
+| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` is a command in every terminal, not only the managed ones, unless the user leaves it out (user, 2026-12-28, "`zookeepr` in every terminal"; before that only on request). The app looks for a newer release and updates itself on a click, never by itself ("Update notice", 2026-12-22). |
 
 ## Deferred past v1 (scope discipline)
 
@@ -2064,7 +2064,8 @@ user sees it before alpha 6. Amends D2, D7, D9, D10, D11, D14 and D45. Proof and
   an older core cannot read a newer one's state, and two apps would otherwise replace each other's core after every restart.
   Another binary of the same version is replaced as in a distro, since only a developer has two. (agent)
 - **How the connection is made** (agent, slice B): `/bin/sh` on the server runs `assets/ssh-connect.sh`, a readable script that
-  the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`. A
+  the app sends each time, so its text and the program share one sign-in. It writes only below `~/.local/share/zookeepr`,
+  and the one link `~/.local/bin/zookeepr` (user, 2026-12-28, "`zookeepr` in every terminal"). A
   dead network ends a connection 12 to 18 s after its last sign of life (`ServerAliveInterval=6`, `ServerAliveCountMax=2`), and
   `LogLevel` is set, since the reason of a failure is read from what `ssh` says (`DEBUG1` since alpha 7: it also names the server's SSH program, which tells Windows). Where `sha256sum` is missing, POSIX
   `cksum` finds a damaged copy; the connection itself protects it on its way. The three options `ssh` knows since 8.7 are left
@@ -3382,9 +3383,19 @@ From the user: "diff is still not working at the start. I needed to click a bran
 
 "If I wanna add a project but I didn't clone the repo yet I wanna do it in the add screen."
 
-- **One Enter clones.** An address in the field turns the rows into `Clone to <folder>` and `Clone to another folder…`. The folder is beside the
-  project added last there, or in the home folder. What is there is never touched: the same repository is only added, an empty folder is
-  filled, anything else gets the next free name (`zoo-2`). When it is done it opens like a project added by hand.
+Of the first version, which offered `Clone to <folder>` beside the project added last: "nah I don't want a default location? like if I add project and it
+is a git repo then the clone another folder is always. So basically. It should behave like opening a folder but in that case I specify it". And: "I select
+repoA then I have a location selector. There I chose ~/somefolder and there the clone should happen that is then opened".
+
+- **Cloning asks where, always.** An address gets one row, `Clone <name>…`. Enter goes on to `Clone <name> to ›`, a step like adding a folder: empty,
+  with the home's folders, Enter on a row goes into it. No folder is suggested or remembered, not even the last one.
+- **What he chooses is the folder it goes into**: `~/somefolder` gives `~/somefolder/repoA`, an empty folder too. One that is not there is the
+  repository's own. The first row says the whole result before Enter, and one Enter after typing takes it. The same repository is only
+  added, whether he chose it or the folder around it; anything else that is there stays, and the clone gets the next free name (`zoo-2`).
+  When it is done it opens like a project added by hand.
+- **Escape goes back to the address**, and so does Backspace in the empty field (agent).
+- **The command line does what git does**: `project clone <address>` clones into the current folder, `project clone <address> <path>` to exactly
+  that path, which must be free or empty (agent; before, a separator at the end meant "into").
 - **The core judges, the window only hints** (agent). Both read addresses with the same pure function (`zookeepr-proto/src/repo_address.rs`), and
   the core reads again what it gets. It alone knows its disk. `owner/repo` stays a folder: it is one as often.
 - **An address with a password or a token is refused**, with a sentence that does not repeat it (agent). Passed on, it would stand in `ps`, in the
@@ -3403,8 +3414,9 @@ From the user: "diff is still not working at the start. I needed to click a bran
 - **No total limit, but silence has one** (agent): 15 minutes until the server's first word, since a sign-in window waits for a person, then 5.
 - **No submodules, no code of the repository's** (D34): `--no-recurse-submodules`, and git may speak `https` and `ssh` only, `http` only for an `http`
   address, redirects included.
-- **Failures are one sentence**; git's words are in the core's log. The step opens again with the address, but not under the hands of somebody who has
-  typed in a terminal since (agent): his keys would go into the field. Then the next `Add project…` has it.
+- **Failures are one sentence**; git's words are in the core's log. The step the fault is about opens again, the folder's (no space, not writable, taken
+  meanwhile) or the address's, with what he had entered, but not under the hands of somebody who has
+  typed in a terminal since (agent): his keys would go into the field. Then the next `Add project…` does it.
 - **A clone belongs to its core**, not to the window: it goes on when the window closes, and any window shows it. One that `zookeepr project clone`
   started is not shown in the window; its command tells how it ends. `project clone-cancel` is there because an agent can do what the
   window can.
@@ -3452,6 +3464,35 @@ faults are the user's, how they are solved is by the agent.
   connected. The dimming lay over the whole panel, its head, the search and the notice included. The rail was never under it; what was
   dim there was the icon of the selected distro. The selected environment's icon is now always at full strength. An unselected one
   that is not connected stays faint, as in the approved picture `c3-main`.
+- **`zookeepr` in every terminal of the distro:** the next section.
+
+## `zookeepr` in every terminal (user, 2026-12-28)
+
+The command worked only in zookeepr's own terminals, and the user found it missing in his others: "zookeepr command is not working on wsl". Asked what to do
+where a shell does not look for it: "yeah sure idk whats the industry standard maybe just a notice?" So it is done as Herdr, uv and zoxide do it. Amends D55;
+D22 stands: inside zookeepr's terminals `<state>/terminal-bin` is first on `PATH`, so their `zookeepr` is the one of the core that serves them.
+
+- **Where it is put:** on Linux `install.sh` links `zookeepr` and `zookeepr-app` into `~/.local/bin`. In a distro and on a Linux server the app's deploy links
+  `zookeepr` there, making the folder where it is missing. On Windows `install.ps1` adds the program's folder to the user's `Path`, written through the registry with its
+  type and every other entry as they were (`setx` cuts at 1024 characters and expands variables), and tells the open programs.
+- **The way out:** `--no-link` and `-NoPath`, which also take away what an install before made, and which the app's updates remember. A plain install
+  makes it again. `--global` and `-AddToPath` stay accepted and do nothing more, since written instructions have them. (agent)
+- **An update brings it** to those who have zookeepr already: the app runs the new release's installer (agent).
+- **One notice, and nothing else.** No file of a shell is ever changed. `install.sh` prints the line to add. For a distro or a server the core asks the login
+  shell's `PATH` anyway (D40): where the app's link is there and no folder on it has a `zookeepr`, `welcome`, `core.status` and the `core` event say
+  `command_hidden`, and the app says it once for each environment, in the notice bar, when that environment is looked at and nothing else is told. It stays until it is
+  read, and `ui.json` remembers it. Ubuntu's login shell adds `~/.local/bin` once the folder exists. The deploy makes it before the core starts, so nothing is
+  told there, and a new terminal is enough. (agent)
+- **What is not ours stays:** a file, a folder or any other link with the name is left, and only our own link or entry is taken away, by the uninstall and by
+  removing zookeepr from a server. A link of the app that the user deletes comes back with the next connection to a distro.
+- **zookeepr installed in a distro or on a server by its own installer wins** (agent). The deploy sees its manifest and touches neither its command nor its
+  links, so the bare name is the installed one. The app runs its own versioned copy beside it, and the terminals have the copy of their core. Where the
+  installed command and the running core are of builds with another protocol, the command exits 3 with the hint to run `zookeepr core restart`;
+  with the same protocol both work. When that zookeepr is uninstalled, the app's next connection to the distro links its own.
+- **On Windows an install waits for the command too:** a `zookeepr` that runs from the install folder, `zookeepr agent wait` in another terminal say, keeps its
+  files in use. An install then names it and changes nothing, as before; it is only likelier now. A core is no obstacle, it runs from its own copy. (agent)
+- **Not on a Windows PC used as a server.** `ssh-connect.ps1` promises to change no setting there, its program lies in a folder of each version, and `Path` is a
+  setting of that user's whole desktop. Who wants the command there installs zookeepr. (agent)
 - **`zookeepr` in every terminal of the distro:** the deploy links `~/.local/bin/zookeepr` to `~/.local/share/zookeepr/bin/zookeepr` where that folder
   exists, else where the login shell's `PATH` names it (Fedora). The shell is asked only when a version is deployed, since starting one takes time. Whatever
   has the name already stays, and beside a zookeepr installed in the distro itself nothing is linked: its installer has `--global`
@@ -3484,3 +3525,26 @@ From the user: "File Viewer should be able to show: Markdown rendered and SVGs r
 - **`ui.json` is version 4**, for the kinds shown as code. As with version 3, the app of the release before starts with its default view, says
   that the file is newer and does not write over it.
 - `pulldown-cmark` reads the Markdown (small, no dependencies of its own but `unicase`); `resvg` is what GPUI has in the app already.
+
+## More kinds of files in the file page (user, 2026-12-28)
+
+To a list of suggestions he said "small and easy things sure gifs too": changed pictures side by side, CSV as a table, logs with their
+colours, GIFs that move. Chosen for him by the agent:
+
+- **Changed pictures** (PNG, JPEG, GIF, WebP, SVG) stand where `Binary file` stood: the old one and the new one with their sizes in px and
+  bytes. The core has a new method, `changes.file`, that gives either side as the comparison names it (index and file, commit and index,
+  merge base and file), within the limits of pictures; a core without it leaves `Binary file`. The sides are asked for when their row is
+  in sight and read again with the file's diff. An SVG turns to its lines by a button in its header, `v` or the palette, which is the
+  choice kept for every SVG; a file with comments shows its lines.
+- **A CSV or TSV file** is a table of the terminal's monospace, with the head at the top, rows of one height, columns as wide as their
+  content up to 40 characters and numbers at the right (of a column: when most of its cells are numbers, so that one `n/a` does not turn
+  it). The separator is the most frequent of `,`, `;` and tab in the first row. A selection is a rectangle of cells, copied with tabs as
+  spreadsheets paste it; nothing is computed. A cut file leaves out its broken last row and says so below the rows.
+- **A text with colour codes**, whatever its name, is the same page of lines without them: comments, named lines and `n` work there, and a
+  comment quotes the file as written. A link or a `--line` therefore keeps the colours, unlike for the other kinds. Every other escape
+  sequence is dropped; none reaches past its line. Italic, faint, reverse, underline and strikethrough are drawn too.
+- **A GIF or animated WebP** plays on the page, in a Markdown text and among the changes while it is painted and the window is shown, and
+  loops whatever its file says. A click stops and starts it; with less motion it stands until a click. A picture inside a link is opened by
+  a click and cannot be stopped. A frame may have 4 million pixels and all that play at once 8 million; past that a picture shows its first
+  frame. One thread per playing picture decodes one frame ahead and ends with it; no timer is armed for a picture that stands.
+- **`ui.json` is version 5**, for tables and logs among the kinds shown as code.

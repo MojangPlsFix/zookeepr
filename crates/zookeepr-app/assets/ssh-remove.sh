@@ -1,6 +1,7 @@
 # zookeepr removes itself from this server. The app on the other end of the SSH connection sends this text when you tick
 # "Also remove zookeepr", and /bin/sh runs it as you. It stops zookeepr's core, which ends the terminals that run in it,
-# takes its session hooks and skills out of your agents' settings, and deletes zookeepr's own folders. Nothing else goes.
+# takes its session hooks and skills out of your agents' settings, and deletes zookeepr's own folders and its link
+# ~/.local/bin/zookeepr. Nothing else goes.
 #
 # All of this is functions, which do nothing by themselves. The app adds the call as the last line, so a text that did
 # not arrive whole does nothing:
@@ -100,6 +101,13 @@ zookeepr_leaves() {
             fi
         done
         rmdir -- "$data/core" "$data" 2>/dev/null || :
+    fi
+
+    # The name for every terminal here, while it is the link that the app made.
+    command=$HOME/.local/bin/zookeepr
+    if test "$(readlink "$command")" = "$root/bin/zookeepr" && ! rm -f -- "${command:?}"; then
+        say kept "$command could not be deleted"
+        return
     fi
 
     # The programs last: a removal that breaks off before can be repeated.

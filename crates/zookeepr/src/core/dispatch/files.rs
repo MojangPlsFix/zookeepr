@@ -2,8 +2,9 @@
 
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::files::{
-    CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, ChangesBases, ChangesDiff, ChangesList, ChangesStage,
-    FILES_FIND, FILES_LIST, FILES_PART, FILES_READ, FilesFind, FilesList, FilesPart, FilesRead,
+    CHANGES_BASES, CHANGES_DIFF, CHANGES_FILE, CHANGES_LIST, CHANGES_STAGE, ChangesBases, ChangesDiff, ChangesFile,
+    ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_PART, FILES_READ, FilesFind, FilesList, FilesPart,
+    FilesRead,
 };
 use zookeepr_proto::msg::Request;
 use zookeepr_proto::notes::{
@@ -23,6 +24,7 @@ pub enum FilesOp {
     Find(FilesFind),
     Changes(ChangesList),
     Diff(ChangesDiff),
+    Version(ChangesFile),
     Bases(ChangesBases),
     Stage(ChangesStage),
     /// The flag: asked by the app, whose notes are the user's.
@@ -64,6 +66,7 @@ pub(super) fn on_request(conn: &Conn, req: &Request) -> Action {
         FILES_FIND => req.params().map(FilesOp::Find),
         CHANGES_LIST => req.params().map(FilesOp::Changes),
         CHANGES_DIFF => req.params().map(FilesOp::Diff),
+        CHANGES_FILE => req.params().map(FilesOp::Version),
         CHANGES_BASES => req.params().map(FilesOp::Bases),
         CHANGES_STAGE => req.params().map(FilesOp::Stage),
         CHANGES_NOTES => req
@@ -119,6 +122,10 @@ mod tests {
             (CHANGES_DIFF, serde_json::json!({"worktree": "w", "files": []})),
             (CHANGES_BASES, serde_json::json!({"worktree": "w"})),
             (
+                CHANGES_FILE,
+                serde_json::json!({"worktree": "w", "file": {"group": "unstaged", "path": "a"}, "old": true}),
+            ),
+            (
                 CHANGES_STAGE,
                 serde_json::json!({"worktree": "w", "paths": ["a"], "stage": true}),
             ),
@@ -153,6 +160,7 @@ mod tests {
                 FILES_FIND,
                 CHANGES_LIST,
                 CHANGES_DIFF,
+                CHANGES_FILE,
                 CHANGES_BASES,
                 CHANGES_NOTES,
             ]

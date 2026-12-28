@@ -55,7 +55,7 @@ state_files! {
     /// updaters that run (core).
     AgentVersions = 2,
     /// `ui.json`: the app's view state.
-    Ui = 4,
+    Ui = 5,
     /// `envs/<env>.json`: the app's last snapshot of an environment.
     EnvSnapshot = 1,
     /// `errors.json` (core) and `app-errors.json` (app): the errors kept for the user and agents.
@@ -64,7 +64,7 @@ state_files! {
     Notes = 1,
     /// `tabs.json`: the closed tabs and the options of agents typed by hand (core).
     Tabs = 1,
-    /// `clones.json`: the clones that run, and where the project added last is (core).
+    /// `clones.json`: the clones that run (core).
     Clones = 1,
 }
 

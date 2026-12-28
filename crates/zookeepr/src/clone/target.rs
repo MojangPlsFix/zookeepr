@@ -55,12 +55,6 @@ pub fn join(style: PathStyle, parent: &str, name: &str) -> String {
     format!("{parent}{}{name}", style.sep())
 }
 
-/// Whether the text a person typed for a target means the folder to clone into, not the clone's own.
-#[must_use]
-pub fn is_parent(style: PathStyle, typed: &str) -> bool {
-    typed.is_empty() || typed == "~" || typed.ends_with(|c| style.is_sep(c))
-}
-
 /// `first`, or the next of its names (`zoo-2`) that is free or has the same repository already; whether it has.
 pub fn free(first: &str, mut look: impl FnMut(&str) -> Place) -> Option<(String, bool)> {
     let names = std::iter::once(first.to_owned()).chain((2..=NAMES).map(|n| format!("{first}-{n}")));
@@ -119,18 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn a_text_that_ends_in_a_separator_is_the_folder_around_it() {
-        for (style, typed, parent) in [
-            (PathStyle::Posix, "~/work/", true),
-            (PathStyle::Posix, "~", true),
-            (PathStyle::Posix, "", true),
-            (PathStyle::Posix, "~/work", false),
-            (PathStyle::Posix, "work\\", false),
-            (PathStyle::Windows, "C:\\work\\", true),
-            (PathStyle::Windows, "C:/work", false),
-        ] {
-            assert_eq!(is_parent(style, typed), parent, "{typed}");
-        }
+    fn a_repository_goes_into_a_folder_by_its_name() {
         assert_eq!(join(PathStyle::Posix, "/", "zoo"), "/zoo");
         assert_eq!(join(PathStyle::Windows, "C:\\", "zoo"), "C:\\zoo");
         assert_eq!(join(PathStyle::Posix, "/home/u", "zoo"), "/home/u/zoo");

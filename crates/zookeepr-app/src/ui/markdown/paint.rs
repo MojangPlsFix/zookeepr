@@ -9,6 +9,7 @@ use gpui::{
 use super::GROUND;
 use super::line::{Line, text_align};
 use super::scene::{Laid, Scene};
+use crate::ui::animation::{self, Moving};
 use crate::ui::theme;
 
 impl Scene {
@@ -22,6 +23,25 @@ impl Scene {
                 paint_block(laid, origin, selected.clone(), window, cx);
             }
         });
+    }
+
+    /// The pictures in sight that move, where they are when painted in `bounds`: but for those that are a link, which a
+    /// click opens.
+    pub fn moving(&self, bounds: Bounds<Pixels>) -> impl Iterator<Item = (Moving, Bounds<Pixels>)> + '_ {
+        self.blocks.iter().flat_map(move |(_, y, laid)| {
+            let slid = laid.wide.map_or(0.0, |wide| wide.left);
+            let origin = bounds.origin + point(px(self.x - slid), px(*y));
+            laid.pictures
+                .iter()
+                .filter(|picture| picture.link.is_none())
+                .filter_map(move |picture| {
+                    let moving = Moving {
+                        file: picture.moving.clone()?,
+                        still: picture.image.clone(),
+                    };
+                    Some((moving, Bounds::new(origin + picture.bounds.origin, picture.bounds.size)))
+                })
+        })
     }
 
     /// Where the block `laid`, its links and its pictures are, for the UI harness.
@@ -138,7 +158,17 @@ fn paint_inside(
         }
         let bounds = Bounds::new(origin + picture.bounds.origin, picture.bounds.size);
         let round = Corners::default();
-        if let Err(err) = window.paint_image(bounds, bounds, round, picture.image.clone(), 0, false) {
+        let image = match &picture.moving {
+            Some(file) => {
+                let moving = Moving {
+                    file: file.clone(),
+                    still: picture.image.clone(),
+                };
+                animation::frame(&moving, window, cx)
+            }
+            None => picture.image.clone(),
+        };
+        if let Err(err) = window.paint_image(bounds, bounds, round, image, 0, false) {
             tracing::debug!("a picture was not painted: {err:#}");
         }
     }

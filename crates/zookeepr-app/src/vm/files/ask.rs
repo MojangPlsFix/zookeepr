@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{
-    Against, Bases, CHANGES_BASES, CHANGES_DIFF, CHANGES_LIST, CHANGES_STAGE, ChangeId, Changes, ChangesBases,
-    ChangesDiff, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_PART, FILES_READ, FileContent, FileDiff,
-    FileEntries, FilePart, FilesFind, FilesList, FilesPart, FilesRead, FoundFiles, Part,
+    Against, Bases, CHANGES_BASES, CHANGES_DIFF, CHANGES_FILE, CHANGES_LIST, CHANGES_STAGE, ChangeId, Changes,
+    ChangesBases, ChangesDiff, ChangesFile, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_PART, FILES_READ,
+    FileContent, FileDiff, FileEntries, FilePart, FilesFind, FilesList, FilesPart, FilesRead, FoundFiles, Part,
 };
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::notes::{
@@ -48,6 +48,13 @@ pub enum Call {
     },
     /// The picture `path`, which a text in the worktree names.
     Picture(String),
+    /// What the changed file `id` was (`old`) or is, as `against` compares it; `of` counts the comparisons.
+    Version {
+        against: Against,
+        id: ChangeId,
+        old: bool,
+        of: u32,
+    },
     /// The file `path`, to know whether the code of box `of` stands in it once.
     Stands {
         of: u32,
@@ -135,6 +142,7 @@ impl Ask {
             Call::Find(_) => FILES_FIND,
             Call::Changes(_) => CHANGES_LIST,
             Call::Diff { .. } => CHANGES_DIFF,
+            Call::Version { .. } => CHANGES_FILE,
             Call::Bases => CHANGES_BASES,
             Call::Stage { .. } => CHANGES_STAGE,
             Call::Comments => CHANGES_NOTES,
@@ -185,6 +193,12 @@ impl Ask {
                 ignore_spacing: of.ignore_spacing,
                 files,
                 context: Some(context),
+            }),
+            Call::Version { against, id, old, .. } => json(ChangesFile {
+                worktree,
+                against,
+                file: id,
+                old,
             }),
             Call::Bases => json(ChangesBases { worktree }),
             Call::Stage { paths, stage, part } => json(ChangesStage {
@@ -245,7 +259,7 @@ impl Ask {
     pub fn answer(&self, value: Value) -> Result<Answer, String> {
         Ok(match self.call {
             Call::List(_) => Answer::List(read(value)?),
-            Call::Read(_) | Call::Picture(_) | Call::Stands { .. } => Answer::Read(read(value)?),
+            Call::Read(_) | Call::Picture(_) | Call::Stands { .. } | Call::Version { .. } => Answer::Read(read(value)?),
             Call::Part { .. } => Answer::Part(read(value)?),
             Call::Find(_) => Answer::Find(read(value)?),
             Call::Changes(_) => Answer::Changes(read(value)?),

@@ -13,8 +13,10 @@ use zookeepr_proto::files::ChangeId;
 use super::block::{Block, CONTEXT, Key, Metrics, NO_LINES, reason};
 use super::changes::{self, ChangeList, Part};
 use super::code::Dress;
+use super::compare::Shows;
 use super::doc::{Doc, Side};
 
+mod compare;
 mod part;
 mod remarks;
 mod select;
@@ -94,6 +96,8 @@ pub struct CodeView {
     aim: Option<Key>,
     /// The line at the top and how much of it is above, while blocks change ([`CodeView::keeping`]).
     reading: Option<(Spot, f32)>,
+    /// What of the changes is shown as pictures.
+    shows: Shows,
 }
 
 impl Default for CodeView {
@@ -116,6 +120,7 @@ impl Default for CodeView {
             current: None,
             aim: None,
             reading: None,
+            shows: Shows::default(),
         }
     }
 }
@@ -272,7 +277,11 @@ impl CodeView {
                             }
                             block
                         }
-                        None => Block::new(key, Some(change)),
+                        None => {
+                            let mut block = Block::new(key, Some(change));
+                            block.shows = view.shows;
+                            block
+                        }
                     }
                 }
                 Part::Endings(group, count) => {
@@ -300,6 +309,7 @@ impl CodeView {
             height: old.height,
             split: old.split,
             revision: old.revision + 1,
+            shows: old.shows,
             ..CodeView::default()
         };
     }

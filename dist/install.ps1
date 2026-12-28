@@ -23,7 +23,9 @@
       otherwise        downloads the release $env:ZOOKEEPR_VERSION names, else the latest (its SHA256SUMS names the zip)
     Downloads come from -BaseUrl, else $env:ZOOKEEPR_RELEASE_URL, else the GitHub release; a local directory works too.
 
-    PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall is refused in a terminal of the installed
+    The install dir goes on your PATH (HKCU\Environment; every other entry stays as it is), so zookeepr is a command in every new
+    terminal; with -NoPath it does not, or is taken off again, and the app's updates remember that. -AddToPath, which asked
+    for it once, does nothing more. -Uninstall is refused in a terminal of the installed
     instance, which it would end; it stops zookeepr-app.exe (asking first when interactive), the cores and PTY holders (`zookeepr core stop --no-resume`) and removes zookeepr's setup of the
     agents, session hooks and skills (`zookeepr agent hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
     the shortcut, the Installed apps entry, the Run value `zookeepr`, the toast registration and the PATH entry. It asks
@@ -63,6 +65,7 @@ param(
     [string]$Version,
     [string]$BaseUrl,
     [switch]$AddToPath,
+    [switch]$NoPath,
     [switch]$Uninstall,
     [switch]$Purge,
     [switch]$Quiet,
@@ -296,12 +299,14 @@ function Same-Dir([string]$A, [string]$B) {
 function Add-PathEntry([string]$Dir) {
     $raw = Get-RegRaw 'Environment' 'Path'
     $entries = if ($raw) { @($raw.Value -split ';') } else { @() }
-    if (@($entries | Where-Object { Same-Dir $_ $Dir }).Count -gt 0) { Say "$Dir is already on your PATH"; return }
+    if (@($entries | Where-Object { Same-Dir ([Environment]::ExpandEnvironmentVariables($_)) $Dir }).Count -gt 0) { return }
     $kind = if ($raw) { $raw.Kind } else { 'ExpandString' }
-    $value = if ($raw -and $raw.Value) { $raw.Value.TrimEnd(';') + ';' + $Dir } else { $Dir }
+    $value = if (-not $raw -or -not $raw.Value) { $Dir }
+        elseif ($raw.Value.EndsWith(';')) { $raw.Value + $Dir }
+        else { $raw.Value + ';' + $Dir }
     Set-RegRaw 'Environment' 'Path' $value $kind
     Notify-EnvironmentChange
-    Say "added $Dir to your PATH (new terminals see it)"
+    Say "added $Dir to your PATH: zookeepr is a command in every new terminal (-NoPath leaves it out)"
 }
 
 function Remove-PathEntry([string]$Dir) {
@@ -583,7 +588,7 @@ function Stop-Environments($Loc, $Inst) {
 
 # ---- update --------------------------------------------------------------------------------------------------------------
 
-# Where the install in $Dir put its shortcut and registry entries, which an update keeps.
+# Where the install in $Dir put its shortcut and registry entries, and whether it was to stay off PATH, which an update keeps.
 function Read-Options([string]$Dir) {
     $file = Join-Path $Dir $OptionsFile
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { Fail "$Dir was not installed by install.ps1 (it has no $OptionsFile)" }
@@ -591,7 +596,7 @@ function Read-Options([string]$Dir) {
 }
 
 function Save-Options([string]$Dir, $Loc) {
-    $options = @{ StartMenuDir = (Split-Path -Parent $Loc.Shortcut); RegistryRoot = $RegistryRoot } | ConvertTo-Json
+    $options = @{ StartMenuDir = (Split-Path -Parent $Loc.Shortcut); RegistryRoot = $RegistryRoot; NoPath = [bool]$NoPath } | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $Dir $OptionsFile), $options)
 }
 
@@ -967,9 +972,10 @@ function Invoke-Install($Loc) {
             try { if (Test-Path -LiteralPath $dir) { Remove-Tree $dir } } catch {}
         }
     }
+    # The new version is in place, and runs after an update: without the entry only its name is missing.
+    try { if ($NoPath) { Remove-PathEntry $Loc.Install } else { Add-PathEntry $Loc.Install } }
+    catch { Write-Warning "your PATH could not be changed: $($_.Exception.Message)" }
     if ($Update) { return }
-    if ($AddToPath) { Add-PathEntry $Loc.Install }
-    else { Say 'PATH is unchanged (zookeepr is on PATH inside its own terminals); -AddToPath puts it on yours' }
 
     if ($NoLaunch) { return }
     # The app would run as administrator too, and its core refuses that (D45).
@@ -1075,6 +1081,9 @@ try {
         $options = Read-Options $InstallDir
         $StartMenuDir = $options.StartMenuDir
         $RegistryRoot = $options.RegistryRoot
+        # An install from before 0.1.0-alpha.8 does not say.
+        $said = $options.PSObject.Properties['NoPath']
+        $NoPath = [bool]($said -and $said.Value)
     }
     Invoke-Main
 } catch {

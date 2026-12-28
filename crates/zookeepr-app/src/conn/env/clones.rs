@@ -3,8 +3,8 @@
 
 use serde_json::Value;
 use zookeepr_proto::clone::{
-    CANCELLED, CloneCancel, ClonePlan, ClonePlanned, CloneStart, CloneState, PROJECT_CLONE, PROJECT_CLONE_CANCEL,
-    PROJECT_CLONE_PLAN,
+    CANCELLED, CloneCancel, ClonePlan, ClonePlanned, CloneStart, CloneState, FOLDER, PROJECT_CLONE,
+    PROJECT_CLONE_CANCEL, PROJECT_CLONE_PLAN,
 };
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::ids::OpId;
@@ -22,6 +22,8 @@ pub(super) struct Asked {
     address: String,
     /// What it is called in a sentence.
     name: String,
+    /// What was typed for its folder.
+    folder: String,
 }
 
 #[derive(Default)]
@@ -32,64 +34,71 @@ pub(super) struct Clones {
     lost: Vec<(OpId, Asked)>,
     /// One failed while another environment was shown.
     unseen: Option<Failed>,
-    /// The address of the last one that failed: the next `Add project…` begins with it.
-    again: Option<String>,
+    /// The last one that failed: the next `Add project…` begins with what was entered for it.
+    again: Option<Failed>,
 }
 
 /// What a clone that ended with `err` leaves to say.
 pub(super) fn failed(asked: Asked, err: ErrorBody) -> Option<Update> {
     let failed = Failed {
         address: asked.address,
+        name: asked.name,
+        folder: (err.detail.as_deref() == Some(FOLDER)).then_some(asked.folder),
         message: err.message,
     };
     (err.detail.as_deref() != Some(CANCELLED)).then_some(Update::CloneFailed(failed))
 }
 
 impl EnvConn {
-    /// `project.clone_plan`: where would the address go? The answer comes as [`Update::ClonePlanned`]; `Some` is one that
-    /// needs no core.
-    pub fn plan_clone(&mut self, question: &ClonePlan) -> Option<Answer> {
-        if !self.admits() {
-            return Some(Answer::Failed(not_connected(&self.spec.name)));
+    /// What to say of an address when the core is from before clones.
+    pub fn cannot_clone(&self) -> Option<String> {
+        (self.admits() && !self.has_feature(PROJECT_CLONE)).then(|| older_core(self.upgrade.banner().is_some()))
+    }
+
+    /// `project.clone_plan`: where would the address go? The answer comes as [`Update::ClonePlanned`].
+    ///
+    /// # Errors
+    /// Nothing was asked: why.
+    pub fn plan_clone(&mut self, question: &ClonePlan) -> Result<(), String> {
+        let pending = Pending::ClonePlan(question.clone());
+        if self.live_request(PROJECT_CLONE_PLAN, params(question), pending) {
+            return Ok(());
         }
-        if !self.has_feature(PROJECT_CLONE) {
-            return Some(Answer::Older(older_core(self.upgrade.banner().is_some())));
-        }
-        self.live_request(
-            PROJECT_CLONE_PLAN,
-            params(question),
-            Pending::ClonePlan(question.clone()),
-        );
-        None
+        Err(self.cannot_clone().unwrap_or_else(|| not_connected(&self.spec.name)))
     }
 
     pub(super) fn clone_planned(&self, question: ClonePlan, answer: Result<Value, ErrorBody>) -> Update {
-        let home = self.welcome.as_ref().map_or("", |w| w.env.home.as_str());
         let planned = answer.map(serde_json::from_value::<ClonePlanned>);
-        let answer = match planned {
-            Ok(Ok(plan)) => Answer::Planned(Planned {
-                shown: tilde(plan.path.as_str(), home),
+        let answer: Answer = match planned {
+            Ok(Ok(plan)) => Ok(Planned {
+                shown: tilde(plan.path.as_str(), self.home()),
                 path: plan.path.0,
                 address: plan.address,
                 name: plan.name,
                 exists: plan.exists,
             }),
-            Ok(Err(err)) => Answer::Failed(err.to_string()),
-            Err(err) => Answer::Failed(err.message),
+            Ok(Err(err)) => Err(err.to_string()),
+            Err(err) => Err(err.message),
         };
         Update::ClonePlanned { question, answer }
     }
 
-    /// `project.clone` of `address` to `path`; the end comes as `project.add`'s does, or as [`Update::CloneFailed`].
-    pub fn clone_repository(&mut self, address: &str, name: &str, path: &str) -> bool {
+    fn home(&self) -> &str {
+        self.welcome.as_ref().map_or("", |w| w.env.home.as_str())
+    }
+
+    /// `project.clone` of `address` to `path`, which the core named for the typed `folder`; the end comes as `project.add`'s does, or as [`Update::CloneFailed`].
+    pub fn clone_repository(&mut self, address: &str, name: &str, folder: &str, path: &str) -> bool {
         let start = CloneStart {
             address: address.to_owned(),
-            path: Some(path.to_owned()),
+            path: path.to_owned(),
+            into: false,
             focus: false,
         };
         let asked = Asked {
             address: address.to_owned(),
             name: name.to_owned(),
+            folder: folder.to_owned(),
         };
         self.clones.again = None;
         self.live_request(PROJECT_CLONE, params(start), Pending::Clone(asked))
@@ -115,12 +124,12 @@ impl EnvConn {
         self.clones.unseen.take()
     }
 
-    /// The next add step begins with `address`.
-    pub fn clone_again(&mut self, address: String) {
-        self.clones.again = Some(address);
+    /// The next add step begins with what was entered for `failed`.
+    pub fn clone_again(&mut self, failed: Failed) {
+        self.clones.again = Some(failed);
     }
 
-    pub fn address_again(&mut self) -> Option<String> {
+    pub fn failed_to_repeat(&mut self) -> Option<Failed> {
         self.clones.again.take()
     }
 
@@ -153,6 +162,8 @@ impl EnvConn {
             let asked = Asked {
                 address: clone.address.clone(),
                 name: clone.name.clone(),
+                // Another window's; the core takes the repository's own folder as well.
+                folder: tilde(clone.path.as_str(), self.home()),
             };
             match clone.error {
                 Some(err) => updates.extend(failed(asked, err)),
@@ -182,7 +193,7 @@ impl EnvConn {
     pub(super) fn clone_end(&mut self, asked: Asked, answer: Result<Value, ErrorBody>) -> Vec<Update> {
         let outcome = match answer.map(serde_json::from_value::<OpPoll>) {
             Ok(Ok(OpPoll::Done { result })) => result.outcome,
-            _ => return vec![Update::CloneFailed(Failed::lost(asked.address, &asked.name))],
+            _ => return vec![Update::CloneFailed(Failed::lost(asked.address, asked.name))],
         };
         match outcome {
             OpOutcome::Ok(value) => self.project_added(value),

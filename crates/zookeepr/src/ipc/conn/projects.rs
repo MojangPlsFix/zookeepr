@@ -26,13 +26,8 @@ fn added(
     result(request, done.and_then(|done| shown(done, params.focus, shared)))
 }
 
-/// An added project as its requester gets it. The next clone is offered beside it.
+/// An added project as its requester gets it.
 pub(crate) fn shown(done: Outcome<ProjectView>, focus: bool, shared: &Shared) -> Result<Value, ErrorBody> {
-    shared
-        .projects
-        .clones
-        .journal
-        .note_added(done.value.project.root.as_str());
     let focused = focus
         && shared.hub.ask_focus(&app::focus_requested(
             &shared.info.env.id,

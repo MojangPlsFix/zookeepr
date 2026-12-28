@@ -612,21 +612,20 @@ fn serve() -> i32 {
     let mut info = daemon_info(&layout, outer_job);
     // `core serve` keeps per-terminal files (`terminal.put_file`), runs its terminals in a PTY holder (they keep
     // running across its restart), and a WSL one says where the drives are mounted.
-    info.features
-        .push(zookeepr_proto::terminal::TERMINAL_PUT_FILE.to_owned());
-    info.features
-        .push(zookeepr_proto::terminal::TERMINAL_PUT_PART.to_owned());
-    info.features.push(zookeepr_proto::picture::TERMINAL_PICTURE.to_owned());
-    info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
-    info.features.push(zookeepr_proto::mgmt::CORE_STOP_RESUME.to_owned());
-    info.features.push(zookeepr_proto::msg::TERMINAL_JOBS.to_owned());
     let more = [
+        zookeepr_proto::terminal::TERMINAL_PUT_FILE,
+        zookeepr_proto::terminal::TERMINAL_PUT_PART,
+        zookeepr_proto::picture::TERMINAL_PICTURE,
+        zookeepr_proto::handshake::PTY_HOLDER,
+        zookeepr_proto::mgmt::CORE_STOP_RESUME,
+        zookeepr_proto::msg::TERMINAL_JOBS,
         zookeepr_proto::agent::AGENT_MARK_UNREAD,
         zookeepr_proto::errors::ERRORS_LIST,
         // All of `files.*` and `changes.*`.
         zookeepr_proto::files::FILES_LIST,
         zookeepr_proto::notes::CHANGES_NOTES,
         zookeepr_proto::files::FILES_PART,
+        zookeepr_proto::files::CHANGES_FILE,
         zookeepr_proto::closed::TERMINAL_CLOSED,
         zookeepr_proto::since::WHEEL,
         zookeepr_proto::terminal::TERMINAL_LINE_EMPTY,

@@ -1,6 +1,6 @@
 # zookeepr connects to this server. The app on the other end of the SSH connection sends this text each time, and
-# /bin/sh runs it as you. It needs no root and opens no port, and writes only in the folder $root,
-# which is ~/.local/share/zookeepr.
+# /bin/sh runs it as you. It needs no root and opens no port, and writes only in the folder $root, which is
+# ~/.local/share/zookeepr, and one link beside it: ~/.local/bin/zookeepr, where nothing has that name.
 #
 #   1. It looks for zookeepr's own program in $root/core. If that is missing or damaged, the app sends it (11 MB).
 #   2. It turns into that program, `zookeepr core connect`, which passes messages between the app and the zookeepr that
@@ -37,6 +37,15 @@ may_link() {
         case $(readlink "$root/bin/zookeepr") in "$core"/*) return 0 ;; *) return 1 ;; esac
     fi
     test ! -e "$root/bin/zookeepr"
+}
+
+# Links the program for typing `zookeepr` in any terminal here. Whatever has the name stays, and no file of your shell is
+# changed. The connection works without it.
+link_command() {
+    if test "$isolated" = 1; then return 0; fi
+    command=$HOME/.local/bin/zookeepr
+    if test -e "$command" || test -L "$command"; then return 0; fi
+    mkdir -p "$HOME/.local/bin" 2>/dev/null && ln -s "$root/bin/zookeepr" "$command" 2>/dev/null || return 0
 }
 
 connects() {
@@ -110,7 +119,7 @@ connects() {
         if may_link; then
             {
                 mkdir -p "$root/bin" && ln -s "$core/$key/zookeepr" "$root/bin/.zookeepr-$id" &&
-                    mv -f "$root/bin/.zookeepr-$id" "$root/bin/zookeepr"
+                    mv -f "$root/bin/.zookeepr-$id" "$root/bin/zookeepr" && link_command
             } || rm -f "$root/bin/.zookeepr-$id"
         fi
     fi

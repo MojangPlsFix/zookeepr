@@ -7,6 +7,7 @@ use zookeepr_proto::files::LineKind;
 
 use super::doc::Doc;
 use super::{tree, words};
+use crate::vm::ansi::{self, Style};
 use crate::vm::syntax::{CODE_MAX, Ink, LINE_MAX, Syntax};
 
 /// Spans of each line, one after another.
@@ -53,6 +54,8 @@ impl<T> Spans<T> {
 pub struct Dress {
     inks: Spans<Ink>,
     words: Spans<()>,
+    /// The colours a terminal's codes gave the lines; instead of the inks.
+    styles: Spans<Style>,
 }
 
 impl Dress {
@@ -64,11 +67,29 @@ impl Dress {
         self.words.line(line).iter().map(|(range, ())| range)
     }
 
+    pub fn styles(&self, line: u32) -> &[(Range<u32>, Style)] {
+        self.styles.line(line)
+    }
+
+    /// `doc` without its terminal codes, in their colours; `None` when it has none.
+    pub fn coloured(doc: &Doc) -> Option<(Doc, Dress)> {
+        if !doc.whole().contains('\u{1b}') {
+            return None;
+        }
+        let (text, lines) = ansi::read(doc.whole());
+        let dress = Dress {
+            styles: Spans::of(lines),
+            ..Dress::default()
+        };
+        Some((Doc::plain(&text, doc.more), dress))
+    }
+
     /// The dress of `doc`, the file `path`.
     pub fn of(path: &str, doc: &Doc) -> Dress {
         Dress {
             inks: Spans::of(inks(path, doc)),
             words: Spans::of(changed_words(doc)),
+            ..Dress::default()
         }
     }
 }

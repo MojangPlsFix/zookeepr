@@ -392,7 +392,7 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 
 ### Build / release
 - [x] **M5.B1** `release.yml` (M): Linux job on `ubuntu-24.04` building in the pinned Ubuntu 22.04 container (glibc `zookeepr-app` + musl `zookeepr`); Windows zip with both exes, `ghostty-vt.dll` beside both exes (S2, D16), `conpty\conpty.dll` + `conpty\x64\OpenConsole.exe`, `linux\zookeepr` from the Linux job, `icons\` (`zookeepr.ico`, `tray-dark.png`, `tray-light.png`, `zookeepr-toast.png`), LICENSE, notices, `install.ps1`; `--version` smoke; `vcruntime140` import check (both exes and `ghostty-vt.dll`); `just no-test-hooks` on the built artifacts; `just dist`; `SHA256SUMS`; GitHub Release from `CHANGELOG.md`. (Done: `ci/dist.sh`, `ci/dist-win.ps1`, `ci/dist-manifest.py`, `ci/dist-imports.ps1`; icons come from `assets/icons/` (M5.B5) and the install files from `dist/` (M5.B2); a pre-release version publishes a GitHub prerelease.) [ar, tc, D18, D55]
-- [x] **M5.B2** Install scripts (M) ⟵ B1, B5: `install.ps1` (verify SHA256SUMS, expand to `%LOCALAPPDATA%\Programs\zookeepr`, Start-menu shortcut with the matching toast AUMID, refuse while running, `-AddToPath` opt-in, uninstall with `-Purge`); `install.sh` (`~/.local/share/zookeepr`, opt-in `~/.local/bin` symlinks) + `.desktop` and hicolor icons. [ar, D55]
+- [x] **M5.B2** Install scripts (M) ⟵ B1, B5: `install.ps1` (verify SHA256SUMS, expand to `%LOCALAPPDATA%\Programs\zookeepr`, Start-menu shortcut with the matching toast AUMID, refuse while running, a `Path` entry (`-NoPath` leaves it out), uninstall with `-Purge`); `install.sh` (`~/.local/share/zookeepr`, `~/.local/bin` symlinks, `--no-link` leaves them out) + `.desktop` and hicolor icons. [ar, D55]
 - [x] **M5.B3** Notices final (S): libghostty-vt bundled Zig deps from `deps/libghostty-vt.txt`, ConPTY MIT + NOTICE, Herdr-derived files list, GPUI, fonts (licence cleared in M0.B9); check whether Wayland-only distros need `dlopen` of `libxkbcommon-x11`. [tc, us, ar, D28]
 - [x] **M5.B4** UI smoke (M): `zookeepr-app --smoke` renders one frame and exits 0; CI runs it under headless weston/Xvfb, in the clean Ubuntu 22.04 smoke job, and on the Windows runner. (Done: `ci/smoke-display.sh`; weston runs nested in the Xvfb because its headless backend offers no `wl_seat`, which GPUI requires; AC-PKG-16 in `tests/smoke_identity.rs`.) [ar, D18]
 - [x] **M5.B5** Icon assets (M): from the chosen marks (D28a), produce the following, with every 16 px size taken from the hand-drawn pixel SVGs:
@@ -838,7 +838,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
     never a share.
 
 ### Alpha 8
-- [x] **Clone a repository in `Add project…`** (user, 2026-12-28): paste an address, one Enter clones, adds and opens it; also `zookeepr project clone`.
+- [x] **Clone a repository in `Add project…`** (user, 2026-12-28): paste an address, say which folder it goes into, and it is cloned, added and opened; also `zookeepr project clone`.
 - [ ] **Markdown and SVG rendered in the file page** (user, 2026-12-28), with a switch to the code.
 - [ ] **PDF in the file page** (user, 2026-12-28): pages, scrolling, zoom; no text selection yet. See DECISIONS "PDF in the file page, and a bigger app".
 - [ ] **More kinds of files** (user, 2026-12-28, "small and easy things sure gifs too"), after Markdown:
@@ -846,6 +846,14 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - CSV and TSV as a table whose head stays.
   - Logs with their colours instead of the escape codes.
   - GIFs that move.
+- [ ] **An interaction pane** (user, 2026-12-28: "that decision thing we always do could we integrate that maybe into zookeepr itself", then "instead of ask it should be
+  like an interaction pane"), after the kinds of files. **Pictures for him first; built only when he likes them.** The proposal he was shown:
+  - A third side `Agent` of the sidebar beside Files and Changes, one per terminal, so the terminal stays in sight; larger on a click.
+  - An agent fills and changes it live through the CLI, in WSL and on servers too, and gets every click and text back at once. The tab waits under Attention.
+  - Made of our parts only: text, pictures, before and after, tables, buttons, checkboxes, fields, progress. Data, never HTML or code of an agent's. Not a chat.
+  - Later in the web app as well.
+  - He asked whether it belongs to the chat view (`research/chat-acp.md`) instead. Proposed: its parts are built so that a chat can show the same ones between
+    its lines; the pane comes first, since it works with every agent in its terminal. One of the pictures shows it in a chat, to compare.
 
 - [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
   added on 2026-12-25 (SolidJS, QR code, no cloud).
@@ -1035,7 +1043,7 @@ Items from research work lists and earlier roadmap drafts that are not mapped ab
 | ag, ar | App-owned control socket (`control.rs`, `app.raise` via socket) | D14: the app has no socket code; activation goes through the native core (`app.activate`, M1.U21). |
 | ar | Local PTY host inside the GUI process | D6/D8: PTYs only in the daemon. |
 | ar | Guest link "limited-mode fallback" | No GUI-side PTY path to fall back to; a failed deploy is shown on the environment (M5.X4). |
-| ar | `install-cli` command | D55: global install is an install-script option (M5.B2). |
+| ar | `install-cli` command | D55: the install scripts do it (M5.B2). |
 | ar | Optional `--listen` persistent-terminal daemon "later" | Superseded: persistence is the v1 design (D6). |
 | ar | `http` cargo feature so the CLI builds without TLS | D14 puts usage in the `zookeepr` crate; the app never links it. |
 | ar | CI check that the CLI does not link libghostty / the VT crate | D13: `zookeepr` links libghostty-vt (statically on Linux). Replaced by the D14 boundary checks (M0.B6). |

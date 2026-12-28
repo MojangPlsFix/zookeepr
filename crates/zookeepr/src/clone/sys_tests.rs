@@ -89,10 +89,15 @@ fn an_empty_folder_is_filled_and_gives_back_what_did_not_fit() {
     let checkout = cloned(&entry);
     entry.filling = true;
     // Written there while git ran: it is the user's, and the clone gives up without a trace.
-    fs::write(target.join("src"), "mine").unwrap();
-    let err = place(&entry, &checkout).unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-    assert_eq!(names(&checkout), [".git", "src"], "all of it is back");
+    for name in ["other", "src"] {
+        fs::write(target.join(name), "mine").unwrap();
+        let err = place(&entry, &checkout).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists, "{name}");
+        assert_eq!(names(&checkout), [".git", "src"], "all of it stays there");
+        if name == "other" {
+            fs::remove_file(target.join(name)).unwrap();
+        }
+    }
     assert!(clean(&entry));
     assert_eq!(names(&target), ["src"]);
     assert_eq!(fs::read_to_string(target.join("src")).unwrap(), "mine");
@@ -195,20 +200,14 @@ fn the_journal_is_on_disk_and_leaves_a_newer_one_alone() {
     let file = t.path().join(journal::FILE);
     let entry = planned(&t.path().join("zoo"), 7);
     let open = || {
-        let journal = Arc::new(Journal::default());
+        let journal = Journal::default();
         journal.open(&store::Env::system(), &file);
         journal
     };
     let journal = open();
-    journal.note_added("/p/zoo");
-    assert_eq!(journal.added().as_deref(), Some("/p/zoo"), "known before it is on disk");
-    journal.write_added();
     journal.note(&entry).unwrap();
     let next = open();
-    assert_eq!(
-        (next.left(), next.added().as_deref()),
-        (vec![entry.clone()], Some("/p/zoo"))
-    );
+    assert_eq!(next.left(), vec![entry.clone()]);
     next.forget(&entry);
     assert!(open().left().is_empty());
 

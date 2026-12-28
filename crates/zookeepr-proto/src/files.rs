@@ -23,6 +23,22 @@ pub const CHANGES_BASES: &str = "changes.bases";
 /// `changes.stage` [`ChangesStage`] → `{}`: into the index or out of it. No file on disk changes.
 pub const CHANGES_STAGE: &str = "changes.stage";
 
+/// `changes.file` [`ChangesFile`] → [`FileContent`]: what a changed file was, or is, as the comparison names its two
+/// sides.
+pub const CHANGES_FILE: &str = "changes.file";
+
+/// `changes.file` params: `against` as in the `changes.list` the file is from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangesFile {
+    pub worktree: String,
+    #[serde(default)]
+    pub against: Against,
+    pub file: ChangeId,
+    /// The side it was; else the side it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub old: bool,
+}
+
 /// `files.list` params: `worktree` is a worktree selector, `dir` empty for its root.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesList {

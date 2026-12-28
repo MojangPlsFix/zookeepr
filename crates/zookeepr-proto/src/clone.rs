@@ -19,14 +19,15 @@ pub const PROJECT_CLONE_CANCEL: &str = "project.clone_cancel";
 /// `detail` of the error of a clone that was cancelled: nobody has to be told.
 pub const CANCELLED: &str = "cancelled";
 
+/// `detail` of the error of a clone whose folder is the reason: another folder may do, the address is fine.
+pub const FOLDER: &str = "folder";
+
 /// `project.clone_plan` params.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClonePlan {
     pub address: String,
-    /// The folder the user typed for it; one that ends in a separator is the folder it goes into. Without it the core offers
-    /// one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
+    /// The folder the user chose: the repository goes into it. One that is not there is the repository's own.
+    pub path: String,
 }
 
 /// `project.clone_plan` result.
@@ -47,10 +48,11 @@ pub struct ClonePlanned {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloneStart {
     pub address: String,
-    /// The folder to clone to; one that ends in a separator is the folder it goes into. Without it the one of
-    /// [`ClonePlanned`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
+    /// The repository's folder, as [`ClonePlanned`] names it: not there yet, or empty.
+    pub path: String,
+    /// `path` is the folder around it, and the repository names its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub into: bool,
     #[serde(default)]
     pub focus: bool,
 }

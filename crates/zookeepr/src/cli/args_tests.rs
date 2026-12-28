@@ -79,18 +79,18 @@ fn project_verbs_map_to_their_requests() {
     );
     assert_eq!(
         wired(&["project", "clone", "github.com/o/zoo"]),
-        ("project.clone", json!({"address":"github.com/o/zoo","focus":false}))
+        (
+            "project.clone",
+            json!({"address":"github.com/o/zoo","path":CWD,"into":true,"focus":false})
+        )
     );
-    let sep = std::path::MAIN_SEPARATOR;
-    for (typed, path) in [("app", under("app")), ("work/", format!("{}{sep}", under("work")))] {
-        assert_eq!(
-            wired(&["project", "clone", "git@h.example:zoo", typed, "--focus"]),
-            (
-                "project.clone",
-                json!({"address":"git@h.example:zoo","path":path,"focus":true})
-            )
-        );
-    }
+    assert_eq!(
+        wired(&["project", "clone", "git@h.example:zoo", "app", "--focus"]),
+        (
+            "project.clone",
+            json!({"address":"git@h.example:zoo","path":under("app"),"focus":true})
+        )
+    );
     assert_eq!(
         wired(&["project", "clone-cancel", "op_1"]),
         ("project.clone_cancel", json!({"op":"op_1"}))

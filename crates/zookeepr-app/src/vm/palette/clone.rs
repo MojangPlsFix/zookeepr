@@ -1,6 +1,7 @@
-//! An address in the add-project step (user, 2026-12-28): its rows give way to `Clone to <folder>`, which one Enter takes,
-//! and `Clone to another folder…`, a step of its own with the folder in the field. The core says which folder; an Enter
-//! before it has waits for it, as a Create of the new-worktree step waits for its base.
+//! An address in the add-project step (user, 2026-12-28): its rows give way to `Clone <name>…`, which goes on to a step that
+//! asks for the folder as adding one does. It starts empty: no folder is suggested or remembered. Its first row says where
+//! the repository would go, as the core answers; an Enter before that waits for it, as a Create of the new-worktree step
+//! waits for its base.
 
 use std::borrow::Cow;
 
@@ -11,17 +12,15 @@ use super::{Group, Mode, Outcome, Palette, PaletteItem, Step};
 
 /// What every row of an address begins with.
 const ROW: &str = "clone:";
+const CHOOSE: &str = "clone:choose";
 const HERE: &str = "clone:here";
 const ADD: &str = "clone:add";
-const ELSEWHERE: &str = "clone:elsewhere";
 const OLDER: &str = "clone:older";
 
-/// `copy.palette_clone_elsewhere`.
-const TO_ANOTHER: &str = "Clone to another folder…";
 /// `copy.palette_clone_older`.
 const CANNOT: &str = "The core there cannot clone yet";
-/// `copy.palette_clone_pending`: the end text of a row Enter chose before the core named the folder.
-const PENDING: &str = "Looking for a free folder…";
+/// `copy.palette_clone_pending`: the end text of the row Enter chose before the core said where the repository goes.
+const PENDING: &str = "Looking at the folder…";
 
 /// Where the core would clone an address.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,15 +35,8 @@ pub struct Planned {
     pub exists: bool,
 }
 
-/// What came of asking for a [`ClonePlan`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Answer {
-    Planned(Planned),
-    /// Why not.
-    Failed(String),
-    /// The core is from before clones; what helps.
-    Older(String),
-}
+/// What came of asking for a [`ClonePlan`]; an error is why it cannot go there.
+pub type Answer = Result<Planned, String>;
 
 /// What a row of an address does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +44,8 @@ pub enum Cloning {
     Clone {
         address: String,
         name: String,
+        /// What the user typed for it.
+        folder: String,
         path: String,
     },
     Add {
@@ -62,10 +56,12 @@ pub enum Cloning {
 /// What the open add step knows of its address.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Asked {
-    /// For the text as it is.
+    /// For the folder as it is typed.
     answer: Option<Answer>,
-    /// The row Enter chose before the answer: it runs when that comes.
-    held: Option<&'static str>,
+    /// Enter came before the answer: the row runs when that is there.
+    held: bool,
+    /// The core is from before clones; what helps.
+    older: Option<String>,
 }
 
 /// Whether `text` in the add step is a folder's path.
@@ -89,20 +85,29 @@ fn path_row(id: &'static str, verb: &str, path: &str) -> PaletteItem {
 }
 
 impl Palette {
-    /// What the core is asked for the text of an add step: where its address would go.
+    /// The step that asks for the folder of `address`, with `folder` in the field.
+    pub fn clone_to(address: &str, name: &str, folder: &str) -> Palette {
+        let (address, name) = (address.to_owned(), name.to_owned());
+        Palette::text(Step::CloneTo { address, name }, folder)
+    }
+
+    /// The core is from before clones: an address says so with `help`.
+    pub fn cannot_clone(&mut self, help: String) {
+        self.clone.older = Some(help);
+        self.clone_rows();
+        self.refresh();
+    }
+
+    /// What the core is asked for the text of the folder step.
     pub fn clone_question(&self) -> Option<ClonePlan> {
-        let text = self.query.trim();
-        match &self.mode {
-            Mode::Text(Step::AddProject) => matches!(parse(text), Parsed::Address(_)).then(|| ClonePlan {
-                address: text.to_owned(),
-                path: None,
-            }),
-            Mode::Text(Step::CloneTo { address, .. }) => (!text.is_empty()).then(|| ClonePlan {
-                address: address.clone(),
-                path: Some(text.to_owned()),
-            }),
-            _ => None,
-        }
+        let Mode::Text(Step::CloneTo { address, .. }) = &self.mode else {
+            return None;
+        };
+        let path = self.query.trim();
+        (!path.is_empty()).then(|| ClonePlan {
+            address: address.clone(),
+            path: path.to_owned(),
+        })
     }
 
     /// The first row is one of an address: Enter takes it.
@@ -112,56 +117,48 @@ impl Palette {
 
     /// The text changed: what was said about the one before is void.
     pub(super) fn retype_clone(&mut self) {
-        self.clone = Asked::default();
+        self.clone.answer = None;
+        self.clone.held = false;
         self.clone_rows();
     }
 
-    /// The rows of the address for what is known of it, before the completions of a folder step.
+    /// The row of the address or of the folder for it, before the completions.
     pub(super) fn clone_rows(&mut self) {
-        let rows = match &self.mode {
+        let row = match &self.mode {
             Mode::Text(Step::AddProject) => match parse(&self.query) {
-                Parsed::Path => Vec::new(),
+                Parsed::Path => None,
                 Parsed::Refused(why) => {
                     // While the address is typed it names no repository for long.
                     if why != Refusal::NoRepository {
                         self.error = Some(why.message().to_owned());
                     }
                     self.items.clear();
-                    Vec::new()
+                    None
                 }
                 Parsed::Address(address) => {
                     self.items.clear();
-                    let mut rows = self.target_row(row(HERE, format!("Clone {}", address.name)));
-                    if rows.first().is_some_and(|row| row.id != OLDER) {
-                        rows.push(row(ELSEWHERE, TO_ANOTHER));
-                    }
-                    rows
+                    Some(match &self.clone.older {
+                        Some(help) => row(OLDER, CANNOT).second(help.clone(), Vec::new()),
+                        None => row(CHOOSE, format!("Clone {}…", address.name)),
+                    })
                 }
             },
-            Mode::Text(Step::CloneTo { .. }) if !self.query.trim().is_empty() => {
-                self.target_row(path_row(HERE, "Clone to", self.query.trim()))
-            }
-            Mode::Text(Step::CloneTo { .. }) => Vec::new(),
+            Mode::Text(Step::CloneTo { name, .. }) => match &self.clone.answer {
+                _ if self.query.trim().is_empty() => None,
+                // No folder is named that the core has not.
+                None => {
+                    let mut row = row(HERE, format!("Clone {name}"));
+                    row.end = self.clone.held.then_some(Cow::Borrowed(PENDING));
+                    Some(row)
+                }
+                Some(Ok(plan)) if plan.exists => Some(path_row(ADD, "Add", &plan.shown)),
+                Some(Ok(plan)) => Some(path_row(HERE, "Clone to", &plan.shown)),
+                Some(Err(_)) => None,
+            },
             _ => return,
         };
         self.items.retain(|item| !is_row(item));
-        self.items.splice(0..0, rows);
-        if let Some(held) = self.clone.held
-            && let Some(row) = self.items.iter_mut().find(|item| item.id == held)
-        {
-            row.end = Some(Cow::Borrowed(PENDING));
-        }
-    }
-
-    /// What the first Enter does; `unknown` until the core has answered.
-    fn target_row(&self, unknown: PaletteItem) -> Vec<PaletteItem> {
-        vec![match &self.clone.answer {
-            None => unknown,
-            Some(Answer::Planned(plan)) if plan.exists => path_row(ADD, "Add", &plan.shown),
-            Some(Answer::Planned(plan)) => path_row(HERE, "Clone to", &plan.shown),
-            Some(Answer::Older(help)) => row(OLDER, CANNOT).second(help.clone(), Vec::new()),
-            Some(Answer::Failed(_)) => return Vec::new(),
-        }]
+        self.items.splice(0..0, row);
     }
 
     /// The core's answer to `question`, unless the text moved on since. The outcome of an Enter that waited for it is for
@@ -171,23 +168,42 @@ impl Palette {
             return None;
         }
         let selected = self.selected().map(|item| item.id.clone());
-        let at = self.selected;
-        let held = self.clone.held.take();
-        if let Answer::Failed(why) = &answer
-            && (held.is_some() || matches!(self.mode, Mode::Text(Step::AddProject)))
-        {
+        let held = std::mem::take(&mut self.clone.held);
+        if held && let Err(why) = &answer {
             self.error = Some(why.clone());
         }
         self.clone.answer = Some(answer);
         self.clone_rows();
         self.refresh();
-        match selected {
-            // The same row, whatever it reads now.
-            Some(id) if id.starts_with(ROW) && self.offers_clone() => self.selected = at,
-            Some(id) => self.select(&id),
-            None => {}
+        // A completion he moved to stays selected; the row above it only reads otherwise now.
+        if let Some(id) = selected {
+            self.select(&id);
         }
-        (held.is_some() && self.offers_clone()).then(|| self.enter())
+        (held && self.offers_clone()).then(|| self.enter())
+    }
+
+    /// Whether Backspace leaves the folder step: there is nothing left to delete.
+    pub fn is_emptied(&self) -> bool {
+        self.query.is_empty() && matches!(self.mode, Mode::Text(Step::CloneTo { .. }))
+    }
+
+    /// Escape in the folder step: the address again, as it was typed.
+    pub(super) fn back_to_address(&mut self) -> Option<Outcome> {
+        let Mode::Text(Step::CloneTo { address, .. }) = &self.mode else {
+            return None;
+        };
+        let address = address.clone();
+        Some(self.go_to(Step::AddProject, address))
+    }
+
+    fn go_to(&mut self, step: Step, text: String) -> Outcome {
+        self.mode = Mode::Text(step);
+        self.query.clone_from(&text);
+        self.error = None;
+        self.items.clear();
+        self.retype_clone();
+        self.refresh();
+        Outcome::Fill(text)
     }
 
     /// Enter while the text is an address or the folder for one; `None` leaves it to the step.
@@ -203,40 +219,47 @@ impl Palette {
             let why = match (step, parse(&self.query), &self.clone.answer) {
                 (Step::AddProject, Parsed::Path, _) => return None,
                 (Step::AddProject, Parsed::Refused(why), _) => Some(why.message().to_owned()),
-                (_, _, Some(Answer::Failed(why))) => Some(why.clone()),
+                (_, _, Some(Err(why))) => Some(why.clone()),
                 _ => None,
             };
             self.error = why.or(self.error.take());
             return Some(Outcome::Stay);
         };
-        if id == OLDER {
-            return Some(Outcome::Stay);
-        }
-        let Some(Answer::Planned(plan)) = &self.clone.answer else {
-            let at = self.selected;
-            self.clone.held = [HERE, ELSEWHERE].into_iter().find(|row| *row == id);
-            self.clone_rows();
-            self.refresh();
-            self.selected = at;
-            return Some(Outcome::Stay);
-        };
-        let Planned {
-            address, name, path, ..
-        } = plan.clone();
-        Some(match id.as_ref() {
-            ADD => Outcome::Clone(Cloning::Add { path }),
-            HERE => Outcome::Clone(Cloning::Clone { address, name, path }),
-            _ => {
-                let shown = plan.shown.clone();
-                self.mode = Mode::Text(Step::CloneTo { address, name });
-                self.query.clone_from(&shown);
-                self.error = None;
-                self.items.clear();
-                self.retype_clone();
-                self.refresh();
-                Outcome::Fill(shown)
+        match (id.as_ref(), &self.clone.answer) {
+            (OLDER, _) => Some(Outcome::Stay),
+            (CHOOSE, _) => {
+                let Parsed::Address(address) = parse(&self.query) else {
+                    return Some(Outcome::Stay);
+                };
+                let step = Step::CloneTo {
+                    address: self.query.trim().to_owned(),
+                    name: address.name,
+                };
+                Some(self.go_to(step, String::new()))
             }
-        })
+            (_, Some(Ok(plan))) => {
+                let Planned {
+                    address, name, path, ..
+                } = plan.clone();
+                let folder = self.query.trim().to_owned();
+                Some(Outcome::Clone(if plan.exists {
+                    Cloning::Add { path }
+                } else {
+                    Cloning::Clone {
+                        address,
+                        name,
+                        folder,
+                        path,
+                    }
+                }))
+            }
+            _ => {
+                self.clone.held = true;
+                self.clone_rows();
+                self.refresh();
+                Some(Outcome::Stay)
+            }
+        }
     }
 }
 

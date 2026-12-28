@@ -6,6 +6,7 @@ pub mod block;
 pub mod changes;
 pub mod code;
 pub mod comments;
+pub mod compare;
 pub mod doc;
 pub mod find;
 pub mod goes;

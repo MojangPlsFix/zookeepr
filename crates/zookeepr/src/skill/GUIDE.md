@@ -74,8 +74,8 @@ More commands:
     zookeepr changes note-done ID         mark a note of the user's done once you have dealt with it
     zookeepr changes note-edit ID TEXT  |  changes note-remove ID      your own notes only
     zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
-    zookeepr project clone ADDRESS [PATH]    clone a Git repository and add it; waits until it is done. Without a PATH it goes
-                                          beside the project added last. `project clone-cancel OP` stops one (`status` lists it)
+    zookeepr project clone ADDRESS [PATH]    clone a Git repository and add it; waits until it is done. Without a PATH into the
+                                          current folder, as git does. `project clone-cancel OP` stops one (`status` lists it)
     zookeepr project move P PLACE  |  project remove P [--force]
     zookeepr env add user@server [--name N]      add a server and connect it; `user@server:2222` for a port;
                                           Linux, or a Windows PC where the app runs on Windows

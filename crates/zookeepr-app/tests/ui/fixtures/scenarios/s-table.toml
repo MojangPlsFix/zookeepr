@@ -1,0 +1,21 @@
+# docs/ui/FIXTURES.md `s-table`: a CSV file of a German spreadsheet as a table.
+id = "s-table"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+id = "w_ui_mockups"
+fields = { files = "gallery", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.tree.row:data"
+
+[[step]]
+click = "files.tree.row:data/orders.csv"

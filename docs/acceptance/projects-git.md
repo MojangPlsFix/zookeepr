@@ -402,9 +402,9 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-PROJ-38 · Where a clone goes
-- **Statement:** Without a path, `project.clone_plan` and `project.clone` take the folder that holds the project added last, whatever its place in the list, else the home folder. The clone is named as git names it, spaces and umlauts included. When something is there, a checkout of the same repository (over whichever protocol) is `exists` and only added (`cloned: false`); an empty folder is filled; for anything else it is the next free name (`zoo-2`). A path that was given is taken as it is or refused (`path_exists`). The finished clone, an empty repository too, is added as `project add` adds it.
+- **Statement:** Nothing is suggested. `project.clone_plan` answers for the folder the user chose: one that is there gets the repository in it, under the name git gives it, spaces and umlauts included, an empty folder too; one that is not there is the repository's own. A checkout of the same repository (over whichever protocol), as the folder or in it, is `exists` and only added (`cloned: false`); where anything else is it is the next free name (`zoo-2`). `project.clone` takes its path as it is, not there or empty, or refuses it (`path_exists`, `detail: "folder"` as for every fault of the folder); with `into` the path is the folder around it. What comes into the folder while git runs is left alone and ends the clone. The finished clone, an empty repository too, is added as `project add` adds it.
 - **Verify:** integration · unit
-- **Test:** `crates/zookeepr/tests/project_clone.rs::{a_repository_is_cloned_beside_the_project_added_last, an_empty_repository_is_a_project_too, a_folder_that_was_there_is_filled_or_left_alone}`; `crates/zookeepr/src/clone/target.rs`
+- **Test:** `crates/zookeepr/tests/project_clone.rs::{a_repository_goes_into_the_folder_that_is_chosen, a_command_without_a_folder_clones_into_its_own, a_folder_that_was_there_is_filled_or_left_alone}`; `crates/zookeepr/src/clone/target.rs`, `crates/zookeepr/src/clone/sys_tests.rs`
 - **Source:** user 2026-12-28
 - **Milestone:** M5
 

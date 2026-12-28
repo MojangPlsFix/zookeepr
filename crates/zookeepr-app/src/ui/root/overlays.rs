@@ -8,6 +8,7 @@ use super::{RootEvent, RootView};
 use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
 use crate::ui::skills::SkillsEvent;
+use crate::vm::clone::Failed;
 use crate::vm::closed_tabs;
 use crate::vm::conn_state::not_connected;
 use crate::vm::errors::Command as ErrorsCommand;
@@ -159,13 +160,18 @@ impl RootView {
         }
     }
 
-    pub(super) fn open_palette(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_palette(&mut self, mut palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
         self.chooser = None;
         self.menu_env = None;
         self.menu_project = None;
         self.files.set_menu(None);
         self.start_prompt = None;
         self.search = None;
+        if let (Mode::Text(Step::AddProject), Some(s)) = (palette.mode(), &self.session)
+            && let Some(help) = s.env().cannot_clone()
+        {
+            palette.cannot_clone(help);
+        }
         // Over nothing it slides in; a step replacing an open palette stays put.
         let fresh = self.palette.is_none();
         let view = cx.new(|cx| {
@@ -295,10 +301,22 @@ impl RootView {
 
     /// Opens the add-project step (`Add project ›`, paths completed through `fs.complete`).
     pub(super) fn open_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The address of a clone that failed, selected: typing replaces it.
-        let again = self.session.as_mut().and_then(|s| s.envs[s.selected].address_again());
-        let text = again.unwrap_or_default();
-        self.open_text(Palette::text(Step::AddProject, &text), true, window, cx);
+        let again = self
+            .session
+            .as_mut()
+            .and_then(|s| s.envs[s.selected].failed_to_repeat());
+        // What was entered for a clone that failed, selected: typing replaces it.
+        let step = match again {
+            Some(Failed {
+                address,
+                name,
+                folder: Some(folder),
+                ..
+            }) => Palette::clone_to(&address, &name, &folder),
+            Some(failed) => Palette::text(Step::AddProject, &failed.address),
+            None => Palette::text(Step::AddProject, ""),
+        };
+        self.open_text(step, true, window, cx);
         // Nothing typed yet: the environment's home folders are the first rows.
         if let Some(view) = &self.palette {
             view.update(cx, |view, cx| view.request_completion(cx));

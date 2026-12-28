@@ -231,6 +231,7 @@ fn new_state() -> UiState {
             },
         )]),
         last_new_tab_kind: Some("codex".into()),
+        command_told: vec!["wsl:Ubuntu".into()],
         updates: serde_json::from_value(serde_json::json!({
             "offer": {"version": "0.1.0-alpha.4", "in_short": ["Tabs."]},
             "seen": "0.1.0-alpha.3",
@@ -429,7 +430,7 @@ fn recovery_from_bak_and_quarantine() {
 
 #[test]
 fn newer_or_unreadable_files_block_saving() {
-    for (primary, bak) in [(Some("{\"version\":5}"), None), (None, Some("{\"version\":9}"))] {
+    for (primary, bak) in [(Some("{\"version\":6}"), None), (None, Some("{\"version\":9}"))] {
         let fs = Fs::default();
         if let Some(p) = primary {
             fs.put(FILE_NAME, p.as_bytes());
@@ -476,7 +477,7 @@ fn quarantine_gives_up_after_1000_names() {
 #[test]
 fn parse_verdicts_and_defaults() {
     assert_eq!(parse(b"{\"version\":1}"), Kind::Ok(UiState::default()));
-    assert_eq!(parse::<UiState>(b"{\"version\":5}"), Kind::TooNew(5));
+    assert_eq!(parse::<UiState>(b"{\"version\":6}"), Kind::TooNew(6));
     assert_eq!(parse::<UiState>(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
     for bad in [
         &b"{}"[..],
@@ -885,7 +886,9 @@ fn a_forgotten_environment_is_gone_from_the_state() {
     for env in ["ssh:a", "ssh:b"] {
         state.record_worktree(env, "p_00000001", "w_00000001");
     }
+    state.command_told = vec!["ssh:a".into(), "ssh:b".into()];
     state.forget_env("ssh:b");
+    assert_eq!(state.command_told, ["ssh:a"], "a server added again is told again");
     assert_eq!(state.env_order, ["ssh:a", "native"]);
     assert_eq!(state.selected_env.as_deref(), Some("ssh:a"), "another one was selected");
     assert!(state.env_selection("ssh:a").is_some() && state.env_selection("ssh:b").is_none());

@@ -124,6 +124,8 @@ struct Registry {
     ends: Ends,
     /// Safe mode (M3.A9): set by a crash-loop start, cleared by `core.resume_all`.
     safe_mode: bool,
+    /// [`Live::command_hidden`].
+    command_hidden: bool,
     /// The sessions that are not there yet (`ipc::resumer`), for the `core` banner; `resuming` is `pending` too.
     waiting: Waiting,
     /// The lists being built ([`Hub::reply_list`]).
@@ -168,6 +170,7 @@ impl Registry {
             app_attached: self.has_role(Role::App),
             keeper_connected: self.has_role(Role::Keepalive),
             safe_mode: self.safe_mode,
+            command_hidden: self.command_hidden,
             logout_ends: self.logout_ends(),
             ..self.gate.live()
         }
@@ -607,6 +610,11 @@ impl Hub {
     /// Enters or leaves safe mode; every later `welcome`, `core.status` and `core` banner says so.
     pub(crate) fn set_safe_mode(&self, on: bool) {
         self.lock().safe_mode = on;
+    }
+
+    /// Every later `welcome`, `core.status` and `core` banner says it.
+    pub(crate) fn set_command_hidden(&self) {
+        self.lock().command_hidden = true;
     }
 
     /// Arms the resume schedule's next deadline (ms on the daemon clock) on the timer thread, or cancels it.

@@ -130,8 +130,8 @@ pub enum ProjectCmd {
     Clone {
         /// https://…, ssh://…, git@host:owner/repo or github.com/owner/repo, without a password or token.
         address: String,
-        /// The folder it becomes, or with a `/` at the end the one it goes into. Without it: beside the project added last,
-        /// else in the home folder.
+        /// The folder it becomes, not there yet or empty. Without it a folder of the repository's name in the current one, as
+        /// `git clone` does.
         path: Option<String>,
         /// Show the project in the app.
         #[arg(long)]
@@ -639,15 +639,17 @@ fn project(cmd: ProjectCmd, cwd: &Path) -> Plan {
             }),
         ),
         ProjectCmd::Clone { address, path, focus } => {
-            let path = path.map(|typed| {
-                let mut path = absolute(cwd, &typed);
-                let parent = typed.ends_with(std::path::is_separator);
-                if parent && !path.ends_with(std::path::is_separator) {
-                    path.push(std::path::MAIN_SEPARATOR);
-                }
-                path
-            });
-            wire(PROJECT_CLONE, to_value(&CloneStart { address, path, focus }))
+            let into = path.is_none();
+            let path = absolute(cwd, path.as_deref().unwrap_or("."));
+            wire(
+                PROJECT_CLONE,
+                to_value(&CloneStart {
+                    address,
+                    path,
+                    into,
+                    focus,
+                }),
+            )
         }
         ProjectCmd::CloneCancel { op } => wire(PROJECT_CLONE_CANCEL, json!({"op": op})),
         ProjectCmd::List => wire(PROJECT_LIST, json!({})),

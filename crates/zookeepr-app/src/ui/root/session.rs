@@ -375,6 +375,7 @@ impl RootView {
                 let _ = this.update_in(cx, |this, window, cx| this.refresh_phase(window, cx));
             })
         });
+        self.tell_command(cx);
         cx.notify();
     }
 

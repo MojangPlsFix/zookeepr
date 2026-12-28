@@ -11,20 +11,27 @@ pub const CANCEL: &str = "Cancel";
 /// `copy.notice_clone_lost`.
 const LOST: &str = "The core ended while it cloned {name}.";
 
-/// A clone that made no project: its address goes back into the add step.
+/// A clone that made no project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failed {
     pub address: String,
+    /// The repository's.
+    pub name: String,
+    /// What was typed for its folder, when that is what the fault is about: the address is fine then.
+    pub folder: Option<String>,
     /// The core's sentence.
     pub message: String,
 }
 
 impl Failed {
     /// The core that cloned `name` is gone.
-    pub fn lost(address: String, name: &str) -> Failed {
+    pub fn lost(address: String, name: String) -> Failed {
+        let message = LOST.replace("{name}", &name);
         Failed {
             address,
-            message: LOST.replace("{name}", name),
+            name,
+            folder: None,
+            message,
         }
     }
 

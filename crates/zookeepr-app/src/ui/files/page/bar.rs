@@ -18,7 +18,6 @@ use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, Hairlines as _};
 use crate::vm::a11y::{self, activates};
 use crate::vm::files::comments::send_label;
-use crate::vm::files::state::shown::Look;
 use crate::vm::files::state::{Files, Page};
 use crate::vm::files::tree;
 use crate::vm::files::view::CodeView;
@@ -94,7 +93,7 @@ impl FilesPage {
                     off: false,
                 };
                 let look = files.kind().map(|_| {
-                    let code = files.look() == Look::Code;
+                    let code = files.shows_code();
                     let tip = if code { TIP_RENDERED } else { TIP_CODE };
                     let chord = self.chords[4].map_or_else(|| LOOK_KEY.to_uppercase(), |chord| chord.to_string());
                     let look = Tool {

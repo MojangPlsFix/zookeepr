@@ -35,6 +35,8 @@ pub const COMMAND_PLACEHOLDER: &str = "Type a command";
 pub const ADD_PROJECT_PATH: &str = "Add project ›";
 /// `copy.palette_add_project_placeholder`.
 pub const ADD_PROJECT_PLACEHOLDER: &str = "Folder or Git address";
+/// `copy.palette_clone_to_placeholder`.
+pub const CLONE_TO_PLACEHOLDER: &str = "Folder";
 /// `copy.palette_new_worktree_path`.
 pub const NEW_WORKTREE_PATH: &str = "New worktree ›";
 /// `copy.branch_placeholder`.
@@ -53,7 +55,7 @@ pub const MOVE_GROUP_PLACEHOLDER: &str = "Move to group";
 pub enum Step {
     /// `Add project ›`: a path, completed through `fs.complete` (rows from [`Palette::set_items`]).
     AddProject,
-    /// `Add project › <name> ›`: the folder to clone the address to, completed as in the step before.
+    /// `Clone <name> to ›`: the folder the repository of the address goes into, completed as in the step before.
     CloneTo { address: String, name: String },
     /// `Rename tab ›` over this tab (AC-TABS-23).
     RenameTab(String),
@@ -92,7 +94,7 @@ impl Mode {
         let Mode::Text(step) = self else { return None };
         Some(match step {
             Step::AddProject => Cow::Borrowed(ADD_PROJECT_PATH),
-            Step::CloneTo { name, .. } => Cow::Owned(format!("{ADD_PROJECT_PATH} {name} ›")),
+            Step::CloneTo { name, .. } => Cow::Owned(format!("Clone {name} to ›")),
             Step::RenameTab(_) => Cow::Borrowed(crate::vm::tabs::RENAME_TAB_PATH),
             Step::NewWorktree(_) => Cow::Borrowed(NEW_WORKTREE_PATH),
             Step::From(_, branch) => Cow::Owned(format!("{NEW_WORKTREE_PATH} {branch} › from ›")),
@@ -111,6 +113,7 @@ impl Mode {
             Mode::Closed => Cow::Borrowed("Reopen closed tab"),
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
             Mode::Text(Step::AddProject) => Cow::Borrowed(ADD_PROJECT_PLACEHOLDER),
+            Mode::Text(Step::CloneTo { .. }) => Cow::Borrowed(CLONE_TO_PLACEHOLDER),
             Mode::Text(_) => Cow::Borrowed(""),
         }
     }
@@ -193,9 +196,14 @@ impl Palette {
 
     /// The add-project step reopened after `project.add` refused `path` with `message`.
     pub fn failed(path: &str, message: &str) -> Palette {
-        let mut palette = Palette::text(Step::AddProject, path);
-        palette.error = Some(message.to_owned());
-        palette
+        Palette::text(Step::AddProject, path).refused(message)
+    }
+
+    /// The step with `message` under its field.
+    #[must_use]
+    pub fn refused(mut self, message: &str) -> Palette {
+        self.error = Some(message.to_owned());
+        self
     }
 
     /// A confirmation step: `accept` runs `action`, Cancel closes.
@@ -435,14 +443,15 @@ impl Palette {
     }
 
     /// ↑/↓ move, Enter runs the selected row (Cancel closes; a path completion fills the field; `from…` opens
-    /// the ref step) or submits a text step's text, Escape closes (AC-PAL-11).
+    /// the ref step) or submits a text step's text, Escape closes (AC-PAL-11), or goes back
+    /// from the folder of a clone to its address.
     pub fn handle(&mut self, key: PaletteKey) -> Outcome {
         match key {
             PaletteKey::Up | PaletteKey::Down => {
                 self.move_selection(key == PaletteKey::Down);
                 Outcome::Stay
             }
-            PaletteKey::Escape => Outcome::Close,
+            PaletteKey::Escape => self.back_to_address().unwrap_or(Outcome::Close),
             PaletteKey::Enter => self.enter(),
         }
     }

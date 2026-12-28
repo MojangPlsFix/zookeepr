@@ -38,11 +38,13 @@ use crate::vm::keymap::Chord;
 use crate::vm::metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep};
 
 mod bar;
+mod compare;
 mod heads;
 mod instead;
 mod papers;
 mod parts;
 mod reading;
+mod table;
 mod talk;
 
 use talk::Lining;
@@ -241,10 +243,12 @@ impl FilesPage {
 
     /// The selected code; `None` without a selection.
     pub fn selection(&self, cx: &App) -> Option<String> {
-        if self.look(cx) == Look::Text {
-            return self.hub.read(cx).files().shown.text.copy();
+        match self.look(cx) {
+            Look::Text => self.hub.read(cx).files().shown.text.copy(),
+            Look::Table => self.hub.read(cx).files().shown.table.copy(),
+            Look::Pages => None,
+            Look::Code | Look::Drawing => self.hub.read(cx).files().view()?.copy().filter(|text| !text.is_empty()),
         }
-        self.hub.read(cx).files().view()?.copy().filter(|text| !text.is_empty())
     }
 
     /// Copies the selected code; false without one.
@@ -264,11 +268,11 @@ impl FilesPage {
 
     /// Up or down by `pages` views.
     pub fn page_by(&self, pages: f32, cx: &mut Context<Self>) {
-        if self.look(cx) == Look::Text {
-            return self.read_on(pages, cx);
-        }
-        if self.has_pages(cx) {
-            return self.leaf(pages, cx);
+        match self.look(cx) {
+            Look::Text => return self.read_on(pages, cx),
+            Look::Table => return self.page_table(pages, cx),
+            Look::Pages => return self.leaf(pages, cx),
+            Look::Code | Look::Drawing => {}
         }
         self.view(cx, |view| {
             let m = view.metrics();
@@ -278,11 +282,11 @@ impl FilesPage {
     }
 
     pub fn to_end(&self, end: bool, cx: &mut Context<Self>) {
-        if self.look(cx) == Look::Text {
-            return self.text(cx, |text| text.scroll_to(if end { f64::MAX } else { 0.0 }));
-        }
-        if self.has_pages(cx) {
-            return self.pages(cx, |pages| pages.scroll_to(if end { f64::MAX } else { 0.0 }));
+        match self.look(cx) {
+            Look::Text => return self.text(cx, |text| text.scroll_to(if end { f64::MAX } else { 0.0 })),
+            Look::Table => return self.table_to_end(end, cx),
+            Look::Pages => return self.pages(cx, |pages| pages.scroll_to(if end { f64::MAX } else { 0.0 })),
+            Look::Code | Look::Drawing => {}
         }
         self.view(cx, |view| view.scroll_to(if end { f64::MAX } else { 0.0 }));
     }
@@ -355,7 +359,7 @@ impl FilesPage {
             "space" => self.page_by(if m.shift { -1.0 } else { 1.0 }, cx),
             "home" => self.to_end(false, cx),
             "end" => self.to_end(true, cx),
-            LOOK_KEY if !m.shift && self.hub.read(cx).files().kind().is_some() => self.turn_look(cx),
+            LOOK_KEY if !m.shift && self.hub.read(cx).files().turns() => self.turn_look(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -384,7 +388,7 @@ impl FilesPage {
 
     /// The line of file `path` under the pointer, else the first in sight.
     pub fn line_of(&self, path: &str, cx: &App) -> Option<u32> {
-        if self.look(cx) == Look::Text {
+        if matches!(self.look(cx), Look::Text | Look::Table) {
             return Some(self.text_line(cx));
         }
         let view = self.hub.read(cx).files().view()?;
@@ -482,6 +486,7 @@ impl FilesPage {
             Look::Text => this.read_text((width, height), &cell, moved, window, cx),
             Look::Drawing => this.drawing((width, height), window, cx),
             Look::Pages => this.papers((width, height), moved, window, cx),
+            Look::Table => this.table((width, height), &m, moved, window, cx),
         };
         let Some((over, open)) = self.loose_box(instead.is_some(), height, &m, window, cx) else {
             return instead.unwrap_or_else(|| body(self, height, window, cx));
@@ -530,6 +535,7 @@ impl FilesPage {
             });
         });
         self.measure_comments(m, window, cx);
+        self.measure_compared(if m.split { 2.0 * m.column } else { m.column }, window, cx);
         let cx = &*cx;
         let files = self.hub.read(cx).files();
         let Some(view) = files.view() else {

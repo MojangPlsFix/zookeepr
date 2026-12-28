@@ -3,9 +3,9 @@
 use std::fs;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::files::{Against, ChangeGroup};
+use zookeepr_proto::files::{Against, ChangeGroup, ChangesFile, FileContent};
 
-use super::{Range, base, parse, unknown_against};
+use super::{Range, base, parse, unknown_against, wrong_group};
 use crate::files;
 use crate::git::view::View;
 
@@ -38,6 +38,63 @@ impl Sides {
     pub fn commit(&self) -> Option<&str> {
         self.range.commit.as_deref()
     }
+}
+
+/// The bytes of `path` at `rev`, as a file is shown; one too large for that is not read.
+fn blob_content(view: &View<'_>, rev: &str, path: &str) -> Result<FileContent, ErrorBody> {
+    let spec = format!("{rev}:{path}");
+    let out = view.git(&["cat-file", "-s", &spec])?;
+    let size = out.stdout.trim().parse::<u64>().ok().filter(|_| out.code == Some(0));
+    let Some(size) = size else { return Err(no_file(path)) };
+    if size > files::MAX_PICTURE as u64 {
+        return Ok(FileContent::Binary { size });
+    }
+    let request = view
+        .request(view.root, &[], &["cat-file", "blob", &spec])?
+        .keep_bytes()
+        .max_output(files::MAX_PICTURE);
+    let out = view.call("cat-file", request)?;
+    if out.code != Some(0) {
+        return Err(no_file(path));
+    }
+    Ok(files::content(out.bytes, size))
+}
+
+/// One side of a changed file, byte for byte, so that a picture stays one.
+///
+/// # Errors
+/// `bad_request` for a path out of the worktree or a group the comparison has not, `path_not_found` when that side has no
+/// such file; git's.
+pub fn file(view: &View<'_>, params: &ChangesFile) -> Result<FileContent, ErrorBody> {
+    let (group, path) = (params.file.group, params.file.path.as_str());
+    crate::files::path::below(cfg!(windows), path)?;
+    if (group == ChangeGroup::Branch) != matches!(params.against, Against::Branch(_)) {
+        return Err(wrong_group());
+    }
+    let range = Sides::of(view, group, &params.against)?.range;
+    if !params.old {
+        return match group {
+            ChangeGroup::Staged => blob_content(view, ":0", path),
+            // Not through a link that leads out of the worktree: git compared the link, not what is behind it.
+            ChangeGroup::Unstaged | ChangeGroup::Branch => files::read_own(view.root, path),
+        };
+    }
+    let (listing, _) = view.read(&range.command(&["--no-color", "--raw", "-z"], &[]))?;
+    let records = parse::records(&listing).raw;
+    let unmerged = records
+        .iter()
+        .any(|record| record.path == path && record.status == parse::UNMERGED);
+    let old_path = records
+        .iter()
+        .find(|record| record.path == path)
+        .and_then(|record| record.old_path);
+    let rev = match range.commit.as_deref() {
+        Some(commit) => commit,
+        // A conflicted file has no one version in the index: against the last commit, as its diff is.
+        None if unmerged => "HEAD",
+        None => ":0",
+    };
+    blob_content(view, rev, old_path.unwrap_or(path))
 }
 
 fn no_file(path: &str) -> ErrorBody {

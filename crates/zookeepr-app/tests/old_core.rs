@@ -11,7 +11,6 @@ use serde_json::Value;
 use zookeepr_app::conn::env::{EnvConn, EnvSpec, Update};
 use zookeepr_app::conn::{Inbox, Launch};
 use zookeepr_app::vm::files::ask::{Ask, Call};
-use zookeepr_app::vm::palette::Answer;
 use zookeepr_proto::clone::{ClonePlan, PROJECT_CLONE};
 use zookeepr_proto::frame::SizeMsg;
 use zookeepr_proto::msg::Settings;
@@ -101,14 +100,15 @@ fn this_app_works_on_the_released_core() {
         app.conn.admits() && app.conn.terminals.iter().any(|info| info.id.as_str() == t)
     });
     // An address in the add step: this app asks a core that does not list clones nothing, and says what helps.
+    let help = app.conn.cannot_clone();
+    let older = help.as_ref().is_some_and(|help| help.contains("Restart core"));
+    let features = &app.conn.welcome.as_ref().unwrap().features;
+    assert_eq!(older, !features.iter().any(|f| f == PROJECT_CLONE), "{help:?}");
     let question = ClonePlan {
         address: "https://github.com/ada/zoo".to_owned(),
-        path: None,
+        path: "~".to_owned(),
     };
-    let answer = app.conn.plan_clone(&question);
-    let older = matches!(&answer, Some(Answer::Older(help)) if help.contains("Restart core"));
-    let features = &app.conn.welcome.as_ref().unwrap().features;
-    assert_eq!(older, !features.iter().any(|f| f == PROJECT_CLONE), "{answer:?}");
+    assert_eq!(app.conn.plan_clone(&question).is_err(), older);
 
     app.conn.show(Some(&t), (80, 24));
     app.until("the attach", |app| app.conn.stream_of(&t).is_some());

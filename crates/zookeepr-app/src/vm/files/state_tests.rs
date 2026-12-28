@@ -28,6 +28,7 @@ fn status(checked_at_ms: u64, working: bool) -> Status {
         counts: None,
         working,
         comments: false,
+        versions: false,
     }
 }
 

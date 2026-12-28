@@ -14,6 +14,7 @@ use super::block::{Key, reason};
 use super::changes::{self, ChangeList};
 use super::code::Dress;
 use super::comments::{Comments, Message};
+use super::compare::Of;
 use super::doc::Doc;
 use super::find::Find;
 use super::pace::{Heard, IDLE_POLL_MS, Topic};
@@ -24,6 +25,7 @@ use super::view::{CodeView, Taken};
 pub mod paper;
 pub mod shown;
 mod talk;
+mod versions;
 
 /// The two sides of the sidebar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +65,8 @@ pub struct Status {
     pub focused: bool,
     /// The core keeps comments.
     pub comments: bool,
+    /// The core gives the old and new side of a changed file.
+    pub versions: bool,
 }
 
 /// A list asked no longer ago than that is as good as the core's first look, if both count the same files.
@@ -108,8 +112,8 @@ pub struct Files {
     pub shown: shown::Shown,
     /// A PDF.
     paper: paper::Paper,
-    /// The pictures of its text that are on their way.
-    pictures: HashSet<String>,
+    /// The pictures of the page that are on their way.
+    pictures: HashSet<Of>,
     reading: Topic,
     /// The line to go to once the file is here.
     line: Option<u32>,
@@ -231,14 +235,14 @@ impl Files {
     /// The view in the tab.
     pub fn view(&self) -> Option<&CodeView> {
         match self.page.as_ref()? {
-            Page::File(_) => Some(&self.file),
+            Page::File(_) => Some(self.file_view()),
             Page::Changes => Some(&self.changes),
         }
     }
 
     pub fn view_mut(&mut self) -> Option<&mut CodeView> {
         match self.page.as_ref()? {
-            Page::File(_) => Some(&mut self.file),
+            Page::File(_) => Some(self.file_view_mut()),
             Page::Changes => Some(&mut self.changes),
         }
     }
@@ -336,6 +340,7 @@ impl Files {
         if !before.comments && status.comments {
             self.want_comments(now);
         }
+        self.sync_shows();
         if before.git != status.git {
             self.listed = None;
             if !status.git && self.page == Some(Page::Changes) {
@@ -546,6 +551,7 @@ impl Files {
                     Err(why) => self.changes.compared(files, ask.serial, Vec::new(), Some(&why)),
                     Ok(_) => {}
                 }
+                self.renew(files);
                 self.pump();
             }
             (Call::Read(path), reply) => {
@@ -554,11 +560,9 @@ impl Files {
                 };
                 self.picture = None;
                 match reply {
-                    Ok(Reply::Read(Content::Text(doc))) => {
-                        self.file.read(Ok(doc));
-                        if let Some(line) = self.line.take() {
-                            self.file.show_line(line);
-                        }
+                    Ok(Reply::Read(Content::Text(doc))) => self.text_read(path, doc, None),
+                    Ok(Reply::Read(Content::Coloured { raw, clean, dress })) => {
+                        self.text_read(path, raw, Some((clean, *dress)));
                     }
                     Ok(Reply::Read(Content::Picture(data))) => {
                         self.file.read(Err(String::new()));
@@ -707,7 +711,7 @@ impl Files {
         self.file.show_file(path);
         self.line = line;
         if let Some(line) = line.filter(|_| self.file.blocks.first().is_some_and(|block| block.doc.is_some())) {
-            self.file.show_line(line);
+            self.show_file_line(line);
         }
         self.want_file(now);
     }
@@ -768,6 +772,7 @@ impl Files {
             self.base = Some(base.clone());
         }
         self.of.against = against;
+        self.shown.comparison += 1;
         self.switched = true;
         self.listing.replace();
         self.listed = None;

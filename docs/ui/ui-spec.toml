@@ -246,6 +246,18 @@ between = 16.0
 full = 1.5                  # px of a point at 100 %, where there is room: A4 is 893 wide
 paper = "#ffffff"           # a page, until it is drawn too
 
+[metrics.compare]
+# A changed picture among the changes (agent, 2026-12-28): the old one and the new one.
+beside_min = 520            # the narrowest page with the two side by side
+height_max = 320            # a picture is drawn no higher
+waiting = 96                # the room of one that is still to come
+
+[metrics.table]
+# A CSV or TSV file as a table (agent, 2026-12-28): in the terminal's font, at its zoom.
+cell_x = 12                 # around the text of a cell
+row_extra = 6               # a row is higher than a line of code by this
+width_max = 40              # a column is no wider, in characters
+
 [metrics.markdown]
 # A Markdown file on the page of the files (agent, 2026-12-28), at 100 %: all of it goes along with the size of the terminal's text.
 text = 14
@@ -964,8 +976,10 @@ notice_dismiss = "Dismiss"                             # PROPOSED: term.notice a
 reveal_windows = "Open in Explorer"                    # PROPOSED: worktree.reveal and the leftover notice on Windows (explorer.exe; WSL paths via the wslpath -w mapping)
 reveal_linux = "Open folder"                           # PROPOSED: the same on Linux (xdg-open)
 palette_add_project_placeholder = "Folder or Git address"   # user 2026-12-28
-palette_clone_elsewhere = "Clone to another folder…"   # user 2026-12-28; the row before it reads "Clone to {path}" or "Add {path}"
-palette_clone_pending = "Looking for a free folder…"   # agent, 2026-12-28: end text after an Enter that came first
+palette_clone_choose = "Clone {name}…"                 # user 2026-12-28: the row of an address; it goes on to the folder
+palette_clone_path = "Clone {name} to ›"               # user 2026-12-28: that step's path; its first row reads "Clone to {path}" or "Add {path}"
+palette_clone_to_placeholder = "Folder"                # agent, 2026-12-28
+palette_clone_pending = "Looking at the folder…"       # agent, 2026-12-28: end text after an Enter that came before the core's answer
 palette_clone_older = "The core there cannot clone yet"   # agent, 2026-12-28 (AC-STATE-33)
 palette_clone_restart = "Click “Restart core” above the terminal, then add the address again."
 palette_clone_update = "It is older than this window. Update zookeepr there, or clone in a terminal and add the folder."
@@ -1046,6 +1060,7 @@ server_return = "After a restart of the server its agents come back once zookeep
 server_logout = ["Programs on {name} end when you disconnect.", "Changing {name} so that its programs keep running…", "On {name} only an administrator may change this. Run {command} there once, then try again.", "Programs on {name} end when you disconnect. zookeepr cannot change that there.", "What is open on {name} now still ends when you disconnect. What you start from now on keeps running."]  # agent, 2026-12-24 (AC-SSH-55): offered, asked, refused with a command, refused, only for what starts later
 server_actions = ["Try now", "Try again", "Remove server", "Keep them running", "Copy command", "Show details", "Show it"]  # agent, 2026-12-24: the buttons of these banners, beside Connect
 network_login = ["zookeepr was started here over the network, so programs cannot use the logins that Windows keeps, such as git's.", "zookeepr was started here over the network, so programs cannot use the logins that Windows keeps, such as git's. Update zookeepr to restart it here.", "zookeepr on {name} was started over the network, so programs there cannot use the logins that Windows keeps, such as git's."]  # agent, 2026-12-27 (AC-SSH-100): the hint of "Windows PCs as servers"
+command_hidden = "To use zookeepr in other terminals on {name}, add ~/.local/bin to the PATH in your shell's settings."  # agent, 2026-12-28 (AC-WSL-62): a notice, once for each distro and server
 network_login_actions = ["Restart it here", "Got it"]  # agent, 2026-12-27: the first only on this computer
 confirm_title_restart_here = "Restart zookeepr here?"  # agent, 2026-12-27: its body is that of confirm_title_quit
 confirm_action_restart_here = "Restart"        # agent, 2026-12-27

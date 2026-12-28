@@ -1,5 +1,6 @@
 //! Environment facts: once-per-start probe (home, shell, login PATH, automount root; M1.W6).
 
+pub mod command;
 pub mod probe;
 pub mod shell_integration;
 pub mod sys;

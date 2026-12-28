@@ -5,6 +5,7 @@
 pub mod about;
 pub mod actions;
 pub mod agents;
+pub mod animation;
 pub mod ask_dialog;
 pub mod clock;
 pub mod close_confirm;

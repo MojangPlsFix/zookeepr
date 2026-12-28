@@ -1,6 +1,7 @@
 //! What stands in the code's place: a picture, or a line that says why there is none.
 
 use super::*;
+use crate::ui::animation;
 
 impl FilesPage {
     /// [`FilesPage::said`], where a note about a file stands: a whole sentence of git's may be longer than one line.
@@ -39,10 +40,14 @@ impl FilesPage {
                     return None;
                 }
                 let shown = picture.map(|picture| {
-                    let picture = img(picture.clone())
-                        .max_w_full()
-                        .max_h_full()
-                        .object_fit(ObjectFit::ScaleDown);
+                    let picture = match hub.moving_picture() {
+                        Some(moving) => animation::element(moving).into_any_element(),
+                        None => img(picture.clone())
+                            .max_w_full()
+                            .max_h_full()
+                            .object_fit(ObjectFit::ScaleDown)
+                            .into_any_element(),
+                    };
                     ui_id(picture, "page.picture")
                 });
                 let frame = div()

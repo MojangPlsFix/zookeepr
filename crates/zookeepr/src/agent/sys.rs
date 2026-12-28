@@ -188,6 +188,11 @@ impl Agents {
         }
     }
 
+    /// The login shell's `PATH`, waited for; none where the instance is isolated or the shell gave none.
+    pub fn users_path(&self) -> Option<&str> {
+        self.probe.as_deref().filter(|_| self.fence.is_open())?.login_path()
+    }
+
     /// The `PATH` a new Windows terminal gets, unless the instance is isolated.
     pub fn terminal_path(&self) -> Option<String> {
         let fresh = self.fence.is_open().then(pty::base_env)?;

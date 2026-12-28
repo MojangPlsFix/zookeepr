@@ -1,6 +1,7 @@
 //! What stands between the lines of the code: the headers of the files, gaps, notes and comments.
 
 use super::*;
+use crate::vm::files::compare::Picture;
 
 impl FilesPage {
     /// The header of file `at`, `y` below the view's top.
@@ -62,6 +63,27 @@ impl FilesPage {
                 }));
             ui_id(button, id)
         });
+        let svg = matches!(&block.key, Key::File(id) if Picture::of(&id.path) == Some(Picture::Svg));
+        let look = (svg && self.hub.read(cx).files().turns()).then(|| {
+            let code = self.hub.read(cx).files().shows_code();
+            let label = if code { "Show picture" } else { "Show lines" };
+            let id = format!("{id}.look");
+            let button = div()
+                .id(SharedString::from(id.clone()))
+                .role(Role::Button)
+                .aria_label(label)
+                .size(px(look::TOOL))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(theme::FILL_SELECTED))
+                .when(code, |d| d.bg(theme::FILL_SELECTED))
+                .child(icon(Icon::Code, look::ICON_SMALL, theme::MUTED))
+                .tooltip(move |_, cx| tooltip(label, cx))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.turn_look(cx)));
+            ui_id(button, id)
+        });
         let menu = matches!(block.key, Key::File(_)).then(|| block.path().to_owned());
         let header = div()
             .id(SharedString::from(id.clone()))
@@ -86,6 +108,7 @@ impl FilesPage {
             .children(folder.map(|folder| name(folder.into()).font(ui_font(400)).text_color(theme::MUTED)))
             .child(div().flex_1())
             .children(counts(lines, zoom))
+            .children(look)
             .children(stage)
             .hairlines(theme::Sides::BOTTOM, theme::LINE, window)
             .when_some(menu, |d, path| {
@@ -151,6 +174,10 @@ impl FilesPage {
                     Row::Remark(of) => {
                         let remark = &block.remarks[of as usize];
                         notes.extend(self.comment(files, remark, y, m, window, cx));
+                    }
+                    Row::Pictures => {
+                        let width = if m.split { 2.0 * m.column } else { m.column };
+                        notes.push(self.compared(block, y, width, view.metrics().note, cx));
                     }
                     Row::Line(_) | Row::Both(..) => {}
                 }
