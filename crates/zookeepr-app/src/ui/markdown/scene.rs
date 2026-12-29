@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{Bounds, Pixels, RenderImage, Rgba, SharedString};
 
 use super::line::Line;
-use crate::vm::markdown::view::Pos;
+use crate::vm::markdown::view::{Hit, Pos};
 
 /// A picture the page wants, as the text names it.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,12 +79,20 @@ pub struct Scene {
     pub(super) links: Vec<Vec<(std::ops::Range<u32>, u32)>>,
     /// What of the text of each block is selected.
     pub(super) selected: Vec<Option<std::ops::Range<usize>>>,
+    /// What of it reads as what is looked for, and what of that he went to; what stands behind it.
+    pub(super) found: Vec<Marks>,
+    /// The place he went to, in sight or not.
+    pub(super) gone: Option<Pos>,
+    pub(super) mark: Option<Rgba>,
     /// The pictures in sight, with how wide each is drawn once that is known.
     pub wanted: Vec<(Named, Option<f32>)>,
     /// How wide the text is.
     pub width: f32,
     pub(super) ready: usize,
 }
+
+/// The bytes of a block that were found, and those he went to.
+pub(super) type Marks = (Vec<std::ops::Range<usize>>, Option<std::ops::Range<usize>>);
 
 /// What is under a point.
 #[derive(Clone, Debug, PartialEq)]
@@ -186,6 +194,21 @@ impl Scene {
         let at = self.blocks.partition_point(|(_, top, _)| *top <= y).checked_sub(1)?;
         let wide = self.blocks[at].2.wide?;
         Some((wide.first, wide.most))
+    }
+
+    /// How the code or table with `hit` is to be scrolled for that to be in sight: its first block, by how much, and the most it
+    /// can be; `None` when it is.
+    pub(super) fn aside(&self, (pos, end): Hit) -> Option<(usize, f32, f32)> {
+        let (_, _, laid) = self.blocks.iter().find(|(at, ..)| *at == pos.block)?;
+        let wide = laid.wide?;
+        let range = pos.byte..end;
+        let place = laid.lines.iter().find_map(|line| line.boxes(&range).first().copied())?;
+        let (from, to) = (
+            f32::from(place.left()) - wide.left,
+            f32::from(place.right()) - wide.left,
+        );
+        let middle = (wide.from + wide.to) / 2.0;
+        (from < wide.from || to > wide.to).then_some((wide.first, from - middle, wide.most))
     }
 
     /// All of them in sight.

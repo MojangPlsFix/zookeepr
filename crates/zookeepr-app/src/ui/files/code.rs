@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, ContentMask, Font, Hsla, Pixels, Point, ShapedLine, SharedString, TextAlign, TextRun, Window, fill,
-    point, px, size,
+    App, BorderStyle, Bounds, ContentMask, Font, Hsla, Pixels, Point, ShapedLine, SharedString, TextAlign, TextRun,
+    Window, fill, outline, point, px, size,
 };
 use zookeepr_proto::files::LineKind;
 
@@ -15,7 +15,7 @@ use crate::ui::fonts::{mono_text_font, ui_font};
 use crate::ui::theme;
 use crate::vm::drawn::Drawn;
 use crate::vm::files::code::Dress;
-use crate::vm::files::doc::{Doc, Row, Side};
+use crate::vm::files::doc::{Doc, Found, Row, Side};
 use crate::vm::files::view::CodeView;
 use crate::vm::metrics::CellMetrics;
 
@@ -95,6 +95,9 @@ pub struct Piece {
     pub line: u32,
     /// The bytes that are selected.
     pub selected: Option<Range<usize>>,
+    /// The bytes that read as what the find line looks for, and the ones he went to.
+    pub found: Vec<Range<usize>>,
+    pub gone: Option<Range<usize>>,
     /// Of the change the user went to.
     pub current: bool,
     /// A comment is being written on it.
@@ -111,7 +114,11 @@ pub fn pieces(view: &CodeView, marked: impl Fn(usize, usize, Side) -> bool) -> V
         for row in seen.rows {
             let y = seen.y + block.top(row, view.metrics());
             let mut push = |line: u32, side: Side| {
+                let (hits, gone) = view.hits(seen.block, line);
+                let bytes = |hit: &Found| hit.from as usize..hit.to as usize;
                 pieces.push(Piece {
+                    found: hits.iter().map(bytes).collect(),
+                    gone: gone.map(|hit| bytes(&hits[hit])),
                     y,
                     side,
                     doc: Arc::clone(doc),
@@ -264,6 +271,9 @@ pub fn paint(pieces: &[Piece], bounds: Bounds<Pixels>, left: f32, m: &Measure, w
             for words in piece.dress.iter().flat_map(|dress| dress.words(piece.line)) {
                 window.paint_quad(fill(stretch(words.start as usize..words.end as usize), word));
             }
+            for found in &piece.found {
+                window.paint_quad(fill(stretch(found.clone()), theme::INPUT_SELECTION));
+            }
             if let Some(selected) = piece.selected.clone() {
                 let mut quad = stretch(selected.clone());
                 // An empty line in the middle of a selection shows that it is in it.
@@ -273,6 +283,9 @@ pub fn paint(pieces: &[Piece], bounds: Bounds<Pixels>, left: f32, m: &Measure, w
                 window.paint_quad(fill(quad, theme::INPUT_SELECTION));
             }
             draw(&code, start, height, window, cx);
+            if let Some(gone) = piece.gone.clone() {
+                window.paint_quad(outline(stretch(gone), theme::FG_STRONG, BorderStyle::Solid));
+            }
             if line.no_newline && line.kind != LineKind::Same {
                 let runs = [run(NO_NEWLINE.len(), &ui_font(400), theme::MUTED)];
                 let told = shape(NO_NEWLINE.to_owned(), &runs, look::SMALL_TEXT, window);

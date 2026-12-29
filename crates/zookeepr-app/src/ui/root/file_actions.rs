@@ -1,7 +1,7 @@
 //! The actions on the files and changes of the worktree: those of the page, of the sidebar and of a file's menu.
 
 use gpui::{ClipboardItem, Context, Window};
-use zookeepr_proto::files::{Against, ChangeGroup, ChangeKind};
+use zookeepr_proto::files::{Against, ChangeGroup, ChangeId, ChangeKind};
 
 use super::status::{tab_harness, tab_status};
 use super::{RootView, Session};
@@ -10,6 +10,7 @@ use crate::ui::files::hub::Hub;
 use crate::ui::files::page;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::{changes, tree};
+use crate::vm::find::{self, EDIT_FIND};
 use crate::vm::old_branch;
 use crate::vm::palette::{Group, Mode, Palette, PaletteItem};
 use crate::vm::projects::tab_worktree;
@@ -22,6 +23,8 @@ const FIND: &str = "files.find";
 pub(super) const EDIT_COPY: &str = "edit.copy";
 const SHOW_CHANGES: &str = "changes.show";
 const BASE: &str = crate::ui::files::changes_rows::CHOOSE_BASE;
+const SEEN: &str = "change.seen";
+const FOLD: &str = "change.fold";
 const STAGE: &str = "changes.stage";
 const UNSTAGE: &str = "changes.unstage";
 const STAGE_PART: &str = "changes.stage_part";
@@ -36,6 +39,8 @@ const GIVE: &str = "file.give";
 /// The menu of a file, in the registry's order.
 const MENU: &[&str] = &[
     SHOW,
+    SEEN,
+    FOLD,
     STAGE,
     UNSTAGE,
     GIVE,
@@ -86,6 +91,7 @@ impl RootView {
             (EDIT_COPY, _) => {
                 page.update(cx, |page, cx| page.copy(cx));
             }
+            (EDIT_FIND, _) => page.update(cx, |page, cx| page.open_find(window, cx)),
             // The tab has no name of its own and no place among the others.
             (super::TAB_RENAME | super::TAB_MOVE_LEFT | super::TAB_MOVE_RIGHT, _) => {}
             (_, Some(ScrollStep::PageUp)) => page.update(cx, |page, cx| page.page_by(-1.0, cx)),
@@ -125,6 +131,27 @@ impl RootView {
         }
     }
 
+    /// The change that is ticked or folded: that of the open menu, else the one he reads, else the one the cursor of the
+    /// sidebar is on.
+    fn change_target(&self, cx: &gpui::App) -> Option<ChangeId> {
+        let files = self.files.hub.read(cx).files();
+        let read = || self.files.page.read(cx).change_read(cx).filter(|_| self.files.shown);
+        let cursor = || match files.list.cursor()? {
+            changes::Key::File(id) => (self.files_side(cx) == Side::Changes).then(|| id.clone()),
+            _ => None,
+        };
+        let Some(menu) = &self.files.menu else {
+            return match self.files.shown {
+                true => read(),
+                false => cursor().filter(|_| self.files_open(cx)),
+            };
+        };
+        // Its path may stand in two groups: the row the menu is of has the cursor.
+        let of_menu = |id: &ChangeId| id.path == *menu;
+        let any = || files.list.files().iter().map(changes::id).find(of_menu);
+        cursor().filter(of_menu).or_else(|| read().filter(of_menu)).or_else(any)
+    }
+
     /// Whether `path` stands in `group` of what is not committed, and not in conflict.
     fn in_group(&self, path: &str, group: ChangeGroup, cx: &gpui::App) -> bool {
         let files = self.files.hub.read(cx).files();
@@ -150,6 +177,9 @@ impl RootView {
                 let changes = self.files.shown && hub.files().page() == Some(&Page::Changes);
                 changes && !hub.files().changes.chosen(id == STAGE_PART, false).is_empty()
             }
+            SEEN => hub.files().can_tick() && self.change_target(cx).is_some(),
+            // What folds is on the page.
+            FOLD => self.files.shown && hub.files().page() == Some(&Page::Changes) && self.change_target(cx).is_some(),
             STAGE => target().is_some_and(|path| self.in_group(&path, ChangeGroup::Unstaged, cx)),
             UNSTAGE => target().is_some_and(|path| self.in_group(&path, ChangeGroup::Staged, cx)),
             SHOW => target().is_some_and(|path| {
@@ -209,6 +239,16 @@ impl RootView {
             page::LOOK => {
                 self.ui.files.code = self.files.hub.update(cx, Hub::turn_look);
                 self.changed(cx);
+            }
+            SEEN | FOLD => {
+                if let Some(of) = self.change_target(cx) {
+                    self.files.hub.update(cx, |hub, cx| {
+                        hub.act(cx, |files, now| match id {
+                            SEEN => files.turn_tick(&of, now),
+                            _ => files.turn_fold(&of),
+                        });
+                    });
+                }
             }
             STAGE_PART | UNSTAGE_PART => {
                 self.files
@@ -293,6 +333,18 @@ impl RootView {
         Some((place.env.clone(), join(worktree.path.as_str(), relative)))
     }
 
+    /// The file `path` of the current worktree was dropped on the terminal of tab `tab`: its whole path is typed there, as a
+    /// dropped file's is. Both are on one machine, so it is that path in a distro and on a server too.
+    pub(super) fn file_dropped(&mut self, tab: &str, path: &str, cx: &mut Context<Self>) {
+        let Some((env, whole)) = self.whole_path(path, cx) else {
+            return;
+        };
+        let here = self.session.as_ref().filter(|s| s.env().spec.id == env);
+        if let Some(view) = here.and_then(|s| s.mirrors.view(tab)) {
+            view.update(cx, |view, cx| view.paste_sent_files(&[whole], cx));
+        }
+    }
+
     /// The sidebar opens or closes; the focus stays.
     pub(super) fn toggle_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.files.room.is_none() || self.files.hub.read(cx).place().is_none() {
@@ -338,7 +390,10 @@ impl RootView {
 
     pub(super) fn name_switches(&self, items: &mut [PaletteItem], cx: &gpui::App) {
         let files = self.files.hub.read(cx).files();
+        let of = self.change_target(cx);
         crate::ui::actions::name_switches(items, &|id| match id {
+            SEEN => of.as_ref().is_some_and(|of| files.changes.is_seen(of)),
+            FOLD => of.as_ref().is_some_and(|of| files.changes.is_folded(of)),
             super::SIDEBAR_TOGGLE => self.panel_shown(),
             super::tab_menu::TAB_PIN => self.pin_target(cx).is_some_and(|target| target.pinned),
             TOGGLE => self.files_open(cx),
@@ -354,6 +409,16 @@ impl RootView {
             // Without a choice it goes there at once.
             item.title = format!("Give file to {}", crate::ui::files::plain(agent)).into();
             item.keywords = Some("agent".into());
+        }
+        if self.files_page_shown()
+            && let Some(item) = items.iter_mut().find(|item| item.id == EDIT_FIND)
+        {
+            item.title = match files.page() {
+                Some(Page::Changes) => find::IN_CHANGES,
+                _ => find::IN_FILE,
+            }
+            .into();
+            item.keywords = Some(find::PLACEHOLDER.into());
         }
         let texts = self
             .file_target(cx)

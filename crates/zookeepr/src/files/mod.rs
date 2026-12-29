@@ -13,7 +13,9 @@ use std::time::UNIX_EPOCH;
 
 use zookeepr_proto::base64;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::files::{EntryKind, FileContent, FileEntries, FileEntry, FilePart, FilesPart, FoundFiles};
+use zookeepr_proto::files::{
+    EntryKind, FOUND_MAX, FileContent, FileEntries, FileEntry, FilePart, FilesPart, FoundFiles,
+};
 
 use crate::git::view::{View, succeeded};
 use crate::ipc::platform;
@@ -28,8 +30,6 @@ pub const MAX_TEXT: usize = 2 * 1024 * 1024;
 pub const MAX_PICTURE: usize = 6 * 1024 * 1024;
 /// The bytes of one part ([`part`]).
 pub const MAX_PART: usize = 4 * 1024 * 1024;
-/// The most paths [`find`] answers.
-pub const MAX_FOUND: usize = 100;
 /// The most entries a walk without git looks at.
 const MAX_WALKED: usize = 20_000;
 /// git's list of names, for [`find`].
@@ -381,7 +381,7 @@ pub fn find(root: &str, text: &str, view: Option<&View<'_>>) -> Result<FoundFile
     let paths = rank::rank(paths.into_iter(), &typed)
         .into_iter()
         .filter(|path| !path.ends_with('/') && fs::symlink_metadata(base.join(path)).is_ok_and(|meta| !meta.is_dir()))
-        .take(MAX_FOUND)
+        .take(FOUND_MAX)
         .map(str::to_owned)
         .collect();
     Ok(FoundFiles { paths, partial })

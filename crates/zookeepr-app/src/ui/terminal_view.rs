@@ -26,10 +26,10 @@
 use std::{cell::RefCell, future::poll_fn, rc::Rc, task::Poll, time::Instant};
 
 use gpui::{
-    App, Bounds, Context, ElementInputHandler, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
-    ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
+    App, Bounds, Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton as GpuiButton, ParentElement as _, Pixels,
+    Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
+    prelude::FluentBuilder as _,
 };
 use zookeepr_vt::{
     Error, Hooks, Terminal,
@@ -779,10 +779,8 @@ impl Render for TerminalView {
                 }
             }))
             .when(self.opens_link(), |d| d.cursor_pointer())
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                window.focus(&this.focus, cx);
-                this.drop_paths(paths, cx);
-            }))
+            .on_drop(cx.listener(Self::drop_external))
+            .on_drop(cx.listener(Self::drop_file))
             .child(
                 canvas(
                     |_, _, _| {},

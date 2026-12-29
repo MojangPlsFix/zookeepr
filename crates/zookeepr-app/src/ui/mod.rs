@@ -7,6 +7,7 @@ pub mod actions;
 pub mod agents;
 pub mod animation;
 pub mod ask_dialog;
+pub mod check_box;
 pub mod clock;
 pub mod close_confirm;
 pub mod config_watch;
@@ -15,6 +16,7 @@ pub mod env_chooser;
 pub mod errors;
 pub mod file_manager;
 pub mod files;
+pub mod find_line;
 #[cfg(feature = "ui-test")]
 pub mod fixture;
 pub mod fonts;

@@ -3718,6 +3718,34 @@ He picked these from pictures; what is not marked is by the agent. Amends D28 (b
 - **File names are links** **[user]**, only what exists. The core looks, as it knows the shell's folder and is where the files are; the app asks when the pointer rests on a text (60 ms) or `Ctrl` is held. Only files of the
   terminal's worktree, as the file page shows no others; a path that leads out of it, a UNC path among them, is refused before any disk is touched, so that no output makes a computer sign in elsewhere.
 - **A right click on a link** **[user]** opens a menu as every menu of the app is, a palette: open, copy. Beside a link it still does nothing; copy and paste by right click stay out.
+## Small things for the files (user, 2026-12-29)
+
+Seven of the 44 he picked in a page of pictures. The words after each name are those he saw there; the rest is by the agent.
+
+- **Search starts with the selected text** **[user]**: "Mark a word, press Ctrl+F, done". In the terminal and on the page. What goes over lines is no text to look for, so the line keeps the one it
+  had, and pressed again while he is in it, it changes nothing. In a terminal the chord stays `Ctrl+Shift+F`: `Ctrl+F` is the program's there (2026-12-23).
+- **Search in files and changes** **[user]**: "Ctrl+F works there too". One line for both, drawn by the same code, and `Ctrl+Shift+F` opens it on the page as well. It looks through a file, a rendered
+  Markdown text (what is read, not its signs: `**to**tal` is found by `total`), a table's cells, a log in colours and the changes. Unlike the terminal's it goes to the first match from where he reads while
+  he types, as in a browser, and `Enter` goes down, as a file is read. The changes are read whole for it, folded files too, whose match opens them: "no match" is never said of what was not
+  looked at, and a file of which only the beginning is here ends the count in `+`. Lines left out between two changes are not looked through. A file over 2 MB comes cut, so this
+  runs on the window's thread (`docs/perf.md`). Closed, the match he was at is selected.
+  The matches are marked as in the terminal (`colors.input_selection`, the one gone to outlined), not yellow as in the picture he chose from: "make sure we don't get inconsistencies with colors or any ui/ux" **[user]**.
+- **Not in PDFs**: a page is a picture that another process draws, and its words would need a question and an answer of their own there. The notice says it. Pictures have none.
+- **`Find a file` shows the last opened ones first** **[user]**. In the empty field up to five of them stand over the tree with their time, the one on the page left out; the tree stays below, so that a click into the field
+  takes nothing away. Typed, they come first among files that fit *equally* well: `main.rs` stays the first for `main.rs`. The 20 last of each worktree are remembered in `ui.json`; one that cannot be read
+  is forgotten.
+- **It understands `main.rs:42`** **[user]**: "Opens the file right at line 42", also `:42:7` as compilers write it, and `./` before it. The row says `line 42`.
+- **Fold single files** **[user]**: "Huge files fold by themselves". A press on the header or `F`; from 2,000 changed lines on, and by name what a tool writes (lock files, `.min.js`, source maps, code from
+  `protoc` and the like), with the reason in the header. No setting and no `.gitattributes`: a wrong guess costs one press. A folded file is not asked of the core. Its row in the list, a comment in it, a search
+  that finds something in it and the box he writes in open it; one in conflict and one with comments that wait never fold by themselves.
+- **Tick files one has seen** **[user]**: "So you know what is left". A box before the name in the list and in the header, the one a dialog's checkbox has, `X` on both, `2 / 3` over the list and in the page's bar once one is ticked. On the page the key goes on to
+  the next file that is not ticked, so that he reads through with one key; a ticked file is folded and `Next change` passes it.
+- **A tick stands for a content**, the ids git gives both sides, so that it is lost by an edit of as many lines too, and *not* by staging, by a restart or by looking at another comparison; when the file is again what he saw,
+  it is back. The core tells the ids of ticked files with the list (`changes.list` `contents`, one `git hash-object` for all of them, nothing while there is no tick) and with every diff (`content`), so
+  a tick is of the diff he had before him, not of what an agent wrote a moment later. The last 500 of each worktree are in `ui.json` (version 8). A core before alpha 8 has no boxes.
+- **Drag a file from the list into the terminal** **[user]**: "Its path is typed for you". The whole path, quoted as a dropped file's is, never Enter. The list and the terminal are on one machine, so nothing is translated or sent, in a
+  distro and on a server too. From the tree, the search, the files opened last and the changes; a folder as well. While a file's page covers the terminal there is nothing to drop it on.
+- "basially not too much programm interaction. Since for example I can open vs code easily in the terminal anyway" **[user]**: nothing here opens another program.
 ## A harness is one entry, and one that goes leaves nothing (user, 2026-12-29)
 
 "ok so no hardcoded stuff and that is pluggable? so for example. Harness x is now bad person and we remove it, then we can just do that? You know robust Software Architecture", then

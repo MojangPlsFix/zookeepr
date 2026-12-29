@@ -20,7 +20,7 @@ use ChangeKind::{Added, Conflicted, Deleted, Modified, Renamed};
 
 #[track_caller]
 fn list(repo: &Repo, against: &Against) -> Changes {
-    changes::list(&repo.view(), against, false).unwrap()
+    changes::list(&repo.view(), against, false, &[]).unwrap()
 }
 
 #[track_caller]
@@ -87,7 +87,7 @@ fn comparing_writes_no_index() {
     let index = fs::read(repo.path(".git/index")).unwrap();
     for against in [Against::Commit, Against::Branch("main".into())] {
         for ignore_spacing in [false, true] {
-            let found = changes::list(&repo.view(), &against, ignore_spacing).unwrap();
+            let found = changes::list(&repo.view(), &against, ignore_spacing, &[]).unwrap();
             assert_eq!(rows(&found.files)[0].1, "real", "{against:?}");
             assert_eq!(found.files.len(), 1, "{against:?} {:?}", rows(&found.files));
         }
@@ -231,7 +231,7 @@ fn spacing_can_be_left_out() {
     repo.write("spaced", "a b\n");
     repo.write("mixed", "a    b\nd\n");
     repo.write("ends", "x\r\n");
-    let files = changes::list(&repo.view(), &Against::Commit, true).unwrap().files;
+    let files = changes::list(&repo.view(), &Against::Commit, true, &[]).unwrap().files;
     assert_eq!(
         rows(&files),
         [
@@ -279,7 +279,7 @@ fn against_a_branch_that_moved_on() {
             .any(|row| row.1 == "theirs" && row.2 == Deleted)
     );
     for bad in ["nothing", "--all", "-h"] {
-        let err = changes::list(&repo.view(), &Against::Branch(bad.into()), false).unwrap_err();
+        let err = changes::list(&repo.view(), &Against::Branch(bad.into()), false, &[]).unwrap_err();
         assert_eq!(err.code, ErrorCode::BadRequest, "{bad}: {}", err.message);
     }
 }
@@ -484,6 +484,77 @@ fn staging_moves_between_the_index_and_nothing_else() {
         let err = changes::stage(&repo.view(), &paths(&[bad]), true).unwrap_err();
         assert_eq!(err.code, ErrorCode::BadRequest, "{bad}");
     }
+}
+
+/// A tick in the app stands for the content a file had: the diff and the list tell the same one, staging changes nothing of
+/// it, and every edit does.
+#[test]
+fn a_content_is_the_same_until_the_file_is_edited() {
+    let repo = Repo::with(&[("m", "a\n"), ("gone", "a\n"), ("run", "a\n"), ("other", "a\n")]);
+    repo.git(&["branch", "base"]);
+    repo.write("m", "b\n");
+    repo.write("new", "n\n");
+    repo.write("other", "c\n");
+    fs::remove_file(repo.path("gone")).unwrap();
+    let paths = ["gone", "m", "new"];
+    let told: Vec<String> = paths.map(str::to_owned).to_vec();
+    let listed = |against: Against| {
+        let files = changes::list(&repo.view(), &against, false, &told).unwrap().files;
+        let other = files.iter().find(|c| c.path == "other").expect("listed");
+        assert_eq!(other.content, None, "nobody asked for it");
+        let contents = files.into_iter().filter(|c| c.path != "other");
+        contents
+            .map(|c| (c.path, c.content.expect("a content")))
+            .collect::<Vec<_>>()
+    };
+    let shown = |against: Against, group| {
+        let files = diff_of(&repo, against, &paths.map(|path| (group, path)));
+        let contents = files.into_iter().map(|d| (d.id.path, d.content.expect("a content")));
+        contents.collect::<Vec<_>>()
+    };
+    let seen = listed(Against::Commit);
+    assert_eq!(seen.len(), 3);
+    assert_eq!(shown(Against::Commit, Unstaged), seen);
+    let base = || Against::Branch("base".into());
+    assert_eq!(listed(base()), seen, "from the same commit it is the same change");
+    assert_eq!(shown(base(), Branch), seen);
+
+    repo.git(&["add", "-A", "--", "m", "new", "gone"]);
+    assert_eq!(listed(Against::Commit), seen, "staged");
+    assert_eq!(shown(Against::Commit, Staged), seen);
+
+    repo.write("m", "B\n");
+    repo.write("new", "N\n");
+    let edited = listed(base());
+    assert_eq!(edited[0], seen[0]);
+    assert!(
+        edited[1] != seen[1] && edited[2] != seen[2],
+        "as many lines, others: {edited:?}"
+    );
+    repo.write("m", "b\n");
+    assert_eq!(listed(base())[1], seen[1], "as he saw it");
+}
+
+/// An unmerged file has one content in the list and in its diff, for all the sides git names.
+#[test]
+fn an_unmerged_file_has_one_content() {
+    let repo = Repo::with(&[("f", "a\n")]);
+    repo.git(&["checkout", "-qb", "other"]);
+    repo.write("f", "theirs\n");
+    repo.git(&["commit", "-qam", "theirs"]);
+    repo.git(&["checkout", "-q", "-"]);
+    repo.write("f", "ours\n");
+    repo.git(&["commit", "-qam", "ours"]);
+    assert!(!repo.try_git(&["merge", "-q", "other"]));
+    let files = changes::list(&repo.view(), &Against::Commit, false, &["f".into()])
+        .unwrap()
+        .files;
+    assert_eq!(files[0].kind, Conflicted);
+    assert!(files[0].content.is_some());
+    assert_eq!(
+        diff_of(&repo, Against::Commit, &[(Unstaged, "f")])[0].content,
+        files[0].content
+    );
 }
 
 #[test]

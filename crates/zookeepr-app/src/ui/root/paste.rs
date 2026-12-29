@@ -95,6 +95,7 @@ impl RootView {
             TerminalEvent::PasteRefused(text) => {
                 self.open_dialog(paste::confirm_dialog(tab, text.clone()), window, cx);
             }
+            TerminalEvent::DropFile(path) => self.file_dropped(tab, path, cx),
             TerminalEvent::Refused(text) => self.paste_notice(NoticeKind::Error, text.clone(), cx),
             TerminalEvent::PasteImage(image) => {
                 let target = self.session.as_ref().and_then(|s| s.mirrors.target(tab));

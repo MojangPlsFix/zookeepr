@@ -7,10 +7,11 @@
 
 use std::rc::Rc;
 
-use gpui::{ClipboardEntry, ClipboardItem, Context, ExternalPaths, ImageFormat as GpuiFormat};
+use gpui::{ClipboardEntry, ClipboardItem, Context, ExternalPaths, ImageFormat as GpuiFormat, Window};
 use zookeepr_vt::input::{self, BRACKETED_PASTE, PasteError};
 
 use super::{TerminalEvent, TerminalView, report};
+use crate::ui::files::DraggedFile;
 use crate::vm::input_hold::HeldInput;
 use crate::vm::paste::{self, Clip, ImageFormat, ImageRoute, PasteKind, PasteTarget, ShellKind};
 
@@ -127,6 +128,17 @@ impl TerminalView {
             return;
         }
         self.paste(cx);
+    }
+
+    pub(super) fn drop_external(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.drop_paths(paths, cx);
+    }
+
+    /// A file of the sidebar, which is on the terminal's machine: the host knows its whole path there.
+    pub(super) fn drop_file(&mut self, file: &DraggedFile, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        cx.emit(TerminalEvent::DropFile(file.path.clone()));
     }
 
     /// Copied files, or files dropped on the terminal (GPUI's external drop): their paths, which a server gets once it has

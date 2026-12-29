@@ -97,6 +97,8 @@ pub struct Look<'a> {
     /// The drawing of the diagram of this number, and what is wrong with its text as it is now.
     pub diagram: &'a dyn Fn(u32) -> (Shown, Option<String>),
     pub ink: fn(Ink) -> Color,
+    /// Behind what is looked for.
+    pub found: Color,
     /// The link under the pointer.
     pub hovered: Option<u32>,
 }
@@ -129,7 +131,16 @@ impl Drawing {
         }
         let mut shaper = block::Shaper::new(&page, view, room, look, &mut self.tables, window);
         let seen = view.lay_out(room, &mut shaper);
-        let scene = shaper.scene(view, seen);
+        let mut scene = shaper.scene(view, seen);
+        // What was found in wide code is scrolled to, to the side too.
+        if let Some(hit) = view.take_aside()
+            && let Some((first, delta, most)) = scene.aside(hit)
+        {
+            view.scroll_left(first, delta, most);
+            let mut shaper = block::Shaper::new(&page, view, room, look, &mut self.tables, window);
+            let seen = view.lay_out(room, &mut shaper);
+            scene = shaper.scene(view, seen);
+        }
         if scene.ready != self.ready {
             self.tables.clear();
             self.ready = scene.ready;

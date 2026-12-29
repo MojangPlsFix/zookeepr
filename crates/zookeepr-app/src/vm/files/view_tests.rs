@@ -160,14 +160,15 @@ fn rows_in_sight_fill_the_view_and_a_header_is_pushed_out() {
 /// Of a large comparison only what is near is asked for, first what is in sight; an answer that was overtaken is dropped.
 #[test]
 fn diffs_are_asked_for_as_they_come_near() {
-    let mut view = three(4_000);
+    // As many as a file has at most that does not fold by itself.
+    let mut view = three(1_999);
     assert_eq!(view.wanted(), Some((vec![id("a")], 3)));
     view.jump(&Key::File(id("b")), None);
     assert_eq!(view.wanted(), Some((vec![id("b"), id("a")], 3)));
     view.asked(&[id("b"), id("a")], 7);
     assert_eq!(view.wanted(), None);
     // The list changed meanwhile: what is on its way is heard and asked for once more.
-    let files = ["a", "b", "c"].map(|path| change(ChangeGroup::Unstaged, path, ChangeKind::Modified, 4_000, 0));
+    let files = ["a", "b", "c"].map(|path| change(ChangeGroup::Unstaged, path, ChangeKind::Modified, 1_999, 0));
     view.show_changes(&list(files.to_vec()));
     assert_eq!(view.wanted(), None);
     view.compared(&[id("b")], 7, vec![doc("b", &text(20))], None);

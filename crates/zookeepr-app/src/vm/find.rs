@@ -21,6 +21,15 @@ const NONE_SCREEN: &str = "Not on this screen";
 pub const TOOLTIP_OLDER: &str = "Older match  Up, Enter";
 pub const TOOLTIP_NEWER: &str = "Newer match  Down, Shift+Enter";
 
+/// `copy.find_in_file`, `copy.find_in_changes`: the line over the page of the files; `copy.tooltip_find_prev` and
+/// `copy.tooltip_find_next`: its buttons.
+pub const IN_FILE: &str = "Find in this file";
+pub const IN_CHANGES: &str = "Find in the changes";
+pub const TOOLTIP_PREV: &str = "Previous match  Up, Shift+Enter";
+pub const TOOLTIP_NEXT: &str = "Next match  Down, Enter";
+/// `copy.find_no_text`: a picture or a PDF is on the page.
+pub const NO_TEXT: &str = "Find does not look into pictures and PDFs";
+
 pub const fn placeholder(full_screen: bool) -> &'static str {
     if full_screen { PLACEHOLDER_SCREEN } else { PLACEHOLDER }
 }
@@ -28,18 +37,33 @@ pub const fn placeholder(full_screen: bool) -> &'static str {
 /// The count at the line's end: `3 of 12` once a step chose a match (1 is the newest), else `12 matches`; `50000+`
 /// when the search stopped at its limit; nothing while a search has found nothing yet.
 pub fn count(found: &Found, full_screen: bool) -> String {
-    let total = match (found.complete, found.reading()) {
-        (false, false) => format!("{}+", found.total),
-        _ => found.total.to_string(),
-    };
-    match (found.total, found.selected) {
-        (0, _) if found.reading() => String::new(),
-        (0, _) if full_screen => NONE_SCREEN.to_owned(),
-        (0, _) => NONE.to_owned(),
-        (_, Some(selected)) => format!("{} of {total}", selected + 1),
-        (1, None) => "1 match".to_owned(),
-        (_, None) => format!("{total} matches"),
+    match (found.total, full_screen) {
+        (0, true) if !found.reading() => NONE_SCREEN.to_owned(),
+        _ => told(found.total, found.selected, found.reading(), !found.complete),
     }
+}
+
+/// The same of any search: `total` were found so far, of which he went to `selected`, counted from 0; it is still `reading`,
+/// or there may be `more` that it does not reach.
+pub fn told(total: usize, selected: Option<usize>, reading: bool, more: bool) -> String {
+    let all = if more && !reading {
+        format!("{total}+")
+    } else {
+        total.to_string()
+    };
+    match (total, selected) {
+        (0, _) if reading => String::new(),
+        (0, _) => NONE.to_owned(),
+        (_, Some(selected)) => format!("{} of {all}", selected + 1),
+        (1, None) if all == "1" => "1 match".to_owned(),
+        (_, None) => format!("{all} matches"),
+    }
+}
+
+/// What the line looks for when it opens with `selected` text: that, unless it goes over lines.
+pub fn begins_with(selected: &str) -> Option<&str> {
+    let text = selected.trim();
+    (!text.is_empty() && !text.contains(['\n', '\r'])).then_some(text)
 }
 
 /// The step a key of the line asks for: Enter and Up go up to older output, where a search from the prompt looks, and
@@ -48,6 +72,15 @@ pub fn step(key: &str, shift: bool, other: bool) -> Option<Toward> {
     match (key, shift, other) {
         ("enter" | "up", false, false) => Some(Toward::Older),
         ("enter", true, false) | ("down", false, false) => Some(Toward::Newer),
+        _ => None,
+    }
+}
+
+/// The same on the page of a file, which is read from its top: Enter and Down go on (true), Shift+Enter and Up back.
+pub fn step_down(key: &str, shift: bool, other: bool) -> Option<bool> {
+    match (key, shift, other) {
+        ("enter" | "down", false, false) => Some(true),
+        ("enter", true, false) | ("up", false, false) => Some(false),
         _ => None,
     }
 }
@@ -110,6 +143,19 @@ mod tests {
     }
 
     #[test]
+    fn a_word_that_is_selected_is_looked_for() {
+        for (selected, want) in [
+            ("timeout", Some("timeout")),
+            ("  a b \n", Some("a b")),
+            ("two\nlines", None),
+            ("two\r\nlines", None),
+            (" \n", None),
+        ] {
+            assert_eq!(begins_with(selected), want, "{selected:?}");
+        }
+    }
+
+    #[test]
     fn enter_and_the_arrows_step_and_their_other_chords_do_not() {
         for (key, shift, other, want) in [
             ("enter", false, false, Some(Toward::Older)),
@@ -124,6 +170,13 @@ mod tests {
             ("a", false, false, None),
         ] {
             assert_eq!(step(key, shift, other), want, "{key} {shift} {other}");
+            // A file goes on downwards, with the same keys.
+            let down = match (key, want) {
+                (_, None) => None,
+                ("enter", _) => Some(!shift),
+                _ => Some(key == "down"),
+            };
+            assert_eq!(step_down(key, shift, other), down, "{key} {shift} {other}");
         }
     }
 

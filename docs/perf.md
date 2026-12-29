@@ -241,6 +241,10 @@ terminal's row of the same run:
 | Changes: 79,000 lines of 100 files in one scroll, moved by the wheel (1280 × 800) | 4.5 / 6.0 / 9.5 | 1.2 | 2,303 |
 | Changes: the same, a whole view further every frame, the diffs and colours arriving meanwhile | 6.0 / 22.8 / 56.6 | 7.9 | — |
 
+**The find line** (2026-12-29, the same box, release build, three other builds beside it) over those 79,000 lines, all read, with a letter more or less of a
+word that every line has, so 79,000 matches: 11.0 ms update + draw at the median of 120 keys, with the raster 38.0; the wheel over the changes took 1.5 and 5.8 in the
+same run. Reading the 100 files for it took 7.3 s there; matches count and can be gone to while they come. With no find line open nothing is looked for.
+
 **Markdown** (2026-12-28, the same box and renderer, release build): `docs/DECISIONS.md`, 364 KB in 1,122 blocks, is read in 3.2 ms on a
 background thread. A view in which every block is new, as at the first look, takes 1.5 ms to lay out and draw. The app holds 25 MB more
 with it open than with a file of one line, 3 of them only after scrolling through all of it, and draws nothing while it rests.

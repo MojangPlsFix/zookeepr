@@ -30,6 +30,8 @@ pub enum TerminalEvent {
     OpenFile { path: String, line: Option<u32> },
     /// A right click on a link.
     LinkMenu(Opens),
+    /// A file of the worktree was dropped here.
+    DropFile(String),
     /// `Ctrl+wheel`: this many terminal zoom steps (positive zooms in); the host owns the level.
     Zoom(i32),
 }

@@ -17,6 +17,7 @@ use crate::vm::files::code::Dress;
 use crate::vm::files::compare::Of;
 use crate::vm::files::goes::Goes;
 use crate::vm::files::reply::Reply;
+use crate::vm::files::state::seen::Kept;
 use crate::vm::files::state::shown::Kind;
 use crate::vm::files::state::{Files, Side, Status};
 use crate::vm::files::view::CodeView;
@@ -40,16 +41,16 @@ pub struct Place {
 pub enum HubEvent {
     /// To be asked of the core of the first, whose answers go to [`Hub::answered`].
     Ask(String, Vec<Ask>),
-    /// The open folders of the current worktree.
-    Folders(Vec<String>),
+    /// What is to be remembered of the files of this worktree over a restart.
+    Keep(Place, Box<Kept>),
     /// A message went to its agent.
     Went,
     /// The user has to be told.
     Say(String),
     /// A link in the file on the page was pressed.
     Follow(Goes),
-    /// A file was opened to be read, or a change in the list was.
-    OpenFile(String),
+    /// A file was opened to be read, at a line when one was named, or a change in the list was.
+    OpenFile(String, Option<u32>),
     OpenChange(ChangeId),
     Side(Side),
     /// The focus goes back to what is beside the sidebar.
@@ -72,7 +73,8 @@ pub struct Hub {
     away: Vec<(Place, Files)>,
     /// The next poll and when it is due.
     poll: Option<(u64, Task<()>)>,
-    folders: Vec<String>,
+    /// What of the current worktree is remembered.
+    kept: Kept,
     picture: Option<Picture>,
     /// A picture is being decoded.
     decoding: bool,
@@ -95,7 +97,7 @@ impl Hub {
             files: Files::default(),
             away: Vec::new(),
             poll: None,
-            folders: Vec::new(),
+            kept: Kept::default(),
             picture: None,
             decoding: false,
             drawn: drawn::Drawn::default(),
@@ -164,11 +166,11 @@ impl Hub {
         elapsed.as_millis() as u64
     }
 
-    /// The current worktree, with the folders `open` when it was not here in this run, and what its core says.
+    /// The current worktree, with what is `kept` of it when it was not here in this run, and what its core says.
     pub fn go(
         &mut self,
         place: Option<Place>,
-        open: impl FnOnce(&Place) -> Vec<String>,
+        kept: impl FnOnce(&Place) -> Kept,
         status: Status,
         live: bool,
         cx: &mut Context<Self>,
@@ -184,12 +186,12 @@ impl Hub {
                 self.away.truncate(AWAY_MAX);
             }
             if let Some(place) = &place {
-                let kept = self.away.iter().position(|(away, _)| away == place);
-                self.files = match kept {
+                let away = self.away.iter().position(|(away, _)| away == place);
+                self.files = match away {
                     Some(at) => self.away.remove(at).1,
-                    None => Files::new(&place.worktree, open(place)),
+                    None => Files::with(&place.worktree, kept(place)),
                 };
-                self.folders = self.files.tree.open().map(str::to_owned).collect();
+                self.kept = self.files.kept();
             }
             self.place = place;
             self.files.set_as_code(&self.drawn.as_code);
@@ -205,7 +207,7 @@ impl Hub {
     pub fn act_on(
         &mut self,
         place: Place,
-        open: impl FnOnce(&Place) -> Vec<String>,
+        kept: impl FnOnce(&Place) -> Kept,
         cx: &mut Context<Self>,
         act: impl FnOnce(&mut Files, u64),
     ) {
@@ -216,7 +218,7 @@ impl Hub {
         let at = self.away.iter().position(|(away, _)| *away == place);
         let (_, mut files) = match at {
             Some(at) => self.away.remove(at),
-            None => (place.clone(), Files::new(&place.worktree, open(&place))),
+            None => (place.clone(), Files::with(&place.worktree, kept(&place))),
         };
         act(&mut files, self.now(cx));
         self.away.insert(0, (place, files));
@@ -355,9 +357,9 @@ impl Hub {
             if !asks.is_empty() {
                 cx.emit(HubEvent::Ask(place.env.clone(), asks));
             }
-            if !self.files.tree.open().eq(self.folders.iter().map(String::as_str)) {
-                self.folders = self.files.tree.open().map(str::to_owned).collect();
-                cx.emit(HubEvent::Folders(self.folders.clone()));
+            if !self.files.keeps(&self.kept) {
+                self.kept = self.files.kept();
+                cx.emit(HubEvent::Keep(place.clone(), Box::new(self.kept.clone())));
             }
         }
         self.arm(cx);

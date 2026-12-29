@@ -178,7 +178,11 @@ impl Driver {
 
     /// A double click at the centre of `id`: the second one comes at the same place, whatever stands there by then.
     pub fn double_click(&mut self, id: &str) -> &mut Self {
-        let (x, y) = self.aim(id);
+        let at = self.aim(id);
+        self.double_click_at(at)
+    }
+
+    pub fn double_click_at(&mut self, (x, y): (f32, f32)) -> &mut Self {
         self.click_at((x, y));
         let (position, button, click_count) = (Point { x: px(x), y: px(y) }, MouseButton::Left, 2);
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
