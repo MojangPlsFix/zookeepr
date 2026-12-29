@@ -101,7 +101,7 @@ flowchart LR
 | Usage readings (token-free) | daemon | `usage.json` | D49 |
 | Display facts (fg/bg/cursor colour, cell px, last grid) | app → daemon | `core.json` | used for query replies while headless |
 | Daemon settings (shell, scrollback, resume, agents, per-provider usage switches) | app → daemon (`core.settings`) | `core.json` | D9, D50 |
-| Environment list, order, hidden envs | app | `config.toml`, `ui.json` | D9, D37 |
+| Environment list (servers, hidden envs; the WSL distros the user added), order | app | `config.toml`; `ui.json` | D9, D37 |
 | Selection, collapse, panel width, window geometry | app | `ui.json` | D9, D52 |
 | Single-instance lock | app | `app.lock` | D9 |
 | Cached per-env snapshot (projects, agent rows, live-agent flag) for stopped distros | app | `envs/native.json`, `envs/wsl-<hash8>.json`, `envs/ssh-<key>.json` | lazy connect, D42 boot rule (D9) |
@@ -112,7 +112,7 @@ flowchart LR
 
 Closing the window destroys the window and GPU resources but leaves `zookeepr-app` running as a tray client connected to daemon events. Open recreates the window; Quit exits the app without stopping cores; Quit and stop all terminals says how many agents and terminals end, stops the cores and exits; the next start resumes what it stopped. The latter is also a palette action. Above them the menu names the agents that need the user, the counts and the usage limits (`vm/tray/menu.rs`; DECISIONS "The tray menu tells what is going on"). Windows uses `Shell_NotifyIconW` through `windows-sys`; Linux implements StatusNotifierItem over D-Bus with `ksni`, assessing its transitive dependency and runtime cost without introducing a second async runtime. If no Linux tray host exists, close quits the app and cores keep running. GPUI must keep its event loop alive with zero windows; M0 S3 gates this and the tray-only private-memory budget (D25a).
 
-`app.start_at_login` defaults to true: register a Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry or Linux `~/.config/autostart/zookeepr.desktop` to launch the app in the background without opening a window. On startup, including login, the app boots only WSL distros whose cached snapshots had live agent terminals, plus the selected environment; daemons never register themselves for autostart. Disabling the setting removes the registration.
+`app.start_at_login` defaults to true: register a Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry or Linux `~/.config/autostart/zookeepr.desktop` to launch the app in the background without opening a window. On startup, including login, the app boots only those of the added WSL distros whose cached snapshots had live agent terminals, plus the selected environment; daemons never register themselves for autostart. Disabling the setting removes the registration.
 
 ### Threading model (D15)
 
@@ -254,9 +254,11 @@ stateDiagram-v2
 
 Discovery (app): registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss\{GUID}` (`DistributionName`, `Version`, `DefaultDistribution`), never boots WSL or triggers the installer; fallback `wsl.exe -l -q` with `WSL_UTF8=1` + UTF-16LE detection; `docker-desktop*` filtered; running state via `wsl.exe -l --running -q` at app start and when the switcher opens, never polled (D37, `research/terminal-core.md §E`).
 
-While the app runs it watches `HKCU\…\Lxss` (a registry change notification; its parent key while WSL was never used) and reads the registrations again after each change (`wsl::watch_app`, `vm/distro_list.rs`): registrations installing or uninstalling (`State` 3 or 4) are not listed; a new one is asked whether it runs like one a config reload shows again, one in its first-run setup (`RunOOBE` 1) once that ends; a gone one is dropped with its lists.
+While the app runs it watches `HKCU\…\Lxss` (a registry change notification; its parent key while WSL was never used) and reads the registrations again after each change (`wsl::watch_app`, `vm/distro_list.rs`): registrations installing or uninstalling (`State` 3 or 4) are not listed; a new one is only offered behind `+`; an added one in its first-run setup (`RunOOBE` 1) is asked whether it runs once that ends; a gone one is dropped with its lists.
 
-Connect sequence for `wsl:<D>`, run only when the distro is already running (`wsl.exe -l --running -q` never boots), the user selects or starts it, or at app start its cached snapshot had live agent terminals (D42):
+A distro is an environment once the user added it, behind `+` or on the settings page (`ui.json` `distros`, by registration GUID; DECISIONS "A distro is added by the user"); of the others only the names are known.
+
+Connect sequence for `wsl:<D>`, one of those the user added, run only when the distro is already running (`wsl.exe -l --running -q` never boots), the user selects or starts it, or at app start its cached snapshot had live agent terminals (D42):
 
 1. Check (D54): `wsl.exe -d D --exec /bin/sh -c '<deploy script>' sh check <root> <ver>-<hash8> <N> <S>` (`CREATE_NO_WINDOW`, 45 s timeout, nothing on stdin), where `N` and `S` are the byte length and SHA-256 of the bundled `linux/zookeepr`, `<bin>` = `<root>/core/<ver>-<hash8>/zookeepr`, `<link>` = `<root>/bin/zookeepr`, `<root>` = `$HOME/.local/share/zookeepr` (or the isolated instance root, below; a relative `<root>` is taken under `$HOME`). It prints `ok` when `<bin>` is a regular executable file of exactly `N` bytes whose SHA-256 is `S` (and then reconciles the link), else `missing` or `corrupt`. Every app start and reconnect runs it: a same-size corrupt binary that still executes is caught, which neither `test -x` nor a `core --version` handshake does. S5 measured ≈ 100 ms per call, of which `sha256sum` of the 5 MB binary is ≈ 5 ms.
 2. On `missing` or `corrupt`, the same script with `deploy` instead of `check` reads exactly `N` bytes from stdin (a second `wsl.exe` call; the deploy part of the script):
@@ -963,10 +965,10 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `group remove <group>` | `[--project P]` | removes folder, not worktrees; members become unassigned | `group_not_found` |
 | `worktree remove <worktree>` | `[--force] [--delete-branch]` | `{removed, terminals_closed, branch, branch_deleted, branch_kept_reason?, warnings:[], leftover_path?}` | `is_main_worktree`, `locked_worktree`, `caller_inside`, `dirty_worktree`, `busy`, `git_failed` |
 | `worktree.hide` (wire only; app "Remove from list", user 2026-12-15) | `{id, hidden=true}` | the `Worktree` record (`hidden`); its terminals end; git and disk untouched | `is_main_worktree`, `worktree_not_found` |
-| `env list` | — | `[Env {id, name, kind:"native"\|"wsl"\|"server", state:"connected"\|"connecting"\|"away"\|"stopped", reason?, address?, shown, order?, icon?, color?}]` in rail order, the hidden ones last. All of `env` is answered by the app (`app.ask`) | `not_available` (no app, or a core on a server) |
-| `env add <address>` | `[--name N] [--timeout S=110]` | the new `Env`, once connected. It stays in the list when it was not | `bad_request`, `needs_user` (sign-in, fingerprint, changed identity), `not_connected`, `timeout` |
+| `env list` | — | `[Env {id, name, kind:"native"\|"wsl"\|"server", state:"connected"\|"connecting"\|"away"\|"stopped", reason?, address?, shown, order?, icon?, color?}]` in rail order, then the hidden ones, then the distros that are not added. All of `env` is answered by the app (`app.ask`) | `not_available` (no app, or a core on a server) |
+| `env add <address>` | `[--name N] [--timeout S=110]` | the new `Env`, once connected. It stays in the list when it was not | `bad_request`, `needs_user` (sign-in, fingerprint, changed identity; `wsl:<distro>`: only the user adds one), `not_connected`, `timeout` |
 | `env edit <env>` | `[--name N] [--icon I] [--color C] [--address A]`, at least one | the `Env`; an empty name and `none` bring the default back | `env_not_found`, `ambiguous`, `bad_request` |
-| `env remove <env>` | `[--uninstall] [--force] [--timeout S=110]` | `{removed, uninstalled}` | `busy` (terminals run there), `not_connected`, `needs_user`, `conflict` |
+| `env remove <env>` | `[--uninstall] [--force] [--timeout S=110]` | `{removed, uninstalled}` | `busy` (terminals run there), `not_connected`, `needs_user`, `conflict`, `caller_inside`; `bad_request` for `--uninstall` of a distro |
 | `env connect <env>` | `[--timeout S=110]` | the `Env`, once connected | as `env add`; `conflict` (hidden) |
 | `env disconnect <env>` / `env hide <env>` | `[--force]` | the `Env` | `busy` (its terminals would end with the connection), `caller_inside` (hiding the caller's own) |
 | `env show <env>` / `env move <env> <order>` | — | the `Env` | `env_not_found` |

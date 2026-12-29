@@ -849,6 +849,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - CSV and TSV as a table whose head stays.
   - Logs with their colours instead of the escape codes.
   - GIFs that move.
+- [x] **A distro is added by the user** (user, 2026-12-29, "so we don't just install ourselves like a worm without askin"): a new installation shows this computer and `+`; DECISIONS "A distro is added by the user".
 - [ ] **An interaction pane** (user, 2026-12-28: "that decision thing we always do could we integrate that maybe into zookeepr itself", then "instead of ask it should be
   like an interaction pane"), after the kinds of files. **Pictures for him first; built only when he likes them.** The proposal he was shown:
   - A third side `Agent` of the sidebar beside Files and Changes, one per terminal, so the terminal stays in sight; larger on a click.
