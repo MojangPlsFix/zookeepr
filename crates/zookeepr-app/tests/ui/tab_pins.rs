@@ -19,8 +19,8 @@ pub(crate) fn wide(home: &Home) -> App {
 
 /// The strip from left to right: ids, the page as [`PAGE`].
 pub(crate) fn strip(app: &mut App) -> Vec<String> {
+    let drawn = app.driver.layout_as_known();
     let tabs = app.read(|r, cx| r.strip_tabs(cx));
-    let drawn = app.driver.layout();
     let ids: Vec<String> = tabs.iter().map(|tab| tab.id.clone()).collect();
     // As drawn: each begins where the one before ends.
     for pair in tabs.windows(2) {

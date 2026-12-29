@@ -628,12 +628,17 @@ impl Driver {
         self.shot(records, icons, None, String::new())
     }
 
-    /// Where the pointer goes for `id`: its centre in a frame drawn now. Nothing runs after that frame, so what a real
-    /// core sends meanwhile cannot move `id` before the pointer gets there.
-    pub(super) fn aim(&mut self, id: &str) -> (f32, f32) {
+    /// [`Driver::layout`] with nothing run after the frame: what the app knows is what is drawn, whatever a real core sends
+    /// meanwhile.
+    pub fn layout_as_known(&mut self) -> Shot {
         self.cx.run_until_parked();
         let (records, icons, _) = self.draw(false);
-        self.shot(records, icons, None, String::new()).bounds_of(id).center()
+        self.shot(records, icons, None, String::new())
+    }
+
+    /// Where the pointer goes for `id`: its centre in a frame drawn now, before anything can move it.
+    pub(super) fn aim(&mut self, id: &str) -> (f32, f32) {
+        self.layout_as_known().bounds_of(id).center()
     }
 
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).

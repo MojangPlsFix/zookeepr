@@ -30,6 +30,7 @@ use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailInput, RailModel, ServerEntry, wsl_env_id};
 use crate::vm::saver::Saver;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
+use crate::vm::trail::Trail;
 use crate::vm::ui_state::{UiState, UiStore};
 use crate::vm::{boot, distro_add, env_chooser, panel as panel_vm};
 
@@ -89,6 +90,7 @@ impl RootView {
             servers: Default::default(),
             app_asks: Default::default(),
             files,
+            trail: Trail::default(),
             held: Cell::new(None),
             settings: None,
             settings_category: None,

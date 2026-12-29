@@ -84,6 +84,8 @@ const AFTER: &[ActionDef] = &[
     def("tab.closed", "Reopen closed tab…", Ctx::Palette),
     def("tab.next", "Next tab", Ctx::Global),
     def("tab.prev", "Previous tab", Ctx::Global),
+    def("nav.back", "Go back", Ctx::Global),
+    def("nav.forward", "Go forward", Ctx::Global),
     def("tab.rename", "Edit tab…", Ctx::Terminal),
     def("tab.copy_path", "Copy path of tab", Ctx::Terminal),
     def("tab.pin", "Pin tab", Ctx::Terminal),

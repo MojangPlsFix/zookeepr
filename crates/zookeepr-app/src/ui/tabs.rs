@@ -42,8 +42,8 @@ use crate::{
         metrics::ZoomStep,
         rail::Tone,
         tabs::{
-            ADD_BUTTON, CAPTION_NAMES, HEIGHT, Hit, ICON_SMALL, Move, Peek, Scroll, Span, StripInput, StripLayout,
-            TITLE_SIZE, TOOLTIP_NEW_TAB, TabRequests, TabStrip, label_width,
+            ADD_BUTTON, CAPTION_NAMES, HEIGHT, Hit, ICON_SMALL, Move, NAV_WIDTH, Peek, Scroll, Span, StripInput,
+            StripLayout, TITLE_SIZE, TOOLTIP_NEW_TAB, TabRequests, TabStrip, label_width,
         },
         zoom_indicator,
     },
@@ -52,12 +52,14 @@ use crate::{
 use crate::vm::tabs::DragEnd;
 pub use crate::vm::tabs::TabsEvent;
 pub use files::FilesStrip;
+pub use nav::{Arrow, Nav};
 use tooltip::{below, peek_tooltip, tab_tooltip};
 pub(crate) use tooltip::{cover, is_covered, link_tooltip, note_tooltip, said_tooltip, tooltip};
 
 mod files;
 mod label;
 mod more;
+mod nav;
 mod signs;
 mod tab;
 mod tooltip;
@@ -171,6 +173,9 @@ pub struct Tabs {
     /// "Files and changes": its tab, which the model has too, and its button with its keyboard focus.
     files: FilesStrip,
     files_focus: FocusHandle,
+    /// Where back and forward lead.
+    nav: Nav,
+    nav_focus: [FocusHandle; 2],
     /// The pointer is on a status glyph or a close button: the tab's own tooltip stays away from theirs.
     over_control: bool,
     /// What the tooltip of a tab shows of its terminal.
@@ -195,6 +200,8 @@ impl Tabs {
             zoom: ZoomStep::DEFAULT,
             zoom_focus: after(cx),
             more_focus: [stop(cx), stop(cx)],
+            nav: Nav::default(),
+            nav_focus: [stop(cx), stop(cx)],
             files: FilesStrip::default(),
             files_focus: after(cx),
             over_control: false,
@@ -437,6 +444,7 @@ impl Render for Tabs {
         let files_button = self.files.button.map(|button| {
             [false, true].map(|numbers| self.files_button(&button, numbers, &self.files_focus, zoom, window, cx))
         });
+        let nav = self.nav(height, window, cx);
         let zoom_label = zoom_text.map(|text| self.zoom_label(&text, height, title_size, window, cx));
         let drag = ui_id(self.caption.region(div().size_full(), chrome), "tabs.drag").into_any_element();
         let caption: Vec<AnyElement> = if chrome.caption_buttons() {
@@ -548,6 +556,7 @@ impl Render for Tabs {
                 .relative()
                 .size_full()
                 .child(place(layout.drag, drag))
+                .child(place(Span { x: 0.0, w: NAV_WIDTH }, nav))
                 .children(add.map(|add| place(layout.add, add)))
                 .children(
                     layout

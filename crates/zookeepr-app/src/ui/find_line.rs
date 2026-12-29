@@ -7,6 +7,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
+use super::button;
 use super::fonts::ui_font;
 use super::icons::icon;
 use super::root::UiZoom;
@@ -75,7 +76,7 @@ pub struct Line<'a> {
 }
 
 /// The button that steps up or down, drawn like the panel head's; off without a match, and no stop then.
-fn button(
+fn step_button(
     line: &Line<'_>,
     up: bool,
     window: &Window,
@@ -87,14 +88,23 @@ fn button(
     };
     let focused = handle.is_focused(window);
     let name = Name::of(tip);
-    let ink = if line.matched { theme::MUTED } else { theme::FAINT };
+    if !line.matched {
+        let off = button::Off {
+            id: id.into(),
+            focus: Some(handle.clone()),
+            sign: glyph,
+            size: (TOOL, TOOL_ICON),
+            label: tip.into(),
+        };
+        return button::off(off, window, move |_, cx| tooltip(tip, cx));
+    }
     let click = step.clone();
-    let button = div()
+    let el = div()
         .id(id)
         .role(Role::Button)
         .aria_label(name.label)
         .when_some(name.chord, |d, keys| d.aria_keyshortcuts(keys.replace(',', "")))
-        .track_focus(&handle.clone().tab_stop(line.matched))
+        .track_focus(&handle.clone().tab_stop(true))
         .relative()
         .flex_none()
         .size(px(TOOL))
@@ -102,27 +112,25 @@ fn button(
         .items_center()
         .justify_center()
         .rounded(px(theme::RADIUS_MAX))
-        .child(icon(glyph, TOOL_ICON, ink))
+        .child(icon(glyph, TOOL_ICON, theme::MUTED))
         .when(focused && window.last_input_was_keyboard(), |d| {
             d.child(theme::focus_ring(window))
         })
         .tooltip(move |_, cx| tooltip(tip, cx))
-        .when(line.matched, |d| {
-            d.hover(|s| s.bg(theme::FILL_HOVER))
-                // Enter and Space act on key down; GPUI's key-up click for them is ignored.
-                .on_click(move |event: &ClickEvent, window, cx| {
-                    if !event.is_keyboard() {
-                        click(up, window, cx);
-                    }
-                })
-                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
-                        cx.stop_propagation();
-                        step(up, window, cx);
-                    }
-                })
+        .hover(|s| s.bg(theme::FILL_HOVER))
+        // Enter and Space act on key down; GPUI's key-up click for them is ignored.
+        .on_click(move |event: &ClickEvent, window, cx| {
+            if !event.is_keyboard() {
+                click(up, window, cx);
+            }
+        })
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
+                cx.stop_propagation();
+                step(up, window, cx);
+            }
         });
-    ui_focus_id(keep_focus(button), id, focused).into_any_element()
+    ui_focus_id(keep_focus(el), id, focused).into_any_element()
 }
 
 /// The line at the top right of what it is over, `top` px below its top and `inset` from its sides: it covers as little of it
@@ -150,7 +158,7 @@ pub fn find_line(
         ..theme::Sides::ALL
     };
     let below = if focused { theme::FG } else { theme::LINE_STRONG };
-    let buttons = [true, false].map(|up| button(line, up, window, step.clone()));
+    let buttons = [true, false].map(|up| step_button(line, up, window, step.clone()));
     let field = div()
         .relative()
         .h(px(zoom.scaled(HEIGHT)))

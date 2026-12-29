@@ -681,6 +681,7 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `tab.close` | `Ctrl+Shift+W` | D12 confirmation rule |
 | `tab.reopen` | `Ctrl+Shift+R` | opens the last closed tab again; `tab.closed` (palette) lists them |
 | `tab.next` / `tab.prev` | `Ctrl+Tab` / `Ctrl+Shift+Tab` | positional, left to right within the worktree, like a browser (D29); no MRU, no second scheme |
+| `nav.back` / `nav.forward` | none; the arrows of the strip, the mouse's side buttons, palette | through the places the user was at, over worktrees and environments (user, 2026-12-29); `Alt+Left` stays the program's |
 | `tab.move_left` / `tab.move_right` | palette; drag in the strip | persisted tab order (daemon) |
 | `worktree.next` / `worktree.prev` | `Ctrl+Shift+]` / `Ctrl+Shift+[` | visible tree order; German `Ctrl+Shift++` / `Ctrl+Shift+Ü` |
 | `worktree.create` | `Ctrl+Shift+N` | palette prompt |
@@ -712,6 +713,7 @@ OLED, true `#000`, 1 px hairlines, no gradients or shadows (D27). The theme, har
 | `input_selection` | `#3a3a3a` | text selection inside inputs |
 | `fg` / `fg_strong` | `#d0d0d0` / `#f0f0f0` | text / current row, active tab, matched characters (weight 600) |
 | `muted` / `faint` | `#8a8a8a` / `#6b6b6b` | meaningful secondary text / icons and stopped states only |
+| `disabled` | `#3a3a3a` | the sign of a button that cannot do anything now |
 | `working` | `#55c7ff` | smoothly spinning arc (one turn/s) |
 | `blocked` | `#ffc044` | blocked glyph and count |
 | `error` | `#ff727c` | error glyph |

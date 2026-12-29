@@ -13,6 +13,7 @@ use zookeepr_proto::model::Style;
 
 use crate::icons::Icon;
 use crate::vm::rail::{Tone, Tooltip};
+use crate::vm::trail::Way;
 
 // Metrics (`ui-spec [metrics.strip]`, `[metrics]`, `[limits]`; logical px at scale 1).
 
@@ -25,6 +26,8 @@ pub const TAB_MAX_WIDTH: f32 = 200.0;
 /// The `+` square.
 pub const ADD_BUTTON: f32 = 32.0;
 pub const CAPTION_BUTTON_WIDTH: f32 = 46.0;
+/// The two arrows at the start, each as large as the `+`.
+pub const NAV_WIDTH: f32 = 2.0 * ADD_BUTTON;
 pub const CAPTION_BUTTON_HEIGHT: f32 = 32.0;
 /// The show-panel tool of the collapsed-panel worktree label (`tabs.worktree`, AC-TABS-17).
 pub const COLLAPSED_TOGGLE_WIDTH: f32 = 32.0;
@@ -48,6 +51,10 @@ pub const TOOLTIP_TITLE_MAX_CHARS: usize = 200;
 pub const TOOLTIP_MAX_WIDTH: f32 = 360.0;
 /// The drag gap kept free when tabs overflow, so a custom-chrome window can always be moved: one caption button.
 pub const MIN_DRAG_GAP: f32 = CAPTION_BUTTON_WIDTH;
+/// `metrics.strip.narrow_drag_gap`: what is left of it where the tab in front would be less than [`FRONT_MIN_WIDTH`].
+pub const NARROW_DRAG_GAP: f32 = 24.0;
+/// `metrics.strip.front_min_width`: a tab with its sign, the beginning of its name and its cross.
+pub const FRONT_MIN_WIDTH: f32 = 115.0;
 
 // Copy (`ui-spec [copy]`).
 
@@ -201,6 +208,8 @@ pub trait TabRequests {
 /// What the strip asks its host to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TabsEvent {
+    /// One of the arrows.
+    Go(Way),
     /// A click on the tab.
     Activate(String),
     /// `×` or middle-click; the host applies the close rules (D12, M1.U14).
@@ -657,6 +666,7 @@ impl TabStrip {
         LayoutInput {
             chrome: self.chrome,
             add: self.add,
+            nav: NAV_WIDTH,
             label_width,
             zoom_width: None,
             files: Files::default(),

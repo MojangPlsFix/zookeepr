@@ -1,5 +1,5 @@
 //! The icons and colours the user gave worktrees and tabs: where they stand (`s-own-icons`), where the agent's own logo stays,
-//! and the Edit modal by keyboard against a real core. AC-TREE-31, AC-TABS-45, AC-MODAL-45.
+//! and the Edit modal by keyboard against a real core. AC-TREE-31, AC-TABS-46, AC-MODAL-45.
 
 use zookeepr_app::{icons, icons::Icon, vm::edit::Stop};
 
@@ -88,13 +88,13 @@ fn ac_tree_31_a_worktrees_icon_stands_before_its_name() {
     );
 }
 
-/// AC-TABS-45: the user's icon stands in the strip and in Pinned, in its colour on a tab that is not in front too; the lists
+/// AC-TABS-46: the user's icon stands in the strip and in Pinned, in its colour on a tab that is not in front too; the lists
 /// of agents show the agent's logo as it is.
 #[test]
-fn ac_tabs_45_a_tabs_icon_is_the_users_but_not_in_the_lists_of_agents() {
+fn ac_tabs_46_a_tabs_icon_is_the_users_but_not_in_the_lists_of_agents() {
     case(
-        "ac_tabs_45_a_tabs_icon_is_the_users_but_not_in_the_lists_of_agents",
-        Some("AC-TABS-45"),
+        "ac_tabs_46_a_tabs_icon_is_the_users_but_not_in_the_lists_of_agents",
+        Some("AC-TABS-46"),
         SCENE,
         "layout, probe",
         || {

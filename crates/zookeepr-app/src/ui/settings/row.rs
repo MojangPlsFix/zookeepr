@@ -2,7 +2,7 @@
 //! what takes a value away: the cross of a shortcut and `Reset`.
 
 use super::*;
-use crate::ui::tabs;
+use crate::ui::{button, tabs};
 
 impl SettingsView {
     /// The field of `cell` while its value is typed.
@@ -38,6 +38,17 @@ impl SettingsView {
         } else {
             (cell.label.clone(), cell.name.clone())
         };
+        // A sound set to none, or settings that cannot be changed.
+        if !live && matches!(cell.look, Look::Remove | Look::Play) {
+            let off = button::Off {
+                id: cell.id.clone().into(),
+                focus: None,
+                sign: sign_of(cell.look),
+                size: (CELL_HEIGHT, CLOSE_ICON),
+                label: name.into(),
+            };
+            return button::off(off, window, move |_, cx| tabs::tooltip(&label, cx));
+        }
         let ink = match cell.look {
             _ if !live => theme::MUTED,
             _ if recording => theme::FG_STRONG,
@@ -104,18 +115,12 @@ impl SettingsView {
                 .child(label)
                 .hairline_frame(theme::FG_STRONG, window),
             Look::Unset | Look::Button => base.role(Role::Button).child(label),
-            Look::Remove | Look::Play => {
-                let sign = if cell.look == Look::Play {
-                    Icon::Play
-                } else {
-                    Icon::Close
-                };
-                base.role(Role::Button)
-                    .w(px(CELL_HEIGHT))
-                    .px_0()
-                    .tooltip(move |_, cx| tabs::tooltip(&label, cx))
-                    .child(icon(sign, CLOSE_ICON, if live { theme::MUTED } else { theme::FAINT }))
-            }
+            Look::Remove | Look::Play => base
+                .role(Role::Button)
+                .w(px(CELL_HEIGHT))
+                .px_0()
+                .tooltip(move |_, cx| tabs::tooltip(&label, cx))
+                .child(icon(sign_of(cell.look), CLOSE_ICON, theme::MUTED)),
         };
         self.control(drawn, cell, !recording, window, cx)
     }
@@ -278,4 +283,9 @@ fn switch(on: bool, ink: theme::Color, window: &Window) -> impl IntoElement {
         .rounded(px(theme::RADIUS_MAX))
         .child(div().size(px(KNOB)).rounded(px(theme::HAIRLINE)).bg(ink))
         .hairline_frame(if on { theme::MUTED } else { theme::LINE_STRONG }, window)
+}
+
+/// The sign of a button without a word.
+fn sign_of(look: Look) -> Icon {
+    if look == Look::Play { Icon::Play } else { Icon::Close }
 }

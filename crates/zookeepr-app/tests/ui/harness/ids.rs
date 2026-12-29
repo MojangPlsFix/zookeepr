@@ -60,6 +60,8 @@ pub struct IdBox {
     pub focused: bool,
     /// The element has a click listener.
     pub click: bool,
+    /// A screen reader hears that it is disabled.
+    pub disabled: bool,
 }
 
 /// Grammar check: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII before the first `:`; the key is free.
@@ -105,6 +107,7 @@ impl IdBox {
                 visible: r.visible,
                 focused: r.focused,
                 click: r.click,
+                disabled: r.disabled,
             })
             .collect()
     }
@@ -295,6 +298,7 @@ mod tests {
             visible: true,
             focused: false,
             click: false,
+            disabled: false,
         };
         IdBox::from_records("t", vec![record.clone(), record]);
     }

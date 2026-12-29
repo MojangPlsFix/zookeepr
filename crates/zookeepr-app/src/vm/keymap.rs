@@ -259,13 +259,16 @@ const KEYS_BEFORE: [(&str, &[&str]); 3] = [
     ("tab.new_shell", &["Ctrl+Shift+1"]),
 ];
 
-const KEYS_AFTER: [(&str, &[&str]); 37] = [
+const KEYS_AFTER: [(&str, &[&str]); 39] = [
     ("tab.close", &["Ctrl+Shift+W"]),
     // A letter, so every layout has it where the letter is.
     ("tab.reopen", &["Ctrl+Shift+R"]),
     ("tab.closed", &[]),
     ("tab.next", &["Ctrl+Tab"]),
     ("tab.prev", &["Ctrl+Shift+Tab"]),
+    // The side buttons of a mouse do both; `Alt+Left` belongs to the terminal's programs.
+    ("nav.back", &[]),
+    ("nav.forward", &[]),
     ("worktree.next", &["Ctrl+Shift+]"]),
     ("worktree.prev", &["Ctrl+Shift+["]),
     ("worktree.create", &["Ctrl+Shift+N"]),

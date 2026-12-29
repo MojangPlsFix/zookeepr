@@ -4,7 +4,7 @@
 use zookeepr_app::ui::tabs::TabsEvent;
 use zookeepr_app::vm::tabs::{CAPTION_BUTTON_WIDTH, Harness, Move, Moved, StripInput};
 
-use super::{STRIP_X, Update, assert_near, c3_main, open, tab_overflow};
+use super::{FIRST_X, TAB_PADDING_X, Update, assert_near, c3_main, open, tab_overflow};
 use crate::harness::{Scenario, case};
 
 #[test]
@@ -34,7 +34,7 @@ fn ac_tabs_14_drag_reorders_through_terminal_update() {
                 shot.bounds_of("tabs.tab:t_nvim"),
                 shot.bounds_of("tabs.tab:t_update_ui_plan"),
             );
-            assert_near(&shot, "zsh first", zsh.x, STRIP_X);
+            assert_near(&shot, "zsh first", zsh.x, FIRST_X);
             assert_near(&shot, "nvim second", nvim.x, zsh.right());
             assert_near(&shot, "update last", update.x, nvim.right());
             assert!(opened.take_events().contains(&TabsEvent::Moved(Moved::Order)));
@@ -137,7 +137,7 @@ fn ac_tabs_22_overflow_scrolls_active_into_view() {
                 &shot,
                 "first tab at start",
                 shot.bounds_of("tabs.tab:t_update_ui_plan").x,
-                STRIP_X,
+                FIRST_X,
             );
             assert!(!shot.has_id("tabs.tab:t_extra_14"));
             // Activating the first tab from the host keeps it in view.
@@ -187,8 +187,13 @@ fn ac_tabs_35_the_tabs_out_of_sight_are_a_number_that_leads_to_them() {
                 assert!(presses < 6, "it goes on");
             }
             assert!(presses > 1, "one press shows the next ones");
-            let shot = opened.driver.capture();
-            shot.assert_inside("tabs.tab:t_extra_14", "tabs.viewport");
+            // A bit of it may still be cut: that is not out of sight.
+            let last = opened.driver.capture().bounds_of("tabs.tab:t_extra_14");
+            let viewport = opened.driver.bounds_now("tabs.viewport");
+            assert!(
+                last.x > viewport.x && last.right() - viewport.right() < TAB_PADDING_X,
+                "{last:?}"
+            );
 
             // The wheel over a number scrolls the tabs under it.
             opened.driver.wheel("tabs.more.left", 10_000.0);

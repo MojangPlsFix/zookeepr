@@ -83,6 +83,9 @@ pub const FG: Color = Color::hex(0xd0d0d0);
 pub const MUTED: Color = Color::hex(0x8a8a8a);
 /// Icons and stopped states only, never text.
 pub const FAINT: Color = Color::hex(0x6b6b6b);
+/// The sign of a button that cannot do anything now ([`crate::ui::button::off`]), as dark as a control's edge: it is
+/// exempt from the contrast minimum, which is for what can be used.
+pub const DISABLED: Color = LINE_STRONG;
 /// Terminal scroll indicator.
 pub const SCROLL_THUMB: Color = Color::hex(0x2a2a2a);
 /// The 1 px input caret (R5): `fg_strong`.
@@ -535,6 +538,7 @@ mod tests {
                 ("fg", FG),
                 ("muted", MUTED),
                 ("faint", FAINT),
+                ("disabled", DISABLED),
                 ("scroll_thumb", SCROLL_THUMB),
                 ("caret", CARET),
                 ("picker_handle", PICKER_HANDLE),
