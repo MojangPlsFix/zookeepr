@@ -21,12 +21,17 @@ Demo.guide = (M, point, from) => {
     if (S.pop && point !== LIMITS) return to(`pop-${S.pop}`, "Close the limits.");
   };
   const lists = () => (small && S.side ? to("side-x", "Close the sidebar.") : !S.panel ? to("panel", "Show the projects and agents.") : null);
-  const work = () => (small && S.side ? to("side-x", "Close the sidebar.") : small && S.panel ? to(`w-${wt.id}`, `Go back to ${wt.name}.`) : null);
+  const work = () => (small && S.side ? to("side-x", "Close the sidebar.") : small && S.panel ? (S.folded[wt.project] ? to(`p-${wt.project}`, `Unfold ${S.projects[wt.project].name}.`) : to(`w-${wt.id}`, `Go back to ${wt.name}.`)) : null);
   const front = (id) => {
     const goal = S.wt[id];
     if (wt.id === id && !(small && (S.panel || S.side))) return null;
     if (wt.id === id) return work();
-    return lists() || (S.env !== goal.env ? to(`env-${goal.env}`, `Go to ${M.W.ENVS[goal.env].name}.`) : S.folded[goal.project] ? to(`p-${goal.project}`, `Unfold ${goal.project}.`) : to(`w-${id}`, `Click ${goal.name}.`));
+    return lists() || (S.env !== goal.env ? to(`env-${goal.env}`, `Go to ${M.W.ENVS[goal.env].name}.`) : S.folded[goal.project] ? to(`p-${goal.project}`, `Unfold ${S.projects[goal.project].name}.`) : to(`w-${id}`, `Click ${goal.name}.`));
+  };
+  // A changed file, or the folder it is hidden in.
+  const changed = (f) => {
+    const key = `${wt.id}!${f.staged ? "Staged" : "Not staged"}/${f.path.split("/").slice(0, -1).join("/")}`;
+    return S.folders[key] ? to(`fo-${key}`, "Unfold this folder.", 1, 4) : to(`ch-${f.path}`, "Click a changed file.", 1, 4);
   };
   const answer = (t, step, of) => {
     if (wt.id === t.wt && wt.tab === t.id) return work() || to("opt-0", "Answer the agent.", step + 1, of);
@@ -63,12 +68,12 @@ Demo.guide = (M, point, from) => {
         if (goal.page?.kind === "changes") return to("tab-page", "Go to the changes.");
         if (!S.side) return to("files", "Open the changes.", 1, 4);
         if (S.side !== "changes") return to("sd-changes", "Click Changes.", 1, 4);
-        return to(`ch-${(goal.files.find((f) => f.path.endsWith("client.ts")) || goal.files[0]).path}`, "Click a changed file.", 1, 4);
+        return changed(goal.files.find((f) => f.path.endsWith("client.ts")) || goal.files[0]);
       }
       if (S.writing?.wt === goal.id) return S.writing.text.trim() ? to("save", "Write what should change, or take this. Then Save.", 2, 4) : to("drop", "An empty comment says nothing. Write one, or drop it.", 2, 4);
       if (mine) return to("send", "Send your comment.", 3, 4);
       const seen = goal.files.filter((f) => !S.shut[`${goal.id}:${f.path}`]);
-      if (!seen.length) return to(`ch-${goal.files[0].path}`, "Click a changed file.", 1, 4);
+      if (!seen.length) return to(`un-${goal.files[0].path}`, "Unfold this file.", 1, 4);
       const rows = seen.flatMap((f) => f.rows);
       const row = rows.find((r) => /attempt < MAX/.test(r.text) && !goal.notes.some((n) => n.row === r.id)) || rows.find((r) => r.sign === "+" && r.text) || rows[0];
       return to(`pl-${row.id}`, "Click + on this line.", 1, 4);

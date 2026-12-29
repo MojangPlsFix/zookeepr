@@ -127,7 +127,7 @@ Demo.view = (M) => {
     let [was, is] = [0, 0];
     const shut = !!S.shut[`${wt.id}:${f.path}`];
     return h(".fd", { key: f.path }, h(".file", { "data-path": f.path, "data-menu": `file:${f.path}` },
-      named("fold", press("fold", `${Demo.words.tooltip_fold[+shut].split("  ")[0]} ${base(f.path)}`, () => A.shut(f.path), icon(shut ? "chevron-right" : "chevron-down"), h(`span.${isNew(f) ? "A" : "M"}`, isNew(f) ? "A" : "M"), h("b", base(f.path)), h("span.mut", dir(f.path)), h("span.push", sum(M.count([f])))), { "aria-expanded": String(!shut) }),
+      named("fold", press("fold", `${Demo.words.tooltip_fold[+shut].split("  ")[0]} ${base(f.path)}`, () => A.shut(f.path), icon(shut ? "chevron-right" : "chevron-down"), h(`span.${isNew(f) ? "A" : "M"}`, isNew(f) ? "A" : "M"), h("b", base(f.path)), h("span.mut", dir(f.path)), h("span.push", sum(M.count([f])))), { "aria-expanded": String(!shut), "data-g": `un-${f.path}` }),
       press("ic", f.staged ? `Unstage ${base(f.path)}` : `Stage ${base(f.path)}`, () => A.stage(f), icon(f.staged ? "remove" : "add"))),
       !shut &&
       f.rows.map((r) => {
@@ -197,7 +197,7 @@ Demo.view = (M) => {
         const key = `${wt.id}!${title}/${d}`;
         const shut = S.folders[key];
         return [
-          named(key, press("row.dir", `Folder ${d}`, () => A.folder(key), h("span.lead", icon(shut ? "chevron-right" : "chevron-down")), h("span.name", d)), { style: "padding-left:12px", "aria-expanded": String(!shut) }),
+          named(key, press("row.dir", `Folder ${d}`, () => A.folder(key), h("span.lead", icon(shut ? "chevron-right" : "chevron-down")), h("span.name", d)), { style: "padding-left:12px", "data-g": `fo-${key}`, "aria-expanded": String(!shut) }),
           ...(shut ? [] : list.filter((f) => dir(f.path) === d)).map((f) => {
             const talk = wt.notes.filter((n) => n.path === f.path).length;
             const mark = isNew(f) ? "A" : "M";
