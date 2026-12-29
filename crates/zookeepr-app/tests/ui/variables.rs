@@ -36,12 +36,20 @@ fn ac_pal_29_a_variable_is_set_for_a_project_and_new_terminals_have_it() {
         text.starts_with("# mine\n[variables]\nGREETING = \"hello\"") && text.contains("[project_variables."),
         "{text}"
     );
-    app.new_tab_and_run("echo \"[$GREETING $MY_TOKEN]\"", "[goodbye hunter2]");
+    let has = |name: &str| {
+        if cfg!(windows) {
+            format!("$env:{name}")
+        } else {
+            format!("${name}")
+        }
+    };
+    let (greeting, token) = (has("GREETING"), has("MY_TOKEN"));
+    app.new_tab_and_run(&format!("echo \"[{greeting} {token}]\""), "[goodbye hunter2]");
 
     open(&mut app);
     assert!(shown(&mut app, "all terminals, overridden"));
     choose(&mut app, "var:project:GREETING");
     choose(&mut app, "varremove:project:GREETING");
     assert!(!file.text().contains("goodbye"));
-    app.new_tab_and_run("echo \"[$GREETING]\"", "[hello]");
+    app.new_tab_and_run(&format!("echo \"[{greeting}]\""), "[hello]");
 }

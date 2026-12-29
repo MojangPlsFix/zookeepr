@@ -3,8 +3,19 @@
 use zookeepr_app::vm::tabs::PAGE;
 
 use crate::conn::{App, Home};
-use crate::harness::Scenario;
+use crate::harness::{Backend, Scenario};
 use crate::tab_menu::choose;
+
+/// A window whose strip has room for every tab, whatever the shell of the system calls itself: a scrolled one is drawn elsewhere.
+fn wide(home: &Home) -> App {
+    App::open_in(
+        vec![home.spec()],
+        None,
+        Default::default(),
+        Backend::NoGpu,
+        (1800.0, 600.0),
+    )
+}
 
 /// The strip from left to right: ids, the page as [`PAGE`].
 fn strip(app: &mut App) -> Vec<String> {
@@ -23,7 +34,7 @@ fn strip(app: &mut App) -> Vec<String> {
 #[test]
 fn ac_tabs_43_a_pinned_tab_stands_first_and_loses_its_place_with_the_pin() {
     let mut home = Home::new();
-    let mut app = App::open(&home);
+    let mut app = wide(&home);
     app.connected(&mut home);
     for name in ["one", "two", "three"] {
         app.new_tab_and_run(&format!("echo {name}"), name);
@@ -61,7 +72,7 @@ fn ac_tabs_43_a_pinned_tab_stands_first_and_loses_its_place_with_the_pin() {
 #[test]
 fn ac_files_06_the_tab_of_a_file_stands_beside_the_terminal_it_was_opened_from() {
     let mut home = Home::new();
-    let mut app = App::open(&home);
+    let mut app = wide(&home);
     app.connected(&mut home);
     for name in ["one", "two", "three"] {
         app.new_tab_and_run(&format!("echo {name} > {name}.txt; echo {name}"), name);

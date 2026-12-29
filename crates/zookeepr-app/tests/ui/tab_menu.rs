@@ -102,7 +102,13 @@ fn ac_tabs_38_39_40_a_tab_beside_another_the_others_closed_and_one_moved() {
     let ids = |app: &mut App| app.read(|r, cx| r.tab_ids(cx));
     let before = ids(&mut app);
     app.driver.click(&format!("tabs.tab:{}", before[0]));
-    app.new_tab_and_run("echo runs; sleep 1000", "runs");
+    // One the shell of each system starts as a program.
+    let (program, busy) = if cfg!(windows) {
+        ("ping", "ping -n 600 127.0.0.1")
+    } else {
+        ("sleep", "sleep 1000")
+    };
+    app.new_tab_and_run(&format!("echo runs; {busy}"), "runs");
     let now = ids(&mut app);
     let new = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("the new tab");
     assert_eq!(now, [&before[0], &new, &before[1]].map(String::clone));
@@ -151,7 +157,9 @@ fn ac_tabs_38_39_40_a_tab_beside_another_the_others_closed_and_one_moved() {
 
     // One question for what runs beside it, and the tab that stays comes to the front.
     app.wait("the program in front", |_| {
-        home.cli(&["terminal", "list"], &[])[1]["foreground"] == "sleep"
+        let list = home.cli(&["terminal", "list"], &[]);
+        let front = list[1]["foreground"].as_str().unwrap_or_default();
+        front.to_ascii_lowercase().starts_with(program)
     });
     app.driver.right_click(&format!("tabs.tab:{}", before[0]));
     choose(&mut app, "tab.close_others");

@@ -84,8 +84,18 @@ fn ac_panel_61_mark_everything_as_read() {
     // They report once another tab is in front.
     let go = home.state().join("go");
     for state in ["done", "blocked"] {
-        let wait = format!("until [ -e {} ]; do sleep 0.1; done", go.display());
-        let report = format!("printf '\\033]7501;state={state}\\033\\\\'; read x");
+        let go = go.display();
+        let (wait, report) = if cfg!(windows) {
+            (
+                format!("while (-not (Test-Path '{go}')) {{ Start-Sleep -Milliseconds 100 }}"),
+                format!("[Console]::Write(\"$([char]27)]7501;state={state}$([char]7)\"); [void][Console]::ReadLine()"),
+            )
+        } else {
+            (
+                format!("until [ -e {go} ]; do sleep 0.1; done"),
+                format!("printf '\\033]7501;state={state}\\033\\\\'; read x"),
+            )
+        };
         app.new_tab_and_run(&format!("echo up; {wait}; {report}"), "up");
     }
     app.new_tab_and_run("echo front", "front");
@@ -119,7 +129,12 @@ fn ac_tree_29_a_worktrees_path_and_branch_are_copied() {
                 item.and_then(|item| item.text()).unwrap_or_default()
             };
             let path = copied("worktree.copy_path");
-            assert!(path.starts_with('/') && path.ends_with("ui-mockups"), "{path}");
+            // Of the computer the core runs on, as its shells take it.
+            let there = std::path::Path::new(&path);
+            assert!(
+                there.is_absolute() && there.ends_with("ui-mockups") && there.is_dir(),
+                "{path}"
+            );
             assert_eq!(copied("worktree.copy_branch"), "ui-mockups");
         },
     );

@@ -71,21 +71,38 @@ fn script_with(
     bytes
 }
 
-fn log_path(name: &str) -> PathBuf {
+/// What the app sent, in a file that goes with this. Bind it before the app, which may still start a bridge that writes it.
+pub(crate) struct Frames(PathBuf);
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl std::ops::Deref for Frames {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+pub(crate) fn frames(name: &str) -> Frames {
     let path = std::env::temp_dir().join(format!("zk-resume-{name}-{}.frames", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    path
+    Frames(path)
 }
 
 /// The app over the scripted core, once its strip lists `tab`.
-pub(crate) fn open(scenario: &str, name: &str, bytes: &[u8], tab: &str) -> (App, PathBuf) {
-    let log = log_path(name);
+pub(crate) fn open(scenario: &str, name: &str, bytes: &[u8], tab: &str) -> (Frames, App) {
+    let log = frames(name);
     let launch = scripted_bridge(bytes, Some(&log));
     let mut app = banner_app_on_connected(scenario, launch);
     app.wait(&format!("the tab {tab}"), |a| {
         a.read(|r, cx| r.tab_ids(cx)).iter().any(|t| t == tab)
     });
-    (app, log)
+    (log, app)
 }
 
 /// As the banner tests do, without waiting for a banner.
@@ -121,7 +138,7 @@ fn ac_stat_08_a_resuming_agent_shows_its_glyph_and_title() {
                 &["t_00000002"],
                 vec![shell(1), agent(2, json!({"type": "lost"}), false, None)],
             );
-            let (mut app, log) = open("s-resuming", "resuming", &bytes, "t_00000002");
+            let (_log, mut app) = open("s-resuming", "resuming", &bytes, "t_00000002");
             let dump = app.driver.text_dump();
             assert!(dump.has("codex (resuming)"), "{:?}", dump.strings());
             let shot = app.driver.capture();
@@ -129,7 +146,6 @@ fn ac_stat_08_a_resuming_agent_shows_its_glyph_and_title() {
             shot.assert_absent("tabs.tab.glyph:t_00000001");
             assert!(Spec::get().status.contains_key("resuming"));
             app.kill_bridge_trees();
-            let _ = std::fs::remove_file(&log);
         },
     );
 }
@@ -152,7 +168,7 @@ fn ac_state_15_start_fresh_spawns_the_agent_anew() {
                 vec![agent(1, failed, false, None)],
             );
             for key in ["the button", "Enter"] {
-                let (mut app, log) = open("s-resume-failed", "failed", &bytes, "t_00000001");
+                let (log, mut app) = open("s-resume-failed", "failed", &bytes, "t_00000001");
                 let dump = app.driver.text_dump();
                 assert!(dump.has("Could not resume"), "{:?}", dump.strings());
                 let shot = app.driver.capture();
@@ -178,7 +194,6 @@ fn ac_state_15_start_fresh_spawns_the_agent_anew() {
                     assert!(app.read(|r, cx| r.tab_ids(cx)).iter().any(|t| t == "t_00000001"));
                 }
                 app.kill_bridge_trees();
-                let _ = std::fs::remove_file(&log);
             }
         },
     );
@@ -200,7 +215,7 @@ fn an_exited_agent_offers_resume_and_shell() {
                 &[],
                 vec![agent(1, exited, false, Some(2))],
             );
-            let (mut app, log) = open("s-resume-failed", "exited", &bytes, "t_00000001");
+            let (log, mut app) = open("s-resume-failed", "exited", &bytes, "t_00000001");
             let dump = app.driver.text_dump();
             assert!(dump.has("Exited with code 2"), "{:?}", dump.strings());
             let shot = app.driver.capture();
@@ -213,7 +228,6 @@ fn an_exited_agent_offers_resume_and_shell() {
                 app.wait("terminal.resume", |_| sent(&log).contains("terminal.resume"));
             }
             app.kill_bridge_trees();
-            let _ = std::fs::remove_file(&log);
         },
     );
 }

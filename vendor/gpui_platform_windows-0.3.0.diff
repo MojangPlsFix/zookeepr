@@ -1,6 +1,20 @@
-diff -r a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs
+diff -ru a/gpui_platform_windows-0.3.0/Cargo.toml b/gpui_platform_windows-0.3.0/Cargo.toml
+--- a/gpui_platform_windows-0.3.0/Cargo.toml	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/Cargo.toml	2026-12-25 18:50:25.257089789 +0100
+@@ -140,6 +140,10 @@
+     "const_new",
+ ]
+ 
++# zookeepr patch: grapheme clusters for missing-glyph reports (`direct_write.rs`); already in GPUI's tree.
++[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
++version = "1"
++
+ [target.'cfg(target_os = "windows")'.dependencies.uuid]
+ version = "1.1"
+ features = [
+diff -ru a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs
 --- a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2026-12-15 03:34:58.452983636 +0100
++++ b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2026-12-25 18:50:25.258484243 +0100
 @@ -105,6 +105,14 @@
          }
      }
@@ -16,9 +30,9 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs b/gpui_platform
      pub fn update(&self) {
          unsafe {
              self.update_manager.Update(None).log_err();
-diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_windows-0.3.0/src/direct_write.rs
---- a/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-18 03:39:32.861284504 +0100
-+++ b/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-18 03:39:32.863124848 +0100
+diff -ru a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_windows-0.3.0/src/direct_write.rs
+--- a/gpui_platform_windows-0.3.0/src/direct_write.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-29 17:00:37.808021939 +0100
 @@ -2,13 +2,14 @@
      borrow::Cow,
      ffi::{c_uint, c_void},
@@ -142,7 +156,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                  fonts: Vec::new(),
                  font_to_font_id: FxHashMap::default(),
                  font_info_cache: FxHashMap::default(),
-@@ -227,16 +263,29 @@
+@@ -227,14 +263,27 @@
      }
  
      fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
@@ -166,15 +180,13 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
 +            }
 +        }
 +        layout
-     }
- 
-+    fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
-+        self.state.write().missing_glyph_sink = sink;
 +    }
 +
++    fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
++        self.state.write().missing_glyph_sink = sink;
+     }
+ 
      fn recommended_rendering_mode(
-         &self,
-         _font_id: FontId,
 @@ -257,14 +306,15 @@
          font: &Font,
      ) -> Option<FontId> {
@@ -285,10 +297,10 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                  builder.AddMapping(
                      &unicode_ranges,
                      &[family_name.as_ptr()],
+-                    None,
 +                    &collection,
                      None,
                      None,
--                    None,
                      1.0,
                  )?;
              }
@@ -339,7 +351,18 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                      format.SetFontFallback(fallbacks)?;
                  }
                  if let Some(tab_interval) = tab_interval {
-@@ -1097,14 +1177,67 @@
+@@ -671,7 +751,9 @@
+                 0.0,
+                 0.0,
+             )?;
+-            let width = px(renderer_context.width);
++            // zookeepr patch: the hair (`next_up`) by which every second run's size is larger adds as little to the width, and
++            // rounded up that is a whole pixel. 1/1024 px is less than anything drawn and more than that.
++            let width = px((renderer_context.width * 1024.0).round() / 1024.0);
+             let runs = renderer_context.finish_runs();
+ 
+             Ok(LineLayout {
+@@ -1097,14 +1179,67 @@
      }
  
      fn all_font_names(&self, components: &DirectWriteComponents) -> Vec<String> {
@@ -409,7 +432,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
  }
  
  struct ColorLayer {
-@@ -1418,10 +1551,27 @@
+@@ -1418,10 +1553,27 @@
                              .select_and_cache_font(context.components, &font)
                              .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?,
                      };
@@ -441,7 +464,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                      windows::core::Result::Ok(font_id)
                  },
                  Ok,
-@@ -1690,11 +1840,12 @@
+@@ -1690,11 +1842,12 @@
      }
  }
  
@@ -458,14 +481,18 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
          _ => unreachable!(),
      }
  }
-@@ -1969,7 +2120,163 @@
-         Ok(())
-     }
- 
+@@ -1965,6 +2118,162 @@
+                     }
+                 }
+             }
++        }
++        Ok(())
++    }
++
 +    /// Bold and italic fallback faces (simulated ones among them) are built by the layout that
 +    /// draws them, and were freed with it while their address still named a font id. Each run
 +    /// must name the face that drew it.
-     #[test]
++    #[test]
 +    fn glyph_runs_name_the_face_that_drew_them() -> Result<()> {
 +        use gpui::{FontId, FontStyle};
 +        use windows::core::{IUnknown, Interface};
@@ -614,17 +641,12 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
 +                    }
 +                }
 +            }
-+        }
-+        Ok(())
-+    }
-+
-+    #[test]
-     fn tabs_preserve_native_advances_and_cursor() -> Result<()> {
-         let platform_text_system = Arc::new(DirectWriteTextSystem::new()?);
-         let text_system =
-diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.0/src/events.rs
+         }
+         Ok(())
+     }
+diff -ru a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.0/src/events.rs
 --- a/gpui_platform_windows-0.3.0/src/events.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/events.rs	2026-12-15 05:00:13.077737481 +0100
++++ b/gpui_platform_windows-0.3.0/src/events.rs	2026-12-25 18:50:25.258484243 +0100
 @@ -251,6 +251,9 @@
          } else {
              should_resize_renderer = true;
@@ -703,9 +725,9 @@ diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.
          }
          let (signal_at, signal_source) = self.state.frame_signal.take().map_or(
              (None, FrameRequestSource::NativeCallback),
-diff -r a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs
+diff -ru a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs
 --- a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2026-12-15 09:59:51.955168476 +0100
++++ b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2026-12-25 18:50:25.258484243 +0100
 @@ -34,5 +34,7 @@
  pub(crate) use wrapper::*;
  
@@ -714,9 +736,9 @@ diff -r a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs b/gpui_platfo
 +pub use direct_write::DirectWriteTextSystem;
  
  pub(crate) use windows::Win32::Foundation::HWND;
-diff -r a/gpui_platform_windows-0.3.0/src/keyboard.rs b/gpui_platform_windows-0.3.0/src/keyboard.rs
+diff -ru a/gpui_platform_windows-0.3.0/src/keyboard.rs b/gpui_platform_windows-0.3.0/src/keyboard.rs
 --- a/gpui_platform_windows-0.3.0/src/keyboard.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/keyboard.rs	2026-12-15 13:45:48.758962365 +0100
++++ b/gpui_platform_windows-0.3.0/src/keyboard.rs	2026-12-25 18:50:25.258484243 +0100
 @@ -2,7 +2,8 @@
  use gpui_util::collections::FxHashMap;
  use windows::Win32::UI::{
@@ -871,9 +893,9 @@ diff -r a/gpui_platform_windows-0.3.0/src/keyboard.rs b/gpui_platform_windows-0.
 +        assert_eq!(key(VK_SUBTRACT, ctrl), (some("-"), ctrl));
 +    }
  }
-diff -r a/gpui_platform_windows-0.3.0/src/platform.rs b/gpui_platform_windows-0.3.0/src/platform.rs
+diff -ru a/gpui_platform_windows-0.3.0/src/platform.rs b/gpui_platform_windows-0.3.0/src/platform.rs
 --- a/gpui_platform_windows-0.3.0/src/platform.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/platform.rs	2026-12-15 05:00:46.141407027 +0100
++++ b/gpui_platform_windows-0.3.0/src/platform.rs	2026-12-25 18:50:25.258484243 +0100
 @@ -37,11 +37,13 @@
  use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
  use crate::*;
@@ -1121,9 +1143,9 @@ diff -r a/gpui_platform_windows-0.3.0/src/platform.rs b/gpui_platform_windows-0.
  }
  
  struct PlatformWindowCreateContext {
-diff -r a/gpui_platform_windows-0.3.0/src/vsync.rs b/gpui_platform_windows-0.3.0/src/vsync.rs
+diff -ru a/gpui_platform_windows-0.3.0/src/vsync.rs b/gpui_platform_windows-0.3.0/src/vsync.rs
 --- a/gpui_platform_windows-0.3.0/src/vsync.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/vsync.rs	2026-12-23 12:04:36.001863050 +0100
++++ b/gpui_platform_windows-0.3.0/src/vsync.rs	2026-12-25 18:50:25.258484243 +0100
 @@ -1,5 +1,10 @@
  use std::{
 -    sync::LazyLock,
@@ -1318,9 +1340,9 @@ diff -r a/gpui_platform_windows-0.3.0/src/vsync.rs b/gpui_platform_windows-0.3.0
              interval: Duration::ZERO,
              f: Box::new(|| {
                  std::thread::sleep(VSYNC_INTERVAL_THRESHOLD * 2);
-diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.0/src/window.rs
+diff -ru a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.0/src/window.rs
 --- a/gpui_platform_windows-0.3.0/src/window.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/window.rs	2026-12-15 05:00:22.485737019 +0100
++++ b/gpui_platform_windows-0.3.0/src/window.rs	2026-12-25 18:50:25.258484243 +0100
 @@ -58,6 +58,8 @@
  
      pub callbacks: Callbacks,
@@ -1467,7 +1489,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
          };
          let creation_result = unsafe {
              CreateWindowExW(
-@@ -1062,23 +1096,49 @@
+@@ -1062,11 +1096,30 @@
      }
  
      fn draw(&self, scene: &Scene) {
@@ -1488,8 +1510,8 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
 +        if drawn.is_none() {
 +            self.state.frame_request.request();
 +        }
-     }
- 
++    }
++
 +    // zookeepr patch: demand-driven frames (see `FrameRequest`).
 +    fn schedule_frame(&self) {
 +        self.state.frame_request.request();
@@ -1498,10 +1520,10 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
 +    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
 +        let request = self.state.frame_request.clone();
 +        Some(Rc::new(move || request.request()))
-+    }
-+
+     }
+ 
      #[cfg(feature = "test-support")]
-     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+@@ -1074,11 +1127,18 @@
          self.state
              .renderer
              .borrow_mut()
@@ -1530,16 +1552,3 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
      }
  
      fn update_ime_position(&self, bounds: Bounds<Pixels>) {
---- a/gpui_platform_windows-0.3.0/Cargo.toml	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/Cargo.toml	2026-12-15 09:59:51.954481846 +0100
-@@ -140,6 +140,10 @@
-     "const_new",
- ]
- 
-+# zookeepr patch: grapheme clusters for missing-glyph reports (`direct_write.rs`); already in GPUI's tree.
-+[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
-+version = "1"
-+
- [target.'cfg(target_os = "windows")'.dependencies.uuid]
- version = "1.1"
- features = [

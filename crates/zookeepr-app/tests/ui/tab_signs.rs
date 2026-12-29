@@ -31,12 +31,22 @@ fn ac_tabs_41_a_tab_shows_how_its_command_goes() {
         app.wait(&format!("{want:?}"), |a| sign(a, &tab) == Some(want));
     };
     app.wait("the first command", |a| sign(a, &tab) == Some(Worked));
-    goes(&mut app, "(exit 3)", Failed(3));
-    goes(&mut app, "cat", Runs);
+    let (fails, runs) = if cfg!(windows) {
+        ("cmd /c exit 3", "ping -n 600 127.0.0.1")
+    } else {
+        ("(exit 3)", "cat")
+    };
+    goes(&mut app, fails, Failed(3));
+    if cfg!(windows) {
+        // A cmdlet has no code of its own, and not that of the program before it.
+        goes(&mut app, "Get-Item C:\\no-such-file", Failed(1));
+        goes(&mut app, fails, Failed(3));
+    }
+    goes(&mut app, runs, Runs);
     // Ctrl+C is the user's: it neither worked nor failed.
     app.driver.keys("ctrl-c");
     app.wait("the sign to go", |a| sign(a, &tab).is_none());
-    goes(&mut app, "true", Worked);
+    goes(&mut app, "echo well", Worked);
 }
 
 #[test]

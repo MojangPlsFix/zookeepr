@@ -53,6 +53,8 @@ pub mod relay;
 #[cfg(any(target_os = "linux", windows))]
 pub mod release_server;
 #[cfg(any(target_os = "linux", windows))]
+pub mod remove;
+#[cfg(any(target_os = "linux", windows))]
 pub mod repo;
 #[cfg(any(unix, windows))]
 pub mod resize;

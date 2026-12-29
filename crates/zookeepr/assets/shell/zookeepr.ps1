@@ -16,6 +16,7 @@ if (-not $global:__zk_integrated) {
         }
     }
     $global:__zk_ran = $false
+    $global:__zk_error = $global:Error[0]
     $global:__zk_user_prompt = $function:prompt
     function global:__zk_cwd_sequence {
         $e = [char]27; $bel = [char]7
@@ -32,7 +33,11 @@ if (-not $global:__zk_integrated) {
     function global:prompt {
         $ok = $?
         $code = 0
-        if (-not $ok) { $code = 1; if ($global:LASTEXITCODE) { $code = $global:LASTEXITCODE } }
+        # A new error is a cmdlet's, which has no code: the last one is that of a program before it.
+        if (-not $ok) {
+            $code = 1
+            if ($global:LASTEXITCODE -and [object]::ReferenceEquals($global:__zk_error, $global:Error[0])) { $code = $global:LASTEXITCODE }
+        }
         $e = [char]27; $bel = [char]7
         $mark = ''
         if ($global:__zk_ran) { $mark = "$e]133;D;$code$bel"; $global:__zk_ran = $false }
@@ -40,6 +45,7 @@ if (-not $global:__zk_integrated) {
         # The user's prompt sees the status of the last command.
         if (-not $ok) { Write-Error 'failure' -ErrorAction Ignore }
         $text = & $global:__zk_user_prompt
+        $global:__zk_error = $global:Error[0]
         return "$text$e]133;B$bel"
     }
     if (Get-Command PSConsoleHostReadLine -ErrorAction Ignore) {

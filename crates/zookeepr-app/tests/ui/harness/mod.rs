@@ -116,17 +116,9 @@ pub fn test_home() -> PathBuf {
     zookeepr_testkit::instance::unique_base_in(std::path::Path::new(zookeepr_testkit::instance::TMP_ROOTS))
 }
 
-/// Removes a home after its cores were killed: on Windows a killed core still holds its files for a moment, so
-/// the removal is retried for a few seconds (whatever stays is pruned by the next run).
+/// Removes a home after its cores were killed (whatever stays is pruned by the next run).
 pub fn remove_home(home: &Path) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        zookeepr_testkit::instance::remove_tree(home);
-        if !home.exists() || std::time::Instant::now() >= deadline {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+    zookeepr_testkit::remove::remove_left(home);
 }
 
 /// The whole environment of a real core under `home` (its `ZOOKEEPR_HOME`) with the fake user home `user_home`:

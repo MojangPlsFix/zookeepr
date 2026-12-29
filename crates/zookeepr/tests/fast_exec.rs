@@ -169,9 +169,26 @@ fn concurrency_is_bounded_at_two() {
     assert_eq!(max, 2, "expected exactly 2 children in flight at peak");
 }
 
-fn tempfile_dir(tag: &str) -> std::path::PathBuf {
+/// A folder that goes with the test.
+struct Temp(std::path::PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl std::ops::Deref for Temp {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+fn tempfile_dir(tag: &str) -> Temp {
     let dir = std::env::temp_dir().join(format!("zk-exec-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    Temp(dir)
 }

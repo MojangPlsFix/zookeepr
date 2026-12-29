@@ -92,9 +92,18 @@ impl Events for Recorder {
 
 /// A connected pair of sockets in a directory of its own (removed on drop).
 pub(crate) struct Pair {
-    dir: PathBuf,
     core: Stream,
     holder: Stream,
+    /// The last: Windows keeps the socket's file while an end is open.
+    dir: Dir,
+}
+
+struct Dir(PathBuf);
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Pair {
@@ -105,16 +114,11 @@ impl Pair {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("h");
+        let dir = Dir(dir);
         let listener = platform::sys_bind_owner_only(&path).expect("bind");
         let core = platform::sys_connect(&path).expect("connect");
         let holder = platform::sys_accept(&listener).expect("accept");
-        Pair { dir, core, holder }
-    }
-}
-
-impl Drop for Pair {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        Pair { core, holder, dir }
     }
 }
 
@@ -398,7 +402,7 @@ fn spawn_answered(
     });
     let spec = Spawn {
         argv: vec!["sh".into()],
-        cwd: pair.dir.clone(),
+        cwd: pair.dir.0.clone(),
         env: Vec::new(),
         size: Size::new(80, 24),
     };
@@ -528,7 +532,7 @@ impl Running {
         let spare = Arc::new(link(&pair.core));
         let mut holders = holders(&spare);
         let holders_mut = Arc::get_mut(&mut holders).expect("unshared");
-        holders_mut.layout.run = pair.dir.clone();
+        holders_mut.layout.run = pair.dir.0.clone();
         lock(&holders.links).clear();
         std::fs::write(super::super::record_path(&holders.layout, "abc123"), record).expect("record");
         let listener =
@@ -583,7 +587,7 @@ fn a_live_holder_that_cannot_be_taken_over_stops_the_start() {
 fn a_holder_that_is_gone_is_forgotten() {
     let running = Running::new("{", Vec::new());
     // Its listener closes: connecting is refused.
-    drop(platform::sys_connect(&running.pair.dir.join("h-abc123")).expect("connect"));
+    drop(platform::sys_connect(&running.pair.dir.0.join("h-abc123")).expect("connect"));
     drop(running.answering.join().expect("holder"));
     let found = running.holders.connect_all(None).expect("start");
     assert!(found.held.is_empty() && found.old.is_empty());
@@ -613,7 +617,7 @@ fn a_holder_that_dies_during_the_takeover_is_forgotten() {
 #[test]
 fn a_holder_left_under_the_last_cores_run_dir_stops_the_start() {
     let running = Running::new(RECORD, Vec::new());
-    let last = running.pair.dir.clone();
+    let last = running.pair.dir.0.clone();
     let mut layout = running.holders.layout.clone();
     layout.run = last.join("elsewhere");
     let holders = Holders::new(layout, "test".to_owned());
@@ -735,7 +739,7 @@ fn handed(first: usize, lives: bool, cut_at: Option<u8>) -> (Vec<String>, Vec<(u
     let link = Arc::new(link(&pair.core));
     let mut holders = holders(&link);
     let holders_mut = Arc::get_mut(&mut holders).expect("unshared");
-    holders_mut.layout.run = pair.dir.clone();
+    holders_mut.layout.run = pair.dir.0.clone();
     link.leaving.store(true, Ordering::Release);
     for (id, name) in [(1, "t_1"), (2, "t_2")] {
         drop(unclaimed(&link, id, name, false));
@@ -805,7 +809,7 @@ fn a_holder_that_reads_nothing_holds_no_handover_up() {
     let link = Arc::new(link(&pair.core));
     let mut holders = holders(&link);
     let holders_mut = Arc::get_mut(&mut holders).expect("unshared");
-    holders_mut.layout.run = pair.dir.clone();
+    holders_mut.layout.run = pair.dir.0.clone();
     holders_mut.step_wait = Duration::from_millis(100);
     link.leaving.store(true, Ordering::Release);
     let _listener = platform::sys_bind_owner_only(&super::super::socket_path(&holders.layout, "abc123")).expect("bind");
