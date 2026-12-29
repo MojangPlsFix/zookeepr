@@ -1,7 +1,9 @@
 use super::*;
 
 fn marks(commands: &mut Commands, now: u64, marks: &[Mark]) {
-    marks.iter().for_each(|&mark| commands.mark(mark, now));
+    for &mark in marks {
+        commands.mark(mark, now);
+    }
 }
 
 const PROMPT: [Mark; 2] = [Mark::PromptStart, Mark::InputStart];
@@ -179,4 +181,25 @@ fn a_text_is_found_across_chunks_and_through_escapes() {
     assert!(!finds("ready", &["\x1b]0;ready\x07"]));
     assert!(finds("ready", &["rea\x1b[", "0mdy"]));
     assert!(!finds("ready", &["read", "\ny"]));
+}
+
+/// AC-TABS-41: what clients are told is what the shell said, not what an Enter lets guess.
+#[test]
+fn clients_are_told_what_the_shell_said_of_its_command() {
+    use CommandState::{Ended, Running};
+    let mut commands = Commands::default();
+    let end = Mark::CommandEnd { exit_code: Some(3) };
+    assert_eq!(commands.mark(Mark::PromptStart, 0), None);
+    assert_eq!(commands.mark(end, 1), None, "of no command");
+    commands.submitted(2, true);
+    assert_eq!(commands.mark(Mark::InputStart, 3), None);
+    assert_eq!(commands.mark(Mark::OutputStart, 4), Some(Running));
+    assert_eq!(commands.mark(end, 5), Some(Ended { code: Some(3) }));
+    assert_eq!(commands.mark(Mark::PromptStart, 6), None, "the end stands");
+    commands.mark(Mark::OutputStart, 7);
+    assert_eq!(commands.mark(Mark::PromptStart, 8), Some(Ended { code: None }));
+    let mut adopted = Commands::default();
+    adopted.restored(true);
+    assert!(adopted.running());
+    assert_eq!(adopted.mark(end, 9), Some(Ended { code: Some(3) }));
 }

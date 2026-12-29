@@ -38,6 +38,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{InputRejected, RejectReason, Scrollback};
 use zookeepr_proto::notify::Notify;
 use zookeepr_proto::picture::{PictureKey, PicturePart};
+use zookeepr_proto::terminal::CommandState;
 use zookeepr_vt::{Hooks, Mode, ProgramStatus, Terminal};
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
@@ -89,6 +90,8 @@ pub trait Sink: Send + Sync {
 pub enum VtEvent {
     /// The window title (OSC 0/2); empty after a full reset. ≤ 4 Hz.
     Title(String),
+    /// The shell's command began or ended. ≤ 4 Hz.
+    Command(CommandState),
     /// The working directory the shell reported (OSC 7 from this host, OSC 9;9, OSC 1337 `CurrentDir`). ≤ 4 Hz.
     Cwd(String),
     /// An OSC 133 mark.
@@ -616,6 +619,7 @@ impl Session {
                 Change::Title(title) => VtEvent::Title(title),
                 Change::Cwd(cwd) => VtEvent::Cwd(cwd),
                 Change::Clipboard(text) => VtEvent::Clipboard(text),
+                Change::Command(state) => VtEvent::Command(state),
             };
             self.reporter.emit(event);
         }

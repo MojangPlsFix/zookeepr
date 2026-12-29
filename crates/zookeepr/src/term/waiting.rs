@@ -1,6 +1,8 @@
 //! What `terminal wait` waits for: the end of the command running in a terminal (OSC 133, else the program's
 //! end), or a text in the output. Pure.
 
+use zookeepr_proto::terminal::CommandState;
+
 use super::session::Mark;
 use crate::pty::Exit;
 
@@ -36,6 +38,8 @@ pub struct Commands {
     ended: u64,
     /// The exit code of the last one, when the shell said it.
     code: Option<i32>,
+    /// A command began and its end was not told.
+    told: bool,
 }
 
 impl Commands {
@@ -44,6 +48,12 @@ impl Commands {
         self.ready = !running;
         self.shown = true;
         self.running = running;
+        self.told = running;
+    }
+
+    /// Whether a command of the shell's runs.
+    pub fn running(&self) -> bool {
+        self.running
     }
 
     /// Text went into the terminal without Enter: the next Enter sends it.
@@ -62,8 +72,18 @@ impl Commands {
         self.submitted_ms = now;
     }
 
-    /// The shell said `mark` at `now`.
-    pub fn mark(&mut self, mark: Mark, now: u64) {
+    /// The shell said `mark` at `now`. Returns what clients are told of its command: only what the shell itself said, not what
+    /// an Enter or a prompt that stands lets guess.
+    pub fn mark(&mut self, mark: Mark, now: u64) -> Option<CommandState> {
+        let told = match mark {
+            Mark::OutputStart => Some(CommandState::Running),
+            Mark::CommandEnd { exit_code } if self.told => Some(CommandState::Ended { code: exit_code }),
+            Mark::PromptStart if self.told => Some(CommandState::Ended { code: None }),
+            _ => None,
+        };
+        if let Some(told) = told {
+            self.told = told == CommandState::Running;
+        }
         self.settle(now);
         match mark {
             // A shell that says no `D`: the prompt behind the command ends it.
@@ -79,6 +99,7 @@ impl Commands {
             }
             Mark::CommandEnd { exit_code } => self.end(exit_code),
         }
+        told
     }
 
     /// What has stood long enough by `now` counts: a prompt with no command behind it takes input, and an Enter

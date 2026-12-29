@@ -142,7 +142,10 @@ impl Reporter {
             if !self.sink.is_shells(mark) {
                 return;
             }
-            self.signals.mark(mark, self.sink.now_ms());
+            if let Some(state) = self.signals.mark(mark, self.sink.now_ms()) {
+                let due = self.lock().coalescer.command(state, self.clock.now());
+                self.schedule(due);
+            }
             self.poke();
         }
         self.sink.event(&self.terminal, event);

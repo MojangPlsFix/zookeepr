@@ -21,6 +21,7 @@ use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind,
 use zookeepr_proto::msg::{
     Display, EventBody, RecordKind, Settings, TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalText,
 };
+use zookeepr_proto::terminal::CommandState;
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use self::told::Told;
@@ -119,6 +120,8 @@ struct Info {
     /// `terminal.new --title`: shown instead of the program's title.
     user_title: Option<String>,
     pinned: bool,
+    /// The command its shell ran last, for the app's strip.
+    command: Option<CommandState>,
     /// The title the program set (OSC 0/2); empty when none or after a reset.
     vt_title: String,
     /// The program's file name, shown when there is no other title.
@@ -474,6 +477,7 @@ impl Terminals {
             sessions,
             prompt_back: false,
             held: Vec::new(),
+            command: None,
         }));
         let key = {
             let mut inner = self.lock();

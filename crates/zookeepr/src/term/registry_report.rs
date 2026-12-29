@@ -384,6 +384,7 @@ impl Sink for Report {
                 self.records.set_cwd(terminal, &cwd);
                 self.update(terminal, |info| info.cwd = cwd);
             }
+            VtEvent::Command(state) => self.update(terminal, |info| info.command = Some(state)),
             VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
             VtEvent::Clipboard(text) => self.host.to_current_app(&EventBody::Clipboard(ClipboardWrite {
                 terminal: terminal.clone(),
@@ -481,6 +482,7 @@ mod tests {
             sessions: 0,
             prompt_back: false,
             pinned: false,
+            command: None,
         }
     }
 

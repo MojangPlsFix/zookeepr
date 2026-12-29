@@ -231,6 +231,21 @@ pub struct TerminalUpdate {
     pub pinned: Option<bool>,
 }
 
+/// The command a shell ran last, by the marks of the shell integration (OSC 133).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CommandState {
+    Running,
+    /// It ended; `code` where the shell said it.
+    Ended {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<i32>,
+    },
+    /// A state a newer daemon sends.
+    #[serde(other)]
+    Unknown,
+}
+
 /// `terminal.detached` result: the names of what the user left running outside every terminal, or past its terminal's end
 /// (`nohup`, `setsid`, a tmux server), and that ends with the daemon's PTY holders.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
