@@ -948,14 +948,14 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Setup:** Linux. The testkit's `sshd` (§2.15), known to the client by two names. Two tests; the second needs the static core (`just e2e-build-wsl`), which the nightly job `systemd-linux` has.
 - **Steps** (`e2e_40_two_entries_for_one_server`):
   1. **The server.** Added, with a project and a shell (AC-SSH-40).
-  2. **Again.** Added by its other name, the dialog says which one it is, and Escape leaves no entry (AC-SSH-73).
+  2. **Again.** Added by its other name, nothing is asked, since zookeepr is there (AC-SSH-104), the dialog says which one it is, and Escape leaves no entry (AC-SSH-73).
   3. **In the file.** Its entry shows that text and lists nothing, its removal has no tick, and the first one's shell goes on (AC-SSH-73).
   4. **The other way.** The first is disconnected: the second connects and has the shell; the first, connected again, leads to it (AC-SSH-73).
   5. **Removed with the tick.** The sentence follows the tick; nothing of zookeepr is left, and the other entry does not put it back (AC-SSH-43, AC-SSH-73).
 - **Steps** (`e2e_40_the_linux_packages_own_program_goes_to_the_server`):
   1. **A development build** beside the app, no `linux/`: the dialog says so, and nothing is put on the server (AC-SSH-72).
   2. **The static one** in its place is installed there and connects (AC-SSH-72).
-- **ACs:** AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73.
+- **ACs:** AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73, AC-SSH-104.
 
 #### E2E-41 · Two computers on one server
 
@@ -1453,7 +1453,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
 | E2E-38 | AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-SSH-104, AC-RAIL-26 |
 | E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56, AC-SSH-77 |
-| E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73 |
+| E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73, AC-SSH-104 |
 | E2E-41 | AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77 |
 | E2E-42 | AC-CORE-63, AC-TERM-26 |
 | E2E-43 | AC-RAIL-29, AC-RAIL-30 |

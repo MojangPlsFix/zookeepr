@@ -4,7 +4,7 @@
 use gpui::{Context, Window};
 
 use super::RootView;
-use super::servers::{id_of, key_of};
+use super::servers::key_of;
 use crate::conn::Before;
 use crate::ssh_errand::met;
 use crate::ui::press::released;
@@ -93,11 +93,18 @@ impl RootView {
         } else {
             return;
         };
-        let Some(server) = Self::server(&id, cx) else { return };
+        let conn = self
+            .session
+            .as_ref()
+            .zip(self.env_index(&id))
+            .map(|(s, env)| &s.envs[env]);
+        let Some(name) = conn.map(|conn| conn.spec.name.clone()) else {
+            return;
+        };
         let place = Place {
-            id: &id_of(&server.key),
-            name: server.name(),
-            windows: met(&server.destination) == System::Windows,
+            id: &id,
+            name: &name,
+            windows: Self::server(&id, cx).is_some_and(|server| met(&server.destination) == System::Windows),
             stopped: false,
         };
         self.open_dialog(question(place, from, who.as_deref()), window, cx);
