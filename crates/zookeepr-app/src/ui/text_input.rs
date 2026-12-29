@@ -9,16 +9,15 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    Action, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
-    InspectorElementId, InteractiveElement as _, IntoElement, InvalidKeystrokeError, KeyBinding,
-    KeyBindingContextPredicate, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    ParentElement as _, Pixels, Point, Render, Role, ShapedLine, SharedString, StatefulInteractiveElement as _, Style,
-    Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point,
-    prelude::FluentBuilder as _, px, relative, size,
+    Action, App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla, InspectorElementId,
+    InteractiveElement as _, IntoElement, InvalidKeystrokeError, KeyBinding, KeyBindingContextPredicate, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement as _, Pixels, Point, Render,
+    Role, ShapedLine, SharedString, StatefulInteractiveElement as _, Style, Styled as _, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::FluentBuilder as _, px, relative, size,
 };
 
-use crate::ui::theme;
+use crate::ui::{clipboard, theme};
 
 use crate::vm::text_edit::{MASK, Motion, TextEdit, scroll_for_caret};
 use zookeepr_proto::ssh_ask::Secret;
@@ -301,7 +300,7 @@ impl TextInput {
         if !self.masked
             && let Some(text) = self.edit.copy_text()
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            let _ = clipboard::copy(text, cx);
         }
     }
 
@@ -309,7 +308,7 @@ impl TextInput {
         if !self.masked
             && let Some(text) = self.edit.cut()
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            let _ = clipboard::copy(text, cx);
             self.after_edit(true, window, cx);
         }
     }

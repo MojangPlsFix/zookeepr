@@ -3719,7 +3719,7 @@ Picked by him from what other terminal managers have. In his words where quoted;
 - **A small picture on hover** **[user]**, "depends on the effort and performance": the last eight lines as text in the tooltip that is there anyway, not a drawing of the
   screen. Measured on his PC: 0.2 ms in the core once per tooltip, and 0.2 ms more in the one frame that draws it. Nothing is asked before it comes or while it stands there.
 
-**The signs of a terminal's tab** (user, 2026-12-30). He saw a filled blue triangle for a command that runs and a white dot for new output side by side: "new info + play button looks really shit.
+**The signs of a terminal's tab** (user, 2026-12-29). He saw a filled blue triangle for a command that runs and a white dot for new output side by side: "new info + play button looks really shit.
 I am very sad to see that even with our existing ui you don't understand it at all". Neither was anywhere else in the app.
 
 - **A tab has one sign at most, and it is one the agents have** **[user]** ("like our agents so A man inconsistencies", chosen from a picture): their arc while a command runs, then their tick or their error
@@ -3901,7 +3901,7 @@ should stay so"). What is not marked is by the agent.
 - **The number on the taskbar's button** **[user]** is that of the window's title: the agents that need him. It is black on a disc in the colour of the tray icon's dot, since the rail's plain number would be lost on an icon, and goes when
   nobody waits. Windows, and on Linux the taskbars that take it from the icon of the installed app (KDE's, Ubuntu's dock); GNOME's own dash shows none. The tray icon stays as it is. No flash, as before (D30).
 
-## One look for one thing (user, 2026-12-30)
+## One look for one thing (user, 2026-12-29)
 
 The user wants zookeepr to look and behave the same everywhere: one meaning for a colour, one look for a thing, one word for it. An audit found 64 places that did not; he left the choices below to the agent.
 
@@ -3942,3 +3942,12 @@ agents tab". He approved it on a picture. Amends D31 (icons for projects and gro
   had written it, but development builds had: their pins are read from there and from `tabs.json` once and moved. `tests/going_back.rs` now pins, styles and moves tabs, sets a variable and undoes a removal before it starts the
   released core, and finds all of it again after going forward.
 - **`envs/*.json` is version 2.** Alpha 7's app does not read it and shows nothing of an environment that is not connected; it had refused most of them already, for the state of a shell's last command in them.
+## Three clicks and the whole output (user, 2026-12-29)
+
+"3 clicks doesn't copy the whole output only visible". The same output, copied in the Windows app from a core in WSL with his shell's settings, came whole every time; found on the way (agent):
+
+- **A selected output goes on with its command.** It ended where the output stood at the third click, so `Ctrl+C` a moment later missed the rest.
+- **A window that fell more than 4 MiB behind gets the history afterwards** (amends D46). It kept the screen alone until the tab was opened again: scrolling back ended there, and so did every selection. The core
+  paints it once more, with the history, when the window has taken everything; at most one such paint for each 4 MiB dropped.
+- **`Copied` is true.** Windows gives the clipboard to one program at a time and says nothing about what is lost, so the text is read back there, tried again for a moment, and then refused with a notice.
+- **The log has a line for each copy from a terminal**: how many rows were selected, how many lines and bytes were copied, how many rows the window holds. Never the text.

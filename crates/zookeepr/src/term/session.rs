@@ -20,7 +20,7 @@
 //!   coalesced change asks the sink for a [`Session::flush`] at the end of its window ([`Sink::flush_at`]); the
 //!   session runs no timer of its own.
 //!
-//! Nothing here touches the disk: screens and scrollback live in memory only (D23).
+//! Nothing here touches the disk (D23).
 
 mod clear;
 mod input;
@@ -738,7 +738,11 @@ impl Session {
 
     /// `CREDIT` on stream `key`.
     pub fn credit(&self, key: Key, n: u32) {
-        self.shared.streams().credit(key, n);
+        let due = self.shared.streams().credit(key, n);
+        if due {
+            let vt = self.vt();
+            self.shared.streams().paint_due(&vt, key);
+        }
     }
 
     /// `FOCUS` on an attached stream: `CSI I` / `CSI O` to the program when it asked for focus reports (mode 1004).

@@ -121,6 +121,7 @@ impl TerminalView {
                     let (drag, step) = Drag::press(at, event.click_count);
                     self.drag = Some(drag);
                     self.unit = self.unit_at(at, event.click_count)?;
+                    self.output = event.click_count > 2 && self.unit.is_some();
                     match self.unit {
                         Some(unit) => self.select_unit(unit),
                         None => self.apply(step),
@@ -175,7 +176,7 @@ impl TerminalView {
             // The path or the output pressed on stays whole until the pointer leaves it.
             Some(to) if self.unit.is_some_and(|unit| select::holds(unit, to)) => Ok(()),
             Some(to) => {
-                self.unit = None;
+                (self.unit, self.output) = (None, false);
                 self.apply(drag.to(to))
             }
             None => Ok(()),

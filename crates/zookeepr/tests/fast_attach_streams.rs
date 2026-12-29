@@ -10,7 +10,7 @@ mod attach_client;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use attach_client::{Viewer, screen, visible};
+use attach_client::{Viewer, screen};
 use zookeepr::term::attach::{Key, Outlet, Streams};
 use zookeepr_proto::frame::{CREDIT_WINDOW, CloseReason, Decoder, Kind, LIVE_BACKLOG_MAX, Origin, SizeMsg};
 use zookeepr_vt::{CONTINUATION_MAX_BYTES, Hooks, Terminal};
@@ -155,22 +155,21 @@ impl Rig {
             }
         }
         for (key, n) in credits {
-            self.streams.credit(key, n);
+            if self.streams.credit(key, n) {
+                self.streams.paint_due(&self.vt, key);
+            }
         }
     }
 
     fn credit_all(&mut self, key: Key) {
         let n = std::mem::take(&mut self.viewer_mut(key).uncredited);
-        self.streams.credit(key, u32::try_from(n).unwrap());
+        if self.streams.credit(key, u32::try_from(n).unwrap()) {
+            self.streams.paint_due(&self.vt, key);
+        }
     }
 
     fn assert_equal(&self, key: Key, what: &str) {
         assert_eq!(screen(self.viewer(key).mirror()), screen(&self.vt), "{what}");
-    }
-
-    /// After a recovery paint only the screen matches: it carries no history.
-    fn assert_visible(&self, key: Key, what: &str) {
-        assert_eq!(visible(self.viewer(key).mirror()), visible(&self.vt), "{what}");
     }
 }
 
@@ -319,7 +318,9 @@ fn live_bytes_stay_within_the_window_and_paints_are_not_credited() {
     rig.pump();
     assert_eq!(rig.viewer(KEY).live, CREDIT_WINDOW);
     rig.viewer_mut(KEY).uncredited -= 1000;
-    rig.streams.credit(KEY, 1000);
+    if rig.streams.credit(KEY, 1000) {
+        rig.streams.paint_due(&rig.vt, KEY);
+    }
     rig.pump();
     assert_eq!(rig.viewer(KEY).live, CREDIT_WINDOW + 1000);
     rig.viewer_mut(KEY).crediting = true;
@@ -349,9 +350,10 @@ fn an_overflow_repaints_without_history_and_never_overlaps_a_paint() {
     let viewer = rig.viewer(KEY);
     assert_eq!(
         viewer.paints.len(),
-        2,
-        "one recovery paint once the outstanding one was written"
+        3,
+        "one recovery paint once the outstanding one was written, then the history"
     );
+    assert!(!viewer.paints[2].recovery && viewer.paints[2].history_lines > 0);
     assert!(viewer.paints[1].recovery && viewer.paints[1].history_lines == 0);
     assert!(!viewer.paints[0].recovery && viewer.paints[0].history_lines > 0);
     assert_eq!(viewer.live, 0);
@@ -360,14 +362,15 @@ fn an_overflow_repaints_without_history_and_never_overlaps_a_paint() {
         rig.write_chunks(&burst[cycle * 7..cycle * 7 + CREDIT_WINDOW + LIVE_BACKLOG_MAX + 100]);
         rig.pump();
         let viewer = rig.viewer(KEY);
-        assert_eq!(viewer.paints.len(), 3 + cycle, "cycle {cycle}");
+        assert_eq!(viewer.paints.len(), 4 + 2 * cycle, "cycle {cycle}");
         assert!(viewer.paints.last().is_some_and(|p| p.recovery && p.history_lines == 0));
         assert!(viewer.uncredited <= CREDIT_WINDOW);
         rig.write(&burst[cycle * 7 + 13..cycle * 7 + 40]);
         rig.viewer_mut(KEY).crediting = true;
         rig.credit_all(KEY);
         rig.pump();
-        rig.assert_visible(KEY, &format!("after cycle {cycle}"));
+        // Caught up, it gets the history too.
+        rig.assert_equal(KEY, &format!("after cycle {cycle}"));
         rig.viewer_mut(KEY).crediting = false;
     }
 }
