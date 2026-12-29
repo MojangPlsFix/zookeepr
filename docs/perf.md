@@ -34,6 +34,7 @@ MB are 10^6 bytes. Alpha 6 as released; the same code with the size profile of `
 
 The budgets are those of 2026-12-27 (before: 10, 40 and 25). Since 2026-12-28 they are 11, 62 and 54, for PDF and for diagrams in the file page.
 Markdown and SVG in the file page are 1.02 MB of the Linux app: 41.26 against 40.23, both built here on 2026-12-28.
+Diagrams are 12.29 MB of it: 59.12 against 46.84, both built here on 2026-12-29, their engine built for size.
 With PDF it was 46.57 before the pictures, tables and logs of the same day were merged; 47.42 with its engine built for speed.
 
 The price of building for size, measured in the review before alpha 7 on Linux, against alpha 6 as released: a flood of 24 MB of output

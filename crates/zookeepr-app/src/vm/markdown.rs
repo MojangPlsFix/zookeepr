@@ -224,6 +224,8 @@ pub struct Page {
     pub codes: Vec<Code>,
     /// What each link leads to, as it is written.
     pub links: Vec<Arc<str>>,
+    /// It is one diagram and no text: it has all of the room.
+    pub alone: bool,
     /// The block of each heading, named as GitHub does.
     anchors: HashMap<String, u32>,
 }
@@ -264,6 +266,11 @@ impl Page {
 /// Reads `text`, or says in a line why it is not shown. `late` is asked now and then whether it took too long.
 pub fn read(text: &str, late: &dyn Fn() -> bool) -> Result<Page, &'static str> {
     build::page(text, late)
+}
+
+/// The diagram `text`, which is a file of its own.
+pub fn diagram(text: &str) -> Result<Page, &'static str> {
+    build::diagram(text)
 }
 
 #[cfg(test)]

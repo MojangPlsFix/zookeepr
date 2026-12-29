@@ -25,34 +25,34 @@ pub use scene::{Named, Scene, Under};
 /// Lengths of a page at 100 % (`ui-spec [metrics.markdown]`), all of which go along with the size of the text.
 pub mod look {
     /// The text and its line.
-    pub const TEXT: f32 = 14.0;
-    pub const LINE: f32 = 22.0;
+    pub const TEXT: f32 = 13.0;
+    pub const LINE: f32 = 20.0;
     /// Headings, from the first level to the sixth.
-    pub const HEADINGS: [f32; 6] = [24.0, 20.0, 17.0, 15.0, 14.0, 14.0];
+    pub const HEADINGS: [f32; 6] = [18.0, 16.0, 14.0, 13.0, 13.0, 13.0];
     /// A line of text is no longer than that.
-    pub const WIDTH: f32 = 720.0;
+    pub const WIDTH: f32 = 680.0;
     /// Beside the text, above it and below the last block.
     pub const MARGIN: f32 = 24.0;
     pub const TOP: f32 = 24.0;
     pub const BOTTOM: f32 = 48.0;
     /// Between two blocks, and between two items of a list without empty lines.
-    pub const GAP: f32 = 16.0;
+    pub const GAP: f32 = 12.0;
     pub const GAP_TIGHT: f32 = 4.0;
     /// Above a heading, and below it.
-    pub const GAP_HEADING: f32 = 32.0;
-    pub const GAP_BELOW: f32 = 12.0;
+    pub const GAP_HEADING: f32 = 24.0;
+    pub const GAP_BELOW: f32 = 8.0;
     /// What the text of an item and of a quote is moved to the right, and the line beside a quote.
-    pub const ITEM: f32 = 24.0;
+    pub const ITEM: f32 = 20.0;
     pub const QUOTE: f32 = 16.0;
     pub const BAR: f32 = 2.0;
     /// Around the code, the text of a cell, and a picture on a ground.
     pub const CODE: f32 = 12.0;
     pub const CELL_X: f32 = 12.0;
-    pub const CELL_Y: f32 = 6.0;
+    pub const CELL_Y: f32 = 4.0;
     pub const GROUND: f32 = 16.0;
     /// Between two pictures, and the box of a task.
     pub const PICTURE_GAP: f32 = 8.0;
-    pub const TASK: f32 = 14.0;
+    pub const TASK: f32 = 12.0;
     /// The dot of an item.
     pub const BULLET: f32 = 5.0;
     /// A diagram wider than the text is made smaller down to this part of its size, and scrolled to the side from there.

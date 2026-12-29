@@ -1,4 +1,4 @@
-//! The pictures of the page: an SVG or a diagram itself, those a Markdown text names, and the sides of changed ones. Each is made as
+//! The pictures of the page: an SVG itself, those a Markdown text names, its diagrams and the sides of changed ones. Each is made as
 //! wide as it is drawn, one at a time on a background thread, and made anew when that changed for good.
 
 use std::collections::HashMap;
@@ -75,6 +75,7 @@ impl Job {
                     Want::Own(fit) => fit,
                     Want::Width(width) => Fit {
                         scale: f32::MAX,
+                        least: 0.0,
                         width,
                         height: u32::MAX,
                     },

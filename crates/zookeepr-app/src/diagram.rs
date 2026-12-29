@@ -77,7 +77,7 @@ fn why(text: &str, wrong: &TerminalDiagnostic) -> String {
     match (details.code.as_str(), details.diagram_type) {
         ("merman.parse.no_diagram_detected", _) => return "it does not begin with a kind of diagram".to_owned(),
         ("merman.parse.unsupported_diagram", Some(kind)) => {
-            return format!("diagrams of the kind {kind} are not drawn");
+            return format!("the kind {kind} is not supported");
         }
         _ => {}
     }
@@ -108,7 +108,7 @@ mod tests {
                 "flowchart TD\n  B --> C\n  A[unclosed --> B\n",
                 "line 3: unterminated node label (missing `]`)",
             ),
-            ("gitGraph\n  commit\n", "diagrams of the kind gitGraph are not drawn"),
+            ("gitGraph\n  commit\n", "the kind gitGraph is not supported"),
             ("hello\n", "it does not begin with a kind of diagram"),
             ("", "it does not begin with a kind of diagram"),
             ("pie\n  \"Dogs\" : abc\n", "unexpected pie statement: \"Dogs\" : abc"),

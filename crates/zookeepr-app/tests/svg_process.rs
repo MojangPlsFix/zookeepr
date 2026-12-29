@@ -1,4 +1,4 @@
-//! The process that draws an SVG or a diagram (AC-FILES-49): it answers with the pixels, and whatever stands in the file, it ends in time
+//! The process that draws an SVG or a diagram (AC-FILES-49, 78, 80): it answers with the pixels, and whatever stands in the file, it ends in time
 //! and takes nothing with it.
 #![cfg(feature = "gui")]
 
@@ -10,6 +10,7 @@ use zookeepr_app::svg_sys::{drawn, drawn_within};
 
 const FIT: Fit = Fit {
     scale: 1.0,
+    least: 0.0,
     width: 1_000,
     height: 1_000,
 };
@@ -70,7 +71,7 @@ const KINDS: [(&str, &str); 7] = [
     ("pie", "pie title Pets\n  \"Dogs\" : 3\n  \"Cats\" : 1\n"),
 ];
 
-/// AC-FILES-76: every kind, in the real process.
+/// AC-FILES-78: every kind, in the real process.
 #[test]
 fn the_seven_kinds_of_diagrams_are_drawn() {
     start();
@@ -85,7 +86,7 @@ fn the_seven_kinds_of_diagrams_are_drawn() {
     assert_eq!(why, "line 2: unterminated node label (missing `]`)");
 }
 
-/// AC-FILES-77: whatever stands in a diagram, it is over in time, and the next one is drawn.
+/// AC-FILES-80: whatever stands in a diagram, it is over in time, and the next one is drawn.
 #[test]
 fn a_hostile_diagram_ends_in_time() {
     start();

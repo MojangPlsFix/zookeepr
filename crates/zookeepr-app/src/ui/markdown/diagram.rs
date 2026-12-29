@@ -3,7 +3,7 @@
 use gpui::{Hsla, SharedString, TextRun, px};
 
 use super::block::{Base, Place, Shaper, rect};
-use super::line::Line;
+use super::line::{Line, shift};
 use super::scene::{Laid, Named, Placed};
 use super::{Shown, look};
 use crate::ui::fonts::ui_font;
@@ -32,11 +32,12 @@ impl Shaper<'_> {
                 let whole = self.px(size.0);
                 let part = (place.width / whole).clamp(look::DIAGRAM, 1.0);
                 let (wide, high) = (whole * part, self.px(size.1) * part);
+                let x = place.x + shift(place.align, wide.min(place.width), place.width);
                 self.wanted.push((name, Some(wide)));
                 if first {
                     self.ready += 1;
                     laid.pictures.push(Placed {
-                        bounds: rect(place.x, place.y, wide, high),
+                        bounds: rect(x, place.y, wide, high),
                         image: image.clone(),
                         moving: None,
                         ground: None,

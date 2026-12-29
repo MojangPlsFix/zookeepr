@@ -34,13 +34,16 @@ pub(in crate::ui::files) struct Drawn {
     settling: Option<Task<()>>,
 }
 
-/// Reads the Markdown `doc`; whatever it does to the reader, the app goes on.
-fn read(doc: &Doc) -> Result<Arc<markdown::Page>, String> {
+/// Reads the Markdown or the diagram `doc`; whatever it does to the reader, the app goes on.
+fn read(kind: Kind, doc: &Doc) -> Result<Arc<markdown::Page>, String> {
     if doc.more {
         return Err("it is too large".to_owned());
     }
     let started = Instant::now();
-    let read = || markdown::read(doc.whole(), &|| started.elapsed() > READING_MAX);
+    let read = || match kind {
+        Kind::Diagram => markdown::diagram(doc.whole()),
+        _ => markdown::read(doc.whole(), &|| started.elapsed() > READING_MAX),
+    };
     match catch_unwind(AssertUnwindSafe(read)) {
         Ok(page) => page.map(Arc::new).map_err(str::to_owned),
         Err(_) => Err("it cannot be read".to_owned()),
@@ -101,15 +104,16 @@ impl Hub {
                     let doc = Doc::plain(&diagram.text, false);
                     Source::Text(Art::Diagram, Arc::new(doc))
                 });
-                self.files.want_picture(of);
-                if !self.drawn.pictures.came(of, source, 0) {
-                    self.files.pictured(of);
-                }
-            } else if !matches!(self.files.kind(), Some(Kind::Svg | Kind::Diagram)) {
+                self.drawn.pictures.came(of, source, 0);
+            } else if self.files.kind() != Some(Kind::Svg) {
                 // One that is the page itself is here already, or on its way.
                 self.files.want_picture(of);
             }
         }
+        let pictures = &self.drawn.pictures;
+        let undone = |of: &Of| matches!(of, Of::Diagram(_)) && pictures.end(of).is_none();
+        let wanted = self.drawn.wanted.iter().map(|(of, _)| of);
+        self.files.wait_for_diagrams(wanted.filter(|of| undone(of)).cloned());
         self.settle(cx);
     }
 
@@ -151,32 +155,29 @@ impl Hub {
             drop_images(self.drawn.pictures.clear(), cx);
         }
         match self.files.undrawn() {
-            Some((Kind::Markdown, doc)) => self.read_text(doc, cx),
+            Some((kind @ (Kind::Markdown | Kind::Diagram), doc)) => self.read_text(kind, doc, cx),
             Some((Kind::Table, doc)) => self.read_table(doc, cx),
-            // An SVG and a diagram are drawn as the pictures are.
+            // An SVG is drawn as the pictures are.
             _ => {}
         }
-        let drawing = self.files.drawing().map(|(kind, doc)| (kind, Arc::clone(doc)));
-        if let (Some((kind, doc)), Some((_, Page::File(path)))) = (drawing, &self.drawn.of) {
+        if let (Some(doc), Some((_, Page::File(path)))) = (self.files.svg().cloned(), &self.drawn.of) {
             let of = Of::Path(path.clone());
-            let art = if kind == Kind::Diagram { Art::Diagram } else { Art::Svg };
-            self.drawn
-                .pictures
-                .came(&of, Some(Source::Text(art, Arc::clone(&doc))), 0);
+            let source = Source::Text(Art::Svg, Arc::clone(&doc));
+            self.drawn.pictures.came(&of, Some(source), 0);
             // It may be the same again, which is not drawn twice.
             let end = self.drawn.pictures.end(&of).filter(|_| !self.files.is_drawn());
             if let Some(why) = end {
-                self.files.drawing_made(path, &doc, why);
+                self.files.svg_drawn(path, &doc, why);
             }
         }
         self.make_picture(false, cx);
     }
 
-    fn read_text(&mut self, doc: Arc<Doc>, cx: &mut Context<Self>) {
+    fn read_text(&mut self, kind: Kind, doc: Arc<Doc>, cx: &mut Context<Self>) {
         let place = self.place.clone();
         cx.spawn(async move |hub, cx| {
             let of = Arc::clone(&doc);
-            let page = cx.background_executor().spawn(async move { read(&of) }).await;
+            let page = cx.background_executor().spawn(async move { read(kind, &of) }).await;
             let drawn = page.clone();
             let _ = hub.update(cx, |hub, cx| {
                 let Some(files) = hub.files_of(place.as_ref()) else {
@@ -265,7 +266,7 @@ impl Hub {
                 if let Some(files) = hub.files_of(place.as_ref()) {
                     files.pictured(&job.of);
                     if let (Some(doc), Of::Path(path)) = (job.doc(), &job.of) {
-                        files.drawing_made(path, doc, why);
+                        files.svg_drawn(path, doc, why);
                     }
                 }
                 hub.settle(cx);

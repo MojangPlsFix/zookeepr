@@ -1148,6 +1148,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-changes-menu` | s-files at 1600×900 + `dispatch changes.show`, `click page.spacing`, `click page.split`, `click page.menu` | Each switch says what choosing it does (AC-FILES-29, 32) |
 | `s-markdown` | c3-main at 1280×1500 + `w_ui_mockups` with the files of `fixtures/files/handbook`; `action files.toggle`, `click files.tree.row:README.md` | A README with a table, code, pictures, alerts, a footnote and the HTML that READMEs use (AC-FILES-42, 43, 52) |
 | `s-markdown-narrow` | the same at 880×700 + `keys "pagedown pagedown"` | Columns that share the room, code that is cut at its edge (AC-FILES-42, 53) |
+| `s-diagrams` | the same files at 1280×1500; `docs/diagrams.md` opened from the tree | A flowchart, a sequence, states in a list, and a mistake as code with its line (AC-FILES-78, 79, 83) |
 | `s-svg` | the same files at 1280×800; `assets/flow.svg` opened from the tree | Black lines on nothing, on a ground of their own (AC-FILES-50, 54) |
 | `s-changes-pictures` | c3-main at 1280×800 + `w_ui_mockups` with the files of `fixtures/files/gallery`; `action files.toggle`, `click files.side.changes`, `click changes.row:unstaged/assets/chart.png` | A changed PNG and SVG beside what they were, and an added PNG (AC-FILES-55, 56, 57) |
 | `s-table` | the files of `s-changes-pictures` at 1280×800; `data/orders.csv` opened from the tree | A German spreadsheet's CSV as a table (AC-FILES-58, 59, 60, 61) |

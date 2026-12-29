@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{Code, Page};
 
 /// The language of a block of code that is one.
-const LANGUAGE: &str = "mermaid";
+pub(super) const LANGUAGE: &str = "mermaid";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagram {
@@ -69,6 +69,22 @@ mod tests {
     fn page(of: &[&str]) -> Page {
         let text: String = of.iter().map(|text| format!("```mermaid\n{text}\n```\n\n")).collect();
         read(&format!("{text}```rust\nx\n```\n"), &|| false).expect("a page")
+    }
+
+    #[test]
+    fn a_file_of_a_diagram_is_that_alone() {
+        let text: String = (1..=60).map(|line| format!("line {line}\n")).collect();
+        let page = crate::vm::markdown::diagram(&text).expect("a page");
+        let of = Diagrams::default().follow(&page);
+        assert!(page.alone && of.all.len() == 1);
+        assert_eq!(*of.all[0].text, *text.trim_end());
+        for block in &page.blocks {
+            assert!(
+                block.text.starts_with(&format!("line {}\n", block.line)),
+                "{}",
+                block.line
+            );
+        }
     }
 
     #[test]

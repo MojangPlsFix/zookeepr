@@ -162,13 +162,14 @@ What a terminal prints can come from anyone: a log, a README, a server. So a pic
 - **It stays in its terminal**: nothing is drawn outside the terminal's own area, and a program can neither name nor get the pictures of another terminal.
 - Pictures are kept in memory only, like the scrollback, and sent nowhere.
 
-## Markdown, SVG and PDF in the file page
+## Markdown, SVG, diagrams and PDF in the file page
 
 A README or a drawing in a repository can come from anyone too. Rendered, it can do no more than its text could:
 
 - **Nothing is loaded from the internet**, so looking at a file tells nobody. A picture in the web is a link. A link opens by a click alone, a web address only with `Ctrl` and with the address shown before; any other scheme does nothing.
 - **Pictures come from the worktree alone**: no `..` out of it, no absolute path, no share, no link on the disk that leads out (a core older than alpha 8 follows such a link).
 - **An SVG is drawn in a process of its own** that ends after 8 s and has 1 GiB of memory. It reads no file and no address that the drawing names, only what is embedded in it. No script runs.
+- **A Mermaid diagram is drawn there too**: the same process turns its text into an SVG and draws that. Links, clicks and scripts in it do nothing, and its `init` line changes neither fonts nor limits.
 - **A PDF is drawn in such a process too**, one for each open file, with 10 s for a page. Nothing in it is run or followed: no script, no action, no link, no other file. A font that it names and does not bring is taken from this system.
 - **Markdown is read on a background thread** with limits on size, nesting, blocks, cells and time. No script and no style of the file counts. Past a limit the page shows the code.
 

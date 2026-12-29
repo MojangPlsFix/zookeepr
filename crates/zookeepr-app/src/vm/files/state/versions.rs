@@ -32,17 +32,15 @@ impl Files {
         }
     }
 
-    /// Asks for the picture `of`, once; the text of a diagram is here.
+    /// Asks for the picture `of`, once.
     pub fn want_picture(&mut self, of: &Of) {
         if !self.live || self.pictures.contains(of) {
             return;
         }
         let call = match of {
             Of::Path(path) => Call::Picture(path.clone()),
-            Of::Diagram(_) => {
-                self.pictures.insert(of.clone());
-                return;
-            }
+            // Its text is here.
+            Of::Diagram(_) => return,
             Of::Version { of: comparison, .. } if *comparison != self.shown.comparison => return,
             Of::Version { id, old, of } => Call::Version {
                 against: self.against().clone(),
@@ -53,6 +51,12 @@ impl Files {
         };
         self.pictures.insert(of.clone());
         self.ask(call);
+    }
+
+    /// The diagrams that are being drawn.
+    pub fn wait_for_diagrams(&mut self, those: impl Iterator<Item = Of>) {
+        self.pictures.retain(|of| !matches!(of, Of::Diagram(_)));
+        self.pictures.extend(those);
     }
 
     /// The picture `of` came, or will not; false when nobody waits for it any more.

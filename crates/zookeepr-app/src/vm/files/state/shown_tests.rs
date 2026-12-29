@@ -210,9 +210,9 @@ fn an_svg_is_drawn_of_the_file_on_the_page_alone() {
     let mut files = reading("a.svg", "<svg/>");
     let (kind, doc) = files.undrawn().expect("to be drawn");
     assert_eq!((kind, files.look()), (Kind::Svg, Look::Drawing));
-    files.drawing_made("other.svg", &doc, Some("it is another".into()));
+    files.svg_drawn("other.svg", &doc, Some("it is another".into()));
     assert_eq!(files.undrawable(), None);
-    files.drawing_made("a.svg", &doc, Some("it is broken".into()));
+    files.svg_drawn("a.svg", &doc, Some("it is broken".into()));
     assert_eq!(files.undrawable(), Some("Shown as code: it is broken"));
 }
 
@@ -221,7 +221,7 @@ fn an_svg_is_drawn_of_the_file_on_the_page_alone() {
 fn a_drawing_ends_for_the_file_that_waits_for_it() {
     let mut files = reading("a.svg", "<svg/>");
     files.undrawn().expect("to be drawn");
-    files.drawing_made("a.svg", &Arc::new(Doc::plain("<svg/>", false)), None);
+    files.svg_drawn("a.svg", &Arc::new(Doc::plain("<svg/>", false)), None);
     assert!(files.is_drawn() && files.undrawn().is_none(), "the same text");
 
     answer(&mut files, "<svg></svg>");

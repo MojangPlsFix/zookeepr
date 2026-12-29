@@ -24,7 +24,6 @@ use crate::vm::syntax::Ink;
 
 const REGULAR: u16 = 400;
 const MEDIUM: u16 = 500;
-const BOLD: u16 = 600;
 
 /// How the plain text of a block is written.
 #[derive(Clone, Copy)]
@@ -86,7 +85,8 @@ impl<'a> Shaper<'a> {
     ) -> Shaper<'a> {
         let scale = look.sizes.scale;
         let margin = (look::MARGIN * scale).min(room.width / 16.0);
-        let width = (look::WIDTH * scale).min(room.width - 2.0 * margin).max(1.0);
+        let most = if page.alone { f32::MAX } else { look::WIDTH * scale };
+        let width = most.min(room.width - 2.0 * margin).max(1.0);
         Shaper {
             page: Arc::clone(page),
             inks: Arc::clone(view.inks()),
@@ -136,10 +136,10 @@ impl<'a> Shaper<'a> {
             Kind::Heading(level) => {
                 let size = look::HEADINGS[usize::from(level.clamp(1, 6)) - 1];
                 let color = if level == 6 { theme::MUTED } else { theme::FG_STRONG };
-                (size, (size * 1.35).round().max(look::LINE), BOLD, color)
+                (size, (size * 1.35).round().max(look::LINE), MEDIUM, color)
             }
-            Kind::Alert(alert) => (look::TEXT, look::LINE, BOLD, alert_color(alert, self.look.ink)),
-            Kind::Row { head: true, .. } => (look::TEXT, look::LINE, BOLD, theme::FG_STRONG),
+            Kind::Alert(alert) => (look::TEXT, look::LINE, MEDIUM, alert_color(alert, self.look.ink)),
+            Kind::Row { head: true, .. } => (look::TEXT, look::LINE, MEDIUM, theme::FG_STRONG),
             _ => (look::TEXT, look::LINE, REGULAR, theme::FG),
         };
         Base {
@@ -180,7 +180,7 @@ impl<'a> Shaper<'a> {
 
     fn run(&self, len: usize, base: &Base, style: Style, link: Option<u32>) -> TextRun {
         let weight = match style {
-            Style { bold: true, .. } => BOLD,
+            Style { bold: true, .. } => MEDIUM,
             // Geist has no italic: Linux would show it upright and Windows bend it.
             Style { italic: true, .. } => base.weight.max(MEDIUM),
             _ => base.weight,

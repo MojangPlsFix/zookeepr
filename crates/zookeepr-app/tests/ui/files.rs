@@ -133,6 +133,11 @@ fn ac_files_64_golden_s_log() {
 }
 
 #[test]
+fn ac_files_83_golden_s_diagrams() {
+    golden("ac_files_83_golden_s_diagrams", "AC-FILES-83", "s-diagrams");
+}
+
+#[test]
 fn ac_files_75_golden_s_pdf() {
     golden("ac_files_75_golden_s_pdf", "AC-FILES-75", "s-pdf");
 }

@@ -64,8 +64,8 @@ impl Kind {
 
     fn look(self) -> Look {
         match self {
-            Kind::Markdown => Look::Text,
-            Kind::Svg | Kind::Diagram => Look::Drawing,
+            Kind::Markdown | Kind::Diagram => Look::Text,
+            Kind::Svg => Look::Drawing,
             Kind::Table => Look::Table,
             Kind::Log => Look::Code,
         }
@@ -93,7 +93,7 @@ pub struct Shown {
     drawn: Option<(Arc<Doc>, Option<String>)>,
     /// What is being drawn.
     drawing: Option<Arc<Doc>>,
-    /// A Markdown file.
+    /// A Markdown file, or the one diagram of a file.
     pub text: View,
     /// A CSV or TSV file.
     pub table: TableView,
@@ -342,10 +342,9 @@ impl Files {
         Some(found)
     }
 
-    /// The file on the page that is drawn as one picture.
-    pub fn drawing(&self) -> Option<(Kind, &Arc<Doc>)> {
-        let kind = self.kind().filter(|kind| kind.look() == Look::Drawing)?;
-        Some((kind, self.file_doc()?))
+    /// The SVG on the page.
+    pub fn svg(&self) -> Option<&Arc<Doc>> {
+        self.file_doc().filter(|_| self.kind() == Some(Kind::Svg))
     }
 
     /// `doc` is drawn, or why it is not; its text when it has one. One that nobody waits for any more changes nothing.
@@ -381,10 +380,10 @@ impl Files {
         }
     }
 
-    /// The SVG or diagram `doc` was drawn, or `why` it was not: of the file on the page, unless `path` is one of its pictures.
-    pub fn drawing_made(&mut self, path: &str, doc: &Arc<Doc>, why: Option<String>) {
+    /// The SVG `doc` was drawn, or `why` it was not: of the file on the page, unless `path` is one of its pictures.
+    pub fn svg_drawn(&mut self, path: &str, doc: &Arc<Doc>, why: Option<String>) {
         let here = matches!(self.page(), Some(Page::File(of)) if of == path);
-        if here && self.drawing().is_some() {
+        if here && self.kind() == Some(Kind::Svg) {
             self.drawn(doc, why.map_or(Ok(None), Err));
         }
     }

@@ -102,6 +102,20 @@ struct Builder<'a> {
     named: HashMap<String, usize>,
 }
 
+/// A page of the diagram `text` alone.
+pub(super) fn diagram(text: &str) -> Result<Page, &'static str> {
+    let mut builder = Builder::new(text);
+    builder.push_code(Some(super::diagrams::LANGUAGE.to_owned()), text)?;
+    let mut page = builder.page;
+    page.alone = true;
+    for (at, block) in page.blocks.iter_mut().enumerate() {
+        // No fence stands before it.
+        block.line -= u32::from(at > 0);
+        block.align = Align::Center;
+    }
+    Ok(page)
+}
+
 pub(super) fn page(text: &str, late: &dyn Fn() -> bool) -> Result<Page, &'static str> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES

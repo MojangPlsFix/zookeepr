@@ -34,6 +34,8 @@ pub enum Art {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fit {
     pub scale: f32,
+    /// It is made no smaller than this part of its size to be as narrow as `width`.
+    pub least: f32,
     pub width: u32,
     pub height: u32,
 }
@@ -220,7 +222,7 @@ fn own_size(document: &roxmltree::Document<'_>, (width, height): (f32, f32)) -> 
 fn pixels((width, height): (f32, f32), fit: &Fit) -> (u32, u32) {
     let scale = fit
         .scale
-        .min(fit.width as f32 / width)
+        .min((fit.width as f32 / width).max(fit.scale * fit.least))
         .min(fit.height as f32 / height)
         .min((PIXELS_MAX / (width * height)).sqrt());
     let side = |length: f32| (length * scale).round().max(1.0) as u32;
@@ -279,6 +281,7 @@ mod tests {
 
     const FIT: Fit = Fit {
         scale: 1.0,
+        least: 0.0,
         width: 2_000,
         height: 2_000,
     };
@@ -383,6 +386,8 @@ mod tests {
         assert_eq!(of(Fit { scale: 1.5, ..FIT }), (size, 60, 30));
         let narrow = Fit { width: 30, ..FIT };
         assert_eq!(of(Fit { scale: 2.0, ..narrow }), (size, 30, 15));
+        let least = Fit { least: 0.9, ..narrow };
+        assert_eq!(of(least), (size, 36, 18), "no smaller than that");
         // The largest there is, and one nobody could draw whole.
         let huge = draw(
             &svg(r#"width="1e6" height="1e6""#, rect),
@@ -475,7 +480,7 @@ mod tests {
             .collect()
     }
 
-    /// AC-FILES-76: the engine's own guess of a width is too small for Geist, and the note stood out of its box.
+    /// AC-FILES-78: the engine's own guess of a width is too small for Geist, and the note stood out of its box.
     #[test]
     fn the_labels_of_a_diagram_are_in_their_boxes() {
         let long = "WWW live window 1 MiB. More than 4 MiB behind: the backlog is dropped, MMM";
@@ -515,7 +520,7 @@ mod tests {
         }
     }
 
-    /// AC-FILES-78: what a diagram says of its colours, fonts and limits is not asked, what it gives a part of its own is.
+    /// AC-FILES-80: what a diagram says of its colours, fonts and limits is not asked, what it gives a part of its own is.
     #[test]
     fn a_diagram_is_in_our_colours_but_for_its_own_parts() {
         let fit = Fit { scale: 1.0, ..FIT };

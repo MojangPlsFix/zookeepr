@@ -33,9 +33,10 @@ pub fn drawn_within(art: Art, text: &str, fit: &Fit, time: Duration) -> Result<D
         FAILED.to_owned()
     };
     let mut apart = Apart::start(FLAG).map_err(failed)?;
-    let mut question = Vec::with_capacity(13 + text.len());
+    let mut question = Vec::with_capacity(17 + text.len());
     question.push(u8::from(art == Art::Diagram));
     question.extend(fit.scale.to_le_bytes());
+    question.extend(fit.least.to_le_bytes());
     question.extend(fit.width.to_le_bytes());
     question.extend(fit.height.to_le_bytes());
     question.extend(text.as_bytes());
@@ -88,10 +89,11 @@ pub fn serve() -> ! {
         };
         let fit = Fit {
             scale: f32::from_le_bytes(word(1)?),
-            width: u32::from_le_bytes(word(5)?),
-            height: u32::from_le_bytes(word(9)?),
+            least: f32::from_le_bytes(word(5)?),
+            width: u32::from_le_bytes(word(9)?),
+            height: u32::from_le_bytes(word(13)?),
         };
-        let drawing = draw(art, std::str::from_utf8(question.get(13..)?).ok()?, &fit);
+        let drawing = draw(art, std::str::from_utf8(question.get(17..)?).ok()?, &fit);
         let mut out = io::stdout().lock();
         match drawing {
             Ok(drawing) => {

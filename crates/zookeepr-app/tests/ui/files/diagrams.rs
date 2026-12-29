@@ -31,7 +31,7 @@ fn copied(repo: &mut Repo) -> String {
     item.and_then(|item| item.text()).unwrap_or_default()
 }
 
-/// AC-FILES-76: in place of its code, wherever a block of code can stand, and what is copied is its text.
+/// AC-FILES-78: in place of its code, wherever a block of code can stand, and what is copied is its text.
 #[test]
 fn a_diagram_is_drawn_in_the_text_and_copied_as_text() {
     let indented = block(FLOW).replace('\n', "\n   ");
@@ -74,7 +74,7 @@ fn a_diagram_is_drawn_in_the_text_and_copied_as_text() {
     }
 }
 
-/// AC-FILES-77: a kind that is not known and a mistake stay code, with a line that says what is wrong and where.
+/// AC-FILES-79: a kind that is not known and a mistake stay code, with a line that says what is wrong and where.
 #[test]
 fn what_is_wrong_with_a_diagram_is_said_below_its_code() {
     let text = format!(
@@ -87,7 +87,7 @@ fn what_is_wrong_with_a_diagram_is_said_below_its_code() {
     open(&mut repo, "a.md");
     repo.wait("the drawing", |a| a.driver.layout().has_id(&id(2)));
     let said = wrong(&mut repo.app);
-    assert_eq!(said[0], "diagrams of the kind gitGraph are not drawn");
+    assert_eq!(said[0], "the kind gitGraph is not supported");
     assert_eq!(said.len(), 2, "{said:?}");
     let shot = repo.app.driver.layout();
     assert!(!shot.has_id(&id(0)) && !shot.has_id(&id(1)));
@@ -101,7 +101,7 @@ fn what_is_wrong_with_a_diagram_is_said_below_its_code() {
     );
 }
 
-/// AC-FILES-77: while somebody writes the block its last good drawing stays, with what is wrong until there is another.
+/// AC-FILES-79: while somebody writes the block its last good drawing stays, with what is wrong until there is another.
 #[test]
 fn the_last_good_drawing_stays_while_the_block_is_written() {
     let mut repo = Repo::start(true);
@@ -123,7 +123,7 @@ fn the_last_good_drawing_stays_while_the_block_is_written() {
     });
 }
 
-/// AC-FILES-78: one that is wider than the text is made smaller while its words can be read, and scrolled from there.
+/// AC-FILES-81: one that is wider than the text is made smaller while its words can be read, and scrolled from there.
 #[test]
 fn a_wide_diagram_is_scrolled_to_the_side() {
     let chain = |count: usize| {
@@ -153,31 +153,45 @@ fn a_wide_diagram_is_scrolled_to_the_side() {
     );
 }
 
-/// AC-FILES-79: a file of a diagram opens drawn, turns to its code, and one with a mistake is its code.
+/// AC-FILES-82: a file of a diagram opens drawn and turns to its code; it has all of the room, and one with a mistake is its
+/// code with what is wrong.
 #[test]
 fn a_file_of_a_diagram_opens_drawn() {
+    let wide: String = (0..40)
+        .map(|at| format!("  n{at}[words] --> n{}[words]\n", at + 1))
+        .collect();
     let mut repo = with(&[
         ("a.mmd", FLOW),
-        ("b.mermaid", FLOW),
+        ("b.mermaid", &format!("flowchart LR\n{wide}")),
         ("bad.mmd", "flowchart LR\n  A[x --> B\n"),
     ]);
     open(&mut repo, "a.mmd");
-    repo.wait("the drawing", |a| a.driver.layout().has_id("page.picture"));
-    assert_eq!(look(&mut repo), Look::Drawing);
+    repo.wait("the drawing", |a| a.driver.layout().has_id(&id(0)));
+    assert_eq!(look(&mut repo), Look::Text);
+    let shot = repo.app.driver.layout();
+    let (page, drawn) = (shot.bounds_of("page.text"), shot.bounds_of(&id(0)));
+    assert!(
+        (page.center().0 - drawn.center().0).abs() < 2.0,
+        "{drawn:?} in {page:?}"
+    );
+    repo.app.driver.keys("ctrl-a");
+    assert_eq!(copied(&mut repo), FLOW);
     repo.app.driver.click("page.look");
     assert_eq!((look(&mut repo), as_code(&mut repo)), (Look::Code, vec![Kind::Diagram]));
     repo.app.driver.keys("v");
     open(&mut repo, "b.mermaid");
     repo.wait("the drawing", |a| {
-        shown(a).1 == Look::Drawing && a.driver.layout().has_id("page.picture")
+        shown(a).1 == Look::Text && a.driver.layout().has_id(&id(0))
     });
-    open(&mut repo, "bad.mmd");
-    repo.wait("why", |a| shown(a).1 == Look::Code);
-    let why = repo
-        .app
-        .read(|r, cx| r.files_hub().read(cx).files().undrawable().map(str::to_owned));
-    assert_eq!(
-        why.as_deref(),
-        Some("Shown as code: line 2: unterminated node label (missing `]`)")
+    let (page, drawn) = (
+        repo.app.driver.bounds_now("page.text"),
+        repo.app.driver.bounds_now(&id(0)),
     );
+    assert!(
+        drawn.w > 2.0 * page.w && drawn.x > page.x,
+        "read by scrolling: {drawn:?} in {page:?}"
+    );
+    open(&mut repo, "bad.mmd");
+    repo.wait("why", |a| wrong(a) == ["line 2: unterminated node label (missing `]`)"]);
+    assert!(!repo.app.driver.layout().has_id(&id(0)));
 }

@@ -1,4 +1,4 @@
-//! A file that is shown as what its code is for: a Markdown text, or the drawing of an SVG or a diagram. The text is laid out and painted by
+//! A file that is shown as what its code is for: a Markdown text, a diagram, or the drawing of an SVG. The text is laid out and painted by
 //! [`markdown`]; here is what the pointer and the keys do to it, and where its links lead.
 
 use gpui::{Anchor, AnyView, HitboxBehavior, Modifiers, anchored, deferred, point};
@@ -162,18 +162,21 @@ impl FilesPage {
             to: None,
         });
         let device = window.scale_factor();
-        let own = Want::Own(Fit {
-            scale: sizes.scale * device,
-            width: (scene.width * device).ceil() as u32,
-            height: HIGH_MAX,
-        });
+        let own = |least: f32| {
+            Want::Own(Fit {
+                scale: sizes.scale * device,
+                least,
+                width: (scene.width * device).ceil() as u32,
+                height: HIGH_MAX,
+            })
+        };
         let want = |(named, wide): &(Named, Option<f32>)| {
             let width = wide.map(|wide| Want::Width((wide * device).round().max(1.0) as u32));
-            let of = match named {
-                Named::Picture(src) => Of::Path(goes::picture(src, &path)?),
-                Named::Diagram(number) => Of::Diagram(*number),
+            let (of, least) = match named {
+                Named::Picture(src) => (Of::Path(goes::picture(src, &path)?), 0.0),
+                Named::Diagram(number) => (Of::Diagram(*number), markdown::look::DIAGRAM),
             };
-            Some((of, width.unwrap_or(own)))
+            Some((of, width.unwrap_or(own(least))))
         };
         let wanted: Vec<(Of, Want)> = scene.wanted.iter().filter_map(want).collect();
         self.hub.update(cx, |hub, cx| hub.want_pictures(wanted, cx));
@@ -280,7 +283,7 @@ impl FilesPage {
         Some(deferred(tip).with_priority(1).into_any_element())
     }
 
-    /// The drawing of an SVG or a diagram, in its own size where there is room.
+    /// The drawing of an SVG, in its own size where there is room.
     pub(super) fn drawing(
         &mut self,
         (width, height): (f32, f32),
@@ -311,6 +314,7 @@ impl FilesPage {
                 let (wide, high) = room(false);
                 let fit = Fit {
                     scale: device,
+                    least: 0.0,
                     width: (wide * device) as u32,
                     height: (high * device) as u32,
                 };
