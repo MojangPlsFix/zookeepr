@@ -337,6 +337,17 @@ mod tests {
         }
     }
 
+    /// The quick launches of the agents' table stand behind the shell's, each with its title.
+    #[test]
+    fn each_agent_has_its_action() {
+        let shell = ids().position(|id| id == TAB_NEW_SHELL).expect("the shell's");
+        for (at, harness) in tabs::Harness::ALL.iter().enumerate().skip(1) {
+            let action = &ACTIONS[shell + at];
+            assert_eq!(action.id, harness.action());
+            assert_eq!(action.title, format!("New {} tab", harness.name()));
+        }
+    }
+
     #[test]
     fn close_and_quit_are_registered_actions() {
         let close = find("tab.close").expect("tab.close");

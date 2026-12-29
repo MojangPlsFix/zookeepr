@@ -245,11 +245,10 @@ mod tests {
         assert_eq!(jump::launch_harness(other.action()), None, "no quick-launch action");
     }
 
-    /// Each row goes the whole way: the action, its title and its chord are the ones of the app's tables, right behind the
-    /// shell's, and `ui-spec.toml` has the same titles.
+    /// Each row goes the whole way: its chord and its place on the settings page stand right behind the shell's, and
+    /// `ui-spec.toml` has its title (the palette's place: `ui::actions`).
     #[test]
     fn each_row_is_in_every_table_of_the_app() {
-        use crate::ui::actions;
         use crate::vm::keymap::DEFAULT_KEYS;
         use crate::vm::settings::shortcuts::GROUPS;
         let spec: toml::Table = include_str!("../../../../../docs/ui/ui-spec.toml")
@@ -263,20 +262,17 @@ mod tests {
             .collect();
         let shell = |ids: Vec<&str>| ids.iter().position(|id| *id == "tab.new_shell").expect("the shell's");
         let places = [
-            shell(actions::ids().collect()),
             shell(DEFAULT_KEYS.iter().map(|(id, _)| *id).collect()),
             shell(GROUPS[0].1.to_vec()),
         ];
         for (at, harness) in Harness::ALL.into_iter().enumerate() {
             let id = harness.action();
-            let action = &actions::ACTIONS[places[0] + at];
-            assert_eq!((action.id, action.title), (id, titles[at]));
             assert_eq!(
                 titles[at],
                 format!("New {} tab", if at == 0 { "shell" } else { harness.name() })
             );
-            assert_eq!(DEFAULT_KEYS[places[1] + at].0, id);
-            assert_eq!(GROUPS[0].1[places[2] + at], id);
+            assert_eq!(DEFAULT_KEYS[places[0] + at].0, id);
+            assert_eq!(GROUPS[0].1[places[1] + at], id);
         }
         assert_eq!(titles.len(), Harness::ALL.len());
     }
