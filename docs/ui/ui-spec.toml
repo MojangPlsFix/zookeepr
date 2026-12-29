@@ -404,7 +404,7 @@ glyph_row_height = 28       # c3:161
 glyph_row_padding_x = 16    # c3:161
 
 [metrics.button]
-# Every button of a dialog, page, card or bar (`ui/button.rs`; user 2026-12-30: one look for one thing). A 1 px line_strong frame, the
+# Every button of a dialog, page, card or bar (`ui/button.rs`; user 2026-12-29: one look for one thing). A 1 px line_strong frame, the
 # fill under the pointer, the main one in weight 500, Cancel as bright as the rest.
 height = 28                 # c3:168, f3:91
 padding_x = 12              # c3:168
@@ -549,7 +549,7 @@ dialog_title = { size = 15, weight = 600, family = "ui", color = "fg_strong", li
 dialog_body = { size = 13, weight = 400, family = "ui", color = "fg", line_height = 20 }         # R13; f3:89
 modal_label = { size = 12, weight = 500, family = "ui", color = "muted" }                        # R6; c3:140
 modal_error = { size = 12, weight = 400, family = "ui", color = "error", line_height = 16 }      # R6; c3:138
-button = { size = 13, weight = 400, family = "ui", color = "fg" }                                # f3:91; Cancel too, wherever it stands (user, 2026-12-30)
+button = { size = 13, weight = 400, family = "ui", color = "fg" }                                # f3:91; Cancel too, wherever it stands (user, 2026-12-29)
 button_primary = { size = 13, weight = 500, family = "ui", color = "fg_strong" }                 # c3:169
 button_destructive = { size = 13, weight = 400, family = "ui", color = "error" }                 # R13; f3:93
 button_focused = { size = 13, weight = 400, family = "ui", color = "fg_strong" }                 # R13; f3:92
@@ -582,7 +582,7 @@ cursor_blink = false           # D23; fixed, no switch (scope review)
 max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed)
 agents_time_tick_s = 60        # M3.U1 "time-since with a 60 s tick only while focused"
 status_coalesce_hz = 4         # M1.T8 "coalesced to ≤ 4 Hz per field"
-command_arc_ms = 1000          # agent, 2026-12-30: a command shows that it runs from then on, so that one done sooner does not flash the arc; one one-shot timer (AC-TABS-41)
+command_arc_ms = 1000          # agent, 2026-12-29: a command shows that it runs from then on, so that one done sooner does not flash the arc; one one-shot timer (AC-TABS-41)
 activity_hz = 1                # M1.T8
 drain_pacing_ms = 6            # M1.U10
 render_hold_cap_ms = 1000      # PLAN §Rendering pipeline 2
@@ -1093,7 +1093,7 @@ action_copy_branch = "Copy branch of worktree"  # user 2026-12-29: worktree.copy
 tabs_more = ["{n} more tab to the {side}", "{n} more tabs to the {side}"]      # agent, 2026-12-29: tooltip and accessible name of the number at an edge of the strip; ` · Waits for you: <title>` follows when one of them asks (AC-TABS-35)
 tabs_more_both = ["{n} more tab", "{n} more tabs"]   # user, 2026-12-29 (AC-TABS-43): with pinned tabs, where one number counts both sides
 tooltip_unpin_tab = "Unpin tab"                      # user, 2026-12-29 (AC-TABS-43): the pin of a pinned tab
-tab_exit_code = "Exit code {n}"                      # user, 2026-12-30 (AC-TABS-41): the second line of the error sign's tooltip, where an agent has its message
+tab_exit_code = "Exit code {n}"                      # user, 2026-12-29 (AC-TABS-41): the second line of the error sign's tooltip, where an agent has its message
 variables_placeholder = "Variables of new terminals and agents"   # user, 2026-12-29 (AC-PAL-29)
 variables_note = "For new terminals and agents. It is kept as plain text in config.toml on this computer."   # agent, 2026-12-29: under the field of the list and its steps
 palette_tab_to_worktree = "Move tab to worktree"     # user, 2026-12-29 (AC-TABS-40): the path of the step
@@ -1207,7 +1207,7 @@ proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude
 
 # ---------------------------------------------------------------------------------------------------------------
 [words]
-# One word for one thing (user, 2026-12-30; DECISIONS "One look for one thing"): what the app does not say, as a pattern, and
+# One word for one thing (user, 2026-12-29; DECISIONS "One look for one thing"): what the app does not say, as a pattern, and
 # what it says instead. `ci/test-policy.py` (rule `one-look`) reads it.
 avoid = [
   ['\b[Bb]locked\b', "an agent waits for you"],
@@ -1222,12 +1222,12 @@ avoid = [
 
 # ---------------------------------------------------------------------------------------------------------------
 [signs]
-# Every sign the app draws, but the marks of the agents, which the harness table has. The set is closed (user, 2026-12-30): a new
+# Every sign the app draws, but the marks of the agents, which the harness table has. The set is closed (user, 2026-12-29): a new
 # sign, dot or filled shape is shown to him in a picture first, and stands here only after his yes. The same rule reads it.
 drawn = [
   "add", "branch", "check", "check_all", "chevron_down", "chevron_left", "chevron_right", "chevron_up", "circle",
   "claude", "close", "code", "comment", "config", "copilot", "diff", "disconnected", "edit", "env_arch", "env_linux",
   "env_ubuntu", "env_windows", "error", "file", "files_toggle", "filter", "folder", "image", "loading", "maximize",
-  "minimize", "modified", "more", "none", "openai", "panel_toggle", "pinned", "refresh", "remove", "search", "shell",
+  "minimize", "modified", "more", "none", "openai", "panel_toggle", "pinned", "play", "refresh", "remove", "search", "shell",
   "split_view", "update", "whitespace", "window_close",
 ]
