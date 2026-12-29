@@ -126,6 +126,10 @@ pub struct TerminalView {
     /// The left-button selection in progress, and what it took whole.
     drag: Option<Drag>,
     unit: Option<select::Unit>,
+    /// The selection is the output of a command, which may still run ([`TerminalView::grow_output`]).
+    output: bool,
+    /// Whether its shell marks its commands.
+    marks: bool,
     /// Buttons pressed into a program that tracks the mouse.
     held: Vec<Button>,
     /// Touchpad lines not yet scrolled.
@@ -327,6 +331,8 @@ impl TerminalView {
             frame_rate: FrameRate::default(),
             drag: None,
             unit: None,
+            output: false,
+            marks: false,
             held: Vec::new(),
             wheel: 0.0,
             zoom_wheel: WheelZoom::default(),
@@ -379,6 +385,7 @@ impl TerminalView {
     /// and pastes encoded against the new mirror.
     pub fn end_paint(&mut self, cx: &mut Context<Self>) {
         while let Some(chunk) = self.source.next_chunk() {
+            self.marks = self.marks || select::has_marks(&chunk);
             self.term.write(&chunk);
         }
         for input in self.input_hold.release() {
@@ -499,6 +506,7 @@ impl TerminalView {
         let turn = DrainTurn::start(Instant::now());
         let mut fed = false;
         while let Some(chunk) = self.source.next_chunk() {
+            self.marks = self.marks || select::has_marks(&chunk);
             self.term.write(&chunk);
             fed = true;
             if !turn.more(Instant::now()) {
@@ -508,6 +516,7 @@ impl TerminalView {
         }
         if fed {
             self.fed = Some(Instant::now());
+            report(self.grow_output());
             if self.visible {
                 cx.notify();
             }

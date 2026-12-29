@@ -13,6 +13,7 @@ pub mod attach_plan;
 pub mod attention;
 pub mod autostart;
 pub mod boot;
+pub mod clipboard;
 pub mod clone;
 pub mod close;
 pub mod close_others;

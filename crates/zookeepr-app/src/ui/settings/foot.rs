@@ -5,13 +5,13 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::{COLUMN_GAP, FILL_INSET, ROW_PADDING, SMALL_LINE_HEIGHT, SPACE, SettingsView};
 use crate::ui::theme::Hairlines as _;
-use crate::ui::{fonts::tabular_font, tabs, theme};
+use crate::ui::{clipboard, fonts::tabular_font, tabs, theme};
 use crate::vm::about::{COPIED, COPY};
 
 /// How long `Copied` shows.
@@ -71,7 +71,9 @@ impl SettingsView {
 
     /// Puts `text` on the clipboard and says so for a moment.
     pub(super) fn copy(&mut self, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        if !clipboard::copy(text, cx) {
+            return;
+        }
         self.copied = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(COPIED_MS)).await;
             let _ = this.update(cx, |this, cx| {

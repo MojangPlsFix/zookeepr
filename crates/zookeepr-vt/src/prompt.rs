@@ -87,8 +87,9 @@ impl Terminal {
 
     /// The first and the last row, counted from the start of the history, of the command output around row `at`: what
     /// stands between two prompts a shell marked, less the empty rows at its end. `None` in a prompt or what was typed
-    /// there, below the output, on the alternate screen, and without marks.
-    pub fn output_rows(&self, at: u32) -> Result<Option<(u32, u32)>, Error> {
+    /// there, below the output, on the alternate screen, and without marks, unless the shell is `known` to set them: then
+    /// they fell out of the history, and all of it is the output of the command that runs.
+    pub fn output_rows(&self, at: u32, known: bool) -> Result<Option<(u32, u32)>, Error> {
         let (cols, rows) = self.size()?;
         let rows_of = Rows {
             terminal: self.raw_terminal(),
@@ -102,7 +103,7 @@ impl Terminal {
         }
         let above = (0..at).rev().find(prompt);
         let below = (at..end).find(prompt);
-        if above.is_none() && below.is_none() {
+        if above.is_none() && below.is_none() && !known {
             return Ok(None);
         }
         let mut first = above.map_or(0, |prompt| prompt + 1);

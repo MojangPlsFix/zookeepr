@@ -60,6 +60,15 @@ fn ac_term_34_a_triple_click_takes_the_whole_output() {
         );
     }
     assert!(clicked(&mut t, (3, 0), 3).is_some_and(|line| !line.contains("passed")));
+    // The command that runs wrote so much that its prompt fell out of the history: all that is there is its output.
+    t.feed("yes\r\n\x1b]133;C\x1b\\");
+    t.feed(&format!("{}\r\n", "y ".repeat(20)).repeat(14_000));
+    let all = clicked(&mut t, (1, 3), 3).expect("text");
+    assert!(
+        all.lines().count() > 5_000 && all.lines().all(|line| line.starts_with("y y")),
+        "{}",
+        all.lines().count()
+    );
     let mut t = open();
     t.feed("one\r\ntwo words\r\n");
     assert_eq!(clicked(&mut t, (1, 1), 3).as_deref(), Some("two words"));
@@ -82,5 +91,5 @@ fn ac_term_36_copied_text_has_no_breaks_from_the_edge() {
     assert_eq!(text, format!("{long}\nnext"));
     t.driver.keys("ctrl-shift-c");
     assert_eq!(t.clipboard(), Some(text));
-    assert_eq!(*t.events.borrow(), [TerminalEvent::Copied]);
+    assert_eq!(*t.events.borrow(), [TerminalEvent::Copied(true)]);
 }
