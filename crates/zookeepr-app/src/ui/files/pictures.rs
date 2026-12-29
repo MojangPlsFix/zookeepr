@@ -1,4 +1,4 @@
-//! The pictures of the page: an SVG itself, those a Markdown text names, and the sides of changed ones. Each is made as
+//! The pictures of the page: an SVG or a diagram itself, those a Markdown text names, and the sides of changed ones. Each is made as
 //! wide as it is drawn, one at a time on a background thread, and made anew when that changed for good.
 
 use std::collections::HashMap;
@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::RenderImage;
 
-use crate::svg::Fit;
+use crate::svg::{Art, Fit};
 use crate::ui::markdown::Shown;
 use crate::ui::picture::{self, Made};
 use crate::vm::files::compare::Of;
@@ -18,7 +18,7 @@ const KEPT_MAX: usize = 64 << 20;
 /// What a picture is made of.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Source {
-    Svg(Arc<Doc>),
+    Text(Art, Arc<Doc>),
     File(Arc<[u8]>),
 }
 
@@ -59,10 +59,10 @@ pub(super) struct Pictures {
 }
 
 impl Job {
-    /// The SVG it is made of.
+    /// The text it is made of.
     pub(super) fn doc(&self) -> Option<&Arc<Doc>> {
         match &self.source {
-            Source::Svg(doc) => Some(doc),
+            Source::Text(_, doc) => Some(doc),
             Source::File(_) => None,
         }
     }
@@ -70,7 +70,7 @@ impl Job {
     pub(super) fn run(&self) -> Result<Made, String> {
         let nothing = || "it cannot be drawn".to_owned();
         match &self.source {
-            Source::Svg(doc) => {
+            Source::Text(art, doc) => {
                 let fit = match self.want {
                     Want::Own(fit) => fit,
                     Want::Width(width) => Fit {
@@ -79,7 +79,7 @@ impl Job {
                         height: u32::MAX,
                     },
                 };
-                picture::drawn(crate::svg_sys::drawn(doc.whole(), &fit)?).ok_or_else(nothing)
+                picture::drawn(crate::svg_sys::drawn(*art, doc.whole(), &fit)?).ok_or_else(nothing)
             }
             Source::File(file) => {
                 let width = match self.want {
@@ -258,6 +258,10 @@ impl Pictures {
         };
         entry.done = Some(job.want);
         entry.failed = made.as_ref().err().cloned();
+        // Somebody may be writing the diagram: its last drawing stays until there is another.
+        if made.is_err() && matches!(job.of, Of::Diagram(_)) {
+            return None;
+        }
         let old = std::mem::replace(&mut entry.made, made.ok());
         old.map(|old| old.image)
     }

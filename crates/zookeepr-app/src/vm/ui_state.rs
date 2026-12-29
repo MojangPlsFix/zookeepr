@@ -399,6 +399,11 @@ impl Document for UiState {
                 // Version 4 had no tables to keep as code.
                 apply: Ok,
             },
+            Migration {
+                from: 5,
+                // Version 5 had no diagrams to keep as code.
+                apply: Ok,
+            },
         ],
     };
 

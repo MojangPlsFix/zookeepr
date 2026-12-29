@@ -1,11 +1,11 @@
-//! The process that draws an SVG ([`crate::svg`]): this program once more, which reads the text from its input and writes the
+//! The process that draws an SVG ([`crate::svg`]) or a diagram: this program once more, which reads the text from its input and writes the
 //! pixels to its output. It has an end in time and in memory, whatever stands in the text.
 
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
 use crate::apart::{self, Apart};
-use crate::svg::{Drawing, Fit, TEXT_MAX, draw};
+use crate::svg::{Art, Drawing, Fit, TEXT_MAX, draw};
 
 /// What this program is started with to draw.
 pub const FLAG: &str = "--draw-svg";
@@ -19,21 +19,22 @@ pub(crate) const FAILED: &str = "it cannot be drawn";
 pub(crate) const TOO_LONG: &str = "it takes too long to draw";
 
 /// Draws `text` to `fit` in a process of its own, or says in a line why not. It takes its time: on a background thread.
-pub fn drawn(text: &str, fit: &Fit) -> Result<Drawing, String> {
-    drawn_within(text, fit, TIME_MAX)
+pub fn drawn(art: Art, text: &str, fit: &Fit) -> Result<Drawing, String> {
+    drawn_within(art, text, fit, TIME_MAX)
 }
 
 /// [`drawn`] with another end.
-pub fn drawn_within(text: &str, fit: &Fit, time: Duration) -> Result<Drawing, String> {
+pub fn drawn_within(art: Art, text: &str, fit: &Fit, time: Duration) -> Result<Drawing, String> {
     if text.len() > TEXT_MAX {
         return Err("it is too large to be drawn".to_owned());
     }
     let failed = |err: io::Error| {
-        tracing::warn!("an SVG was not drawn: {err}");
+        tracing::warn!("it was not drawn: {err}");
         FAILED.to_owned()
     };
     let mut apart = Apart::start(FLAG).map_err(failed)?;
-    let mut question = Vec::with_capacity(12 + text.len());
+    let mut question = Vec::with_capacity(13 + text.len());
+    question.push(u8::from(art == Art::Diagram));
     question.extend(fit.scale.to_le_bytes());
     question.extend(fit.width.to_le_bytes());
     question.extend(fit.height.to_le_bytes());
@@ -81,12 +82,16 @@ pub fn serve() -> ! {
         let mut question = Vec::new();
         io::stdin().lock().read_to_end(&mut question).ok()?;
         let word = |at: usize| question.get(at..at + 4)?.try_into().ok();
-        let fit = Fit {
-            scale: f32::from_le_bytes(word(0)?),
-            width: u32::from_le_bytes(word(4)?),
-            height: u32::from_le_bytes(word(8)?),
+        let art = match question.first()? {
+            0 => Art::Svg,
+            _ => Art::Diagram,
         };
-        let drawing = draw(std::str::from_utf8(question.get(12..)?).ok()?, &fit);
+        let fit = Fit {
+            scale: f32::from_le_bytes(word(1)?),
+            width: u32::from_le_bytes(word(5)?),
+            height: u32::from_le_bytes(word(9)?),
+        };
+        let drawing = draw(art, std::str::from_utf8(question.get(13..)?).ok()?, &fit);
         let mut out = io::stdout().lock();
         match drawing {
             Ok(drawing) => {

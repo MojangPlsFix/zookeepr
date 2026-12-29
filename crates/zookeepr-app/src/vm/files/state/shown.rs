@@ -23,6 +23,8 @@ use crate::vm::table::view::TableView;
 pub enum Kind {
     Markdown,
     Svg,
+    /// Mermaid's.
+    Diagram,
     /// CSV and TSV.
     Table,
     /// A text with a terminal's colour codes, whatever it is called: the same page of lines, in those colours.
@@ -53,6 +55,7 @@ impl Kind {
         match name.rsplit_once('.') {
             Some((_, "md" | "markdown")) => Some(Kind::Markdown),
             Some((_, "svg")) => Some(Kind::Svg),
+            Some((_, "mmd" | "mermaid")) => Some(Kind::Diagram),
             Some((_, "csv" | "tsv")) => Some(Kind::Table),
             None if name == "readme" => doc.filter(|doc| reads_as_markdown(doc)).map(|_| Kind::Markdown),
             _ => None,
@@ -62,7 +65,7 @@ impl Kind {
     fn look(self) -> Look {
         match self {
             Kind::Markdown => Look::Text,
-            Kind::Svg => Look::Drawing,
+            Kind::Svg | Kind::Diagram => Look::Drawing,
             Kind::Table => Look::Table,
             Kind::Log => Look::Code,
         }
@@ -339,9 +342,10 @@ impl Files {
         Some(found)
     }
 
-    /// The SVG on the page.
-    pub fn svg(&self) -> Option<&Arc<Doc>> {
-        self.file_doc().filter(|_| self.kind() == Some(Kind::Svg))
+    /// The file on the page that is drawn as one picture.
+    pub fn drawing(&self) -> Option<(Kind, &Arc<Doc>)> {
+        let kind = self.kind().filter(|kind| kind.look() == Look::Drawing)?;
+        Some((kind, self.file_doc()?))
     }
 
     /// `doc` is drawn, or why it is not; its text when it has one. One that nobody waits for any more changes nothing.
@@ -377,10 +381,10 @@ impl Files {
         }
     }
 
-    /// The SVG `doc` was drawn, or `why` it was not: of the file on the page, unless `path` is one of its pictures.
-    pub fn svg_drawn(&mut self, path: &str, doc: &Arc<Doc>, why: Option<String>) {
+    /// The SVG or diagram `doc` was drawn, or `why` it was not: of the file on the page, unless `path` is one of its pictures.
+    pub fn drawing_made(&mut self, path: &str, doc: &Arc<Doc>, why: Option<String>) {
         let here = matches!(self.page(), Some(Page::File(of)) if of == path);
-        if here && self.kind() == Some(Kind::Svg) {
+        if here && self.drawing().is_some() {
             self.drawn(doc, why.map_or(Ok(None), Err));
         }
     }

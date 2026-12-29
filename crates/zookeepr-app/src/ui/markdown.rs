@@ -14,12 +14,13 @@ use crate::vm::markdown::{Page, Picture};
 use crate::vm::syntax::Ink;
 
 mod block;
+mod diagram;
 mod line;
 mod paint;
 mod rows;
 mod scene;
 
-pub use scene::{Scene, Under};
+pub use scene::{Named, Scene, Under};
 
 /// Lengths of a page at 100 % (`ui-spec [metrics.markdown]`), all of which go along with the size of the text.
 pub mod look {
@@ -54,6 +55,8 @@ pub mod look {
     pub const TASK: f32 = 14.0;
     /// The dot of an item.
     pub const BULLET: f32 = 5.0;
+    /// A diagram wider than the text is made smaller down to this part of its size, and scrolled to the side from there.
+    pub const DIAGRAM: f32 = 0.75;
 }
 
 /// Behind a picture whose dark lines would be lost on the page.
@@ -91,6 +94,8 @@ pub enum Shown {
 pub struct Look<'a> {
     pub sizes: Sizes,
     pub picture: &'a dyn Fn(&Picture) -> Shown,
+    /// The drawing of the diagram of this number, and what is wrong with its text as it is now.
+    pub diagram: &'a dyn Fn(u32) -> (Shown, Option<String>),
     pub ink: fn(Ink) -> Color,
     /// The link under the pointer.
     pub hovered: Option<u32>,
@@ -167,6 +172,7 @@ mod tests {
             ("picture_gap", look::PICTURE_GAP),
             ("task", look::TASK),
             ("bullet", look::BULLET),
+            ("diagram", look::DIAGRAM),
         ];
         for (name, length) in lengths {
             assert_eq!(number(&table[name]), length, "{name}");

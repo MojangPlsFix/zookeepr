@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, RenderImage, Task};
 
 use super::*;
+use crate::svg::Art;
 use crate::vm::files::compare::Of;
 use crate::vm::files::doc::Doc;
 use crate::vm::files::reply::Content;
@@ -63,11 +64,11 @@ impl Hub {
     /// Lays out the Markdown text on the page, with what there is of its pictures.
     pub(in crate::ui::files) fn lay_out_text<R>(
         &mut self,
-        act: impl FnOnce(&mut View, &dyn Fn(&str) -> Shown) -> R,
+        act: impl FnOnce(&mut View, &dyn Fn(&Of) -> (Shown, Option<String>)) -> R,
     ) -> R {
         let pictures = &self.drawn.pictures;
-        act(&mut self.files.shown.text, &|path| {
-            pictures.shown(&Of::Path(path.to_owned()))
+        act(&mut self.files.shown.text, &|of| {
+            (pictures.shown(of), pictures.end(of).flatten())
         })
     }
 
@@ -93,9 +94,21 @@ impl Hub {
         self.drawn.wanted.clone_from(&wanted);
         let (asks, gone) = self.drawn.pictures.want(wanted);
         drop_images(gone, cx);
-        // An SVG on the page is here already, or on its way.
-        if self.files.kind() != Some(Kind::Svg) {
-            asks.iter().for_each(|of| self.files.want_picture(of));
+        for of in &asks {
+            if let Of::Diagram(number) = of {
+                let diagram = self.files.shown.text.diagrams().numbered(*number);
+                let source = diagram.map(|diagram| {
+                    let doc = Doc::plain(&diagram.text, false);
+                    Source::Text(Art::Diagram, Arc::new(doc))
+                });
+                self.files.want_picture(of);
+                if !self.drawn.pictures.came(of, source, 0) {
+                    self.files.pictured(of);
+                }
+            } else if !matches!(self.files.kind(), Some(Kind::Svg | Kind::Diagram)) {
+                // One that is the page itself is here already, or on its way.
+                self.files.want_picture(of);
+            }
         }
         self.settle(cx);
     }
@@ -111,7 +124,7 @@ impl Hub {
         };
         let source = match content {
             Some(Content::Picture(file)) => Some(Source::File(file)),
-            Some(Content::Text(doc)) if !doc.more => Some(Source::Svg(doc)),
+            Some(Content::Text(doc)) if !doc.more => Some(Source::Text(Art::Svg, doc)),
             _ => None,
         };
         if !self.drawn.pictures.came(of, source, bytes) {
@@ -140,16 +153,20 @@ impl Hub {
         match self.files.undrawn() {
             Some((Kind::Markdown, doc)) => self.read_text(doc, cx),
             Some((Kind::Table, doc)) => self.read_table(doc, cx),
-            // An SVG is drawn as the pictures are.
+            // An SVG and a diagram are drawn as the pictures are.
             _ => {}
         }
-        if let (Some(doc), Some((_, Page::File(path)))) = (self.files.svg().cloned(), &self.drawn.of) {
+        let drawing = self.files.drawing().map(|(kind, doc)| (kind, Arc::clone(doc)));
+        if let (Some((kind, doc)), Some((_, Page::File(path)))) = (drawing, &self.drawn.of) {
             let of = Of::Path(path.clone());
-            self.drawn.pictures.came(&of, Some(Source::Svg(Arc::clone(&doc))), 0);
+            let art = if kind == Kind::Diagram { Art::Diagram } else { Art::Svg };
+            self.drawn
+                .pictures
+                .came(&of, Some(Source::Text(art, Arc::clone(&doc))), 0);
             // It may be the same again, which is not drawn twice.
             let end = self.drawn.pictures.end(&of).filter(|_| !self.files.is_drawn());
             if let Some(why) = end {
-                self.files.svg_drawn(path, &doc, why);
+                self.files.drawing_made(path, &doc, why);
             }
         }
         self.make_picture(false, cx);
@@ -248,7 +265,7 @@ impl Hub {
                 if let Some(files) = hub.files_of(place.as_ref()) {
                     files.pictured(&job.of);
                     if let (Some(doc), Of::Path(path)) = (job.doc(), &job.of) {
-                        files.svg_drawn(path, doc, why);
+                        files.drawing_made(path, doc, why);
                     }
                 }
                 hub.settle(cx);

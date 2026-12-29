@@ -32,13 +32,17 @@ impl Files {
         }
     }
 
-    /// Asks for the picture `of`, once.
+    /// Asks for the picture `of`, once; the text of a diagram is here.
     pub fn want_picture(&mut self, of: &Of) {
         if !self.live || self.pictures.contains(of) {
             return;
         }
         let call = match of {
             Of::Path(path) => Call::Picture(path.clone()),
+            Of::Diagram(_) => {
+                self.pictures.insert(of.clone());
+                return;
+            }
             Of::Version { of: comparison, .. } if *comparison != self.shown.comparison => return,
             Of::Version { id, old, of } => Call::Version {
                 against: self.against().clone(),

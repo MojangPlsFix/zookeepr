@@ -44,6 +44,8 @@ pub enum Of {
     Path(String),
     /// A side of a changed file: what it was (`old`) or is, in the comparison of this number.
     Version { id: ChangeId, old: bool, of: u32 },
+    /// A diagram of the Markdown text on the page, which has its text already ([`crate::vm::markdown::diagrams`]).
+    Diagram(u32),
 }
 
 /// Whether there is something on the old side and on the new one.

@@ -8,6 +8,15 @@ use gpui::{Bounds, Pixels, RenderImage, Rgba, SharedString};
 use super::line::Line;
 use crate::vm::markdown::view::Pos;
 
+/// A picture the page wants, as the text names it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Named {
+    /// As it is written.
+    Picture(Arc<str>),
+    /// The diagram of this number.
+    Diagram(u32),
+}
+
 /// A block laid out: everything in it from its top left.
 #[derive(Default)]
 pub(super) struct Laid {
@@ -18,6 +27,9 @@ pub(super) struct Laid {
     pub(super) marks: Vec<Line>,
     pub(super) pictures: Vec<Placed>,
     pub(super) icons: Vec<(Bounds<Pixels>, SharedString, Rgba)>,
+    /// What is wrong with the diagram it is, and where that is said.
+    #[cfg(feature = "ui-test")]
+    pub(super) wrong: Option<(String, Bounds<Pixels>)>,
     /// It is wider than its room.
     pub(super) wide: Option<Wide>,
 }
@@ -38,6 +50,8 @@ pub(super) struct Placed {
     pub(super) moving: Option<Arc<[u8]>>,
     pub(super) ground: Option<Bounds<Pixels>>,
     pub(super) link: Option<u32>,
+    /// The ends of the text it is drawn from.
+    pub(super) text: Option<(Pos, Pos)>,
     #[cfg(feature = "ui-test")]
     pub(super) alt: Arc<str>,
 }
@@ -65,8 +79,8 @@ pub struct Scene {
     pub(super) links: Vec<Vec<(std::ops::Range<u32>, u32)>>,
     /// What of the text of each block is selected.
     pub(super) selected: Vec<Option<std::ops::Range<usize>>>,
-    /// The pictures in sight as they are written, with how wide each is drawn once that is known.
-    pub wanted: Vec<(Arc<str>, Option<f32>)>,
+    /// The pictures in sight, with how wide each is drawn once that is known.
+    pub wanted: Vec<(Named, Option<f32>)>,
     /// How wide the text is.
     pub width: f32,
     pub(super) ready: usize,
@@ -79,12 +93,21 @@ pub struct Under {
     pub pos: Pos,
     /// The link it is on, by its place in the page.
     pub link: Option<u32>,
+    /// The ends of the text of the diagram it is on.
+    pub diagram: Option<(Pos, Pos)>,
 }
 
 impl Scene {
     /// What is at `x`, `y` from the page's top left; `None` without any text.
     pub fn under(&self, x: f32, y: f32) -> Option<Under> {
         let x = x - self.x;
+        if let Some((from, to, below)) = self.diagram(x, y) {
+            return Some(Under {
+                pos: if below { to } else { from },
+                link: None,
+                diagram: Some((from, to)),
+            });
+        }
         let below = self.blocks.partition_point(|(_, top, _)| *top <= y);
         let at = below.saturating_sub(1);
         // One without text, as a line, has no place: the next one with some.
@@ -101,6 +124,7 @@ impl Scene {
             return Some(Under {
                 pos,
                 link: picture.link,
+                diagram: None,
             });
         }
         let slid = laid.wide.map_or(0.0, |wide| wide.left);
@@ -130,6 +154,21 @@ impl Scene {
         Some(Under {
             pos: Pos { block: *block, byte },
             link,
+            diagram: None,
+        })
+    }
+
+    /// The ends of the text of the diagram beside `y`, and whether that is in its lower half.
+    fn diagram(&self, x: f32, y: f32) -> Option<(Pos, Pos, bool)> {
+        if !(0.0..self.width).contains(&x) {
+            return None;
+        }
+        self.blocks.iter().find_map(|(_, top, laid)| {
+            let bounds = laid.pictures.iter().find_map(|of| Some((of.bounds, of.text?)));
+            let (bounds, (from, to)) = bounds?;
+            let y = y - top - f32::from(bounds.top());
+            let high = f32::from(bounds.size.height);
+            (0.0..high).contains(&y).then_some((from, to, y > high / 2.0))
         })
     }
 

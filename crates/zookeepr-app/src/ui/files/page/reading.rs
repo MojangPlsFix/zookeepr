@@ -1,4 +1,4 @@
-//! A file that is shown as what its code is for: a Markdown text, or the drawing of an SVG. The text is laid out and painted by
+//! A file that is shown as what its code is for: a Markdown text, or the drawing of an SVG or a diagram. The text is laid out and painted by
 //! [`markdown`]; here is what the pointer and the keys do to it, and where its links lead.
 
 use gpui::{Anchor, AnyView, HitboxBehavior, Modifiers, anchored, deferred, point};
@@ -7,7 +7,7 @@ use super::*;
 use crate::svg::Fit;
 use crate::ui::animation;
 use crate::ui::files::pictures::Want;
-use crate::ui::markdown::{self, Drawing, GROUND, Scene, Shown, Sizes, Under};
+use crate::ui::markdown::{self, Drawing, GROUND, Named, Scene, Shown, Sizes, Under};
 use crate::ui::tabs::link_tooltip;
 use crate::vm::files::compare::Of;
 use crate::vm::files::goes::{self, Goes};
@@ -142,11 +142,12 @@ impl FilesPage {
                     text.scroll_to(f64::from(to));
                 }
                 let picture = |picture: &crate::vm::markdown::Picture| {
-                    goes::picture(&picture.src, &path).map_or(Shown::Missing, |path| shown(&path))
+                    goes::picture(&picture.src, &path).map_or(Shown::Missing, |path| shown(&Of::Path(path)).0)
                 };
                 let look = markdown::Look {
                     sizes,
                     picture: &picture,
+                    diagram: &|number| shown(&Of::Diagram(number)),
                     ink: look::ink,
                     hovered,
                 };
@@ -166,9 +167,13 @@ impl FilesPage {
             width: (scene.width * device).ceil() as u32,
             height: HIGH_MAX,
         });
-        let want = |(src, wide): &(std::sync::Arc<str>, Option<f32>)| {
+        let want = |(named, wide): &(Named, Option<f32>)| {
             let width = wide.map(|wide| Want::Width((wide * device).round().max(1.0) as u32));
-            Some((Of::Path(goes::picture(src, &path)?), width.unwrap_or(own)))
+            let of = match named {
+                Named::Picture(src) => Of::Path(goes::picture(src, &path)?),
+                Named::Diagram(number) => Of::Diagram(*number),
+            };
+            Some((of, width.unwrap_or(own)))
         };
         let wanted: Vec<(Of, Want)> = scene.wanted.iter().filter_map(want).collect();
         self.hub.update(cx, |hub, cx| hub.want_pictures(wanted, cx));
@@ -275,7 +280,7 @@ impl FilesPage {
         Some(deferred(tip).with_priority(1).into_any_element())
     }
 
-    /// The drawing of an SVG, in its own size where there is room.
+    /// The drawing of an SVG or a diagram, in its own size where there is room.
     pub(super) fn drawing(
         &mut self,
         (width, height): (f32, f32),
@@ -390,6 +395,10 @@ impl FilesPage {
         self.text(cx, |text| match under {
             Some(under) if clicks == 1 && m.shift => text.extend(under.pos),
             Some(under) if clicks == 1 => text.press(under.pos),
+            Some(Under {
+                diagram: Some((from, to)),
+                ..
+            }) => text.select_between(from, to),
             Some(under) => text.select(under.pos, clicks > 2),
             None => text.deselect(),
         });

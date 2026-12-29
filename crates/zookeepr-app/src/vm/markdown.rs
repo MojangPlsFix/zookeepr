@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::vm::syntax::{CODE_MAX, Ink, Syntax};
 
 mod build;
+pub mod diagrams;
 mod flow;
 mod html;
 pub mod table;
@@ -235,6 +236,13 @@ impl Page {
             .get(name)
             .or_else(|| self.anchors.get(&name.to_lowercase()));
         found.map(|at| *at as usize)
+    }
+
+    /// The whole text of `code`.
+    pub fn text_of(&self, code: &Code) -> String {
+        let blocks = &self.blocks[code.blocks.start as usize..code.blocks.end as usize];
+        let texts: Vec<&str> = blocks.iter().map(|block| &*block.text).collect();
+        texts.join("\n")
     }
 
     /// The colours of its code, where its language has some.

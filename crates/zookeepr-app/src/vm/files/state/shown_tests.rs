@@ -57,6 +57,9 @@ fn a_file_is_of_a_kind_by_its_name() {
         assert_eq!(kind(path, ""), Some(Kind::Markdown), "{path}");
     }
     assert_eq!(kind("a/b.SVG", ""), Some(Kind::Svg));
+    for path in ["a.mmd", "b/a.Mermaid"] {
+        assert_eq!(kind(path, ""), Some(Kind::Diagram), "{path}");
+    }
     for path in ["md", "a.mdx", "a.rs", "svg", "a.md.bak", ".md.d/x"] {
         assert_eq!(kind(path, "# A"), None, "{path}");
     }
@@ -207,9 +210,9 @@ fn an_svg_is_drawn_of_the_file_on_the_page_alone() {
     let mut files = reading("a.svg", "<svg/>");
     let (kind, doc) = files.undrawn().expect("to be drawn");
     assert_eq!((kind, files.look()), (Kind::Svg, Look::Drawing));
-    files.svg_drawn("other.svg", &doc, Some("it is another".into()));
+    files.drawing_made("other.svg", &doc, Some("it is another".into()));
     assert_eq!(files.undrawable(), None);
-    files.svg_drawn("a.svg", &doc, Some("it is broken".into()));
+    files.drawing_made("a.svg", &doc, Some("it is broken".into()));
     assert_eq!(files.undrawable(), Some("Shown as code: it is broken"));
 }
 
@@ -218,7 +221,7 @@ fn an_svg_is_drawn_of_the_file_on_the_page_alone() {
 fn a_drawing_ends_for_the_file_that_waits_for_it() {
     let mut files = reading("a.svg", "<svg/>");
     files.undrawn().expect("to be drawn");
-    files.svg_drawn("a.svg", &Arc::new(Doc::plain("<svg/>", false)), None);
+    files.drawing_made("a.svg", &Arc::new(Doc::plain("<svg/>", false)), None);
     assert!(files.is_drawn() && files.undrawn().is_none(), "the same text");
 
     answer(&mut files, "<svg></svg>");

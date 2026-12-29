@@ -52,12 +52,20 @@ fn kept_errors_are_written_as_this_version() {
 #[test]
 fn the_view_states_of_older_builds_are_taken_over() {
     let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 4)).expect("JSON");
-    now["version"] = 5.into();
+    now["version"] = 6.into();
     let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 4));
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
         now,
         "before there were tables"
+    );
+    let mut tables: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 5)).expect("JSON");
+    tables["version"] = 6.into();
+    let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 5));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
+        tables,
+        "before there were diagrams"
     );
     now["files"]["code"] = serde_json::json!([]);
     let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 3));
@@ -178,10 +186,10 @@ fn an_older_file_migrates_instead_of_being_set_aside() {
 /// emptied, as the primary or as the `.bak`.
 #[test]
 fn a_newer_file_is_left_as_it_is() {
-    let current = String::from_utf8(fixture(StateFile::Ui, 5)).expect("utf-8");
+    let current = String::from_utf8(fixture(StateFile::Ui, 6)).expect("utf-8");
     let by_value = "holds data of a newer build";
     for (from, to, said) in [
-        ("\"version\": 5", "\"version\": 6", "version 6 is newer than 5"),
+        ("\"version\": 6", "\"version\": 7", "version 7 is newer than 6"),
         ("\"code\": [", "\"code\": [\n      \"pdf\",", by_value),
         ("\"zoom\": 2", "\"zoom\": 2, \"theme\": \"light\"", by_value),
         ("\"width\": 300", "\"width\": 300, \"side\": \"right\"", by_value),

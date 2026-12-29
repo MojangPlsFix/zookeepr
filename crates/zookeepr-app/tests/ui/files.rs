@@ -14,6 +14,7 @@ use crate::splitter;
 
 mod asks;
 mod boxes;
+mod diagrams;
 mod front;
 mod hands;
 pub(crate) mod live;

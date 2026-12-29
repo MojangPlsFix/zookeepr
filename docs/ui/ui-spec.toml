@@ -281,6 +281,7 @@ ground = 16                 # around a picture on a light ground
 picture_gap = 8
 task = 14                   # the box of a task
 bullet = 5                  # the dot of an item
+diagram = 0.75              # a wider one is made smaller down to this, and scrolled to the side from there
 
 [metrics.attention]
 padding_y = 4               # c3:68
