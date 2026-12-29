@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use zookeepr_proto::model::{GitStatus, Icon, ProjectView, Worktree};
+use zookeepr_proto::model::{GitStatus, Icon, LineCount, ProjectView, Worktree};
 
 use crate::vm::filter::{self, Marks};
 use crate::vm::folder;
@@ -59,6 +59,9 @@ pub struct WorktreeRow {
     pub branch: Option<String>,
     /// `* ↑2 ↓1`; empty when clean and even (DD10).
     pub counters: String,
+    /// The lines that changed, which say what the `*` does and how much (AC-TREE-28); `None` where they were not counted or
+    /// none is.
+    pub lines: Option<LineCount>,
     /// Branch (or detached commit) and path, for the tooltip.
     pub tooltip: String,
 }
@@ -105,6 +108,9 @@ pub enum Outcome {
     Reorder(Reorder),
 }
 
+/// There are changes.
+const DIRTY: &str = "*";
+
 /// `*` when anything is staged, unstaged, untracked or conflicted, then `↑n` and `↓n` when non-zero, joined by
 /// spaces; empty for a clean, even worktree or one without git facts (DD10).
 pub fn counters(status: Option<&GitStatus>) -> String {
@@ -114,7 +120,7 @@ pub fn counters(status: Option<&GitStatus>) -> String {
     let dirty = s.staged > 0 || s.unstaged > 0 || s.conflicted > 0 || s.untracked.is_some_and(|n| n > 0);
     let mut parts = Vec::new();
     if dirty {
-        parts.push("*".to_owned());
+        parts.push(DIRTY.to_owned());
     }
     if s.ahead > 0 {
         parts.push(format!("↑{}", s.ahead));
@@ -123,6 +129,13 @@ pub fn counters(status: Option<&GitStatus>) -> String {
         parts.push(format!("↓{}", s.behind));
     }
     parts.join(" ")
+}
+
+impl WorktreeRow {
+    /// [`Self::counters`] beside the lines: without the `*`.
+    pub fn beside_lines(&self) -> &str {
+        self.counters.strip_prefix(DIRTY).unwrap_or(&self.counters).trim_start()
+    }
 }
 
 /// What a project or group icon draws.
@@ -184,6 +197,8 @@ pub fn row_actions(key: &RowKey, worktrees: bool) -> &'static [&'static str] {
             "worktree.rename",
             "worktree.move",
             "worktree.reveal",
+            "worktree.copy_path",
+            "worktree.copy_branch",
             "worktree.move_up",
             "worktree.move_down",
             "worktree.remove",
@@ -700,56 +715,6 @@ impl Tree {
             None => Outcome::None,
         }
     }
-
-    /// `project.move_up/down`, `worktree.move_up/down` on `key`: the position of the neighbouring sibling (a
-    /// worktree stays among the worktrees of its project and group, behind the main checkout, which never
-    /// moves); nothing past the first or last sibling, and nothing for a group.
-    pub fn reorder(&self, key: &RowKey, down: bool) -> Outcome {
-        let neighbour = |at: usize, len: usize| {
-            if down {
-                Some(at + 1).filter(|i| *i < len)
-            } else {
-                at.checked_sub(1)
-            }
-        };
-        match key {
-            RowKey::Project(id) => {
-                let Some(at) = self.projects.iter().position(|p| p.project.id.as_str() == id) else {
-                    return Outcome::None;
-                };
-                match neighbour(at, self.projects.len()) {
-                    Some(n) => Outcome::Reorder(Reorder::Project {
-                        id: id.clone(),
-                        order: self.projects[n].project.order,
-                    }),
-                    None => Outcome::None,
-                }
-            }
-            RowKey::Worktree(id) => {
-                let Some(w) = self.worktrees.iter().find(|w| w.id.as_str() == id && !w.main) else {
-                    return Outcome::None;
-                };
-                let Some(project) = self.projects.iter().find(|p| p.project.id == w.project) else {
-                    return Outcome::None;
-                };
-                let group = group_of(project, w);
-                let siblings: Vec<&Worktree> = self
-                    .members(project)
-                    .into_iter()
-                    .filter(|s| !s.main && group_of(project, s) == group)
-                    .collect();
-                let at = siblings.iter().position(|s| s.id == w.id).unwrap_or(0);
-                match neighbour(at, siblings.len()) {
-                    Some(n) => Outcome::Reorder(Reorder::Worktree {
-                        id: id.clone(),
-                        order: siblings[n].order,
-                    }),
-                    None => Outcome::None,
-                }
-            }
-            RowKey::Group { .. } => Outcome::None,
-        }
-    }
 }
 
 fn worktree_row(w: &Worktree, level: usize) -> Row {
@@ -765,10 +730,18 @@ fn worktree_row(w: &Worktree, level: usize) -> Row {
             name: w.display_name().to_owned(),
             branch: w.branch_beside().map(str::to_owned),
             counters: counters(w.status.as_ref()),
+            lines: w
+                .status
+                .as_ref()
+                .and_then(|status| status.lines)
+                .filter(|lines| *lines != LineCount::default()),
             tooltip,
         }),
     }
 }
+
+mod places;
+pub use places::Landing;
 
 #[cfg(test)]
 mod tests;

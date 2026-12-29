@@ -38,8 +38,9 @@ use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::files::ask::Ask;
 use crate::vm::harness_versions::HarnessVersions;
+use crate::vm::notice::Notice;
 use crate::vm::palette::Answer;
-use crate::vm::remove::{Notice, RemoveWorktree};
+use crate::vm::remove::RemoveWorktree;
 use crate::vm::server::Destination;
 use crate::vm::server_state::Linger;
 use crate::vm::setup::SetupCall;
@@ -172,8 +173,13 @@ enum Pending {
     },
     /// `worktree.remove` (a long operation).
     WorktreeRemove(RemoveWorktree),
-    /// `project.remove` of project `name`.
+    /// `project.remove` of project `id`, called `name`.
     ProjectRemove {
+        id: String,
+        name: String,
+    },
+    /// `project.undo_remove` of what was called `name`.
+    UndoRemove {
         name: String,
     },
     /// `terminal.list` read before hiding or deleting a worktree (an unconfirmed `HideWorktree` or
@@ -332,6 +338,15 @@ pub enum Update {
         message: String,
     },
     ProjectRemoveFailed {
+        name: String,
+        message: String,
+    },
+    /// Project or worktree `id` is off the list, and the core can put it back.
+    OffList {
+        id: String,
+        name: String,
+    },
+    UndoFailed {
         name: String,
         message: String,
     },

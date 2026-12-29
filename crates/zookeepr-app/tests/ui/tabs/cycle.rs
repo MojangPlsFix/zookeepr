@@ -73,14 +73,14 @@ fn ac_tabs_16_ctrl_tab_cycles_positionally_and_wraps() {
 
             // Rebound under [keys]: the new chords switch, the old ones no longer do.
             let keys = BTreeMap::from([
-                ("tab.next".to_owned(), "Ctrl+Shift+J".to_owned()),
+                ("tab.next".to_owned(), "Ctrl+Shift+Y".to_owned()),
                 ("tab.prev".to_owned(), "Ctrl+Shift+K".to_owned()),
             ]);
             let (keymap, warnings) = Keymap::from_config(&keys, actions::ACTIONS.iter().map(|a| a.id));
             assert!(warnings.is_empty(), "{warnings:?}");
             driver.cx.update(|cx| root.update(cx, |r, cx| r.set_keymap(keymap, cx)));
             driver.cx.run_until_parked();
-            assert_eq!(after(&mut driver, "ctrl-shift-j"), nth(0));
+            assert_eq!(after(&mut driver, "ctrl-shift-y"), nth(0));
             assert_eq!(after(&mut driver, "ctrl-shift-k"), nth(2));
             assert_eq!(after(&mut driver, "ctrl-tab"), nth(2), "Ctrl+Tab is unbound now");
             assert_eq!(after(&mut driver, "ctrl-shift-tab"), nth(2));

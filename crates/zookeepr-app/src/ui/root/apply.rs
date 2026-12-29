@@ -89,6 +89,8 @@ impl RootView {
             | Update::WorktreeRemoved { .. }
             | Update::WorktreeRemoveFailed { .. }
             | Update::ProjectRemoveFailed { .. }
+            | Update::OffList { .. }
+            | Update::UndoFailed { .. }
             | Update::RemovalChecked(_)
             | Update::WorktreeShown(_)
             | Update::WorktreeHideFailed { .. }) => self.flow_update(env, update, window, cx),

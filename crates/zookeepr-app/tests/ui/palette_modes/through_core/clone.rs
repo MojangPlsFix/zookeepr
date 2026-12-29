@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use zookeepr_app::vm::notice::NoticeKind;
 use zookeepr_app::vm::palette::{ADD_PROJECT_PLACEHOLDER, Mode, Step};
-use zookeepr_app::vm::remove::NoticeKind;
 use zookeepr_testkit::git_server::{GitServer, Mood};
 
 use super::{add_project, git, palette_of, with_root};

@@ -9,7 +9,7 @@ use super::tests::{conn, info, last_request, live, ok, sent, welcome};
 use super::*;
 use crate::conn::Inbox;
 use crate::vm::conn_state::Banner;
-use crate::vm::remove::NoticeKind;
+use crate::vm::notice::NoticeKind;
 use zookeepr_proto::handshake::Persistence;
 
 fn worktree(id: &str) -> Worktree {

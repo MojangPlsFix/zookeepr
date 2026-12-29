@@ -7,7 +7,7 @@
 
 use zookeepr_proto::model::{EnvId, Project, ProjectKind};
 
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 
 /// Whether `root` is a drive of the host as a distro mounts it with the default automount root: `/mnt/<letter>`
 /// or a path below it.

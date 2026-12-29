@@ -5,9 +5,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
-    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Div, FocusHandle, HighlightStyle, InteractiveElement as _, IntoElement as _,
+    KeyDownEvent, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::files::ChangeKind;
 use zookeepr_proto::model::LineCount;
@@ -21,6 +21,7 @@ use crate::ui::tabs::{keep_focus, said_tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, Color, RowState};
 use crate::vm::a11y::{Name, activates};
+use crate::vm::ahead::{Way, counters};
 use crate::vm::files::changes;
 use crate::vm::metrics::ZoomStep;
 
@@ -89,6 +90,21 @@ pub fn counts(lines: LineCount, zoom: ZoomStep) -> Option<Div> {
             .children(added)
             .children(removed)
     })
+}
+
+/// `text` with the counters of a branch in it coloured: what it is ahead of the other as added lines are, what it is behind
+/// as removed ones, as git's own short status does.
+pub fn ahead_behind(text: impl Into<SharedString>) -> StyledText {
+    let text = text.into();
+    let marks = counters(&text).into_iter().map(|(at, way)| {
+        let color = match way {
+            Way::Ahead => look::PLUS,
+            Way::Behind => look::MINUS,
+        };
+        (at, HighlightStyle::color(color.into()))
+    });
+    let marks: Vec<_> = marks.collect();
+    StyledText::new(text).with_highlights(marks)
 }
 
 /// The chevron of what opens and folds.

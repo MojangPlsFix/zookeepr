@@ -6,8 +6,9 @@ use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{Reply, TERMINAL_LIST};
 use zookeepr_proto::terminal::TERMINAL_UPDATE;
 use zookeepr_proto::workspace::{
-    FS_COMPLETE, FsComplete, PROJECT_ADD, PROJECT_REMOVE, PROJECT_UPDATE, ProjectAdd, ProjectRemove, ProjectUpdate,
-    WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_UPDATE, WorktreeHide, WorktreeList, WorktreeUpdate,
+    FS_COMPLETE, FsComplete, PROJECT_ADD, PROJECT_REMOVE, PROJECT_UNDO_REMOVE, PROJECT_UPDATE, ProjectAdd,
+    ProjectRemove, ProjectUndoRemove, ProjectUpdate, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_UPDATE, WorktreeHide,
+    WorktreeList, WorktreeUpdate,
 };
 use zookeepr_proto::worktree::{
     WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
@@ -161,9 +162,26 @@ impl EnvConn {
     /// `project.remove {id}`: the project leaves through the core's `remove` event; a refusal comes as
     /// [`Update::ProjectRemoveFailed`].
     pub fn remove_project(&mut self, id: &str, name: &str) -> bool {
-        let pending = Pending::ProjectRemove { name: name.to_owned() };
         let id = id.to_owned();
+        let pending = Pending::ProjectRemove {
+            id: id.clone(),
+            name: name.to_owned(),
+        };
         self.live_request(PROJECT_REMOVE, params(ProjectRemove { id, force: false }), pending)
+    }
+
+    /// Whoever removed project or worktree `id` here is offered its return, by a core that can.
+    pub(super) fn off_list(&self, id: String, name: String) -> Option<Update> {
+        self.core_takes(PROJECT_UNDO_REMOVE)
+            .then_some(Update::OffList { id, name })
+    }
+
+    /// `project.undo_remove {id}` of what was called `name`: it comes back through the core's events, a refusal as
+    /// [`Update::UndoFailed`]. False without a live connection.
+    pub fn undo_removal(&mut self, id: &str, name: &str) -> bool {
+        let pending = Pending::UndoRemove { name: name.to_owned() };
+        let id = id.to_owned();
+        self.live_request(PROJECT_UNDO_REMOVE, params(ProjectUndoRemove { id }), pending)
     }
 
     /// Nothing to tell for a record that arrives equal.

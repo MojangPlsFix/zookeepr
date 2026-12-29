@@ -4,7 +4,7 @@
 use zookeepr_proto::clone::{CloneState, CloneStep};
 
 use crate::vm::conn_state::RESTART_CORE;
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 
 /// `copy.notice_cancel`.
 pub const CANCEL: &str = "Cancel";

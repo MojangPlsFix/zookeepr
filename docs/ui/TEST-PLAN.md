@@ -633,12 +633,12 @@ Setup for all of them:
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
 | M1.U23 tray | `tray.rs` (unit: menu model, close → window, renderer and atlas handles dropped) | `s-tray-only`, `s-tray-dark`, `s-tray-light` | MAN-TRAY-*. Device destruction is the `bench` trace of AC-BUD-05. |
 | M1.U24 start at login | `tray.rs` (unit: registration calls) | — | MAN-LOGIN. |
-| M2.U1 tree | `tree.rs`, `key.rs` | `c3-main`, `c3-keyboard`, `s-hover-row`, `s-hover-project`, `s-mouse-click-row`, `s-long-names`, `s-walk-tree`, `s-invoker-tree`, `s-branch-families` | Reorder sends `project.update`/`worktree.update {id, order}`, by chord and by palette (AC-TREE-24). |
+| M2.U1 tree | `tree.rs`, `key.rs`, `panel_order.rs` | `c3-main`, `c3-keyboard`, `s-hover-row`, `s-hover-project`, `s-mouse-click-row`, `s-long-names`, `s-walk-tree`, `s-invoker-tree`, `s-branch-families` | Reorder sends `project.update`/`worktree.update {id, order}`, by chord and by palette (AC-TREE-24). |
 | M2.U2 palette modes | `pal.rs` | `f3-palette`, `s-go-to-project`, `s-new-worktree-from` | Add-project path completion (AC-STATE-24). |
 | M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `s-new-worktree-shell`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | A create opens one shell tab; no program or prompt step (AC-WT-05, AC-WT-06). |
 | M2.U4 search | `panel.rs`, `pal.rs` | `c3-filter`, `s-filter-nomatch`, `s-filter-project`, `s-search-places` | |
 | M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
-| M3.U1 agents list | `panel.rs`, `agents.rs`, `tab_menu.rs` | `c3-main`, `s-agents-overflow`, `s-agents-pinned` | |
+| M3.U1 agents list | `panel.rs`, `agents.rs`, `tab_menu.rs`, `panel_pinned.rs`, `panel_signs.rs` | `c3-main`, `s-agents-overflow`, `s-pinned` | |
 | M3.U2 attention | `panel.rs` | `c3-main`, `s-attention-overflow`, `s-attention-empty`, `s-short-window` | |
 | M3.U3 badges | `rail.rs`, `tree.rs` | `c3-main`, `s-all-statuses` | |
 | M3.U4 tab status | `tabs.rs`, `stat.rs` | `c3-main`, `s-all-statuses`, `s-hover-status` | Agent message in the glyph tooltip (AC-STAT-16). |

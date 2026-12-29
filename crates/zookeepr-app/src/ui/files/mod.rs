@@ -11,4 +11,4 @@ pub mod page;
 mod pictures;
 mod rows;
 
-pub use rows::{counts, plain};
+pub use rows::{ahead_behind, counts, plain};

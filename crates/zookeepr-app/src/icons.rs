@@ -148,6 +148,8 @@ icons! {
     Loading = "loading", '\u{eb19}';
     /// Done (`status.done.glyph`), a checked option, an installed skill.
     Check = "check", '\u{eab2}';
+    /// Everything counts as read (the Attention header).
+    CheckAll = "check_all", '\u{ebb1}';
     /// Idle (`status.idle.glyph`).
     Circle = "circle", '\u{ebb5}';
     /// Error (`status.error.glyph`).

@@ -14,7 +14,7 @@ use zookeepr_proto::model::LineCount;
 use super::hub::HubEvent;
 use super::list::FilesList;
 use super::look;
-use super::rows::{chevron, comment_mark, counts, cursor, letter, name, note, plain, row};
+use super::rows::{ahead_behind, chevron, comment_mark, counts, cursor, letter, name, note, plain, row};
 use crate::icons::Icon;
 use crate::ui::actions::is_menu_key;
 use crate::ui::fonts::ui_font;
@@ -156,7 +156,7 @@ impl FilesList {
             .rounded(px(theme::RADIUS_MAX))
             .text_color(theme::MUTED)
             .hover(|s| s.bg(theme::FILL_HOVER))
-            .child(name(text))
+            .child(div().flex_shrink(1.0).min_w_0().truncate().child(ahead_behind(text)))
             .when(focused && window.last_input_was_keyboard(), |d| {
                 d.child(theme::focus_ring(window))
             })

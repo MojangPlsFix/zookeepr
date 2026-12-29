@@ -2969,7 +2969,8 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - **Comments in both directions (user), as the third step** (the idea is Orca's, which writes them on the lines too): his go to the agent together as one message, the agent's stand beside the code. A message that waits for the end of the agent's turn takes the comments of the click, as they read when it goes, none written later.
   Nothing is sent to an agent that asks something, and nothing without his click.
 - **Agents** do all of it by command too (`zookeepr files`, `zookeepr changes`).
-- (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window, and nothing else.
+- (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window. (Since 2026-12-29 the
+  others are counted after it, in "The small things of the panel".)
 - (agent) **Git compares, the core reads its answer** where the files are, so WSL and servers work alike, and the app draws. No tool of its own, no
   external diff, text conversion or file monitor a repository names runs for it. No file watcher (D36): the list follows the status refresh, and
   while it shows and an agent works there, a slow poll.
@@ -3633,14 +3634,17 @@ Chosen for him by the agent:
 
 ## Pinned tabs (user, 2026-12-29)
 
-The third of the four, told as "Pin an agent: it always stays on top." Chosen for him by the agent:
+The third of the four, told as "Pin an agent: it always stays on top." The first form put the pins on top of the `Agents` list. The user on that: "pin tab is
+shit why is it in agents tab? and not just on top???" What is not marked is by the agent.
 
-- **On top of the `Agents` list**, where he looks for an agent already, in the order that list has; no fourth section and no order of its own. A
-  small pin before the time says why a row stands there. Pinned rows do not scroll away and an idle one does not fold into `+n idle`.
-- **One row each.** A pin adds none: a pinned agent that asks has its item in `Attention` and its row in `Agents`, as every agent has, and
-  that row does not move while it asks (confirmed by the main agent, 2026-12-29).
-- **A plain terminal can be pinned too** (a dev server, a log), as it costs nothing. It stands among the agents with its title, because where it is says
-  little about what runs in it.
+- **A section `Pinned` of its own on top of the panel** **[user]**, below the search row and above `Attention`. It is there only while something is pinned.
+- **One row each, agents and plain terminals alike** (a dev server, a log): the sign, the name, the pin. A click goes there. No time and no second line: it is a place to
+  go to, not a report.
+- **A pin changes nothing anywhere else.** A pinned agent has its row in `Agents` in that list's order and folds there as every idle one, and one that asks shows its sign in
+  `Pinned` and stands in `Attention` as every other. A plain terminal is in neither.
+- **In his order.** A row is dragged to its place, or moved with `Ctrl+Shift+↑`/`↓` when it has the keyboard; a new pin comes last. The order is the app's, in `ui.json`, as the
+  pins of several environments stand in one list and no core knows the others' tabs.
+- **Six rows at most, then it scrolls**, and in a short window it gives way down to one before the other sections go below their least.
 - **It belongs to the tab, in the core:** every app sees it, it survives restarts, and a closed tab that is opened again has it. A core older than this
   one is not asked to, and there the action is not listed.
 - **From the menu of the tab and of its row** in the panel. A tab had none: a right-click opens it now, or the menu key, as a palette like the menus of a project and
@@ -3688,3 +3692,40 @@ every registered distro stood in the rail, and one that ran when the app started
   tested for that connection; a distro needs its own, for the keeper on the Windows side too. The uninstaller of the Windows app takes zookeepr out of every distro that has it, also of removed ones.
 - **`zookeepr env`**: `list` names the distros that are not added, with the sentence that only the user adds them. Every other command on one of them is `needs_user`. `env remove` takes a distro out as a
   server; the terminals that run there and `--force` count as for servers, the caller's own is `caller_inside`, and the user reads who did it.
+
+## The small things of the panel (user, 2026-12-29)
+
+Chosen by the user from an idea deck with a picture for each. How each is built is by the agent.
+
+- **A folded project shows that something inside is done**: the `done` glyph beside the number of those that ask, which it had. A folded group shows both too, as it hides
+  its worktrees the same way. The number of results stands in the tooltip: one sign is enough to unfold it.
+- **The last words of an agent stand under its name** in `Agents`. The panel must not get restless or taller than good, so: only for an agent at rest, as the line of one at work
+  changes all the time; not for one in `Attention`, which has its words there; and only when every row of the list has room for its line, else none. They are the status message the
+  agent's own hook reports. A program that reports none with its end (omp does not) has no line; reading its conversation files for one was not done.
+- **Added and removed lines on every worktree's row**, in place of the `*` that said only that something changed. In the green and red of the same numbers at the button for
+  the changes. In a narrow panel the name goes first: where it would be cut, the `*` stays. The core counts them one after another while a window
+  is focused, each at most every 10 s and all of them in at most a tenth of the time, so that thirty worktrees cost what three do; a number may be that old.
+- **`Ctrl+Shift+J` goes to the next agent that needs him, finished ones too**, in the order of `Attention`, so that the key and the list agree. The action keeps its id
+  `agent.next_blocked`, which was bound to nothing: who has a chord for it in `[keys]` keeps it. `J` was free and stands under the hand.
+- **`Mark everything as read`**: a button at the header of `Attention` under the pointer, and in the palette. It takes the results and errors out. A question stays: it is answered, not read,
+  and hidden it would wait forever.
+- **`Last used` on top of the palette**, five actions, until something is typed. The deck's picture had ages beside them; the chords stay there, which is what one looks for in that place. Only
+  what was run from the palette counts, as a chord needs no help. `core.stop` never stands there: Enter on a fresh palette runs the first row.
+- **The project's name stays on top while its rows scroll**, as its own row with all it does, not as a copy.
+- **Full screen with `F11`**, the browsers' key, a further exception to D29 beside zoom and paste; `"none"` gives it to the programs. The rail, the panel and the strip stay: they are what the app is
+  for. The caption buttons go, as Windows does not answer them in full screen; `F11` or the palette leads out.
+- **Projects and worktrees are dragged into order**, a worktree within its project or group: another place is a choice with consequences and has its own action (`Move worktree to group…`).
+- **`Undo` after `Remove from list` and `Remove project…`**, in the notice above the terminal for 10 s and as `Undo last removal` in the palette after that. All comes back: the place, the names, the
+  groups, and the tabs as closed ones do, an agent with its conversation and a shell in its folder; what ran in a shell is over, which the question before the removal says. The core keeps the last ten
+  removals while it runs. `Delete worktree` has no undo: its folder is gone.
+- **`Copy path of worktree`, `Copy branch of worktree`** in its menu and in the palette. The path as the environment writes it, which is what a terminal there takes.
+
+## Git's counters have a colour (user, 2026-12-29)
+
+"see the git diffs? can you color them", with a picture of the branches in `New worktree ›` (`↓955 5d`, `↑1 1w`, grey). What is not marked is by the agent.
+
+- **`↑` is green and `↓` is red** **[user]**, as `git status -sb` shows them, and with the tokens the changes use for `+n` and `−n`. So there are two inks for all that git counts, also on a worktree's row that has
+  both (`+214 −31 ↑2 ↓1`), and none of them is that of an agent's state in its place: a state is a glyph before the name.
+- **Everywhere the app says it**: the worktrees' rows, the branch rows of `New worktree ›`, `from ›` and `Compare with` (there `400 behind`, the word with its number), and the line under the choice in Changes.
+- **What stands beside them stays muted**: the age, the branch it is compared with, the `*`. The arrow, the sign and the word say it without the colour.
+- Amends D27 and R8 (`type.roles.git_counters`: muted), which wanted no hue in a row but its glyph.

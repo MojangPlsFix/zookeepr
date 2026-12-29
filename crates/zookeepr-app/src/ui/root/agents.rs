@@ -8,19 +8,21 @@ use gpui::{AppContext as _, Context, Entity, MouseButton, MouseMoveEvent, Subscr
 
 use super::focus::Focus;
 use super::{Errand, RootView, UiZoom};
-use crate::ui::agents::{AgentsView, AttentionView, PanelAgents, PanelEvent};
+use crate::ui::agents::{AgentsView, AttentionView, PanelAgents, PanelEvent, PinnedView};
 use crate::ui::projects::ProjectsView;
 use crate::ui::{panel_filter, panel_search};
-use crate::vm::agents::{EnvLists, Session, sessions};
+use crate::vm::agents::{EnvLists, Session, sessions, unread};
 use crate::vm::attention::mark_target;
 use crate::vm::rail::{EnvState, env_label};
 use crate::vm::sections::{self, Caps};
 use crate::vm::session::{Jump, Target, listed};
 
-/// `agent.next_blocked` (palette, unbound by default, M3.U7).
+/// `agent.next_blocked` (`Ctrl+Shift+J`, M3.U7, AC-KEY-18): the next agent that needs the user.
 pub(super) const AGENT_NEXT_BLOCKED: &str = "agent.next_blocked";
 /// `agent.mark_unread` (palette, unbound): on the focused Attention or Agents row, else the visible tab's agent.
 pub(super) const AGENT_MARK_UNREAD: &str = zookeepr_proto::agent::AGENT_MARK_UNREAD;
+/// `agents.mark_read` (palette, and the button of the Attention header, AC-PANEL-61).
+pub(super) const AGENTS_MARK_READ: &str = "agents.mark_read";
 /// `agents.focus` (`Ctrl+Shift+A`).
 pub(super) const AGENTS_FOCUS: &str = "agents.focus";
 /// `panel.reset_sections` (`copy.action_reset_panel_sections`, AC-PANEL-43).
@@ -31,9 +33,10 @@ const TICK: Duration = Duration::from_secs(60);
 /// The panel lists and their views.
 pub(super) struct Lists {
     pub(super) model: Entity<PanelAgents>,
+    pub(super) pinned: Entity<PinnedView>,
     pub(super) agents: Entity<AgentsView>,
     attention: Entity<AttentionView>,
-    /// The tab of the Attention or Agents row the keyboard was on when the palette opened or the action ran.
+    /// The tab of the Pinned, Attention or Agents row the keyboard was on when the palette opened or the action ran.
     pub(super) row: Option<String>,
     /// A jump into an environment that is not connected yet, kept until its lists arrive.
     pub(super) jump: Jump,
@@ -50,11 +53,13 @@ impl Lists {
     pub(super) fn new(projects: &Entity<ProjectsView>, cx: &mut Context<RootView>) -> Lists {
         let model = cx.new(|_| PanelAgents::default());
         let attention = cx.new(|cx| AttentionView::new(model.clone(), cx));
+        let pinned = cx.new(|cx| PinnedView::new(model.clone(), cx));
         let agents = cx.new(|cx| AgentsView::new(model.clone(), cx));
         let strip = attention.clone();
         projects.update(cx, |p, cx| p.set_attention(strip.into(), cx));
         Lists {
             model,
+            pinned,
             agents,
             attention,
             row: None,
@@ -145,7 +150,11 @@ impl RootView {
             .map(|s| s.env().spec.id.clone())
             .unwrap_or_default();
         let now = self.clock.unix_ms();
-        self.lists.model.update(cx, |m, cx| m.set(all, &selected, now, cx));
+        let order = &self.ui.pinned_order;
+        self.lists.model.update(cx, |m, cx| {
+            m.set_pinned_order(order, cx);
+            m.set(all, &selected, now, cx);
+        });
     }
 
     /// Lays the sections out for this frame: the panel below the head, the search row and the filter while it is open.
@@ -229,6 +238,12 @@ impl RootView {
                 let shown = self.lists.model.read(cx).layout().attention_rows;
                 self.open_more_attention(shown, window, cx);
             }
+            PanelEvent::Arranged(order) => {
+                self.lists.model.update(cx, |m, cx| m.set_pinned_order(&order, cx));
+                self.ui.pinned_order = order;
+                self.changed(cx);
+            }
+            PanelEvent::MarkRead => self.mark_all_read(cx),
             PanelEvent::Leave => self.focus_shown(window, cx),
             PanelEvent::Reset(split) => self.set_caps(sections::reset(self.caps(), split), cx),
         }
@@ -236,8 +251,9 @@ impl RootView {
 
     /// Keeps the row the keyboard is on, before the palette takes the focus or an action runs.
     pub(super) fn note_row(&mut self, window: &Window, cx: &gpui::App) {
-        let attention = self.lists.attention.read(cx).focused_tab(window);
-        let row = attention.or_else(|| self.lists.agents.read(cx).focused_tab(window));
+        let pinned = self.lists.pinned.read(cx).focused_tab(window);
+        let row = pinned.or_else(|| self.lists.attention.read(cx).focused_tab(window));
+        let row = row.or_else(|| self.lists.agents.read(cx).focused_tab(window));
         self.lists.row = row.map(str::to_owned);
     }
 
@@ -272,6 +288,21 @@ impl RootView {
             && let Some(s) = self.session.as_mut()
         {
             s.envs[env].mark_unread(&tab);
+        }
+    }
+
+    /// Whether any connected environment has a result nobody looked at.
+    pub(super) fn anything_unread(&self, cx: &gpui::App) -> bool {
+        !unread(self.lists.model.read(cx).sessions()).is_empty()
+    }
+
+    /// `agents.mark_read`: every result counts as seen, in each environment; the cores' `status` events take the marks away.
+    pub(super) fn mark_all_read(&mut self, cx: &gpui::App) {
+        let Some(s) = self.session.as_mut() else { return };
+        for result in unread(self.lists.model.read(cx).sessions()) {
+            if let Some(conn) = s.envs.iter_mut().find(|conn| conn.spec.id == result.env) {
+                conn.mark_read(&result.tab);
+            }
         }
     }
 

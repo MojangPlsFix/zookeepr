@@ -7,7 +7,7 @@ use super::servers::id_of;
 use crate::conn::Launch;
 use crate::ssh_remove::Removal;
 use crate::ui::window::AppConfig;
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::server::Server;
 use crate::vm::server_dialog::SETUP_TOLD;
 use crate::vm::{server_remove, ssh_remove};

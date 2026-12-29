@@ -231,6 +231,8 @@ fn new_state() -> UiState {
             },
         )]),
         last_new_tab_kind: Some("codex".into()),
+        last_used: vec!["tab.rename".into()],
+        pinned_order: vec!["native/t_7a01c3e2".into()],
         command_told: vec!["wsl:Ubuntu".into()],
         distros: Some(vec![Added {
             name: "Ubuntu".into(),

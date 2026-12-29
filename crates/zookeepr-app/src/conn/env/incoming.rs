@@ -285,7 +285,11 @@ impl EnvConn {
                         code: err.code,
                         message: err.message,
                     }],
-                    Pending::ProjectRemove { name } => vec![Update::ProjectRemoveFailed {
+                    Pending::UndoRemove { name } => vec![Update::UndoFailed {
+                        name,
+                        message: err.message,
+                    }],
+                    Pending::ProjectRemove { name, .. } => vec![Update::ProjectRemoveFailed {
                         name,
                         message: err.message,
                     }],
@@ -366,12 +370,16 @@ impl EnvConn {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::RemovalChecked(removal)]
             }
-            Pending::Hide { hidden, .. } => match self.read::<Worktree>(value) {
+            Pending::Hide { hidden, name } => match self.read::<Worktree>(value) {
                 Ok(worktree) => {
                     let id = worktree.id.as_str().to_owned();
                     self.upsert_worktree(worktree);
-                    let shown = (!hidden).then_some(Update::WorktreeShown(id));
-                    [Update::Projects].into_iter().chain(shown).collect()
+                    let told = if hidden {
+                        self.off_list(id, name)
+                    } else {
+                        Some(Update::WorktreeShown(id))
+                    };
+                    [Update::Projects].into_iter().chain(told).collect()
                 }
                 Err(err) => {
                     tracing::error!(%err, "answer to {WORKTREE_HIDE}");
@@ -523,7 +531,8 @@ impl EnvConn {
                 let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
                 vec![Update::Errors(errors)]
             }
-            Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::Fire(_) => Vec::new(),
+            Pending::ProjectRemove { id, name } => self.off_list(id, name).into_iter().collect(),
+            Pending::UndoRemove { .. } | Pending::Close { .. } | Pending::Fire(_) => Vec::new(),
         }
     }
 

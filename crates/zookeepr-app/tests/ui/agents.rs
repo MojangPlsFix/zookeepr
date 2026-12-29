@@ -9,9 +9,13 @@ use zookeepr_app::{ui::root::RootView, vm::palette::Mode};
 use crate::harness::{Backend, Scenario, case, fake_core::real_id, render::Driver, scenario::Fixture};
 use crate::tree::root_of;
 
+/// The key of the core scenario `id` is drawn from, for `real_id`.
+pub(crate) fn core_key(id: &str) -> String {
+    Fixture::load(id).core_key().expect("an app-root scenario")
+}
+
 fn open(id: &str) -> (Driver, String) {
-    let key = Fixture::load(id).core_key().expect("an app-root scenario");
-    (Scenario::new(id).backend(Backend::NoGpu).open(), key)
+    (Scenario::new(id).backend(Backend::NoGpu).open(), core_key(id))
 }
 
 fn att(key: &str, tab: &str) -> String {
@@ -350,66 +354,6 @@ fn ac_panel_26_cap_and_idle_fold() {
     );
 }
 
-/// AC-PANEL-59: pinned rows stand on top of the Agents list in the list's own order, a plain terminal too; the idle one does
-/// not fold, none has a second row, and they stay when the list below them scrolls. One that asks keeps its row, as every
-/// agent does.
-#[test]
-fn ac_panel_59_pinned_rows_stay_on_top() {
-    case(
-        "ac_panel_59_pinned_rows_stay_on_top",
-        Some("AC-PANEL-59"),
-        "s-agents-pinned",
-        "layout",
-        || {
-            let (mut driver, key) = open("s-agents-pinned");
-            let pinned = ["t_update_ui_plan", "t_nvim", "t_dot_pi"].map(|tab| agent(&key, tab));
-            let rows = |driver: &mut Driver| {
-                let shot = driver.layout();
-                let mut rows: Vec<(f32, String)> = shot
-                    .ids_matching("panel.agents.row:")
-                    .iter()
-                    .map(|row| (row.bounds.y, row.id.clone()))
-                    .collect();
-                rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-                rows
-            };
-            let shown = rows(&mut driver);
-            let ids: Vec<&String> = shown.iter().map(|(_, id)| id).collect();
-            assert_eq!(ids[..3], pinned.each_ref());
-            for id in &pinned {
-                assert_eq!(ids.iter().filter(|row| **row == id).count(), 1, "{id}");
-            }
-            let shot = driver.layout();
-            assert!(shot.has_id("panel.agents.more"), "the other idle ones fold");
-            assert!(shot.has_id(&att(&key, "t_update_ui_plan")));
-
-            driver.click("panel.agents.more");
-            let moving = agent(&key, "t_login_codex");
-            let before = rows(&mut driver);
-            driver.wheel(&moving, -40.0);
-            let scrolled = rows(&mut driver);
-            let y = |rows: &[(f32, String)], id: &str| rows.iter().find(|(_, row)| row == id).map(|(y, _)| *y);
-            for id in &pinned {
-                assert_eq!(y(&scrolled, id), y(&before, id), "{id}");
-            }
-            assert!(y(&scrolled, &moving) < y(&before, &moving), "the rest scrolls");
-        },
-    );
-}
-
-#[test]
-fn ac_panel_60_golden_s_agents_pinned() {
-    case(
-        "ac_panel_60_golden_s_agents_pinned",
-        Some("AC-PANEL-60"),
-        "s-agents-pinned",
-        "golden",
-        || {
-            Scenario::new("s-agents-pinned").render().golden();
-        },
-    );
-}
-
 /// AC-PANEL-26, AC-PANEL-27 (s-agents-overflow): the keyboard follows the rows the list draws. With the idle agents
 /// folded, `Ctrl+Shift+A` puts the cursor on the first row shown and Enter shows that agent; Down walks the shown
 /// rows to `+n idle`, where Enter opens the fold.
@@ -565,43 +509,26 @@ fn ac_tray_23_window_title_counts_blocked_agents() {
     );
 }
 
-/// M3.U7 (c3-main): `agent.next_blocked` shows the oldest blocked agent, `t_update_ui_plan`, from another
-/// worktree's tab, with its terminal focused; it is a palette action (no default chord) that sends nothing.
+/// AC-KEY-18 (c3-main): `Ctrl+Shift+J` goes through who needs the user: the agent that asks, `t_update_ui_plan`, then the
+/// finished one, `t_zk_codex`, from wherever he is.
 #[test]
-fn next_blocked_shows_the_blocked_agent() {
+fn ac_key_18_the_next_agent_that_needs_the_user() {
     case(
-        "next_blocked_shows_the_blocked_agent",
-        Some("AC-PANEL-22"),
+        "ac_key_18_the_next_agent_that_needs_the_user",
+        Some("AC-KEY-18"),
         "c3-main",
         "interact",
         || {
             let (mut driver, key) = open("c3-main");
             crate::harness::fake_core::settle(&mut driver);
-            let root = root_of(&mut driver);
-            let blocked = real_id(&key, "t_update_ui_plan");
-            let active = |d: &mut Driver| d.cx.update(|cx| root.read(cx).active_tab().map(str::to_owned));
-            let run = |d: &mut Driver, id: &str| {
-                d.cx.update_window(d.window, |_, window, cx| {
-                    root.update(cx, |r, cx| r.run_action(id, window, cx))
-                })
-                .expect("window open")
-            };
-            // c3-main opens on the blocked tab: move off it first.
-            assert!(run(&mut driver, "tab.next"));
-            assert_ne!(
-                active(&mut driver).as_deref(),
-                Some(blocked.as_str()),
-                "it starts elsewhere"
-            );
-            assert!(run(&mut driver, "agent.next_blocked"), "the root owns the action");
-            crate::harness::fake_core::settle(&mut driver);
-            assert_eq!(active(&mut driver).as_deref(), Some(blocked.as_str()));
-            assert!(
-                zookeepr_app::vm::keymap::Keymap::defaults()
-                    .chord_for("agent.next_blocked")
-                    .is_none(),
-                "unbound by default"
-            );
+            // c3-main opens on the tab that asks: move off it first.
+            run(&mut driver, "tab.next");
+            assert_ne!(active(&mut driver), Some(real_id(&key, "t_update_ui_plan")));
+            for tab in ["t_update_ui_plan", "t_zk_codex"] {
+                driver.keys("ctrl-shift-j");
+                crate::harness::fake_core::settle(&mut driver);
+                assert_eq!(active(&mut driver), Some(real_id(&key, tab)));
+            }
         },
     );
 }

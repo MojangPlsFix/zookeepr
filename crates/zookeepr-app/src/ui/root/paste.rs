@@ -12,8 +12,8 @@ use super::status::tab_harness;
 use super::{RootView, Session};
 use crate::conn::env::EnvConn;
 use crate::ui::terminal_view::{ClipImage, TerminalEvent};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::paste::{self, PasteTarget, uploads::Uploads};
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::tabs::Harness;
 
 /// The notice an image paste shows while its put takes longer than [`SENDING_AFTER`].

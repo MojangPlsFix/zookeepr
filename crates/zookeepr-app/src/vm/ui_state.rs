@@ -50,6 +50,11 @@ pub const DEFAULT_PANEL_WIDTH: u32 = 220;
 /// `metrics.strip.height`) stays reachable; otherwise it opens centred.
 pub const MIN_VISIBLE: f32 = 32.0;
 
+/// `limits.palette_last_used`: how many rows of the command palette are remembered.
+pub const LAST_USED: usize = 5;
+/// The row that is never among them.
+const NOT_ON_TOP: &str = "core.stop";
+
 /// The whole `ui.json` document. Missing keys take their defaults; `version` is checked before this is parsed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -76,6 +81,12 @@ pub struct UiState {
     /// user's own): preselected on the next open (AC-TABS-21, AC-TABS-29).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_new_tab_kind: Option<String>,
+    /// The rows chosen last in the command palette, the latest first (AC-PAL-28).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub last_used: Vec<String>,
+    /// How the user put the pinned rows of the panel (`vm/pinned.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pinned_order: Vec<String>,
     /// The update notice's memory (D55).
     pub updates: Memory,
     /// The environments whose `command_notice` was shown.
@@ -100,6 +111,8 @@ impl Default for UiState {
             selected_env: None,
             selection: BTreeMap::new(),
             last_new_tab_kind: None,
+            last_used: Vec::new(),
+            pinned_order: Vec::new(),
             updates: Memory::default(),
             command_told: Vec::new(),
             distros: None,
@@ -173,6 +186,18 @@ impl UiState {
     pub fn new_tab_program(&self) -> Option<&str> {
         let key = self.last_new_tab_kind.as_deref()?;
         programs::of_row(key).map(|_| key)
+    }
+
+    /// Row `id` of the command palette was chosen; true when that changes what stands on top of it. Quitting never does: it
+    /// would be one Enter away.
+    pub fn record_used(&mut self, id: &str) -> bool {
+        if id == NOT_ON_TOP || self.last_used.first().is_some_and(|last| last == id) {
+            return false;
+        }
+        self.last_used.retain(|used| used != id);
+        self.last_used.insert(0, id.to_owned());
+        self.last_used.truncate(LAST_USED);
+        true
     }
 
     /// The tab last visible in `worktree` of `env`.
@@ -792,5 +817,7 @@ impl<D: Document> Store<D> {
 mod compat_tests;
 #[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod last_used_tests;
 #[cfg(test)]
 pub(crate) mod tests;

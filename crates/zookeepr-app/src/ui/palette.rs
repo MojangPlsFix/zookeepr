@@ -18,12 +18,13 @@
 use zookeepr_proto::clone::ClonePlan;
 
 use gpui::{
-    AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString,
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::icons::Icon;
+use crate::ui::files::ahead_behind;
 use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::theme::Hairlines as _;
@@ -395,7 +396,7 @@ fn row(
         }
     }
     el = el.child(text);
-    let end = |id: String, text: String| {
+    let end = |id: String, text: AnyElement| {
         ui_id(
             div()
                 .flex_none()
@@ -408,9 +409,18 @@ fn row(
         )
     };
     if let Some(chord) = item.chord {
-        el = el.child(end(format!("palette.row.chord:{key}"), chord.to_string()));
+        el = el.child(end(
+            format!("palette.row.chord:{key}"),
+            chord.to_string().into_any_element(),
+        ));
     } else if let Some(text) = &item.end {
-        el = el.child(end(format!("palette.row.end:{key}"), text.to_string()));
+        let text = SharedString::from(text.to_string());
+        let text = if item.counted {
+            ahead_behind(text).into_any_element()
+        } else {
+            text.into_any_element()
+        };
+        el = el.child(end(format!("palette.row.end:{key}"), text));
     }
     if selected {
         el = el.bg(theme::FILL_SELECTED);
