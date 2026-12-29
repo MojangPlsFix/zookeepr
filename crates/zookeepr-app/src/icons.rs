@@ -85,6 +85,8 @@ macro_rules! icons {
 }
 
 agents! { icons
+    /// cod-claude: the usage of Claude, an Anthropic account's, whether zookeepr has the agent or not.
+    ClaudeUsage = "claude", '\u{ec82}';
     /// cod-openai: the usage of Codex, which is an OpenAI account's.
     OpenAi = "openai", '\u{ec81}';
     /// cod-terminal: a shell tab.

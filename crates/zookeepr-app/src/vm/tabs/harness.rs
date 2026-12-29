@@ -22,7 +22,7 @@ macro_rules! agents {
     ($then:ident $($rest:tt)*) => {
         $then! {
             agents {
-                /// cod-claude: the Claude harness and usage provider.
+                /// cod-claude.
                 Claude = "claude", "Claude Code", skill Claude, keys ["Ctrl+Shift+2"], glyph '\u{ec82}';
                 /// The Codex harness: its own mark, from LobeHub's icons (MIT, github.com/lobehub/lobe-icons).
                 Codex = "codex", "Codex", skill Agents, keys ["Ctrl+Shift+3"];

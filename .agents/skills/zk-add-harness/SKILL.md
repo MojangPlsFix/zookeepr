@@ -95,7 +95,7 @@ First release:
 
 1. `retired: true` in its `Spec`. It is not offered, started or resumed; a core's start takes its hook out where the user had
    set it up, and the Agents page and its old tabs say that zookeepr no longer supports it. Records stay as they are.
-2. Take its row and its svg out of the app, and its values out of `docs/ui/ui-spec.toml`.
+2. Take its row and its svg (unless a usage provider has it too) out of the app, and its values out of `docs/ui/ui-spec.toml`.
 3. Take it out of the texts of step 6, `README.md`, `site/` and `about.hbs`. One line in `changes/`.
 4. Delete the tests that only it has: `rg -i <key> crates docs/acceptance docs/ui`. A golden goes only with the user's word.
 

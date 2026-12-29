@@ -156,7 +156,12 @@ impl Drop for Updating {
 mod tests {
     use super::*;
 
-    const H: Harness = Harness::Claude;
+    const H: Harness = Harness::Test;
+
+    /// Another one, whichever the table has.
+    fn other() -> Harness {
+        crate::agent::harness::supported().next().expect("a harness")
+    }
 
     #[test]
     fn a_start_and_an_update_of_one_harness_exclude_each_other() {
@@ -171,12 +176,13 @@ mod tests {
         assert!(gate.updating(H));
         let refused = gate.start(H).unwrap_err();
         assert_eq!(refused.code, ErrorCode::Busy);
-        assert_eq!(refused.message, "Claude Code is being updated");
+        assert_eq!(refused.message, "Test Harness is being updated");
         assert_eq!(gate.check(H).unwrap_err().code, ErrorCode::Busy);
         assert!(gate.update(H).unwrap_err().message.contains("already"));
         // Another harness is another matter.
-        assert!(gate.check(Harness::Codex).is_ok() && !gate.updating(Harness::Codex));
-        drop((gate.start(Harness::Codex).unwrap(), gate.update(Harness::Pi).unwrap()));
+        assert!(gate.check(other()).is_ok() && !gate.updating(other()));
+        drop(gate.start(other()).unwrap());
+        drop(gate.update(other()).unwrap());
         drop(update);
         assert!(gate.check(H).is_ok() && gate.start(H).is_ok());
     }
@@ -185,7 +191,7 @@ mod tests {
     fn an_update_waits_for_the_looks_under_way_and_lets_none_begin() {
         let gate = Arc::new(Gate::default());
         let (one, two) = (gate.look(H).unwrap(), gate.look(H).unwrap());
-        let _other = gate.look(Harness::Codex).unwrap();
+        let _other = gate.look(other()).unwrap();
         let (began, begins) = std::sync::mpsc::channel();
         let updating = Arc::clone(&gate);
         let update = std::thread::spawn(move || {
@@ -220,7 +226,7 @@ mod tests {
         while !gate.lock().closed {
             std::thread::yield_now();
         }
-        assert_eq!(gate.update(Harness::Codex).unwrap_err().code, ErrorCode::Unavailable);
+        assert_eq!(gate.update(other()).unwrap_err().code, ErrorCode::Unavailable);
         drop(update);
         assert!(closed.join().unwrap(), "it returned before the update ended");
     }
