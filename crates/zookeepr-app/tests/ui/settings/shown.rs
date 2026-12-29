@@ -3,7 +3,7 @@
 use zookeepr_app::ui::palette::NO_MATCHES;
 
 use super::*;
-use crate::harness::render::Shot;
+use crate::harness::{ids::Rect, render::Shot};
 
 const SEARCH: &str = "settings.search";
 const PALETTE: &str = "settings.control:keys.palette.open";
@@ -49,6 +49,7 @@ fn ac_config_15_one_category_is_in_view() {
                 titles,
                 [
                     "General",
+                    "Notifications",
                     "Terminal",
                     "Environments",
                     "Files and changes",
@@ -76,7 +77,7 @@ fn ac_config_15_one_category_is_in_view() {
                 ("down", "Keyboard shortcuts"),
                 ("up", "Log"),
                 ("home", "General"),
-                ("right", "Terminal"),
+                ("right", "Notifications"),
                 ("left", "General"),
                 ("enter", "General"),
             ] {
@@ -244,11 +245,10 @@ fn assert_apart(shot: &Shot, what: &str) {
         .filter(|b| above.contains(&b.id.as_str()) || b.id.starts_with("settings.category:"));
     let mut parts: Vec<_> = ids.collect();
     parts.push(shot.id("settings.body").expect("the rows"));
-    // Beside the rows or behind them, the version is in one of the two alone.
-    parts.extend(
-        shot.id("settings.about")
-            .filter(|b| b.visible && !parts[parts.len() - 1].bounds.contains(&b.bounds)),
-    );
+    // Beside the rows or behind them, the version is in one of the two alone; behind them it scrolls with them.
+    let rows = parts[parts.len() - 1].bounds;
+    let behind = |about: &Rect| rows.contains(&Rect { h: 0.0, ..*about });
+    parts.extend(shot.id("settings.about").filter(|b| b.visible && !behind(&b.bounds)));
     let page = shot.bounds_of("settings.page");
     // A bar above the page can make it too low for the list and the version, whose column scrolls then.
     let scrolls = shot.has_id("settings.side.scrollbar.thumb");
@@ -315,6 +315,7 @@ fn fits(scenario: &str, sizes: &[(f32, f32)], beside: bool) {
             .open();
         for title in [
             "General",
+            "Notifications",
             "Terminal",
             "Environments",
             "Files and changes",
@@ -346,7 +347,8 @@ fn ac_config_13_every_control_is_whole_in_the_narrowest_page() {
             for (page, categories) in [
                 (124.0, &["General", "Terminal", "Environments", "Agents"][..]),
                 (124.0, &["Files and changes", "Usage", "Log", "Keyboard shortcuts"]),
-                (271.0, &["General", "Terminal"]),
+                (124.0, &["Notifications"]),
+                (271.0, &["General", "Notifications", "Terminal"]),
             ] {
                 let mut d = Scenario::new("s-rail-settings")
                     .size(45.0 + page, 2000.0)
@@ -420,9 +422,10 @@ fn ac_config_13_every_control_is_whole_beside_the_files() {
     );
 }
 
-/// The categories stand beside the rows while a row's controls fit beside its name.
+/// The categories stand beside the rows while a row's controls fit beside its name. Lower than 384 the column scrolls
+/// (`ac_config_13_a_bar_above_the_page_puts_nothing_out_of_reach`).
 fn fits_wide_windows(scenario: &str) {
-    fits(scenario, &[(1280.0, 800.0), (1029.0, 500.0), (1029.0, 360.0)], true);
+    fits(scenario, &[(1280.0, 800.0), (1029.0, 500.0), (1029.0, 384.0)], true);
 }
 
 /// Above the rows in a narrower window, down to the smallest.

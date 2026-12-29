@@ -137,7 +137,7 @@ impl RootView {
         })
     }
 
-    /// The OS window's title follows the selected environment's connection and the blocked count.
+    /// The OS window's title follows the selected environment's connection and the blocked count, and so does its button.
     pub(super) fn refresh_title(&mut self, window: &mut Window, cx: &gpui::App) {
         let title = self.title(cx);
         if title != self.os_title
@@ -146,6 +146,7 @@ impl RootView {
             window.set_window_title(&title);
             self.os_title = Some(title);
         }
+        self.refresh_taskbar(Some(window), cx);
     }
 
     /// The tree's worktree glyphs and collapsed-project counts from the selected environment's tabs.

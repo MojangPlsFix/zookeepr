@@ -80,7 +80,7 @@ pub struct Section {
 pub const SHORTCUTS: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ABOUT: &str = "Choose a shortcut, then press the new keys. Escape cancels.";
 
-pub const SECTIONS: [Section; 7] = [
+pub const SECTIONS: [Section; 8] = [
     Section {
         title: "General",
         items: &[
@@ -88,11 +88,6 @@ pub const SECTIONS: [Section; 7] = [
                 "app.start_at_login",
                 "Start at login",
                 "Starts zookeepr in the tray when you log in.",
-            ),
-            entry(
-                "notify.os_toasts",
-                "System notifications",
-                "Shows a system notification when an agent needs you.",
             ),
             entry(
                 "ui.reduce_motion",
@@ -119,6 +114,45 @@ pub const SECTIONS: [Section; 7] = [
                 button: "Open",
                 name: "Open config file",
             }),
+        ],
+    },
+    Section {
+        title: "Notifications",
+        items: &[
+            entry(
+                "notify.os_toasts",
+                "System notifications",
+                "Shows a system notification for what is on below, unless you are looking at it.",
+            ),
+            entry(
+                "notify.asks",
+                "An agent asks",
+                "It has a question or needs your permission.",
+            ),
+            entry("notify.done", "An agent is done", "It finished what you asked for."),
+            entry("notify.failed", "An agent failed", "It stopped with an error."),
+            entry(
+                "notify.commands",
+                "A long command ended",
+                "One you started yourself, that ran for more than 30 seconds.",
+            ),
+            entry(
+                "notify.sound",
+                "Sounds",
+                "Plays a sound with each notification. Not during a full-screen game, a presentation or do not disturb.",
+            ),
+            entry("notify.sound_asks", "When an agent asks", "Choose one to hear it."),
+            entry(
+                "notify.sound_done",
+                "When something is done",
+                "For agents and commands.",
+            ),
+            entry(
+                "notify.sound_failed",
+                "When something failed",
+                "For agents and commands.",
+            ),
+            entry("notify.sound_volume", "Volume of the sounds", "From 0 to 100 %."),
         ],
     },
     Section {

@@ -6,7 +6,8 @@
 //!   into a toast from the `[copy]` templates (AC-TRAY-17).
 //! - `notify` events (OSC 9/777, `zookeepr notify`) become toasts too, under the same limit of one toast per
 //!   terminal per `limits.notify_rate_limit_s`, counted from that terminal's last toast of either kind.
-//! - `notify.os_toasts = false` raises none (AC-NOTIF-07); neither does a terminal whose tab is shown in the
+//! - The end of a long command of the user's (`command_ended`) becomes one too (AC-NOTIF-23), under the same limits.
+//! - `notify.os_toasts = false` raises none (AC-NOTIF-07), nor does the switch of its kind (AC-NOTIF-24); neither does a terminal whose tab is shown in the
 //!   focused window (AC-NOTIF-04). Tray-only, nothing is watched (AC-NOTIF-08).
 //! - A notification goes by itself once the user looked at the agent or it goes on ([`Notifier::over`], AC-NOTIF-22),
 //!   and all of them when the app goes: nobody would answer a click.
@@ -21,7 +22,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use zookeepr_proto::model::{StatusView, Word};
-use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
+use zookeepr_proto::notify::{Attention, AttentionReason, CommandEnded, Notify};
 
 use crate::vm::agents::{DOT, Session};
 use crate::vm::session::Target;
@@ -45,6 +46,8 @@ pub const KEPT: usize = 64;
 pub const DEFER_MS: u64 = 10_000;
 /// At most this many unlisted terminals' `attention` events of an environment wait.
 const DEFERRED: usize = 16;
+/// The longest command a notification shows, in characters.
+const COMMAND_MAX: usize = 60;
 /// The longest project name a server's notification shows, in characters: its own name follows on the same line.
 const PROJECT_MAX: usize = 40;
 
@@ -77,16 +80,36 @@ pub enum Kind {
     Blocked,
     Error,
     Done,
+    /// A long command ended.
+    Command {
+        failed: bool,
+    },
     /// A `notify` event.
     Notify,
 }
 
 impl Kind {
+    /// What an agent asks for; one of a newer core still asks for the user.
+    pub fn of(reason: AttentionReason) -> Kind {
+        match reason {
+            AttentionReason::Blocked | AttentionReason::Unknown => Kind::Blocked,
+            AttentionReason::Error => Kind::Error,
+            AttentionReason::Done => Kind::Done,
+        }
+    }
+
+    pub fn of_command(ended: &CommandEnded) -> Kind {
+        Kind::Command {
+            failed: ended.code.is_some_and(|code| code != 0),
+        }
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Kind::Blocked => "blocked",
             Kind::Error => "error",
             Kind::Done => "done",
+            Kind::Command { .. } => "command",
             Kind::Notify => "notify",
         }
     }
@@ -146,6 +169,8 @@ pub struct Toast {
     pub body: String,
     pub attribution: Option<String>,
     pub route: Route,
+    /// The desktop makes no sound of its own with it: zookeepr's are on.
+    pub silent: bool,
 }
 
 /// What the platform is told.
@@ -169,7 +194,7 @@ pub enum Now<'a> {
 }
 
 /// Whether the agent that raised a toast for `kind` no longer asks for that: it goes on, its result was seen (on another
-/// screen too), or its terminal is closed. What a program told by `notify` waits for the user's look alone.
+/// screen too), or its terminal is closed. What a command or a program told by `notify` waits for the user's look alone.
 fn answered(kind: Kind, now: Now<'_>) -> bool {
     let status = match now {
         Now::Unknown => return false,
@@ -179,15 +204,17 @@ fn answered(kind: Kind, now: Now<'_>) -> bool {
     match kind {
         Kind::Blocked => !status.is_some_and(|view| view.status.word == Some(Word::Blocked)),
         Kind::Error | Kind::Done => !status.is_some_and(|view| view.status.result().is_some() && !view.seen),
-        Kind::Notify => false,
+        Kind::Command { .. } | Kind::Notify => false,
     }
 }
 
 /// What the app knows when an event arrives.
 #[derive(Clone, Copy, Debug)]
 pub struct Facts<'a> {
-    /// `notify.os_toasts`.
+    /// Whether the user wants this notice ([`crate::vm::config::Notify::wants`]).
     pub enabled: bool,
+    /// `notify.sound`: the toast is silent, as zookeepr plays its own.
+    pub sounds: bool,
     /// The terminal's tab is shown in the focused window.
     pub watched: bool,
     pub now_ms: u64,
@@ -235,6 +262,16 @@ fn attribution(session: &Session, server: bool) -> String {
     parts.extend(session.project_name.as_deref().map(project));
     parts.push(sanitize_msg(&session.env_label));
     parts.join(DOT)
+}
+
+/// How long a command ran: `41 s`, `4 min 12 s`, `1 h 3 min`.
+fn lasted(ms: u64) -> String {
+    let s = ms / 1_000;
+    match (s / 3_600, s / 60 % 60, s % 60) {
+        (0, 0, s) => format!("{s} s"),
+        (0, min, s) => format!("{min} min {s} s"),
+        (h, min, _) => format!("{h} h {min} min"),
+    }
 }
 
 /// Whether a toast at `at` still holds back the next one of its terminal at `now_ms`.
@@ -336,19 +373,13 @@ impl Notifier {
         if facts.server.is_some() && !self.servers.take(env, facts.now_ms) {
             return None;
         }
-        let kind = match attention.reason {
-            // A reason from a newer core: the agent still asks for the user.
-            AttentionReason::Blocked | AttentionReason::Unknown => Kind::Blocked,
-            AttentionReason::Error => Kind::Error,
-            AttentionReason::Done => Kind::Done,
-        };
         let payload = Payload {
-            kind,
+            kind: Kind::of(attention.reason),
             title: title(attention.reason, &sanitize_msg(&session.label)),
             body: body(session),
             attribution: Some(attribution(session, facts.server.is_some())),
         };
-        let toast = self.raise(env, Some(attention.terminal.as_str()), payload, facts.now_ms);
+        let toast = self.raise(env, Some(attention.terminal.as_str()), payload, facts);
         if attention.reason == AttentionReason::Unknown
             && let Some(shown) = self.shown.back_mut()
         {
@@ -381,10 +412,37 @@ impl Notifier {
             body: sanitize_msg(&notify.body),
             attribution: attributed.or_else(|| facts.server.map(str::to_owned)),
         };
-        Some(self.raise(env, terminal, payload, facts.now_ms))
+        Some(self.raise(env, terminal, payload, facts))
     }
 
-    fn raise(&mut self, env: &str, terminal: Option<&str>, payload: Payload, now_ms: u64) -> Toast {
+    /// The toast for the end of a long command in `env`, under the limits of the others: `✓ npm run build`, and how it went.
+    pub fn on_command(&mut self, env: &str, ended: &CommandEnded, facts: Facts<'_>) -> Option<Toast> {
+        let terminal = Some(ended.terminal.as_str());
+        if facts.quiet() || self.limited(env, terminal, facts.now_ms) {
+            return None;
+        }
+        if facts.server.is_some() && !self.servers.take(env, facts.now_ms) {
+            return None;
+        }
+        let command = ended.command.as_deref().map(|command| short_name(command, COMMAND_MAX));
+        let command = command.filter(|command| !command.is_empty());
+        let (sign, went) = match ended.code {
+            None => ("", "Ended after"),
+            Some(0) => ("✓ ", "Worked, took"),
+            Some(_) => ("✗ ", "Failed after"),
+        };
+        let attributed = facts.session.map(|s| attribution(s, facts.server.is_some()));
+        let payload = Payload {
+            kind: Kind::of_command(ended),
+            title: format!("{sign}{}", command.as_deref().unwrap_or("A command")),
+            body: format!("{went} {}", lasted(ended.ms)),
+            attribution: attributed.or_else(|| facts.server.map(str::to_owned)),
+        };
+        Some(self.raise(env, terminal, payload, facts))
+    }
+
+    fn raise(&mut self, env: &str, terminal: Option<&str>, payload: Payload, facts: Facts<'_>) -> Toast {
+        let now_ms = facts.now_ms;
         self.next += 1;
         let terminal = terminal.map(str::to_owned);
         self.last.retain(|_, at| recent(*at, now_ms));
@@ -411,6 +469,7 @@ impl Notifier {
             body: payload.body,
             attribution: payload.attribution,
             route: self.route,
+            silent: facts.sounds,
         }
     }
 
@@ -462,6 +521,9 @@ pub fn click_target(env: &str, terminal: Option<&str>, sessions: &[Session]) -> 
         .map(Target::of)
 }
 
+#[cfg(test)]
+#[path = "attention_command_tests.rs"]
+mod command_tests;
 #[cfg(test)]
 #[path = "attention_over_tests.rs"]
 mod over_tests;

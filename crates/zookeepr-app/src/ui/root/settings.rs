@@ -22,6 +22,7 @@ use crate::vm::rail::{Distro, EnvState, NATIVE_ID, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::shortcuts::Shortcuts;
 use crate::vm::settings::{HIDDEN, Input, Page, ServerRow};
+use crate::vm::sounds::{self, Moment};
 use crate::vm::upgrade::Upgrade;
 use crate::vm::wsl_id;
 
@@ -80,7 +81,13 @@ impl RootView {
                 SettingsEvent::Run(action) => {
                     this.run_action(action, window, cx);
                 }
-                SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
+                SettingsEvent::Set { path, value } => {
+                    this.change_setting(path, value.as_ref(), cx);
+                    if path == sounds::VOLUME {
+                        Self::try_sound(Moment::Done, cx);
+                    }
+                }
+                SettingsEvent::Sound(moment) => this.choose_sound(*moment, window, cx),
                 SettingsEvent::Update(action) => this.run_update(*action, cx),
                 SettingsEvent::Server { id, what } => this.page_server_act(id, *what, window, cx),
                 SettingsEvent::Distro { id, add: true } => this.add_distro(id, true, window, cx),
@@ -253,7 +260,7 @@ impl RootView {
     }
 
     /// Sets the key at `path` to `value`, or resets it.
-    fn change_setting(&mut self, path: &str, value: Option<&Value>, cx: &mut Context<Self>) {
+    pub(super) fn change_setting(&mut self, path: &str, value: Option<&Value>, cx: &mut Context<Self>) {
         let change = AppConfig::change(cx, path, |now| self.set_key(path, value, now));
         self.setting_changed(path, change, cx);
     }
@@ -282,6 +289,11 @@ impl RootView {
             Err(ChangeError::Refused(why)) => format!("{why}."),
             Err(ChangeError::NotSaved(why)) => format!("Not saved: {why}."),
         };
+        self.refuse_setting(path, why, cx);
+    }
+
+    /// Says at the row of the key at `path` why it is as it was, or in a notice once the page is gone.
+    pub(super) fn refuse_setting(&mut self, path: &str, why: String, cx: &mut Context<Self>) {
         if let Some(view) = self.settings().cloned() {
             view.update(cx, |view, cx| view.refuse(path, why, cx));
         } else {

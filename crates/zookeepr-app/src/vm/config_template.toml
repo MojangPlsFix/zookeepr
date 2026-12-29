@@ -85,8 +85,21 @@
 #update_before_resume = "ask"
 
 [notify]
-# Operating system toasts for agents that need attention.
+# Operating system toasts for agents that need attention, and for the rest below.
 #os_toasts = true
+# Which of them: an agent asks, is done, hit an error; a command you started ran longer than 30 s and ended.
+#asks = true
+#done = true
+#failed = true
+#commands = true
+# A sound with each of them, and which: a name from the settings page ("owl", "zookeepers-keys", "turtle", ...), "none",
+# or the whole path of a WAV file.
+#sound = false
+#sound_asks = "owl"
+#sound_done = "zookeepers-keys"
+#sound_failed = "turtle"
+# Percent.
+#sound_volume = 100
 
 [usage]
 # false shows used %, true shows remaining %.

@@ -76,6 +76,7 @@ pub mod session_updates;
 pub mod settings;
 pub mod setup;
 pub mod skills;
+pub mod sounds;
 pub mod ssh_args;
 pub mod ssh_config;
 pub mod ssh_deploy;

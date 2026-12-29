@@ -14,7 +14,7 @@ use zookeepr_app::vm::settings::shown::{SEARCH_PLACEHOLDER, Shown};
 use zookeepr_app::vm::settings::{
     Act, Cell, Input, Look, Page, Row, ServerRow, Step, TITLE, cut_middle, entered, typed,
 };
-
+use zookeepr_app::vm::sounds::{Moment, OWN_TITLE, SOUNDS, wav::NOT_WAV};
 use zookeepr_app::vm::update::{self, Line};
 
 #[path = "fast_settings/servers.rs"]
@@ -161,6 +161,14 @@ fn the_page_says_what_the_spec_says() {
         })
         .collect();
     assert_eq!(copy("settings_actions"), Value::from(actions));
+    let sounds = SOUNDS
+        .iter()
+        .map(|sound| Value::from(vec![sound.id, sound.name, sound.line]));
+    assert_eq!(copy("sounds"), Value::from(sounds.collect::<Vec<_>>()));
+    let steps = Moment::ALL.map(Moment::step).to_vec();
+    assert_eq!(copy("settings_sound_step"), Value::from(steps));
+    assert_eq!(copy("settings_sound_own"), Value::from(OWN_TITLE));
+    assert_eq!(copy("settings_sound_wrong"), Value::from(NOT_WAV));
 }
 
 /// The ids of the rows in view.
@@ -229,7 +237,7 @@ fn every_row_is_in_a_category_and_found_by_its_title() {
             ("logs.open", "logs.open", "settings.control:logs.open"),
         ]
     );
-    assert_eq!(page.sections[4].rows[0].id, "skills.open", "first of Agents");
+    assert_eq!(page.sections[5].rows[0].id, "skills.open", "first of Agents");
 }
 
 /// AC-CONFIG-16: a search goes by title, explanation, category, action and keys, in any case, as one run.
@@ -346,11 +354,16 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
     let page = page(
         "[app]\nstart_at_login = true\n[terminal]\nfont_size = 15\nline_height = 1.25\nscrollback_max_bytes = 1572864\n\
          [shell]\nunix = \"/nix/store/abcdefghijklmnop-fish-4.0/bin/fish\"\n[agents]\ncodex_no_daemon = false\n\
-         [log]\nlevel = \"info\"\n",
+         [notify]\nsound_done = \"none\"\nsound_failed = \"/home/zk/ding.wav\"\n[log]\nlevel = \"info\"\n",
     );
     for (path, shown) in [
         ("app.start_at_login", &["On"][..]),
         ("notify.os_toasts", &["On"]),
+        ("notify.sound", &["Off"]),
+        ("notify.sound_asks", &["Owl"]),
+        ("notify.sound_done", &["None"]),
+        ("notify.sound_failed", &["ding.wav"]),
+        ("notify.sound_volume", &["100 %"]),
         ("terminal.font_size", &["15 px"]),
         ("terminal.line_height", &["1.25"]),
         ("terminal.scrollback_lines", &["10000"]),
@@ -383,6 +396,10 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
              Applies to agents started from now on.",
         ),
         (
+            "notify.sound_done",
+            "For agents and commands. Default: Zookeeper's keys.",
+        ),
+        (
             "environments.hidden",
             "The WSL distros the rail shows. Default: all shown.",
         ),
@@ -399,6 +416,8 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
         resets,
         [
             "app.start_at_login",
+            "notify.sound_done",
+            "notify.sound_failed",
             "terminal.font_size",
             "terminal.line_height",
             "terminal.scrollback_max_bytes",
@@ -430,6 +449,9 @@ fn a_control_asks_for_its_change() {
     };
     assert_eq!(acts("app.start_at_login"), [set("app.start_at_login", true)]);
     assert_eq!(acts("ui.reduce_motion"), [set("ui.reduce_motion", true)]);
+    for moment in Moment::ALL {
+        assert_eq!(acts(moment.path()), [Some(Act::Sound(moment))]);
+    }
     assert_eq!(acts("terminal.line_height"), [edit("terminal.line_height", "1.5")]);
     assert_eq!(
         acts("terminal.scrollback_max_bytes"),
@@ -603,8 +625,8 @@ fn the_keys_move_by_line_and_within_one() {
     for (key, to) in [
         (Step::Up, None),
         (Step::Left, None),
-        (Step::Down, Some("Terminal")),
-        (Step::Right, Some("Terminal")),
+        (Step::Down, Some("Notifications")),
+        (Step::Right, Some("Notifications")),
         (Step::First, Some("General")),
         (Step::Last, Some("Keyboard shortcuts")),
     ] {

@@ -46,7 +46,7 @@ use crate::vm::autostart::{RUN_KEY, RUN_VALUE};
 use crate::vm::close::TrayCommand;
 use crate::vm::dev_mark::DevMark;
 use crate::vm::tray::TITLE;
-use crate::vm::tray::icon::{Raster, Variant, raster, variant_for};
+use crate::vm::tray::icon::{Variant, raster, variant_for};
 use crate::vm::tray::menu::{Kind, Menu, Row, View, literal};
 
 /// `NIN_KEYSELECT` (`NIN_SELECT | NINF_KEY`, shellapi.h), which windows-sys does not export.
@@ -60,7 +60,7 @@ const CLASS: &str = "zookeepr-tray";
 const PERSONALIZE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const LIGHT_THEME_VALUE: &str = "SystemUsesLightTheme";
 
-fn wide(s: &str) -> Vec<u16> {
+pub(super) fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
 }
 
@@ -94,7 +94,9 @@ impl Look {
 
     /// The icon that looks so; null when the system refuses it.
     fn icon(self, mark: DevMark) -> HICON {
-        raster(mark, self.attention, self.side).map_or(std::ptr::null_mut(), |icon| sys_icon(&icon, self.variant))
+        raster(mark, self.attention, self.side).map_or(std::ptr::null_mut(), |icon| {
+            sys_icon(icon.side, &icon.bgra(self.variant))
+        })
     }
 }
 
@@ -185,12 +187,12 @@ fn sys_icon_side(hwnd: HWND) -> usize {
     usize::try_from(side).unwrap_or_default()
 }
 
-/// `raster` in `variant` as an icon; null when the system refuses it.
-fn sys_icon(raster: &Raster, variant: Variant) -> HICON {
-    let pixels = raster.bgra(variant);
-    let side = raster.side as i32;
+/// The icon of `width` rows of as many BGRA pixels, not premultiplied; null when the system refuses it.
+pub(super) fn sys_icon(width: usize, pixels: &[u8]) -> HICON {
+    assert_eq!(pixels.len(), width * width * 4);
+    let side = width as i32;
     // A 1-bpp AND mask with every bit clear: the colour bitmap's alpha decides transparency. Its rows are word-aligned.
-    let mask = vec![0u8; raster.side.div_ceil(16) * 2 * raster.side];
+    let mask = vec![0u8; width.div_ceil(16) * 2 * width];
     // SAFETY: both buffers hold exactly the rows the square bitmaps need (32 bpp colour, word-aligned 1 bpp mask)
     // and outlive the calls; `CreateIconIndirect` copies the bitmaps, which are deleted right after.
     unsafe {
@@ -716,7 +718,7 @@ mod tests {
         for side in [16, 20, 24, 32] {
             for (variant, taskbar) in [(Variant::White, 0x20), (Variant::Black, 0xe0)] {
                 let raster = raster(DevMark(false), true, side).expect("raster");
-                let icon = sys_icon(&raster, variant);
+                let icon = sys_icon(raster.side, &raster.bgra(variant));
                 assert!(!icon.is_null());
                 let got = drawn(icon, side, taskbar);
                 for (at, (got, want)) in got.chunks(4).zip(raster.bgra(variant).chunks(4)).enumerate() {

@@ -80,7 +80,7 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
 /// AC-RESUME-47: `Restart agent` stands in the menu of an agent's tab alone; one that works is asked about first, and comes
 /// back in the same tab.
 #[test]
-fn ac_resume_47_an_agent_is_restarted_from_its_tabs_menu() {
+fn an_agent_is_restarted_from_its_tabs_menu() {
     let mut home = Home::new();
     home.fake_claude_launch("emit 7501 state=working app=claude-code\nprint up\nwait ctl\n");
     let mut app = App::open(&home);

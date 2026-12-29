@@ -118,6 +118,7 @@ pub(super) fn notify(terminal: Option<&str>, title: Option<&str>, body: &str) ->
 pub(super) fn facts(session: Option<&Session>, now_ms: u64) -> Facts<'_> {
     Facts {
         enabled: true,
+        sounds: false,
         watched: false,
         now_ms,
         session,
@@ -250,6 +251,7 @@ fn replay(id: &str) -> Vec<(u64, Option<Toast>, bool, String)> {
                 due = true;
                 let facts = Facts {
                     enabled,
+                    sounds: false,
                     watched: focused && tab == tab_id("t_update_ui_plan"),
                     now_ms: at,
                     session: Some(&*session),

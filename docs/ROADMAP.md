@@ -857,7 +857,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - **Panel:** done inside a folded project, an agent's last message, lines per worktree, next agent that needs him, all read, last used first in the palette, a project's name that stays, F11, drag into order, undo, copy path and branch.
     Back and forward only after he saw pictures ("depends on the ui/ux design").
   - **Files:** search with the selection, in files and changes, last opened first, `main.rs:42`, fold and tick files, drag a file into the terminal.
-  - **Notifications and agents:** a command ended, which ones come, a sound that he chooses from several, the number on the taskbar, restart an agent with its conversation.
+  - **Notifications and agents:** a command ended, which ones come, a sound that he chooses from several, the number on the taskbar, restart an agent with its conversation. (Built 2026-12-29: DECISIONS "Notices, sounds and a restart of an agent".)
   Not wanted: more doors to other programs, and what the agents do themselves. The mouse pointer hides while typing already.
 - [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
   added on 2026-12-25 (SolidJS, QR code, no cloud).
@@ -1089,7 +1089,7 @@ Items from research work lists and earlier roadmap drafts that are not mapped ab
 | u1 | `usage-report claude --chain` in M3 with a 10 s throttle | Merged into M4.Q10 (u2 version: 15 s throttle). |
 | cd | CLI basics `ls`/`read`/`send`/`wait` in M1 | Renamed to the D44 verbs `terminal list`, `terminal read`, `terminal send`, `agent wait` (M3.C2/C3); transport in M1.C1. |
 | OA-D9 | `nav.back` on `Alt+Left`; index numbers beside sidebar rows for `Alt+1…9` | Navigation history is deferred past v1; D29 reserves no digit chords and `Ctrl+Tab` switches tabs positionally. |
-| OA-D10 | Notification sound | No decision asks for sound, so v1 ships none; OS notifications are on by default (D30). |
+| OA-D10 | Notification sound | v1 shipped none. Since 2026-12-29 there are sounds, off at first (DECISIONS "Notices, sounds and a restart of an agent"). |
 | OA-D14 | `--no-focus` flag and `status --json` | D44: no focus steal unless `--focus`; CLI output is always JSON (D43). |
 | OA-D15 | Critical threshold at 95 % | D51: 90 %. |
 | `_conflicts.md` | C7 "no daemon", glossary names, cache-dir deploy path | Superseded by D6, D13, D54. |

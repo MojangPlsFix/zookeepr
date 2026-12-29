@@ -39,7 +39,7 @@ use crate::conn::instance::{self, Instance};
 use crate::conn::{self, Launch, bin_name, locate_zookeepr, wsl_launch};
 use crate::tray_sys;
 use crate::ui::fonts;
-use crate::ui::root::Toasts;
+use crate::ui::root::{Sounds, Taskbar, Toasts};
 use crate::ui::titlebar::{self, REQUESTED_DECORATIONS, titlebar_options};
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
@@ -708,6 +708,8 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
         if let Some(toasts) = toasts {
             Toasts::install_platform(cx, toasts);
         }
+        Sounds::install(cx, crate::sound_sys::player());
+        Taskbar::install(cx, Taskbar::platform(mark));
         let (ui, store, first_run) = match loaded {
             Some((ui, store, first_run)) => (ui, Some(store), first_run),
             None => (UiState::default(), None, false),

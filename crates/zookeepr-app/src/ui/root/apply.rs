@@ -36,7 +36,7 @@ impl RootView {
             }
             // OS notifications (M3.U9); the attention badges follow the status records instead. Tray-only nothing is
             // watched: every toast the vm allows is raised (AC-NOTIF-08).
-            update @ (Update::Notify(_) | Update::Attention(_)) => {
+            update @ (Update::Notify(_) | Update::Attention(_) | Update::CommandEnded(_)) => {
                 let focused = window.is_some_and(|window| window.is_window_active());
                 self.raise_toast(env, &update, focused, cx);
             }

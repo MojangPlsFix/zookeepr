@@ -156,6 +156,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-app/src/ssh_hosts.rs",     # IO shell: reads ~/.ssh/config; its hosts in vm/ssh_config.rs
   "crates/zookeepr-app/src/ssh_remove.rs",    # IO shell: the `ssh` that takes zookeepr off a server; its answer in vm/ssh_remove.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO (Shell_NotifyIconW, StatusNotifierItem over D-Bus); decisions live in vm/tray.rs and vm/autostart.rs
+  "crates/zookeepr-app/src/sound_sys/**",  # playing a sound (PlaySoundW, the desktop's player) and asking whether it disturbs; decisions live in vm/sounds.rs
   "crates/zookeepr-app/src/notify_sys/**", # OS notification IO (WinRT toasts, org.freedesktop.Notifications over D-Bus); decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/conn/upgrade.rs", # unit tests only (the upgrade flow through a connection); decisions live in vm/upgrade.rs and conn/env/
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec (D25a)

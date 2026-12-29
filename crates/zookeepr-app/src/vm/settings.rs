@@ -20,6 +20,7 @@ use crate::vm::distro_add;
 use crate::vm::keymap::Keymap;
 use crate::vm::rail::EnvState;
 use crate::vm::server_state::ServerBanner;
+use crate::vm::sounds::{self, Moment};
 use crate::vm::update::{self, Line};
 use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT};
 
@@ -151,6 +152,8 @@ pub enum Act {
     },
     /// Press the new shortcut of this action.
     Record(&'static str),
+    /// Choose the sound for this.
+    Sound(Moment),
 }
 
 /// How a control is drawn.
@@ -320,6 +323,7 @@ fn unit(path: &str) -> &'static str {
         "terminal.font_size" => " px",
         "terminal.scrollback_max_bytes" => " MiB",
         "terminal.closed_tab_days" => " days",
+        sounds::VOLUME => " %",
         _ => "",
     }
 }
@@ -343,6 +347,8 @@ fn shown(path: &str, kind: Kind, value: &Value) -> String {
             .find(|word| word.value() == *value)
             .map_or_else(|| value.to_string(), |word| word_label(*word)),
         (Kind::Whole { .. } | Kind::Decimal { .. }, value) => format!("{}{}", shown_number(path, value), unit(path)),
+        (Kind::Sound, Value::String(sound)) => sounds::label(sound).to_owned(),
+        (Kind::Sound, value) => value.to_string(),
         // A path is its field's to show.
         (Kind::Shell | Kind::Program, _) => AUTOMATIC.to_owned(),
         (Kind::Environments, _) => "all shown".to_owned(),
@@ -658,6 +664,16 @@ impl Builder<'_> {
                 let text = own.unwrap_or_default().to_owned();
                 vec![automatic, field(id, label, name, own.is_some(), text)]
             }
+            Kind::Sound => Moment::of_path(path)
+                .map(|moment| Cell {
+                    id,
+                    name: format!("{}: {text}", entry.title),
+                    label: cut_middle(&text, SHOWN_PATH),
+                    look: Look::Field { set: true },
+                    act: self.act(Act::Sound(moment)),
+                })
+                .into_iter()
+                .collect(),
             Kind::Environments => Vec::new(),
         }
     }

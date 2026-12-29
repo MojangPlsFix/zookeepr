@@ -3723,3 +3723,18 @@ should stay so"). What is not marked is by the agent.
 - **An agent tab keeps the options it was started with**, by the rules of an agent typed by hand (2026-12-27), and so on every resume, not only here: until now a tab that `agent spawn` started with
   `--model` or a restriction of its tools came back without them. Where a restriction cannot be repeated whole, a restart is refused instead of giving the agent more access; what comes back after a restart
   of the PC does so without the options, as before.
+- **A command ended** **[user]**: a notification with the command, how long it ran and whether it worked. On at first, since he picked it, with rules that keep it rare: only a command he typed himself, that ran
+  for 30 s or longer, in a tab he is not looking at (the rule of D30); none for one he stopped with `Ctrl+C`, for what an agent or a program started, or in a shell without the integration. The core decides, and says it
+  once, as an event that is never stored: the text of a command is in no list of terminals, words that look like a secret are left out, and it ends after 80 characters.
+- **Choose which** **[user]**: a switch each for an agent that asks, is done or failed and for a command that ended, below the one for all of them, in a category of its own, `Notifications`; in `config.toml` they stand in
+  `[notify]`. What a program says by itself (`zookeepr notify`, OSC 9) goes with the switch for all.
+- **A sound** **[user]**, off at first, made for zookeepr by `ci/sounds.py`: sixteen, each a third of a second, that he chose by ear from several rounds. Asks: Owl; done: Zookeeper's keys; failed: Turtle. Any of the sixteen can be
+  chosen for each of the three, or none, or a WAV file of his own, and choosing one plays it. One volume for all.
+- **The app plays it**, never the core, so agents in WSL and on servers are heard on the computer he sits at. It comes with a notification and never without one: what is switched off or not shown makes no sound. The notification itself is then silent, so that
+  Windows does not add its own; with zookeepr's sounds off Windows plays its own as before. Two within 2 s are one.
+- **Quiet when it should be** **[user]**: nothing is heard while do not disturb is on, a game or another program fills the screen, or a presentation runs. zookeepr itself filling the screen is no reason. While the screen is locked it is heard: he may be in the next
+  room. On Linux only KDE says whether do not disturb is on; GNOME does not tell a program.
+- **No sound library** **[user]**: Windows plays it with a function of its own, Linux with the first of `pw-play`, `paplay`, `aplay` and `canberra-gtk-play` that works, and stays silent without one. That is why an own file is a WAV file, of at most 10 s. A path
+  is the user's to set, not an agent's: a file on another computer would be fetched with his sign-in.
+- **The number on the taskbar's button** **[user]** is that of the window's title: the agents that need him. It is black on a disc in the colour of the tray icon's dot, since the rail's plain number would be lost on an icon, and goes when
+  nobody waits. Windows, and on Linux the taskbars that take it from the icon of the installed app (KDE's, Ubuntu's dock); GNOME's own dash shows none. The tray icon stays as it is. No flash, as before (D30).

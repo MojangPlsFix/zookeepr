@@ -644,6 +644,7 @@ impl EnvConn {
             EventBody::AppAsked(asked) => self.app_asked(asked),
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
+            EventBody::CommandEnded(ended) => vec![Update::CommandEnded(ended)],
             EventBody::Clipboard(write) => vec![Update::Clipboard(write.text)],
             EventBody::CoreStopped { removed } => self.stopped_elsewhere(removed),
             EventBody::OpDone(done) => self.on_op_done(done),

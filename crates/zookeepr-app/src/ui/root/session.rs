@@ -136,6 +136,7 @@ impl RootView {
             drawn: Default::default(),
             was_covered: false,
             os_title: None,
+            taskbar_count: 0,
             tray: Default::default(),
         }
     }

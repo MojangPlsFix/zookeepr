@@ -25,7 +25,7 @@ use zookeepr_proto::msg::{
 };
 #[cfg(test)]
 use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
-use zookeepr_proto::notify::{Attention, Notify};
+use zookeepr_proto::notify::{Attention, CommandEnded, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
 use zookeepr_proto::usage::USAGE_REFRESH;
@@ -308,6 +308,8 @@ pub enum Update {
     Notify(Notify),
     /// The `attention` event: an agent in an unwatched tab asks for the user.
     Attention(Attention),
+    /// The `command_ended` event: a long command of the user's in an unwatched tab.
+    CommandEnded(CommandEnded),
     /// The terminals were read again for quitting, or cannot be.
     QuitChecked,
     /// The core answered `core.stop` (or was gone).

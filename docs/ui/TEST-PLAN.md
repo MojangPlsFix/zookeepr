@@ -545,6 +545,7 @@ Setup for all of them:
 6. Tray → "Quit zookeepr (stops terminals)". Expect: the question names the program (fixture `s-confirm-quit-stop-all` copy). "Quit" exits the app and `core status` shows no cores; the next start brings the tabs back.
 7. With only idle agents and shells at their prompt, quit again. Expect: no question.
 8. Windows: the tray menu and the window's own menu (Alt+Space) are dark in dark mode; switch "Choose your default app mode" while zookeepr runs. Expect: the next menu follows (AC-TRAY-33).
+9. Windows, at 100, 125, 150 and 200 %: let an agent ask, then a second one. Expect: `1` and `2` in the amber disc on the taskbar's button, sharp; none once both are answered. End `explorer.exe` in the Task Manager and start it again with an agent asking, and close the window to the tray and open it again. Expect: the number is there each time (AC-TRAY-34).
 
 **MAN-TRAY-LINUX (KDE Plasma 6 Wayland; GNOME 46 with the AppIndicator extension; a bare WM without an SNI host, e.g. i3 on X11)**
 1. Repeat steps 1, 3, 4, 5 and 6 of MAN-TRAY-WIN on KDE and GNOME. Expect the same.
@@ -556,8 +557,10 @@ Setup for all of them:
 3. Run step 2's emit command twice within 3 s. Expect: exactly one toast.
 4. Click the toast. Expect: the window opens on WSL · Ubuntu › zookeepr › ui-mockups with the "Update UI plan" tab active.
 5. Set `notify.os_toasts = false`, Reload config, and repeat step 2. Expect: no toast.
+6. Settings, Notifications: choose a sound for each of the three. Expect: each is heard as it is chosen. Turn `Sounds` on and repeat step 2. Expect: one sound, without Windows' own; none with do not disturb on, in a full-screen game, in a full-screen video or with a presentation running, and one with zookeepr itself in full screen (F11) in another tab (AC-NOTIF-25).
+7. In PowerShell run `Start-Sleep 31` and go to another tab. Expect: a toast `✓ Start-Sleep 31`, `Worked, took 31 s` (AC-NOTIF-23).
 
-**MAN-TOAST-LINUX (GNOME and KDE; `org.freedesktop.Notifications`)** Steps 1–5 of MAN-TOAST-WIN. Also expect: the notification's `app_icon` is the Huddle mark (route `fdo_app_icon`, AC-TRAY-19).
+**MAN-TOAST-LINUX (GNOME and KDE; `org.freedesktop.Notifications`)** Steps 1–6 of MAN-TOAST-WIN (GNOME does not tell whether do not disturb is on). Also expect: the notification's `app_icon` is the Huddle mark (route `fdo_app_icon`, AC-TRAY-19).
 
 **MAN-LOGIN**
 1. Windows: turn `Start at login` on, confirm `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has the zookeepr entry, sign out and back in. Expect: tray icon only, no window.
@@ -620,7 +623,7 @@ Setup for all of them:
 | Config problems (alpha 3) | `config.rs`, `tray/config.rs`, `tests/fast_config/problems.rs` | `s-config-problem` | The banner, what a broken file at the start leaves alone, saves while the window has focus (AC-CONFIG-01 to 06). |
 | Agent versions on the Agents page (alpha 3) | `skills/versions.rs`, `skills/tray.rs` | `s-agent-updates`, `s-agent-updates-small`, `s-agent-updating` | Real cores with fake harnesses, publishers and updaters for `Update agents`; the row's states over fake daemons (AC-PANEL-53 to 56). No golden. |
 | Agents updated with their sessions (alpha 4) | `update_first.rs`, `skills/sessions.rs` | `s-update-first`, `s-agent-sessions` | The `core` events are delivered by the tests; real cores, a real loss and a fake updater are E2E-37 (AC-MODAL-39, AC-PANEL-57, AC-STATE-28). |
-| Settings page (alpha 3) | `settings.rs`, `settings/shown.rs`, `settings/version.rs`, `tray/config.rs`, `stat/seen.rs`, `tests/fast_settings.rs`, `tests/fast_config/{edit,change}.rs` | `s-rail-settings`, `s-settings`, `s-settings-search`, `s-settings-small`, `s-settings-broken`, `s-settings-record`, `s-settings-update` | The byte-exact edits, links and permissions are unit tests; the UI tests write to a `config.toml` in memory (AC-RAIL-15, AC-CONFIG-07 to 16, 18, 19). |
+| Settings page (alpha 3) | `settings.rs`, `settings/shown.rs`, `settings/version.rs`, `settings/sounds.rs`, `tray/config.rs`, `stat/seen.rs`, `tests/fast_settings.rs`, `tests/fast_config/{edit,change}.rs` | `s-rail-settings`, `s-settings`, `s-settings-search`, `s-settings-small`, `s-settings-broken`, `s-settings-record`, `s-settings-update`, `s-settings-notifications`, `s-settings-sounds` | The byte-exact edits, links and permissions are unit tests; the UI tests write to a `config.toml` in memory (AC-RAIL-15, AC-CONFIG-07 to 16, 18, 19, 23). |
 | Links and find in the terminal (alpha 4) | `term_view/links.rs`, `term_view/find.rs`, `find.rs`, `zookeepr-vt/tests/find.rs` | `s-link`, `s-link-hover`, `s-find` | The work of a search is counted in turns and matches per turn, never timed. |
 | Own programs (alpha 6) | `programs.rs`, `tests/fast_config/programs.rs` | `s-own-programs` | A real core starts the commands and refuses one that is not there (AC-TABS-29, AC-CONFIG-17). |
 | OpenCode (alpha 7) | `palette_modes.rs` | `s-opencode` | The chooser's row, mark and shortcut are the app's; launch, status and resume are the core's tests (AC-TABS-31, 32). |

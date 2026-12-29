@@ -73,6 +73,7 @@ mod state_update;
 mod stopped_distro;
 mod tab_menu;
 mod tabs;
+mod taskbar;
 mod term;
 mod term_view;
 mod text_input;

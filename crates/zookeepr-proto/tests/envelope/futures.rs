@@ -75,7 +75,8 @@ fn table() -> Vec<Message> {
         "safe_mode":false,"live_terminals":0,"persistence":"durable","app_attached":true});
     let status = json!({"word":"blocked","kind":"auth","completion":"done","last_reason":"done","state":"idle"});
     let terminal = json!({"id":"t_1","title":"sh","env":"native","cwd":"/","kind":"shell","running":true,
-        "persistence":"durable","status":status,"state":{"type":"exited","code":1}});
+        "persistence":"durable","status":status,"state":{"type":"exited","code":1},
+        "command":{"state":"ended","code":1}});
     let record = json!({"id":"t_1","worktree":"/w","kind":{"type":"shell"},"start_cwd":"/w","size":[80,24],
         "state":{"type":"lost"},"status":status,"created_by":{"type":"app"}});
     let terminal_positions = [
@@ -87,6 +88,7 @@ fn table() -> Vec<Message> {
         ("Reason", "/status/last_reason"),
         ("Shown", "/status/state"),
         ("TermState", "/state/type"),
+        ("CommandState", "/command/state"),
     ];
     let event = |sample: Value, positions: &[(&'static str, &'static str)]| {
         let mut all = vec![("EventBody", "/ev")];

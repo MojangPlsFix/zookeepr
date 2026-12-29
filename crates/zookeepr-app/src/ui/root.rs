@@ -129,11 +129,13 @@ mod setup;
 mod skills;
 /// The environment snapshots (`envs/*.json`, M2.D2), and the writes of them and of `ui.json`.
 mod snapshots;
+mod sounds;
 /// Agent status: glyphs, badges, the spinner timer (M3.U3, M3.U4, M3.U10).
 mod status;
 /// A tab's menu, and its pin.
 mod tab_menu;
 mod tabs;
+mod taskbar;
 /// OS notifications (M3.U9): toasts from `attention` and `notify`, a click opening the exact tab.
 mod toasts;
 /// The tray menu's content, and where a click outside the window leads.
@@ -153,6 +155,8 @@ mod view;
 mod zoom;
 
 pub use distros::follow_distros;
+pub use sounds::Sounds;
+pub use taskbar::Taskbar;
 pub use toasts::Toasts;
 pub use tray::Errand;
 pub use updates::{Jobs as UpdateJobs, follow_updates};
@@ -555,6 +559,8 @@ pub struct RootView {
     was_covered: bool,
     /// The bound window's title as last set.
     os_title: Option<String>,
+    /// The number on the taskbar's button now.
+    taskbar_count: u32,
     /// What the tray icon says.
     tray: crate::vm::tray::menu::Menu,
 }

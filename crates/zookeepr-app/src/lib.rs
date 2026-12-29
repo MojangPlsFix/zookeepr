@@ -37,6 +37,8 @@ pub mod pdf_sys;
 pub mod reveal_plan;
 pub mod run_sys;
 pub mod signal;
+#[cfg(feature = "gui")]
+pub mod sound_sys;
 pub mod ssh_deploy;
 mod ssh_errand;
 pub mod ssh_hosts;

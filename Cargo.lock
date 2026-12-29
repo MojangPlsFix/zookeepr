@@ -8152,6 +8152,7 @@ dependencies = [
  "png",
  "proptest",
  "pulldown-cmark",
+ "raw-window-handle",
  "resvg",
  "rustix",
  "serde",

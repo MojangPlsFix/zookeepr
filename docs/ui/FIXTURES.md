@@ -1167,6 +1167,8 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-settings-broken` | c3-main + `config = "[terminal\n"`; `click rail.config` | `settings.broken` names line 1; no banner; every value faint (AC-CONFIG-10, 14) |
 | `s-settings-update` | c3-main + `click rail.config`, as an app of version `0.1.0-alpha.3`; the test answers its release check with `0.1.0-alpha.4` | `General`: `Version 0.1.0-alpha.3` with `Update now` and `Check now`, `rail.update`, and the version below the categories (AC-CONFIG-14, 18, 19) |
 | `s-settings-record` | The `config` of `s-settings`; `click rail.config`, `click "settings.category:Keyboard shortcuts"`, `keys "tab end enter ctrl-shift-w"` | The last shortcut reads `Press the keys`, below its action that `Ctrl+Shift+W` is the shortcut of `Close tab` (AC-CONFIG-12, 14) |
+| `s-settings-notifications` | c3-main + `config = "[notify]\ncommands = false\nsound = true\nsound_failed = \"none\"\n"`; `click rail.config`, `click "settings.category:Notifications"` | Ten rows: the switches, `Owl`, `Zookeeper's keys`, `None`, `100 %` (AC-CONFIG-14, 23) |
+| `s-settings-sounds` | `s-settings-notifications` + `click "settings.control:notify.sound_done"` | The step over the page, `Zookeeper's keys` first, selected and `Chosen` (AC-CONFIG-14, 23) |
 
 ### 7.4 Statuses, Attention, Agents
 

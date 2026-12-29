@@ -182,6 +182,11 @@ impl RootView {
                     tracing::warn!("palette row {id} has no handler");
                 }
             }
+            Outcome::Try(key) => {
+                if let Mode::Sound(moment) = mode {
+                    self.sound_chosen(*moment, &key, window, cx);
+                }
+            }
             Outcome::Submit(text) => {
                 self.close_palette(window, cx);
                 self.submit_step(mode, &text, window, cx);

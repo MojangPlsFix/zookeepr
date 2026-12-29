@@ -9,6 +9,7 @@
 //! - [`menu`] is what the icon says: its menu, its tooltip and whether an agent needs the user.
 //! - [`icon`] is its pixels.
 
+pub mod count;
 pub mod icon;
 pub mod menu;
 
