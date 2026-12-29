@@ -53,8 +53,8 @@ use zookeepr_proto::update::{AGENT_SESSION_UPDATE, AGENT_UPDATE, AGENT_VERSIONS,
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
 use zookeepr_proto::workspace::{
     FS_COMPLETE, FsComplete, GROUP_CREATE, GROUP_REMOVE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE,
-    PROJECT_RENAME, PROJECT_UPDATE, WORKTREE_CURRENT, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME,
-    WORKTREE_UPDATE,
+    PROJECT_RENAME, PROJECT_UNDO_REMOVE, PROJECT_UPDATE, WORKTREE_CURRENT, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE,
+    WORKTREE_RENAME, WORKTREE_UPDATE,
 };
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
@@ -74,6 +74,8 @@ mod admission;
 mod ask;
 mod errors;
 mod files;
+#[cfg(feature = "test-hooks")]
+mod hooks;
 mod known;
 mod long;
 mod replies;
@@ -175,6 +177,7 @@ pub enum Method {
     ProjectAdd,
     ProjectList,
     ProjectRemove,
+    ProjectUndoRemove,
     ProjectUpdate,
     WorktreeList,
     WorktreeUpdate,
@@ -225,7 +228,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 93] = [
+pub const METHODS: [(&str, Method); 94] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -257,6 +260,7 @@ pub const METHODS: [(&str, Method); 93] = [
     (PROJECT_ADD, Method::ProjectAdd),
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
+    (PROJECT_UNDO_REMOVE, Method::ProjectUndoRemove),
     (PROJECT_UPDATE, Method::ProjectUpdate),
     (WORKTREE_LIST, Method::WorktreeList),
     (WORKTREE_UPDATE, Method::WorktreeUpdate),
@@ -321,20 +325,10 @@ pub const METHODS: [(&str, Method); 93] = [
     (PROJECT_CLONE_CANCEL, Method::Clone),
 ];
 
-/// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
-#[cfg(feature = "test-hooks")]
-fn test_hook_route(name: &str) -> Option<Method> {
-    match name {
-        TEST_CLOCK => Some(Method::TestClock),
-        crate::ipc::hold::TEST_RELEASE => Some(Method::TestRelease),
-        _ => None,
-    }
-}
-
 impl Method {
     pub fn route(name: &str) -> Option<Method> {
         #[cfg(feature = "test-hooks")]
-        if let Some(method) = test_hook_route(name) {
+        if let Some(method) = hooks::route(name) {
             return Some(method);
         }
         METHODS
@@ -740,6 +734,7 @@ fn on_request(conn: &mut Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             op: ProjectOp::List,
         },
         Method::ProjectRemove => project(req, ProjectOp::Remove),
+        Method::ProjectUndoRemove => project(req, ProjectOp::UndoRemove),
         Method::ProjectUpdate => project(req, ProjectOp::Update),
         Method::WorktreeList => project(req, ProjectOp::WorktreeList),
         Method::WorktreeUpdate => project(req, |p| ProjectOp::WorktreeUpdate(p, caller(conn))),

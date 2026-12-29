@@ -634,6 +634,7 @@ fn serve() -> i32 {
         zookeepr_proto::update::AGENT_SESSION_UPDATE,
         zookeepr_proto::setup::SETUP_STATUS,
         zookeepr_proto::clone::PROJECT_CLONE,
+        zookeepr_proto::workspace::PROJECT_UNDO_REMOVE,
     ];
     info.features.extend(more.map(str::to_owned));
     if cfg!(target_os = "linux") && layout.platform == Platform::Linux {

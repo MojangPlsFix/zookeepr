@@ -1,6 +1,7 @@
 //! The `project.*`, `worktree.*` and `group.*` requests a connection carries out on the workspace model.
 
 use serde_json::Value;
+use zookeepr_proto::closed::TerminalReopen;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::ProjectView;
@@ -41,6 +42,33 @@ pub(crate) fn shown(done: Outcome<ProjectView>, focus: bool, shared: &Shared) ->
     Ok(value)
 }
 
+/// `project.undo_remove`: the list first, then the tabs one after another. One that cannot be opened stays among the closed
+/// ones, as after `terminal.reopen`.
+fn undo_remove(shared: &Shared, id: &str) -> Result<Value, ErrorBody> {
+    let undone = {
+        let mut guard = shared.projects.lock();
+        let Some(model) = guard.as_mut() else {
+            return Err(shared.no_model());
+        };
+        let done = model.undo_remove(id, shared.clock.wall_ms(), shared.projects.closed_limits())?;
+        shared.projects.publish(&done.events);
+        done.value
+    };
+    if let Some(root) = &undone.git_root {
+        shared.git.list_again(root);
+    }
+    for tab in undone.tabs {
+        let params = TerminalReopen {
+            id: Some(tab.clone()),
+            ..TerminalReopen::default()
+        };
+        if let Err(err) = shared.resumer.reopen(shared, &params) {
+            tracing::warn!(%tab, error = %err.message, "a tab of what is back in the list stays closed");
+        }
+    }
+    Ok(Value::Object(serde_json::Map::new()))
+}
+
 /// Performs a `project.*` request on the workspace model; its events are published before the reply, so a
 /// subscriber sees the change no later than the caller.
 pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
@@ -59,6 +87,7 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
         }
     }
     match &op {
+        ProjectOp::UndoRemove(params) => return result(request, undo_remove(shared, &params.id)),
         ProjectOp::ClonePlan(params) => return result(request, clones::plan(shared, params)),
         ProjectOp::CloneCancel(params) => return result(request, Ok(shared.projects.clones.cancel(params))),
         _ => {}
@@ -200,7 +229,9 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
             .and_then(|project| model.remove_group(&project, &params.group))
             .map(|done| (Ok(serde_json::json!({"removed": true})), done.events)),
         // Answered above.
-        ProjectOp::ClonePlan(_) | ProjectOp::CloneCancel(_) => return result(request, Ok(Value::Null)),
+        ProjectOp::UndoRemove(_) | ProjectOp::ClonePlan(_) | ProjectOp::CloneCancel(_) => {
+            return result(request, Ok(Value::Null));
+        }
         ProjectOp::WorktreeBranches(params) => {
             // Git runs with no model lock held.
             drop(guard);
