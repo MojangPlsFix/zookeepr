@@ -4,8 +4,8 @@
 //! press of the same key as more than one keystroke.
 
 use gpui::{
-    KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, px,
+    KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
+    OperatingSystem, PlatformInput, Point, ScrollDelta, ScrollEvent, px,
 };
 
 use super::{ids::Rect, render::Driver};
@@ -203,6 +203,13 @@ impl Driver {
     fn down_up(&mut self, position: Point<gpui::Pixels>, button: MouseButton) -> &mut Self {
         self.down(position, button);
         self.up(position, button)
+    }
+
+    /// A press of a side button of the mouse over the centre of `id`.
+    pub fn side_button(&mut self, id: &str, to: NavigationDirection) -> &mut Self {
+        let position = self.point(id);
+        self.point_at(position);
+        self.down_up(position, MouseButton::Navigate(to))
     }
 
     fn down(&mut self, position: Point<gpui::Pixels>, button: MouseButton) {

@@ -126,6 +126,9 @@ agents! { icons
     ChevronUp = "chevron_up", '\u{eab7}';
     ChevronRight = "chevron_right", '\u{eab6}';
     ChevronLeft = "chevron_left", '\u{eab5}';
+    /// Back and forward in the strip.
+    ArrowLeft = "arrow_left", '\u{ea9b}';
+    ArrowRight = "arrow_right", '\u{ea9c}';
     /// Tab, toast and dialog `×`.
     Close = "close", '\u{ea76}';
     /// Tab `+`, row `+` and Create branch rows.

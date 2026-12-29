@@ -6,6 +6,7 @@ fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> Strip
     let input = LayoutInput {
         chrome,
         add: true,
+        nav: 0.0,
         label_width: label,
         zoom_width: None,
         files: Files::default(),
@@ -25,6 +26,7 @@ fn the_zoom_label_sits_at_the_gap_end_and_tabs_leave_it_room() {
         LayoutInput {
             chrome,
             add: true,
+            nav: 0.0,
             label_width: None,
             zoom_width: Some(46.0),
             files: Files::default(),
@@ -65,7 +67,7 @@ fn the_zoom_label_sits_at_the_gap_end_and_tabs_leave_it_room() {
     assert_eq!(layout(Chrome::Windows, None, 364.0, 970.0).zoom, None);
     let l = with(Chrome::Windows, 2000.0, 200.0);
     assert_eq!(l.zoom, Some(Span { x: 62.0, w: 0.0 }));
-    assert_eq!(l.drag, Span { x: 32.0, w: 30.0 });
+    assert_eq!(l.drag, Span { x: 38.0, w: 24.0 });
 }
 
 #[test]
@@ -103,6 +105,7 @@ fn ac_state_01_no_project_strip_has_no_add() {
     let input = |content| LayoutInput {
         chrome: Chrome::Windows,
         add: false,
+        nav: 0.0,
         label_width: None,
         zoom_width: None,
         files: Files::default(),
@@ -167,13 +170,23 @@ fn ac_tabs_22_overflow_shrinks_viewport_keeps_drag_gap() {
 #[test]
 fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
     use crate::vm::panel::work_min_width;
-    let work_min = work_min_width(Chrome::Windows);
-    assert_eq!(work_min, 3.0 * 46.0 + 46.0 + 32.0 + 88.0);
-    assert_eq!(work_min_width(Chrome::LinuxServer), 32.0 + 88.0);
+    // The arrows, `+` and one tab with its sign (AC-TABS-45).
+    assert_eq!(
+        work_min_width(Chrome::Windows),
+        3.0 * 46.0 + 24.0 + 64.0 + 32.0 + 115.0 + 42.0
+    );
+    assert_eq!(work_min_width(Chrome::LinuxServer), 64.0 + 32.0 + 115.0 + 42.0);
+    let work_min = 3.0 * 46.0 + 46.0 + 32.0 + 88.0;
     // At the work column's minimum one tab, `+`, the drag gap and the caption buttons fit side by side.
+    // Too narrow for the sign, the name and the cross of the tab in front: the drag gap gives what it can.
     let l = layout(Chrome::Windows, None, 2000.0, work_min);
-    assert_eq!(l.viewport.w, TAB_MIN_WIDTH);
-    assert_eq!(l.drag.w, MIN_DRAG_GAP);
+    assert_eq!(l.viewport.w, 166.0 - 32.0 - NARROW_DRAG_GAP);
+    assert_eq!(l.drag.w, NARROW_DRAG_GAP);
+    let l = layout(Chrome::Windows, None, 2000.0, work_min + 15.0);
+    assert_eq!((l.viewport.w, l.drag.w), (FRONT_MIN_WIDTH, 34.0));
+    let l = layout(Chrome::Windows, None, 80.0, work_min);
+    assert_eq!((l.viewport.w, l.drag.w), (80.0, 54.0), "a short one needs none of it");
+    let l = layout(Chrome::Windows, None, 2000.0, work_min);
     assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min));
     // The collapsed label shrinks so one tab keeps its minimum width.
     let l = layout(Chrome::Windows, Some(150.0), 2000.0, work_min + 100.0);
@@ -182,11 +195,11 @@ fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
     let l = layout(Chrome::Windows, Some(150.0), 50.0, work_min + 100.0);
     assert_eq!(l.label.map(|s| s.w), Some(138.0), "a narrower tab leaves more");
     assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min + 100.0));
-    // Narrower than the chrome: the label and tabs have no room, the caption buttons still end at the edge.
+    // Narrower than the chrome: the label has no room and the tabs next to none, the caption buttons still end at the edge.
     let l = layout(Chrome::Windows, Some(100.0), 2000.0, 200.0);
     assert_eq!(l.label, Some(Span { x: 0.0, w: 0.0 }));
-    assert_eq!(l.viewport, Span { x: 0.0, w: 0.0 });
-    assert_eq!(l.drag, Span { x: 32.0, w: 30.0 });
+    assert_eq!(l.viewport, Span { x: 0.0, w: 6.0 });
+    assert_eq!(l.drag, Span { x: 38.0, w: 24.0 });
     assert_eq!(l.caption.map(|c| (c[0].x, c[2].right())), Some((62.0, 200.0)));
     let l = layout(Chrome::Windows, None, 2000.0, 100.0);
     assert_eq!(l.caption.map(|c| c[0].x), Some(0.0), "nothing negative");
@@ -196,6 +209,7 @@ fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
         LayoutInput {
             chrome: Chrome::Windows,
             add: true,
+            nav: 0.0,
             label_width: Some(label),
             zoom_width: Some(46.0),
             files: Files::default(),
@@ -223,6 +237,53 @@ fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
         ..c3()
     };
     assert!(!TabStrip::new(squeezed).panel_toggle());
+}
+
+/// AC-TABS-45: the arrows' room comes off the front of the strip and nothing else moves: what stands at its end stays there,
+/// and the first tab, pinned or not, comes right behind them.
+#[test]
+fn ac_tabs_45_the_arrows_stand_before_everything() {
+    let strip = |nav: f32, width: f32, pinned: f32, label: Option<f32>| {
+        LayoutInput {
+            chrome: Chrome::Windows,
+            add: true,
+            nav,
+            label_width: label,
+            zoom_width: Some(46.0),
+            files: Files::default(),
+            content: 600.0,
+            pinned,
+            active: None,
+            edges: Edges::default(),
+        }
+        .layout(width, &mut Scroll::default())
+    };
+    for (pinned, label) in [(0.0, None), (120.0, None), (0.0, Some(80.0)), (120.0, Some(80.0))] {
+        for width in [1000.0, 700.0, 390.0] {
+            let (without, with) = (
+                strip(0.0, width - NAV_WIDTH, pinned, label),
+                strip(NAV_WIDTH, width, pinned, label),
+            );
+            let moved = |span: Span| Span {
+                x: span.x + NAV_WIDTH,
+                ..span
+            };
+            assert_eq!(with.label, without.label.map(moved));
+            assert_eq!(with.pinned, without.pinned.map(moved));
+            assert_eq!(with.viewport, moved(without.viewport));
+            assert_eq!(with.add, moved(without.add));
+            assert_eq!(with.zoom, without.zoom.map(moved));
+            assert_eq!(with.caption, without.caption.map(|c| c.map(moved)));
+        }
+    }
+    // In a narrow strip the zoom label goes, then the panel's label; the arrows and one tab stay.
+    let l = strip(NAV_WIDTH, 390.0, 0.0, Some(80.0));
+    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(22.0), Some(0.0)));
+    assert_eq!(
+        (l.viewport.x, l.viewport.w),
+        (NAV_WIDTH + 22.0, 93.0),
+        "5 px of the drag gap"
+    );
 }
 
 #[test]
@@ -261,6 +322,7 @@ fn the_files_have_their_button() {
         LayoutInput {
             chrome: Chrome::Windows,
             add: true,
+            nav: 0.0,
             label_width: None,
             zoom_width: None,
             files: Files {
@@ -319,6 +381,7 @@ fn the_active_tab_stands_clear_of_the_numbers() {
         LayoutInput {
             chrome: Chrome::LinuxServer,
             add: true,
+            nav: 0.0,
             label_width: None,
             zoom_width: None,
             files: Files::default(),
@@ -365,6 +428,7 @@ fn pinned_tabs_stand_still() {
         LayoutInput {
             chrome: Chrome::LinuxServer,
             add: true,
+            nav: 0.0,
             label_width: Some(50.0),
             zoom_width: None,
             files: Files::default(),
@@ -413,6 +477,7 @@ fn the_tab_in_front_is_no_wider_than_what_is_seen_of_the_tabs() {
         LayoutInput {
             chrome: Chrome::LinuxServer,
             add: true,
+            nav: 0.0,
             label_width: None,
             zoom_width: None,
             files: Files::default(),

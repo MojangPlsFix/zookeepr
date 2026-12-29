@@ -151,6 +151,7 @@ impl RootView {
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
         self.feed_tree_status(cx);
         self.sync_files(window, cx);
+        self.refresh_nav(cx);
     }
 
     /// The user's choice of a tab: it shows, in the place of the settings page too.
@@ -501,6 +502,7 @@ impl RootView {
                 self.select_tab(Some(id), window, cx);
                 self.refresh_tabs(window, cx);
             }
+            TabsEvent::Go(way) => self.go(way, window, cx),
             TabsEvent::Close(id) => self.close_tab(&id, window, cx),
             TabsEvent::Menu(id) if id == tabs_vm::PAGE => self.open_page_menu(window, cx),
             TabsEvent::Menu(id) => {

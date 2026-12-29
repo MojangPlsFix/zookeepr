@@ -56,6 +56,7 @@ impl RootView {
         if self.window.is_none() {
             return;
         }
+        self.note_place(cx);
         let tree = self.projects.read(cx).tree();
         let project = tree.selected_project().map(|p| p.project.id.as_str().to_owned());
         let worktree = tree.selected_id().map(str::to_owned);

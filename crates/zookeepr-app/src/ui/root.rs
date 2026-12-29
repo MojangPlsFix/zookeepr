@@ -63,6 +63,7 @@ use crate::vm::rail::{EnvState, NativeOs, RailAction, wsl_env_id};
 use crate::vm::saver::Saver;
 use crate::vm::search::Search;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
+use crate::vm::trail::Trail;
 use crate::vm::ui_state::UiState;
 
 mod agents;
@@ -137,6 +138,7 @@ mod terminal_actions;
 /// OS notifications (M3.U9): toasts from `attention` and `notify`, a click opening the exact tab.
 mod toasts;
 /// The tray menu's content, and where a click outside the window leads.
+mod trail;
 mod tray;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
@@ -470,6 +472,8 @@ pub struct RootView {
     app_asks: app_asks::AppAsks,
     /// The sidebar "Files and changes" and its tab.
     files: files::FilesUi,
+    /// Where the user was, for back and forward.
+    trail: Trail,
     /// The button of the note about waiting messages (`held_note`), and since when it is that one.
     held: Cell<Option<(String, u64)>>,
     /// The open settings page, in the terminal's place.

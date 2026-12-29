@@ -436,10 +436,7 @@ impl RootView {
         let hub = self.files.hub.read(cx);
         let files = hub.files();
         let page = files.page().map(|page| StripPage {
-            title: match page {
-                Page::File(path) => crate::ui::files::plain(tree::name(path)).to_string(),
-                Page::Changes => "Changes".to_owned(),
-            },
+            title: page_title(page),
             whole: match page {
                 Page::File(path) => crate::ui::files::plain(path).to_string(),
                 Page::Changes => "Changes".to_owned(),
@@ -760,6 +757,7 @@ impl RootView {
     /// The tab goes; the terminal shows again.
     pub(super) fn close_files_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = std::mem::take(&mut self.files.shown);
+        self.forget_pages(cx);
         self.files
             .hub
             .update(cx, |hub, cx| hub.act(cx, |files, _| files.close()));
@@ -786,5 +784,13 @@ impl RootView {
         let chords = [page::PREV, page::NEXT, page::SPACING, page::SPLIT, page::LOOK].map(chord);
         self.files.page.update(cx, |page, _| page.set_chords(chords));
         self.files.list.update(cx, |list, _| list.set_keymap(keymap));
+    }
+}
+
+/// What the tab of the files is called.
+pub(super) fn page_title(page: &Page) -> String {
+    match page {
+        Page::File(path) => crate::ui::files::plain(tree::name(path)).to_string(),
+        Page::Changes => "Changes".to_owned(),
     }
 }

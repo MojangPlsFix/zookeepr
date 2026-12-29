@@ -379,7 +379,10 @@ fn every_clickable_has_a_path(name: &str, scene: &str, known: &[&str]) {
             assert!(found.contains(*known), "{known} not seen as clickable: {found:?}");
         }
 
-        let stops: BTreeSet<&str> = super::walk::FOCUS_IDS.iter().map(|id| part(id)).collect();
+        // The arrows are stops while they lead somewhere, which they do not in the walk (AC-TABS-45 has theirs).
+        let arrows = ["tabs.back", "tabs.forward"];
+        let walked = super::walk::FOCUS_IDS.iter().chain(&arrows);
+        let stops: BTreeSet<&str> = walked.map(|id| part(id)).collect();
         let unreachable: Vec<&String> = found
             .iter()
             .filter(|id| !stops.contains(id.as_str()) && !POINTER_ONLY.iter().any(|p| p.id == id.as_str()))

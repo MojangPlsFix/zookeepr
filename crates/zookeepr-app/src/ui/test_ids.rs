@@ -76,6 +76,7 @@ pub fn record(cx: &mut gpui::App, window: &gpui::Window, id: String, bounds: gpu
         visible,
         focused: false,
         click: false,
+        disabled: false,
     });
 }
 
@@ -105,6 +106,8 @@ mod recording {
         pub focused: bool,
         /// The wrapped element itself has a click listener.
         pub click: bool,
+        /// A screen reader hears that it is disabled.
+        pub disabled: bool,
     }
 
     /// One painted icon ([`super::ui_icon`]): its asset path (`icons/<key>.svg`, `glyph/<hex>.svg`).
@@ -149,6 +152,7 @@ mod recording {
         /// `id` is an icon's asset path ([`super::ui_icon`]).
         pub icon: bool,
         pub click: bool,
+        pub disabled: bool,
         pub child: AnyElement,
     }
 
@@ -164,6 +168,7 @@ mod recording {
                 focused: false,
                 icon: false,
                 click: node.supports_action(AccessibleAction::Click),
+                disabled: node.is_disabled(),
                 child: element.into_any_element(),
             }
         }
@@ -218,6 +223,7 @@ mod recording {
                     visible,
                     focused: self.focused,
                     click: self.click,
+                    disabled: self.disabled,
                 });
             }
             self.child.prepaint(window, cx);

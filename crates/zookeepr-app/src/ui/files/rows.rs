@@ -15,6 +15,7 @@ use zookeepr_proto::text::hidden;
 
 use super::look;
 use crate::icons::Icon;
+use crate::ui::button;
 use crate::ui::fonts::{mono_font, tabular_font, ui_font};
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
@@ -250,41 +251,49 @@ pub fn tool(
     let named = Name::of(&tip);
     TIPS.with_borrow_mut(|tips| tips.insert(id, tip.clone()));
     let focused = focus.is_focused(window);
-    let color = match (off, on) {
-        (true, _) => theme::FAINT,
-        (false, true) => theme::FG_STRONG,
-        (false, false) => theme::MUTED,
-    };
+    let tips =
+        move |_: &mut Window, cx: &mut App| said_tooltip(move || TIPS.with_borrow(|tips| tips.get(id).cloned()), cx);
+    if off {
+        let off = button::Off {
+            id,
+            focus: focus.clone(),
+            sign: glyph,
+            size: (look::TOOL, look::ICON),
+            label: tip,
+        };
+        return button::off(off, window, tips);
+    }
+    let color = if on { theme::FG_STRONG } else { theme::MUTED };
     let click = press.clone();
     let button = keep_focus(div().id(id))
         .role(Role::Button)
         .aria_label(named.label.to_owned())
         .aria_selected(on)
         .when_some(named.chord, |d, chord| d.aria_keyshortcuts(chord.to_owned()))
-        .track_focus(focus)
+        .track_focus(&focus.clone().tab_stop(true))
         .relative()
         .size(px(look::TOOL))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .when(on && !off, |d| d.bg(theme::FILL_SELECTED))
-        .when(!off, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
+        .when(on, |d| d.bg(theme::FILL_SELECTED))
+        .hover(|s| s.bg(theme::FILL_HOVER))
         .child(icon(glyph, look::ICON, color))
         .when(focused && window.last_input_was_keyboard(), |d| {
             d.child(theme::focus_ring(window))
         })
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            if !off && activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
+            if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
                 cx.stop_propagation();
                 press(window, cx);
             }
         })
         .on_click(move |event: &ClickEvent, window, cx| {
-            if !off && !event.is_keyboard() {
+            if !event.is_keyboard() {
                 click(window, cx);
             }
         })
-        .tooltip(move |_, cx| said_tooltip(move || TIPS.with_borrow(|tips| tips.get(id).cloned()), cx));
+        .tooltip(tips);
     ui_focus_id(button, id, focused).into_any_element()
 }

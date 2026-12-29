@@ -15,7 +15,7 @@ default = ["gui"]
 # The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
 # gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
 # (`.cargo/mutants.toml`).
-gui = ["dep:resvg", "dep:hayro", "dep:merman", "dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:raw-window-handle", "dep:rustix"]
+gui = ["dep:resvg", "dep:hayro", "dep:merman", "dep:accesskit", "dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:raw-window-handle", "dep:rustix"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:gpui_platform_windows"]
@@ -30,6 +30,9 @@ int-tests = []
 [dependencies]
 # GUI toolkit, exact D25 pins. `gpui_platform`'s default is only `multithreaded`, so `x11` + `wayland` are explicit.
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"], optional = true }
+# `ui/button.rs`: a button that cannot do anything now says so to a screen reader; GPUI has no call for it and does not
+# export the node. The version GPUI uses, so nothing new enters the tree.
+accesskit = { version = "0.24", optional = true }
 # The platform window (M1.U3): the main window and the `--fixture` window.
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"], optional = true }
 # The scheduler's clock (`ui::clock`): its wall time is the test clock under the UI harness and the e2e app.

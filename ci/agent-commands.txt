@@ -14,6 +14,8 @@ tab.reopen = terminal reopen
 tab.closed = terminal closed
 tab.next - the user's view: `terminal new --focus` and `agent spawn --focus` show a tab he asked for
 tab.prev - as tab.next
+nav.back - the user's view
+nav.forward - the user's view
 tab.rename = terminal rename
 tab.copy_path - the user's clipboard; `terminal list` has every tab's folder
 tab.to_worktree = terminal move

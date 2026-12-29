@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use gpui::NavigationDirection;
 use zookeepr_app::vm::files::state::Files;
+use zookeepr_app::vm::files::state::Page;
 
 use super::live::git;
 use crate::conn::{App, Home};
@@ -165,4 +167,53 @@ fn every_worktree_shows_its_own_drawing() {
         app.driver.click("tabs.page");
         drawn(&mut app, width);
     }
+}
+
+/// AC-TABS-45: a file and the changes are places too, each of its worktree, and back finds them in another environment. Those
+/// of a tab that was closed are none any more.
+#[test]
+fn back_goes_to_a_file_in_another_environment() {
+    let (mut app, home, other) = two_envs();
+    let dirs = [repository(&home), repository(&other)];
+    for (home, dir) in [&home, &other].into_iter().zip(&dirs) {
+        untimed(|| home.cli(&["project", "add", dir.to_str().expect("UTF-8")], &[]));
+    }
+    let at = |app: &mut App| {
+        app.read(|r, cx| {
+            let hub = r.files_hub().read(cx);
+            let env = hub.place().map(|place| place.env.clone()).unwrap_or_default();
+            (env, r.files_page_shown().then(|| hub.files().page().cloned()).flatten())
+        })
+    };
+    let arrives = |app: &mut App, env: &str, page: Option<Page>| {
+        let want = (env.to_owned(), page);
+        app.wait(&format!("{want:?}"), |a| at(a) == want);
+    };
+    let a_file = || Some(Page::File("a.txt".into()));
+
+    go(&mut app, ("native", "work"));
+    app.driver.keys("ctrl-shift-.");
+    arrives(&mut app, "native", Some(Page::Changes));
+    app.driver.keys("ctrl-shift-g");
+    app.driver.click("files.side.files");
+    app.wait("the files", |a| a.driver.layout().has_id("files.tree.row:a.txt"));
+    app.driver.click("files.tree.row:a.txt");
+    arrives(&mut app, "native", a_file());
+    go(&mut app, (FAKE, "work"));
+    app.driver.keys("ctrl-shift-.");
+    arrives(&mut app, FAKE, Some(Page::Changes));
+
+    app.driver.side_button("rail", NavigationDirection::Back);
+    arrives(&mut app, "native", a_file());
+    app.driver.side_button("rail", NavigationDirection::Back);
+    arrives(&mut app, "native", Some(Page::Changes));
+    app.driver.side_button("rail", NavigationDirection::Forward);
+    arrives(&mut app, "native", a_file());
+
+    app.driver.click("tabs.page.close");
+    arrives(&mut app, "native", None);
+    app.driver.side_button("rail", NavigationDirection::Back);
+    arrives(&mut app, "native", None);
+    app.driver.side_button("rail", NavigationDirection::Forward);
+    arrives(&mut app, FAKE, Some(Page::Changes));
 }

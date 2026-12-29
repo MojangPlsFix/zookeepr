@@ -14,6 +14,7 @@ use super::search::SESSION_GOTO;
 use super::servers;
 use super::tab_menu::{AGENT_RESTART, TAB_CLOSE_OTHERS, TAB_COPY_PATH, TAB_PIN, TAB_TO_WORKTREE};
 use super::terminal_actions::TERMINAL_CLEAR;
+use super::trail::{BACK, FORWARD};
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, FULL_SCREEN, LOGS_OPEN, PANEL_RESET_WIDTH,
     PANEL_SEARCH, PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_UNDO_REMOVE, RootView, SETTINGS_OPEN,
@@ -34,6 +35,7 @@ use crate::vm::programs;
 use crate::vm::scroll_step::ScrollStep;
 use crate::vm::setup::Plan;
 use crate::vm::tabs::{self as tabs_vm, Move};
+use crate::vm::trail::Way;
 use crate::vm::update;
 use crate::vm::variables;
 
@@ -128,6 +130,8 @@ impl RootView {
             SIDEBAR_TOGGLE => self.toggle_panel(cx),
             SIDEBAR_FOCUS => self.focus_tree(window, cx),
             PANEL_SEARCH => self.focus_filter(window, cx),
+            BACK => self.go(Way::Back, window, cx),
+            FORWARD => self.go(Way::Forward, window, cx),
             WORKTREE_NEXT => self.projects.update(cx, |p, cx| p.step(true, cx)),
             WORKTREE_PREV => self.projects.update(cx, |p, cx| p.step(false, cx)),
             PROJECT_MOVE_UP => self.move_row(true, false, cx),
@@ -215,6 +219,8 @@ impl RootView {
             | FULL_SCREEN
             | ERRORS_OPEN
             | LOGS_OPEN => true,
+            BACK => self.can_go(Way::Back),
+            FORWARD => self.can_go(Way::Forward),
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             update::CHECK => self.updates.is_some(),
             SETTINGS_OPEN => cx.has_global::<AppConfig>() && self.session.is_some(),

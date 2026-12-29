@@ -466,6 +466,8 @@ LOOK_RULES = [
      "yellow is an agent that waits and usage from 80 %; use `theme::FG` or, for what failed, `theme::ERROR`"),
     ("the plug of a lost connection", re.compile(r"\bIcon::Disconnected\b"),
      {"ui/root/bar.rs", "icons.rs"}, "give the bar a `vm::sign::Sign`"),
+    ("the grey of a button that cannot do anything now", re.compile(r"\btheme::DISABLED\b"),
+     {"ui/button.rs"}, "draw it with `ui::button::off`"),
 ]
 LOOK_BUTTON = re.compile(r"\.role\(Role::Button\)(?:(?!;)[\s\S])*?\.hairline_frame\(")
 
