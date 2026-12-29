@@ -1,6 +1,7 @@
 //! `zk-test-block [--ignore-hup] [<pipe>]`: the blocking child workload of the acceptance files (terminal-wsl.md
 //! §Shared test fixtures). It blocks on a read of `<pipe>` until EOF, or forever without one, and exits 0 when
-//! released or on SIGTERM/SIGHUP; `--ignore-hup` ignores SIGHUP. It replaces `sleep N` in every child workload.
+//! released or on SIGTERM/SIGHUP; `--ignore-hup` ignores SIGHUP. Without a pipe it also ends once nobody can read its
+//! output any more, when that is a pipe (Unix): a test that is over takes with it what it had started. It replaces `sleep N` in every child workload.
 
 use std::io::Read;
 
@@ -33,6 +34,26 @@ fn watch_signals(ignore_hup: bool) {
 #[cfg(not(unix))]
 fn watch_signals(_ignore_hup: bool) {}
 
+/// Returns when the other end of the output is closed, if that is a pipe.
+#[cfg(unix)]
+fn wait_for_reader() {
+    use rustix::event::{PollFd, PollFlags, poll};
+    let stdout = std::io::stdout();
+    let is_pipe = rustix::fs::fstat(&stdout)
+        .is_ok_and(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Fifo);
+    // No event is asked for: the end of the reader is always told.
+    while is_pipe {
+        match poll(&mut [PollFd::new(&stdout, PollFlags::empty())], None) {
+            Ok(_) => std::process::exit(0),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn wait_for_reader() {}
+
 fn main() {
     let mut ignore_hup = false;
     let mut pipe = None;
@@ -57,8 +78,11 @@ fn main() {
             let mut sink = [0u8; 256];
             while matches!(file.read(&mut sink), Ok(n) if n > 0) {}
         }
-        None => loop {
-            std::thread::park();
-        },
+        None => {
+            wait_for_reader();
+            loop {
+                std::thread::park();
+            }
+        }
     }
 }
