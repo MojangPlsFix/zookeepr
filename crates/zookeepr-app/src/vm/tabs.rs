@@ -227,6 +227,8 @@ pub enum TabsEvent {
     Menu(String),
     /// The pin of a pinned tab.
     Unpin(String),
+    /// Its tooltip comes: the last lines of its terminal are wanted.
+    Peek(String),
     /// `+` or `tab.new` with a single chooser entry: create this kind at once.
     NewTab(Harness),
     /// `+` or `tab.new` with several entries: open the chooser in the palette.
@@ -276,6 +278,8 @@ mod harness;
 mod layout;
 #[path = "tabs/page.rs"]
 mod page;
+#[path = "tabs/peek.rs"]
+mod peek;
 #[path = "tabs/pending.rs"]
 mod pending;
 #[path = "tabs/title.rs"]
@@ -285,6 +289,7 @@ pub use drag::DragEnd;
 pub use edges::{Edge, Edges, Lined, MORE_GAP, MORE_PADDING_X, More, more_label, more_text, more_width};
 pub use layout::{Files, LayoutInput, StripButton, StripLayout};
 pub use page::{PAGE, PageSpots, StripPage};
+pub use peek::{ASKED as PEEK_ASKED, Peek};
 pub use pending::{PENDING_PREFIX, PendingTab, PendingTabs};
 use title::{cut, full_title};
 pub use title::{place_line, sanitize_title, short_name};
@@ -577,10 +582,20 @@ impl TabStrip {
 
     /// What hovering `tab` says: its whole title, and on the second line where it is.
     pub fn tooltip(&self, tab: &Tab) -> Tooltip {
+        let place = self.place.clone();
+        let command = tab.command.map(CommandSign::words);
         Tooltip {
             title: tab.full_title.clone(),
-            note: self.place.clone(),
+            note: match (place, command) {
+                (Some(place), Some(command)) => Some(format!("{place} · {command}")),
+                (place, command) => place.or(command),
+            },
         }
+    }
+
+    /// Whether the tooltip of `tab` shows what its terminal says; the one in front does so itself.
+    pub fn peeks(&self, tab: &Tab) -> bool {
+        !tab.active && tab.page.is_none() && !tab.id.starts_with(PENDING_PREFIX)
     }
 
     /// Tabs in the daemon's order.
@@ -716,6 +731,12 @@ impl TabStrip {
     /// The dot of new output, unless the user looks at the tab or its close button has taken the room.
     pub fn shows_fresh(&self, tab: &Tab) -> bool {
         tab.fresh && !tab.active && (tab.pinned || !self.shows_close(tab))
+    }
+
+    /// The sign of its command, whose place the close button takes on a hovered tab: its width has no room for both beside a
+    /// short title. The tooltip says it then.
+    pub fn shows_command(&self, tab: &Tab) -> bool {
+        tab.command.is_some() && (tab.active || tab.pinned || !self.shows_close(tab))
     }
 
     /// `×` shows on the active and the hovered tab (AC-TABS-05); a pinned one has its pin there.

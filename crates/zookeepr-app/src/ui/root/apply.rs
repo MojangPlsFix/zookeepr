@@ -115,6 +115,7 @@ impl RootView {
             | Update::Closed { .. }
             | Update::CloseChecked(_)
             | Update::OthersChecked(_)
+            | Update::Peeked(_)
             | Update::CloseRefused(_)
             | Update::Refused(_)
             | Update::ClosedTabs(_)
@@ -346,6 +347,11 @@ impl RootView {
             Update::OthersChecked(kept) => {
                 if selected {
                     self.decide_close_others(&kept, window, cx);
+                }
+            }
+            Update::Peeked(peek) => {
+                if let Some(s) = &self.session {
+                    s.tabs.update(cx, |tabs, cx| tabs.set_peek(peek, cx));
                 }
             }
             Update::CloseRefused(id) => {

@@ -54,8 +54,11 @@ impl RootView {
 
     /// A row of the list was chosen; false for any other.
     pub(super) fn variable_pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (Some(chosen), Some((here, variables, _))) = (variables::of_row(key), self.variables_here(cx)) else {
+        let Some(chosen) = variables::of_row(key) else {
             return false;
+        };
+        let Some((here, variables, _)) = self.variables_here(cx) else {
+            return true;
         };
         match chosen {
             Chosen::One(scope, name) => {

@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use super::{
-    CLOSE_GROUP, DragGhost, DraggedTab, HOVER_PADDING_MIN, PADDING_SHRINK, Tabs, glyph, keep_focus, signs, tab_tooltip,
-    tone_color, tooltip,
+    CLOSE_GROUP, DragGhost, DraggedTab, HOVER_PADDING_MIN, PADDING_SHRINK, Tabs, glyph, keep_focus, peek_tooltip,
+    signs, tab_tooltip, tone_color, tooltip,
 };
 use crate::icons::Icon;
 use crate::ui::theme::{self, Hairlines as _};
@@ -107,7 +107,8 @@ impl Tabs {
         let fresh = self.model.shows_fresh(tab).then(|| signs::fresh(&id));
         let (click_id, aux_id, hover_id, drag_id) = (id.clone(), id.clone(), id.clone(), id.clone());
         let weak = cx.entity().downgrade();
-        let tip = self.model.tooltip(tab);
+        let (tip, tip_id) = (self.model.tooltip(tab), id.clone());
+        let peek = self.model.peeks(tab).then(|| (weak.clone(), self.peek.clone()));
         let el = div()
             .id(SharedString::from(element_id.clone()))
             .role(Role::Tab)
@@ -115,7 +116,13 @@ impl Tabs {
             .aria_selected(tab.active)
             .track_focus(&handle)
             .when(!self.over_control, |d| {
-                d.tooltip(move |_, cx| tab_tooltip(tip.clone(), cx))
+                d.tooltip(move |_, cx| {
+                    let Some((tabs, peek)) = &peek else {
+                        return tab_tooltip(tip.clone(), cx);
+                    };
+                    let _ = tabs.update(cx, |_, cx| cx.emit(TabsEvent::Peek(tip_id.clone())));
+                    peek_tooltip(tip.clone(), &tip_id, peek, cx)
+                })
             })
             .absolute()
             .top_0()

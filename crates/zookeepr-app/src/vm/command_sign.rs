@@ -5,8 +5,6 @@
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 use zookeepr_proto::terminal::CommandState;
 
-use crate::vm::rail::Tooltip;
-
 /// What a shell says of a program that Ctrl+C ended (128 + SIGINT), and Windows of one (`STATUS_CONTROL_C_EXIT`).
 const STOPPED_BY_USER: [i32; 2] = [130, 0xc000_013a_u32 as i32];
 
@@ -43,16 +41,12 @@ impl CommandSign {
         }
     }
 
-    /// `copy.command_signs`: the accessible name and the tooltip.
-    pub fn tooltip(self) -> Tooltip {
-        let (title, note) = match self {
-            CommandSign::Runs => ("Command runs", None),
-            CommandSign::Worked => ("Command worked", None),
-            CommandSign::Failed(code) => ("Command failed", Some(format!("Exit code {code}"))),
-        };
-        Tooltip {
-            title: title.to_owned(),
-            note,
+    /// `copy.tab_command`: its accessible name, and what the tab's tooltip says.
+    pub fn words(self) -> String {
+        match self {
+            CommandSign::Runs => "Command runs".to_owned(),
+            CommandSign::Worked => "Command worked".to_owned(),
+            CommandSign::Failed(code) => format!("Command failed, exit code {code}"),
         }
     }
 }
@@ -101,10 +95,6 @@ mod tests {
         assert_eq!(sign("command", json!({"harness": "claude"})), None);
         let typed = json!({"harness": "claude", "command": {"state": "running"}});
         assert_eq!(sign("shell", typed), None, "an agent typed by hand is no command");
-        let tip = CommandSign::Failed(101).tooltip();
-        assert_eq!(
-            (tip.title.as_str(), tip.note.as_deref()),
-            ("Command failed", Some("Exit code 101"))
-        );
+        assert_eq!(CommandSign::Failed(101).words(), "Command failed, exit code 101");
     }
 }

@@ -11,7 +11,7 @@ use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STOP, CoreStatus};
 use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
-    TERMINAL_LIST, TerminalInfo,
+    TERMINAL_LIST, TerminalInfo, TerminalText,
 };
 use zookeepr_proto::terminal::{Detached, TerminalFilePut};
 use zookeepr_proto::usage::USAGE_REFRESH;
@@ -30,6 +30,7 @@ use crate::vm::server::End;
 use crate::vm::server_state::Linger;
 use crate::vm::status_pace::Offer;
 use crate::vm::tabs::Harness;
+use crate::vm::tabs::Peek;
 use crate::vm::upgrade::{Upgrade, Welcomed};
 
 /// Why a tab that was attached shows nothing.
@@ -385,6 +386,12 @@ impl EnvConn {
             Pending::QuitCheck => {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::QuitChecked]
+            }
+            Pending::Peek(terminal) => {
+                let read = self.read::<TerminalText>(value).ok();
+                read.map(|read| Update::Peeked(Peek::new(&terminal, &read.text)))
+                    .into_iter()
+                    .collect()
             }
             Pending::CloseCheck { terminal, others } => {
                 self.set_terminals(value);

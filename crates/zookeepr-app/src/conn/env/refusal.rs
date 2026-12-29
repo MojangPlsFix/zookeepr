@@ -9,7 +9,7 @@ use zookeepr_proto::linger::CORE_LINGER;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{
     CORE_RESUME_ALL, EVENTS_SUBSCRIBE, OP_RESULT, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW,
-    TERMINAL_RESUME,
+    TERMINAL_READ, TERMINAL_RESUME,
 };
 use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
@@ -74,6 +74,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::TerminalList | Pending::CloseCheck { .. } | Pending::RemovalCheck(_) | Pending::QuitCheck => {
             TERMINAL_LIST
         }
+        Pending::Peek(_) => TERMINAL_READ,
         Pending::Detached => TERMINAL_DETACHED,
         Pending::ProjectList => PROJECT_LIST,
         Pending::WorktreeList { .. } => WORKTREE_LIST,
@@ -122,6 +123,7 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::CloseCheck { .. }
         | Pending::RemovalCheck(_)
         | Pending::QuitCheck
+        | Pending::Peek(_)
         | Pending::Detached
         | Pending::CoreStatus
         | Pending::Harness(HarnessCall::Versions)

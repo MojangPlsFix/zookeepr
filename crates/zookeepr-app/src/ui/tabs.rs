@@ -20,10 +20,10 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, ClickEvent, Context, DragMoveEvent, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Render, Role, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextRun, Window, container_query, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, Role, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window, container_query, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -42,7 +42,7 @@ use crate::{
         metrics::ZoomStep,
         rail::Tone,
         tabs::{
-            ADD_BUTTON, CAPTION_NAMES, HEIGHT, Hit, ICON_SMALL, Move, RenamePrompt, Scroll, Span, StripInput,
+            ADD_BUTTON, CAPTION_NAMES, HEIGHT, Hit, ICON_SMALL, Move, Peek, RenamePrompt, Scroll, Span, StripInput,
             StripLayout, TITLE_SIZE, TOOLTIP_NEW_TAB, TabRequests, TabStrip, label_width,
         },
         zoom_indicator,
@@ -52,8 +52,8 @@ use crate::{
 use crate::vm::tabs::DragEnd;
 pub use crate::vm::tabs::TabsEvent;
 pub use files::FilesStrip;
-use tooltip::tab_tooltip;
 pub(crate) use tooltip::{cover, is_covered, link_tooltip, note_tooltip, said_tooltip, tooltip};
+use tooltip::{peek_tooltip, tab_tooltip};
 
 mod files;
 mod label;
@@ -177,6 +177,8 @@ pub struct Tabs {
     files_focus: FocusHandle,
     /// The pointer is on a status glyph or a close button: the tab's own tooltip stays away from theirs.
     over_control: bool,
+    /// What the tooltip of a tab shows of its terminal.
+    peek: Entity<Peek>,
 }
 
 impl EventEmitter<TabsEvent> for Tabs {}
@@ -200,7 +202,18 @@ impl Tabs {
             files: FilesStrip::default(),
             files_focus: after(cx),
             over_control: false,
+            peek: cx.new(|_| Peek::default()),
         }
+    }
+
+    /// The last lines of a terminal came, for the tooltip that asked.
+    pub fn set_peek(&mut self, peek: Peek, cx: &mut Context<Self>) {
+        self.peek.update(cx, |now, cx| {
+            if *now != peek {
+                *now = peek;
+                cx.notify();
+            }
+        });
     }
 
     /// The terminal zoom level changed (or is first known): the label follows it.

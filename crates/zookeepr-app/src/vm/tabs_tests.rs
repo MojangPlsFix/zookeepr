@@ -781,6 +781,11 @@ fn signs_of_a_command_and_of_new_output() {
         [true, true, false, false],
         "its close button stands there"
     );
+    strip.hover("a", true);
+    let hovered = strip.tabs()[0].clone();
+    assert!(!strip.shows_command(&hovered), "and in the sign's place");
+    let said = strip.tooltip(&hovered).note.unwrap_or_default();
+    assert!(said.contains("Command "), "{said}");
     let tabs = strip.tabs();
     assert_eq!(tabs[0].command, Some(CommandSign::Worked));
     assert_eq!(tabs[1].command, None, "the agent's state stands there");

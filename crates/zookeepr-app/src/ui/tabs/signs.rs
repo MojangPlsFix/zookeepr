@@ -28,22 +28,19 @@ impl Tabs {
                 .on_hover(cx.listener(Self::hover_control));
             return Some(ui_id(sign, format!("tabs.tab.glyph:{id}")).into_any_element());
         }
-        let command = tab.command?;
+        let command = tab.command.filter(|_| self.model.shows_command(tab))?;
         let (icon, color) = match command {
             CommandSign::Runs => (Icon::CommandRuns, theme::WORKING.color),
             CommandSign::Worked => (Icon::Check, theme::DONE.color),
             CommandSign::Failed(_) => (Icon::Error, theme::ERROR.color),
         };
-        let tip = command.tooltip();
         let element = format!("tabs.tab.command:{id}");
         let sign = glyph(icon, SIZE, color)
             .id(SharedString::from(element.clone()))
             .size(px(STATUS_GLYPH))
             .ml(px(TAB_GAP))
             .role(Role::Image)
-            .aria_label(tip.title.clone())
-            .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
-            .on_hover(cx.listener(Self::hover_control));
+            .aria_label(command.words());
         Some(ui_id(sign, element).into_any_element())
     }
 }

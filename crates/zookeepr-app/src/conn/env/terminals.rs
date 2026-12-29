@@ -3,10 +3,11 @@
 
 use serde_json::{Value, json};
 use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
-use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo};
+use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TERMINAL_RESUME, TerminalInfo};
 use zookeepr_proto::terminal::{TERMINAL_TO_WORKTREE, TERMINAL_UPDATE};
 
 use super::{EnvConn, Pending, Place, Update};
+use crate::vm::tabs::PEEK_ASKED;
 
 impl EnvConn {
     /// Lists `info`: nothing to tell for a record that arrives equal. A terminal that was not running and now is, under
@@ -79,6 +80,12 @@ impl EnvConn {
             others: false,
         };
         self.live_request(TERMINAL_LIST, json!({}), pending)
+    }
+
+    /// The last lines of terminal `id`, which end in [`Update::Peeked`].
+    pub fn peek(&mut self, id: &str) {
+        let params = json!({"id": id, "lines": PEEK_ASKED});
+        self.live_request(TERMINAL_READ, params, Pending::Peek(id.to_owned()));
     }
 
     /// [`Self::check_close`] before the tabs beside `kept` close; it ends in [`Update::OthersChecked`].

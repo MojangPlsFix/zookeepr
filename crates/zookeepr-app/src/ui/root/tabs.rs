@@ -496,6 +496,11 @@ impl RootView {
                     self.open_tab_menu(&env, &id, window, cx);
                 }
             }
+            TabsEvent::Peek(id) => {
+                if let Some(s) = self.session.as_mut() {
+                    s.envs[s.selected].peek(&id);
+                }
+            }
             TabsEvent::Unpin(id) => {
                 if let Some(s) = self.session.as_mut() {
                     s.envs[s.selected].pin(&id, false);

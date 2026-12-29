@@ -3708,6 +3708,9 @@ Picked by him from what other terminal managers have. In his words where quoted;
   one that starts, are no news. An agent's tab has none: its state is the news.
 - **What it costs.** The core tells of the end of output once per 250 ms at most and of a command's outcome only when it is another. The app paints when a sign changes, never for more output.
 
+- **A small picture on hover** **[user]**, "depends on the effort and performance": the last eight lines as text in the tooltip that is there anyway, not a drawing of the
+  screen. Measured on his PC: 0.2 ms in the core once per tooltip, and 0.2 ms more in the one frame that draws it. Nothing is asked before it comes or while it stands there.
+
 **The strip**, after he saw it with a file open ("also that looks weird: file and tabs open?? man check that") and pinned a tab ("pin tab is shit why is it in agents tab? and not just on
 top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out of sight":
 
@@ -3727,3 +3730,10 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
   hides those whose name says that they are secret.
 - **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
 - **No command for agents:** they see their own variables, and the others are none of their business.
+
+## `Tab` completes zookeepr's commands (user, 2026-12-29)
+
+- **In our terminals only, by the shell integration** that is there already. Nothing is written into the user's shell files or completion folders ("nothing is auto installed. I think that
+  feels sneaky"), so other terminals have none.
+- **The program answers itself** from its own grammar (`zookeepr core complete`, hidden), so that no list in four languages falls behind it. It asks no core: names of tabs and
+  worktrees are not offered, and the shell offers files there as before.
