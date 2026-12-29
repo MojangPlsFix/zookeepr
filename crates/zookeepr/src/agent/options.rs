@@ -172,16 +172,13 @@ pub fn arguments(harness: Harness, cmdline: &[String]) -> Option<&[String]> {
 }
 
 /// What a resume of the agent tab started with the recorded `argv` repeats of it ([`keep`]): the shell in front of the
-/// harness and the statusline zookeepr adds itself are none of its options.
+/// harness and what zookeepr adds itself, the session and then the statusline, are none of its options.
 pub fn launched(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool) -> Vec<String> {
     let Some(args) = (0..argv.len()).find_map(|at| arguments(harness, &argv[at..])) else {
         return Vec::new();
     };
-    let ours = args.iter().position(|arg| crate::usage::inject::ours(arg));
-    match ours.filter(|&at| at > 0) {
-        Some(at) => keep(harness, &[&args[..at - 1], &args[at + 1..]].concat(), is_dir),
-        None => keep(harness, args, is_dir),
-    }
+    let own = args.rsplit(|arg| crate::usage::inject::ours(arg)).next();
+    keep(harness, own.unwrap_or(args), is_dir)
 }
 
 /// Whether `value` reads like a key, a token or a password.

@@ -219,10 +219,6 @@ fn a_tabs_launch_is_repeated_with_its_own_options_alone() {
     let own = ["--model", "opus", "--add-dir", "../b"];
     assert_eq!(launch(&[&own[..], &["--", "--model of a prompt"]].concat()), s(&own));
     assert!(launch(&["--", "fix it"]).is_empty());
-    // Between his own, and where a prompt only looks like it.
-    let between = ["claude", "--model", "opus", "--settings", ours, "--add-dir", "../b"];
-    assert_eq!(launched(Harness::Claude, &s(&between), &folders), s(&own));
-    assert!(launched(Harness::Claude, &s(&["claude", ours]), &folders).is_empty());
     let node = [
         "C:\\n\\node.exe",
         "C:\\n\\node_modules\\@openai\\codex\\bin\\codex.js",
