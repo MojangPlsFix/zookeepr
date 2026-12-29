@@ -29,15 +29,14 @@ use zookeepr_proto::statefile::{self, Migration, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
 use crate::vm::distro_list::Added;
-use crate::vm::files::bar;
-use crate::vm::files::recent::Recent;
-use crate::vm::files::state::seen::Kept;
-use crate::vm::files::state::{Side, shown};
-use crate::vm::files::ticks::Ticks;
 use crate::vm::metrics::{ZoomState, ZoomStep};
 use crate::vm::programs;
 use crate::vm::tabs::Harness;
 use crate::vm::update::Memory;
+
+mod files;
+
+pub use files::FilesState;
 
 /// The file name inside the app state dir (PLAN §Paths).
 pub const FILE_NAME: &str = "ui.json";
@@ -52,6 +51,11 @@ pub const DEFAULT_PANEL_WIDTH: u32 = 220;
 /// A restored window must overlap some display by this much in both axes, so its caption (the 32 px tab strip,
 /// `metrics.strip.height`) stays reachable; otherwise it opens centred.
 pub const MIN_VISIBLE: f32 = 32.0;
+
+/// `limits.palette_last_used`: how many rows of the command palette are remembered.
+pub const LAST_USED: usize = 5;
+/// The row that is never among them.
+const NOT_ON_TOP: &str = "core.stop";
 
 /// The whole `ui.json` document. Missing keys take their defaults; `version` is checked before this is parsed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,6 +83,12 @@ pub struct UiState {
     /// user's own): preselected on the next open (AC-TABS-21, AC-TABS-29).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_new_tab_kind: Option<String>,
+    /// The rows chosen last in the command palette, the latest first (AC-PAL-28).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub last_used: Vec<String>,
+    /// How the user put the pinned rows of the panel (`vm/pinned.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pinned_order: Vec<String>,
     /// The update notice's memory (D55).
     pub updates: Memory,
     /// The environments whose `command_notice` was shown.
@@ -103,6 +113,8 @@ impl Default for UiState {
             selected_env: None,
             selection: BTreeMap::new(),
             last_new_tab_kind: None,
+            last_used: Vec::new(),
+            pinned_order: Vec::new(),
             updates: Memory::default(),
             command_told: Vec::new(),
             distros: None,
@@ -178,6 +190,18 @@ impl UiState {
         programs::of_row(key).map(|_| key)
     }
 
+    /// Row `id` of the command palette was chosen; true when that changes what stands on top of it. Quitting never does: it
+    /// would be one Enter away.
+    pub fn record_used(&mut self, id: &str) -> bool {
+        if id == NOT_ON_TOP || self.last_used.first().is_some_and(|last| last == id) {
+            return false;
+        }
+        self.last_used.retain(|used| used != id);
+        self.last_used.insert(0, id.to_owned());
+        self.last_used.truncate(LAST_USED);
+        true
+    }
+
     /// The tab last visible in `worktree` of `env`.
     pub fn remembered_tab(&self, env: &str, worktree: &str) -> Option<&str> {
         self.env_selection(env)?
@@ -240,117 +264,6 @@ impl Default for PanelState {
             attention_height: None,
             agents_height: None,
         }
-    }
-}
-
-/// The sidebar "Files and changes".
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct FilesState {
-    pub width: u32,
-    pub visible: bool,
-    pub side: Side,
-    /// A change shows its old lines beside the new ones where there is room.
-    pub split: bool,
-    /// The kinds of files that are shown as their code, and not as what it is for.
-    pub code: Vec<shown::Kind>,
-    /// Per environment id and worktree id: the open folders.
-    pub open: OfWorktrees<Vec<String>>,
-    /// The same: the changed files he ticked as seen, and the files he opened last.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub ticks: OfWorktrees<Ticks>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub recent: OfWorktrees<Recent>,
-}
-
-/// Something of each worktree, by environment id and worktree id.
-type OfWorktrees<T> = BTreeMap<String, BTreeMap<String, T>>;
-
-fn of_worktree<'a, T>(all: &'a OfWorktrees<T>, env: &str, worktree: &str) -> Option<&'a T> {
-    all.get(env)?.get(worktree)
-}
-
-/// `now` is that of `worktree`; true when that is new. An `empty` one takes no place.
-fn record<T: Default + PartialEq>(all: &mut OfWorktrees<T>, env: &str, worktree: &str, now: T, empty: bool) -> bool {
-    let same = match of_worktree(all, env, worktree) {
-        Some(before) => *before == now,
-        None => empty,
-    };
-    if same {
-        return false;
-    }
-    let worktrees = all.entry(env.to_owned()).or_default();
-    if empty {
-        worktrees.remove(worktree);
-    } else {
-        worktrees.insert(worktree.to_owned(), now);
-    }
-    all.retain(|_, worktrees| !worktrees.is_empty());
-    true
-}
-
-impl Default for FilesState {
-    fn default() -> Self {
-        Self {
-            width: bar::DEFAULT_WIDTH,
-            visible: false,
-            side: Side::default(),
-            split: false,
-            code: Vec::new(),
-            open: BTreeMap::new(),
-            ticks: BTreeMap::new(),
-            recent: BTreeMap::new(),
-        }
-    }
-}
-
-impl FilesState {
-    /// The folders left open in `worktree` of environment `env`.
-    pub fn open_in(&self, env: &str, worktree: &str) -> Vec<String> {
-        of_worktree(&self.open, env, worktree).cloned().unwrap_or_default()
-    }
-
-    /// All that is remembered of the files of `worktree`.
-    pub fn kept_in(&self, env: &str, worktree: &str) -> Kept {
-        Kept {
-            open: self.open_in(env, worktree),
-            ticks: of_worktree(&self.ticks, env, worktree).cloned().unwrap_or_default(),
-            recent: of_worktree(&self.recent, env, worktree).cloned().unwrap_or_default(),
-        }
-    }
-
-    /// `kept` is what is to be remembered now; true when something of it is new.
-    pub fn record(&mut self, env: &str, worktree: &str, kept: Kept) -> bool {
-        let Kept { open, ticks, recent } = kept;
-        let (no_ticks, no_recent) = (ticks.is_empty(), recent.is_empty());
-        // Each of them, whatever the others say.
-        self.record_open(env, worktree, open)
-            | record(&mut self.ticks, env, worktree, ticks, no_ticks)
-            | record(&mut self.recent, env, worktree, recent, no_recent)
-    }
-
-    fn forget_env(&mut self, env: &str) {
-        self.open.remove(env);
-        self.ticks.remove(env);
-        self.recent.remove(env);
-    }
-
-    /// `open` are the open folders of `worktree` now; true when that is new. One without any takes no place.
-    pub fn record_open(&mut self, env: &str, worktree: &str, open: Vec<String>) -> bool {
-        let empty = open.is_empty();
-        record(&mut self.open, env, worktree, open, empty)
-    }
-
-    /// Of environment `env` only the worktrees `listed` are remembered.
-    pub fn keep(&mut self, env: &str, listed: impl Fn(&str) -> bool) {
-        fn keep<T>(all: &mut OfWorktrees<T>, env: &str, listed: &impl Fn(&str) -> bool) {
-            if let Some(worktrees) = all.get_mut(env) {
-                worktrees.retain(|worktree, _| listed(worktree));
-            }
-        }
-        keep(&mut self.open, env, &listed);
-        keep(&mut self.ticks, env, &listed);
-        keep(&mut self.recent, env, &listed);
     }
 }
 
@@ -474,6 +387,11 @@ impl Document for UiState {
             Migration {
                 from: 7,
                 // Version 7 remembered no ticks of changed files, and not which files were opened last.
+                apply: Ok,
+            },
+            Migration {
+                from: 8,
+                // Version 8 had no order of the pinned rows, and the palette did not start with what was used last.
                 apply: Ok,
             },
         ],
@@ -853,5 +771,7 @@ impl<D: Document> Store<D> {
 mod compat_tests;
 #[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod last_used_tests;
 #[cfg(test)]
 pub(crate) mod tests;

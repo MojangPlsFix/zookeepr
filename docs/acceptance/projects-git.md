@@ -429,6 +429,13 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** user 2026-12-28; D11
 - **Milestone:** M5
 
+#### AC-PROJ-42 · A removal from the list is undone
+- **Statement:** After `Remove from list` and `Remove project…` the notice says `{name} removed` with `Undo` for 10 s, and the palette has `Undo last removal` until it was used or something else is removed. `project.undo_remove {id}` puts the project back in its place with its id, name, icon, colour, groups and the names and order of its worktrees, or shows the worktree again, and opens the tabs the removal closed as `terminal.reopen` does: an agent with its conversation, a shell in its folder, in their order; one that cannot be opened stays among the closed tabs. The core keeps the last ten removals while it runs: after that it is `project_not_found`, and `conflict` when the folder is in the list again; both are told in the notice. A core without the feature `project.undo_remove` is not asked, and no `Undo` is offered.
+- **Verify:** e2e; interact; unit
+- **Test:** `crates/zookeepr/tests/closed_tabs.rs::a_removed_project_comes_back_with_its_tabs`; `crates/zookeepr-app/tests/ui/undo.rs`; `crates/zookeepr/src/model/workspace_tests.rs`; `crates/zookeepr-app/src/conn/env/ops_tests.rs::what_is_off_the_list_can_be_brought_back`
+- **Source:** DECISIONS "The small things of the panel" (user, 2026-12-29)
+- **Milestone:** M5
+
 ---
 
 ## GIT — git CLI, parsing, refresh
@@ -632,7 +639,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M2
 
 #### AC-GIT-18 · Refresh never mutates the repository
-- **Statement:** Over the whole `git_status.rs` and `git_refresh_e2e.rs` suites, the git subcommands invoked by refresh and listing paths are only `--version`, `rev-parse`, `worktree list`, `for-each-ref`, and `status`, and for the line count of the dirty worktree selected in a focused window (AC-GIT-28) `diff-index`, `diff-files` and `ls-files`, each with `--no-optional-locks` and `core.fsmonitor=false`, the two comparisons with `--no-ext-diff` and `--no-textconv`. These never appear: `fetch`, `gc`, `prune`, `worktree add`, `worktree remove`, `worktree prune`, `branch`, `checkout`, `reset`, `clean`, `stash`, `rev-list --left-right` and `config`.
+- **Statement:** Over the whole `git_status.rs` and `git_refresh_e2e.rs` suites, the git subcommands invoked by refresh and listing paths are only `--version`, `rev-parse`, `worktree list`, `for-each-ref`, and `status`, and for the line counts of dirty worktrees while a window is focused (AC-GIT-28, AC-GIT-34) `diff-index`, `diff-files` and `ls-files`, each with `--no-optional-locks` and `core.fsmonitor=false`, the two comparisons with `--no-ext-diff` and `--no-textconv`. These never appear: `fetch`, `gc`, `prune`, `worktree add`, `worktree remove`, `worktree prune`, `branch`, `checkout`, `reset`, `clean`, `stash`, `rev-list --left-right` and `config`.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/git_refresh_e2e.rs::refresh_runs_read_only_commands`
 - **Source:** D35 (nothing automatic), D34; PLAN §Git command table; DECISIONS "Files and changes" (agent, 2026-12-27)
@@ -702,10 +709,17 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M5
 
 #### AC-GIT-28 · The line count of a status
-- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While that window is visible without the focus a refresh keeps the number and counts nothing. A clean worktree and one not selected have no `lines` and run no command for them. A window that selects the worktree while a refresh of it is under way gets the number all the same. A project whose count took more than 1.5 s keeps the number it got and is not counted again for a pause of 20 times as long (30 s to 10 min); one quick count ends it. Longer than 4 s is no count.
+- **Statement:** The dirty worktree selected in a focused window has `status.lines`: what `changes.list` against the last commit adds up to, staged and not staged together, new files counted within the bounds of that list. The status is published first. While a window is visible without the focus a refresh keeps the numbers and counts nothing. A clean worktree has no `lines` and runs no command for them. (The other worktrees: AC-GIT-34.) A window that selects the worktree while a refresh of it is under way gets the number all the same. A project whose count took more than 1.5 s keeps the number it got and is not counted again for a pause of 20 times as long (30 s to 10 min); one quick count ends it. Longer than 4 s is no count.
 - **Verify:** e2e; unit
 - **Test:** `crates/zookeepr/tests/cli_changes.rs::files_and_changes_of_the_callers_worktree`; `crates/zookeepr/tests/git_lines.rs`; `crates/zookeepr/src/ipc/server/git/lines.rs::tests`
 - **Source:** DECISIONS "Files and changes" (user; agent, 2026-12-27)
+- **Milestone:** M5
+
+#### AC-GIT-34 · The line counts of the other worktrees
+- **Statement:** While a window is focused the dirty worktrees that none has selected get `status.lines` too, of every project of the environment: after the refresh that found them dirty, and those without a number as soon as the window has the focus. One is counted at a time, each at most every 10 s, and git works for them at most a tenth of the time; what changed in the meantime is counted when its time comes. Without a focused window what waits is dropped and nothing is counted; while one is visible a refresh keeps the numbers. The pause of a slow project (AC-GIT-28) holds for them too.
+- **Verify:** e2e; unit
+- **Test:** `crates/zookeepr/tests/git_lines.rs::the_other_worktrees_are_counted_in_their_turn`; `crates/zookeepr/src/ipc/server/git/lines/others.rs::tests`
+- **Source:** DECISIONS "The small things of the panel" (user, 2026-12-29)
 - **Milestone:** M5
 
 #### AC-GIT-29 · Lines of a file into the index and out

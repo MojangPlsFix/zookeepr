@@ -193,6 +193,13 @@ const POINTER_ONLY: &[Path] = &[
         keys: ("ctrl-shift-w", "", ""),
         effect: Effect::Shows("Close a blocked agent?"),
     },
+    // Running it would take the shared core's result away; `panel_signs.rs` runs it on its own.
+    Path {
+        id: "panel.attention.read",
+        scene: "c3-main",
+        keys: ("ctrl-shift-p", "mark everything", ""),
+        effect: Effect::Shows("Mark everything as read"),
+    },
     Path {
         id: "panel.tree.header.add",
         scene: "c3-main",
@@ -415,6 +422,7 @@ macro_rules! path_cases {
 
 path_cases! {
     ac_a11y_06_path_tab_close => "tabs.tab.close",
+    ac_a11y_06_path_mark_read => "panel.attention.read",
     ac_a11y_06_path_header_add => "panel.tree.header.add",
     ac_a11y_06_path_header_filter => "panel.tree.header.filter",
     ac_a11y_06_path_row_add => "panel.tree.row.actions.add.hit",

@@ -1,20 +1,26 @@
-//! The line count of a worktree's status (`+13 −6`, [`GitStatus::lines`]): counted only for the dirty worktree the user
-//! has selected in a focused window and kept while that window is visible, the number `changes.list` against the last commit adds up to. The status is published
-//! first; the count follows on a thread of its own, one per worktree at a time. A project whose count took too long keeps
-//! the number it got and is left alone for a pause ([`retry_after`]), as a slow status scan stops listing untracked files for one.
+//! The line count of a worktree's status (`+13 −6`, [`GitStatus::lines`]), the number `changes.list` against the last commit adds
+//! up to. Counted while a window is focused, kept while one is visible: at once for the dirty worktree the user has selected in it, and
+//! for the other dirty ones one after another in what [`Others`] leaves them of a core. The status is published first; the
+//! count follows on a thread of its own, one per worktree at a time. A project whose count took too long keeps the number it got and is
+//! left alone for a pause ([`retry_after`]), as a slow status scan stops listing untracked files for one.
+
+mod others;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::ids::WorktreeId;
-use zookeepr_proto::model::{GitStatus, LineCount, ProjectKind};
+use zookeepr_proto::model::{GitStatus, LineCount, ProjectKind, worktree_id};
 
 use super::{Git, Shared, lock};
 use crate::changes;
+use crate::git::Runner;
 use crate::git::refresh::{SLOW_STATUS, retry_after};
 use crate::git::view::View;
+use crate::ipc::clock::DaemonClock;
+use others::{Next, Others};
 
 /// No git of a count runs past this.
 const LIMIT: Duration = Duration::from_secs(4);
@@ -30,7 +36,82 @@ pub(super) struct Counting {
     running: HashMap<String, bool>,
     /// By project root: until when, in ms of the core's clock, it is not counted, after a count of it took too long.
     slow: HashMap<String, u64>,
+    others: Others,
     stopped: bool,
+}
+
+/// A worktree to count: of the project at `root`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Dirty {
+    pub(super) root: String,
+    pub(super) id: WorktreeId,
+    pub(super) path: String,
+}
+
+/// What a counting thread works with.
+struct Counter {
+    run: Runner,
+    clock: Arc<DaemonClock>,
+    counting: Arc<Mutex<Counting>>,
+    shared: Weak<Shared>,
+}
+
+impl Counter {
+    /// Counts `of`, once more for what came meanwhile; returns how long git worked. Not begun when it is counted already
+    /// or its project is a slow one.
+    fn count(&self, of: &Dirty) -> Duration {
+        let mut worked = Duration::ZERO;
+        loop {
+            let started = self.clock.mono_ms();
+            let view = View {
+                run: &*self.run,
+                root: &of.path,
+                until: Instant::now() + LIMIT,
+            };
+            let lines = changes::total(&view)
+                .inspect_err(|err| tracing::debug!(worktree = %of.path, error = %err.message, "cannot count lines"))
+                .ok()
+                .flatten();
+            let now = self.clock.mono_ms();
+            let took = Duration::from_millis(now.saturating_sub(started));
+            worked += took;
+            lock(&self.counting).ended(&of.root, took, now);
+            if let Some(shared) = self.shared.upgrade() {
+                shared.git.set_lines(&shared, &of.id, lines);
+            }
+            if !lock(&self.counting).again(&of.root, &of.path, self.clock.mono_ms()) {
+                return worked;
+            }
+        }
+    }
+
+    /// Counts the waiting ones until none is left or no window is focused.
+    fn count_others(&self) {
+        loop {
+            let focused = |shared: Arc<Shared>| shared.hub.any_view(|view| view.visible && view.focused);
+            let watched = self.shared.upgrade().is_some_and(focused);
+            let now = self.clock.mono_ms();
+            let next = {
+                let mut counting = lock(&self.counting);
+                let watched = watched && !counting.stopped;
+                let next = counting.others.next(watched, now);
+                match next {
+                    Next::Count(of) if !counting.begin(&of.root, &of.path, now) => continue,
+                    next => next,
+                }
+            };
+            match next {
+                Next::Count(of) => {
+                    let worked = self.count(&of);
+                    lock(&self.counting)
+                        .others
+                        .counted(&of.path, worked, self.clock.mono_ms());
+                }
+                Next::Wait(time) => thread::sleep(time),
+                Next::Done => return,
+            }
+        }
+    }
 }
 
 impl Counting {
@@ -88,42 +169,54 @@ pub(super) fn changed(status: &GitStatus) -> bool {
 }
 
 impl Git {
-    /// Counts the worktree `id` at `path` of the project at `root` in the background and puts the number into its status.
-    pub(super) fn count_lines(&self, root: &str, id: WorktreeId, path: String) {
-        let Some(weak) = self.shared.get().cloned() else { return };
-        let Some(clock) = weak.upgrade().map(|shared| Arc::clone(&shared.clock)) else {
-            return;
-        };
-        if !lock(&self.counting).begin(root, &path, clock.mono_ms()) {
+    fn counter(&self) -> Option<Counter> {
+        let shared = self.shared.get()?.clone();
+        Some(Counter {
+            run: self.runner(),
+            clock: Arc::clone(&shared.upgrade()?.clock),
+            counting: Arc::clone(&self.counting),
+            shared,
+        })
+    }
+
+    /// Counts a selected worktree in the background and puts the number into its status.
+    fn count_lines(&self, of: Dirty) {
+        let Some(counter) = self.counter() else { return };
+        if !lock(&self.counting).begin(&of.root, &of.path, counter.clock.mono_ms()) {
             return;
         }
-        let (run, counting, root) = (self.runner(), Arc::clone(&self.counting), root.to_owned());
-        let at = path.clone();
-        let spawned = thread::Builder::new().name("git-lines".into()).spawn(move || {
-            loop {
-                let started = clock.mono_ms();
-                let view = View {
-                    run: &*run,
-                    root: &at,
-                    until: Instant::now() + LIMIT,
-                };
-                let lines = changes::total(&view)
-                    .inspect_err(|err| tracing::debug!(worktree = %at, error = %err.message, "cannot count lines"))
-                    .ok()
-                    .flatten();
-                let now = clock.mono_ms();
-                lock(&counting).ended(&root, Duration::from_millis(now.saturating_sub(started)), now);
-                if let Some(shared) = weak.upgrade() {
-                    shared.git.set_lines(&shared, &id, lines);
-                }
-                if !lock(&counting).again(&root, &at, clock.mono_ms()) {
-                    return;
-                }
-            }
-        });
+        let path = of.path.clone();
+        let spawned = thread::Builder::new()
+            .name("git-lines".into())
+            .spawn(move || counter.count(&of));
         if let Err(err) = spawned {
             tracing::warn!(%err, "cannot start counting lines");
             lock(&self.counting).running.remove(&path);
+        }
+    }
+
+    /// Counts the dirty worktrees `of` in the background: those selected in a focused window now, the others in their turn.
+    pub(super) fn count(&self, shared: &Shared, of: Vec<Dirty>) {
+        let selected = shared.hub.focused_worktrees();
+        let mut waiting = false;
+        for dirty in of {
+            if selected.contains(&dirty.id) {
+                self.count_lines(dirty);
+            } else {
+                waiting = true;
+                lock(&self.counting).others.add(dirty);
+            }
+        }
+        if !waiting || !lock(&self.counting).others.start() {
+            return;
+        }
+        let Some(counter) = self.counter() else { return };
+        let spawned = thread::Builder::new()
+            .name("git-lines-others".into())
+            .spawn(move || counter.count_others());
+        if let Err(err) = spawned {
+            tracing::warn!(%err, "cannot start counting lines");
+            lock(&self.counting).others.stop();
         }
     }
 
@@ -140,35 +233,33 @@ impl Git {
         }
     }
 
-    /// Counts the selected worktrees that are dirty and have no count yet: the user chose another one, which no refresh
-    /// follows by itself.
-    pub(super) fn count_selected(&self, shared: &Shared) {
-        let selected = shared.hub.focused_worktrees();
-        let wanted: Vec<(String, WorktreeId, String)> = {
+    /// Counts the dirty worktrees that have no count yet, once a window is focused: the user came back or chose another one, which no
+    /// refresh follows by itself.
+    pub(super) fn count_missing(&self, shared: &Shared) {
+        if !shared.hub.any_view(|view| view.visible && view.focused) {
+            return;
+        }
+        let missing: Vec<Dirty> = {
             let guard = shared.projects.lock();
             let Some(model) = guard.as_ref() else { return };
             let workspace = model.workspace();
-            selected
-                .into_iter()
-                .filter(|id| {
-                    model
-                        .workspace()
-                        .worktree_status(id.as_str())
-                        .is_some_and(|status| dirty(status) && status.lines.is_none())
+            let of_git = workspace.projects.iter().filter(|p| p.kind == ProjectKind::Git);
+            let shown = of_git.flat_map(|project| {
+                let shown = project.worktrees.iter().filter(|worktree| !worktree.hidden);
+                shown.map(move |worktree| Dirty {
+                    root: project.root.as_str().to_owned(),
+                    id: worktree_id(&workspace.env, &worktree.path),
+                    path: worktree.path.as_str().to_owned(),
                 })
-                .filter_map(|id| {
-                    let (project, worktree) = workspace.resolve_worktree(id.as_str()).ok()?;
-                    let project = &workspace.projects[project];
-                    (project.kind == ProjectKind::Git).then(|| {
-                        let path = project.worktrees[worktree].path.as_str().to_owned();
-                        (project.root.as_str().to_owned(), id, path)
-                    })
+            });
+            shown
+                .filter(|of| {
+                    let status = workspace.worktree_status(of.id.as_str());
+                    status.is_some_and(|status| dirty(status) && status.lines.is_none())
                 })
                 .collect()
         };
-        for (root, id, path) in wanted {
-            self.count_lines(&root, id, path);
-        }
+        self.count(shared, missing);
     }
 }
 

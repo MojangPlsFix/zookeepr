@@ -20,14 +20,14 @@ use zookeepr_proto::terminal::{
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{
-    FS_COMPLETE, GROUP_CREATE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME, PROJECT_UPDATE,
-    WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME, WORKTREE_UPDATE,
+    FS_COMPLETE, GROUP_CREATE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME,
+    PROJECT_UNDO_REMOVE, PROJECT_UPDATE, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME, WORKTREE_UPDATE,
 };
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
 use super::harnesses::HarnessCall;
 use super::{Pending, Update};
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::setup::SetupCall;
 
 /// What the user could not do when `method`, whose answer nothing else waits for, fails; `None` for one the app sends
@@ -94,6 +94,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::WorktreeCreate { .. } => WORKTREE_CREATE,
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
+        Pending::UndoRemove { .. } => PROJECT_UNDO_REMOVE,
         Pending::Hide { .. } => WORKTREE_HIDE,
         Pending::CoreStatus | Pending::StopReady => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,

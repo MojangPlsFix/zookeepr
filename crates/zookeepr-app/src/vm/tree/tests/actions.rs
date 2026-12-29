@@ -87,6 +87,8 @@ fn row_actions_by_kind() {
             "worktree.rename",
             "worktree.move",
             "worktree.reveal",
+            "worktree.copy_path",
+            "worktree.copy_branch",
             "worktree.move_up",
             "worktree.move_down",
             "worktree.remove"

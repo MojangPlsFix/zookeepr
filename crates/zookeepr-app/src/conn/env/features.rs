@@ -110,6 +110,16 @@ impl EnvConn {
         )
     }
 
+    /// `terminal.update {id, seen}`: the agent's result counts as looked at, as when its tab is shown. False without a live
+    /// connection.
+    pub fn mark_read(&mut self, terminal: &str) -> bool {
+        self.live_request(
+            TERMINAL_UPDATE,
+            json!({ "id": terminal, "seen": true }),
+            Pending::Fire(TERMINAL_UPDATE),
+        )
+    }
+
     /// Whether the core keeps pins: an older one would drop the wish in silence.
     pub fn pins(&self) -> bool {
         self.has_feature(TERMINAL_PIN)

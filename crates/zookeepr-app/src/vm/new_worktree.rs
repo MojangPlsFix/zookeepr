@@ -182,7 +182,7 @@ fn branch_item(branch: &Branch, key: &str) -> PaletteItem {
             item.second(text, vec![mono]).end(OPEN_WORKTREE)
         }
         (Some(Checkout { path: None, .. }), _) => item.end(OPEN_WORKTREE),
-        (None, Some(end)) => item.end(end.clone()),
+        (None, Some(end)) => item.counted_end(end.clone()),
         (None, None) => item,
     }
 }
@@ -239,7 +239,7 @@ pub fn name_items(source: &Source, query: &str) -> Vec<PaletteItem> {
 /// `item` to start a new branch from `branch`: one that is far behind says so, whatever else stands at the end.
 fn old_item(branch: &Branch, item: PaletteItem) -> PaletteItem {
     match &branch.behind {
-        Some((count, of)) if *count >= old_branch::FAR => item.end(old_branch::told(*count, of)),
+        Some((count, of)) if *count >= old_branch::FAR => item.counted_end(old_branch::told(*count, of)),
         _ => item,
     }
 }

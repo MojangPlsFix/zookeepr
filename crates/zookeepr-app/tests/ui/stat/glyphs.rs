@@ -198,10 +198,15 @@ fn ac_stat_03_only_the_glyph_carries_colour() {
                 let glyphs = glyph_ids(&shot);
                 assert!(!glyphs.is_empty(), "{scenario}: no status glyph");
                 // Hued by design: the status glyphs, a swatch-tinted project or group icon (AC-TREE-08; its glyph
-                // overhangs its box by a pixel), a collapsed project's blocked count (AC-TREE-21) and the changed lines
-                // in the strip.
+                // overhangs its box by a pixel), a collapsed project's blocked count (AC-TREE-21), the changed lines in
+                // the strip and git's counters (AC-TREE-28, AC-TREE-30).
                 let mut exempt: Vec<_> = glyphs.iter().map(|id| shot.device_rect(shot.bounds_of(id))).collect();
-                for prefix in ["panel.tree.row.icon:", "panel.tree.row.count:", "tabs.files"] {
+                for prefix in [
+                    "panel.tree.row.icon:",
+                    "panel.tree.row.count:",
+                    "panel.tree.row.git:",
+                    "tabs.files",
+                ] {
                     exempt.extend(
                         shot.ids_matching(prefix)
                             .iter()

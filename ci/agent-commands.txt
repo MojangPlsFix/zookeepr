@@ -24,15 +24,19 @@ worktree.rename = worktree rename
 worktree.move = worktree move
 worktree.remove = worktree remove
 worktree.reveal - opens the user's file manager
+worktree.copy_path - the user's clipboard: `worktree list` has the path
+worktree.copy_branch - as worktree.copy_path
 project.add = project add
 project.rename = project rename
 project.remove = project remove
+project.undo_remove - the user's own slip: `project add`, or `worktree create` of the same branch, lists it again
 group.create = group create
 group.rename = group rename
 group.remove = group remove
 session.goto - an agent finds a session with `agent list`, `terminal list` and `worktree list`
 agent.next_blocked = agent list
 agent.mark_unread - what the user has read is his
+agents.mark_read - what the user has read is his
 panel.search - the user's view
 sidebar.focus - the user's view
 agents.focus - the user's view
@@ -85,6 +89,7 @@ scroll.prompt_next - the user's view
 zoom.in - the user's view
 zoom.out - the user's view
 zoom.reset - the user's view
+window.full_screen - the user's view
 server.add = env add
 distro.add - the user alone puts zookeepr into a distro; `env list` shows those he has not added
 server.connect = env connect

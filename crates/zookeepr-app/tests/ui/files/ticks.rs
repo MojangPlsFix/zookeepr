@@ -138,13 +138,18 @@ fn a_file_is_dragged_into_the_terminal() {
     assert_eq!(repo.app.screen(), before, "over the strip");
     assert!(!repo.app.read(|r, _| r.files_page_shown()), "a drag is no click");
     drag(&mut repo, &row, terminal);
-    let quoted = format!("'{}/it'\\''s $HOME.txt'", repo.dir.display());
+    // As the shell in front reads it: PowerShell doubles the quote.
+    let quoted = if cfg!(windows) {
+        format!(r"'{}\it''s $HOME.txt'", repo.dir.display())
+    } else {
+        format!(r"'{}/it'\''s $HOME.txt'", repo.dir.display())
+    };
     let flat = |app: &mut App| app.screen().unwrap_or_default().replace('\n', "");
     repo.app
         .wait("the path", |a| flat(a).contains(&format!("cat {quoted}")));
-    repo.app.driver.type_text("| wc -l").keys("enter");
-    repo.app.wait("the answer", |a| {
-        a.screen().is_some_and(|s| s.lines().any(|line| line.trim() == "1"))
+    repo.app.driver.keys("enter");
+    repo.app.wait("what the file says", |a| {
+        a.screen().is_some_and(|s| s.lines().any(|line| line.trim() == "x"))
     });
 
     drag(&mut repo, "files.tree.row:src", terminal);

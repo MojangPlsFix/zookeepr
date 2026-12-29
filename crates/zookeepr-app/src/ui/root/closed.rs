@@ -6,8 +6,8 @@ use zookeepr_proto::ids::TerminalId;
 
 use super::RootView;
 use crate::vm::closed_tabs;
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::palette::{Mode, Palette};
-use crate::vm::remove::{Notice, NoticeKind};
 
 impl RootView {
     /// Asks the selected environment's core to open the closed tab `id` again, the last closed one without, behind a

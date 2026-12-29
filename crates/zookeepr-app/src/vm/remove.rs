@@ -22,6 +22,7 @@ use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::worktree::{BranchKept, WorktreeRemoved};
 
 use crate::vm::close::{Action, Alternate, Choice, Dialog, TITLE_BLOCKED, TITLE_RUNNING, TITLE_WORKING};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::status::counts_blocked;
 use crate::vm::tabs::{Harness, TabStatus};
 
@@ -233,50 +234,6 @@ pub fn project_dialog(id: &str, name: &str, tabs: usize) -> Dialog {
     }
 }
 
-/// How the notice reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoticeKind {
-    /// A create or remove runs.
-    Progress,
-    /// A success that asks nothing of the user: it goes by itself after `vm::setup::SUMMARY_MS`.
-    Done,
-    /// A result to read.
-    Info,
-    /// A refusal or failure (the error glyph).
-    Error,
-}
-
-/// The one-line notice above the terminal (`term.notice`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Notice {
-    pub kind: NoticeKind,
-    pub text: String,
-    /// A directory to open in the file manager.
-    pub reveal: Option<String>,
-}
-
-impl Notice {
-    pub(crate) fn new(kind: NoticeKind, text: String) -> Self {
-        Notice {
-            kind,
-            text,
-            reveal: None,
-        }
-    }
-
-    /// The bar's actions: the file manager when there is a folder, then dismiss (none while in progress).
-    pub fn actions(&self, host: HostOs) -> Vec<&'static str> {
-        let mut actions = Vec::new();
-        if self.reveal.is_some() {
-            actions.push(host.reveal_label());
-        }
-        if self.kind != NoticeKind::Progress {
-            actions.push(DISMISS);
-        }
-        actions
-    }
-}
-
 /// `copy.notice_creating`.
 pub fn creating(branch: &str) -> Notice {
     Notice::new(NoticeKind::Progress, format!("Creating {branch}…"))
@@ -367,9 +324,8 @@ pub fn on_removed(request: &RemoveWorktree, removed: &WorktreeRemoved) -> Option
         });
     }
     (!parts.is_empty()).then(|| Notice {
-        kind: NoticeKind::Info,
-        text: parts.join(" "),
         reveal: removed.leftover_path.as_ref().map(|p| p.as_str().to_owned()),
+        ..Notice::new(NoticeKind::Info, parts.join(" "))
     })
 }
 
@@ -764,9 +720,8 @@ mod tests {
         assert!(removing("x").actions(HostOs::Linux).is_empty());
         assert_eq!(create_failed("x", "y").actions(HostOs::Linux), ["Dismiss"]);
         let leftover = Notice {
-            kind: NoticeKind::Info,
-            text: String::new(),
             reveal: Some("/x".into()),
+            ..Notice::new(NoticeKind::Info, String::new())
         };
         assert_eq!(leftover.actions(HostOs::Windows), ["Open in Explorer", "Dismiss"]);
         assert_eq!(leftover.actions(HostOs::Linux), ["Open folder", "Dismiss"]);

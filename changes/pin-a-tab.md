@@ -1,1 +1,1 @@
-New: Right-click a tab or its row in Agents to pin it: it stays on top of the list, also after a restart.
+New: Right-click a tab to pin it: it stands under Pinned on top of the panel, agent or terminal, in the order you drag it to.

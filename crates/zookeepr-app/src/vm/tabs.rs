@@ -83,12 +83,14 @@ pub enum Chrome {
     LinuxClient,
     /// Linux with server-side decorations: the compositor's titlebar; the strip draws no caption buttons.
     LinuxServer,
+    /// Full screen, on any system: there is nothing to move, and no caption button (AC-KEY-19).
+    FullScreen,
 }
 
 impl Chrome {
     /// Whether the strip carries `tabs.ctl:min|max|close` and a drag gap (AC-TABS-07, AC-TABS-08).
     pub const fn caption_buttons(self) -> bool {
-        !matches!(self, Chrome::LinuxServer)
+        matches!(self, Chrome::Windows | Chrome::LinuxClient)
     }
 
     /// Whether the app itself moves, maximizes and minimizes the window from the caption (Linux CSD). On

@@ -16,6 +16,7 @@ use zookeepr_proto::statefile::StateFile;
 use super::closed;
 use super::names::{unique_name, validate_name};
 use super::path::{PathStyle, base_name, dedupe_key, normalize, resolve};
+use super::removed::Removed;
 use super::worktrees::{Facts, GitRoot};
 
 /// The `workspace.json` schema version this build reads and writes. Version 2 (M2.D1) adds git projects and pins
@@ -44,6 +45,9 @@ pub struct Workspace {
     /// Git facts per worktree path from the last listing and status scan; runtime only (D31: always re-read).
     #[serde(skip, default)]
     pub(super) facts: BTreeMap<EnvPath, Facts>,
+    /// What was removed lately, the last one last; runtime only.
+    #[serde(skip, default)]
+    pub(super) removed: Vec<Removed>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -99,6 +103,7 @@ impl Workspace {
             windows_host,
             home: String::new(),
             facts: BTreeMap::new(),
+            removed: Vec::new(),
         }
     }
 
@@ -355,14 +360,16 @@ impl Workspace {
         for worktree in &self.projects[at].worktrees {
             crate::term::control::removal_set(&self.terminals, &worktree.path, force)?;
         }
-        let gone = self.projects.remove(at);
-        let owned: Vec<&EnvPath> = gone.worktrees.iter().map(|w| &w.path).collect();
+        let worktrees = &self.projects[at].worktrees;
         let terminals_closed: Vec<TermId> = self
             .terminals
             .iter()
-            .filter(|t| owned.contains(&&t.worktree))
+            .filter(|t| worktrees.iter().any(|w| w.path == t.worktree))
             .map(|t| t.id.clone())
             .collect();
+        self.keep_project(at, &terminals_closed);
+        let gone = self.projects.remove(at);
+        let owned: Vec<&EnvPath> = gone.worktrees.iter().map(|w| &w.path).collect();
         self.terminals.retain(|t| !terminals_closed.contains(&t.id));
         let mut events: Vec<ProjectEvent> = owned
             .iter()
@@ -393,7 +400,7 @@ impl Workspace {
     }
 
     /// Makes `order` the dense index again; one `upsert` per project whose value changed.
-    fn renumber(&mut self) -> Vec<ProjectEvent> {
+    pub(super) fn renumber(&mut self) -> Vec<ProjectEvent> {
         let mut changed = Vec::new();
         for (index, project) in self.projects.iter_mut().enumerate() {
             let order = u32::try_from(index).unwrap_or(u32::MAX);

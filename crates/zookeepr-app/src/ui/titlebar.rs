@@ -62,9 +62,12 @@ struct GrantedChrome(Chrome);
 #[cfg(not(windows))]
 impl gpui::Global for GrantedChrome {}
 
-/// Who draws the frame of `window` now: on Linux whatever the compositor granted, re-read every frame since
+/// Who draws the frame of `window` now: nobody in full screen, else on Linux whatever the compositor granted, re-read every frame since
 /// it can change at runtime.
 pub fn chrome(window: &Window, cx: &App) -> Chrome {
+    if window.is_fullscreen() {
+        return Chrome::FullScreen;
+    }
     #[cfg(windows)]
     {
         let _ = (window, cx);

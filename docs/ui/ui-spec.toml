@@ -77,8 +77,8 @@ added_word = "#1b4a2f"      # agent: the words in it that changed
 removed_word = "#5a2027"
 moved = "#141a2c"           # agent: a line that stands elsewhere now
 moved_number = "#8696bb"
-plus = "#65de9a"            # numbers and signs beside added lines, A, +n
-minus = "#ff727c"           # the same of removed ones, D, −n
+plus = "#65de9a"            # numbers and signs beside added lines, A, +n; ↑n (user 2026-12-29, AC-TREE-30)
+minus = "#ff727c"           # the same of removed ones, D, −n; ↓n, "n behind" (user 2026-12-29, AC-TREE-30)
 changed = "#ffc044"         # M, R
 keyword = "#c89aff"
 string = "#65de9a"
@@ -216,6 +216,7 @@ section_header_gap = 4      # c3:65 (title to count)
 section_gap = 12            # R12 "separated by 12 px of space"; c3:66
 agents_padding_top = 4      # c3:89
 agents_padding_bottom = 8   # c3:89
+agent_words_line = 16       # agent, 2026-12-29: the last words of an agent under its name, starting below its icon (AC-PANEL-62)
 
 [metrics.files]
 # The sidebar "Files and changes" and the page of its tab (user 2026-12-27; the draft's lengths, sizes set by the agent).
@@ -528,7 +529,7 @@ tab_active = { size = 13, weight = 400, family = "ui", color = "fg_strong" }    
 tab_inactive = { size = 13, weight = 400, family = "ui", color = "muted" }                       # R7; c3:96
 time = { size = 12, weight = 400, family = "ui", color = "muted", tabular = true }               # R0; c3:91
 branch = { size = 12, weight = 400, family = "mono", color = "muted" }                           # R0, R8; c3:80
-git_counters = { size = 12, weight = 400, family = "mono", color = "muted" }                     # R8; c3:81
+git_counters = { size = 12, weight = 400, family = "mono", color = "muted" }                     # R8; c3:81; the ↑ and ↓ in it have colors.code.plus and minus (user 2026-12-29)
 path = { size = 12, weight = 400, family = "mono", color = "muted" }                             # R0; f3:281
 palette_query = { size = 15, weight = 400, family = "ui", color = "fg_strong", line_height = 20 } # R0, R14; f3:70
 palette_path = { size = 15, weight = 400, family = "ui", color = "muted" }                       # R14; f3:71
@@ -614,7 +615,7 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "scroll.prompt_next" = "none"
 "project.add" = "none"               # palette only
 "tab.rename" = "none"                # palette only (AC-TABS-23)
-"agent.next_blocked" = "none"        # palette only (M3.U7): the next blocked agent, oldest first
+"agent.next_blocked" = "Ctrl+Shift+J"  # user 2026-12-29: the next agent that needs the user, finished ones too (AC-KEY-18); none before
 "tab.move_left" = "none"             # palette only; also drag in the strip (AC-TABS-24)
 "tab.move_right" = "none"
 "config.reload" = "none"             # palette only (AC-STATE-26)
@@ -622,6 +623,7 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "zoom.in" = ["Ctrl+=", "Ctrl++"]     # D29 exception (user decision 2026-12-14); Ctrl++ is Ctrl+Shift+= as GPUI reports it
 "zoom.out" = "Ctrl+-"                # D29 exception; rebind or "none" when a program needs Ctrl+- (Ctrl+Shift+- stays the terminal's)
 "zoom.reset" = "Ctrl+0"              # D29 exception
+"window.full_screen" = "F11"         # D29 exception (user decision 2026-12-29); "none" gives F11 to the programs
 
 [keys.list]
 # Keys inside a focused list (tree, agents, palette, pickers); PLAN §Keybindings sidebar.focus notes.
@@ -642,7 +644,7 @@ confirm_default = "Cancel"           # R13 "Cancel (focused by default)"
 
 [keys.rules]
 global_patterns = ["Ctrl+Shift+*", "Ctrl+Tab", "Ctrl+Shift+Tab"]   # D29
-global_exceptions = ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0", "Ctrl+V"]   # D29 zoom exception (user decision 2026-12-14) and Ctrl+V paste (user decision 2026-12-18): global although forbidden_global matches some
+global_exceptions = ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0", "Ctrl+V", "F11"]   # D29 zoom exception (user decision 2026-12-14), Ctrl+V paste (user decision 2026-12-18) and full screen (user decision 2026-12-29): global although forbidden_global matches some
 forbidden_global = ["Ctrl+<letter>", "Ctrl+<digit>", "Alt+<letter>", "Alt+<digit>", "Escape", "Shift+Tab", "F1-F24", "Ctrl+Shift+-"]  # D29; PLAN §Keybindings
 known_collisions = { pi_linux = ["Ctrl+Shift+P", "Ctrl+Shift+O"], legacy_nul = ["Ctrl+Shift+2"] }  # D29, D30b; PLAN §Keybindings
 dispatch_order = ["palette", "global", "focused_list", "terminal"]  # PLAN §Palette and action registry
@@ -660,6 +662,8 @@ tab_max_width = 200              # R7; PLAN §Tab strip
 tab_title_max_chars = 40         # PLAN §Tab strip "sanitized OSC title … ≤ 40 chars"
 tab_tooltip_title_max_chars = 200  # user 2026-12-22: the tab tooltip shows the longer title (AC-TABS-28)
 attention_max_rows = 2           # M3.U2 "at most 2 visible rows plus a +N entry"
+pinned_max_rows = 6              # agent, 2026-12-29: more pinned rows scroll (AC-PANEL-59)
+palette_last_used = 5            # agent, 2026-12-29: actions under "Last used" (AC-PAL-28)
 agents_max_height_fraction = 0.40  # M3.U1 "40 % height cap + scroll"
 projects_min_visible_rows = 3    # approved by the user 2026-12-14: M3.U2 minimum PROJECTS area under the default caps; once a splitter stored a cap Projects gives down to its header (user 2026-12-17)
 section_min_rows = 1             # user 2026-12-14: Attention and Agents are never dragged below their header plus this many rows (AC-PANEL-42)
@@ -783,7 +787,7 @@ chevron_left = "eab5"    # back to icons; c3:439
 close = "ea76"           # tab ×, toast ×; c3:393; f3:211
 add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
 more = "ea7c"            # codicon ellipsis: R2's row action `⋯` on worktree rows (user, 2026-12-16)
-pinned = "eba0"          # agent, 2026-12-29: codicon pinned, at the end of a pinned Agents row (AC-PANEL-59)
+pinned = "eba0"          # agent, 2026-12-29: codicon pinned, at the end of a row of Pinned (AC-PANEL-59)
 minimize = "eaba"        # PLAN chrome-minimize; c3:399
 maximize = "eab9"        # chrome-maximize; c3:399
 window_close = "eab8"    # chrome-close; c3:399
@@ -796,6 +800,7 @@ disconnected = "ead0"    # PLAN §States banner glyph (U+EAD0)
 folder = "f0256"         # md-folder: the default project/group icon (default_project_icon) as an asset
 loading = "eb19"         # status.working.glyph (spinning); its asset puts the ring centre on the box centre (Icon::flip)
 check = "eab2"           # status.done.glyph; checked option (close confirm); installed skill
+check_all = "ebb1"       # agent, 2026-12-29: codicon check-all, "Mark everything as read" at the Attention header (AC-PANEL-61)
 circle = "ebb5"          # status.idle.glyph
 error = "ea87"           # status.error.glyph
 update = "ebff"          # skill with an update available; the rail's update button (AC-RAIL-24)
@@ -832,6 +837,7 @@ search_placeholder = "Search everything"       # R5; user 2026-12-22: the panel'
 search_end_project = "Project"                 # accepted default (2026-12-22): end text of a search row that is a project
 search_end_worktree = "Worktree"               # accepted default (2026-12-22): the same for a worktree
 branch_placeholder = "Branch name"             # R5; DESIGN-NOTES flows-v2 fix 1a
+section_pinned = "Pinned"                      # user 2026-12-29: on top of the panel, only while something is pinned (AC-PANEL-59)
 section_attention = "Attention"                # R9; c3:324
 section_projects = "Projects"                  # R9; c3:332
 section_agents = "Agents"                      # R9; c3:336
@@ -984,6 +990,9 @@ notice_creating = "Creating {branch}…"                 # PROPOSED: term.notice
 notice_deleting = "Deleting {worktree}…"               # PROPOSED: term.notice while worktree.remove runs
 notice_create_failed = "Could not create {branch}: {message}"   # PROPOSED
 notice_remove_failed = "Could not remove {name}: {message}"     # PROPOSED: worktree or project refusal (timeout, caller_inside, …)
+notice_off_list = "{name} removed"                      # user 2026-12-29: a project or worktree taken off the list, for 10 s, with notice_undo (AC-PROJ-42)
+notice_undo = "Undo"
+notice_undo_failed = "Could not bring {name} back: {message}"   # agent, 2026-12-29
 notice_main_refused = "{worktree} is the main checkout and stays."   # PROPOSED: is_main_worktree
 notice_locked_refused = "{worktree} is locked and stays."            # PROPOSED: locked_worktree
 notice_leftover = "{path} was left behind."            # PROPOSED: leftover_path, with the reveal action
@@ -1020,6 +1029,7 @@ create_branch_from_row = "Create branch {name} from…"    # f3:282
 group_local = "Local branches"                 # R14; f3:283
 group_remote = "Remote branches"               # R14; f3:285
 group_actions = "Actions"                      # f3:267
+group_last_used = "Last used"                  # user 2026-12-29: on top of the palette until something is typed (AC-PAL-28)
 group_worktrees = "Worktrees"                  # f3:275
 open_worktree_end = "Open worktree"            # f3:284, f3:301
 harness_names = ["Shell", "Claude Code", "Codex", "omp", "Pi", "OpenCode"]   # new-tab chooser order, approved by the user 2026-12-14 (PLAN §Tab strip), OpenCode added at its end (user 2026-12-25; the place: agent); only programs on PATH are listed. f3:291-295's order belonged to the superseded f3-new-worktree-agent step
@@ -1061,6 +1071,12 @@ action_agent_skills = "Manage agents"          # user 2026-12-22 (D47): palette 
 action_set_up_all_agents = "Set up all agents"  # user 2026-12-22: palette action agents.install_all (AC-PANEL-51), no chord
 action_mark_unread = "Mark as unread"          # user 2026-12-22: palette action agent.mark_unread (AC-PANEL-47), no chord
 action_pin_tab = ["Pin tab", "Unpin tab"]      # agent, 2026-12-29: tab.pin in the menu of a tab and the palette (AC-TABS-34), no chord
+action_undo_removal = "Undo last removal"      # agent, 2026-12-29: project.undo_remove, no chord (AC-PROJ-42)
+action_mark_read = "Mark everything as read"   # user 2026-12-29: palette action agents.mark_read and the button at the Attention header (AC-PANEL-61), no chord
+action_next_waiting = "Next agent that needs you"      # user 2026-12-29: agent.next_blocked, Ctrl+Shift+J (AC-KEY-18)
+action_full_screen = ["Enter full screen", "Leave full screen"]  # user 2026-12-29: window.full_screen, F11 (AC-KEY-19)
+action_copy_path = "Copy path of worktree"     # user 2026-12-29: worktree.copy_path, no chord (AC-TREE-29)
+action_copy_branch = "Copy branch of worktree"  # user 2026-12-29: worktree.copy_branch, no chord (AC-TREE-29)
 tabs_more = ["{n} more tab to the {side}", "{n} more tabs to the {side}"]      # agent, 2026-12-29: tooltip and accessible name of the number at an edge of the strip; ` · Blocked: <title>` follows when one of them asks (AC-TABS-35)
 action_open_settings = "Open settings"         # agent, 2026-12-22: palette action settings.open (AC-CONFIG-07)
 settings_title = "Settings"                    # agent, 2026-12-22: heading of the settings page

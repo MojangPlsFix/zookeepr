@@ -641,14 +641,14 @@ impl RootView {
         true
     }
 
-    /// `agent.next_blocked`: shows the next blocked agent of any connected environment, oldest first.
-    pub(super) fn next_blocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `agent.next_blocked`: shows the next agent of any connected environment that needs the user, in Attention's order.
+    pub(super) fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.sessions_now(cx);
         let current = self
             .session
             .as_ref()
             .and_then(|s| Some((s.env().spec.id.as_str(), s.active.as_deref()?)));
-        let target = crate::vm::agents::next_blocked(&all, current).map(Target::of);
+        let target = crate::vm::agents::next_waiting(&all, current).map(Target::of);
         if let Some(target) = target {
             self.open_session(target, window, cx);
         }

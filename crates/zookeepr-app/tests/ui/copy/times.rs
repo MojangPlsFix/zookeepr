@@ -174,7 +174,13 @@ fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
             .map(age_of);
             let shot = Scenario::new("c3-main").render();
             let dump = shot.text();
-            assert_eq!(ages(dump), listed, "c3-main Agents list: {:?}", dump.flow());
+            // The two that wait are shaped with Attention, before the list: the order of the rows is AC-PANEL-24's.
+            let sorted = |mut times: Vec<String>| {
+                times.sort();
+                times
+            };
+            let shown = sorted(ages(dump));
+            assert_eq!(shown, sorted(listed.to_vec()), "c3-main Agents list: {:?}", dump.flow());
 
             // f3-go-to-session: the rows the query `plan` leaves, titles first, each most recent first.
             let (sessions, now) = fixture_sessions("base-f3");

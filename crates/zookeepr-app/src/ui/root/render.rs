@@ -408,9 +408,10 @@ impl RootView {
             }
             None => self.project_list(search, cx),
         };
-        // Without projects the panel shows only its empty state (no Attention or Agents).
+        // Without projects the panel shows only its empty state (no Attention or Agents) below what is pinned elsewhere.
         if self.projects.read(cx).tree().count().is_none() {
-            return body;
+            let column = div().w_full().flex_1().min_h_0().flex().flex_col();
+            return column.child(self.lists.pinned.clone()).child(body).into_any_element();
         }
         // The sections never shrink below their minimums: past that the panel scrolls (AC-PANEL-28).
         let filter = self.filter_height(window, cx);
@@ -422,6 +423,7 @@ impl RootView {
                     .min_h(px(filter + layout.min_body))
                     .flex()
                     .flex_col()
+                    .child(self.lists.pinned.clone())
                     .child(body)
                     .child(self.lists.agents.clone()),
             ),

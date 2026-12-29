@@ -11,7 +11,8 @@ use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE};
 
 use super::*;
 use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
-use crate::vm::remove::{HideWorktree, NoticeKind};
+use crate::vm::notice::NoticeKind;
+use crate::vm::remove::HideWorktree;
 
 pub(super) fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
     let spec = EnvSpec {
