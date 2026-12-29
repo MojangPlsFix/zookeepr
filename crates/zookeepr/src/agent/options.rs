@@ -185,7 +185,7 @@ pub fn launched(harness: Harness, argv: &[String], is_dir: &dyn Fn(&str) -> bool
 }
 
 /// Whether `value` reads like a key, a token or a password.
-fn looks_secret(value: &str) -> bool {
+pub fn looks_secret(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     let part = |c: char| {
         !matches!(

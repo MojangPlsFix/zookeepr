@@ -45,6 +45,7 @@ use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::Change;
 use super::pictures::{self, Pictures};
 use super::program::Program;
+use super::ran::Ran;
 use super::signals::{Reads, Signals};
 use super::{flow, owner};
 use crate::core::holder::Replay;
@@ -94,6 +95,8 @@ pub enum VtEvent {
     Command(CommandState),
     /// The working directory the shell reported (OSC 7 from this host, OSC 9;9, OSC 1337 `CurrentDir`). ≤ 4 Hz.
     Cwd(String),
+    /// A command of the shell's that ran for long is over.
+    Ran(Ran),
     /// An OSC 133 mark.
     Mark(Mark),
     /// A desktop notification (OSC 9, OSC 777 `notify`), with `terminal` set.

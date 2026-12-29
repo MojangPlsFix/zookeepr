@@ -146,6 +146,10 @@ impl Reporter {
                 let due = self.lock().coalescer.command(state, self.clock.now());
                 self.schedule(due);
             }
+            // Before the prompt behind it, which ends what is known of an agent there.
+            if let Some(ran) = self.signals.ran() {
+                self.sink.event(&self.terminal, VtEvent::Ran(ran));
+            }
             self.poke();
         }
         self.sink.event(&self.terminal, event);
