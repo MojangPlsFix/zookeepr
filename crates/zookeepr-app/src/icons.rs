@@ -148,7 +148,7 @@ icons! {
     Loading = "loading", '\u{eb19}';
     /// Done (`status.done.glyph`), a checked option, an installed skill.
     Check = "check", '\u{eab2}';
-    /// A tab's command runs (`command.runs.glyph`), and failed (`command.failed.glyph`).
+    /// A tab's command runs (`command.runs`), and failed (`command.failed`).
     CommandRuns = "command_runs", '\u{f04b}';
     CommandFailed = "command_failed", '\u{f00d}';
     /// Idle (`status.idle.glyph`).

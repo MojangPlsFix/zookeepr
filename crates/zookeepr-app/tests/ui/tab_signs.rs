@@ -9,7 +9,8 @@ use crate::conn::{App, Home};
 
 /// The sign tab `tab` shows.
 fn sign(app: &mut App, tab: &str) -> Option<CommandSign> {
-    let sign = app.read(|r, cx| r.strip_tab(tab, cx))?.command;
+    let tabs = app.read(|r, cx| r.strip_tabs(cx));
+    let sign = tabs.into_iter().find(|t| t.id == tab)?.command;
     let drawn = app.driver.layout().has_id(&format!("tabs.tab.command:{tab}"));
     assert_eq!(drawn, sign.is_some());
     sign

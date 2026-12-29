@@ -46,6 +46,7 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         msg: None,
         command: None,
         fresh: false,
+        pinned: false,
     }
 }
 
@@ -325,31 +326,31 @@ fn scroll_into_view_scrolls_least() {
 fn ac_tabs_22_scroll_reveals_active_then_wheel_is_free() {
     let mut scroll = Scroll::default();
     let last = Span { x: 1500.0, w: 100.0 };
-    assert_eq!(scroll.fit(600.0, 1600.0, 0.0, Some(("t18", last))), 1000.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, [0.0; 2], Some(("t18", last))), 1000.0);
     // The wheel moves freely while the active tab, its span and the viewport stay put.
     scroll.scroll_by(-400.0);
     assert_eq!(scroll.offset(), 600.0);
-    assert_eq!(scroll.fit(600.0, 1600.0, 0.0, Some(("t18", last))), 600.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, [0.0; 2], Some(("t18", last))), 600.0);
     scroll.scroll_by(-1000.0);
     assert_eq!(scroll.offset(), 0.0);
     scroll.scroll_by(5000.0);
     assert_eq!(scroll.offset(), 1000.0);
     // A new active tab is brought into view.
     let first = Span { x: 0.0, w: 120.0 };
-    assert_eq!(scroll.fit(600.0, 1600.0, 0.0, Some(("t1", first))), 0.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, [0.0; 2], Some(("t1", first))), 0.0);
     // So is the same tab once its span or the viewport changes.
     scroll.scroll_by(300.0);
     let moved = Span { x: 100.0, w: 120.0 };
-    assert_eq!(scroll.fit(600.0, 1600.0, 0.0, Some(("t1", moved))), 100.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, [0.0; 2], Some(("t1", moved))), 100.0);
     scroll.scroll_by(300.0);
-    assert_eq!(scroll.fit(500.0, 1600.0, 0.0, Some(("t1", moved))), 100.0);
+    assert_eq!(scroll.fit(500.0, 1600.0, [0.0; 2], Some(("t1", moved))), 100.0);
     // Without an active tab the offset is only clamped, and a returning tab is revealed again even with
     // the same span and viewport as before.
     let far = Span { x: 900.0, w: 100.0 };
-    assert_eq!(scroll.fit(500.0, 1600.0, 0.0, Some(("t1", far))), 500.0);
+    assert_eq!(scroll.fit(500.0, 1600.0, [0.0; 2], Some(("t1", far))), 500.0);
     scroll.scroll_by(-500.0);
-    assert_eq!(scroll.fit(500.0, 400.0, 0.0, None), 0.0);
-    assert_eq!(scroll.fit(500.0, 1600.0, 0.0, Some(("t1", far))), 500.0);
+    assert_eq!(scroll.fit(500.0, 400.0, [0.0; 2], None), 0.0);
+    assert_eq!(scroll.fit(500.0, 1600.0, [0.0; 2], Some(("t1", far))), 500.0);
 }
 
 #[test]
@@ -772,13 +773,17 @@ fn signs_of_a_command_and_of_new_output() {
     input.active = Some("front".into());
     let mut strip = TabStrip::new(input);
     strip.set_title_widths(vec![60.0; 4]);
+    let fresh = |strip: &TabStrip| strip.tabs().iter().map(|t| strip.shows_fresh(t)).collect::<Vec<_>>();
+    assert_eq!(fresh(&strip), [true, true, true, false]);
+    strip.hover("b", true);
+    assert_eq!(
+        fresh(&strip),
+        [true, true, false, false],
+        "its close button stands there"
+    );
     let tabs = strip.tabs();
     assert_eq!(tabs[0].command, Some(CommandSign::Worked));
     assert_eq!(tabs[1].command, None, "the agent's state stands there");
-    assert_eq!(
-        tabs.iter().map(|t| t.fresh).collect::<Vec<_>>(),
-        [true, true, true, false]
-    );
     let widths: Vec<f32> = strip.spans().iter().map(|(_, span)| span.w).collect();
     assert_eq!(widths[0], widths[1]);
     assert_eq!(

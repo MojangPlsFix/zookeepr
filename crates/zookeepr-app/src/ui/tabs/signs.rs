@@ -2,7 +2,7 @@
 //! that printed something nobody looked at. None of the last two moves or draws anything by itself.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, Role, SharedString,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
@@ -30,9 +30,9 @@ impl Tabs {
         }
         let command = tab.command?;
         let (icon, color) = match command {
-            CommandSign::Runs => (Icon::CommandRuns, theme::COMMAND_RUNS),
-            CommandSign::Worked => (Icon::Check, theme::COMMAND_WORKED),
-            CommandSign::Failed(_) => (Icon::CommandFailed, theme::COMMAND_FAILED),
+            CommandSign::Runs => (Icon::CommandRuns, theme::WORKING.color),
+            CommandSign::Worked => (Icon::Check, theme::DONE.color),
+            CommandSign::Failed(_) => (Icon::CommandFailed, theme::ERROR.color),
         };
         let tip = command.tooltip();
         let element = format!("tabs.tab.command:{id}");
@@ -55,12 +55,17 @@ pub(super) fn fresh(id: &str) -> AnyElement {
         .id(SharedString::from(element.clone()))
         .role(Role::Image)
         .aria_label(NEW_OUTPUT)
-        .absolute()
-        .right(px((TAB_PADDING_X - FRESH_DOT) / 2.0))
-        .top_1_2()
-        .mt(px(-FRESH_DOT / 2.0))
         .size(px(FRESH_DOT))
         .rounded_full()
         .bg(theme::FG_STRONG);
-    ui_id(dot, element).into_any_element()
+    div()
+        .absolute()
+        .right_0()
+        .h_full()
+        .w(px(TAB_PADDING_X))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(ui_id(dot, element))
+        .into_any_element()
 }

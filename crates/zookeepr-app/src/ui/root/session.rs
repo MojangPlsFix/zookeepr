@@ -174,13 +174,6 @@ impl RootView {
         }
     }
 
-    /// Tab `id` as the strip has it, for the UI harness.
-    #[cfg(feature = "ui-test")]
-    pub fn strip_tab(&self, id: &str, cx: &gpui::App) -> Option<crate::vm::tabs::Tab> {
-        let strip = self.session.as_ref()?.tabs.read(cx).model();
-        strip.tabs().iter().find(|tab| tab.id == id).cloned()
-    }
-
     /// The stream that feeds `terminal`'s mirror, while the shown environment has it attached.
     #[cfg(feature = "ui-test")]
     pub fn stream_of(&self, terminal: &str) -> Option<u32> {

@@ -347,10 +347,10 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
                 "worktree.create",
                 "worktree.rename",
                 "worktree.move",
-                "worktree.remove",
                 "worktree.reveal",
                 "worktree.move_up",
                 "worktree.move_down",
+                "worktree.remove",
             ];
             assert_eq!(rows, Some(want.map(String::from).to_vec()));
             driver.keys("escape");

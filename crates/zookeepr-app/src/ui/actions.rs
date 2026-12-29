@@ -73,7 +73,6 @@ pub const ACTIONS: &[ActionDef] = &[
     def("tab.prev", "Previous tab", Ctx::Global),
     def("tab.rename", "Rename tab…", Ctx::Palette),
     def("tab.copy_path", "Copy path of tab", Ctx::Terminal),
-    def("tab.to_worktree", "Move tab to worktree…", Ctx::Palette),
     def("tab.pin", "Pin tab", Ctx::Terminal),
     def("tab.move_left", "Move tab left", Ctx::Terminal),
     def("tab.move_right", "Move tab right", Ctx::Terminal),
@@ -111,6 +110,8 @@ pub const ACTIONS: &[ActionDef] = &[
     def("project.move_down", "Move project down", Ctx::List),
     def("worktree.move_up", "Move worktree up", Ctx::List),
     def("worktree.move_down", "Move worktree down", Ctx::List),
+    // Behind those of the worktrees, which are what is searched for by that word.
+    def("tab.to_worktree", "Move tab to worktree…", Ctx::Palette),
     def("files.toggle", "Toggle files and changes", Ctx::Global),
     def("files.find", "Find a file", Ctx::Global),
     def("changes.show", "Show changes", Ctx::Global),
@@ -244,11 +245,12 @@ pub fn command_items_with_envs(keymap: &Keymap, chooser: &Chooser, handles: &dyn
     items
 }
 
-/// The rows of `ids` that `handles` accepts, in registry order, with chords from `keymap` (a tree row's `⋯`).
+/// The rows of `ids` that `handles` accepts, in their order, with chords from `keymap` (a tree row's `⋯`).
 pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
-    ACTIONS
-        .iter()
-        .filter(|a| ids.contains(&a.id) && handles(a.id))
+    let of = |id: &&str| ACTIONS.iter().find(|a| a.id == *id);
+    ids.iter()
+        .filter_map(of)
+        .filter(|a| handles(a.id))
         .map(|a| item(a, keymap))
         .collect()
 }

@@ -124,6 +124,7 @@ fn strip(active: &str) -> StripInput {
                 msg: None,
                 command: None,
                 fresh: false,
+                pinned: false,
             })
             .collect(),
         active: Some(active.into()),

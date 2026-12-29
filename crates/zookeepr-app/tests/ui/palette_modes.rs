@@ -303,6 +303,7 @@ fn ac_pal_08_09_jump_rows_and_headings() {
                     "worktree.remove",
                     "worktree.move_up",
                     "worktree.move_down",
+                    "tab.to_worktree",
                     wt.as_str(),
                 ],
                 "AC-PAL-09: the actions, then the jump row"

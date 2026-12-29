@@ -92,6 +92,7 @@ fn tab(id: &str, name: &str) -> TabInput {
         msg: None,
         command: None,
         fresh: false,
+        pinned: false,
     }
 }
 

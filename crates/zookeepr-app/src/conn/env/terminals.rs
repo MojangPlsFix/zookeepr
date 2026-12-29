@@ -28,10 +28,14 @@ impl EnvConn {
         match known {
             Some(slot) if *slot == info => return Vec::new(),
             Some(slot) => {
+                let pin = (slot.pinned != info.pinned).then(|| info.id.as_str().to_owned());
                 if !slot.running && info.running {
                     updates.push(Update::Relaunched(info.id.as_str().to_owned()));
                 }
                 *slot = info;
+                if let Some(id) = pin {
+                    pin_moved(&mut self.terminals, &id);
+                }
             }
             None => self.terminals.push(info),
         }
@@ -148,6 +152,18 @@ impl EnvConn {
     }
 }
 
+/// The core puts a tab that was pinned, or is no more, behind the pinned ones of its worktree; it does not tell.
+fn pin_moved(list: &mut Vec<TerminalInfo>, id: &str) {
+    let Some(from) = list.iter().position(|t| t.id.as_str() == id) else {
+        return;
+    };
+    let tab = list.remove(from);
+    let here = |t: &TerminalInfo| t.worktree == tab.worktree;
+    let behind = list.iter().rposition(|t| here(t) && t.pinned).map(|at| at + 1);
+    let to = behind.or_else(|| list.iter().position(here)).unwrap_or(from);
+    list.insert(to, tab);
+}
+
 /// Puts tab `id` behind `beside` in `list`. Its new place among the tabs of its worktree, `None` where it has that place
 /// already, or `beside` is of another worktree.
 fn place_beside(list: &mut Vec<TerminalInfo>, id: &str, beside: &str) -> Option<usize> {
@@ -197,5 +213,18 @@ mod tests {
         );
         assert_eq!(place_beside(&mut tabs, "t_00000004", "t_00000077"), None);
         assert_eq!(ids(&tabs), ['1', '9', '2', '3', '4']);
+
+        // AC-TABS-43: pinned to the front of its worktree, the next one behind it, and back behind the pinned ones.
+        let pin = |tabs: &mut Vec<TerminalInfo>, id: &str, pinned| {
+            let tab = tabs.iter_mut().find(|t| t.id.as_str() == id).expect("listed");
+            tab.pinned = pinned;
+            pin_moved(tabs, id);
+        };
+        pin(&mut tabs, "t_00000003", true);
+        assert_eq!(ids(&tabs), ['3', '1', '9', '2', '4']);
+        pin(&mut tabs, "t_00000004", true);
+        assert_eq!(ids(&tabs), ['3', '4', '1', '9', '2']);
+        pin(&mut tabs, "t_00000003", false);
+        assert_eq!(ids(&tabs), ['4', '3', '1', '9', '2']);
     }
 }

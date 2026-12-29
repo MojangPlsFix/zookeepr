@@ -1,6 +1,6 @@
-//! How a tab's command goes (AC-TABS-41): it runs, worked or failed, by the marks of its shell, or by its own end where the
-//! tab is a command's. A tab with an agent has the agent's state instead, whose signs these are not: other shapes, smaller
-//! and darker.
+//! How a tab's command goes (AC-TABS-41): it runs, worked or failed, by the marks of its shell; a program's own tab shows
+//! that it failed. A tab with an agent has the agent's state instead, whose signs these are not: the same colours for the
+//! same words, but smaller, of other shapes, and still.
 
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 use zookeepr_proto::terminal::CommandState;
@@ -21,7 +21,8 @@ pub enum CommandSign {
 }
 
 impl CommandSign {
-    /// The sign of terminal `t`. None before the first command, where the shell does not say how it ended, and for one the
+    /// The sign of terminal `t`. A tab that is a program's own shows only that it failed: that it runs says the tab itself.
+    /// None before the first command, where the shell does not say how it ended, and for one the
     /// user stopped himself: that neither worked nor failed.
     pub fn of(t: &TerminalInfo) -> Option<CommandSign> {
         if t.agent().is_some() {
@@ -29,9 +30,8 @@ impl CommandSign {
         }
         let state = match t.kind {
             TerminalKind::Shell if t.running => t.command?,
-            TerminalKind::Command if t.running => CommandState::Running,
-            TerminalKind::Command => CommandState::Ended { code: t.exit_code },
-            TerminalKind::Shell | TerminalKind::Unknown => return None,
+            TerminalKind::Command if !t.running => CommandState::Ended { code: t.exit_code },
+            _ => return None,
         };
         match state {
             CommandState::Running => Some(CommandSign::Runs),
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn a_command_tab_shows_its_own_end_and_an_agent_nothing() {
-        assert_eq!(sign("command", json!({})), Some(CommandSign::Runs));
+        assert_eq!(sign("command", json!({})), None);
         let failed = json!({"running": false, "exit_code": 2});
         assert_eq!(sign("command", failed), Some(CommandSign::Failed(2)));
         assert_eq!(sign("command", json!({"harness": "claude"})), None);

@@ -327,11 +327,6 @@ pub const RESUMING: StateStyle = StateStyle {
     animated: false,
 };
 
-/// `command.*.color`: how a tab's command goes. The hues of the agents' states, darker: nothing here asks for the user.
-pub const COMMAND_RUNS: Color = Color::hex(0x3f93bd);
-pub const COMMAND_WORKED: Color = Color::hex(0x4a9f6f);
-pub const COMMAND_FAILED: Color = Color::hex(0xd2606a);
-
 /// R10: one status glyph in a 14 px box.
 pub const STATUS_GLYPH_BOX: f32 = 14.0;
 /// The tree/agents lead slot that holds the glyph.

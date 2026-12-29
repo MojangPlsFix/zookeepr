@@ -9,10 +9,12 @@ use super::{RootView, TAB_CLOSE, TAB_RENAME};
 use crate::ui::actions;
 use crate::vm::close::TabClose;
 use crate::vm::close_others::{self, close_others};
+use crate::vm::files::state::Page;
 use crate::vm::jump;
 use crate::vm::palette::{Mode, Palette, PaletteItem};
 use crate::vm::projects::tab_worktree;
 use crate::vm::tab_move;
+use crate::vm::tabs::PAGE;
 
 /// `tab.pin`, named `Unpin tab` where it is pinned.
 pub(super) const TAB_PIN: &str = "tab.pin";
@@ -24,15 +26,15 @@ pub(super) const TAB_COPY_PATH: &str = "tab.copy_path";
 /// Opens the list of the environment's other worktrees (`vm/tab_move.rs`).
 pub(super) const TAB_TO_WORKTREE: &str = "tab.to_worktree";
 
-/// The menu's rows, in the registry's order.
+/// The menu's rows: what closes stands last, away from a right-click and `Enter`.
 const MENU: [&str; 7] = [
-    TAB_CLOSE,
-    TAB_CLOSE_OTHERS,
     TAB_RENAME,
     TAB_COPY_PATH,
     TAB_TO_WORKTREE,
     TAB_PIN,
     AGENT_MARK_UNREAD,
+    TAB_CLOSE_OTHERS,
+    TAB_CLOSE,
 ];
 
 /// The tab `tab.pin` acts on.
@@ -55,6 +57,23 @@ impl RootView {
             self.open_palette(Palette::open(Mode::Commands, items), window, cx);
             self.menu_tab = of;
         }
+    }
+
+    /// The menu of the page's tab: that of its file, as in the sidebar, and `Close tab`.
+    pub(super) fn open_page_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let file = match self.files.hub.read(cx).files().page() {
+            Some(Page::File(path)) => Some(path.clone()),
+            Some(Page::Changes) => None,
+            None => return,
+        };
+        let mut items = match &file {
+            Some(path) => self.file_menu_items(path, cx),
+            None => Vec::new(),
+        };
+        items.extend(actions::listed_items(&[TAB_CLOSE], &self.keymap, &|_| true));
+        self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+        self.files.menu = file;
+        self.menu_tab = self.selected_env().map(|env| (env.to_owned(), PAGE.to_owned()));
     }
 
     /// The tab an action names: the one whose menu it was chosen in, else the one in front. Of the selected environment.
@@ -147,11 +166,12 @@ impl RootView {
         }
     }
 
-    /// The tabs beside `kept` in the strip whose terminals exist.
+    /// The terminals beside `kept` in the strip; not the pinned ones, which are to stay, nor those that only begin.
     fn other_tabs(&self, kept: &str, cx: &gpui::App) -> impl Iterator<Item = String> {
         let pending = self.session.as_ref().map(|s| &s.pending);
-        let ids = self.tab_ids(cx).into_iter();
-        ids.filter(move |id| id != kept && !pending.is_some_and(|p| p.contains(id)))
+        let tabs = self.strip_tabs(cx).into_iter();
+        let tabs = tabs.filter(|tab| tab.page.is_none() && !tab.pinned).map(|tab| tab.id);
+        tabs.filter(move |id| id != kept && !pending.is_some_and(|p| p.contains(id)))
     }
 
     /// The rows of the worktrees `tab` can move to, those of its project first; none where its core cannot move it.
@@ -207,6 +227,23 @@ impl RootView {
                 }
             }
         }
+        self.refresh_tabs(window, cx);
+    }
+
+    /// `tab.next` / `tab.prev` along the strip, wrapping; the tab of a file is one of them.
+    pub(super) fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.strip_tabs(cx);
+        if tabs.is_empty() {
+            return;
+        }
+        let at = tabs.iter().position(|tab| tab.active).unwrap_or(0);
+        let step = if forward { 1 } else { tabs.len() - 1 };
+        let next = &tabs[(at + step) % tabs.len()];
+        if next.page.is_some() {
+            self.show_files_page(true, window, cx);
+            return;
+        }
+        self.select_tab(Some(next.id.clone()), window, cx);
         self.refresh_tabs(window, cx);
     }
 }

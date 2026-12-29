@@ -36,7 +36,7 @@ use crate::vm::metrics::ZoomAction;
 use crate::vm::panel;
 use crate::vm::projects::tab_worktree;
 use crate::vm::remove::{Notice, NoticeKind};
-use crate::vm::tabs::{StripButton, StripPage, TabStatus};
+use crate::vm::tabs::{PageSpots, StripButton, StripPage, TabStatus};
 use crate::vm::trust;
 
 pub(super) struct FilesUi {
@@ -48,6 +48,8 @@ pub(super) struct FilesUi {
     pub(super) room: Option<u32>,
     /// Its tab is the one in front.
     pub(super) shown: bool,
+    /// Where the tab stands in each worktree.
+    pub(super) spots: std::cell::RefCell<PageSpots>,
     /// The worktree whose tab comes to the front once it is the current one.
     wanted: Option<Place>,
     /// What a notice of theirs said last.
@@ -96,6 +98,7 @@ impl FilesUi {
             resize: bar::Resize::default(),
             room: None,
             shown: false,
+            spots: Default::default(),
             wanted: None,
             told: None,
             menu: None,
@@ -439,12 +442,25 @@ impl RootView {
                 Page::File(path) => crate::ui::files::plain(tree::name(path)).to_string(),
                 Page::Changes => "Changes".to_owned(),
             },
+            whole: match page {
+                Page::File(path) => crate::ui::files::plain(path).to_string(),
+                Page::Changes => "Changes".to_owned(),
+            },
             icon: match page {
                 Page::File(_) => Icon::File,
                 Page::Changes => Icon::Diff,
             },
             shown: self.files.shown,
+            beside: None,
         });
+        let active = self.session.as_ref().and_then(|s| s.active.as_deref());
+        let beside = hub.place().and_then(|place| {
+            let what = files.page().map(|page| format!("{page:?}"));
+            let at = format!("{}/{}", place.env, place.worktree);
+            let mut spots = self.files.spots.borrow_mut();
+            spots.beside(&at, what.as_deref(), active, self.files.shown)
+        });
+        let page = page.map(|page| StripPage { beside, ..page });
         let button = (hub.place().is_some() && self.files.room.is_some()).then(|| StripButton {
             lines: files.lines(),
             open: self.ui.files.visible,

@@ -1,5 +1,6 @@
 //! The tabs out of sight, as a number at the edge of the strip they are beyond (AC-TABS-35): how many, whether one of them
-//! asks for the user, and where a press leads.
+//! asks for the user, and where a press leads. Beside pinned tabs, which stand still at the left, there is one number for both
+//! ends, at the right: it never stands between tabs.
 
 use super::*;
 use crate::vm::status::{self, counts_blocked};
@@ -44,12 +45,16 @@ pub struct Lined {
 pub struct Edges {
     pub tabs: Vec<Lined>,
     pub width: f32,
+    /// One number for both ends, at the right one.
+    pub one: bool,
 }
 
 /// The number at one edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct More {
     pub edge: Edge,
+    /// It counts the tabs out of sight at both ends.
+    pub both: bool,
     /// What it covers of the strip: its own room, and what is left in sight of the nearest hidden tab.
     pub span: Span,
     /// Its own room, at the outer end of that.
@@ -75,58 +80,112 @@ fn rank(status: Option<TabStatus>) -> Option<u8> {
 }
 
 impl Edges {
-    /// What each number covers of a viewport `room` px wide onto `content` px of tabs; 0 where there are none.
-    pub(super) fn pad(&self, room: f32, content: f32) -> f32 {
-        let fits = content > room && room >= 2.0 * self.width + BETWEEN_MIN;
-        if fits { self.width } else { 0.0 }
+    /// The edges of what scrolls beside pinned tabs `still` px wide, from where that begins.
+    pub(super) fn behind(&self, still: f32) -> Edges {
+        let shift = |tab: &Lined| Lined {
+            span: Span {
+                x: tab.span.x - still,
+                ..tab.span
+            },
+            ..*tab
+        };
+        let tabs = self.tabs.iter().filter(|tab| tab.span.right() > still);
+        Edges {
+            tabs: tabs.map(shift).collect(),
+            width: self.width,
+            one: still > 0.0,
+        }
+    }
+
+    /// What the numbers cover of a viewport `room` px wide onto `content` px of tabs, left and right; 0 where there are none.
+    pub(super) fn pads(&self, room: f32, content: f32) -> [f32; 2] {
+        let sides = if self.one { 1.0 } else { 2.0 };
+        let fits = content > room && room >= sides * self.width + BETWEEN_MIN;
+        match (fits, self.one) {
+            (false, _) => [0.0, 0.0],
+            (true, true) => [0.0, self.width],
+            (true, false) => [self.width; 2],
+        }
+    }
+
+    /// How far the tabs scroll: the last one stands clear of a number that stays for those at the other end.
+    pub(super) fn reach(&self, room: f32, content: f32) -> f32 {
+        let [_, right] = self.pads(room, content);
+        if self.one { content + right } else { content }
+    }
+
+    /// The tabs beyond `edge` of `viewport`, whose number covers `cover` px of it, from the edge outwards.
+    fn hidden(&self, edge: Edge, cover: f32, viewport: Span, offset: f32) -> Vec<Lined> {
+        let tabs = self.tabs.iter().filter(|tab| match edge {
+            Edge::Left => tab.span.right() - (offset + cover) < SEEN_MIN,
+            Edge::Right => offset + viewport.w - cover - tab.span.x < SEEN_MIN,
+        });
+        let mut tabs: Vec<Lined> = tabs.copied().collect();
+        if edge == Edge::Left {
+            tabs.reverse();
+        }
+        tabs
     }
 
     /// The numbers over `viewport` scrolled to `offset`. A number hides a little more itself, which it counts too.
     pub(super) fn numbers(&self, viewport: Span, offset: f32, content: f32) -> [Option<More>; 2] {
-        let pad = self.pad(viewport.w, content);
-        Edge::BOTH.map(|edge| {
-            let hidden = |cover: f32| {
-                let tabs = self.tabs.iter().filter(move |tab| match edge {
-                    Edge::Left => tab.span.right() - (offset + cover) < SEEN_MIN,
-                    Edge::Right => offset + viewport.w - cover - tab.span.x < SEEN_MIN,
-                });
-                tabs.copied().collect::<Vec<Lined>>()
-            };
-            if pad <= 0.0 || hidden(0.0).is_empty() {
-                return None;
+        let [left, right] = self.pads(viewport.w, content);
+        if right <= 0.0 {
+            return [None, None];
+        }
+        let beyond = |edge, pad| {
+            let any = !self.hidden(edge, 0.0, viewport, offset).is_empty();
+            if any {
+                self.hidden(edge, pad, viewport, offset)
+            } else {
+                Default::default()
             }
-            let mut beyond = hidden(pad);
-            // From the edge outwards.
-            if edge == Edge::Left {
-                beyond.reverse();
-            }
-            let asking = beyond.iter().filter_map(|tab| Some((rank(tab.status)?, tab)));
+        };
+        let reach = self.reach(viewport.w, content);
+        let number = |edge: Edge, near: &[Lined], far: &[Lined]| {
+            let pad = if edge == Edge::Left { left } else { right };
+            let asking = near.iter().chain(far).filter_map(|tab| Some((rank(tab.status)?, tab)));
             let asking = asking.min_by_key(|(rank, _)| *rank).map(|(_, tab)| tab);
-            let nearest = beyond.first()?;
-            let to = asking.unwrap_or(nearest);
-            let (span, wanted, cuts) = match edge {
+            let to = asking.or(near.first()).or(far.first())?;
+            let (span, cuts) = match edge {
                 Edge::Left => {
-                    let w = pad.max(nearest.span.right() - offset);
-                    (Span { x: viewport.x, w }, to.span.right() + pad - viewport.w, false)
+                    let w = near.first().map_or(pad, |tab| pad.max(tab.span.right() - offset));
+                    (Span { x: viewport.x, w }, false)
                 }
                 Edge::Right => {
-                    let w = pad.max(offset + viewport.w - nearest.span.x);
+                    let w = near
+                        .first()
+                        .map_or(pad, |tab| pad.max(offset + viewport.w - tab.span.x));
+                    let from = offset + viewport.w - w;
+                    let mut tabs = self.tabs.iter();
+                    let cuts = tabs.any(|tab| tab.span.x < from - 0.5 && tab.span.right() > from + 0.5);
                     let x = viewport.right() - w;
-                    let cuts = viewport.x + nearest.span.x - offset > x + 0.5;
-                    (Span { x, w }, to.span.x - pad, cuts)
+                    (Span { x, w }, cuts)
                 }
+            };
+            // As many as fit of those on its side.
+            let wanted = if to.span.x < offset + left {
+                to.span.right() + right - viewport.w
+            } else {
+                to.span.x - left
             };
             Some(More {
                 edge,
+                both: self.one,
                 span,
                 room: pad,
                 cuts,
-                count: beyond.len(),
+                count: near.len() + far.len(),
                 asks: asking.and_then(|tab| tab.status),
                 tab: to.tab,
-                offset: clamp_offset(wanted, viewport.w, content),
+                offset: clamp_offset(wanted, viewport.w, reach),
             })
-        })
+        };
+        if self.one {
+            let (near, far) = (beyond(Edge::Right, right), beyond(Edge::Left, 0.0));
+            return [None, number(Edge::Right, &near, &far)];
+        }
+        Edge::BOTH.map(|edge| number(edge, &beyond(edge, self.width), &[]))
     }
 }
 
@@ -145,14 +204,15 @@ pub fn more_width(text_width: f32) -> f32 {
 pub fn more_label(more: &More, title: &str) -> String {
     let tabs = if more.count == 1 { "tab" } else { "tabs" };
     let side = match more.edge {
-        Edge::Left => "left",
-        Edge::Right => "right",
+        _ if more.both => "",
+        Edge::Left => " to the left",
+        Edge::Right => " to the right",
     };
     let asks = more
         .asks
         .map(|state| format!(" · {}: {title}", status::name(state)))
         .unwrap_or_default();
-    format!("{} more {tabs} to the {side}{asks}", more.count)
+    format!("{} more {tabs}{side}{asks}", more.count)
 }
 
 #[cfg(test)]
@@ -172,7 +232,14 @@ mod tests {
             status: states.iter().find(|(at, _)| *at == tab).map(|(_, state)| *state),
         };
         let tabs = (0..n).map(tab).collect();
-        (Edges { tabs, width: W }, n as f32 * 100.0)
+        (
+            Edges {
+                tabs,
+                width: W,
+                one: false,
+            },
+            n as f32 * 100.0,
+        )
     }
 
     fn at(edges: &(Edges, f32), offset: f32) -> [Option<More>; 2] {
@@ -276,5 +343,27 @@ mod tests {
             "1 more tab to the left · Blocked: Update UI plan"
         );
         assert_eq!((more_text(12), more_width(16.2)), ("+12".to_owned(), 43.0));
+    }
+
+    /// AC-TABS-43: beside pinned tabs one number at the right counts both ends, and the last tab scrolls clear of it.
+    #[test]
+    fn beside_pinned_tabs_one_number_counts_both_ends() {
+        let (all, content) = edges(12, &[(3, TabStatus::Blocked)]);
+        let ten = all.behind(200.0);
+        let content = content - 200.0;
+        assert_eq!((ten.tabs.len(), ten.tabs[0].span.x, ten.tabs[0].tab), (10, 0.0, 2));
+        assert_eq!(ten.pads(400.0, content), [0.0, W]);
+        assert_eq!(ten.reach(400.0, content), content + W);
+        let at = |offset| ten.numbers(Span { x: 250.0, w: 400.0 }, offset, content);
+        let [none, right] = at(0.0);
+        assert!(none.is_none());
+        assert_eq!(right.map(|more| (more.count, more.asks)), Some((6, None)));
+        // 2 and 3 are gone at the left; the one that asks is where a press leads.
+        let more = at(200.0)[1].expect("a number");
+        assert_eq!((more.count, more.tab, more.asks), (6, 3, Some(TabStatus::Blocked)));
+        assert_eq!(more.offset, 0.0);
+        assert_eq!(more_label(&more, "x"), "6 more tabs · Blocked: x");
+        let end = at(content + W - 400.0)[1].expect("a number");
+        assert_eq!((end.count, end.span, end.cuts), (6, Span { x: 608.0, w: W }, false));
     }
 }

@@ -97,6 +97,7 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         msg: None,
         command: None,
         fresh: false,
+        pinned: false,
     }
 }
 
@@ -718,6 +719,7 @@ fn ac_tabs_09_drawn_regions_match_the_hit_test_map() {
                 zoom_width: None,
                 files: Default::default(),
                 content,
+                pinned: 0.0,
                 active: None,
                 edges: Default::default(),
             }

@@ -72,6 +72,7 @@ mod state_config;
 mod state_update;
 mod stopped_distro;
 mod tab_menu;
+mod tab_pins;
 mod tab_signs;
 mod tabs;
 mod term;

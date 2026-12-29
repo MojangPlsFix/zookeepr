@@ -1,0 +1,21 @@
+# docs/ui/FIXTURES.md `s-tab-page`: a file opened from the agent's tab, then the shell in front: the file's tab beside the agent's.
+id = "s-tab-page"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+id = "w_ui_mockups"
+fields = { files = "handbook", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.tree.row:README.md"
+
+[[step]]
+dispatch = "tab.next"

@@ -612,14 +612,13 @@ impl RootView {
             .map(|w| w.id.as_str().to_owned())
     }
 
-    /// The tabs of the strip, in order.
+    /// The terminals of the strip, in order.
     pub fn tab_ids(&self, cx: &gpui::App) -> Vec<String> {
-        self.session.as_ref().map_or_else(Vec::new, |s| {
-            s.tabs.read(cx).model().tabs().iter().map(|t| t.id.clone()).collect()
-        })
+        let tabs = self.strip_tabs(cx).into_iter();
+        tabs.filter(|tab| tab.page.is_none()).map(|tab| tab.id).collect()
     }
 
-    /// The tab strip's tabs (id, drawn title, glyph), in strip order.
+    /// The tab strip's tabs (id, drawn title, glyph), in strip order, with the one of a file.
     pub fn strip_tabs(&self, cx: &gpui::App) -> Vec<crate::vm::tabs::Tab> {
         self.session
             .as_ref()

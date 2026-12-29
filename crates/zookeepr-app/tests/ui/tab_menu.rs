@@ -17,7 +17,7 @@ fn titles(app: &mut App) -> Vec<String> {
 }
 
 /// Chooses the row `id` of the open menu.
-fn choose(app: &mut App, id: &str) {
+pub(crate) fn choose(app: &mut App, id: &str) {
     app.driver.click(&format!("palette.row:{id}"));
 }
 
@@ -40,11 +40,11 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
     // The tab that is not in front.
     app.driver.right_click(&format!("tabs.tab:{first}"));
     let all = [
-        "Close tab",
-        "Close other tabs",
         "Rename tab…",
         "Copy path of tab",
         "Pin tab",
+        "Close other tabs",
+        "Close tab",
     ];
     assert_eq!(titles(&mut app), all);
     assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), Some(second.clone()));
@@ -56,7 +56,7 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
 
     // From its row, by the pointer and by the menu key.
     app.driver.right_click(&row(&first));
-    assert_eq!(titles(&mut app).last().map(String::as_str), Some("Unpin tab"));
+    assert!(titles(&mut app).contains(&"Unpin tab".to_owned()));
     app.driver.keys("escape");
     app.driver.keys("ctrl-shift-a").keys("shift-f10");
     assert_eq!(titles(&mut app).last().map(String::as_str), Some("Unpin tab"));
@@ -75,7 +75,9 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
     choose(&mut app, "tab.rename");
     app.driver.keys("ctrl-a").type_text("logs").keys("enter");
     app.wait("the name", |_| {
-        home.cli(&["terminal", "list"], &[])[0]["title"] == "logs"
+        let list = home.cli(&["terminal", "list"], &[]);
+        let mut tabs = list.as_array().expect("a list").iter();
+        tabs.any(|t| t["id"] == first.as_str() && t["title"] == "logs")
     });
     app.driver.right_click(&format!("tabs.tab:{first}"));
     choose(&mut app, "tab.close");

@@ -389,14 +389,17 @@ fn title_notify_and_coalescing() {
     let log = std::mem::take(&mut *term.events.log.lock().unwrap());
     assert_eq!(log[0], Rec::Event(VtEvent::Activity));
     // The last of them is told too, once: unless all came as one piece.
-    match log[1..] {
-        [] => return,
-        [Rec::FlushAt(due)] => term.session.flush(due),
+    let more = match log[1..] {
+        [] => 0,
+        [Rec::FlushAt(due)] => {
+            term.session.flush(due);
+            1
+        }
         _ => panic!("one pulse, and the time of the next: {log:?}"),
-    }
+    };
     term.session.flush(term.clock.at(25_000));
     let log = std::mem::take(&mut *term.events.log.lock().unwrap());
-    assert_eq!(log, [Rec::Event(VtEvent::Activity)]);
+    assert_eq!(log, vec![Rec::Event(VtEvent::Activity); more]);
 }
 
 /// OSC 133 marks reach the sink in order with their exit codes (`D` without one is unknown).

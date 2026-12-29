@@ -3688,3 +3688,28 @@ every registered distro stood in the rail, and one that ran when the app started
   tested for that connection; a distro needs its own, for the keeper on the Windows side too. The uninstaller of the Windows app takes zookeepr out of every distro that has it, also of removed ones.
 - **`zookeepr env`**: `list` names the distros that are not added, with the sentence that only the user adds them. Every other command on one of them is `needs_user`. `env remove` takes a distro out as a
   server; the terminals that run there and `--force` count as for servers, the caller's own is `caller_inside`, and the user reads who did it.
+
+## What a tab can do and tell (user, 2026-12-29)
+
+Picked by him from what other terminal managers have. In his words where quoted; the rest is by the agent.
+
+- **The menu of a tab** **[user]**: "rename, close others, copy path", "but still able to rename". `Close other tabs` asks once, for all together, and only where a program or an
+  agent works in one; pinned tabs stay, as a pin says that one is to be kept.
+  What closes stands last, in this and every menu: the first row is chosen when a menu opens, and a right-click and `Enter` closed the tab.
+- **To another worktree** **[user]**: from the menu, the palette and `zookeepr terminal move --worktree`. The program goes on in the folder it is in: a running program cannot be
+  told to change it, and a silent `cd` would type into it. Not by a drag, which would be a second way for something rare.
+- **A new tab beside the current one** **[user]**, done by the app with the `order` the core has long had, so it works with an older core. What an agent or a script opens
+  goes to the end: it does not push itself between what the user looks at.
+- **Runs, worked, failed, for every command** **[user]**, from the marks our shell integration sets (OSC 133). Only in tabs without an agent, whose own state says more. The colours are the
+  agents' for the same words, so that one colour means one thing in the whole app; the signs are smaller, of other shapes and still. Not after `Ctrl+C`: the user knows. A program's own
+  tab says by being there that it runs. In cmd and in shells without our integration there is no sign rather than a guessed one.
+- **New output** **[user]** is a dot where the tab has its empty right end, white as the unread mark, so that nothing moves. A shell that redraws its prompt when its tab is left, and
+  one that starts, are no news. An agent's tab has none: its state is the news.
+- **What it costs.** The core tells of the end of output once per 250 ms at most and of a command's outcome only when it is another. The app paints when a sign changes, never for more output.
+
+**The strip**, after he saw it with a file open ("also that looks weird: file and tabs open?? man check that") and pinned a tab ("pin tab is shit why is it in agents tab? and not just on
+top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out of sight":
+
+- **The tab of a file is a tab like all others** **[user]**, beside the one it was opened from. It stood fixed behind the strip's end, with its cross always there, so that two tabs looked open.
+- **Pinned tabs stand first and do not scroll** **[user]**, with a small pin in the place of the cross, which takes the pin away. The order is the core's, so the panel and every app agree.
+- **The number of tabs out of sight is at the edge, never between tabs** **[user]**. With pinned tabs the left edge is between them and the others, so there is one number then, at the right.

@@ -255,6 +255,7 @@ impl RootView {
                         s.envs[env].close_terminal(old);
                     }
                     s.mirrors.rename(&pending.key, &terminal);
+                    self.files.spots.borrow_mut().became(&pending.key, &terminal);
                     if let Some(beside) = s.pending.became(&pending.key, &terminal, pending.beside) {
                         s.envs[env].place_beside(&terminal, &beside);
                     }

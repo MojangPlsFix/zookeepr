@@ -1,25 +1,18 @@
-//! "Files and changes" in the strip: the tab of a file or the changes after the terminals' tabs, and the button that opens
-//! the sidebar, with the lines that changed.
+//! "Files and changes" in the strip: the button that opens the sidebar, with the lines that changed. What is read there has a
+//! tab like the others (`vm::tabs::page`).
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, MouseButton,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, Context, FocusHandle, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::{CLOSE_GROUP, Tabs, glyph, keep_focus, strip_ring, text_width, tooltip};
+use super::{Tabs, glyph, strip_ring, text_width, tooltip};
 use crate::icons::Icon;
 use crate::ui::files::counts;
-use crate::ui::fonts::ui_font;
-use crate::ui::icons::icon_hovered;
-use crate::ui::test_ids::{ui_focus_id, ui_id};
-use crate::ui::theme::{self, Hairlines as _};
-use crate::vm::a11y::{Name, activates};
+use crate::ui::theme;
+use crate::vm::a11y::Name;
 use crate::vm::metrics::ZoomStep;
-use crate::vm::tabs::{
-    Files, HAIRLINE, HARNESS_ICON, HEIGHT, ICON_SMALL, StripButton, StripPage, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH,
-    TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_FILES, TabsEvent,
-};
+use crate::vm::tabs::{Files, HARNESS_ICON, StripButton, StripPage, TAB_GAP, TAB_PADDING_X, TOOLTIP_FILES, TabsEvent};
 
 /// The size of the numbers beside the button's icon (`type.roles.git_counters`), and the space between the two.
 const COUNT_SIZE: f32 = 12.0;
@@ -37,11 +30,6 @@ pub struct FilesStrip {
 impl FilesStrip {
     /// The widths of what is shown, measured.
     pub(super) fn widths(&self, zoom: ZoomStep, window: &Window) -> Files {
-        let page = self.page.as_ref().map(|page| {
-            let title = text_width(window, &page.title, zoom.scaled(TITLE_SIZE));
-            let fixed = 2.0 * TAB_PADDING_X + HARNESS_ICON + 2.0 * TAB_GAP + ICON_SMALL + HAIRLINE;
-            (title.ceil() + fixed + 1.0).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
-        });
         let button = self.button.as_ref().map(|button| {
             let icon = 2.0 * TAB_PADDING_X + HARNESS_ICON;
             let number = |n: u32| {
@@ -58,7 +46,6 @@ impl FilesStrip {
             (if numbers > 0.0 { icon + TAB_GAP + numbers } else { icon }, icon)
         });
         Files {
-            page,
             button,
             sidebar: self.sidebar,
         }
@@ -66,87 +53,6 @@ impl FilesStrip {
 }
 
 impl Tabs {
-    /// The tab of the files; it stays where it is, and nothing is typed into it.
-    pub(super) fn page_tab(
-        &self,
-        page: &StripPage,
-        focus: &FocusHandle,
-        zoom: ZoomStep,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let ink = if page.shown { theme::FG_STRONG } else { theme::MUTED };
-        let focused = focus.is_focused(window);
-        let close = div()
-            .id("tabs.page.close")
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(ICON_SMALL))
-            .group(CLOSE_GROUP)
-            .child(icon_hovered(
-                Icon::Close,
-                ICON_SMALL,
-                theme::MUTED,
-                CLOSE_GROUP,
-                theme::FG_STRONG,
-            ))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                cx.emit(TabsEvent::ClosePage);
-            }))
-            .tooltip(|_, cx| tooltip(TOOLTIP_CLOSE_TAB, cx));
-        let tab = div()
-            .id("tabs.page")
-            .role(Role::Tab)
-            .aria_label(page.title.clone())
-            .aria_selected(page.shown)
-            .track_focus(focus)
-            .relative()
-            .w_full()
-            .h(px(zoom.scaled(HEIGHT)))
-            .flex()
-            .items_center()
-            .gap(px(TAB_GAP))
-            .px(px(TAB_PADDING_X))
-            .when(page.shown, |d| d.bg(theme::BG))
-            .child(glyph(page.icon, HARNESS_ICON, ink))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font(ui_font(400))
-                    .text_size(px(zoom.scaled(TITLE_SIZE)))
-                    .text_color(ink)
-                    .child(page.title.clone()),
-            )
-            .child(ui_id(close, "tabs.page.close"))
-            .hairlines(theme::Sides::RIGHT, theme::LINE, window)
-            .when(focused && window.last_input_was_keyboard(), |d| {
-                d.child(strip_ring(window))
-            })
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
-                    cx.stop_propagation();
-                    cx.emit(TabsEvent::Page);
-                }
-            }))
-            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                if event.standard_click() && !event.is_keyboard() {
-                    cx.emit(TabsEvent::Page);
-                }
-            }))
-            .on_aux_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                if event.is_middle_click() {
-                    cx.emit(TabsEvent::ClosePage);
-                }
-            }));
-        ui_focus_id(keep_focus(tab), "tabs.page", focused).into_any_element()
-    }
-
     /// The button that opens and closes the sidebar, with `numbers` where they have room.
     pub(super) fn files_button(
         &self,

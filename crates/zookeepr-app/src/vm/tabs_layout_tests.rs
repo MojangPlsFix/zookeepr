@@ -10,6 +10,7 @@ fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> Strip
         zoom_width: None,
         files: Files::default(),
         content,
+        pinned: 0.0,
         active: None,
         edges: Edges::default(),
     };
@@ -28,6 +29,7 @@ fn the_zoom_label_sits_at_the_gap_end_and_tabs_leave_it_room() {
             zoom_width: Some(46.0),
             files: Files::default(),
             content,
+            pinned: 0.0,
             active: None,
             edges: Edges::default(),
         }
@@ -105,6 +107,7 @@ fn ac_state_01_no_project_strip_has_no_add() {
         zoom_width: None,
         files: Files::default(),
         content,
+        pinned: 0.0,
         active: None,
         edges: Edges::default(),
     };
@@ -197,6 +200,7 @@ fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
             zoom_width: Some(46.0),
             files: Files::default(),
             content: 2000.0,
+            pinned: 0.0,
             active: None,
             edges: Edges::default(),
         }
@@ -249,10 +253,10 @@ fn ac_tabs_09_windows_hit_test() {
     assert_eq!(l.hit(396.0, 16.0), Hit::Caption);
 }
 
-/// "Files and changes" in the strip: its tab after the terminals', its button at the end of what the sidebar leaves. In a
+/// "Files and changes" in the strip: its button at the end of what the sidebar leaves. In a
 /// narrow strip the numbers go first, then the button; the tabs and the gap to move the window by keep their room.
 #[test]
-fn the_files_have_their_tab_and_their_button() {
+fn the_files_have_their_button() {
     let at = |width, sidebar| {
         LayoutInput {
             chrome: Chrome::Windows,
@@ -260,19 +264,18 @@ fn the_files_have_their_tab_and_their_button() {
             label_width: None,
             zoom_width: None,
             files: Files {
-                page: Some(120.0),
                 button: Some((90.0, 32.0)),
                 sidebar,
             },
             content: 200.0,
+            pinned: 0.0,
             active: None,
             edges: Edges::default(),
         }
         .layout(width, &mut Scroll::default())
     };
     let l = at(1_000.0, 0.0);
-    assert_eq!(l.page, Some(Span { x: 200.0, w: 120.0 }));
-    assert_eq!(l.add.x, 320.0);
+    assert_eq!(l.add.x, 200.0);
     assert_eq!(
         l.button,
         Some((
@@ -288,14 +291,14 @@ fn the_files_have_their_tab_and_their_button() {
     let l = at(1_000.0, 320.0);
     assert_eq!(l.button.map(|(span, _)| span.right()), Some(680.0));
     assert_eq!(l.caption.map(|c| c[2].right()), Some(1_000.0));
-    let least = 138.0 + 32.0 + 46.0 + 88.0 + 88.0;
+    let least = 138.0 + 32.0 + 46.0 + 88.0;
     assert_eq!(
         at(least + 89.0, 0.0).button.map(|(span, numbers)| (span.w, numbers)),
         Some((32.0, false))
     );
     let l = at(least + 31.0, 0.0);
     assert_eq!((l.button, l.drag.w), (None, 46.0));
-    assert!(l.viewport.w >= 88.0 && l.page.is_some_and(|page| page.w >= 88.0));
+    assert!(l.viewport.w >= 88.0);
 }
 
 /// AC-TABS-35: the active tab stands clear of the numbers, at either end; the first and the last tab reach the strip's own
@@ -319,10 +322,12 @@ fn the_active_tab_stands_clear_of_the_numbers() {
             zoom_width: None,
             files: Files::default(),
             content: 2000.0,
+            pinned: 0.0,
             active: Some((format!("t_{active}"), span(active))),
             edges: Edges {
                 tabs: tabs.collect(),
                 width: 42.0,
+                one: false,
             },
         }
     };
@@ -340,4 +345,48 @@ fn the_active_tab_stands_clear_of_the_numbers() {
     // 5 begins where the left one ends.
     assert_eq!(shown(5), (500.0 - 42.0, [5, 10]));
     assert_eq!(shown(19), (1400.0, [14, 0]));
+}
+
+/// AC-TABS-43: pinned tabs stand still at the left of what scrolls. Where they would leave the others no room, all scroll.
+#[test]
+fn pinned_tabs_stand_still() {
+    let input = |active: usize| {
+        let span = |tab: usize| Span {
+            x: tab as f32 * 100.0,
+            w: 100.0,
+        };
+        let tabs = (0..12).map(|tab| Lined {
+            tab,
+            span: span(tab),
+            status: None,
+        });
+        LayoutInput {
+            chrome: Chrome::LinuxServer,
+            add: true,
+            label_width: Some(50.0),
+            zoom_width: None,
+            files: Files::default(),
+            content: 1200.0,
+            pinned: 200.0,
+            active: Some((format!("t_{active}"), span(active))),
+            edges: Edges {
+                tabs: tabs.collect(),
+                width: 42.0,
+                one: false,
+            },
+        }
+    };
+    let mut scroll = Scroll::default();
+    let l = input(11).layout(682.0, &mut scroll);
+    assert_eq!(l.pinned, Some(Span { x: 50.0, w: 200.0 }));
+    assert_eq!((l.viewport, l.add.x), (Span { x: 250.0, w: 400.0 }, 650.0));
+    // The last one ends where the number begins.
+    assert_eq!(l.offset, 1200.0 + 42.0 - 400.0);
+    assert_eq!(l.more.map(|more| more.map(|more| more.count)), [None, Some(6)]);
+    // A pinned one in front moves nothing.
+    assert_eq!(input(0).layout(682.0, &mut scroll).offset, 842.0);
+    // The pointer means the pinned one it is over, else what is scrolled there.
+    assert_eq!((l.content_x(60.0), l.content_x(260.0)), (10.0, 852.0));
+    let narrow = input(0).layout(400.0, &mut Scroll::default());
+    assert_eq!((narrow.pinned, narrow.viewport.x), (None, 50.0));
 }

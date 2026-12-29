@@ -126,21 +126,13 @@ glyph = "eb37"              # codicon refresh, static (PLAN §Theme tokens "resu
 animated = false            # D27 working is the only animation
 
 [command]
-# The sign of a tab's command, user 2026-12-29 ("Runs, worked, failed": for every command, not only agents). Never one of the
-# agents' signs above: smaller, darker, other shapes but for the check, and always beside the mark of a shell (AC-TABS-41).
+# The sign of a tab's command, user 2026-12-29 ("Runs, worked, failed": for every command, not only agents). The colours are
+# those of the same words for agents ([status.working], [status.done], [status.error]); what tells the two apart is the size
+# (box, not status.glyph_box), the shapes, that nothing moves, and the mark of a shell before the title (AC-TABS-41).
 box = 9
-
-[command.runs]
-color = "#3f93bd"
-glyph = "f04b"              # a filled triangle; the agents' is the turning arc
-
-[command.worked]
-color = "#4a9f6f"
-glyph = "eab2"
-
-[command.failed]
-color = "#d2606a"
-glyph = "f00d"              # a bare cross; the agents' is a circle
+runs = "f04b"               # a filled triangle; the agents' is the turning arc
+worked = "eab2"
+failed = "f00d"             # a bare cross; the agents' is a circle
 
 # ---------------------------------------------------------------------------------------------------------------
 [swatches]
@@ -1062,6 +1054,12 @@ action_set_up_all_agents = "Set up all agents"  # user 2026-12-22: palette actio
 action_mark_unread = "Mark as unread"          # user 2026-12-22: palette action agent.mark_unread (AC-PANEL-47), no chord
 action_pin_tab = ["Pin tab", "Unpin tab"]      # agent, 2026-12-29: tab.pin in the menu of a tab and the palette (AC-TABS-34), no chord
 tabs_more = ["{n} more tab to the {side}", "{n} more tabs to the {side}"]      # agent, 2026-12-29: tooltip and accessible name of the number at an edge of the strip; ` · Blocked: <title>` follows when one of them asks (AC-TABS-35)
+tabs_more_both = ["{n} more tab", "{n} more tabs"]   # user, 2026-12-29 (AC-TABS-43): with pinned tabs, where one number counts both sides
+tooltip_unpin_tab = "Unpin tab"                      # user, 2026-12-29 (AC-TABS-43): the pin of a pinned tab
+tab_new_output = "New output"                        # user, 2026-12-29 (AC-TABS-42): tooltip of the dot
+tab_command = ["Command runs", "Command worked", "Command failed"]   # user, 2026-12-29 (AC-TABS-41): tooltip of the sign; `Exit code {n}` under the last
+palette_tab_to_worktree = "Move tab to worktree"     # user, 2026-12-29 (AC-TABS-40): the path of the step
+close_others_title = "Close the other tabs?"         # user, 2026-12-29 (AC-TABS-39)
 action_open_settings = "Open settings"         # agent, 2026-12-22: palette action settings.open (AC-CONFIG-07)
 settings_title = "Settings"                    # agent, 2026-12-22: heading of the settings page
 settings_search = "Search settings"            # user, 2026-12-23: the search field over the categories (AC-CONFIG-16)
