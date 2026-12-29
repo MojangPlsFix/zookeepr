@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use zookeepr_proto::model::{EnvId, TermId};
 use zookeepr_proto::msg::TerminalTarget;
+use zookeepr_proto::terminal::TerminalUpdate;
 
 use super::*;
 use crate::core::lifecycle::STOPPED_BY_USER;
@@ -387,6 +388,7 @@ fn program_status_reaches_record_and_events() {
         order: None,
         title: None,
         seen: Some(true),
+        pinned: None,
     };
     f.terms.update(&seen).expect("seen");
     assert_eq!(f.recs()[0].status.seen_gen, 1);
@@ -681,6 +683,7 @@ fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> Terminal
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
     }
 }
 
@@ -769,6 +772,7 @@ fn earlier_runs_are_listed_until_closed() {
         order,
         title: title.map(str::to_owned),
         seen: None,
+        pinned: None,
     };
     f.terms.update(&update(Some(2), None)).expect("moved");
     assert_eq!(f.log(), ["move t_00000001 2"]);
@@ -794,6 +798,7 @@ fn earlier_runs_are_listed_until_closed() {
         order: Some(0),
         title: None,
         seen: None,
+        pinned: None,
     };
     assert_eq!(f.terms.update(&gone).unwrap_err().code, ErrorCode::TerminalNotFound);
 }

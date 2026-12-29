@@ -108,6 +108,7 @@ impl Terminals {
         }
         let info = Arc::new(Mutex::new(Info {
             user_title: rec.title_user.clone(),
+            pinned: rec.pinned,
             vt_title: String::new(),
             program,
             cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).0.clone(),

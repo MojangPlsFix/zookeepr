@@ -70,6 +70,7 @@ mod state_banner;
 mod state_config;
 mod state_update;
 mod stopped_distro;
+mod tab_menu;
 mod tabs;
 mod term;
 mod term_view;

@@ -340,6 +340,7 @@ impl RootView {
         let files = self.files.hub.read(cx).files();
         crate::ui::actions::name_switches(items, &|id| match id {
             super::SIDEBAR_TOGGLE => self.panel_shown(),
+            super::tab_menu::TAB_PIN => self.pin_target(cx).is_some_and(|target| target.pinned),
             TOGGLE => self.files_open(cx),
             page::SPLIT => self.ui.files.split,
             page::LOOK => files.shows_code(),

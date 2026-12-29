@@ -7,7 +7,8 @@
 //!   reorders it; that is the Attention strip's job.
 //! - An agent is a terminal with a harness (`agent spawn`, or an OSC 7501 `app` naming one) or a status record. The
 //!   Agents list holds them all, cached data of stopped environments included (AC-PANEL-25); past its height cap
-//!   the idle ones fold into one `+n idle` row (AC-PANEL-26).
+//!   the idle ones fold into one `+n idle` row (AC-PANEL-26). What the user pinned stands on top of it, a plain terminal
+//!   too, and never folds (AC-PANEL-59).
 //! - Attention (AC-PANEL-20): the blocked agents (an unseen error counts) oldest first, then the done-unseen ones
 //!   oldest first. A stale environment (drawn from its snapshot, M2.D2) raises none: its statuses are old news.
 //!   The app derives the strip from the daemons' `status` records; the attention events of M3.A11 are for
@@ -29,6 +30,9 @@ use crate::vm::tabs::{Harness, TabStatus, sanitize_title};
 pub const CRUMB: &str = " › ";
 /// Between a session's place and its agent message.
 pub const DOT: &str = " · ";
+
+/// What the mark of a pinned row says.
+pub const PINNED: &str = "Pinned";
 
 /// One environment's lists, as the rail shows it.
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +69,8 @@ pub struct Session {
     /// The program's icon: an agent harness, else the shell's.
     pub harness: Harness,
     pub agent: bool,
+    /// The user pinned its tab.
+    pub pinned: bool,
     pub status: Option<TabStatus>,
     /// Its latest finished turn was seen: `agent.mark_unread` applies ([`can_mark_unread`]).
     pub markable: bool,
@@ -98,9 +104,19 @@ impl Session {
         self.since_ms.map(|since| age(now_ms, since))
     }
 
-    /// Idle for the `+n idle` fold: no state, or idle.
+    /// Idle for the `+n idle` fold: no state, or idle, and not pinned.
     pub fn idle(&self) -> bool {
-        matches!(self.status, None | Some(TabStatus::Idle))
+        !self.pinned && matches!(self.status, None | Some(TabStatus::Idle))
+    }
+
+    /// What its row in the Agents list says, and what stands dim beside that: where an agent works, with the branch; of a
+    /// plain terminal its title and then where it is, as it is there for what runs in it.
+    pub fn row_label(&self) -> (&str, Option<&str>) {
+        if self.agent || self.title.is_empty() {
+            (&self.label, self.label_branch())
+        } else {
+            (&self.title, Some(&self.label))
+        }
     }
 
     /// The branch to show beside the label: only where the label is the worktree's name, not its project's.
@@ -116,9 +132,19 @@ impl Session {
         }
     }
 
-    /// The tooltip of an Agents row (`Claude Code · ui-mockups`).
+    /// The tooltip of an Agents row (`Claude Code · ui-mockups`), which its pin is named in too.
     pub fn agent_tooltip(&self) -> String {
-        format!("{}{DOT}{}", self.harness.name(), self.named())
+        let what = if self.agent {
+            self.harness.name()
+        } else {
+            self.row_label().0
+        };
+        let pinned = if self.pinned {
+            [DOT, PINNED].concat()
+        } else {
+            String::new()
+        };
+        format!("{what}{DOT}{}{pinned}", self.named())
     }
 
     /// The tooltip of an Attention row (`Open ui-mockups · Claude Code`, AC-PANEL-22).
@@ -174,6 +200,7 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         tab: t.id.as_str().to_owned(),
         title: sanitize_title(&t.title),
         agent: harness.is_some() || view.is_some(),
+        pinned: t.pinned,
         harness: harness.unwrap_or(Harness::Shell),
         status: status::shown(view, resume::resuming(t.state.as_ref())),
         markable: view.is_some_and(can_mark_unread),
@@ -228,9 +255,10 @@ pub fn sessions(envs: &[EnvLists<'_>]) -> Vec<Session> {
     out
 }
 
-/// The Agents list: the agents of `sessions`, in their order.
+/// The Agents list: what is pinned, then the other agents of `sessions`, each part in their order.
 pub fn agents(sessions: &[Session]) -> Vec<&Session> {
-    sessions.iter().filter(|s| s.agent).collect()
+    let pinned = sessions.iter().filter(|s| s.pinned);
+    pinned.chain(sessions.iter().filter(|s| s.agent && !s.pinned)).collect()
 }
 
 /// Whether the panel lists draw `old` at `old_ms` and `new` at `new_ms` alike: the same agents in the same order, each
@@ -238,7 +266,15 @@ pub fn agents(sessions: &[Session]) -> Vec<&Session> {
 pub fn drawn_alike((old, old_ms): (&[Session], u64), (new, new_ms): (&[Session], u64)) -> bool {
     fn drawn(s: &Session, now_ms: u64) -> impl PartialEq {
         let row = (&s.env, &s.env_label, &s.tab, &s.label, &s.branch, &s.msg);
-        (row, s.stale, s.harness, s.status, s.age(now_ms))
+        (
+            row,
+            s.row_label(),
+            s.stale,
+            s.pinned,
+            s.harness,
+            s.status,
+            s.age(now_ms),
+        )
     }
     fn places(sessions: &[Session]) -> impl Iterator<Item = (&str, &str)> {
         attention(sessions)

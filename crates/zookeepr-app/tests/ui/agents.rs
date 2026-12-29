@@ -350,6 +350,66 @@ fn ac_panel_26_cap_and_idle_fold() {
     );
 }
 
+/// AC-PANEL-59: pinned rows stand on top of the Agents list in the list's own order, a plain terminal too; the idle one does
+/// not fold, none has a second row, and they stay when the list below them scrolls. One that asks keeps its row, as every
+/// agent does.
+#[test]
+fn ac_panel_59_pinned_rows_stay_on_top() {
+    case(
+        "ac_panel_59_pinned_rows_stay_on_top",
+        Some("AC-PANEL-59"),
+        "s-agents-pinned",
+        "layout",
+        || {
+            let (mut driver, key) = open("s-agents-pinned");
+            let pinned = ["t_update_ui_plan", "t_nvim", "t_dot_pi"].map(|tab| agent(&key, tab));
+            let rows = |driver: &mut Driver| {
+                let shot = driver.layout();
+                let mut rows: Vec<(f32, String)> = shot
+                    .ids_matching("panel.agents.row:")
+                    .iter()
+                    .map(|row| (row.bounds.y, row.id.clone()))
+                    .collect();
+                rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+                rows
+            };
+            let shown = rows(&mut driver);
+            let ids: Vec<&String> = shown.iter().map(|(_, id)| id).collect();
+            assert_eq!(ids[..3], pinned.each_ref());
+            for id in &pinned {
+                assert_eq!(ids.iter().filter(|row| **row == id).count(), 1, "{id}");
+            }
+            let shot = driver.layout();
+            assert!(shot.has_id("panel.agents.more"), "the other idle ones fold");
+            assert!(shot.has_id(&att(&key, "t_update_ui_plan")));
+
+            driver.click("panel.agents.more");
+            let moving = agent(&key, "t_login_codex");
+            let before = rows(&mut driver);
+            driver.wheel(&moving, -40.0);
+            let scrolled = rows(&mut driver);
+            let y = |rows: &[(f32, String)], id: &str| rows.iter().find(|(_, row)| row == id).map(|(y, _)| *y);
+            for id in &pinned {
+                assert_eq!(y(&scrolled, id), y(&before, id), "{id}");
+            }
+            assert!(y(&scrolled, &moving) < y(&before, &moving), "the rest scrolls");
+        },
+    );
+}
+
+#[test]
+fn ac_panel_60_golden_s_agents_pinned() {
+    case(
+        "ac_panel_60_golden_s_agents_pinned",
+        Some("AC-PANEL-60"),
+        "s-agents-pinned",
+        "golden",
+        || {
+            Scenario::new("s-agents-pinned").render().golden();
+        },
+    );
+}
+
 /// AC-PANEL-26, AC-PANEL-27 (s-agents-overflow): the keyboard follows the rows the list draws. With the idle agents
 /// folded, `Ctrl+Shift+A` puts the cursor on the first row shown and Enter shows that agent; Down walks the shown
 /// rows to `+n idle`, where Enter opens the fold.

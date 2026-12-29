@@ -12,6 +12,7 @@ use super::flows;
 use super::programs::own;
 use super::search::SESSION_GOTO;
 use super::servers;
+use super::tab_menu::TAB_PIN;
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH,
     PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SETTINGS_OPEN, SIDEBAR_FOCUS,
@@ -48,7 +49,7 @@ impl RootView {
         if let Some(name) = programs::of_action(id) {
             return self.session.is_some() && self.start_program(name, window, cx);
         }
-        if id == actions::PALETTE_OPEN || id == AGENT_MARK_UNREAD {
+        if matches!(id, actions::PALETTE_OPEN | AGENT_MARK_UNREAD | TAB_PIN) {
             self.note_row(window, cx);
         }
         if !self.handles(id, cx) {
@@ -136,6 +137,7 @@ impl RootView {
             AGENTS_FOCUS => self.focus_agents(window, cx),
             AGENT_NEXT_BLOCKED => self.next_blocked(window, cx),
             AGENT_MARK_UNREAD => self.mark_unread(cx),
+            TAB_PIN => self.pin_tab(cx),
             PROJECT_ADD => self.open_add_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
@@ -151,7 +153,7 @@ impl RootView {
                 }
             }
             TAB_CLOSE => {
-                if let Some(id) = self.active_tab().map(str::to_owned) {
+                if let Some(id) = self.named_tab().map(str::to_owned) {
                     self.close_tab(&id, window, cx);
                 }
             }
@@ -210,10 +212,13 @@ impl RootView {
             id if servers::is_server(id) => self.server_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
             SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | SKILLS_OPEN
-            | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME
-            | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => self.session.is_some(),
+            | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_NEXT | TAB_PREV | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => {
+                self.session.is_some()
+            }
+            TAB_CLOSE | TAB_RENAME => self.session.is_some() && self.menu_tab_here(),
             TAB_REOPEN | TAB_CLOSED => self.session.as_ref().is_some_and(|s| s.env().keeps_closed()),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
+            TAB_PIN => self.pin_target(cx).is_some(),
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session
                     .as_ref()
@@ -233,6 +238,7 @@ impl RootView {
             self.lists.jump.confirm(env);
         }
         let (env, project) = (self.menu_env.take(), self.menu_project.take());
+        let tab = self.menu_tab.take();
         let file = self.files.take_menu();
         self.close_palette(window, cx);
         if let Some(request) = moved {
@@ -249,11 +255,13 @@ impl RootView {
                 true
             }
             None => {
-                // A row of an environment's or a project's menu is about that one.
+                // A row of an environment's, a project's or a tab's menu is about that one.
                 (self.menu_env, self.menu_project) = (env, project);
+                self.menu_tab = tab;
                 self.files.set_menu(file);
                 let ran = self.pick(id, window, cx) || self.run_action(id, window, cx);
                 (self.menu_env, self.menu_project) = (None, None);
+                self.menu_tab = None;
                 // The list of agents for that file may be open now.
                 if self.palette.is_none() {
                     self.files.set_menu(None);

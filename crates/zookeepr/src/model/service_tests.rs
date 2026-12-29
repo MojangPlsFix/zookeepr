@@ -111,6 +111,7 @@ fn rec(n: u32, state: TermState) -> TerminalRec {
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
     }
 }
 

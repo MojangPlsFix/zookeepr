@@ -3608,3 +3608,19 @@ Chosen for him by the agent:
   fetched just before (D33).
 - **No fetch by itself.** The number is as old as the last fetch, which the user, his agents and each new worktree make. It costs one `git rev-list --count`
   with the list of branches (`changes.bases`, which now takes the branch compared with; `zookeepr changes bases --against main`).
+
+## Pinned tabs (user, 2026-12-29)
+
+The third of the four, told as "Pin an agent: it always stays on top." Chosen for him by the agent:
+
+- **On top of the `Agents` list**, where he looks for an agent already, in the order that list has; no fourth section and no order of its own. A
+  small pin before the time says why a row stands there. Pinned rows do not scroll away and an idle one does not fold into `+n idle`.
+- **One row each.** A pin adds none: a pinned agent that asks has its item in `Attention` and its row in `Agents`, as every agent has, and
+  that row does not move while it asks (confirmed by the main agent, 2026-12-29).
+- **A plain terminal can be pinned too** (a dev server, a log), as it costs nothing. It stands among the agents with its title, because where it is says
+  little about what runs in it.
+- **It belongs to the tab, in the core:** every app sees it, it survives restarts, and a closed tab that is opened again has it. A core older than this
+  one is not asked to, and there the action is not listed.
+- **From the menu of the tab and of its row** in the panel. A tab had none: a right-click opens it now, or the menu key, as a palette like the menus of a project and
+  an environment, with what there is to do with one tab (close, rename, pin, mark as unread). It is about that tab and does not bring it to the front.
+- An agent can pin too (`zookeepr terminal pin`); the guide tells it to do so only when the user asks.

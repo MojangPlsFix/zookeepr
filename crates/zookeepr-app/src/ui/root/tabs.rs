@@ -481,6 +481,11 @@ impl RootView {
                 self.refresh_tabs(window, cx);
             }
             TabsEvent::Close(id) => self.close_tab(&id, window, cx),
+            TabsEvent::Menu(id) => {
+                if let Some(env) = self.selected_env().map(str::to_owned) {
+                    self.open_tab_menu(&env, &id, window, cx);
+                }
+            }
             // The user's own programs make a menu of a shell alone.
             TabsEvent::NewTab(_) if !programs::own(cx).is_empty() => self.choose_tab(window, cx),
             TabsEvent::NewTab(harness) => {
@@ -537,9 +542,8 @@ impl RootView {
     /// no terminal to rename yet.
     pub(super) fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &self.session else { return };
-        let Some(prompt) = s
-            .active
-            .as_deref()
+        let Some(prompt) = self
+            .named_tab()
             .filter(|a| !s.pending.contains(a))
             .and_then(|id| s.tabs.read(cx).rename_prompt(id))
         else {

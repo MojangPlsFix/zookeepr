@@ -299,6 +299,9 @@ impl Seeding<'_> {
                     client.call("terminal.update", json!({ "id": id, "seen": true }));
                 }
             }
+            if tab.pinned {
+                client.call("terminal.update", json!({ "id": id, "pinned": true }));
+            }
             seed.ids.insert(tab.id.clone(), id);
         }
         advance(&mut client, self.now_ms);

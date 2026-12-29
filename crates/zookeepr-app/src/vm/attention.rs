@@ -54,7 +54,7 @@ pub fn can_mark_unread(view: &StatusView) -> bool {
     view.status.result().is_some() && view.seen
 }
 
-/// The session `agent.mark_unread` acts on: the one of the keyboard's Attention or Agents `row` (its tab), else of
+/// The session `agent.mark_unread` acts on: the one of `row` (its tab: the menu's, or the keyboard's in Attention or Agents), else of
 /// the `visible` tab (environment, tab). `None` unless its result can be marked and it is not drawn from a snapshot.
 pub fn mark_target<'a>(
     sessions: &'a [Session],

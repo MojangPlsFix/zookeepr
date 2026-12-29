@@ -369,3 +369,21 @@ fn mark_unread_needs_the_cores_feature() {
     let req = last_request(&rx);
     assert_eq!((req.m.as_str(), req.p), (AGENT_MARK_UNREAD, json!({"id": "t_1"})));
 }
+
+/// AC-PANEL-59: a pin is offered only with a core that lists the feature: an older one would leave it out in silence.
+#[test]
+fn a_pin_needs_the_cores_feature() {
+    let (mut c, rx, _link) = live();
+    assert!(!c.pins());
+    if let Some(w) = c.welcome.as_mut() {
+        w.features.push("terminal.pin".to_owned());
+    }
+    assert!(c.pins());
+    sent(&rx);
+    assert!(c.pin("t_1", true));
+    let req = last_request(&rx);
+    assert_eq!(
+        (req.m.as_str(), req.p),
+        ("terminal.update", json!({"id": "t_1", "pinned": true}))
+    );
+}

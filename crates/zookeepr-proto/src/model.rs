@@ -680,6 +680,9 @@ pub struct TerminalRec {
     /// seen until the tab has been left (`agent.mark_unread`, D39). The mark itself is `status.seen_gen`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread_hold: bool,
+    /// The user pinned its tab: it stands on top of the app's list of agents.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).

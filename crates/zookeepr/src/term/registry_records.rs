@@ -124,6 +124,7 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
             info.sessions
         },
         held: info.held.clone(),
+        pinned: info.pinned,
     }
 }
 
@@ -161,6 +162,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         last_active_ms: None,
         sessions: u32::from(rec.typed_agent.is_some() || holds_session(&rec.kind)),
         held: Vec::new(),
+        pinned: rec.pinned,
     }
 }
 

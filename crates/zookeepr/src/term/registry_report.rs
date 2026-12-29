@@ -480,6 +480,7 @@ mod tests {
             typed: None,
             sessions: 0,
             prompt_back: false,
+            pinned: false,
         }
     }
 

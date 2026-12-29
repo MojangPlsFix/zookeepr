@@ -193,6 +193,7 @@ mod tests {
             quiet: false,
             unread_hold: false,
             typed_agent: None,
+            pinned: false,
         };
         let path = EnvPath("/r/a".to_owned());
         let idle = rec(1, "/r/a", TermState::Running, Some(Word::Idle));

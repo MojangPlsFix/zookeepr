@@ -223,6 +223,9 @@ pub(super) struct Tab {
     /// `false`: a result not yet looked at; `true` marks a done or error result seen.
     #[serde(default)]
     pub(super) seen: Option<bool>,
+    /// The user pinned it.
+    #[serde(default)]
+    pub(super) pinned: bool,
     /// A command tab's command line (`s-resuming`: `cargo watch -x test`).
     #[serde(default)]
     pub(super) command: Option<String>,

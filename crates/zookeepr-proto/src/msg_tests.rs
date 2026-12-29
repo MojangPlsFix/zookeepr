@@ -165,6 +165,7 @@ fn terminal_shapes() {
         state: None,
         last_active_ms: None,
         sessions: 0,
+        pinned: false,
     };
     let value = json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/tmp","worktree":"/w/app",
                        "kind":"command","running":false,"exit_code":3,"persistence":"durable"});
@@ -235,6 +236,7 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
         state: None,
         last_active_ms: None,
         sessions: 0,
+        pinned: false,
     };
     let event = EventBody::Upsert {
         kind: RecordKind::Terminal,

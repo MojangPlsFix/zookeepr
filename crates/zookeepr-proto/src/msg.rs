@@ -595,6 +595,9 @@ pub struct TerminalInfo {
     /// they go in once he sends or clears it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<String>,
+    /// The user pinned it ([`crate::terminal::TERMINAL_PIN`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 /// The process names of clients of tmux and screen. Their server and what runs in it live outside the terminal.

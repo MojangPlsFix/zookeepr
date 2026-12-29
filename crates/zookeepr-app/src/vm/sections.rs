@@ -111,6 +111,12 @@ fn agents_height(m: Metrics, rows: usize) -> f32 {
     HAIRLINE + AGENTS_PADDING_TOP + m.header + rows as f32 * m.row + AGENTS_PADDING_BOTTOM
 }
 
+/// Whether the first `pinned` of `rows` Agents rows stay in place while the others scroll below them, in a section `height`
+/// px tall: only where they leave room for one of those.
+pub fn pins_stay(m: Metrics, height: f32, pinned: usize, rows: usize) -> bool {
+    pinned > 0 && pinned < rows && agents_height(m, pinned + 1) <= height
+}
+
 /// Attention at its smallest: the header and one item (with `+N` when there are more).
 fn attention_min(m: Metrics, items: &[f32]) -> f32 {
     attention_height(m, items, SECTION_MIN_ROWS.min(items.len()))

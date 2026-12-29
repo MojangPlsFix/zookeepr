@@ -32,6 +32,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "tab.next",
             "tab.prev",
             "tab.rename",
+            "tab.pin",
             "tab.move_left",
             "tab.move_right",
         ],

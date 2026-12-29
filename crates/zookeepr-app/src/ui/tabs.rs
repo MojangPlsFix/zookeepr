@@ -30,6 +30,7 @@ use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
     ui::{
+        actions::is_menu_key,
         fonts::ui_font,
         icons::{icon, icon_hovered},
         root::UiZoom,
@@ -252,6 +253,11 @@ impl Tabs {
         if activates(key, plain) {
             cx.stop_propagation();
             cx.emit(TabsEvent::Activate(id.to_string()));
+            return;
+        }
+        if is_menu_key(&event.keystroke) {
+            cx.stop_propagation();
+            cx.emit(TabsEvent::Menu(id.to_string()));
             return;
         }
         let Some(step) = Rove::parse(key, true, plain) else {
@@ -482,6 +488,8 @@ impl Tabs {
             .on_aux_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                 if event.is_middle_click() {
                     cx.emit(TabsEvent::Close(aux_id.clone()));
+                } else if event.is_right_click() {
+                    cx.emit(TabsEvent::Menu(aux_id.clone()));
                 }
             }))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {

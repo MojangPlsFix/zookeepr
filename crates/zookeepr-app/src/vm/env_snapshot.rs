@@ -329,9 +329,11 @@ fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
         last_active_ms: _,
         sessions: _,
         held: _,
+        pinned,
     } = a;
     (id, env, worktree, kind, harness) == (&b.id, &b.env, &b.worktree, &b.kind, &b.harness)
         && (running, exit_code, persistence, state) == (&b.running, &b.exit_code, &b.persistence, &b.state)
+        && *pinned == b.pinned
         && (!worktree.is_empty() || *cwd == b.cwd)
 }
 

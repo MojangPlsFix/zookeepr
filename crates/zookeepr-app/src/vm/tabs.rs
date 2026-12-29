@@ -215,6 +215,8 @@ pub enum TabsEvent {
     Activate(String),
     /// `×` or middle-click; the host applies the close rules (D12, M1.U14).
     Close(String),
+    /// Right-click or the menu key: what can be done with the tab.
+    Menu(String),
     /// `+` or `tab.new` with a single chooser entry: create this kind at once.
     NewTab(Harness),
     /// `+` or `tab.new` with several entries: open the chooser in the palette.

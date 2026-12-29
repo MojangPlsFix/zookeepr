@@ -164,6 +164,7 @@ impl RootView {
         self.chooser = None;
         self.menu_env = None;
         self.menu_project = None;
+        self.menu_tab = None;
         self.files.set_menu(None);
         self.start_prompt = None;
         self.search = None;
@@ -236,6 +237,7 @@ impl RootView {
         self.chooser = None;
         self.menu_env = None;
         self.menu_project = None;
+        self.menu_tab = None;
         self.files.set_menu(None);
         self.start_prompt = None;
         self.search = None;

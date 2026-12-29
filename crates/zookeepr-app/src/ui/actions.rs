@@ -71,6 +71,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("tab.next", "Next tab", Ctx::Global),
     def("tab.prev", "Previous tab", Ctx::Global),
     def("tab.rename", "Rename tab…", Ctx::Palette),
+    def("tab.pin", "Pin tab", Ctx::Terminal),
     def("tab.move_left", "Move tab left", Ctx::Terminal),
     def("tab.move_right", "Move tab right", Ctx::Terminal),
     def("worktree.create", "New worktree…", Ctx::Palette),
@@ -189,7 +190,7 @@ fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
 }
 
 /// What a switch does now and what it does once it is chosen, by its action: a menu and the palette name the first.
-const SWITCHES: [(&str, &str, &str); 6] = [
+const SWITCHES: [(&str, &str, &str); 7] = [
     ("sidebar.toggle", "Show panel", "Hide panel"),
     ("files.toggle", "Show files and changes", "Hide files and changes"),
     (
@@ -199,6 +200,7 @@ const SWITCHES: [(&str, &str, &str); 6] = [
     ),
     ("changes.spacing", "Hide spacing changes", "Show spacing changes"),
     ("file.code", "Show code", "Show rendered"),
+    ("tab.pin", "Pin tab", "Unpin tab"),
     ("comment.done", "Mark comment done", "Mark comment not done"),
 ];
 
