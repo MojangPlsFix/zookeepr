@@ -280,6 +280,16 @@ Private memory of the app: 83 MB with a file of one line, 151 with the 500 pages
 Frames of the 500 pages (2026-12-29, `just ui-frames`): 7.1 / 13.1 / 15.3 ms (p50 / p95 / max) scrolled by the wheel, 12.6 / 16.3 / 18.1 a whole view further
 every frame, of which 7.5 (p95) are update and draw.
 
+**Scrolling a terminal by pixels** (2026-12-29, the same box and renderer, release build, load average 22, other builds beside it): a
+terminal of 124 × 44 scrolled back through 2,000 lines of 256-colour text. Whole rows are what it did before and does with reduced motion.
+
+| Frame | total p50 / p95 / max (ms) | update + draw p50 / p95 (ms) | glyph sprites |
+|---|---|---|---|
+| By whole rows, three every frame | 5.2 / 6.6 / 9.8 | 1.2 / 1.6 | 5,463 |
+| By 7 px every frame, between two rows | 5.7 / 8.0 / 11.2 | 1.1 / 1.8 | 5,583 |
+
+A turn of the wheel was one such frame and is now one per refresh of the display for 120 ms; at rest there is none.
+
 On llvmpipe every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the
 glyph sprites (gate grid against the chrome).
 
