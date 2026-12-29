@@ -1,7 +1,8 @@
 //! WSL distros installed or unregistered while the app runs (D37): the registry watch's readings reach the root. A
-//! new distro gets its environment as one a config reload shows again does (asked whether it runs, connected only on
-//! a positive answer), a gone one leaves the rail with its lists. With or without a window. And one that was stopped and
-//! runs again, started outside the app, is found when the user comes back to it.
+//! new distro is only offered (`distro_add.rs`), a gone one leaves the rail with its lists. A distro the user added that is
+//! listed again, as after a renaming, gets its environment as one a config reload shows again does (asked whether it runs,
+//! connected only on a positive answer). With or without a window. And one that was stopped and runs again, started outside
+//! the app, is found when the user comes back to it.
 
 use gpui::{App, AppContext as _, Context, Entity, Window};
 
@@ -63,7 +64,15 @@ impl RootView {
         if !cx.has_global::<AppConfig>() {
             return;
         }
-        let changes = cx.global_mut::<AppConfig>().register_distros(now);
+        let secs = self.clock.unix_ms() / 1000;
+        let store = self.store.as_ref().map(crate::vm::saver::Saver::store);
+        let before = self.ui.distros.clone();
+        let changes = cx
+            .global_mut::<AppConfig>()
+            .register_distros(now, &mut self.ui, store, secs);
+        if self.ui.distros != before {
+            self.changed(cx);
+        }
         if changes == Changes::default() {
             return;
         }
@@ -80,7 +89,7 @@ impl RootView {
         }
         self.add_distro_envs(cx);
         for name in &changes.new {
-            tracing::info!("{name} was registered");
+            tracing::info!("{name} is listed again");
             if let Some(env) = self.env_index(&wsl_env_id(name)) {
                 self.open_snapshots(env..env + 1, cx);
             }

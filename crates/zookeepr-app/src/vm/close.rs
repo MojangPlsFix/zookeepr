@@ -69,6 +69,8 @@ pub enum Action {
         key: zookeepr_proto::model::ServerKey,
         uninstall: bool,
     },
+    /// The WSL distro leaves the list; nothing in it changes (`vm/distro_add.rs`).
+    RemoveDistro { id: String },
     /// The answer to `Set up your agents?`, for every connected environment (`vm/setup.rs`).
     Agents(crate::vm::setup::Reply),
     /// The answer to `Update agents before they resume?`, for the harnesses it `named` (`vm/session_updates.rs`).
@@ -158,7 +160,8 @@ impl Dialog {
             | Action::StayOpen
             | Action::Agents(_)
             | Action::UpdateFirst { .. }
-            | Action::RemoveServer { .. } => Subject::App,
+            | Action::RemoveServer { .. }
+            | Action::RemoveDistro { .. } => Subject::App,
         }
     }
 }

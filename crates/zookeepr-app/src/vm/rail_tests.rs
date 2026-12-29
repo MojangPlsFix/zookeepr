@@ -694,16 +694,13 @@ fn servers_are_listed_with_their_letters_and_what_their_connection_does() {
 fn a_server_is_added_below_the_environments() {
     let input = RailInput {
         native: Some(EnvState::Connected),
-        add_server: true,
+        add: Some("Add server"),
         ..RailInput::default()
     };
     let model = RailModel::build(&input);
     assert_eq!(model.stops(), [Stop::Env("native".into()), Stop::Add, Stop::Config]);
     assert_eq!(model.tooltip(&Stop::Add).title, "Add server");
-    assert_eq!(
-        model.navigate(&Stop::Add, NavKey::Activate),
-        Nav::Act(RailAction::AddServer)
-    );
+    assert_eq!(model.navigate(&Stop::Add, NavKey::Activate), Nav::Act(RailAction::Add));
     assert_eq!(Stop::Add.element_id(), "rail.add");
 }
 

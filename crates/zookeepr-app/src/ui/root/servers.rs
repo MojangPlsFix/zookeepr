@@ -11,6 +11,7 @@ use gpui::{AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Window};
 use zookeepr_proto::model::{EnvId, ServerKey};
 
 use super::RootView;
+use super::distro_add::{DISTRO_ADD, DISTRO_REMOVE};
 use crate::conn::env::Update;
 use crate::ssh_remove::Removal;
 use crate::ui::actions;
@@ -27,6 +28,7 @@ use crate::vm::server_dialog::ServerDialog;
 use crate::vm::server_remove::{self, After, Runs, There};
 use crate::vm::server_words;
 use crate::vm::settings::ServerAct;
+use crate::vm::wsl_id;
 
 pub(super) const SERVER_ADD: &str = crate::vm::settings::catalog::SERVER_ADD;
 pub(super) const ENV_EDIT: &str = "env.edit";
@@ -42,6 +44,8 @@ pub(super) fn is_server(id: &str) -> bool {
     matches!(
         id,
         SERVER_ADD
+            | DISTRO_ADD
+            | DISTRO_REMOVE
             | ENV_EDIT
             | ENV_HIDE
             | SERVER_CONNECT
@@ -144,6 +148,10 @@ impl RootView {
             ENV_HIDE => self
                 .env_target()
                 .is_some_and(|id| id != NATIVE_ID && self.editable(id, cx)),
+            DISTRO_ADD => self.session.is_some() && !Self::offers(cx).is_empty(),
+            DISTRO_REMOVE => self
+                .env_target()
+                .is_some_and(|id| wsl_id::distro_of(id).is_some() && self.editable(id, cx)),
             SERVER_REMOVE => self.target_server(cx).is_some(),
             SERVER_CONNECT => matches!(state(), Some(EnvState::Stopped | EnvState::Away)),
             SERVER_DISCONNECT => state().is_some_and(|state| state != EnvState::Stopped),
@@ -170,6 +178,8 @@ impl RootView {
                 }
                 return;
             }
+            DISTRO_ADD => return self.open_add_distro(window, cx),
+            DISTRO_REMOVE => return self.ask_remove_distro(&target, window, cx),
             ENV_EDIT => return self.open_env_edit(&target, window, cx),
             ENV_HIDE => return self.hide_env(&target, window, cx),
             SERVER_CONNECT => ServerAct::Connect,
@@ -495,10 +505,10 @@ impl RootView {
         if result.is_ok() {
             for step in &steps {
                 match step {
-                    Step::Remove(key) => self.forget_server(key, cx),
+                    Step::Remove(key) => self.forget_env(&id_of(key), cx),
                     // What an entry of this key that was removed by hand left.
                     Step::Put(server) if known.iter().all(|k| k.key != server.key) => {
-                        self.forget_server(&server.key, cx);
+                        self.forget_env(&id_of(&server.key), cx);
                     }
                     Step::Put(_) | Step::Look(..) => {}
                 }
@@ -533,15 +543,14 @@ impl RootView {
         }
     }
 
-    /// Nothing the app keeps of the server `key` stays: its place in the rail, what was selected in it, its lists.
-    fn forget_server(&mut self, key: &ServerKey, cx: &mut Context<Self>) {
-        let id = id_of(key);
-        self.ui.forget_env(&id);
+    /// Nothing the app keeps of environment `id` stays: its place in the rail, what was selected in it, its lists.
+    pub(super) fn forget_env(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.ui.forget_env(id);
         self.changed(cx);
         let snapshots = self.session.as_mut().and_then(|s| s.snapshots.as_mut());
         if let (Some(snapshots), Some(store)) = (snapshots, &self.store) {
-            for problem in snapshots.remove(store.store(), &id) {
-                tracing::error!(problem, "the list kept of a removed server is still there");
+            for problem in snapshots.remove(store.store(), id) {
+                tracing::error!(problem, "the list kept of a removed environment is still there");
             }
         }
     }

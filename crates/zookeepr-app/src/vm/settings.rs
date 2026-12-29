@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod catalog;
+mod environments;
 pub mod shortcuts;
 pub mod shown;
 
@@ -13,15 +14,13 @@ use std::collections::BTreeMap;
 use toml::Value;
 
 use crate::vm::about::{About, COPY, NEWS};
-use crate::vm::close::CANCEL;
 use crate::vm::config::keys::{self, Kind, Word};
-use crate::vm::config::{Config, Problem, Section as Table, keys_path, same_env, servers};
-use crate::vm::env_chooser::CONNECT;
+use crate::vm::config::{Config, Problem, keys_path};
+use crate::vm::distro_add;
 use crate::vm::keymap::Keymap;
 use crate::vm::rail::EnvState;
-use crate::vm::server_state::{self, ServerBanner};
+use crate::vm::server_state::ServerBanner;
 use crate::vm::update::{self, Line};
-use crate::vm::wsl_id;
 use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT};
 
 /// `copy.settings_title`.
@@ -140,6 +139,11 @@ pub enum Act {
         id: String,
         what: ServerAct,
     },
+    /// Add the WSL distro `id`, or ask whether to remove it.
+    Distro {
+        id: String,
+        add: bool,
+    },
     /// Type a value for the key, starting from this text.
     Edit {
         path: &'static str,
@@ -233,8 +237,10 @@ pub struct Input<'a> {
     pub problems: &'a [Problem],
     /// Why the whole file is unusable.
     pub broken: Option<&'a Problem>,
-    /// The ids of the WSL environments found.
+    /// The ids of the WSL distros the user added.
     pub distros: &'a [String],
+    /// Those of the others of this computer.
+    pub offered: &'a [String],
     pub servers: &'a [ServerRow],
     /// Every action's id and title.
     pub actions: &'a [(&'static str, &'static str)],
@@ -543,10 +549,14 @@ impl Builder<'_> {
             return Vec::new();
         };
         let default_text = shown(path, setting.kind, &default);
+        let mut about = format!("{} Default: {default_text}.{}", entry.about, entry.from.text());
+        if setting.kind == Kind::Environments && !self.input.offered.is_empty() {
+            about = format!("{about} {}", distro_add::NOTE);
+        }
         let row = Row {
             id: path.to_owned(),
             title: entry.title.to_owned(),
-            about: Some(format!("{} Default: {default_text}.{}", entry.about, entry.from.text())),
+            about: Some(about),
             problem: self.problems.get(path).cloned(),
             cells: self.cells(entry, setting.kind, &value),
             reset: self.reset(path, entry.title, value != default),
@@ -587,125 +597,6 @@ impl Builder<'_> {
             about: Some(line.about.clone()),
             cells: newer.or(news).into_iter().chain(check).collect(),
             ..action_row(action)
-        }
-    }
-
-    /// A server: to connect or disconnect it, to change its entry, to hide it and to remove it.
-    fn server(&self, server: &ServerRow) -> Row {
-        let ServerRow { id, name, address, .. } = server;
-        let cell = |what: ServerAct, label: &str, live: bool| Cell {
-            id: format!("settings.server.{}:{id}", what.key()),
-            label: label.to_owned(),
-            name: format!("{label} {name}"),
-            look: Look::Button,
-            act: live
-                .then(|| Act::Server { id: id.clone(), what })
-                .or_else(|| self.act(Act::Server { id: id.clone(), what })),
-        };
-        let hidden = self.input.config.environments.is_hidden(id);
-        let banner = server.banner.as_ref().filter(|_| !hidden);
-        let mut failed = None;
-        let (state, links) = match server.state {
-            _ if hidden => ("Hidden.".to_owned(), Vec::new()),
-            EnvState::Connected => (
-                "Connected.".to_owned(),
-                vec![cell(ServerAct::Disconnect, DISCONNECT, true)],
-            ),
-            EnvState::Starting => (
-                server_state::progress(name, server.installing),
-                vec![cell(ServerAct::Disconnect, CANCEL, true)],
-            ),
-            EnvState::Stopped | EnvState::Away => match banner {
-                None => (
-                    "Not connected.".to_owned(),
-                    vec![cell(ServerAct::Connect, CONNECT, true)],
-                ),
-                Some(banner) => {
-                    failed = Some(banner.text.clone());
-                    let steps = banner.actions.iter().filter_map(|(label, act)| {
-                        Some(match act {
-                            server_state::Act::Connect => cell(ServerAct::Connect, label, true),
-                            server_state::Act::Details => cell(ServerAct::Details, label, true),
-                            server_state::Act::Show(other) => Cell {
-                                act: Some(Act::Server {
-                                    id: other.clone(),
-                                    what: ServerAct::Show,
-                                }),
-                                ..cell(ServerAct::Show, label, true)
-                            },
-                            // The row has them, or they are about a connected server.
-                            server_state::Act::Remove
-                            | server_state::Act::Disconnect
-                            | server_state::Act::KeepRunning
-                            | server_state::Act::RestartHere
-                            | server_state::Act::Read
-                            | server_state::Act::Copy(_) => return None,
-                        })
-                    });
-                    // zookeepr keeps trying: that can be ended too.
-                    let away = server.state == EnvState::Away;
-                    let end = away.then(|| cell(ServerAct::Disconnect, DISCONNECT, true));
-                    (String::new(), steps.chain(end).collect())
-                }
-            },
-        };
-        let about = if state.is_empty() {
-            address.clone()
-        } else {
-            format!("{address}. {state}")
-        };
-        let shown = self.shown_switch(id, name, hidden);
-        let key = id.split_once(':').map_or(id.as_str(), |(_, key)| key);
-        Row {
-            id: format!("{SERVER_ADD}:{id}"),
-            title: name.clone(),
-            about: Some(self.with_core(id, about)),
-            problem: self.problems.get(servers::path(key).as_str()).cloned(),
-            failed,
-            cells: links
-                .into_iter()
-                .chain([cell(ServerAct::Edit, EDIT, false), shown])
-                .collect(),
-            reset: Some(cell(ServerAct::Remove, REMOVE, false)),
-            ..Row::default()
-        }
-    }
-
-    /// `about` of the environment `id`, with the version of its core when that is another one.
-    fn with_core(&self, id: &str, about: String) -> String {
-        match self.input.about.other_core(id) {
-            Some(core) if about.is_empty() => core,
-            Some(core) => format!("{about} {core}"),
-            None => about,
-        }
-    }
-
-    /// The entries of the file that are no server: each says what is wrong with it.
-    fn wrong_servers(&self) -> Vec<Row> {
-        let listed = |key: &str| self.input.config.servers.contains_key(key);
-        let problems = self.problems.iter().filter_map(|(path, problem)| {
-            let key = path.strip_prefix(Table::Servers.name())?.strip_prefix('.')?;
-            (!listed(key)).then(|| Row {
-                id: format!("{SERVER_ADD}:{path}"),
-                title: key.to_owned(),
-                problem: Some(problem.clone()),
-                ..Row::default()
-            })
-        });
-        problems.collect()
-    }
-
-    /// The switch that shows or hides the environment `id`, called `title`.
-    fn shown_switch(&self, id: &str, title: &str, hidden: bool) -> Cell {
-        Cell {
-            id: format!("settings.control:{HIDDEN}:{id}"),
-            label: if hidden { "Hidden" } else { "Shown" }.to_owned(),
-            name: format!("Show {title}"),
-            look: Look::Switch(!hidden),
-            act: self.act(Act::Show {
-                id: id.to_owned(),
-                shown: hidden,
-            }),
         }
     }
 
@@ -785,38 +676,6 @@ impl Builder<'_> {
                 self.set(entry.path, value)
             },
         }
-    }
-
-    /// A switch for every environment found, then for every other id the list holds.
-    fn environments(&self) -> Vec<Row> {
-        let environments = &self.input.config.environments;
-        let (distros, hidden) = (self.input.distros, &environments.hidden);
-        let found = distros.iter().map(|id| (id, None));
-        let gone = hidden.iter().enumerate().filter(|(i, id)| {
-            let servers = self.input.servers.iter().map(|server| &server.id);
-            let mut before = distros.iter().chain(&hidden[..*i]).chain(servers);
-            !before.any(|other| same_env(other, id))
-        });
-        let gone = gone.map(|(_, id)| (id, Some("Not found on this computer.".to_owned())));
-        found
-            .chain(gone)
-            .map(|(id, about)| {
-                let own = wsl_id::distro_of(id).unwrap_or(id);
-                let title = self.input.config.name_of(id, own);
-                // Called something else, it says which distro it is.
-                let about = about.or_else(|| (title != own).then(|| format!("{own}.")));
-                let about = self.with_core(id, about.unwrap_or_default());
-                let is_hidden = environments.is_hidden(id);
-                Row {
-                    id: format!("{HIDDEN}:{id}"),
-                    about: (!about.is_empty()).then_some(about),
-                    problem: self.problems.get(servers::look_path(id).as_str()).cloned(),
-                    cells: vec![self.shown_switch(id, &title, is_hidden)],
-                    title,
-                    ..Row::default()
-                }
-            })
-            .collect()
     }
 
     fn shortcut(&self, group: &'static str, action: &'static str, title: &str) -> Row {

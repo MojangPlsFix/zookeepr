@@ -141,6 +141,23 @@ pub fn servers_only(row: &EnvRow, what: &str) -> ErrorBody {
     )
 }
 
+/// The row of the distro `id`, called `name`, that the user has not added.
+pub fn offered(id: &str, name: &str) -> EnvRow {
+    EnvRow {
+        reason: Some(only_he_adds(name)),
+        ..row(id, name, EnvState::Stopped, None, None)
+    }
+}
+
+fn only_he_adds(name: &str) -> String {
+    format!("{name} is not added: only the user adds a WSL distro, with + below the environments in zookeepr")
+}
+
+/// An agent asked for something in, or for the adding of, the distro called `name`: putting zookeepr there is the user's.
+pub fn not_added(name: &str) -> ErrorBody {
+    error(ErrorCode::NeedsUser, only_he_adds(name))
+}
+
 /// Why `server` is not connected, for an agent: what it can do, or what only the user can.
 pub fn not_connected(server: &Server, end: &End) -> ErrorBody {
     let name = server.name();
@@ -245,6 +262,11 @@ pub fn added(who: &str, name: &str, address: &str) -> String {
 
 pub fn removed(who: &str, name: &str) -> String {
     format!("{who} removed the server “{}”.", quoted(name))
+}
+
+/// `copy.agent_distro_removed`.
+pub fn distro_removed(who: &str, name: &str) -> String {
+    format!("{who} removed the WSL distro “{}” from the list.", quoted(name))
 }
 
 pub fn moved(who: &str, name: &str, address: &str) -> String {

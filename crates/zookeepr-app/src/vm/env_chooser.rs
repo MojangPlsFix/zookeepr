@@ -302,7 +302,7 @@ mod tests {
             native: Some(EnvState::Connected),
             host: NativeOs::Windows,
             servers: Vec::new(),
-            add_server: false,
+            add: None,
             distros: distros
                 .iter()
                 .map(|(name, state)| Distro {

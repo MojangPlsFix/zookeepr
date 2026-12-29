@@ -1,6 +1,7 @@
 //! Root wiring through a headless root with a scripted config: stopped distro notices, font and key reloads.
 
 use super::*;
+use zookeepr_app::vm::distro_list::DistroList;
 
 /// A root in a headless window with `config` as the app's [`AppConfig`].
 pub(super) fn open_root(scenario: &str, config: AppConfig) -> (Driver, Entity<RootView>) {
@@ -39,7 +40,7 @@ pub(crate) fn open_root_on(backend: Backend, scenario: &str, config: AppConfig) 
     (driver, root)
 }
 
-pub(crate) fn config(fs: &MemConfig, distros: Vec<Distro>) -> AppConfig {
+pub(crate) fn config(fs: &MemConfig, distros: impl Into<DistroList>) -> AppConfig {
     AppConfig::new(
         Box::new(fs.clone()),
         ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),

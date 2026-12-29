@@ -251,8 +251,6 @@ impl Tooltip {
 
 /// `ui-spec [copy] tooltip_settings` (AC-RAIL-13).
 pub const SETTINGS_TOOLTIP: &str = "Settings";
-/// `ui-spec [copy] tooltip_add_server` (AC-RAIL-26).
-pub const ADD_TOOLTIP: &str = "Add server";
 /// `ui-spec [copy] tooltip_env_menu`: the panel head's `⋯` (AC-PANEL-58).
 pub const TOOLTIP_ENV_MENU: &str = "Environment menu";
 /// `ui-spec [copy] tooltip_env_done_one` (AC-RAIL-07).
@@ -413,8 +411,8 @@ pub struct RailInput {
     pub distros: Vec<Distro>,
     /// The servers of `config.toml`, hidden ones included.
     pub servers: Vec<ServerEntry>,
-    /// Whether a server can be added: `+` below the environments (AC-RAIL-26).
-    pub add_server: bool,
+    /// What `+` below the environments is called, where it stands (AC-RAIL-26).
+    pub add: Option<&'static str>,
     /// `[environments] hidden`: environment ids (`wsl:Arch`).
     pub hidden: Vec<String>,
     /// The user's persisted environment order (`ui.json`).
@@ -481,7 +479,7 @@ impl Stop {
         match self {
             Stop::Env(id) => RailAction::SelectEnv(id.clone()),
             Stop::Search => RailAction::OpenSearch,
-            Stop::Add => RailAction::AddServer,
+            Stop::Add => RailAction::Add,
             Stop::Usage(provider) => RailAction::OpenUsage(*provider),
             Stop::Update => RailAction::OpenUpdate,
             Stop::Errors => RailAction::OpenErrors,
@@ -496,8 +494,8 @@ pub enum RailAction {
     SelectEnv(String),
     /// The menu of an environment (AC-RAIL-28).
     Menu(String),
-    /// The dialog that adds a server (AC-RAIL-26).
-    AddServer,
+    /// The distros and the server that can be added, or the dialog that adds a server (AC-RAIL-26).
+    Add,
     /// Environment `id` goes to place `to` among those the rail shows (AC-RAIL-27).
     Move {
         id: String,
@@ -569,8 +567,8 @@ pub struct RailModel {
     /// The search button's tooltip; `None`: no button.
     pub search: Option<String>,
     pub envs: Vec<EnvButton>,
-    /// `+` below them.
-    pub add_server: bool,
+    /// `+` below them, by its tooltip.
+    pub add: Option<&'static str>,
     pub usage: Vec<UsageButton>,
     pub update: Option<UpdateButton>,
     /// The number on the error button; 0: no button.
@@ -588,7 +586,7 @@ impl RailModel {
             settings_open: false,
             search: input.search.clone(),
             envs: env_buttons(input),
-            add_server: input.add_server,
+            add: input.add,
             usage,
             update: input.update.clone(),
             errors: input.errors,
@@ -603,7 +601,7 @@ impl RailModel {
                 .iter()
                 .find(|env| env.id == *id)
                 .map_or_else(|| Tooltip::plain(id), |env| env.tooltip.clone()),
-            Stop::Add => Tooltip::plain(ADD_TOOLTIP),
+            Stop::Add => Tooltip::plain(self.add.unwrap_or_default()),
             Stop::Search => Tooltip::plain(self.search.as_deref().unwrap_or(SEARCH_PLACEHOLDER)),
             Stop::Usage(provider) => self
                 .usage
@@ -641,7 +639,7 @@ impl RailModel {
             .iter()
             .map(|_| Stop::Search)
             .chain(self.envs.iter().map(|env| Stop::Env(env.id.clone())))
-            .chain(self.add_server.then_some(Stop::Add))
+            .chain(self.add.map(|_| Stop::Add))
             .chain(self.usage.iter().map(|u| Stop::Usage(u.provider)))
             .chain(self.update.iter().map(|_| Stop::Update))
             .chain((self.errors > 0).then_some(Stop::Errors))

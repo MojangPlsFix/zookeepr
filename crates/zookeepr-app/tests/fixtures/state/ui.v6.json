@@ -21,7 +21,6 @@
     "split": true,
     "code": [
       "svg",
-      "diagram",
       "table",
       "log"
     ],
@@ -62,5 +61,11 @@
       ]
     },
     "seen": "0.1.0-alpha.3"
-  }
+  },
+  "distros": [
+    {
+      "name": "Ubuntu",
+      "guid": "{A0000000-0000-4000-8000-00000000000A}"
+    }
+  ]
 }

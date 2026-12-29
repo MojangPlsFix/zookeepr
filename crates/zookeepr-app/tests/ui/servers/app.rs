@@ -13,6 +13,7 @@ use serde_json::json;
 use zookeepr_app::conn::{Item, Launch};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::conn_state::Banner;
+use zookeepr_app::vm::distro_list::DistroList;
 use zookeepr_app::vm::rail::{Distro, EnvState};
 use zookeepr_app::vm::server::{End, Server};
 use zookeepr_app::windows_setup::Setup;
@@ -108,29 +109,35 @@ impl App {
         App::start_with(text, Vec::new())
     }
 
-    pub(crate) fn start_with(text: &str, distros: Vec<Distro>) -> App {
+    /// A list of distros: they are added. A [`DistroList`] says itself which are.
+    pub(crate) fn start_with(text: &str, distros: impl Into<DistroList>) -> App {
         App::launching(text, distros, |server| silent(server.destination.as_str(), None))
     }
 
     /// Servers are connected with what `launch` makes for them.
-    pub(crate) fn launching(text: &str, distros: Vec<Distro>, launch: impl Fn(&Server) -> Launch + 'static) -> App {
+    pub(crate) fn launching(
+        text: &str,
+        distros: impl Into<DistroList>,
+        launch: impl Fn(&Server) -> Launch + 'static,
+    ) -> App {
         let backend = match std::env::var_os(PICTURES) {
             Some(_) => Backend::selected(),
             None => Backend::NoGpu,
         };
-        App::open(backend, text, distros, launch)
+        App::open(backend, text, distros.into(), launch)
     }
 
     /// Drawn by `backend`, for a test that reads its pixels.
     pub(crate) fn drawn(backend: Backend, text: &str, distros: Vec<Distro>) -> App {
-        App::open(backend, text, distros, |server| {
+        App::open(backend, text, distros.into(), |server| {
             silent(server.destination.as_str(), None)
         })
     }
 
-    fn open(backend: Backend, text: &str, distros: Vec<Distro>, launch: impl Fn(&Server) -> Launch + 'static) -> App {
+    fn open(backend: Backend, text: &str, distros: DistroList, launch: impl Fn(&Server) -> Launch + 'static) -> App {
         let file = MemConfig::new(text);
-        let up = distros.iter().filter(|d| d.state == EnvState::Connected);
+        let up = distros.distros().iter().chain(distros.offered());
+        let up = up.filter(|d| d.state == EnvState::Connected);
         let running = Arc::new(Mutex::new(up.map(|d| d.name.clone()).collect::<Vec<_>>()));
         let asked = Arc::new(AtomicUsize::new(0));
         let home = crate::harness::test_home();

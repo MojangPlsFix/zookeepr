@@ -125,6 +125,11 @@ pub enum SettingsEvent {
         id: String,
         what: ServerAct,
     },
+    /// Add the WSL distro `id`, or ask whether to remove it.
+    Distro {
+        id: String,
+        add: bool,
+    },
     Close,
 }
 
@@ -357,6 +362,7 @@ impl SettingsView {
             Act::Open(address) => cx.open_url(&address),
             Act::Update(action) => cx.emit(SettingsEvent::Update(action)),
             Act::Server { id, what } => cx.emit(SettingsEvent::Server { id, what }),
+            Act::Distro { id, add } => cx.emit(SettingsEvent::Distro { id, add }),
             Act::Edit { path, text } => self.edit(path, id, text, window, cx),
             Act::Record(action) => self.recording = Some(action),
         }
