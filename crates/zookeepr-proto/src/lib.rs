@@ -12,6 +12,7 @@ pub mod closed;
 pub mod error;
 pub mod errors;
 pub mod files;
+pub mod fit;
 pub mod frame;
 pub mod handshake;
 pub mod ids;

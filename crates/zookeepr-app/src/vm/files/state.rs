@@ -18,13 +18,19 @@ use super::compare::Of;
 use super::doc::Doc;
 use super::find::Find;
 use super::pace::{Heard, IDLE_POLL_MS, Topic};
+use super::recent::Recent;
 use super::reply::{Content, Reply};
+use super::ticks::Ticks;
 use super::tree::{self, FileTree};
 use super::view::{CodeView, Taken};
+use crate::vm::needle::Needle;
 
 mod old_base;
 pub mod paper;
+pub mod seen;
 pub mod shown;
+mod sought;
+mod stage;
 mod talk;
 mod versions;
 
@@ -129,6 +135,16 @@ pub struct Files {
     sending: Option<(u64, Message, SendWhen)>,
     /// Lines given to git, until the diff they are from was read again; whether git took them.
     parts: Vec<(Taken, bool)>,
+    /// What the changed files are as far as that is known, which of them he ticked, and those whose content is still to come.
+    contents: HashMap<ChangeId, String>,
+    ticks: Ticks,
+    ticking: HashSet<ChangeId>,
+    seen: usize,
+    recent: Recent,
+    /// What the find line of the page looks for.
+    needle: Option<Needle>,
+    /// A view has it.
+    looking: bool,
     /// Since git took a file or lines, the list and the page are still to be read anew.
     unread: (bool, bool),
     /// Another comparison was chosen, whose list is still to come.
@@ -435,7 +451,7 @@ impl Files {
 
     fn want_list(&mut self, now: u64) {
         if self.live && self.list_shown() && self.listing.want() {
-            let serial = self.ask(Call::Changes(self.of.clone()));
+            let serial = self.ask(Call::Changes(self.of.clone(), self.told_contents()));
             self.listing.sent(serial, now);
         }
     }
@@ -487,6 +503,12 @@ impl Files {
     /// Asks for the diffs near the view: after everything that moves it or changes its files.
     pub fn pump(&mut self) {
         self.place_comments();
+        self.pass_needle();
+        let shown = match &self.page {
+            Some(Page::File(path)) if self.showing.page => Some(path.as_str()),
+            _ => None,
+        };
+        self.find.set_shown(shown);
         let shown = self.live && self.showing.page && self.page == Some(Page::Changes);
         if !shown || self.comparing.is_some() {
             return;
@@ -511,7 +533,7 @@ impl Files {
             (Call::List(dir), Err(why)) => self.dir_read(dir, ask.serial, Err(why), now),
             (Call::Find(text), Ok(Reply::Find(found))) => self.found(text, ask.serial, Ok(found), now),
             (Call::Find(text), Err(why)) => self.found(text, ask.serial, Err(why), now),
-            (Call::Changes(_), reply) => {
+            (Call::Changes(_, asked), reply) => {
                 let Heard::Fresh { again } = self.listing.answered(ask.serial, now) else {
                     return None;
                 };
@@ -519,6 +541,7 @@ impl Files {
                     Ok(Reply::Changes(new)) => {
                         self.listed = Some(Ok(()));
                         self.list.set(new);
+                        self.contents_listed(asked);
                         if std::mem::take(&mut self.unread.0) {
                             self.moved = Some(now);
                         }
@@ -552,7 +575,13 @@ impl Files {
                 }
                 self.parts.retain(|(_, taken)| !taken);
                 match reply {
-                    Ok(Reply::Diff(docs)) => self.changes.compared(files, ask.serial, docs, None),
+                    Ok(Reply::Diff(docs)) => {
+                        for (id, doc) in &docs {
+                            self.content_told(id, doc.content.as_deref());
+                        }
+                        self.mark_seen();
+                        self.changes.compared(files, ask.serial, docs, None);
+                    }
                     Err(why) => self.changes.compared(files, ask.serial, Vec::new(), Some(&why)),
                     Ok(_) => {}
                 }
@@ -574,7 +603,10 @@ impl Files {
                         self.picture = Some(data);
                     }
                     Ok(Reply::Read(Content::Note(why))) => self.file.read(Err(why)),
-                    Err(why) => self.file.read(Err(reason(path, why))),
+                    Err(why) => {
+                        self.forget_opened(path);
+                        self.file.read(Err(reason(path, why)));
+                    }
                     Ok(_) => {}
                 }
                 if again {
@@ -634,7 +666,7 @@ impl Files {
 
     fn want_found(&mut self, now: u64) {
         if self.live {
-            let serial = self.ask(Call::Find(self.find.text().to_owned()));
+            let serial = self.ask(Call::Find(self.find.name().to_owned()));
             self.find.sent(serial, now);
         }
     }
@@ -660,6 +692,7 @@ impl Files {
             self.want_dirs(dirs, now);
         }
         self.changes.show_changes(&self.list);
+        self.mark_seen();
         if let Some((id, exact)) = self.going.take() {
             self.go(&id, exact);
         }
@@ -743,6 +776,8 @@ impl Files {
         };
         self.list.reveal(&id);
         self.changes.show_changes(&self.list);
+        // He wants to see it, however it folds.
+        self.changes.open(&id);
         self.changes.jump(&Key::File(id), None)
     }
 
@@ -756,6 +791,7 @@ impl Files {
     /// Nobody looks at it for now: only what is cheap to keep stays.
     pub fn rest(&mut self) {
         self.showing = Showing::default();
+        self.look_for("");
         self.paper.rest();
         if self.page != Some(Page::Changes) {
             self.changes.forget();
@@ -803,57 +839,6 @@ impl Files {
         self.comparing = None;
         self.changes.outdate();
         self.want_list(now);
-    }
-
-    /// Whether the press on a stage button at `at` means what is under it `now`: just after a stage another row or change has
-    /// moved there, and a second press on the same place was meant for the first.
-    pub fn means(&mut self, at: (f32, f32), now: u64) -> bool {
-        let near = |(x, y): (f32, f32)| (x - at.0).abs() <= SAME_PLACE && (y - at.1).abs() <= SAME_PLACE;
-        if self.pressed.is_some_and(near) && self.moved.is_some_and(|moved| now < moved + MOVED_MS) {
-            return false;
-        }
-        self.pressed = Some(at);
-        true
-    }
-
-    /// Takes `paths` into the next commit, or out of it, but for those in conflict: git would take the marks in them for
-    /// the resolved file. Returned is what the user has to be told when nothing else is among them.
-    pub fn stage(&mut self, mut paths: Vec<String>, stage: bool) -> Option<&'static str> {
-        let asked = paths.len();
-        paths.retain(|path| !self.list.conflicted(path));
-        if paths.is_empty() && asked > 0 {
-            return Some(super::block::CONFLICT);
-        }
-        if self.live && !paths.is_empty() {
-            self.ask(Call::Stage {
-                paths,
-                stage,
-                part: None,
-            });
-        }
-        None
-    }
-
-    /// As [`Files::stage`], some lines of a file.
-    pub fn stage_part(&mut self, taken: Taken, stage: bool) {
-        // A second press before the answer means the same lines.
-        if self.live && !self.parts.iter().any(|(part, _)| *part == taken) {
-            self.parts.push((taken.clone(), false));
-            self.ask(Call::Stage {
-                paths: vec![taken.id.path],
-                stage,
-                part: Some(taken.part),
-            });
-        }
-    }
-
-    /// Opens the unchanged lines around the changes of file `block` of the comparison further.
-    pub fn widen(&mut self, block: usize) {
-        if self.changes.widen(block) {
-            // The next question is about it, whatever is on its way.
-            self.comparing = None;
-            self.pump();
-        }
     }
 
     /// The next file on the screen without colours: the caller makes them and gives them to [`Files::dressed`].

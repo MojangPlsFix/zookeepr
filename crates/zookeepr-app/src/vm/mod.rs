@@ -47,6 +47,7 @@ pub mod links;
 pub mod markdown;
 pub mod metrics;
 pub mod motion;
+pub mod needle;
 pub mod network_login;
 pub mod new_worktree;
 pub mod old_branch;

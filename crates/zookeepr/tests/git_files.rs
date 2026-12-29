@@ -250,7 +250,7 @@ fn find_looks_at_what_git_has_and_does_not_ignore() {
         repo.write(&format!("many/file{n:03}"), "x");
     }
     let many = files::find(&repo.root, "file", Some(&repo.view())).unwrap();
-    assert_eq!(many.paths.len(), files::MAX_FOUND);
+    assert_eq!(many.paths.len(), zookeepr_proto::files::FOUND_MAX);
 }
 
 #[test]

@@ -149,6 +149,7 @@ impl FilesPage {
                     picture: &picture,
                     diagram: &|number| shown(&Of::Diagram(number)),
                     ink: look::ink,
+                    found: theme::INPUT_SELECTION,
                     hovered,
                 };
                 let scene = drawing.lay_out(text, (width, height), &look, window);

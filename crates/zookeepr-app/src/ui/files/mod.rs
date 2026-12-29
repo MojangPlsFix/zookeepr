@@ -10,5 +10,6 @@ pub mod look;
 pub mod page;
 mod pictures;
 mod rows;
+mod tick;
 
-pub use rows::{counts, plain};
+pub use rows::{DraggedFile, counts, plain};

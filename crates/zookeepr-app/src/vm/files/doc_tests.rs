@@ -47,6 +47,7 @@ pub(crate) fn diff(path: &str, text: &str) -> FileDiff {
         more: false,
         ended: false,
         stamp,
+        content: None,
     }
 }
 

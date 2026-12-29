@@ -13,6 +13,7 @@ pub(crate) fn change(group: ChangeGroup, path: &str, kind: ChangeKind, added: u3
         removed: Some(removed),
         endings: None,
         only: None,
+        content: None,
     }
 }
 

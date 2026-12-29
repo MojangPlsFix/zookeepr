@@ -8,6 +8,7 @@ use std::ops::Range;
 use zookeepr_proto::files::{FileDiff, LineKind};
 
 use crate::vm::drawn::columns;
+use crate::vm::needle::Needle;
 
 /// Removed times added lines of one change up to which each looks for the line it became; above, they pair in order.
 const PAIRING_MAX: usize = 400;
@@ -33,6 +34,14 @@ pub struct Line {
     pub no_newline: bool,
     /// The line it became, or was.
     pub pair: Option<u32>,
+}
+
+/// Bytes of a line that read as what is looked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub line: u32,
+    pub from: u32,
+    pub to: u32,
 }
 
 /// Unchanged lines that are left out.
@@ -75,6 +84,8 @@ pub struct Doc {
     pub more: bool,
     /// What the core knows this comparison by, where lines of it can be staged alone.
     pub stamp: Option<String>,
+    /// What the file is on both sides ([`zookeepr_proto::files::FileDiff::content`]).
+    pub content: Option<String>,
 }
 
 impl Doc {
@@ -101,6 +112,7 @@ impl Doc {
             binary: diff.binary,
             more: diff.more,
             stamp: diff.stamp.clone(),
+            content: diff.content.clone(),
             ..Doc::default()
         };
         let mut seen = 1;
@@ -176,6 +188,24 @@ impl Doc {
     /// The whole text of a file without a comparison, each line with `\n` behind it.
     pub fn whole(&self) -> &str {
         &self.text
+    }
+
+    /// Where it reads as `needle`, line by line.
+    pub fn find(&self, needle: &Needle) -> Vec<Found> {
+        let mut at = 0;
+        let place = |found: Range<usize>| {
+            while self.lines.get(at).is_some_and(|line| line.end as usize <= found.start) {
+                at += 1;
+            }
+            let line = self.lines.get(at)?;
+            let within = found.start >= line.start as usize && found.end <= line.end as usize;
+            within.then(|| Found {
+                line: at as u32,
+                from: found.start as u32 - line.start,
+                to: found.end as u32 - line.start,
+            })
+        };
+        needle.find(&self.text).into_iter().filter_map(place).collect()
     }
 
     /// The runs of lines that can be read on their own.

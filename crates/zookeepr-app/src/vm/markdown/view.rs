@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::diagrams::Diagrams;
 use super::{Block, Inks, Kind, Marker, Page};
 use crate::vm::drawn::word_at;
+use crate::vm::needle::{Hits, Needle};
 
 /// What lays the blocks out.
 pub trait Measure {
@@ -16,6 +17,8 @@ pub trait Measure {
     fn measure(&mut self, at: usize) -> f32;
     /// About how high it is.
     fn guess(&self, at: usize) -> f32;
+    /// Where in block `at` its bytes `range` begin: how far below its top, and how high that line is.
+    fn place(&mut self, at: usize, range: Range<usize>) -> (f32, f32);
 }
 
 /// The room a page has, and the size of its text: with another one every height is another.
@@ -38,7 +41,12 @@ pub struct Pos {
 enum Goal {
     Block(usize),
     Position(f64),
+    /// In sight, wherever that is.
+    Hit(Hit),
 }
+
+/// Where the text reads as what is looked for: where that begins, and the byte it ends at.
+pub type Hit = (Pos, usize);
 
 #[derive(Clone, Debug, Default)]
 pub struct View {
@@ -56,6 +64,10 @@ pub struct View {
     selection: Option<(Pos, Pos)>,
     /// How far each wide code or table is scrolled to the right, by its first block.
     left: HashMap<usize, f32>,
+    needle: Option<Needle>,
+    hits: Hits<Hit>,
+    /// The one that came in sight, to be so in wide code too.
+    aside: Option<Hit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,8 +118,13 @@ impl View {
                 goal: self.goal,
                 page: std::mem::take(&mut self.page),
                 diagrams: std::mem::take(&mut self.diagrams),
+                needle: self.needle.take(),
                 ..View::default()
             };
+            self.hits.set(self.find(), None);
+            if !self.hits.all().is_empty() {
+                self.seek((Pos { block: 0, byte: 0 }, 0));
+            }
             return;
         }
         let same = |a: &Block, b: &Block| a.hash == b.hash && a.text == b.text;
@@ -153,6 +170,11 @@ impl View {
         if self.page.codes != old.codes {
             self.inks = Arc::default();
         }
+        let gone = self.hits.gone_to().and_then(|(pos, end)| {
+            let block = follow(pos.block)?;
+            Some((Pos { block, ..pos }, end))
+        });
+        self.hits.set(self.find(), gone);
         self.goal = None;
         self.tops.clear();
     }
@@ -235,7 +257,21 @@ impl View {
                     .min(count - 1);
                 self.above = (to - self.tops[self.at]) as f32;
             }
-            None => {}
+            Some(Goal::Hit(hit)) if hit.0.block < count => {
+                let (Pos { block, byte }, end) = hit;
+                let (y, high) = m.place(block, byte..end);
+                let now = self.tops[block] - self.position() + f64::from(y);
+                // Where it is, is known while everything above it in the view is; the find line is over the first lines.
+                let above = self.heights.get(self.at..block).unwrap_or_default();
+                let known = above.iter().all(|height| matches!(height, Height::Known(_)));
+                let fits = now >= 2.0 * f64::from(high) && now + f64::from(high) <= f64::from(room.height);
+                let in_sight = known && block >= self.at && fits;
+                if !in_sight {
+                    (self.at, self.above) = (block, y - room.height / 2.0);
+                }
+                self.aside = Some(hit);
+            }
+            Some(Goal::Hit(_)) | None => {}
         }
         let mut changed = false;
         let mut measured = |view: &mut View, at: usize| {
@@ -301,6 +337,82 @@ impl View {
     pub fn scroll_left(&mut self, first: usize, delta: f32, most: f32) {
         let left = (self.left(first) + delta).min(most).max(0.0);
         self.left.insert(first, left);
+    }
+
+    // What is looked for.
+
+    fn find(&self) -> Vec<Hit> {
+        let Some(needle) = &self.needle else { return Vec::new() };
+        let of = |(block, of): (usize, &Block)| {
+            let found = needle.find(&of.text).into_iter();
+            found.map(move |range| {
+                (
+                    Pos {
+                        block,
+                        byte: range.start,
+                    },
+                    range.end,
+                )
+            })
+        };
+        self.page.blocks.iter().enumerate().flat_map(of).collect()
+    }
+
+    /// Where he is: at what he went to, at what is selected, else at the first block in sight.
+    fn stands(&self) -> Hit {
+        let selected = self.ends().map(|(from, _)| (from, 0));
+        let top = Pos {
+            block: self.at,
+            byte: 0,
+        };
+        self.hits.gone_to().or(selected).unwrap_or((top, 0))
+    }
+
+    fn seek(&mut self, from: Hit) {
+        self.goal = self.hits.seek(from).map(Goal::Hit).or(self.goal);
+    }
+
+    /// Looks for `needle` from now on, and goes to the first place from where he is.
+    pub fn look_for(&mut self, needle: Option<&Needle>) {
+        if self.needle.as_ref() != needle {
+            let from = self.stands();
+            self.needle = needle.cloned();
+            self.hits.set(self.find(), None);
+            self.seek(from);
+        }
+    }
+
+    pub fn step_hit(&mut self, forward: bool) {
+        let here = self.stands();
+        self.goal = self.hits.step(forward, here).map(Goal::Hit).or(self.goal);
+    }
+
+    pub fn hits(&self) -> &Hits<Hit> {
+        &self.hits
+    }
+
+    /// The bytes of block `at` that read as what is looked for, and which of them he went to.
+    pub fn found(&self, at: usize) -> (Vec<Range<usize>>, Option<Range<usize>>) {
+        let all = self.hits.all();
+        let first = all.partition_point(|(pos, _)| pos.block < at);
+        let here = all[first..].iter().take_while(|(pos, _)| pos.block == at);
+        let gone = self.hits.gone_to().filter(|(pos, _)| pos.block == at);
+        (
+            here.map(|(pos, end)| pos.byte..*end).collect(),
+            gone.map(|(pos, end)| pos.byte..end),
+        )
+    }
+
+    /// The place that came in sight just now, for wide code to be scrolled to the side.
+    pub fn take_aside(&mut self) -> Option<Hit> {
+        self.aside.take()
+    }
+
+    /// He is done with it: the place he went to is selected, so that it is not lost.
+    pub fn select_hit(&mut self) {
+        if let Some((from, byte)) = self.hits.gone_to() {
+            self.select_between(from, Pos { byte, ..from });
+        }
     }
 
     // What is selected.

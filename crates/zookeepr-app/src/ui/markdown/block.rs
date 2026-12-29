@@ -116,6 +116,9 @@ impl<'a> Shaper<'a> {
         Scene {
             links: seen.iter().map(|(at, _)| links(at)).collect(),
             selected: seen.iter().map(|(at, _)| selected(at)).collect(),
+            found: seen.iter().map(|(at, _)| view.found(*at)).collect(),
+            gone: view.hits().gone_to().map(|(pos, _)| pos),
+            mark: Some(self.look.found.into()),
             blocks: seen
                 .into_iter()
                 .filter_map(|(at, y)| Some((at, y, self.laid.remove(&at)?)))
@@ -733,6 +736,14 @@ impl Measure for Shaper<'_> {
         let height = laid.height;
         self.laid.insert(at, Rc::new(laid));
         height
+    }
+
+    fn place(&mut self, at: usize, range: Range<usize>) -> (f32, f32) {
+        let height = self.measure(at);
+        let lines = self.laid.get(&at).into_iter().flat_map(|laid| &laid.lines);
+        let place = lines.flat_map(|line| line.boxes(&range)).next();
+        // One that shows nothing of its text, as a diagram, is shown whole.
+        place.map_or((0.0, height), |of| (f32::from(of.top()), f32::from(of.size.height)))
     }
 
     fn guess(&self, at: usize) -> f32 {

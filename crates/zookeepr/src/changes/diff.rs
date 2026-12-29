@@ -12,7 +12,9 @@ use super::ends;
 use super::list::is_special;
 use super::parse::{self, Raw, UNMERGED};
 use super::patch::{self, Budget, Section};
-use super::{MAX_CHANGES, New, Range, content_ids, new_stamp, read_new, runs, stamp, untracked, wrong_group};
+use super::{
+    MAX_CHANGES, NEW, New, Range, content_ids, identity, new_stamp, read_new, runs, stamp, untracked, wrong_group,
+};
 use crate::files::path;
 use crate::git::view::{View, succeeded};
 
@@ -39,6 +41,7 @@ fn file_diff(group: ChangeGroup, path: &str, section: Section, stamp: Option<Str
         binary: section.binary,
         more: section.more,
         ended: section.ended,
+        content: None,
     };
     (id, diff)
 }
@@ -182,14 +185,24 @@ impl Patch<'_> {
         let answered = files.len();
         let worktree: Vec<&str> = files
             .iter()
-            .filter(|(record, _)| !self.range.cached && self.range.stages() && record.status != b'D')
+            .filter(|(record, _)| !self.range.cached && record.status != b'D')
             .map(|(record, _)| record.path)
             .collect();
-        let ids = content_ids(&self.view, &worktree)?;
+        let ids = match content_ids(&self.view, &worktree) {
+            // Nothing is staged by them: without one the file has no tick.
+            Err(_) if !self.range.stages() => HashMap::new(),
+            ids => ids?,
+        };
         for (record, section) in files {
-            let content = ids.get(record.path).map(String::as_str);
-            let stamped = self.range.stages().then(|| stamp(record, content)).flatten();
-            let (id, diff) = file_diff(group, record.path, section, stamped);
+            let read = ids.get(record.path).map(String::as_str);
+            let stamped = self.range.stages().then(|| stamp(record, read)).flatten();
+            let (id, mut diff) = file_diff(group, record.path, section, stamped);
+            // Of what is not staged only an unmerged file is compared with the last commit.
+            let [old, new, mode] = match group == ChangeGroup::Unstaged && self.range.commit.is_some() {
+                true => NEW,
+                false => [record.old_id, record.new_id, record.new_mode],
+            };
+            diff.content = identity(old, (new, mode), read);
             into.insert(id, diff);
         }
         let rest: &[Raw<'_>] = &records.raw[answered..];
@@ -388,17 +401,18 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
                 new.extend(names.into_iter().filter(|name| paths.contains(&name.as_str())));
             }
             let names: Vec<&str> = new.iter().map(String::as_str).collect();
-            let mut ids = if range.group == ChangeGroup::Unstaged {
-                content_ids(view, &names)?
-            } else {
-                HashMap::new()
+            let mut ids = match content_ids(view, &names) {
+                Err(_) if range.group != ChangeGroup::Unstaged => HashMap::new(),
+                ids => ids?,
             };
             for name in &new {
                 let section = added(view, name, &mut budget, &mut bytes);
                 // A link's target is shown, but has no lines to take.
                 let link = fs::symlink_metadata(Path::new(view.root).join(name)).is_ok_and(|meta| meta.is_symlink());
-                let stamped = ids.remove(name.as_str()).filter(|_| !link).map(|id| new_stamp(&id));
-                let (id, diff) = file_diff(range.group, name, section, stamped);
+                let read = ids.remove(name.as_str());
+                let stamped = read.as_deref().filter(|_| !link && range.stages()).map(new_stamp);
+                let (id, mut diff) = file_diff(range.group, name, section, stamped);
+                diff.content = identity(NEW[0], (NEW[1], NEW[2]), read.as_deref());
                 found.insert(id, diff);
             }
         }
@@ -414,6 +428,7 @@ pub fn diff(view: &View<'_>, params: &ChangesDiff) -> Result<Vec<FileDiff>, Erro
                 more: false,
                 ended: false,
                 stamp: None,
+                content: None,
             })
         })
         .collect())

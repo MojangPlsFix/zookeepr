@@ -18,6 +18,7 @@ fn change(path: &str, kind: ChangeKind, lines: Option<u32>) -> Change {
         removed: lines,
         endings: None,
         only: None,
+        content: None,
     }
 }
 
@@ -43,7 +44,7 @@ fn compared(versions: bool, files: Vec<Change>) -> (Files, Vec<Ask>) {
     let listed = state.take_asks();
     let ask = listed
         .iter()
-        .find(|ask| matches!(ask.call, Call::Changes(_)))
+        .find(|ask| matches!(ask.call, Call::Changes(..)))
         .expect("the list is asked for");
     state.answer(ask, Ok(Reply::Changes(Changes { files, more: false })), 0);
     state.changes.set_size(state.changes.metrics(), 600.0);
@@ -59,6 +60,7 @@ fn compared(versions: bool, files: Vec<Change>) -> (Files, Vec<Ask>) {
                 more: false,
                 ended: false,
                 stamp: None,
+                content: None,
             };
             let doc = if binary {
                 Doc::compared(&diff, 3)

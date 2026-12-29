@@ -55,6 +55,32 @@ fn stamp(record: &Raw<'_>, content: Option<&str>) -> Option<String> {
         .then(|| format!("{}.{new_id}", record.old_id))
 }
 
+/// [`Change::content`](zookeepr_proto::files::Change::content) of a file with the id `old` before; `listed` and `mode` are
+/// what git listed of it now, and `read` the id of the worktree's file where that is the new side ([`content_ids`]). None
+/// for one that could not be read.
+fn identity(old: &str, (listed, mode): (&str, &str), read: Option<&str>) -> Option<String> {
+    let none = |id: &str| id.bytes().all(|digit| digit == b'0');
+    let id = read.unwrap_or(listed);
+    if none(id) && !none(mode) {
+        return None;
+    }
+    // Enough of an id to tell two apart, and one `0` for no file, however long a hash is here.
+    let short = |id: &str| {
+        if none(id) {
+            "0".to_owned()
+        } else {
+            id.chars().take(16).collect()
+        }
+    };
+    // Of a file it does not know yet git told no mode.
+    let mode = if none(old) { NEW[2] } else { mode };
+    Some(format!("{}.{}.{mode}", short(old), short(id)))
+}
+
+/// The old id, the new one and the mode for [`identity`] of a file without an old side: one git does not know, and one that
+/// is not merged, of which it names several and none is what is shown.
+const NEW: [&str; 3] = ["0", "0", "new"];
+
 /// The ids git would give the content of the worktree's files and links among `paths`, its filters applied.
 fn content_ids<'a>(view: &View<'_>, paths: &[&'a str]) -> Result<HashMap<&'a str, String>, ErrorBody> {
     let mut ids = HashMap::new();
