@@ -386,13 +386,23 @@ impl Document for UiState {
             },
             Migration {
                 from: 7,
-                // Version 7 remembered no ticks of changed files, and not which files were opened last.
+                // Version 7 did not remember which files were opened last.
                 apply: Ok,
             },
             Migration {
                 from: 8,
                 // Version 8 had no order of the pinned rows, and the palette did not start with what was used last.
                 apply: Ok,
+            },
+            Migration {
+                from: 9,
+                // Versions 8 and 9 remembered which changed files he had ticked as seen.
+                apply: |mut doc| {
+                    if let Some(files) = doc.get_mut("files").and_then(serde_json::Value::as_object_mut) {
+                        files.remove("ticks");
+                    }
+                    Ok(doc)
+                },
             },
         ],
     };

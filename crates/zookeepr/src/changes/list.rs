@@ -10,7 +10,7 @@ use zookeepr_proto::files::{Against, Change, ChangeGroup, ChangeKind, Changes, E
 use zookeepr_proto::model::LineCount;
 
 use super::parse::{self, Num, Raw, Records, UNMERGED};
-use super::{MAX_CHANGES, NEW, Range, content_ids, identity, new_lines, patch, runs, untracked};
+use super::{MAX_CHANGES, Range, content_ids, new_lines, patch, runs, untracked};
 use crate::git::view::View;
 
 /// The largest new file whose lines are counted, and what is read of all of them together.
@@ -55,7 +55,6 @@ fn change(group: ChangeGroup, path: &str, kind: ChangeKind) -> Change {
         removed: None,
         endings: None,
         only: None,
-        content: None,
     }
 }
 
@@ -160,57 +159,12 @@ pub(super) fn is_special(view: &View<'_>, path: &str) -> bool {
         .is_ok_and(|meta| !(meta.is_file() || meta.is_dir() || meta.is_symlink()))
 }
 
-/// What git listed of the files whose content is to be told, by group and path: the old id, the new one and its mode.
-struct Contents<'a> {
-    of: HashSet<&'a str>,
-    listed: HashMap<(ChangeGroup, String), (String, String, String)>,
-}
-
-impl Contents<'_> {
-    fn note(&mut self, group: ChangeGroup, raw: &[Raw<'_>]) {
-        for record in raw.iter().filter(|record| self.of.contains(record.path)) {
-            let key = (group, record.path.to_owned());
-            if record.status == UNMERGED {
-                self.listed.insert(key, NEW.map(str::to_owned).into());
-            } else {
-                let sides = [record.old_id, record.new_id, record.new_mode].map(str::to_owned);
-                self.listed.entry(key).or_insert(sides.into());
-            }
-        }
-    }
-
-    /// Tells them in `entries`. A file that cannot be read has none, and the list is whole all the same.
-    fn tell(&self, view: &View<'_>, entries: &mut [(Change, Open)]) {
-        let of = |change: &Change| self.of.contains(change.path.as_str());
-        let read: Vec<&str> = entries
-            .iter()
-            .filter(|(change, _)| of(change) && change.group != ChangeGroup::Staged)
-            .map(|(change, _)| change.path.as_str())
-            .collect();
-        let ids: HashMap<String, String> = content_ids(view, &read)
-            .inspect_err(|err| tracing::debug!(error = %err.message, "cannot tell the contents of seen files"))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(path, id)| (path.to_owned(), id))
-            .collect();
-        for (change, _) in entries.iter_mut().filter(|(change, _)| of(change)) {
-            let id = ids.get(&change.path).filter(|_| change.group != ChangeGroup::Staged);
-            let listed = self.listed.get(&(change.group, change.path.clone()));
-            change.content = match listed {
-                Some((old, new, mode)) => identity(old, (new, mode), id.map(String::as_str)),
-                None => identity(NEW[0], (NEW[1], NEW[2]), id.map(String::as_str)),
-            };
-        }
-    }
-}
-
 /// Adds what `range` finds to `into`; `true` where git's list was cut.
 fn compare(
     view: &View<'_>,
     range: &Range,
     ignore_spacing: bool,
     into: &mut Vec<(Change, Open)>,
-    contents: &mut Contents<'_>,
 ) -> Result<bool, ErrorBody> {
     // git reads no FIFO and no socket: one in the place of a tracked file fails a whole comparison.
     let (mut special, mut found) = (Vec::new(), passes(view, range, ignore_spacing, &[]));
@@ -238,7 +192,6 @@ fn compare(
             .map(|path| (change(range.group, path, ChangeKind::Changed), Open::Nothing)),
     );
     let records = parse::records(&plain);
-    contents.note(range.group, &records.raw);
     let (counts, eol) = (by_path(&records.num), parse::records(&eol));
     let unchanged = unchanged(view, &records.raw, &counts, &eol.raw)?;
     assemble(
@@ -367,20 +320,16 @@ fn add_untracked(view: &View<'_>, group: ChangeGroup, into: &mut Vec<(Change, Op
     Ok(cut)
 }
 
-/// What changed, by group, then by path; `told`: the paths whose contents are told with it.
+/// What changed, by group, then by path.
 ///
 /// # Errors
 /// git's, or `bad_request` for a branch that is none.
-pub fn list(view: &View<'_>, against: &Against, ignore_spacing: bool, told: &[String]) -> Result<Changes, ErrorBody> {
-    let mut contents = Contents {
-        of: told.iter().map(String::as_str).collect(),
-        listed: HashMap::new(),
-    };
+pub fn list(view: &View<'_>, against: &Against, ignore_spacing: bool) -> Result<Changes, ErrorBody> {
     let ranges = Range::of(view, against)?;
     let mut entries = Vec::new();
     let mut more = false;
     for range in &ranges {
-        more |= compare(view, range, ignore_spacing, &mut entries, &mut contents)?;
+        more |= compare(view, range, ignore_spacing, &mut entries)?;
     }
     match against {
         Against::Commit => {
@@ -421,9 +370,6 @@ pub fn list(view: &View<'_>, against: &Against, ignore_spacing: bool, told: &[St
             counted(change, lines.map(|added| (added, 0)));
         }
     }
-    if !told.is_empty() {
-        contents.tell(view, &mut entries);
-    }
     Ok(Changes {
         files: entries.into_iter().map(|(change, _)| change).collect(),
         more,
@@ -436,7 +382,7 @@ pub fn list(view: &View<'_>, against: &Against, ignore_spacing: bool, told: &[St
 /// # Errors
 /// git's.
 pub fn total(view: &View<'_>) -> Result<Option<LineCount>, ErrorBody> {
-    let listed = list(view, &Against::Commit, false, &[])?;
+    let listed = list(view, &Against::Commit, false)?;
     let sum = listed.files.iter().fold(LineCount::default(), |sum, file| LineCount {
         added: sum.added.saturating_add(file.added.unwrap_or(0)),
         removed: sum.removed.saturating_add(file.removed.unwrap_or(0)),

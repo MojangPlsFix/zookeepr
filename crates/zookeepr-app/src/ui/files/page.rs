@@ -19,7 +19,6 @@ use super::code::{self, Measure, Piece};
 use super::hub::{Hub, HubEvent};
 use super::look;
 use super::rows::{chevron, comment_mark, counts, letter, name, plain};
-use super::tick;
 use crate::icons::Icon;
 use crate::ui::fonts::ui_font;
 use crate::ui::icons::icon;
