@@ -3688,3 +3688,25 @@ every registered distro stood in the rail, and one that ran when the app started
   tested for that connection; a distro needs its own, for the keeper on the Windows side too. The uninstaller of the Windows app takes zookeepr out of every distro that has it, also of removed ones.
 - **`zookeepr env`**: `list` names the distros that are not added, with the sentence that only the user adds them. Every other command on one of them is `needs_user`. `env remove` takes a distro out as a
   server; the terminals that run there and `--force` count as for servers, the caller's own is `caller_inside`, and the user reads who did it.
+
+## A harness is one entry, and one that goes leaves nothing (user, 2026-12-29)
+
+"ok so no hardcoded stuff and that is pluggable? so for example. Harness x is now bad person and we remove it, then we can just do that? You know robust Software Architecture", then
+"ok do the claenup". Pluggable for us in the source: there are still no plugins that a user loads (D2). The rest is the agent's.
+
+- **One entry in the core, one row in the app.** The core's `Spec` (`agent/harness/<name>.rs`) has every fact; the app's row (`vm/tabs/harness.rs`) has the mark and the default chord, and the
+  enum, icon, quick launch, title, place on the settings page and the text for an older core come from it. The app's row repeats the key and the display name, since the actions are named before any
+  core answers; `ci/test-policy.py` compares both, and the order, with the core's. Look and order did not change; only the row that a core of alpha 2 gets for its shared skill now lists the agents in the
+  chooser's order, as its icons did.
+- **Retiring takes two releases.** First the entry says `retired` and the app's row goes: the harness is neither offered nor started, its sessions do not resume, and all that zookeepr wrote for it is still
+  known. Later its file is deleted, and one row stays in `agent/harness/gone.rs`: key, name, how its hook was installed and where, and the skill root it read. That is all a removal needs. The row
+  stays for good, since a user may come from any release.
+- **The update takes the hook out by itself** where the user had set the agent up, and says so. It was zookeepr's own text, nothing listens to it any more, and it would start zookeepr at every session of a
+  program zookeepr has nothing to do with. Another zookeepr on the system that still keeps it is respected. The Agents page keeps a row for the harness: `zookeepr no longer supports <name>. It took its
+  session hook out.`, with `Remove`, which takes the rest and ends the row.
+- **The skill stays until `Remove` or the uninstall.** It still works for whoever runs that program in a shell, and other agents read the same file.
+- **Old tabs say it in words**: `zookeepr no longer supports <name>`, with `Shell` and `Close tab`; `agent spawn`, `agent resume` and `terminal reopen` answer the same, and a shell whose hand-typed agent does not
+  come back says it in a line. The same holds for a harness this build never knew, because a newer release was here before: it is called by its key.
+- **Going back loses nothing.** Neither the tab's record nor the choice in `setup.json` is changed: the state `harness_unsupported` is told, never stored. The release before resumes the tab and puts the hook back.
+- A shortcut the user gave a retired agent's quick launch is then an unknown action in `config.toml`, which is told as any other and not changed.
+

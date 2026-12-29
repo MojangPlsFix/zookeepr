@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use clap::builder::PossibleValuesParser;
+use clap::builder::{PossibleValue, PossibleValuesParser};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
 use zookeepr_proto::clone::{CloneStart, PROJECT_CLONE, PROJECT_CLONE_CANCEL};
@@ -365,9 +365,12 @@ pub enum TerminalCmd {
     },
 }
 
-/// The values of a harness argument: the harness table's keys.
+/// The values of a harness argument: the harness table's keys. One that is no longer supported is not listed, and the
+/// core's answer to it says so.
 fn harness_keys() -> PossibleValuesParser {
-    PossibleValuesParser::new(harness::ALL.map(harness::Harness::key))
+    let listed = harness::supported().map(|harness| PossibleValue::new(harness.key()));
+    let retired = harness::retired().map(|mark| PossibleValue::new(mark.key).hide(true));
+    PossibleValuesParser::new(listed.chain(retired))
 }
 
 /// Displayed agent states.

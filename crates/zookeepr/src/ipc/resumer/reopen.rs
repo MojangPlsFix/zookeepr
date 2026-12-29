@@ -6,7 +6,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{EnvPath, TermKind};
 use zookeepr_proto::msg::TerminalInfo;
 
-use super::{Real, Resumer, lock, starting};
+use super::{Real, Resumer, lock, starting, told};
 use crate::agent::harness::Harness;
 use crate::ipc::server::Shared;
 use crate::model::closed;
@@ -61,9 +61,8 @@ impl Resumer {
             Decision::Respawn(respawn) => respawn,
             Decision::Stop(plan::SESSION_OPEN) => return Err(open_already()),
             Decision::Stop(reason) => {
-                return Err(ErrorBody::bad_request(format!(
-                    "the tab cannot be opened again: {reason}"
-                )));
+                let why = told(&rec, reason);
+                return Err(ErrorBody::bad_request(format!("the tab cannot be opened again: {why}")));
             }
         };
         let guess = matches!(respawn, Respawn::Agent { session: None, .. })

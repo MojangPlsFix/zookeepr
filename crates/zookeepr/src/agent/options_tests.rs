@@ -122,93 +122,6 @@ fn a_value_that_is_no_name_never_comes_back() {
 }
 
 #[test]
-fn each_harness_keeps_its_own_names() {
-    assert_eq!(
-        kept(
-            Harness::Codex,
-            &[
-                "resume",
-                "0150dfa9-cfda-469c-aca4-03b1d25b2a8f",
-                "-m",
-                "gpt-6",
-                "-p",
-                "work",
-                "-c",
-                "model_reasoning_effort=\"high\"",
-                "-c",
-                "model_providers.x.api_key=abc",
-                "--config=model_reasoning_effort=low",
-                "-a",
-                "never",
-                "-s",
-                "read-only",
-                "--add-dir",
-                "/c",
-                "--add-dir",
-                "/gone",
-                "--remote",
-                "ws://h",
-                "--search",
-            ]
-        ),
-        s(&[
-            "-m",
-            "gpt-6",
-            "-p",
-            "work",
-            "-c",
-            "model_reasoning_effort=\"high\"",
-            "--config=model_reasoning_effort=low",
-            "-a",
-            "never",
-            "-s",
-            "read-only",
-            "--add-dir",
-            "/c",
-        ])
-    );
-    assert_eq!(
-        kept(
-            Harness::Omp,
-            &[
-                "--profile=work",
-                "--thinking",
-                "max",
-                "--api-key",
-                "k",
-                "--resume=abc",
-                "--approval-mode=write",
-                "@notes.md",
-            ]
-        ),
-        s(&["--profile=work", "--thinking", "max", "--approval-mode=write"])
-    );
-    assert_eq!(
-        kept(
-            Harness::Pi,
-            &["--model", "sonnet:high", "--no-tools", "--api-key=x", "-c"]
-        ),
-        s(&["--model", "sonnet:high", "--no-tools"])
-    );
-    assert_eq!(
-        kept(
-            Harness::OpenCode,
-            &[
-                "/c",
-                "--prompt",
-                "--auto",
-                "--session",
-                "s1",
-                "-m",
-                "anthropic/claude",
-                "--continue"
-            ]
-        ),
-        s(&["-m", "anthropic/claude"])
-    );
-}
-
-#[test]
 fn the_command_line_of_a_harness_is_its_program_or_its_script() {
     let of = |harness, line: &[&str]| arguments(harness, &s(line)).map(<[String]>::to_vec);
     assert_eq!(
@@ -235,8 +148,8 @@ fn the_command_line_of_a_harness_is_its_program_or_its_script() {
     );
     assert_eq!(
         of(
-            Harness::Omp,
-            &["/b/bun", "/g/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js", "-c"]
+            Harness::Claude,
+            &["/b/bun", "/g/node_modules/@anthropic-ai/claude-code/cli.js", "-c"]
         ),
         Some(s(&["-c"]))
     );
@@ -268,7 +181,6 @@ fn a_restriction_that_would_shrink_ends_the_resume() {
         assert_eq!(kept(Harness::Claude, typed), lost, "{typed:?}");
     }
     assert_eq!(keep(Harness::Claude, &lost, &folders), lost);
-    assert_eq!(kept(Harness::Pi, &["-xt", key_like]), lost);
     // As many tools as fit with their option, and one more.
     let mut tools = vec!["--disallowedTools"];
     tools.resize(MAX_ARGS, "Bash");
@@ -277,58 +189,9 @@ fn a_restriction_that_would_shrink_ends_the_resume() {
     assert_eq!(kept(Harness::Claude, &tools), lost);
     let whole = ["--disallowedTools", "Bash(rm:*)", "--model", "opus"];
     assert_eq!(kept(Harness::Claude, &whole), s(&whole));
-}
-
-/// Every form a harness takes a restriction in comes back, or ends the resume.
-#[test]
-fn a_restriction_in_any_form_is_repeated_or_ends_the_resume() {
-    for (harness, typed) in [
-        (Harness::Codex, &["-c", "sandbox_mode=read-only"][..]),
-        (Harness::Codex, &["--config=approval_policy=\"on-request\""]),
-        (Harness::Codex, &["-csandbox_workspace_write.network_access=false"]),
-        (Harness::Codex, &["-sread-only", "-anever"]),
-        (Harness::Codex, &["--disable", "shell_tool"]),
-        (Harness::Claude, &["--settings", "locked.json", "--strict-mcp-config"]),
-        (
-            Harness::Claude,
-            &["--setting-sources", "project", "--permission-mode", "plan"],
-        ),
-        (Harness::Pi, &["-ne", "--no-mcp", "-e", "gate.ts"]),
-        (
-            Harness::Omp,
-            &["--config", "careful.yml", "--only-mcp", "docs", "--no-extensions"],
-        ),
-    ] {
-        assert_eq!(kept(harness, typed), s(typed), "{typed:?}");
-    }
-    let key_like = "abcdefghij0123456789xyz";
-    let secret = format!("mcp_servers.x.env.TOKEN={key_like}");
-    assert_eq!(kept(Harness::Codex, &["-c", &secret]), s(&[RESTRICTION_LOST]));
-    assert_eq!(kept(Harness::Codex, &["-c", "model_provider=x"]), s(&[]));
     for switch in ["--restricted", "--strict-mcp-config"] {
-        let mut many = vec!["--verbose"; 0];
-        many.extend(["--effort", "high"].repeat(16));
+        let mut many = ["--effort", "high"].repeat(16);
         many.push(switch);
-        assert_eq!(kept(Harness::Claude, &many), s(&[RESTRICTION_LOST]), "{switch}");
+        assert_eq!(kept(Harness::Claude, &many), lost, "{switch}");
     }
-}
-
-#[test]
-fn what_takes_services_or_spending_away_comes_back() {
-    let typed = [
-        "--offline",
-        "--no-judge",
-        "--no-spotlight",
-        "--no-pty",
-        "--no-lsp",
-        "--no-skills",
-        "--no-rules",
-        "--no-context-files",
-        "--max-cost=2.50",
-        "--warn-cost",
-        "1",
-    ];
-    assert_eq!(kept(Harness::Omp, &typed), s(&typed));
-    let typed = ["--disable-slash-commands", "--no-chrome"];
-    assert_eq!(kept(Harness::Claude, &typed), s(&typed));
 }

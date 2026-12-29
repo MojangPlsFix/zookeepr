@@ -210,6 +210,13 @@ pub fn restriction_note(harness: &str) -> String {
     )
 }
 
+/// The line of a shell whose agent does not come back because its harness is no longer supported (`why`, which may name
+/// a key only another release knows): in the colours of [`command_note`], and as harmless.
+pub fn unsupported_note(why: &str) -> String {
+    let why = why.replace(char::is_control, "?");
+    format!("\x1b[38;2;138;138;138m{why}: the agent was not resumed\x1b[39m\r\n")
+}
+
 /// `terminal.update` [`TerminalUpdate`] → `{}`: moves, renames and/or pins a tab; all persist.
 pub const TERMINAL_UPDATE: &str = "terminal.update";
 /// The `welcome.features` entry of a daemon that takes [`TerminalUpdate::pinned`]; an older one would leave it out in silence.
@@ -311,6 +318,10 @@ mod tests {
         assert_eq!(
             command_note("a\x1b]0;x\x07b\nc\u{9b}d"),
             "\x1b[38;2;138;138;138mPrevious command a?]0;x?b?c?d ended; not re-run\x1b[39m\r\n"
+        );
+        assert_eq!(
+            unsupported_note("zookeepr no longer supports a\x1b]0;x\x07"),
+            "\x1b[38;2;138;138;138mzookeepr no longer supports a?]0;x?: the agent was not resumed\x1b[39m\r\n"
         );
     }
 }

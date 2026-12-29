@@ -18,9 +18,11 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
   test-areas       ci/test-areas.txt (the suites of `just test-int`) matches the targets: every integration target that
                    is not `fast_*`, an `e2e_*` journey or `ui` is in an area (a line not named `INT-nn`), every pattern
                    matches a target; the targets ci/affected.py reads from the manifests are cargo's
-  harness-names    no production Rust source names a harness of the core's table (`Harness::Claude`, or its key or
-                   OSC 7501 app id compared or matched as a string) outside the core's `agent/` and the app's icon
-                   table (HARNESS_OWNERS): other code asks the harness's `Spec` for the fact it needs
+  harness-names    no production Rust source names a harness of the core's table (`Harness::Claude`, `Icon::Claude`, its
+                   key or OSC 7501 app id compared or matched as a string, its quick launch `tab.new_claude`, a list of
+                   names) outside the two tables (HARNESS_OWNERS): other code asks the harness's `Spec`, or its row in
+                   the app, for the fact it needs. Every row of the app's table is a harness the core supports, by the
+                   core's name and in its order, with its mark in `assets/icons/`
   silent-skip      a skip is not a pass (testing/E2E.md §2.7): no bare `return` in a test (`#[test]`, `zk_journey!`),
                    closures included, and no hand-printed "skipped" message: a test that lacks a capability ends
                    with `return zookeepr_testkit::skip_without(cap, why)`
@@ -63,12 +65,15 @@ GUIDE = "crates/zookeepr/src/skill/GUIDE.md"
 HARNESS_TABLE = Path("crates/zookeepr/src/agent/harness.rs")
 HARNESS_ROW = re.compile(r"^\s*(\w+) = \w+::SPEC,", re.M)
 HARNESS_IDS = re.compile(r'\bkey:\s*"([^"]+)"|\bapp_ids:\s*&\[([^\]]*)\]')
-# The core's harness module, and where the app says how each looks (its tabs' icon table, its skill rows' icons).
+HARNESS_FACTS = re.compile(r'^    (key|name|retired): (?:"([^"]+)"|(\w+))', re.M)
+# The app's table: how each harness looks.
+APP_HARNESSES = Path("crates/zookeepr-app/src/vm/tabs/harness.rs")
+APP_HARNESS_ROW = re.compile(r'^\s*(\w+) = "([^"]+)", "([^"]+)", skill \w+, keys \[', re.M)
+APP_ICONS = Path("crates/zookeepr-app/assets/icons")
 HARNESS_OWNERS = (
-    "crates/zookeepr/src/agent/",
-    "crates/zookeepr-app/src/vm/tabs.rs",
-    "crates/zookeepr-app/src/vm/tabs/harness.rs",
-    "crates/zookeepr-app/src/vm/skills.rs",
+    HARNESS_TABLE.as_posix(),
+    HARNESS_TABLE.with_suffix("").as_posix() + "/",
+    APP_HARNESSES.as_posix(),
 )
 
 
@@ -158,8 +163,13 @@ def harness_name_patterns(root: Path) -> list[re.Pattern]:
     if not variants or not ids:
         return []
     name = rf'"(?:{"|".join(map(re.escape, sorted(ids)))})"'
+    keys = "|".join(re.escape(facts["key"]) for facts in core_harnesses(root))
+    shown = "|".join(re.escape(facts["name"]) for facts in core_harnesses(root))
     return [
-        re.compile(rf"\bHarness::(?:{'|'.join(variants)})\b"),
+        re.compile(rf"\b(?:Harness|Icon)::(?:{'|'.join(variants)})\b"),
+        re.compile(rf'"tab\.new_(?:{keys})"'),
+        # Two names in one text: a list of the harnesses.
+        re.compile(rf'"[^"\n]*\b(?:{shown}), (?:{shown})\b'),
         # Compared: `== "x"`, `!= Some("x")`, `"x" ==`.
         re.compile(rf"[=!]=\s*(?:Some\()?&?{name}|{name}\)?\s*[=!]="),
         # Matched: `"x" =>`, `Some("x") | …`, `… | "x"`, `matches!(…, "x")`.
@@ -168,11 +178,39 @@ def harness_name_patterns(root: Path) -> list[re.Pattern]:
     ]
 
 
+def core_harnesses(root: Path) -> list[dict]:
+    """The facts `key`, `name` and `retired` of each entry of the core's table, in its order; of the test one too."""
+    table = root / HARNESS_TABLE
+    rows = re.findall(r"^\s*\w+ = (\w+)::SPEC,", table.read_text(encoding="utf-8"), re.M)
+    specs = [(table.with_suffix("") / f"{row}.rs").read_text(encoding="utf-8") for row in rows]
+    return [{fact: text or word for fact, text, word in HARNESS_FACTS.findall(spec)} for spec in specs]
+
+
+def check_app_harnesses(root: Path) -> list[str]:
+    """The app's rows against the core's table: what both say is the same."""
+    where = f"harness-names: {APP_HARNESSES}"
+    supported = [(h["key"], h["name"]) for h in core_harnesses(root) if h.get("retired") == "false"]
+    rows = APP_HARNESS_ROW.findall((root / APP_HARNESSES).read_text(encoding="utf-8"))
+    if not rows:
+        return [f"{where}: no row found in the table: update this rule with it"]
+    problems = [
+        f"{where}: the row `{variant}` is `{key}`, \"{name}\", which is no harness the core supports by that name: name it "
+        "as its `Spec` does, or take the row out (skill zk-add-harness)"
+        for variant, key, name in rows if (key, name) not in supported
+    ]
+    known = [(key, name) for _, key, name in rows if (key, name) in supported]
+    if known != [row for row in supported if row in known]:
+        problems.append(f"{where}: the rows are not in the order of {HARNESS_TABLE}")
+    problems += [f"{where}: `{key}` has no mark {APP_ICONS}/{key}.svg" for _, key, _ in rows
+                 if not (root / APP_ICONS / f"{key}.svg").is_file()]
+    return problems
+
+
 def check_harness_names(root: Path, files: list[Path]) -> list[str]:
     patterns = harness_name_patterns(root)
     if not patterns:
         return [f"harness-names: {HARNESS_TABLE}: no harness found in the table: update this rule with it"]
-    problems = []
+    problems = check_app_harnesses(root)
     for path in files:
         rel = path.relative_to(root)
         if is_test_file(rel) or rel.as_posix().startswith(HARNESS_OWNERS):
@@ -187,7 +225,7 @@ def check_harness_names(root: Path, files: list[Path]) -> list[str]:
                  if not any(start <= m.start() < end for start, end in tests)}
         problems += [
             f"harness-names: {rel.as_posix()}:{i + 1}: names a harness: ask its `agent::harness::Spec` for the fact "
-            "(add it there if it is missing); the app shows harnesses through `vm::tabs::Harness` (skill "
+            "(add it there if it is missing); the app takes it from the table of `vm::tabs::Harness` (skill "
             "zk-add-harness)"
             for i in sorted(found) if not exempt(lines, i, "harness-name")
         ]
@@ -382,6 +420,9 @@ def check_agent_commands(root: Path) -> list[str]:
         return found.group(1) if found else name
 
     actions = [text or named(name) for text, name in ACTION_DEF.findall(source)]
+    if "tabs::ACTIONS" in source:
+        # The quick launches of the app's harness table: one line for all of them.
+        actions.append("tab.new_<agent>")
     problems, listed = [], set()
     if not actions:
         problems.append(f"agent-commands: no action found in {ACTIONS}: the rule has to follow the table")
@@ -544,8 +585,10 @@ def selftest() -> int:
         table = root / HARNESS_TABLE
         table.with_suffix("").mkdir(parents=True)
         table.write_text("table! {\n    Claude = claude::SPEC,\n    Omp = omp::SPEC,\n}\n")
-        (table.with_suffix("") / "claude.rs").write_text('key: "claude",\napp_ids: &["claude-code"],\n')
-        (table.with_suffix("") / "omp.rs").write_text('key: "omp",\napp_ids: &["omp", "oh-my-pi"],\n')
+        (table.with_suffix("") / "claude.rs").write_text(
+            '    key: "claude",\n    name: "Claude Code",\n    app_ids: &["claude-code"],\n    retired: false,\n')
+        (table.with_suffix("") / "omp.rs").write_text(
+            '    key: "omp",\n    name: "omp",\n    app_ids: &["omp", "oh-my-pi"],\n    retired: false,\n')
         seeded = root / "crates/zookeepr/src/ipc/seeded.rs"
         seeded.parent.mkdir(parents=True)
         seeded.write_text(
@@ -562,20 +605,47 @@ def selftest() -> int:
             'fn i(p: &str) -> bool { p == "claude" }\n'
             '#[cfg(test)]\nmod tests {\n    fn t() { let h = Harness::Omp; }\n}\n'
             'fn j(s: Harness) { let _ = (s, Harness::Omp); }\n'
+            'const K: (&str, Icon) = ("tab.new_omp", Icon::Shell);\n'
+            'const L: &str = "Claude Code, omp";\n'
+            'const M: Icon = Icon::Claude;\n'
+            'const N: &str = "Claude Code sets the tab.new_ tone";\n'
         )
         (root / "crates/zookeepr/src/ipc/seeded_tests.rs").write_text("fn t() { let h = Harness::Claude; }\n")
-        (table.with_suffix("") / "claude_launch.rs").write_text("fn f() { let h = Harness::Claude; }\n")
+        (root / "crates/zookeepr/src/agent/launch.rs").write_text("fn f() { let h = Harness::Claude; }\n")
         app = root / "crates/zookeepr-app/src/vm"
         (app / "tabs").mkdir(parents=True)
-        (app / "tabs.rs").write_text("fn t() { let h = Harness::Claude; }\n")
-        (app / "tabs/harness.rs").write_text("fn t() { let h = Harness::Omp; }\n")
+        icons = root / APP_ICONS
+        icons.mkdir(parents=True)
+        (icons / "claude.svg").write_text("<svg/>")
+        (icons / "omp.svg").write_text("<svg/>")
+        claude = '    Claude = "claude", "Claude Code", skill Claude, keys ["Ctrl+Shift+2"];\n'
+        omp = '    Omp = "omp", "omp", skill Agents, keys [];\n'
+        (app / "tabs/harness.rs").write_text(claude + omp + "fn t() { let h = Harness::Omp; }\n")
         (app / "jump.rs").write_text("fn t() { let h = Harness::Omp; }\n")
         got = check_harness_names(root, test_sources(root))
         where = sorted(re.search(r"(\S+:\d+):", p).group(1) for p in got)
-        want = ["crates/zookeepr-app/src/vm/jump.rs:1"]
-        want += [f"crates/zookeepr/src/ipc/seeded.rs:{n}" for n in (1, 16, 2, 3, 4, 5, 6)]
+        want = ["crates/zookeepr-app/src/vm/jump.rs:1", "crates/zookeepr/src/agent/launch.rs:1"]
+        want += [f"crates/zookeepr/src/ipc/seeded.rs:{n}" for n in (1, 16, 17, 18, 19, 2, 3, 4, 5, 6)]
         if where != want:
             failures.append(f"harness-names flagged {where}, expected {want}")
+        for rows, says in [
+            (omp + claude, "not in the order"),
+            (claude.replace("Claude Code", "Claude"), "no harness the core supports by that name"),
+            (claude + omp.replace('"omp", "omp"', '"later", "Later"'), "no harness the core supports by that name"),
+            ("", "no row found"),
+        ]:
+            (app / "tabs/harness.rs").write_text(rows)
+            if not any(says in problem for problem in check_app_harnesses(root)):
+                failures.append(f"harness-names took the app rows {rows!r}")
+        (app / "tabs/harness.rs").write_text(claude)
+        if got := check_app_harnesses(root):
+            failures.append(f"harness-names refused a harness without a row in the app: {got}")
+        (icons / "claude.svg").unlink()
+        spec = table.with_suffix("") / "claude.rs"
+        spec.write_text(spec.read_text().replace("retired: false", "retired: true"))
+        got = check_app_harnesses(root)
+        if len(got) != 2 or "take the row out" not in got[0] or "has no mark" not in got[1]:
+            failures.append(f"harness-names with a retired harness in the app and no mark: got {got}")
         table.write_text("pub enum Harness {}\n")
         got = check_harness_names(root, test_sources(root))
         if len(got) != 1 or "no harness found" not in got[0]:

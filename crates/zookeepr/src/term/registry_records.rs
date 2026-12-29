@@ -1,5 +1,6 @@
 //! The wire records of the registry's terminals: live (`record`), from an earlier run (`dormant`), and their `upsert` event.
 
+use zookeepr_proto::model::HARNESS_UNSUPPORTED;
 use zookeepr_proto::msg::Lost;
 use zookeepr_proto::terminal::Detached;
 
@@ -89,6 +90,18 @@ pub(super) fn with_programs(info: TerminalInfo, entry: &Entry, seen: &Processes)
     }
 }
 
+/// What is told of a tab that does not run and is in `state`: that its `agent`'s harness is not supported, when nothing
+/// else is to come of it. A tab that ended with 0 closes as any other.
+fn told(agent: Option<&str>, state: Option<TermState>) -> Option<TermState> {
+    let ended = matches!(state, Some(TermState::Exited { code: Some(0) }));
+    if ended || agent.is_none_or(|key| Harness::from_key(key).is_some()) {
+        return state;
+    }
+    Some(TermState::Stopped {
+        reason: HARNESS_UNSUPPORTED.to_owned(),
+    })
+}
+
 pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
     let title = info
         .user_title
@@ -115,7 +128,12 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
         jobs: Vec::new(),
         resumable: false,
         status: status_view(&info.status),
-        state: info.state.clone(),
+        state: match info.exit {
+            Some(exit) if exit.code != Some(0) && info.kind == TerminalKind::Command => {
+                told(info.harness.as_deref(), info.state.clone())
+            }
+            _ => info.state.clone(),
+        },
         last_active_ms: Some(info.last_active_ms),
         // A shell's session is its typed agent's, and goes with it.
         sessions: if info.kind == TerminalKind::Shell && info.typed.is_none() {
@@ -140,6 +158,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         let argv: Vec<OsString> = rec.argv.iter().take(1).map(OsString::from).collect();
         program_name(&argv)
     });
+    let state = told(harness.as_deref(), Some(rec.state.clone()));
     TerminalInfo {
         id: rec.id.clone(),
         title: rec.title_user.clone().unwrap_or(program),
@@ -158,7 +177,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         jobs: Vec::new(),
         resumable: false,
         status: status_view(&rec.status),
-        state: Some(rec.state.clone()),
+        state,
         last_active_ms: None,
         sessions: u32::from(rec.typed_agent.is_some() || holds_session(&rec.kind)),
         held: Vec::new(),
@@ -180,5 +199,32 @@ pub(super) fn upsert(record: &TerminalInfo) -> EventBody {
     EventBody::Upsert {
         kind: RecordKind::Terminal,
         value: serde_json::to_value(record).unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_of_an_unsupported_agent_says_so_until_it_ended_well() {
+        let ended = |code| Some(TermState::Exited { code });
+        let unsupported = Some(TermState::Stopped {
+            reason: HARNESS_UNSUPPORTED.to_owned(),
+        });
+        let gone = Some(Harness::Test.key());
+        for state in [Some(TermState::Lost), ended(Some(1)), ended(None), None] {
+            assert_eq!(told(gone, state.clone()), unsupported);
+            assert_eq!(told(Some("later"), state.clone()), unsupported);
+            assert_eq!(
+                told(
+                    crate::agent::harness::supported().next().map(Harness::key),
+                    state.clone()
+                ),
+                state
+            );
+            assert_eq!(told(None, state.clone()), state, "no agent");
+        }
+        assert_eq!(told(gone, ended(Some(0))), ended(Some(0)));
     }
 }

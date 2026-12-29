@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::vm::keymap::{ALLOWED_CHORDS, Chord, KeyLayout, Keymap, KeymapWarning, NONE};
+use crate::vm::tabs::{self, AGENTS, around};
 
 /// An unbound action's shortcut.
 pub const NONE_LABEL: &str = "None";
@@ -14,29 +15,23 @@ pub const PROGRAMS: &str = "Your programs";
 /// `copy.settings_recording`: the shortcut's field while it waits for the keys.
 pub const RECORDING: &str = "Press the keys";
 
+const TABS_BEFORE: [&str; 2] = ["tab.new", "tab.new_shell"];
+const TABS_AFTER: [&str; 9] = [
+    "tab.close",
+    "tab.reopen",
+    "tab.closed",
+    "tab.next",
+    "tab.prev",
+    "tab.rename",
+    "tab.pin",
+    "tab.move_left",
+    "tab.move_right",
+];
+const TABS: [&str; TABS_BEFORE.len() + AGENTS + TABS_AFTER.len()] = around(&TABS_BEFORE, &tabs::ACTIONS, &TABS_AFTER);
+
 /// `copy.settings_groups`, each with its actions in the page's order. An action without a place here fails `fast_settings`.
 pub const GROUPS: [(&str, &[&str]); 9] = [
-    (
-        "Tabs",
-        &[
-            "tab.new",
-            "tab.new_shell",
-            "tab.new_claude",
-            "tab.new_codex",
-            "tab.new_omp",
-            "tab.new_pi",
-            "tab.new_opencode",
-            "tab.close",
-            "tab.reopen",
-            "tab.closed",
-            "tab.next",
-            "tab.prev",
-            "tab.rename",
-            "tab.pin",
-            "tab.move_left",
-            "tab.move_right",
-        ],
-    ),
+    ("Tabs", &TABS),
     (
         "Worktrees",
         &[

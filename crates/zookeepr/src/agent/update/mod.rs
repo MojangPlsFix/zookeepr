@@ -17,14 +17,14 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::TerminalInfo;
 use zookeepr_proto::update::{RunningIn, UpdateOutcome, UpdateParams, VersionState};
 
-use crate::agent::harness::{ALL, Harness, Published};
+use crate::agent::harness::{Harness, Published, supported};
 use version::Release;
 
 /// The harnesses `keys` name, each once.
 pub fn named(keys: &[String]) -> Result<Vec<Harness>, ErrorBody> {
     let mut out = Vec::new();
     for key in keys {
-        let harness = Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))?;
+        let harness = Harness::named(key)?;
         if !out.contains(&harness) {
             out.push(harness);
         }
@@ -37,7 +37,7 @@ pub fn named(keys: &[String]) -> Result<Vec<Harness>, ErrorBody> {
 pub fn wanted(params: &UpdateParams) -> Result<Vec<Harness>, ErrorBody> {
     let named = named(&params.harnesses)?;
     match (named.is_empty(), params.all) {
-        (true, true) => Ok(ALL.to_vec()),
+        (true, true) => Ok(supported().collect()),
         (false, false) => Ok(named),
         _ => Err(ErrorBody::bad_request("name the harnesses to update, or ask for all")),
     }

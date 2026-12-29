@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::harness::{Harness, Hook};
+use super::harness::{Hook, Mark};
 use crate::term::spawn::Os;
 use jsonc::{Malformed, Node};
 
@@ -110,15 +110,15 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
 /// it does nothing and exits 0. Unix: POSIX sh. Windows: PowerShell (Claude Code runs it with `"shell":
 /// "powershell"`; Codex through an encoded `powershell` call any shell runs); `zookeepr.exe` inherits the hook's
 /// stdin as it is, since piping `$input` re-encodes it (a BOM, `?` for non-ASCII under Windows PowerShell).
-pub fn command(harness: Harness, os: Os) -> String {
-    let key = harness.key();
+pub fn command(harness: &Mark, os: Os) -> String {
+    let key = harness.key;
     match os {
         Os::Unix => format!("[ -z \"$ZOOKEEPR_BIN_DIR\" ] || \"$ZOOKEEPR_BIN_DIR/zookeepr\" {MARK} {key} || true"),
         Os::Windows => {
             let script = format!(
                 "if ($env:ZOOKEEPR_BIN_DIR) {{ & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') {MARK} {key} }}"
             );
-            match harness.spec().hook {
+            match harness.hook {
                 Some((Hook::TrustedHooksJson, _)) => {
                     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
                     format!(
@@ -154,9 +154,9 @@ pub fn is_ours(command: &str) -> bool {
 }
 
 /// The `SessionStart` matcher group of `harness` on `os`.
-pub fn group(harness: Harness, os: Os) -> Value {
+pub fn group(harness: &Mark, os: Os) -> Value {
     let mut handler = json!({"type": "command", "command": command(harness, os), "timeout": TIMEOUT_S});
-    if matches!(harness.spec().hook, Some((Hook::SettingsJson, _))) && os == Os::Windows {
+    if matches!(harness.hook, Some((Hook::SettingsJson, _))) && os == Os::Windows {
         handler["shell"] = json!("powershell");
     }
     json!({"matcher": MATCHER, "hooks": [handler]})
@@ -310,7 +310,7 @@ pub fn removal_report(done: &[sys::Synced], skills: &[(PathBuf, sys::Done)]) -> 
     let mut out = String::new();
     let mut code = 0;
     for (harness, dir, done) in done {
-        let (name, dir) = (harness.name(), dir.display());
+        let (name, dir) = (harness.name, dir.display());
         match done {
             sys::Done::Removed => out.push_str(&format!("removed the {name} session hook from {dir}\n")),
             sys::Done::Failed(_) => {

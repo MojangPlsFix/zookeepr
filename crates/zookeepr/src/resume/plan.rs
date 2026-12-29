@@ -12,7 +12,8 @@
 //! runs that harness's resume argv, queued like an agent; a record that does not validate, whose session file is
 //! gone, that was lost again within its resume's early window, or whose session another shell of the plan resumes
 //! already, leaves a plain shell, which forgets it (as its prompt's return would). Safe mode and
-//! `[resume] enabled = false` stop everything.
+//! `[resume] enabled = false` stop everything. The record of an agent whose harness this build does not support stays as
+//! it is ([`unsupported`]), so that the release that does brings it back.
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec, TypedAgent};
@@ -28,8 +29,10 @@ pub const SAFE_MODE: &str = "safe_mode";
 pub const DISABLED: &str = "resume_disabled";
 pub const WORKTREE_MISSING: &str = "worktree_missing";
 pub const STILL_RUNNING: &str = "still_running";
-/// A nonempty stored session id is not a canonical UUID (or the harness is unknown): it is never put in an argv.
+/// A nonempty stored session id is not a canonical UUID: it is never put in an argv.
 pub const SESSION_INVALID: &str = "session_invalid";
+/// This build does not support the agent's harness. Never stored: what a tab is told instead of its state.
+pub const HARNESS_UNSUPPORTED: &str = zookeepr_proto::model::HARNESS_UNSUPPORTED;
 /// A second Codex terminal without a captured id in the same worktree: `resume --last` would guess the same one.
 pub const SESSION_AMBIGUOUS: &str = "session_ambiguous";
 /// Another tab has the agent's conversation open, or gets it back.
@@ -188,9 +191,15 @@ fn typed(rec: &TerminalRec, world: &dyn World, cwd: &str) -> Option<(Harness, Ve
     path.is_none_or(there).then_some((harness, argv))
 }
 
-/// Whether `typed`'s restrictions can all be repeated ([`options::restriction_lost`]).
-fn resumes_whole(typed: &TypedAgent) -> bool {
-    !options::restriction_lost(&typed.options)
+/// Whether there is nothing to say of `typed` when its shell comes back without it: its harness is supported and its
+/// restrictions can all be repeated ([`options::restriction_lost`]).
+fn quietly_left(typed: &TypedAgent) -> bool {
+    Harness::from_key(&typed.harness).is_some() && !options::restriction_lost(&typed.options)
+}
+
+/// Whether `rec` is the tab of an agent whose harness this build does not support: retired, or only known to a newer one.
+pub fn unsupported(rec: &TerminalRec) -> bool {
+    matches!(&rec.kind, TermKind::Agent { harness, .. } if Harness::from_key(harness).is_none())
 }
 
 /// What makes two hand-typed agents one session: harness, id and file, and the cwd the shell comes back in.
@@ -263,6 +272,9 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
     if world.alive(rec) {
         return Decision::Stop(STILL_RUNNING);
     }
+    if unsupported(rec) {
+        return Decision::Stop(HARNESS_UNSUPPORTED);
+    }
     let last = rec.last_cwd.as_ref().map(|cwd| cwd.as_str());
     let start = Some(rec.start_cwd.as_str());
     let agent = matches!(rec.kind, TermKind::Agent { .. });
@@ -285,7 +297,7 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
         },
         TermKind::Agent { harness, session_id } => {
             let Some(harness) = Harness::from_key(harness) else {
-                return Decision::Stop(SESSION_INVALID);
+                return Decision::Stop(HARNESS_UNSUPPORTED);
             };
             let shown = typed::shown(rec).map(|shown| AgentSession::Shown {
                 id: shown.id.to_owned(),
@@ -470,7 +482,8 @@ pub fn decide_among(records: &[TerminalRec], rec: &TerminalRec, world: &dyn Worl
 pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &dyn World) -> Plan {
     let mut plan = Plan::default();
     let mut agents: Vec<(&TerminalRec, Respawn)> = Vec::new();
-    for rec in records.iter().filter(|rec| resumable(rec, with_safe_mode)) {
+    let concerned = |rec: &&TerminalRec| resumable(rec, with_safe_mode) && !unsupported(rec);
+    for rec in records.iter().filter(concerned) {
         let decision = match gate {
             Gate::SafeMode => Decision::Stop(SAFE_MODE),
             Gate::Disabled => Decision::Stop(DISABLED),
@@ -479,8 +492,8 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
             Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, respawn)),
-            // One left out for a restriction stays on the record until its shell has said so.
-            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.as_ref().is_some_and(resumes_whole) => {
+            // One left out for a reason the user is told stays on the record until its shell has said so.
+            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.as_ref().is_some_and(quietly_left) => {
                 plan.shells.push(rec.id.clone());
                 plan.forget.push(rec.id.clone());
             }

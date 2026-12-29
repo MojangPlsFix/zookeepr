@@ -8,7 +8,7 @@
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
 use serde_json::{Value, json};
-use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
+use zookeepr_testkit::{DaemonHandle, Instance, PATIENCE, TestApp, wait_for};
 
 const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
 const V: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -529,6 +529,38 @@ fn an_agent_whose_restriction_would_shrink_is_not_resumed() {
         let read = inst.cli().args(["terminal", "read", &t]).run();
         let text = read.envelope.as_ref()?["result"]["text"].as_str()?.to_owned();
         text.contains("was not resumed").then_some(())
+    });
+    assert_eq!(launches(&inst, &t).len(), 1, "no agent was started");
+}
+
+/// Its harness is no longer supported: the shell comes back alone and says why.
+#[test]
+fn an_agent_no_longer_supported_leaves_its_shell_with_a_word() {
+    // AC-RESUME-46
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"typed.zkfake\"\n");
+    let script = format!("session hook {U}\nemit 7501 state=working app=claude-code\nwait ctl\n");
+    inst.fake().script("typed.zkfake", &script);
+    inst.start_daemon_direct();
+    TestApp::connect(&inst).set_up_agents();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let new = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()]);
+    let t = new["id"].as_str().unwrap().to_owned();
+    let program = inst.path("fakebin/claude");
+    ok(&inst, &["terminal", "send", &t, program.to_str().unwrap()]);
+    wait_for("the agent on the record", PATIENCE, || {
+        (record(&inst, &t)["typed_agent"]["session_id"] == U).then_some(())
+    });
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    DaemonHandle::start_direct_with(&inst, &[("ZOOKEEPR_TEST_RETIRED", "claude")]);
+    wait_for("the shell back, saying why", PATIENCE, || {
+        let read = inst.cli().args(["terminal", "read", &t]).run();
+        let text = read.envelope.as_ref()?["result"]["text"].as_str()?.replace('\n', " ");
+        text.contains("zookeepr no longer supports Claude Code: the agent was not resumed")
+            .then_some(())
     });
     assert_eq!(launches(&inst, &t).len(), 1, "no agent was started");
 }

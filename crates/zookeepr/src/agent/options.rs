@@ -240,9 +240,9 @@ fn kept(arg: Arg, value: &str, is_dir: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
-/// Codex's parser takes a short option's value in the same word (`-sread-only`, `-cKEY=VALUE`).
+/// The option and the value that share one word (`-sread-only`, `-cKEY=VALUE`), where `harness` reads them so.
 fn short_value<'a>(harness: Harness, token: &'a str, kind: &dyn Fn(&str) -> Option<Arg>) -> Option<(&'a str, &'a str)> {
-    if harness != Harness::Codex || token.starts_with("--") {
+    if !harness.spec().joined_values || token.starts_with("--") {
         return None;
     }
     let (flag, value) = (token.get(..2)?, token.get(2..)?);
