@@ -324,17 +324,9 @@ mod tests {
         assert_eq!(harness_of("harness:nope"), None);
         assert_eq!(harness_of("codex"), None);
         assert_eq!(harness_key(Harness::Pi), "harness:pi");
-        assert_eq!(
-            Harness::ALL.map(quick_launch),
-            [
-                "tab.new_shell",
-                "tab.new_claude",
-                "tab.new_codex",
-                "tab.new_omp",
-                "tab.new_pi",
-                "tab.new_opencode"
-            ]
-        );
+        for h in Harness::ALL {
+            assert_eq!(quick_launch(h), format!("tab.new_{}", h.id()));
+        }
     }
 
     #[test]

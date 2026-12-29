@@ -1,32 +1,7 @@
 //! Which files fit a typed text, the best first: a match in the name before one in the path, a whole text before
 //! scattered letters, a short path before a long one. Pure.
 
-/// Whether every character of `needle` stands in `text`, in that order.
-fn scattered(text: &str, needle: &str) -> bool {
-    let mut chars = text.chars();
-    needle.chars().all(|wanted| chars.any(|c| c == wanted))
-}
-
-/// How well `path` fits the lower-case `needle`, smaller is better; `None` not at all.
-fn fit(path: &str, needle: &str) -> Option<u8> {
-    let path = path.to_lowercase();
-    let name = path.rsplit('/').next().unwrap_or(&path);
-    Some(if name == needle {
-        0
-    } else if name.starts_with(needle) {
-        1
-    } else if name.contains(needle) {
-        2
-    } else if path.contains(needle) {
-        3
-    } else if scattered(name, needle) {
-        4
-    } else if scattered(&path, needle) {
-        5
-    } else {
-        return None;
-    })
-}
+use zookeepr_proto::fit::fit;
 
 /// The `paths` that fit `text`, the best first.
 pub fn rank<'a>(paths: impl Iterator<Item = &'a str>, text: &str) -> Vec<&'a str> {

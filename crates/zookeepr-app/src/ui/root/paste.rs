@@ -87,10 +87,15 @@ impl RootView {
         match event {
             TerminalEvent::Zoom(steps) => self.zoom_terminal_by(*steps, cx),
             TerminalEvent::OpenLink(url) => cx.open_url(url),
+            TerminalEvent::OpenFile { path, line } => self.open_file(path, *line, true, window, cx),
+            TerminalEvent::LinkMenu(opens) => self.open_link_menu(opens, window, cx),
+            TerminalEvent::Locate(names) => self.locate(tab, names.clone()),
+            TerminalEvent::Copied => self.show_copied(cx),
             TerminalEvent::SendFiles(paths) => self.send_files(tab, paths.clone(), cx),
             TerminalEvent::PasteRefused(text) => {
                 self.open_dialog(paste::confirm_dialog(tab, text.clone()), window, cx);
             }
+            TerminalEvent::DropFile(path) => self.file_dropped(tab, path, cx),
             TerminalEvent::Refused(text) => self.paste_notice(NoticeKind::Error, text.clone(), cx),
             TerminalEvent::PasteImage(image) => {
                 let target = self.session.as_ref().and_then(|s| s.mirrors.target(tab));

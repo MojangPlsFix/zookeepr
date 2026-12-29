@@ -8,7 +8,9 @@ use super::changes;
 use super::code::Dress;
 use super::comments::Remark;
 use super::compare::{Height, Shows};
-use super::doc::{Doc, Line, Row, Side};
+use super::doc::{Doc, Found, Line, Row, Side};
+use super::view::Folded;
+use crate::vm::needle::Needle;
 
 /// Unchanged lines around a change: at first, then more with every opened gap.
 pub const CONTEXT: [u32; 4] = [3, 25, 200, 1_000_000];
@@ -95,6 +97,10 @@ pub struct Block {
     /// What the view shows as pictures, and how high these are here.
     pub(super) shows: Shows,
     pub(super) pictures: Height,
+    /// Only its header shows, and why.
+    pub folded: Option<Folded>,
+    /// Where it reads as what is looked for.
+    pub(super) hits: Vec<Found>,
 }
 
 impl Block {
@@ -122,11 +128,23 @@ impl Block {
             alone: false,
             shows: Shows::default(),
             pictures: Height::default(),
+            folded: None,
+            hits: Vec::new(),
         }
     }
 
+    /// Nobody knows yet what is in it.
+    pub(super) fn is_unread(&self) -> bool {
+        !matches!(self.key, Key::Endings(_)) && self.doc.is_none() && self.say.is_none()
+    }
+
+    pub(super) fn look_for(&mut self, needle: Option<&Needle>) {
+        let found = needle.zip(self.doc.as_ref()).map(|(needle, doc)| doc.find(needle));
+        self.hits = found.unwrap_or_default();
+    }
+
     /// Of a file whose comparison is asked for.
-    pub(super) fn id(&self) -> Option<&ChangeId> {
+    pub fn id(&self) -> Option<&ChangeId> {
         match &self.key {
             Key::File(id) => Some(id),
             Key::Plain(_) | Key::Endings(_) => None,
@@ -154,7 +172,7 @@ impl Block {
 
     pub(super) fn height(&self, m: Metrics) -> f32 {
         let known = self.top(self.rows.len(), m);
-        if self.doc.is_some() || self.say.is_some() || self.guess == 0 {
+        if self.folded.is_some() || self.doc.is_some() || self.say.is_some() || self.guess == 0 {
             return known;
         }
         known.max(self.header(m) + self.guess as f32 * m.line)
@@ -177,11 +195,19 @@ impl Block {
     /// Nothing but the line `text` stands here.
     pub(super) fn say(&mut self, text: String) {
         (self.doc, self.dress, self.say) = (None, None, Some(text));
+        self.hits.clear();
         self.lay_out(false);
     }
 
     pub(super) fn lay_out(&mut self, split: bool) {
         self.notes.clear();
+        if self.folded.is_some() {
+            self.rows.clear();
+            self.low.clear();
+            self.tall.clear();
+            self.stops.clear();
+            return;
+        }
         if let Some(say) = &self.say {
             self.notes.push(say.clone());
             self.rows = vec![Row::Note(0)];

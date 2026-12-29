@@ -1,11 +1,13 @@
-//! The terminal zoom pill (user, 2026-12-17; `vm::zoom_indicator`): `Zoom 120%` centred at the top of the terminal
-//! area for `motion.zoom_pill_ms` after every change of the terminal level (chord, `Ctrl+wheel`, palette). One
+//! The pill centred at the top of the terminal area for `motion.zoom_pill_ms`: `Zoom 120%` after every change of the
+//! terminal level (chord, `Ctrl+wheel`, palette; user, 2026-12-17; `vm::zoom_indicator`), and `Copied` (AC-TERM-35). One
 //! one-shot timer ends it and each change re-arms it; nothing is armed while no pill shows. The pill comes in with
 //! the open slide, which reduced motion drops: the pill itself still shows.
 
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Task, Window, div, px};
+use gpui::{
+    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Task, Window, div, px,
+};
 
 use super::{RootView, UiZoom};
 use crate::ui::theme::Hairlines as _;
@@ -15,42 +17,55 @@ use crate::ui::{
     test_ids::ui_id,
     theme,
 };
+use crate::vm::about::COPIED;
 use crate::vm::metrics::ZoomStep;
 use crate::vm::motion::OPEN_SLIDE_MS;
 use crate::vm::tabs::TITLE_SIZE;
 use crate::vm::zoom_indicator::{PILL_MS, PILL_PADDING_X, PILL_PADDING_Y, PILL_TOP, pill_text};
 
-/// The showing pill: its level, the slide it came in with and the timer that ends it.
-pub(super) struct ZoomPill {
-    step: ZoomStep,
+/// The showing pill: its text, the slide it came in with and the timer that ends it.
+pub(super) struct Pill {
+    id: &'static str,
+    text: SharedString,
     slide: Option<Slide>,
     _timer: Task<()>,
 }
 
 impl RootView {
-    /// Shows the pill for `step` and (re-)arms its timer; a pill already showing keeps its slide.
     pub(super) fn show_zoom_pill(&mut self, step: ZoomStep, cx: &mut Context<Self>) {
-        let slide = match self.zoom_pill.take() {
+        self.show_pill("term.zoom_pill", pill_text(step).into(), cx);
+    }
+
+    /// Something of the terminal is on the clipboard.
+    pub(super) fn show_copied(&mut self, cx: &mut Context<Self>) {
+        self.show_pill("term.copied", COPIED.into(), cx);
+    }
+
+    /// Shows `text` and (re-)arms the timer; a pill already showing keeps its slide.
+    fn show_pill(&mut self, id: &'static str, text: SharedString, cx: &mut Context<Self>) {
+        let slide = match self.pill.take() {
             Some(pill) => pill.slide,
             None => Slide::start(OPEN_SLIDE_MS, cx),
         };
         let timer = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(PILL_MS)).await;
             let _ = this.update(cx, |this, cx| {
-                this.zoom_pill = None;
+                this.pill = None;
                 cx.notify();
             });
         });
-        self.zoom_pill = Some(ZoomPill {
-            step,
+        self.pill = Some(Pill {
+            id,
+            text,
             slide,
             _timer: timer,
         });
+        cx.notify();
     }
 
-    /// The pill (`term.zoom_pill`) as a child of the terminal area, while it shows.
-    pub(super) fn zoom_pill(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        let pill = self.zoom_pill.as_ref()?;
+    /// The pill as a child of the terminal area, while it shows.
+    pub(super) fn pill(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let pill = self.pill.as_ref()?;
         let top = PILL_TOP - open_offset(pill.slide.as_ref(), cx);
         Some(
             div()
@@ -71,9 +86,9 @@ impl RootView {
                         .font(ui_font(400))
                         .text_size(UiZoom::px(cx, TITLE_SIZE))
                         .text_color(theme::FG)
-                        .child(pill_text(pill.step))
+                        .child(pill.text.clone())
                         .hairline_frame(theme::LINE_STRONG, window),
-                    "term.zoom_pill",
+                    pill.id,
                 ))
                 .into_any_element(),
         )

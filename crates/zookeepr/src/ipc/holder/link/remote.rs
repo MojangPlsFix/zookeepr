@@ -235,6 +235,11 @@ impl Remote {
         self.link.send(&proto::json(proto::RESIZE, self.id, &msg))
     }
 
+    /// Has the program's console forget its screen but for the row of the cursor; false where the holder cannot.
+    pub fn clear(&self) -> bool {
+        self.link.clears() && self.link.send(&proto::frame(proto::CLEAR, self.id, &[])).is_ok()
+    }
+
     /// Hangs the program up now; the holder kills it after the grace.
     pub fn kill(&self) {
         let _ = self.link.send(&proto::frame(proto::KILL, self.id, &[]));

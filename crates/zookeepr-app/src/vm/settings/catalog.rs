@@ -152,6 +152,11 @@ pub const SECTIONS: [Section; 7] = [
                 "Lets a program in a terminal put text on the clipboard. None can read it.",
             ),
             entry(
+                "terminal.copy_on_select",
+                "Copy when selecting",
+                "Copies text as soon as you have selected it with the mouse.",
+            ),
+            entry(
                 "terminal.closed_tabs",
                 "Closed tabs kept",
                 "How many closed tabs can be opened again. 0 keeps none.",
@@ -161,13 +166,6 @@ pub const SECTIONS: [Section; 7] = [
                 "Closed tabs kept for",
                 "For how many days a closed tab can be opened again.",
             ),
-            Item::Action(Action {
-                id: crate::vm::variables::OPEN,
-                title: "Variables",
-                about: "Environment variables for new terminals and agents, for all, a project or a worktree. Kept as plain text.",
-                button: "Edit",
-                name: "Edit variables",
-            }),
             later(
                 From::NewTerminals,
                 "shell.windows",
@@ -186,6 +184,13 @@ pub const SECTIONS: [Section; 7] = [
                 "Shell integration",
                 "Lets a shell report its folder and its prompts.",
             ),
+            Item::Action(Action {
+                id: crate::vm::variables::OPEN,
+                title: "Variables",
+                about: "Environment variables for new terminals and agents, for all, a project or a worktree. Kept as plain text.",
+                button: "Edit",
+                name: "Edit variables",
+            }),
         ],
     },
     Section {

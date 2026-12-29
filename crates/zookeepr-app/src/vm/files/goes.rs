@@ -92,7 +92,7 @@ fn line_of(name: &str) -> Option<u32> {
 }
 
 /// `a.md` and `12` of `a.md:12` or `a.md:12:3`.
-fn with_line(path: &str) -> (&str, Option<u32>) {
+pub(super) fn with_line(path: &str) -> (&str, Option<u32>) {
     let mut line = None;
     let mut path = path;
     for _ in 0..2 {

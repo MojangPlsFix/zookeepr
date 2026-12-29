@@ -100,6 +100,7 @@ impl RootView {
                 Action::StayOpen => ("stay_open", None, None),
                 Action::RemoveServer { .. } => ("remove_server", None, None),
                 Action::RemoveDistro { .. } => ("remove_distro", None, None),
+                Action::SetUp { .. } => ("set_up", None, None),
                 Action::Agents(_) => ("agents", None, None),
                 Action::UpdateFirst { .. } => ("update_first", None, None),
                 Action::RemoveWorktree(r) => ("remove_worktree", Some(r.id.as_str()), Some(Kind::Worktree)),

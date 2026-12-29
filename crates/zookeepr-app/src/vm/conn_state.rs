@@ -169,8 +169,8 @@ pub enum Banner {
     Stopped,
     /// The distro called `name` does not run: "Start <name>".
     DistroStopped { name: String },
-    /// It was started, or found running again, and its core has not answered yet.
-    DistroStarting { name: String },
+    /// It was started, or found running again, and its core has not answered yet; `setting_up`: zookeepr is being put there.
+    DistroStarting { name: String, setting_up: bool },
     /// Another app shows the visible tab, on another `computer` or on this one: "Show it here".
     Taken { computer: bool },
     /// Terminals of this environment do not survive closing its WSL windows (D7), or, in an outer kill-on-close
@@ -210,7 +210,7 @@ impl Banner {
             Banner::NotRunning => NOT_RUNNING_TEXT.to_owned(),
             Banner::Stopped => STOPPED_TEXT.to_owned(),
             Banner::DistroStopped { name } => env_chooser::stopped_text(name),
-            Banner::DistroStarting { name } => env_chooser::starting_text(name),
+            Banner::DistroStarting { name, setting_up } => env_chooser::starting_text(name, *setting_up),
             Banner::Taken { computer } => TAKEN_TEXT[usize::from(!computer)].to_owned(),
             Banner::Degraded { text } => text.clone(),
             Banner::Update { .. } => UPDATE_PENDING_TEXT.to_owned(),
@@ -632,7 +632,10 @@ impl ConnState {
     /// The banner at `now` for environment `env` (its display name).
     pub fn banner(&self, now: u64, env: &str) -> Option<Banner> {
         match self.phase {
-            _ if self.starting => Some(Banner::DistroStarting { name: env.to_owned() }),
+            _ if self.starting => Some(Banner::DistroStarting {
+                name: env.to_owned(),
+                setting_up: false,
+            }),
             Phase::Disconnected { .. } if self.stopped => Some(Banner::Stopped),
             Phase::Disconnected { since } if now.saturating_sub(since) >= FALLBACK_MS => Some(Banner::NotRunning),
             Phase::Disconnected { .. } => Some(Banner::Disconnected),

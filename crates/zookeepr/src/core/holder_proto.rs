@@ -45,6 +45,8 @@ pub const DRAIN: u8 = 10;
 /// The core is done with this much of terminal `id`'s output (u32 LE, counted by [`cost`]): the holder keeps what it sent
 /// and got no credit for below [`Hello::window`].
 pub const CREDIT: u8 = 11;
+/// Terminal `id`'s console forgets its screen but for the row of the cursor, which goes to the top ([`Welcome::clears`]).
+pub const CLEAR: u8 = 12;
 // holder → core
 /// [`Welcome`], then a `TAIL` (and a `SCREEN` when [`Held::screen`]) per held terminal.
 pub const WELCOME: u8 = 101;
@@ -240,6 +242,9 @@ pub struct Welcome {
     #[serde(default)]
     pub draining: bool,
     pub terminals: Vec<Held>,
+    /// It knows [`CLEAR`]; a holder of alpha 7 and before does not.
+    #[serde(default)]
+    pub clears: bool,
     /// Past every id the holder ever started, including one still starting for a controller that died (not in
     /// `terminals`): the core's ids start here ([`crate::core::holder::first_id`]).
     #[serde(default)]

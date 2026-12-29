@@ -136,6 +136,9 @@ pub struct FilesFind {
     pub text: String,
 }
 
+/// The most paths one answer has.
+pub const FOUND_MAX: usize = 100;
+
 /// `partial` when the folder was too large to look through whole.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoundFiles {
@@ -167,6 +170,9 @@ pub struct ChangesList {
     /// Leave out what differs only in spacing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_spacing: bool,
+    /// The paths of which [`Change::content`] is to be told: those the user has seen. A core before alpha 8 does not know it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contents: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -240,6 +246,10 @@ pub struct Change {
     /// Where no line of the file changed: what did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Only>,
+    /// What the file is on both sides, opaque: another one once it is changed again, and the same one after it was staged.
+    /// Told of the files asked for ([`ChangesList::contents`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
 
 /// By group, then by path. `more` when there are more than one answer carries.
@@ -321,6 +331,9 @@ pub struct FileDiff {
     /// lines of the file cannot be staged alone: against a branch, unmerged, binary, a link, a submodule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<String>,
+    /// [`Change::content`] of what this is the diff of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
 
 /// `changes.bases` params.

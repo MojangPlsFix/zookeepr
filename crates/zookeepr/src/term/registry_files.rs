@@ -2,15 +2,18 @@
 //! registry's side.
 
 use std::io::ErrorKind;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::terminal::{
-    PUT_FILE_MAX, PUT_PART_MAX, TerminalFilePut, TerminalFilesPut, TerminalPutFile, TerminalPutPart,
+    LOCATE_MAX, Located, LocatedFile, PUT_FILE_MAX, PUT_PART_MAX, TerminalFilePut, TerminalFilesPut, TerminalLocate,
+    TerminalPutFile, TerminalPutPart,
 };
 
-use super::{Terminals, lock, not_found};
+use super::{PROC, Terminals, lock, not_found};
+use crate::files::locate;
 use crate::term::files::{self, PutError};
 use crate::term::uploads::{SharedUpload, Upload, UploadError};
 
@@ -59,6 +62,20 @@ fn part_refused(err: UploadError) -> ErrorBody {
 }
 
 impl Terminals {
+    /// `terminal.locate`: which file of the worktree terminal `id` belongs to a text it shows names. That of a program that
+    /// ended is looked for from the root.
+    pub fn locate(&self, params: &TerminalLocate) -> Result<Located, ErrorBody> {
+        let entry = self.find(&params.id)?;
+        let root = lock(&entry.info).worktree.clone();
+        let cwd = entry.session.cwd(Path::new(PROC));
+        let home = crate::env::sys::home().and_then(|home| home.into_os_string().into_string().ok());
+        let names = &params.names[..params.names.len().min(LOCATE_MAX)];
+        let found = locate::locate(&root, cwd.as_deref(), home.as_deref(), names);
+        Ok(Located {
+            file: found.map(|(name, path)| LocatedFile { name, path }),
+        })
+    }
+
     /// `terminal.put_file`: writes the file in the terminal's files dir under a sanitized unique name and returns
     /// its path. Refused for a terminal this daemon has no record of, data that is not base64 or larger than
     /// [`PUT_FILE_MAX`], a terminal whose files would pass [`files::MAX_TOTAL`], and on a daemon that keeps no

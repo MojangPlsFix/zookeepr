@@ -6,7 +6,7 @@ use zookeepr_proto::setup::{Answer, SetupAnswer, SetupInstall, SetupRemove};
 use zookeepr_proto::skill::{SkillParams, SkillTarget};
 
 use super::{Action, known, send};
-use crate::agent::harness::Harness;
+use crate::agent::harness::{self, Harness, Mark};
 use crate::skill::Op as SkillOp;
 
 /// A `setup.*` request.
@@ -15,12 +15,9 @@ pub enum SetupOp {
     Status,
     /// These harnesses, or every one found without a complete setup.
     Install(Option<Vec<Harness>>),
-    Remove(Harness),
+    /// Also of a harness that is no longer supported.
+    Remove(Mark),
     Answer(Answer),
-}
-
-fn harness(key: &str) -> Result<Harness, ErrorBody> {
-    Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key:?}")))
 }
 
 fn setup(req: &Request, op: Result<SetupOp, ErrorBody>) -> Action {
@@ -34,14 +31,17 @@ pub fn install(req: &Request) -> Action {
     let only = req.params::<SetupInstall>().and_then(|params| {
         let named = params
             .harnesses
-            .map(|keys| keys.iter().map(|key| harness(key)).collect());
+            .map(|keys| keys.iter().map(|key| Harness::named(key)).collect());
         named.transpose()
     });
     setup(req, only.map(SetupOp::Install))
 }
 
 pub fn remove(req: &Request) -> Action {
-    let one = req.params::<SetupRemove>().and_then(|params| harness(&params.harness));
+    let one = req.params::<SetupRemove>().and_then(|params| {
+        let key = &params.harness;
+        harness::mark(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))
+    });
     setup(req, one.map(SetupOp::Remove))
 }
 

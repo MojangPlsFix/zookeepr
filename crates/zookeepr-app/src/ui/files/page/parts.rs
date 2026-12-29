@@ -7,9 +7,10 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
+use zookeepr_proto::files::ChangeId;
 
-use super::super::look;
-use super::{FilesPage, Measure, ui_key};
+use super::super::{look, tick};
+use super::{FOLD_KEY, FilesPage, Measure, ui_key};
 use crate::icons::Icon;
 use crate::ui::files::code;
 use crate::ui::icons::icon;
@@ -18,6 +19,7 @@ use crate::ui::tabs::tooltip;
 use crate::ui::test_ids::ui_id;
 use crate::ui::theme;
 use crate::vm::files::doc::{Row, Side};
+use crate::vm::files::state::Page;
 use crate::vm::files::view::{CodeView, Hit};
 
 const STAGE: &str = "Stage this change";
@@ -36,6 +38,38 @@ impl FilesPage {
             .or_else(|| view.gone_to().filter(in_sight))
             .or(view.sticky().map(|(at, _)| at))?;
         Some(view.blocks.get(at)?.path().to_owned())
+    }
+
+    /// The changed file the keys are about: the one he went to while it is in sight, else the one at the top. Not the one under
+    /// the pointer, which rests while the files move past it.
+    pub(super) fn file_read(&self, cx: &App) -> Option<usize> {
+        let files = self.hub.read(cx).files();
+        let view = files.view().filter(|_| files.page() == Some(&Page::Changes))?;
+        let in_sight = |at: &usize| view.seen().iter().any(|seen| seen.block == *at);
+        view.gone_to()
+            .filter(in_sight)
+            .or(view.sticky().map(|(at, _)| at))
+            .filter(|at| view.blocks[*at].id().is_some())
+    }
+
+    /// The same by its name.
+    pub fn change_read(&self, cx: &App) -> Option<ChangeId> {
+        let at = self.file_read(cx)?;
+        self.hub.read(cx).files().changes.blocks[at].id().cloned()
+    }
+
+    /// The keys that fold the file he reads and tick it; false for any other.
+    pub(super) fn file_key(&self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.file_read(cx).filter(|_| matches!(key, FOLD_KEY | tick::KEY)) else {
+            return false;
+        };
+        self.hub.update(cx, |hub, cx| {
+            hub.act(cx, |files, now| match key {
+                FOLD_KEY => files.changes.turn_fold(at),
+                _ => files.tick_and_go_on(at, now),
+            });
+        });
+        true
     }
 
     /// The change under the pointer.

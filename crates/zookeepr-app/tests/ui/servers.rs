@@ -9,7 +9,7 @@ use zookeepr_app::conn::Item;
 use zookeepr_app::ui::root::set_test_native_os;
 use zookeepr_app::vm::rail::{EnvState, NativeOs};
 use zookeepr_app::vm::server::End;
-use zookeepr_app::vm::server_dialog::SETUP_TOLD;
+use zookeepr_app::vm::settings::{PC, PC_TOLD};
 use zookeepr_proto::msg::DaemonMsg;
 
 use crate::harness::case;
@@ -97,11 +97,7 @@ fn a_server_is_added_with_one_field() {
             let mut app = App::start("# mine\n");
             app.d.click("rail.add");
             app.picture("add-empty");
-            let shown = app.d.capture();
-            assert_eq!(shown.focus(), Some("server.address"));
-            // What adding writes there is above the names that are offered, which cover what is below the field.
-            let puts = shown.bounds_of("server.puts");
-            assert!(puts.y + puts.h <= shown.bounds_of("server.address").y);
+            assert_eq!(app.d.capture().focus(), Some("server.address"));
 
             // Refused at the field, nothing saved.
             app.d.type_text("-oProxyCommand=x");
@@ -124,9 +120,20 @@ fn a_server_is_added_with_one_field() {
             assert_eq!(app.told(), Some((false, "Checking web-2…".into())));
             assert_eq!(app.selected(), "ssh:web-2", "a question shows over its server");
             app.asking("ssh:web-2");
+            // zookeepr is not there: one question more, and the connection goes on with the answer.
+            app.deliver(1, Item::New);
+            app.picture("question");
+            let question = app.read(|root, cx| root.dialog(cx).cloned()).expect("the question");
+            assert_eq!(question.title, "Set up zookeepr on web-2?");
+            assert_eq!(
+                question.body,
+                "Puts zookeepr's program and command into your folder there."
+            );
+            app.d.keys("enter");
+            assert!(app.read(|root, cx| root.dialog(cx).is_none()));
             app.deliver(1, Item::Installing(40));
-            app.picture("add-installing");
-            assert_eq!(app.told(), Some((false, "Installing zookeepr on web-2, 40 %…".into())));
+            app.picture("setting-up");
+            assert_eq!(app.told(), Some((false, "Setting up web-2, 40 %…".into())));
         },
     );
 }
@@ -220,6 +227,44 @@ fn a_server_that_is_there_already_is_refused_and_no_root_leaves_nothing_to_read(
             assert_eq!((app.told(), app.selected()), (None, "ssh:web-1".to_owned()));
             app.d.keys("ctrl-shift-p");
             assert!(crate::pal::palette_focused(&mut app.d), "AC-KEY-17: the keys arrive");
+        },
+    );
+}
+
+/// AC-SSH-104: said no to, a server that is being added goes again. One of the list says that zookeepr is not there, with a
+/// button that asks again; the question starts on the no, since the user may be typing, and goes with its connection.
+#[test]
+fn a_server_is_set_up_only_with_a_yes() {
+    case(
+        "a_server_is_set_up_only_with_a_yes",
+        None,
+        "s-servers",
+        "interact",
+        || {
+            let asks = |app: &mut App| app.read(|root, cx| root.dialog(cx).is_some());
+            let mut app = App::start("# mine\n");
+            app.d.click("rail.add");
+            app.d.type_text("dev@build").keys("enter");
+            app.asking("ssh:build");
+            app.deliver(1, Item::New);
+            assert!(asks(&mut app));
+            app.d.keys("escape");
+            assert_eq!((app.told(), app.rail().len()), (None, 1));
+            assert_eq!(app.file.text(), "# mine\n");
+
+            let mut app = App::start(TWO);
+            app.d.click("rail.env:ssh:b");
+            app.fail(2, End::NotSetUp);
+            app.picture("not-set-up");
+            assert!(app.d.text_dump().has("zookeepr is not set up on Bee."));
+            assert!(!asks(&mut app), "nobody asked for this connection");
+            assert!(app.run("server.connect"));
+            app.asking("ssh:b");
+            app.deliver(2, Item::New);
+            assert!(asks(&mut app));
+            assert_eq!(app.d.capture().focus(), Some("dialog.btn:cancel"));
+            app.deliver(2, Item::Ended("cut".into()));
+            assert!(!asks(&mut app), "nobody waits for the answer any more");
         },
     );
 }
@@ -598,54 +643,61 @@ fn ac_rail_27_environments_are_dragged() {
     );
 }
 
-/// AC-SSH-101: the text for another PC is only copied, and this one is prepared only by the click on it.
+/// AC-SSH-101: on Windows the settings page prepares another PC with a text that is only copied, and this one only by the
+/// click on it. The dialog that adds a server has neither.
 #[test]
-fn a_windows_pc_is_prepared_from_the_dialog() {
+fn a_windows_pc_is_prepared_on_the_settings_page() {
     case(
-        "a_windows_pc_is_prepared_from_the_dialog",
+        "a_windows_pc_is_prepared_on_the_settings_page",
         None,
-        "s-server-dialog",
+        "s-servers",
         "interact",
         || {
             let mut app = App::start("");
-            app.d.cx.update(|cx| set_test_native_os(cx, NativeOs::Linux));
-            assert!(app.run("server.add"));
+            let open = |app: &mut App, os| {
+                app.d.cx.update(|cx| set_test_native_os(cx, os));
+                app.run("settings.open");
+                app.d.click("settings.category:Environments");
+            };
+            open(&mut app, NativeOs::Linux);
             assert!(
-                !app.d.capture().has_id("server.setup:copy"),
+                !app.d.capture().has_id("settings.pc:other"),
                 "Linux connects to no Windows PC yet"
             );
             app.d.keys("escape");
-            app.d.cx.update(|cx| set_test_native_os(cx, NativeOs::Windows));
-            assert!(app.run("server.add"));
-            app.picture("dialog-windows");
-            app.d.click("server.setup:copy");
-            let copied = app
-                .d
-                .cx
-                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
-            assert_eq!(copied.as_deref(), Some("the setup"));
+            open(&mut app, NativeOs::Windows);
+            app.picture("settings-pc");
+            app.d.click("settings.pc:other");
+            let copied = |app: &mut App| {
+                let read = app.d.cx.update(|cx| cx.read_from_clipboard());
+                read.and_then(|item| item.text())
+            };
+            assert_eq!(copied(&mut app).as_deref(), Some("the setup"));
             // What an administrator pastes next is not replaced by a program.
             app.welcome(0, 1000);
             let event = json!({"seq": 1, "ev": "clipboard", "terminal": "t_00000001", "text": "planted"});
             let event = serde_json::from_value(event).expect("an event");
             app.deliver(0, Item::Msg(DaemonMsg::Event(event)));
-            let kept = app
-                .d
-                .cx
-                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
-            assert_eq!(kept.as_deref(), Some("the setup"));
-            let line = |app: &mut App| {
+            assert_eq!(copied(&mut app).as_deref(), Some("the setup"));
+            let told = |app: &mut App| {
                 app.read(|root, cx| {
-                    root.server_dialog()
-                        .map(|view| view.read(cx).dialog().line().to_owned())
+                    let view = root.settings().expect("the page").read(cx);
+                    let rows = view.page().rows();
+                    rows.filter(|row| row.id.starts_with("pc."))
+                        .map(|row| row.about.clone())
+                        .collect::<Vec<_>>()
                 })
             };
-            assert_eq!(line(&mut app).as_deref(), Some(SETUP_TOLD[0]));
+            let words = |text: &str| Some(text.to_owned());
+            assert_eq!(told(&mut app), [words(PC[0][1]), words(PC_TOLD[0])]);
             assert_eq!(SET_UP.with(std::cell::Cell::get), 0);
-            app.picture("dialog-windows-copied");
-            app.d.click("server.setup:here");
+            app.d.click("settings.pc:this");
             assert_eq!(SET_UP.with(std::cell::Cell::get), 1);
-            assert_eq!(line(&mut app).as_deref(), Some(SETUP_TOLD[2]));
+            assert_eq!(told(&mut app), [words(PC_TOLD[2]), words(PC_TOLD[0])]);
+            // Opened again it says what they are for.
+            app.d.keys("escape");
+            open(&mut app, NativeOs::Windows);
+            assert_eq!(told(&mut app), [words(PC[0][1]), words(PC[1][1])]);
         },
     );
 }

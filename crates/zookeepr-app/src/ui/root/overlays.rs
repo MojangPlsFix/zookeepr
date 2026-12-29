@@ -120,7 +120,7 @@ impl RootView {
             return true;
         }
         if let Some(id) = distro_add::of_row(key) {
-            self.add_distro(id, false, window, cx);
+            self.choose_distro(id, false, window, cx);
             return true;
         }
         if let Some(worktree) = jump::worktree_of(key) {
@@ -146,6 +146,7 @@ impl RootView {
             || self.variable_pick(key, window, cx)
             || self.comment_pick(key, cx)
             || self.file_pick(key, window, cx)
+            || self.link_pick(key, window, cx)
     }
 
     /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.

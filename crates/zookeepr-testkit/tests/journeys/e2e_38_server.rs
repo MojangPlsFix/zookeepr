@@ -25,16 +25,19 @@ zk_journey! {
         connected(&mut app);
 
         j.step("`+` on the rail adds the server with one field, installs the core there and connects", &[
-            "AC-SSH-40", "AC-RAIL-26", "AC-SSH-12",
+            "AC-SSH-40", "AC-RAIL-26", "AC-SSH-12", "AC-SSH-104",
         ], || {
             app.click_shown("rail.add");
             app.type_text(HOST);
             app.keys("enter");
-            let state = until(&mut app, "the server's core", |state| {
-                (state["facts"]["env"] == SERVER && state["phase"] == "connected" && !shows(state, "server"))
-                    .then(|| state.clone())
-            });
+            let state = dialog(&mut app, "Set up zookeepr on box?");
             assert!(state["ask"].is_null(), "a key needs no question: {state:#}");
+            assert!(!home.join(".zookeepr-home").exists(), "nothing is written before the yes");
+            press(&mut app, "action");
+            until(&mut app, "the server's core", |state| {
+                (state["facts"]["env"] == SERVER && state["phase"] == "connected" && !shows(state, "server"))
+                    .then_some(())
+            });
             let config = std::fs::read_to_string(inst.path("config/config.toml")).must("config.toml");
             assert!(config.contains("[servers.box]\ndestination = \"box\"\n"), "{config}");
         });

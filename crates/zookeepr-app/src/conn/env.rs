@@ -28,6 +28,7 @@ use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
+use zookeepr_proto::terminal::LocatedFile;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
@@ -48,6 +49,7 @@ use crate::vm::tabs::Peek;
 use crate::vm::trust::Shows;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
+use link::SetUp;
 
 /// `terminal.update` ids start here, apart from the connection's own request ids: only a refusal is heard.
 pub const TAB_UPDATE_IDS: u64 = 1 << 48;
@@ -211,6 +213,11 @@ enum Pending {
     /// `terminal.picture` for a part of picture `key`, answered as [`Update::Picture`].
     Picture {
         key: PictureKey,
+    },
+    /// `terminal.locate` of `names` for `terminal`, answered as [`Update::Located`].
+    Locate {
+        terminal: String,
+        names: Vec<String>,
     },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
@@ -381,6 +388,12 @@ pub enum Update {
         key: PictureKey,
         part: Option<PicturePart>,
     },
+    /// The file that one of `names`, which `terminal` shows, stands for; without one also where the core did not say.
+    Located {
+        terminal: String,
+        names: Vec<String>,
+        file: Option<LocatedFile>,
+    },
     /// The comments on the changes of a worktree are others now.
     Comments(String),
     /// The core's answer to what the sidebar asked, or why there is none.
@@ -456,6 +469,7 @@ pub struct EnvConn {
     link_build: Option<String>,
     /// How much of the program was sent to a server that had none, in percent; `None` while nothing is sent.
     pub installing: Option<u8>,
+    set_up: SetUp,
     linger: Linger,
     /// [`EnvConn::restart_here`] was sent: the core's end is this app's wish, and the next one starts at once.
     moving: bool,
@@ -523,6 +537,7 @@ impl EnvConn {
             held_view: None,
             link_build: None,
             installing: None,
+            set_up: SetUp::default(),
             linger: Linger::Untold,
             moving: false,
             network_read: false,
@@ -550,6 +565,8 @@ impl EnvConn {
             Vec::new()
         };
         self.state = ConnState::new(launch.is_some());
+        // The yes was for that address.
+        self.set_up = SetUp::default();
         self.spec.launch = launch;
         self.taken = None;
         updates

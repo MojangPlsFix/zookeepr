@@ -4,7 +4,8 @@
 //! GPUI's text system. Metrics and the icon cmap come from `ttf-parser` over those bytes, so `vm/` layout code (cell
 //! metrics) can ask without GPUI. Geist ships as three static files because GPUI 0.3.0 ignores variable-font weights
 //! (docs/spikes/b-gpui.md §9.5); for the same reason JetBrains Mono adds a static SemiBold beside its variable
-//! regular and italic, the `type.weight_emphasis` mono text (AC-WT-03).
+//! regular and italic, the `type.weight_emphasis` mono text (AC-WT-03), and Bold and Bold Italic for the terminal
+//! (AC-TERM-27).
 
 use std::sync::LazyLock;
 
@@ -29,18 +30,22 @@ pub enum FontFile {
     MonoRegular,
     MonoItalic,
     MonoSemiBold,
+    MonoBold,
+    MonoBoldItalic,
     Icons,
 }
 
 impl FontFile {
     /// Every embedded file, in registration order.
-    pub const ALL: [FontFile; 7] = [
+    pub const ALL: [FontFile; 9] = [
         FontFile::GeistRegular,
         FontFile::GeistMedium,
         FontFile::GeistSemiBold,
         FontFile::MonoRegular,
         FontFile::MonoItalic,
         FontFile::MonoSemiBold,
+        FontFile::MonoBold,
+        FontFile::MonoBoldItalic,
         FontFile::Icons,
     ];
 
@@ -53,6 +58,8 @@ impl FontFile {
             FontFile::MonoRegular => "JetBrainsMono-Variable.ttf",
             FontFile::MonoItalic => "JetBrainsMono-Italic-Variable.ttf",
             FontFile::MonoSemiBold => "JetBrainsMono-SemiBold.ttf",
+            FontFile::MonoBold => "JetBrainsMono-Bold.ttf",
+            FontFile::MonoBoldItalic => "JetBrainsMono-BoldItalic.ttf",
             FontFile::Icons => "SymbolsNerdFontMono-Regular.ttf",
         }
     }
@@ -66,6 +73,8 @@ impl FontFile {
             FontFile::MonoRegular => include_bytes!("../../../assets/fonts/JetBrainsMono-Variable.ttf"),
             FontFile::MonoItalic => include_bytes!("../../../assets/fonts/JetBrainsMono-Italic-Variable.ttf"),
             FontFile::MonoSemiBold => include_bytes!("../../../assets/fonts/JetBrainsMono-SemiBold.ttf"),
+            FontFile::MonoBold => include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf"),
+            FontFile::MonoBoldItalic => include_bytes!("../../../assets/fonts/JetBrainsMono-BoldItalic.ttf"),
             FontFile::Icons => include_bytes!("../../../assets/fonts/SymbolsNerdFontMono-Regular.ttf"),
         }
     }
@@ -74,7 +83,11 @@ impl FontFile {
     pub const fn family(self) -> &'static str {
         match self {
             FontFile::GeistRegular | FontFile::GeistMedium | FontFile::GeistSemiBold => UI_FAMILY,
-            FontFile::MonoRegular | FontFile::MonoItalic | FontFile::MonoSemiBold => MONO_FAMILY,
+            FontFile::MonoRegular
+            | FontFile::MonoItalic
+            | FontFile::MonoSemiBold
+            | FontFile::MonoBold
+            | FontFile::MonoBoldItalic => MONO_FAMILY,
             FontFile::Icons => ICON_FAMILY,
         }
     }
@@ -85,12 +98,23 @@ impl FontFile {
         match self {
             FontFile::GeistMedium => 500,
             FontFile::GeistSemiBold | FontFile::MonoSemiBold => 600,
+            FontFile::MonoBold | FontFile::MonoBoldItalic => 700,
             _ => 400,
         }
     }
 
     pub const fn italic(self) -> bool {
-        matches!(self, FontFile::MonoItalic)
+        matches!(self, FontFile::MonoItalic | FontFile::MonoBoldItalic)
+    }
+
+    /// The terminal's file for text of this kind.
+    pub const fn mono(bold: bool, italic: bool) -> FontFile {
+        match (bold, italic) {
+            (false, false) => FontFile::MonoRegular,
+            (false, true) => FontFile::MonoItalic,
+            (true, false) => FontFile::MonoBold,
+            (true, true) => FontFile::MonoBoldItalic,
+        }
     }
 
     const fn index(self) -> usize {
@@ -100,7 +124,7 @@ impl FontFile {
     /// The parsed face, cached for the process. `None` only if an embedded file does not parse, which the unit
     /// tests rule out for the files this binary carries.
     pub fn face(self) -> Option<&'static Face<'static>> {
-        static FACES: LazyLock<[Option<Face<'static>>; 7]> =
+        static FACES: LazyLock<[Option<Face<'static>>; 9]> =
             LazyLock::new(|| FontFile::ALL.map(|file| Face::parse(file.bytes(), 0).ok()));
         FACES[self.index()].as_ref()
     }
@@ -330,7 +354,8 @@ mod tests {
     fn metrics_match_the_audit() {
         // docs/spikes/fonts.md: JetBrains Mono 1000 upm, advance 600 (cell = 0.6 em); Geist 1000 upm; Symbols NF
         // Mono 2048 upm with every glyph advancing 1.0 em.
-        for file in [FontFile::MonoRegular, FontFile::MonoItalic, FontFile::MonoSemiBold] {
+        let mono = FontFile::ALL.into_iter().filter(|file| file.family() == MONO_FAMILY);
+        for file in mono {
             let m = file.metrics().expect("metrics");
             assert_eq!(m.units_per_em, 1000);
             assert_eq!(file.advance('m'), Some(600));

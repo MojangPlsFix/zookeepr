@@ -251,8 +251,7 @@ impl Agents {
     /// The harnesses installed now, looked up on the login shell's `PATH` even while that has to be waited for.
     pub fn found(&self) -> Vec<Harness> {
         let search = self.search(true);
-        harness::ALL
-            .into_iter()
+        harness::supported()
             .filter(|h| self.find(*h, &search).is_some())
             .collect()
     }

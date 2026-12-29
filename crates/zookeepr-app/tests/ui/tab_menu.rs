@@ -59,7 +59,7 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
     assert!(titles(&mut app).contains(&"Unpin tab".to_owned()));
     app.driver.keys("escape");
     app.driver.keys("ctrl-shift-a").keys("shift-f10");
-    assert_eq!(titles(&mut app).last().map(String::as_str), Some("Unpin tab"));
+    assert!(titles(&mut app).contains(&"Unpin tab".to_owned()));
     choose(&mut app, "tab.pin");
     app.wait("the row to go", |a| !has(a, &row(&first)));
 

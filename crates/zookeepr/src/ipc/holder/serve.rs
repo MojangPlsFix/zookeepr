@@ -37,9 +37,11 @@ use crate::core::holder as rules;
 use crate::core::holder_proto::{self as proto, ExitMsg, Frame, Goodbye, Previous, Screen};
 use crate::pty::{self, Exit, Pty, Size, Spawn};
 
+mod acked;
 mod out;
 mod reach;
 
+use acked::Acked;
 use out::{Flow, Next, Outbox};
 
 /// What may wait in the socket, a few turns ([`crate::core::holder_lane::TURN_BYTES`]): the terminals share it in
@@ -429,6 +431,7 @@ impl Holder {
             instance: self.instance.clone(),
             previous: st.previous,
             draining: st.draining,
+            clears: true,
             terminals: held,
             next_id: st.next_id,
         };
@@ -527,6 +530,13 @@ impl Holder {
                         if let Some(pty) = t.pty.as_ref().filter(|_| t.exit.is_none()) {
                             let _ = pty.resize(t.size);
                         }
+                    }
+                }
+                proto::CLEAR => {
+                    let st = self.lock();
+                    let running = st.terms.get(&frame.id).filter(|t| t.exit.is_none());
+                    if let Some(pty) = running.and_then(|t| t.pty.as_ref()) {
+                        pty.clear();
                     }
                 }
                 proto::KILL => {
@@ -803,31 +813,6 @@ impl Holder {
         }
         t.flow.end(exit_msg(exit));
         self.changed.notify_all();
-    }
-}
-
-/// Terminal `id`'s input as the PTY writer takes it: asking for the next item means the previous one was written
-/// whole, which the controller hears as `written`.
-struct Acked {
-    holder: Arc<Holder>,
-    id: u32,
-    queued: mpsc::Receiver<Vec<u8>>,
-    written: bool,
-}
-
-impl Iterator for Acked {
-    type Item = Vec<u8>;
-
-    fn next(&mut self) -> Option<Vec<u8>> {
-        if std::mem::take(&mut self.written)
-            && let Some(ctl) = &self.holder.lock().ctl
-        {
-            // Also while the controller leaves: its handover waits for its input to be written.
-            ctl.out.push(proto::frame(proto::WRITTEN, self.id, &[]));
-        }
-        let item = self.queued.recv().ok()?;
-        self.written = true;
-        Some(item)
     }
 }
 

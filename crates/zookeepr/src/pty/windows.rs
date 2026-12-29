@@ -30,9 +30,9 @@
 use std::ffi::{OsStr, OsString, c_void};
 use std::io;
 use std::mem::{size_of, zeroed};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once, PoisonError, mpsc};
@@ -49,7 +49,6 @@ use windows_sys::Win32::System::JobObjects::{
     TerminateJobObject,
 };
 use windows_sys::Win32::System::Pipes::CreatePipe;
-use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
@@ -87,6 +86,8 @@ const CANCEL_RETRY: Duration = Duration::from_millis(10);
 type CreatePc = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> i32;
 type ResizePc = unsafe extern "system" fn(HPCON, COORD) -> i32;
 type ClosePc = unsafe extern "system" fn(HPCON);
+/// The second: keep the row of the cursor.
+type ClearPc = unsafe extern "system" fn(HPCON, i32) -> i32;
 type Export = unsafe extern "system" fn() -> isize;
 
 /// The ConPTY entry points in use.
@@ -94,6 +95,8 @@ struct ConPty {
     create: CreatePc,
     resize: ResizePc,
     close: ClosePc,
+    /// The bundled one has it.
+    clear: Option<ClearPc>,
     /// kernel32's inbox ConPTY ("status degraded").
     inbox: bool,
 }
@@ -214,6 +217,20 @@ impl Console {
         Ok(())
     }
 
+    /// Forgets the screen but for the row of the cursor, which goes to the top; false where this console cannot.
+    fn clear(&self) -> bool {
+        let hpc = self.handle();
+        let (Some(hpc), Some(clear)) = (*hpc, self.api.clear) else {
+            return false;
+        };
+        // SAFETY: `hpc` is open: closing takes it out under this lock, which is held across the call.
+        let result = unsafe { clear(hpc, 1) };
+        if result < 0 {
+            tracing::warn!("ConptyClearPseudoConsole failed: HRESULT {result:#010x}");
+        }
+        result >= 0
+    }
+
     /// Closes the console once, on a thread of its own: `ClosePseudoConsole` may wait for the console host to
     /// flush its output, which the reader keeps draining meanwhile.
     fn close(&self) -> Option<mpsc::Receiver<()>> {
@@ -289,7 +306,7 @@ impl Pty {
         };
         let api = conpty()?;
         let (application, mut line) = command_line(program, args, &spec.env)?;
-        let block = env_block(&spec.env)?;
+        let block = env::env_block(&spec.env)?;
         let cwd = wide(spec.cwd.as_os_str());
         accept_ctrl_c();
         let (in_read, in_write) = pipe()?;
@@ -347,6 +364,11 @@ impl Pty {
     /// Sets the console size; the console host reports it to its clients.
     pub fn resize(&self, size: Size) -> io::Result<()> {
         self.shared.console.resize(size)
+    }
+
+    /// The console forgets its screen but for the row of the cursor, which goes to the top; false where it cannot.
+    pub fn clear(&self) -> bool {
+        self.shared.console.clear()
     }
 
     /// The process in front ([`win_plan::in_front`] over the program and what it started): its image name, command
@@ -631,7 +653,7 @@ fn command_line(program: &OsStr, args: &[OsString], env: &[(OsString, OsString)]
     let args: Vec<Vec<u16>> = args.iter().map(|arg| arg.encode_wide().collect()).collect();
     let file16: Vec<u16> = file.encode_utf16().collect();
     let (application, mut line) = if win_plan::is_batch(&file) {
-        let cmd: Vec<u16> = system_dir()?.join("cmd.exe").as_os_str().encode_wide().collect();
+        let cmd: Vec<u16> = env::system_dir()?.join("cmd.exe").as_os_str().encode_wide().collect();
         let line = win_plan::batch_line(&cmd, &file16, &args)?;
         (cmd, line)
     } else {
@@ -642,25 +664,6 @@ fn command_line(program: &OsStr, args: &[OsString], env: &[(OsString, OsString)]
     application.push(0);
     line.push(0);
     Ok((application, line))
-}
-
-/// `%SystemRoot%\System32`, from the system rather than the environment.
-fn system_dir() -> io::Result<PathBuf> {
-    let mut buf = [0u16; 512];
-    // SAFETY: `buf` is writable for its whole length.
-    let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if len == 0 || len >= buf.len() {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(PathBuf::from(OsString::from_wide(&buf[..len])))
-}
-
-fn env_block(env: &[(OsString, OsString)]) -> io::Result<Vec<u16>> {
-    let pairs: Vec<(Vec<u16>, Vec<u16>)> = env
-        .iter()
-        .map(|(name, value)| (name.encode_wide().collect(), value.encode_wide().collect()))
-        .collect();
-    win_plan::env_block(&pairs)
 }
 
 /// Lets programs take Ctrl+C: a process that ignores it (e.g. started in a new process group) passes the

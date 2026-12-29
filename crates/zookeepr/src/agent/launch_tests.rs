@@ -75,7 +75,7 @@ fn a_path_tail_is_the_first_argument_of_the_tail_script() {
 #[test]
 fn only_a_harness_found_in_an_install_folder_gets_the_path_tail() {
     let installs = unix_install_dirs("/h", &s(&["v22.1.0"]));
-    let all = "/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin:/h/.opencode/bin:/h/.nvm/versions/node/v22.1.0/bin";
+    let all = installs.join(":");
     assert_eq!(unix_tail("/h/.nvm/versions/node/v22.1.0/bin/pi", &installs), all);
     assert_eq!(unix_tail("/h/.npm-global/bin/pi", &installs), all);
     assert_eq!(unix_tail("/usr/bin/pi", &installs), "");
@@ -139,7 +139,11 @@ fn unix_find_walks_path_in_order_skipping_empty_relative_and_windows_dirs() {
 /// not by text (`v9` before `v10` lexically).
 #[test]
 fn the_unix_search_adds_install_folders_after_the_login_path() {
-    let installs = "/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin:/h/.opencode/bin";
+    let installs = unix_install_dirs("/h", &[]).join(":");
+    assert!(
+        installs.starts_with("/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin"),
+        "{installs}"
+    );
     assert_eq!(
         unix_search_path("/usr/bin:/bin", &unix_install_dirs("/h", &[])),
         format!("/usr/bin:/bin:{installs}")

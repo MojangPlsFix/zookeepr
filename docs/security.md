@@ -51,7 +51,7 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 
 **What a server learns.** The app's version, the size and colours of the terminals, the settings of `[resume]`, `[agents]`, `[usage]` and `[shell_integration]`, the limits of the scrollback, everything you type, paste or drop into its terminals with the names of the files, and, as with every use of `ssh`, your public keys, your address and what your own config sends (`SendEnv`). Logins of agents and providers are not copied: an agent on a server uses its own login there, and its usage is read there. Of what you do in zookeepr it learns what its own part of the window shows: while it is selected, whether the window has the focus and which of its tabs is in front. A program there that asks to be shown, or shows a file or the changes, is answered the same whatever you do, so it cannot tell when you type or what you have open.
 
-**On the server** the core is the same as in a distro: it listens on a socket that only your user there can open, and installs itself in your home without root: in `~/.local/share/zookeepr`, with a link `~/.local/bin/zookeepr` where nothing has that name (AC-SSH-103). It changes no file of your shell. Another user of the server can do as little as another user of this computer: neither reach the core nor read its files (AC-SEC-02, AC-SEC-03, AC-SEC-19).
+**On the server** the core is the same as in a distro: it listens on a socket that only your user there can open, and installs itself in your home without root, for the first time only after your yes (AC-SSH-104): in `~/.local/share/zookeepr`, with a link `~/.local/bin/zookeepr` where nothing has that name (AC-SSH-103). It changes no file of your shell. Another user of the server can do as little as another user of this computer: neither reach the core nor read its files (AC-SEC-02, AC-SEC-03, AC-SEC-19).
 
 **As root.** You can sign in as root; the core does not refuse it, as many home servers have no other user. The agents there can then change everything on that server, and the window says so once. A user of its own is the better choice.
 
@@ -67,8 +67,8 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 
 **The setup.** In the app for Windows, the dialog that adds a server offers two lines. Nothing happens without your click (AC-SSH-101).
 
-- `Copy the setup for a Windows PC` puts a text on your clipboard, with your public key if `~/.ssh` has one. You paste it into PowerShell as administrator on the other PC. It installs Windows' own OpenSSH server where it is missing, starts it now and with every start of Windows, adds your key to `C:\ProgramData\ssh\administrators_authorized_keys` and gives that file to Administrators and SYSTEM alone. It changes no `sshd_config`, no user and no group.
-- `Set up this PC as a server` runs the same text here without a key, after Windows asked you for administrator rights. Where that question is switched off, the click is all it takes.
+- `Reach another Windows PC from here` (Settings, Environments) puts a text on your clipboard, with your public key if `~/.ssh` has one. You paste it into PowerShell as administrator on the other PC. It installs Windows' own OpenSSH server where it is missing, starts it now and with every start of Windows, adds your key to `C:\ProgramData\ssh\administrators_authorized_keys` and gives that file to Administrators and SYSTEM alone. It changes no `sshd_config`, no user and no group.
+- `Reach this PC from another one`, beside it, runs the same text here without a key, after Windows asked you for administrator rights. Where that question is switched off, the click is all it takes.
 
 It ends with the fingerprint that your other computer shows when it first connects, so you can compare the two.
 

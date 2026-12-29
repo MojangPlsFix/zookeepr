@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::Table;
+use crate::vm::needle::{Hits, Needle};
 
 /// A cell by its row, 0 the head, and its column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,11 @@ pub struct TableView {
     selection: Option<(Cell, Cell)>,
     /// The line to have below the head once the lengths are known.
     going: Option<u32>,
+    needle: Option<Needle>,
+    /// The cells, by row and column, that read as what is looked for.
+    hits: Hits<(usize, usize)>,
+    /// The one to be in sight once the lengths are known.
+    coming: Option<(usize, usize)>,
 }
 
 impl Default for TableView {
@@ -58,6 +64,9 @@ impl Default for TableView {
             left: 0.0,
             selection: None,
             going: None,
+            needle: None,
+            hits: Hits::default(),
+            coming: None,
         }
     }
 }
@@ -79,6 +88,11 @@ impl TableView {
             .selection
             .map(|(from, to)| (last(from), last(to)))
             .filter(|_| self.table.rows() > 0);
+        let first = self.hits.all().is_empty();
+        self.hits.set(self.find(), self.hits.gone_to());
+        if first {
+            self.coming = self.hits.seek((0, 0));
+        }
         if self.height > 0.0 {
             self.clamp();
         }
@@ -95,6 +109,9 @@ impl TableView {
         }
         if let Some(line) = self.going.take() {
             self.show_line(line);
+        }
+        if let Some(cell) = self.coming.take() {
+            self.bring(cell);
         }
         self.clamp();
     }
@@ -225,6 +242,70 @@ impl TableView {
             row,
             column: column.min(columns - 1),
         })
+    }
+
+    // What is looked for.
+
+    fn find(&self) -> Vec<(usize, usize)> {
+        let Some(needle) = &self.needle else { return Vec::new() };
+        let columns = self.table.columns.len();
+        let cells = (0..self.table.rows()).flat_map(|row| (0..columns).map(move |column| (row, column)));
+        cells
+            .filter(|(row, column)| !needle.find(self.table.cell(*row, *column)).is_empty())
+            .collect()
+    }
+
+    /// Where he is: at the cell he went to, at the first one selected, else at the first row in sight.
+    fn stands(&self) -> (usize, usize) {
+        let selected = self.selected().map(|(rows, columns)| (rows.start, columns.start));
+        // At the top the head is in it.
+        let top = if self.top > 0.0 { self.rows().start } else { 0 };
+        self.hits.gone_to().or(selected).unwrap_or((top, 0))
+    }
+
+    /// Looks for `needle` from now on, and goes to the first cell from where he is.
+    pub fn look_for(&mut self, needle: Option<&Needle>) {
+        if self.needle.as_ref() != needle {
+            let from = self.stands();
+            self.needle = needle.cloned();
+            self.hits.set(self.find(), None);
+            self.coming = self.hits.seek(from);
+        }
+    }
+
+    pub fn step_hit(&mut self, forward: bool) {
+        let here = self.stands();
+        self.coming = self.hits.step(forward, here);
+    }
+
+    pub fn hits(&self) -> &Hits<(usize, usize)> {
+        &self.hits
+    }
+
+    /// Whether the cell reads as what is looked for, and whether he went to it.
+    pub fn found(&self, row: usize, column: usize) -> (bool, bool) {
+        let cell = (row, column);
+        let found = self.hits.all().binary_search(&cell).is_ok();
+        (found, self.hits.gone_to() == Some(cell))
+    }
+
+    /// He is done with it: the cell he went to is selected, so that it is not lost.
+    pub fn select_hit(&mut self) {
+        if let Some((row, column)) = self.hits.gone_to() {
+            self.press(Cell { row, column });
+        }
+    }
+
+    /// The cell comes in sight, below the head and what covers the rows after it.
+    fn bring(&mut self, (row, column): (usize, usize)) {
+        let (high, y) = (self.lengths.row, self.y_of(row));
+        if row > 0 && (y < 2.0 * high || y + high > self.height) {
+            self.scroll_to(row as f64 * f64::from(high) - f64::from(self.height / 2.0));
+        }
+        let (x, wide) = self.x_of(column);
+        if x < 0.0 || x + wide > self.width {
+            self.scroll_left(x - (self.width - wide).max(0.0) / 2.0);
+        }
     }
 
     // The selection.

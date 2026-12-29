@@ -174,7 +174,7 @@ fn terminal_moves_stay_inside_their_worktree() {
     );
 }
 
-/// AC-CLI-66: a tab goes behind the tabs of another worktree, on the disk at once, and nothing else of it changes.
+/// AC-CLI-67: a tab goes behind the tabs of another worktree, on the disk at once, and nothing else of it changes.
 #[test]
 fn a_tab_moves_to_another_worktree() {
     let tmp = TempDir::new();

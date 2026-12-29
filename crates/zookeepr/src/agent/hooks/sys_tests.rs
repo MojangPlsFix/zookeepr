@@ -7,9 +7,29 @@ fn roots(base: &Path) -> Roots {
     super::super::roots(Some(base), Path::new("/nowhere"), &|_| None)
 }
 
-const ALL: &[Harness] = &harness::ALL;
-const CLAUDE: &[Harness] = &[Harness::Claude];
-const CODEX: &[Harness] = &[Harness::Codex];
+/// One mark for each way to install a hook, whatever the table holds: a hook outlives the entry of its harness.
+const SETTINGS: Mark = mark(
+    "claude",
+    "Claude Code",
+    (Hook::SettingsJson, |roots| Some(&roots.claude)),
+);
+const TRUSTED: Mark = mark("codex", "Codex", (Hook::TrustedHooksJson, |roots| Some(&roots.codex)));
+const EXTENSION: Mark = mark("pi", "Pi", (Hook::Extension, |roots| Some(&roots.pi)));
+const OTHER: Mark = mark("omp", "omp", (Hook::Extension, |roots| roots.omp.as_deref()));
+const PLUGIN: Mark = mark("opencode", "OpenCode", (Hook::TuiPlugin, |roots| Some(&roots.opencode)));
+
+const ALL: &[Mark] = &[SETTINGS, TRUSTED, OTHER, EXTENSION, PLUGIN];
+const CLAUDE: &[Mark] = &[SETTINGS];
+const CODEX: &[Mark] = &[TRUSTED];
+
+const fn mark(key: &'static str, name: &'static str, hook: (Hook, harness::HookDir)) -> Mark {
+    Mark {
+        key,
+        name,
+        hook: Some(hook),
+        skill: zookeepr_proto::skill::SkillTarget::Agents,
+    }
+}
 
 fn done(results: &[Synced]) -> Vec<Done> {
     results.iter().map(|(_, _, done)| done.clone()).collect()
@@ -21,7 +41,7 @@ fn remove(roots: &Roots) -> Vec<Synced> {
 }
 
 /// `who`, an instance in the real home, installs the hooks of `harnesses`.
-fn on(roots: &Roots, real: &RealHome, who: (&Path, &str), harnesses: &[Harness]) -> Vec<Synced> {
+fn on(roots: &Roots, real: &RealHome, who: (&Path, &str), harnesses: &[Mark]) -> Vec<Synced> {
     install_hooks(roots, Some(real), who, Os::Unix, harnesses)
 }
 
@@ -46,12 +66,12 @@ fn canonical_hooks(dir: &Path) -> PathBuf {
 fn a_harness_never_run_gets_its_folder_and_only_when_asked() {
     let tmp = Scratch::new("hooks-absent");
     let roots = roots(tmp.path());
-    let part = |harness| inspect(&roots, Os::Unix, harness).unwrap().0;
-    assert!(ALL.iter().all(|harness| part(*harness) == HookPart::Missing));
+    let part = |harness: &Mark| inspect(&roots, Os::Unix, harness).unwrap().0;
+    assert!(ALL.iter().all(|harness| part(harness) == HookPart::Missing));
     assert_eq!(remove(&roots), []);
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
     assert_eq!(done(&install_all(&roots, Os::Unix, CLAUDE)), [Done::Installed]);
-    assert_eq!(part(Harness::Claude), HookPart::Current);
+    assert_eq!(part(&SETTINGS), HookPart::Current);
     assert!(!roots.codex.exists() && !roots.pi.exists());
 }
 
@@ -81,20 +101,20 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
     assert!(hooks.contains("agent report-session codex"), "{hooks}");
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
     let key = codex::key(&canonical_hooks(&roots.codex), (0, 0));
-    let hash = codex::hash(&super::super::command(Harness::Codex, Os::Unix));
+    let hash = codex::hash(&super::super::command(&TRUSTED, Os::Unix));
     assert_eq!(trusted(&config, &key), Some(hash), "{config}");
     assert!(
         config.starts_with("model = \"o4\" # mine\n") && config.contains("hooks = true"),
         "{config}"
     );
     let omp = fs::read_to_string(roots.omp.as_ref().unwrap().join(ext::FILE)).unwrap();
-    assert_eq!(omp, ext::text(Harness::Omp));
+    assert_eq!(omp, ext::text(&OTHER));
     assert_eq!(
         fs::read_to_string(roots.pi.join(ext::FILE)).unwrap(),
-        ext::text(Harness::Pi)
+        ext::text(&EXTENSION)
     );
     let opencode = hook_file(Hook::TuiPlugin, &roots.opencode);
-    assert_eq!(fs::read_to_string(&opencode).unwrap(), ext::text(Harness::OpenCode));
+    assert_eq!(fs::read_to_string(&opencode).unwrap(), ext::text(&PLUGIN));
     let settings_of = || fs::read_to_string(roots.opencode.join(plugin::CONFIG)).unwrap();
     assert!(
         settings_of().contains("\"./plugins/zookeepr-session/tui.js\"") && settings_of().contains("\"theirs\""),
@@ -131,8 +151,8 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
 fn half_a_plugin_is_completed_or_removed() {
     let tmp = Scratch::new("hooks-plugin");
     let roots = roots(tmp.path());
-    let opencode = &[Harness::OpenCode];
-    let part = || inspect(&roots, Os::Unix, Harness::OpenCode).unwrap().0;
+    let opencode = &[PLUGIN];
+    let part = || inspect(&roots, Os::Unix, &PLUGIN).unwrap().0;
     let file = hook_file(Hook::TuiPlugin, &roots.opencode);
     let settings = roots.opencode.join(plugin::CONFIG);
     install_all(&roots, Os::Unix, opencode);
@@ -191,7 +211,7 @@ fn a_file_zookeepr_cannot_read_is_left_alone() {
     fs::write(roots.claude.join("settings.json"), "[1]").unwrap();
     fs::write(roots.codex.join("config.toml"), "= broken").unwrap();
     fs::write(roots.pi.join(ext::FILE), "// the user's own\n").unwrap();
-    let results = install_all(&roots, Os::Unix, &[Harness::Claude, Harness::Codex, Harness::Pi]);
+    let results = install_all(&roots, Os::Unix, &[SETTINGS, TRUSTED, EXTENSION]);
     let failed = [
         "settings.json is not a JSON object",
         "config.toml cannot be read as Codex's settings",
@@ -219,12 +239,12 @@ fn an_older_extension_of_ours_is_updated() {
         "// installed by zookeepr\n// ZOOKEEPR_INTEGRATION=pi\n// old\n",
     )
     .unwrap();
-    let pi = &[Harness::Pi];
-    assert_eq!(inspect(&roots, Os::Unix, Harness::Pi).unwrap().0, HookPart::Outdated);
+    let pi = &[EXTENSION];
+    assert_eq!(inspect(&roots, Os::Unix, &EXTENSION).unwrap().0, HookPart::Outdated);
     assert_eq!(done(&install_all(&roots, Os::Unix, pi)), [Done::Installed]);
     assert_eq!(
         fs::read_to_string(roots.pi.join(ext::FILE)).unwrap(),
-        ext::text(Harness::Pi)
+        ext::text(&EXTENSION)
     );
 }
 
@@ -281,7 +301,7 @@ fn a_rewrite_keeps_the_symlink_and_the_files_mode() {
     fs::set_permissions(&config, fs::Permissions::from_mode(0o640)).unwrap();
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
 
-    let both = &[Harness::Claude, Harness::Codex];
+    let both = &[SETTINGS, TRUSTED];
     assert_eq!(done(&install_all(&roots, Os::Unix, both)), vec![Done::Installed; 2]);
     assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     assert!(fs::read_to_string(&real).unwrap().contains("report-session"));
@@ -330,7 +350,7 @@ fn the_users_codex_trust_follows_its_handler() {
 
     assert_eq!(done(&install_all(&roots, Os::Unix, CODEX)), [Done::Installed]);
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
-    let ours = codex::hash(&super::super::command(Harness::Codex, Os::Unix));
+    let ours = codex::hash(&super::super::command(&TRUSTED, Os::Unix));
     assert_eq!(trusted(&config, (0, 0)), Some(ours), "{config}");
     assert_eq!(trusted(&config, (1, 0)).as_deref(), Some(user_hash), "{config}");
 
@@ -378,8 +398,8 @@ fn an_opt_out_leaves_what_another_live_instance_keeps() {
     assert_eq!(
         gone,
         [
-            (Harness::Claude, shared.claude.clone(), Done::Shared),
-            (Harness::Claude, own.claude, Done::Removed),
+            (SETTINGS, shared.claude.clone(), Done::Shared),
+            (SETTINGS, own.claude, Done::Removed),
         ]
     );
     let settings = fs::read_to_string(shared.claude.join("settings.json")).unwrap();
@@ -387,7 +407,7 @@ fn an_opt_out_leaves_what_another_live_instance_keeps() {
 
     // Then the daily driver opts out: no one keeps it any more.
     let gone = off(&shared, &real, alpha);
-    assert_eq!(gone, [(Harness::Claude, shared.claude.clone(), Done::Removed)]);
+    assert_eq!(gone, [(SETTINGS, shared.claude.clone(), Done::Removed)]);
     assert!(records(&registry, "none", &[]).is_empty());
 
     // A record whose instance home is gone is stale.
@@ -423,8 +443,8 @@ fn a_removal_finds_the_hooks_of_an_earlier_codex_home() {
     assert_eq!(
         gone,
         [
-            (Harness::Codex, second.codex.clone(), Done::Removed),
-            (Harness::Codex, first.codex.clone(), Done::Removed),
+            (TRUSTED, second.codex.clone(), Done::Removed),
+            (TRUSTED, first.codex.clone(), Done::Removed),
         ]
     );
     for roots in [&first, &second] {
@@ -460,10 +480,7 @@ fn a_folder_with_two_names_is_cleaned_once() {
     on(&named, &real, me, CODEX);
     let config = || fs::read_to_string(target.join("config.toml")).unwrap();
     assert_eq!(config().matches("trusted_hash").count(), 2, "{}", config());
-    assert_eq!(
-        off(&named, &real, me),
-        [(Harness::Codex, named.codex.clone(), Done::Removed)]
-    );
+    assert_eq!(off(&named, &real, me), [(TRUSTED, named.codex.clone(), Done::Removed)]);
     assert!(!config().contains("trusted_hash"), "{}", config());
 }
 
@@ -486,7 +503,7 @@ fn a_removal_without_a_record_covers_the_default_folders() {
         defaults: roots(&tmp.path().join("harnesses")),
     };
     let gone = off(&elsewhere, &real, (tmp.path(), "aaaaaaaa"));
-    let expected: Vec<Synced> = owners::dirs(&defaults)
+    let expected: Vec<Synced> = owners::dirs(&defaults, ALL)
         .into_iter()
         .map(|(harness, dir)| (harness, dir, Done::Removed))
         .collect();
@@ -512,7 +529,7 @@ fn a_read_only_file_is_left_and_found_again() {
         defaults: roots(&tmp.path().join("harnesses")),
     };
     let me = (tmp.path(), "aaaaaaaa");
-    on(&mine, &real, me, &[Harness::Claude, Harness::Codex]);
+    on(&mine, &real, me, &[SETTINGS, TRUSTED]);
     let files = [
         mine.claude.join("settings.json"),
         mine.codex.join("config.toml"),
@@ -539,8 +556,8 @@ fn a_read_only_file_is_left_and_found_again() {
     assert_eq!(
         gone,
         [
-            (Harness::Claude, mine.claude, Done::Removed),
-            (Harness::Codex, mine.codex, Done::Removed),
+            (SETTINGS, mine.claude, Done::Removed),
+            (TRUSTED, mine.codex, Done::Removed),
         ]
     );
     assert!(records(&real.registry, "none", &[]).is_empty());

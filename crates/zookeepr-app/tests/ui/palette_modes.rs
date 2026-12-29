@@ -492,7 +492,7 @@ fn ac_tabs_21_new_tab_chooser_rows() {
                 .into_iter()
                 .map(|harness| ChooserEntry {
                     harness,
-                    on_path: !matches!(harness, Harness::Pi | Harness::OpenCode),
+                    on_path: ["shell", "claude", "codex", "omp"].contains(&harness.id()),
                 })
                 .collect();
             let mut palette = Palette::open(Mode::NewTab, jump::harness_items(&entries, &Keymap::defaults()));
@@ -501,7 +501,7 @@ fn ac_tabs_21_new_tab_chooser_rows() {
             assert_eq!(
                 t.rows(),
                 ["harness:shell", "harness:claude", "harness:codex", "harness:omp"],
-                "Pi and OpenCode are not on PATH: no row"
+                "the others are not on PATH: no row"
             );
             let shot = t.driver.capture();
             assert!(shot.ids_matching("palette.group:").is_empty(), "AC-PAL-08");
@@ -542,7 +542,7 @@ fn ac_tabs_31_opencode_in_the_chooser() {
                 .collect();
             let keymap = Keymap::defaults();
             let mut palette = Palette::open(Mode::NewTab, jump::harness_items(&entries, &keymap));
-            palette.select(&jump::harness_key(Harness::OpenCode));
+            palette.select("harness:opencode");
             let mut t = open(palette, false, no_paths);
             assert_eq!(t.rows().last().map(String::as_str), Some("harness:opencode"));
             let shot = t.driver.capture();

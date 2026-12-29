@@ -161,7 +161,7 @@ pub struct Palette {
     selected: Option<usize>,
     /// A refusal shown under the field until the text changes (`project.add` failed).
     error: Option<String>,
-    /// What choosing a row does, shown under the field.
+    /// What there is to know about the step, under the field.
     note: Option<&'static str>,
     /// The Create row Enter chose before `worktree.branches` named the base: it runs when the answer arrives.
     pending: Option<String>,

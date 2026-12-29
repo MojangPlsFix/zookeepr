@@ -4,6 +4,19 @@ use serde_json::json;
 
 use super::*;
 
+/// A hook in a file with a handler of its own, and one that has to be trusted.
+const CLAUDE: Mark = mark("claude", "Claude Code", Hook::SettingsJson);
+const CODEX: Mark = mark("codex", "Codex", Hook::TrustedHooksJson);
+
+const fn mark(key: &'static str, name: &'static str, hook: Hook) -> Mark {
+    Mark {
+        key,
+        name,
+        hook: Some((hook, |_| None)),
+        skill: zookeepr_proto::skill::SkillTarget::Agents,
+    }
+}
+
 fn no_vars(_: &str) -> Option<String> {
     None
 }
@@ -72,20 +85,20 @@ fn the_real_roots_follow_the_login_environment_else_the_defaults() {
 #[test]
 fn hook_commands_use_the_terminals_own_zookeepr_and_stay_quiet_outside() {
     assert_eq!(
-        command(Harness::Claude, Os::Unix),
+        command(&CLAUDE, Os::Unix),
         r#"[ -z "$ZOOKEEPR_BIN_DIR" ] || "$ZOOKEEPR_BIN_DIR/zookeepr" agent report-session claude || true"#
     );
     assert_eq!(
-        command(Harness::Claude, Os::Windows),
+        command(&CLAUDE, Os::Windows),
         "if ($env:ZOOKEEPR_BIN_DIR) { & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') agent report-session \
          claude }"
     );
-    let codex = command(Harness::Codex, Os::Windows);
+    let codex = command(&CODEX, Os::Windows);
     assert!(
         codex.starts_with("powershell -NoProfile -NonInteractive -EncodedCommand "),
         "{codex}"
     );
-    for harness in [Harness::Claude, Harness::Codex] {
+    for harness in [&CLAUDE, &CODEX] {
         for os in [Os::Unix, Os::Windows] {
             assert!(is_ours(&command(harness, os)), "{harness:?} {os:?}");
         }
@@ -106,13 +119,13 @@ fn hook_commands_use_the_terminals_own_zookeepr_and_stay_quiet_outside() {
 #[test]
 fn the_group_runs_for_every_session_start() {
     assert_eq!(
-        group(Harness::Claude, Os::Unix),
+        group(&CLAUDE, Os::Unix),
         json!({"matcher": "^(startup|resume|clear|compact|fork)$", "hooks": [
-            {"type": "command", "command": command(Harness::Claude, Os::Unix), "timeout": 10}
+            {"type": "command", "command": command(&CLAUDE, Os::Unix), "timeout": 10}
         ]})
     );
-    assert_eq!(group(Harness::Claude, Os::Windows)["hooks"][0]["shell"], "powershell");
-    assert!(group(Harness::Codex, Os::Windows)["hooks"][0].get("shell").is_none());
+    assert_eq!(group(&CLAUDE, Os::Windows)["hooks"][0]["shell"], "powershell");
+    assert!(group(&CODEX, Os::Windows)["hooks"][0].get("shell").is_none());
 }
 
 /// A settings file with comments, a user hook beside ours and an unrelated setting.
@@ -129,7 +142,7 @@ const USER: &str = r#"{
 "#;
 
 fn claude() -> Value {
-    group(Harness::Claude, Os::Unix)
+    group(&CLAUDE, Os::Unix)
 }
 
 #[test]
@@ -197,7 +210,7 @@ fn an_older_entry_of_ours_is_replaced_in_place_of_the_new_one() {
 fn a_handler_of_ours_inside_a_users_group_leaves_the_users_handler() {
     let text = json!({"hooks": {"SessionStart": [{"matcher": "", "hooks": [
         {"type": "command", "command": "~/bin/greet"},
-        {"type": "command", "command": command(Harness::Claude, Os::Unix)}
+        {"type": "command", "command": command(&CLAUDE, Os::Unix)}
     ]}]}})
     .to_string();
     let out = uninstall(&text).unwrap().unwrap();
@@ -219,13 +232,15 @@ fn a_file_of_another_shape_is_left_alone() {
 #[test]
 fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_change() {
     use sys::Done;
+    const OMP: Mark = mark("omp", "omp", Hook::Extension);
+    const PI: Mark = mark("pi", "Pi", Hook::Extension);
     let at = |harness, dir: &str, done| (harness, PathBuf::from(dir), done);
     let (text, code) = removal_report(
         &[
-            at(Harness::Claude, "/u/.claude", Done::Removed),
-            at(Harness::Codex, "/u/.codex", Done::Absent),
-            at(Harness::Omp, "/u/omp", Done::Kept),
-            at(Harness::Pi, "/u/pi", Done::Removed),
+            at(CLAUDE, "/u/.claude", Done::Removed),
+            at(CODEX, "/u/.codex", Done::Absent),
+            at(OMP, "/u/omp", Done::Kept),
+            at(PI, "/u/pi", Done::Removed),
         ],
         &[],
     );
@@ -236,8 +251,8 @@ fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_ch
     assert_eq!(code, 0);
     let (text, code) = removal_report(
         &[
-            at(Harness::Codex, "/u/.codex", Done::Failed("why".to_owned())),
-            at(Harness::Claude, "/u/.claude", Done::Installed),
+            at(CODEX, "/u/.codex", Done::Failed("why".to_owned())),
+            at(CLAUDE, "/u/.claude", Done::Installed),
         ],
         &[],
     );
@@ -248,7 +263,7 @@ fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_ch
     assert_eq!(code, 1);
     // Another instance keeps it (dogfooding, AC-RESUME-31): left in place, which is no failure.
     assert_eq!(
-        removal_report(&[at(Harness::Claude, "/w", Done::Shared)], &[]),
+        removal_report(&[at(CLAUDE, "/w", Done::Shared)], &[]),
         (
             "left the Claude Code session hook in /w: another zookeepr instance still keeps it\n".to_owned(),
             0
@@ -274,7 +289,7 @@ fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_ch
     );
     for done in [Done::Absent, Done::Kept, Done::Installed] {
         assert_eq!(
-            removal_report(&[at(Harness::Claude, "/u/.claude", done)], &[]),
+            removal_report(&[at(CLAUDE, "/u/.claude", done)], &[]),
             ("no session hooks to remove\n".to_owned(), 0)
         );
     }

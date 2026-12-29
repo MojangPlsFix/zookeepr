@@ -105,6 +105,8 @@ pub struct Link {
     /// The login it runs in.
     unit: Option<Unit>,
     current: AtomicBool,
+    /// It knows `clear` ([`proto::Welcome::clears`]).
+    clears: bool,
     writer: Mutex<Stream>,
     reader: Stream,
     slots: Mutex<HashMap<u32, Slot>>,
@@ -124,6 +126,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Link {
+    fn clears(&self) -> bool {
+        self.clears
+    }
+
     fn send(&self, bytes: &[u8]) -> io::Result<()> {
         if self.dead.load(Ordering::Acquire) {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -407,6 +413,7 @@ impl Holders {
             pid: welcome.pid,
             unit: platform::sys_login_unit(welcome.pid),
             current: AtomicBool::new(used == Use::Current),
+            clears: welcome.clears,
             writer: Mutex::new(stream),
             reader: platform::sys_try_clone(&reader)?,
             slots: Mutex::default(),

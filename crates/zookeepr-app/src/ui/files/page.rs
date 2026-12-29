@@ -18,7 +18,8 @@ use zookeepr_proto::model::LineCount;
 use super::code::{self, Measure, Piece};
 use super::hub::{Hub, HubEvent};
 use super::look;
-use super::rows::{counts, letter, name, plain};
+use super::rows::{chevron, comment_mark, counts, letter, name, plain};
+use super::tick;
 use crate::icons::Icon;
 use crate::ui::fonts::ui_font;
 use crate::ui::icons::icon;
@@ -39,6 +40,7 @@ use crate::vm::metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep};
 
 mod bar;
 mod compare;
+mod finding;
 mod heads;
 mod instead;
 mod papers;
@@ -63,6 +65,8 @@ const KEEP_LINES: f32 = 2.0;
 const STEP_COLUMNS: f32 = 4.0;
 /// The key that turns between the code and what it is for.
 const LOOK_KEY: &str = "v";
+/// The key that folds the changed file he reads.
+const FOLD_KEY: &str = "f";
 const WRITE: &str = "Comment for the agent";
 const CANNOT_SHOW: &str = "This picture cannot be shown";
 
@@ -133,6 +137,8 @@ pub struct FilesPage {
     reading: reading::Reading,
     /// The wheel with Ctrl over the pages of a PDF.
     zooming: WheelZoom,
+    /// The open find line.
+    find: Option<finding::Finding>,
 }
 
 /// A file may stand in two groups.
@@ -190,6 +196,7 @@ impl FilesPage {
             chords: [None; 5],
             reading: reading::Reading::default(),
             zooming: WheelZoom::default(),
+            find: None,
         }
     }
 
@@ -205,6 +212,7 @@ impl FilesPage {
     pub fn moved(&mut self, window: &Window, cx: &mut Context<Self>) {
         (self.lining, self.selecting, self.pointer, self.boxed) = (None, false, None, None);
         self.reading = reading::Reading::default();
+        self.find = None;
         self.field.update(cx, |field, cx| field.set_text("", window, cx));
     }
 
@@ -299,6 +307,20 @@ impl FilesPage {
         if self.field.focus_handle(cx).is_focused(window) {
             return self.box_key(event, window, cx);
         }
+        // The find line hears its keys itself, and those it does not know do nothing here.
+        if self.finds(window, cx) {
+            return;
+        }
+        let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+        let opens = key == finding::KEY && m.control && !m.shift && !m.alt;
+        if opens || key == "escape" && !m.modified() && self.find.is_some() {
+            match opens {
+                true => self.open_find(window, cx),
+                false => drop(self.close_find(window, cx)),
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.has_pages(cx) {
             if self.pages_key(event, cx) {
                 cx.stop_propagation();
@@ -308,7 +330,6 @@ impl FilesPage {
         if self.look(cx) != Look::Code {
             return self.reading_key(event, window, cx);
         }
-        let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
         let line = |lines: f32, this: &Self, cx: &mut Context<Self>| {
             this.view(cx, |view| view.scroll_by(f64::from(lines * view.metrics().line)));
         };
@@ -345,6 +366,10 @@ impl FilesPage {
             return;
         }
         if self.comment_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if !m.shift && self.file_key(key, cx) {
             cx.stop_propagation();
             return;
         }
@@ -679,7 +704,8 @@ impl Render for FilesPage {
                     .min_h_0()
                     .w_full()
                     .child(body)
-                    .children((!pictured).then(|| scrollbar("page.scrollbar", &self.scroll))),
+                    .children((!pictured).then(|| scrollbar("page.scrollbar", &self.scroll)))
+                    .children(self.find_line(window, cx)),
             );
         ui_focus_id(page, "page", focused)
     }

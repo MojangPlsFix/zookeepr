@@ -23,6 +23,7 @@
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
 #![allow(non_upper_case_globals)]
 
+mod below;
 mod pictures;
 
 use crate::placeholder::{self, PLACEHOLDER, Run, Runs};
@@ -61,7 +62,6 @@ pub enum Dirty {
     Full,
 }
 
-/// Underline style of a cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Underline {
     None,

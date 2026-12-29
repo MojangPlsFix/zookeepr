@@ -4,48 +4,31 @@
 //! output and painting run; the marks are read again before a frame whenever the terminal changed. A hidden view drops
 //! its search and starts it again when it is shown; a closed line leaves nothing behind.
 
-use gpui::{
-    AnyElement, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
-    IntoElement as _, KeyDownEvent, MouseButton, ParentElement as _, Role, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
-};
+use gpui::{AnyElement, AppContext as _, Context, Focusable as _, KeyDownEvent, Subscription, Window};
 use zookeepr_vt::{Error, find::Toward, text::Scroll};
 
 use super::{TerminalView, report, yield_now};
-use crate::icons::Icon;
-use crate::ui::theme::Hairlines as _;
 use crate::ui::{
-    fonts::ui_font,
+    find_line::{self, Ids, Line, Stops},
     grid_paint::{PADDING_X, PADDING_Y},
-    icons::icon,
     root::UiZoom,
-    tabs::{keep_focus, tooltip},
-    test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
-    theme,
 };
-use crate::vm::a11y::{Name, activates};
 use crate::vm::find;
 use crate::vm::terminal_input::{ALT_SCREEN, Span};
 
-/// The project filter's line (`ui/panel_filter.rs`): its height and text; the search row's glyph and gap.
-const HEIGHT: f32 = 28.0;
-const TEXT_SIZE: f32 = 13.0;
-const ICON_BOX: f32 = 14.0;
-const GAP: f32 = 8.0;
-/// `metrics.panel.tool` and its icon: the buttons beside the count.
-const TOOL: f32 = 24.0;
-const TOOL_ICON: f32 = 16.0;
-/// `metrics.panel.head_padding_right`: from the last button to the edge, as in the panel head.
-const TOOL_END: f32 = 4.0;
-/// The tooltips' width, less in a narrow terminal.
-const WIDTH: f32 = 360.0;
+const IDS: Ids = Ids {
+    line: "term.find",
+    icon: "term.find.icon",
+    input: "term.find.input",
+    count: "term.find.count",
+    up: "term.find.older",
+    down: "term.find.newer",
+};
 
 /// The open line.
 pub(super) struct FindLine {
-    input: Entity<TextInput>,
-    older: FocusHandle,
-    newer: FocusHandle,
+    stops: Stops,
     count: String,
     /// There is a match to step to.
     matched: bool,
@@ -61,17 +44,25 @@ pub(super) struct FindLine {
 }
 
 impl TerminalView {
-    /// `edit.find`: opens the line, or goes back into it with its text selected.
+    /// `edit.find`: opens the line, or goes back into it, with its text selected: what is selected in the terminal, else what
+    /// it was.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = match self.term.selection_format_alloc() {
+            // He is in the line already.
+            _ if self.find_focused(window, cx) => None,
+            Ok(selected) => selected,
+            Err(e) => {
+                report(Err(e));
+                None
+            }
+        };
         let input = match &self.find {
-            Some(line) => line.input.clone(),
+            Some(line) => line.stops.input.clone(),
             None => {
                 let input = cx.new(|cx| TextInput::new(find::PLACEHOLDER, TextInputStyle::field(), cx).tab_stop());
                 let changed = cx.subscribe(&input, |this, _, _: &TextInputEvent, cx| this.find_text(cx));
                 self.find = Some(FindLine {
-                    input: input.clone(),
-                    older: cx.focus_handle(),
-                    newer: cx.focus_handle(),
+                    stops: Stops::new(input.clone(), cx),
                     count: String::new(),
                     matched: false,
                     full_screen: false,
@@ -84,7 +75,12 @@ impl TerminalView {
                 input
             }
         };
-        input.update(cx, |input, cx| input.select_all_text(window, cx));
+        input.update(cx, |input, cx| {
+            if let Some(text) = selected.as_deref().and_then(find::begins_with) {
+                input.set_text(text, window, cx);
+            }
+            input.select_all_text(window, cx);
+        });
         window.focus(&input.focus_handle(cx), cx);
         cx.notify();
     }
@@ -96,10 +92,7 @@ impl TerminalView {
 
     /// Whether the line is open and has the keyboard focus.
     pub fn find_focused(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.find.as_ref().is_some_and(|line| {
-            let stops = [&line.input.focus_handle(cx), &line.older, &line.newer];
-            stops.into_iter().any(|stop| stop.is_focused(window))
-        })
+        self.find.as_ref().is_some_and(|line| line.stops.focused(window, cx))
     }
 
     /// The count the line shows, `None` while it is closed.
@@ -118,7 +111,11 @@ impl TerminalView {
     pub(super) fn find_text(&mut self, cx: &mut Context<Self>) {
         let Some(line) = &mut self.find else { return };
         line.steps.clear();
-        let text = if self.visible { line.input.read(cx).text() } else { "" };
+        let text = if self.visible {
+            line.stops.input.read(cx).text()
+        } else {
+            ""
+        };
         report(self.term.find(text));
         cx.notify();
     }
@@ -142,7 +139,7 @@ impl TerminalView {
         let Some(line) = &mut self.find else { return Ok(()) };
         if line.full_screen != full_screen {
             line.full_screen = full_screen;
-            line.input.update(cx, |input, cx| {
+            line.stops.input.update(cx, |input, cx| {
                 input.set_placeholder(find::placeholder(full_screen), cx)
             });
         }
@@ -201,7 +198,7 @@ impl TerminalView {
             return Ok(());
         };
         if let Some(top) = find::reveal(rows, self.term.scrollbar()?, self.find_covers) {
-            self.term.scroll_viewport(Scroll::Row(top))?;
+            self.scroll_to(Scroll::Row(top))?;
         }
         Ok(())
     }
@@ -229,118 +226,25 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// The button that steps `toward`, drawn like the panel head's; off without a match, and no stop then.
-    fn find_button(&self, toward: Toward, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let line = self.find.as_ref()?;
-        let (id, tip, glyph, handle) = match toward {
-            Toward::Older => ("term.find.older", find::TOOLTIP_OLDER, Icon::ChevronUp, &line.older),
-            Toward::Newer => ("term.find.newer", find::TOOLTIP_NEWER, Icon::ChevronDown, &line.newer),
-        };
-        let focused = handle.is_focused(window);
-        let name = Name::of(tip);
-        let button = div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(name.label)
-            .when_some(name.chord, |d, keys| d.aria_keyshortcuts(keys.replace(',', "")))
-            .track_focus(&handle.clone().tab_stop(line.matched))
-            .relative()
-            .flex_none()
-            .size(px(TOOL))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(theme::RADIUS_MAX))
-            .child(icon(
-                glyph,
-                TOOL_ICON,
-                if line.matched { theme::MUTED } else { theme::FAINT },
-            ))
-            .when(focused && window.last_input_was_keyboard(), |d| {
-                d.child(theme::focus_ring(window))
-            })
-            .tooltip(move |_, cx| tooltip(tip, cx))
-            .when(line.matched, |d| {
-                d.hover(|s| s.bg(theme::FILL_HOVER))
-                    // Enter and Space act on key down; GPUI's key-up click for them is ignored.
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        if !event.is_keyboard() {
-                            this.find_toward(toward, cx);
-                        }
-                    }))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
-                            cx.stop_propagation();
-                            this.find_toward(toward, cx);
-                        }
-                    }))
-            });
-        Some(ui_focus_id(keep_focus(button), id, focused).into_any_element())
-    }
-
-    /// The line, at the top right of the terminal: it covers as little of it as a field can, and the program keeps
-    /// its size.
+    /// The line, at the top right of the terminal: the program keeps its size.
     pub(super) fn find_line(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let line = self.find.as_ref()?;
-        let zoom = UiZoom::get(cx);
-        let height = zoom.scaled(HEIGHT);
-        let focused = line.input.focus_handle(cx).is_focused(window);
-        let count = div()
-            .flex_none()
-            .whitespace_nowrap()
-            .text_color(theme::MUTED)
-            .child(line.count.clone());
-        // A popover's edges to the text beside it, and the search fields' one line below.
-        let edges = theme::Sides {
-            top: false,
-            bottom: false,
-            ..theme::Sides::ALL
+        let shown = Line {
+            ids: &IDS,
+            stops: &line.stops,
+            count: &line.count,
+            matched: line.matched,
+            tips: [find::TOOLTIP_OLDER, find::TOOLTIP_NEWER],
         };
-        let below = if focused { theme::FG } else { theme::LINE_STRONG };
-        let field = div()
-            .relative()
-            .h(px(height))
-            .pl(px(GAP))
-            .pr(px(TOOL_END))
-            .flex()
-            .items_center()
-            .gap(px(GAP))
-            .bg(theme::BG)
-            .font(ui_font(400))
-            .text_size(px(zoom.scaled(TEXT_SIZE)))
-            .occlude()
-            // A press here is not one in the terminal behind it.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_key_down(cx.listener(Self::find_key))
-            .child(ui_id(icon(Icon::Search, ICON_BOX, theme::MUTED), "term.find.icon"))
-            .child(ui_focus_id(
-                div().flex_1().min_w_0().child(line.input.clone()),
-                "term.find.input",
-                focused,
-            ))
-            .child(ui_id(count, "term.find.count"))
-            .child(
-                div().flex().flex_none().children(
-                    [Toward::Older, Toward::Newer]
-                        .map(|to| self.find_button(to, window, cx))
-                        .into_iter()
-                        .flatten(),
-                ),
-            )
-            .hairlines(edges, theme::LINE_STRONG, window)
-            .hairlines(theme::Sides::BOTTOM, below, window);
-        let cell = self.cells.map_or(HEIGHT, |c| f32::from(c.grid.cell.height));
+        let view = cx.entity();
+        let step = move |up: bool, _: &mut Window, cx: &mut gpui::App| {
+            let toward = if up { Toward::Older } else { Toward::Newer };
+            view.update(cx, |view, cx| view.find_toward(toward, cx));
+        };
+        let drawn = find_line::find_line(&shown, (0.0, PADDING_X), window, cx, cx.listener(Self::find_key), step);
+        let cell = self.cells.map_or(find_line::HEIGHT, |c| f32::from(c.grid.cell.height));
+        let height = UiZoom::get(cx).scaled(find_line::HEIGHT);
         self.find_covers = ((height - PADDING_Y) / cell).ceil().max(0.0) as u64;
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .right(px(PADDING_X))
-                .left(px(PADDING_X))
-                .flex()
-                .justify_end()
-                .child(ui_id(div().w(px(WIDTH)).max_w_full().child(field), "term.find"))
-                .into_any_element(),
-        )
+        Some(drawn)
     }
 }

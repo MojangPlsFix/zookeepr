@@ -241,6 +241,10 @@ terminal's row of the same run:
 | Changes: 79,000 lines of 100 files in one scroll, moved by the wheel (1280 × 800) | 4.5 / 6.0 / 9.5 | 1.2 | 2,303 |
 | Changes: the same, a whole view further every frame, the diffs and colours arriving meanwhile | 6.0 / 22.8 / 56.6 | 7.9 | — |
 
+**The find line** (2026-12-29, the same box, release build, three other builds beside it) over those 79,000 lines, all read, with a letter more or less of a
+word that every line has, so 79,000 matches: 11.0 ms update + draw at the median of 120 keys, with the raster 38.0; the wheel over the changes took 1.5 and 5.8 in the
+same run. Reading the 100 files for it took 7.3 s there; matches count and can be gone to while they come. With no find line open nothing is looked for.
+
 **Markdown** (2026-12-28, the same box and renderer, release build): `docs/DECISIONS.md`, 364 KB in 1,122 blocks, is read in 3.2 ms on a
 background thread. A view in which every block is new, as at the first look, takes 1.5 ms to lay out and draw. The app holds 25 MB more
 with it open than with a file of one line, 3 of them only after scrolling through all of it, and draws nothing while it rests.
@@ -275,6 +279,16 @@ Private memory of the app: 83 MB with a file of one line, 151 with the 500 pages
 
 Frames of the 500 pages (2026-12-29, `just ui-frames`): 7.1 / 13.1 / 15.3 ms (p50 / p95 / max) scrolled by the wheel, 12.6 / 16.3 / 18.1 a whole view further
 every frame, of which 7.5 (p95) are update and draw.
+
+**Scrolling a terminal by pixels** (2026-12-29, the same box and renderer, release build, load average 22, other builds beside it): a
+terminal of 124 × 44 scrolled back through 2,000 lines of 256-colour text. Whole rows are what it did before and does with reduced motion.
+
+| Frame | total p50 / p95 / max (ms) | update + draw p50 / p95 (ms) | glyph sprites |
+|---|---|---|---|
+| By whole rows, three every frame | 5.2 / 6.6 / 9.8 | 1.2 / 1.6 | 5,463 |
+| By 7 px every frame, between two rows | 5.7 / 8.0 / 11.2 | 1.1 / 1.8 | 5,583 |
+
+A turn of the wheel was one such frame and is now one per refresh of the display for 120 ms; at rest there is none.
 
 On llvmpipe every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the
 glyph sprites (gate grid against the chrome).

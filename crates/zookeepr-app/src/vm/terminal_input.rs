@@ -18,6 +18,7 @@ use zookeepr_vt::{
 };
 
 use crate::font_files::{self, FontFile};
+use crate::vm::grid_ops::Style;
 use crate::vm::keymap::{self, Chord, Focus, Keymap, Route};
 use crate::vm::metrics::CellMetrics;
 
@@ -437,8 +438,8 @@ pub enum PressRoute {
     Select,
     /// A middle click pastes (the primary selection on Linux, else the clipboard; DECISIONS 2026-12-19).
     Paste,
-    /// Nothing: a right click neither copies nor pastes (D29 scope review).
-    Ignore,
+    /// A right click on a link opens its menu; elsewhere it does nothing, neither copies nor pastes (D29 scope review).
+    Menu,
 }
 
 /// A program that tracks the mouse gets every press unless Shift is held; Shift (or no tracking) keeps the left
@@ -450,7 +451,7 @@ pub fn press_route(tracking: bool, shift: bool, button: Button) -> PressRoute {
     match button {
         Button::Left => PressRoute::Select,
         Button::Middle => PressRoute::Paste,
-        Button::Right => PressRoute::Ignore,
+        Button::Right => PressRoute::Menu,
     }
 }
 
@@ -655,21 +656,17 @@ pub fn icon_cells(row: &[Cell], x: usize, is_sprite: impl Fn(&str) -> bool) -> O
     })
 }
 
-/// Cells the grapheme in cell `x` of `row` is fitted into when the terminal font (JetBrains Mono, `italic` or not)
+/// Cells the grapheme in cell `x` of `row` is fitted into when the terminal font (JetBrains Mono in `style`)
 /// has no glyph for it, so the platform draws it from a fallback font (emoji, dingbats, CJK): the width the VT
 /// gave the cell, 2 for a wide cell, else 1, whatever the fallback glyph's advance. A grapheme asking for emoji
 /// presentation (VS16) counts as lacking too. `None` for an empty cell, a sprite or a Nerd Font icon.
-pub fn fallback_cells(row: &[Cell], x: usize, italic: bool, is_sprite: impl Fn(&str) -> bool) -> Option<usize> {
+pub fn fallback_cells(row: &[Cell], x: usize, style: Style, is_sprite: impl Fn(&str) -> bool) -> Option<usize> {
     let cell = row.get(x)?;
     let first = cell.text.chars().next()?;
     if is_sprite(&cell.text) || font_files::pua_glyph(first).is_some() {
         return None;
     }
-    let face = if italic {
-        FontFile::MonoItalic
-    } else {
-        FontFile::MonoRegular
-    };
+    let face = FontFile::mono(style.bold, style.italic);
     let lacks = face.glyph(first).is_none() || cell.text.contains('\u{FE0F}');
     lacks.then_some(if cell.width == CellWidth::Wide { 2 } else { 1 })
 }
@@ -714,10 +711,10 @@ pub enum RunPiece {
     },
 }
 
-/// Splits the text run `text` (`italic` or not) starting at cell `x` of `row` (one grapheme per cell, or one wide
+/// Splits the text run `text` in `style` starting at cell `x` of `row` (one grapheme per cell, or one wide
 /// character) around its icons ([`icon_cells`]) and the graphemes the terminal font lacks ([`fallback_cells`]).
 /// An ASCII run stays one piece.
-pub fn split_run(row: &[Cell], x: usize, text: &str, italic: bool, is_sprite: impl Fn(&str) -> bool) -> Vec<RunPiece> {
+pub fn split_run(row: &[Cell], x: usize, text: &str, style: Style, is_sprite: impl Fn(&str) -> bool) -> Vec<RunPiece> {
     let mut pieces = Vec::new();
     if text.is_ascii() {
         pieces.push(RunPiece::Text {
@@ -735,7 +732,7 @@ pub fn split_run(row: &[Cell], x: usize, text: &str, italic: bool, is_sprite: im
     {
         let piece = match (icon_cells(row, cell, &is_sprite), c.text.chars().next()) {
             (Some(cells), Some(ch)) => Some(RunPiece::Icon { x: cell, c: ch, cells }),
-            _ => fallback_cells(row, cell, italic, &is_sprite).map(|cells| RunPiece::Fallback {
+            _ => fallback_cells(row, cell, style, &is_sprite).map(|cells| RunPiece::Fallback {
                 x: cell,
                 range: at..at + c.text.len(),
                 cells,

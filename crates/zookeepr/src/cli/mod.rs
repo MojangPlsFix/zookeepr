@@ -270,7 +270,7 @@ mod tests {
             (json!({"harnesses": ["pi", "omp"]}), 2),
             (
                 json!({"all": true}),
-                u64::try_from(crate::agent::harness::ALL.len()).unwrap(),
+                u64::try_from(crate::agent::harness::supported().count()).unwrap(),
             ),
         ] {
             assert_eq!(

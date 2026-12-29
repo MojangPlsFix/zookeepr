@@ -62,6 +62,8 @@ pub(super) struct Servers {
     pub(super) dialog: Option<Entity<ServerDialogView>>,
     /// When the setup for a Windows PC was copied.
     pub(super) setup_copied: Option<Instant>,
+    /// What came of preparing this PC and another one (`vm/settings.rs`, `Pc`) while the settings page is open.
+    pub(super) pc_told: [Option<String>; 2],
     /// Where the focus returns.
     invoker: Option<FocusHandle>,
     /// The entry that "Add" wrote, until its server is connected; closing the dialog before that takes it back.
@@ -166,11 +168,7 @@ impl RootView {
         };
         let what = match id {
             SERVER_ADD => {
-                return self.open_server_dialog(
-                    ServerDialog::add(super::native_host(cx) == crate::vm::rail::NativeOs::Windows),
-                    window,
-                    cx,
-                );
+                return self.open_server_dialog(ServerDialog::add(), window, cx);
             }
             ENV_MOVE_UP | ENV_MOVE_DOWN => {
                 if let Some(to) = self.moved_place(id == ENV_MOVE_DOWN, cx) {
@@ -411,11 +409,7 @@ impl RootView {
     /// `Add` on the settings page.
     pub(super) fn add_server_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.server_handles(SERVER_ADD, cx) {
-            self.open_server_dialog(
-                ServerDialog::add(super::native_host(cx) == crate::vm::rail::NativeOs::Windows),
-                window,
-                cx,
-            );
+            self.open_server_dialog(ServerDialog::add(), window, cx);
             self.servers.on_page = true;
         }
     }
@@ -429,8 +423,6 @@ impl RootView {
             ServerEvent::Submit => this.submit_server(window, cx),
             ServerEvent::Done => this.finish_server(window, cx),
             ServerEvent::Cancel => this.cancel_server(window, cx),
-            ServerEvent::SetupCopy => this.copy_setup(window, cx),
-            ServerEvent::SetupHere => this.setup_here(window, cx),
         })
         .detach();
         let hosts = AppConfig::get(cx).ssh_hosts();
@@ -615,7 +607,7 @@ impl RootView {
     }
 
     /// The dialog closes; a server it added and could not connect goes again.
-    fn cancel_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn cancel_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let invoker = self.servers.invoker.take();
         if let Some(key) = self.servers.adding.take() {
             if !self.servers.on_page {

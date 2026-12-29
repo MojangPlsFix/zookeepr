@@ -130,7 +130,7 @@ impl RootView {
             lists,
             usage: None,
             updates: None,
-            zoom_pill: None,
+            pill: None,
             image_paste: Default::default(),
             sends: super::send::Sends::new(cx),
             drawn: Default::default(),

@@ -55,6 +55,7 @@ fn an_agent_changes_looks_and_amounts_alone() {
             "terminal.line_height",
             "terminal.scrollback_lines",
             "terminal.scrollback_max_bytes",
+            "terminal.copy_on_select",
             "terminal.closed_tabs",
             "terminal.closed_tab_days",
             "shell_integration.enabled",

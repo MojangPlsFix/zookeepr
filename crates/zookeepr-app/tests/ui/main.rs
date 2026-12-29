@@ -78,6 +78,7 @@ mod tab_signs;
 mod tabs;
 mod term;
 mod term_view;
+mod terminal_hands;
 mod text_input;
 mod tok;
 mod tray;

@@ -22,7 +22,7 @@ use crate::vm::conn_state::Phase;
 use crate::vm::files::state::Files;
 use crate::vm::rail::{NATIVE_ID, wsl_env_id};
 use crate::vm::remove::{Notice, NoticeKind};
-use crate::vm::server::Server;
+use crate::vm::server::{End, Server};
 use crate::vm::server_remove::There;
 use crate::vm::ssh_remove::Kept;
 use crate::vm::wsl_id;
@@ -40,8 +40,8 @@ struct Waiting {
 }
 
 enum Waits {
-    /// Until it is connected, or is not; `added` for this question.
-    Connect { added: bool },
+    /// Until it is connected, or is not; `added` for this question; `who` wants it.
+    Connect { added: bool, who: String },
     /// Until the release check that runs has ended.
     Update,
     /// Until zookeepr is off the server and the server out of the list; who removed it, as which name.
@@ -159,7 +159,7 @@ impl RootView {
                     return Err(ErrorBody::new(ErrorCode::Internal, "the server is not in the list"));
                 };
                 self.tell_change(app_asks::added(&who, server.name(), server.destination.as_str()));
-                Ok(Done::Later(id_of(&server.key), Waits::Connect { added: true }))
+                Ok(Done::Later(id_of(&server.key), Waits::Connect { added: true, who }))
             }
             AppOp::EnvConnect { env } => {
                 let row = find(&env)?;
@@ -171,7 +171,7 @@ impl RootView {
                     return Err(hidden.with_hint(format!("zookeepr env show {}", row.id)));
                 }
                 self.connect_for_agent(&row, window, cx)?;
-                Ok(Done::Later(row.id, Waits::Connect { added: false }))
+                Ok(Done::Later(row.id, Waits::Connect { added: false, who }))
             }
             AppOp::EnvDisconnect { env, force } => {
                 let row = find(&env)?;
@@ -535,10 +535,14 @@ impl RootView {
                 })
             }
             (Waits::Connect { .. }, None) => Err(ErrorBody::new(ErrorCode::EnvNotFound, "it was removed meanwhile")),
-            (Waits::Connect { added }, Some(server)) => {
+            (Waits::Connect { added, .. }, Some(server)) => {
                 let env = self.env_index(&ask.id)?;
                 let s = self.session.as_ref()?;
                 let conn = &s.envs[env];
+                // The user is asked, where he can see it.
+                if self.window.is_some() && conn.state.end().is_some_and(End::wants_set_up) {
+                    return None;
+                }
                 let result = app_asks::connected(&server, conn.state.phase(), conn.state.end(), conn.linked)?;
                 match result {
                     Ok(()) => self.row_of(&ask.id, cx),
@@ -548,6 +552,38 @@ impl RootView {
             }
         };
         Some(done)
+    }
+
+    /// The server that a command wants connected and that zookeepr is not set up on, and whose command it is.
+    pub(super) fn command_wants_set_up(&self, cx: &gpui::App) -> Option<(String, String)> {
+        let s = self.session.as_ref()?;
+        self.app_asks.0.iter().find_map(|ask| {
+            let Waits::Connect { who, .. } = &ask.what else {
+                return None;
+            };
+            let env = self.env_index(&ask.id)?;
+            let wants = s.envs[env].state.end().is_some_and(End::wants_set_up) && Self::server(&ask.id, cx).is_some();
+            wants.then(|| (ask.id.clone(), who.clone()))
+        })
+    }
+
+    /// The user does not want zookeepr on the server `id`: every command that waits for it hears so, and one that was added
+    /// for a command leaves the list.
+    pub(super) fn refuse_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(server) = Self::server(id, cx) else { return };
+        let mut added = false;
+        for ask in std::mem::take(&mut self.app_asks.0) {
+            match ask.what {
+                Waits::Connect { added: new, .. } if ask.id == id => {
+                    added |= new;
+                    self.answer_ask(ask.from, Err(app_asks::refused_set_up(server.name())));
+                }
+                _ => self.app_asks.0.push(ask),
+            }
+        }
+        if added {
+            self.drop_server(&server.key, Some(window), cx);
+        }
     }
 
     fn removing_server(&self, id: &str) -> bool {

@@ -30,7 +30,7 @@ fn ids(list: &Value) -> Vec<String> {
     list.as_array().unwrap().iter().map(id_of).collect()
 }
 
-/// AC-CLI-66: a tab goes to another worktree with its program running on, in the folder it is in, and is still there after
+/// AC-CLI-67: a tab goes to another worktree with its program running on, in the folder it is in, and is still there after
 /// the core was started anew.
 #[test]
 fn a_tab_moves_to_another_worktree_while_its_program_runs_on() {

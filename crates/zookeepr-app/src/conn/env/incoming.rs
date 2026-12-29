@@ -13,7 +13,7 @@ use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo, TerminalText,
 };
-use zookeepr_proto::terminal::{Detached, TerminalFilePut};
+use zookeepr_proto::terminal::{Detached, Located, TerminalFilePut};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
@@ -22,7 +22,7 @@ use super::clones;
 use super::features::{self, LINK_ENDED};
 use super::files;
 use super::refusal::{log_refusal, refused};
-use super::{EnvConn, Item, Pending, StreamFrame, TAB_UPDATE_IDS, Update};
+use super::{EnvConn, Item, Pending, SetUp, StreamFrame, TAB_UPDATE_IDS, Update};
 use crate::vm::close::StopResult;
 use crate::vm::network_login;
 use crate::vm::palette::completion_answer;
@@ -59,6 +59,10 @@ impl EnvConn {
                 }
                 vec![Update::Stream { terminal, frame }]
             }
+            Item::New => {
+                self.set_up.asks = true;
+                vec![Update::Phase]
+            }
             Item::Installing(percent) => {
                 self.installing = Some(percent);
                 vec![Update::Phase]
@@ -71,6 +75,7 @@ impl EnvConn {
             Item::Build(build) => {
                 self.link_build = Some(build);
                 self.installing = None;
+                self.set_up = SetUp::default();
                 Vec::new()
             }
             // Dropping the link closes the bridge's stdin, which ends it; its late `Ended` is stale. A `welcome` queued
@@ -124,6 +129,7 @@ impl EnvConn {
         self.held_view = None;
         self.link_build = None;
         self.installing = None;
+        self.set_up.asks = false;
         self.linger = Linger::Untold;
         self.pending.clear();
         self.ops.clear();
@@ -302,6 +308,11 @@ impl EnvConn {
                     }
                     Pending::Picture { key } => vec![Update::Picture { key, part: None }],
                     Pending::Files(ask) => vec![files::answered(ask, Err(err))],
+                    Pending::Locate { terminal, names } => vec![Update::Located {
+                        terminal,
+                        names,
+                        file: None,
+                    }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -419,6 +430,11 @@ impl EnvConn {
                 part: serde_json::from_value(value).ok(),
             }],
             Pending::Files(ask) => vec![files::answered(ask, Ok(value))],
+            Pending::Locate { terminal, names } => vec![Update::Located {
+                terminal,
+                names,
+                file: serde_json::from_value::<Located>(value).unwrap_or_default().file,
+            }],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {

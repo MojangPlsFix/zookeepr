@@ -1,7 +1,7 @@
 //! A CSV or TSV file as a table (`ui-spec [metrics.table]`): the head stays at the top, only the cells in sight are shaped
 //! and painted, and the pointer selects a rectangle of them. What is in sight and selected is [`crate::vm::table`]'s.
 
-use gpui::{Font, Hsla, ShapedLine, TextAlign, TextRun, fill, point, size};
+use gpui::{BorderStyle, Font, Hsla, ShapedLine, TextAlign, TextRun, fill, outline, point, size};
 
 use super::*;
 use crate::ui::fonts::mono_text_font;
@@ -33,6 +33,8 @@ struct Text {
 #[derive(Default)]
 struct Cells {
     fills: Vec<(Bounds<Pixels>, theme::Color)>,
+    /// The cell the find line went to, and whether it goes under the head.
+    gone: Option<(Bounds<Pixels>, bool)>,
     /// The bottoms of the rows below the head.
     lines: Vec<f32>,
     texts: Vec<Text>,
@@ -90,6 +92,13 @@ fn in_sight(table: &TableView, width: f32, font: f32) -> Cells {
         for column in table.columns() {
             let (x, wide) = table.x_of(column);
             let cell = Bounds::new(point(px(x), px(y)), size(px(wide), px(lengths.row)));
+            let (found, gone) = table.found(row, column);
+            if found {
+                frame.fills.push((cell, theme::INPUT_SELECTION));
+            }
+            if gone {
+                frame.gone = Some((cell, row > 0));
+            }
             if selected
                 .as_ref()
                 .is_some_and(|(rows, columns)| rows.contains(&row) && columns.contains(&column))
@@ -180,6 +189,16 @@ impl Cells {
                 if let Err(err) = line.paint(origin, height, TextAlign::Left, None, window, cx) {
                     tracing::debug!("a cell was not painted: {err:#}");
                 }
+            });
+        }
+        if let Some((cell, under)) = self.gone {
+            let mut mask = bounds;
+            if under {
+                mask.origin.y += height;
+                mask.size.height -= height;
+            }
+            window.with_content_mask(Some(gpui::ContentMask { bounds: mask }), |window| {
+                window.paint_quad(outline(at(cell), theme::FG_STRONG, BorderStyle::Solid));
             });
         }
         // The line below the head.

@@ -11,6 +11,7 @@ use zookeepr_proto::skill::{SkillState, SkillStatus, SkillTarget};
 
 use crate::vm::close::{Action, Alternate, Dialog};
 use crate::vm::rail::EnvState;
+use crate::vm::tabs::Harness;
 use crate::vm::trust::is_server;
 
 /// `copy.setup_title`, and `copy.setup_answers`.
@@ -77,15 +78,12 @@ impl Reply {
     }
 }
 
-/// The skill roots of a core that knows only the skill: the row's key and the agents that read it.
-const SKILL_ROOTS: [(SkillTarget, &str, &str); 2] = [
-    (SkillTarget::Claude, "claude", "Claude Code"),
-    (SkillTarget::Agents, "agents", "Codex, Pi, omp, OpenCode"),
-];
+/// The skill roots of a core that knows only the skill, by the row's key.
+const SKILL_ROOTS: [(SkillTarget, &str); 2] = [(SkillTarget::Claude, "claude"), (SkillTarget::Agents, "agents")];
 
-/// `skill.*` of a core that knows only the skill, a row per skill root.
+/// `skill.*` of a core that knows only the skill, a row per skill root, named by the agents that read it.
 pub fn skill_rows(status: &SkillStatus) -> SetupStatus {
-    let row = |key: &str, name: &str, state: SkillState, path: &str| {
+    let row = |key: &str, name: String, state: SkillState, path: &str| {
         let (state, action) = match state {
             SkillState::NotInstalled => (SetupState::NotInstalled, Some(SetupAction::Install)),
             SkillState::Installed => (SetupState::Installed, Some(SetupAction::Remove)),
@@ -95,7 +93,7 @@ pub fn skill_rows(status: &SkillStatus) -> SetupStatus {
         };
         SetupRow {
             harness: key.to_owned(),
-            name: name.to_owned(),
+            name,
             state,
             action,
             note: None,
@@ -105,8 +103,9 @@ pub fn skill_rows(status: &SkillStatus) -> SetupStatus {
         }
     };
     let rows = status.targets.iter().filter_map(|target| {
-        let (_, key, name) = SKILL_ROOTS.into_iter().find(|(root, ..)| *root == target.target)?;
-        Some(row(key, name, target.state, &target.path))
+        let (root, key) = SKILL_ROOTS.into_iter().find(|(root, _)| *root == target.target)?;
+        let readers: Vec<&str> = Harness::readers(root).into_iter().map(Harness::name).collect();
+        Some(row(key, readers.join(", "), target.state, &target.path))
     });
     SetupStatus {
         harnesses: rows.collect(),
@@ -117,7 +116,7 @@ pub fn skill_rows(status: &SkillStatus) -> SetupStatus {
 
 /// The skill root of a row [`skill_rows`] made.
 pub fn skill_target(key: &str) -> Option<SkillTarget> {
-    let root = SKILL_ROOTS.into_iter().find(|(_, root, _)| *root == key)?;
+    let root = SKILL_ROOTS.into_iter().find(|(_, root)| *root == key)?;
     Some(root.0)
 }
 

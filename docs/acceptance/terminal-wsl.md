@@ -555,6 +555,13 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Source:** DECISIONS "Pictures in the terminals" (2026-12-27)
 - **Milestone:** M5
 
+#### AC-VT-35 · Clearing leaves the prompt and the program
+- **Statement:** Clearing a terminal takes its history and the rows above the prompt; a prompt of several rows and what is typed there go to the top, with the cursor at its place in them. Without a shell's marks the row of the cursor stays. A program on the alternate screen, its hidden screen, and a program that has set margins, origin mode or a coloured pen keep their screen, and only the history goes. A mirror fed with the same bytes shows the same.
+- **Verify:** unit, e2e
+- **Test:** `crates/zookeepr-vt/tests/clear.rs`, `crates/zookeepr/tests/attach_e2e.rs::a_cleared_terminal_is_clear_for_everyone_and_runs_on`
+- **Source:** DECISIONS "The hands on the terminal" (2026-12-29)
+- **Milestone:** M5
+
 ## WSL
 
 ### M0 spike S5: WSL deploy, lifetime, detach

@@ -390,6 +390,7 @@ pub(super) fn changes(cmd: ChangesCmd) -> Plan {
                 worktree: tree.worktree,
                 against: against(compare),
                 ignore_spacing,
+                contents: Vec::new(),
             },
         ),
         ChangesCmd::Show {
@@ -403,6 +404,7 @@ pub(super) fn changes(cmd: ChangesCmd) -> Plan {
                 worktree: tree.worktree,
                 against: against(compare),
                 ignore_spacing,
+                contents: Vec::new(),
             },
             paths: paths.into_iter().map(relative).collect(),
             context,

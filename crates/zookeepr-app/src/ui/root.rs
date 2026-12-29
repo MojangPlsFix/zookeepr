@@ -122,6 +122,7 @@ mod server_remove;
 mod servers;
 mod session;
 /// The settings page (AC-CONFIG-07).
+mod set_up;
 mod settings;
 /// The agents' setup: the question, the bar and "Set up all" (User decisions 2026-12-22).
 mod setup;
@@ -134,6 +135,7 @@ mod status;
 /// A tab's menu, and its pin.
 mod tab_menu;
 mod tabs;
+mod terminal_actions;
 /// OS notifications (M3.U9): toasts from `attention` and `notify`, a click opening the exact tab.
 mod toasts;
 /// The tray menu's content, and where a click outside the window leads.
@@ -547,7 +549,7 @@ pub struct RootView {
     /// The update notice; `None` in an instance that does not look for updates.
     updates: Option<updates::UpdateNotice>,
     /// The terminal zoom pill while it shows.
-    zoom_pill: Option<zoom::ZoomPill>,
+    pill: Option<zoom::Pill>,
     /// The image paste in flight.
     image_paste: paste::ImagePaste,
     /// The files on their way to servers.

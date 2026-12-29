@@ -115,6 +115,40 @@ pub const TERMINAL_SEND_KEY: &str = "terminal.send_key";
 /// the messages that wait for his line go in.
 pub const TERMINAL_LINE_EMPTY: &str = "terminal.line_empty";
 
+/// `terminal.clear` `{id}` → `{}`, from an app alone: the history of the terminal and what stands above its prompt go; the
+/// program runs on. Nothing changes under a full-screen program, and one that draws its own screen on the main one (an
+/// agent) keeps that.
+pub const TERMINAL_CLEAR: &str = "terminal.clear";
+
+/// `terminal.locate` [`TerminalLocate`] → [`Located`]: which file of the terminal's worktree a text it shows names, seen from
+/// the folder its program is in, then from the root of the worktree.
+pub const TERMINAL_LOCATE: &str = "terminal.locate";
+
+/// `terminal.locate` params: the texts that come into question, the most likely first; what is over the first
+/// [`LOCATE_MAX`] is not looked at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalLocate {
+    pub id: TerminalId,
+    pub names: Vec<String>,
+}
+
+pub const LOCATE_MAX: usize = 16;
+
+/// The first of the names that a file has; empty when none has one, or none in the worktree.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Located {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<LocatedFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocatedFile {
+    /// Its place among the names.
+    pub name: usize,
+    /// From the root of the worktree, as `files.*` takes it.
+    pub path: String,
+}
+
 /// `terminal.wait` [`TerminalWait`] → [`TerminalWaited`]: answered when the command running there ends, or a
 /// text appears.
 pub const TERMINAL_WAIT: &str = "terminal.wait";
@@ -208,6 +242,13 @@ pub fn restriction_note(harness: &str) -> String {
     format!(
         "\x1b[38;2;138;138;138m{harness} was not resumed: it would come back without a tool restriction you gave it\x1b[39m\r\n"
     )
+}
+
+/// The line of a shell whose agent does not come back because its harness is no longer supported (`why`, which may name
+/// a key only another release knows): in the colours of [`command_note`], and as harmless.
+pub fn unsupported_note(why: &str) -> String {
+    let why = why.replace(char::is_control, "?");
+    format!("\x1b[38;2;138;138;138m{why}: the agent was not resumed\x1b[39m\r\n")
 }
 
 /// `terminal.update` [`TerminalUpdate`] → `{}`: moves, renames and/or pins a tab; all persist.
@@ -332,6 +373,10 @@ mod tests {
         assert_eq!(
             command_note("a\x1b]0;x\x07b\nc\u{9b}d"),
             "\x1b[38;2;138;138;138mPrevious command a?]0;x?b?c?d ended; not re-run\x1b[39m\r\n"
+        );
+        assert_eq!(
+            unsupported_note("zookeepr no longer supports a\x1b]0;x\x07"),
+            "\x1b[38;2;138;138;138mzookeepr no longer supports a?]0;x?: the agent was not resumed\x1b[39m\r\n"
         );
     }
 }

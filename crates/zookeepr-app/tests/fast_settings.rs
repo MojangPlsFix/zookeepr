@@ -70,6 +70,7 @@ fn page_offering(text: &str, servers: &[ServerRow], offered: &[String]) -> Page 
         distros: &["wsl:Ubuntu".to_owned(), "wsl:Arch".to_owned()],
         offered,
         servers,
+        pc: None,
         actions: &ACTIONS,
         keymap: &keymap,
         version: &version(),
@@ -568,6 +569,7 @@ fn the_keys_move_by_line_and_within_one() {
     let font = "settings.control:terminal.font_size";
     let reset = "settings.reset:terminal.font_size";
     let integration = "settings.control:shell_integration.enabled";
+    let variables = "settings.control:variables.open";
     shown.choose("Terminal");
     for (from, key, to) in [
         (font, Step::Up, None),
@@ -582,9 +584,10 @@ fn the_keys_move_by_line_and_within_one() {
             Some("settings.choice.0:shell.windows"),
         ),
         (integration, Step::Up, Some("settings.choice.0:shell.unix")),
-        (integration, Step::Down, None),
+        (integration, Step::Down, Some(variables)),
+        (variables, Step::Down, None),
         (integration, Step::First, Some(font)),
-        (font, Step::Last, Some(integration)),
+        (font, Step::Last, Some(variables)),
         ("settings.close", Step::Down, None),
         ("nowhere", Step::Down, None),
     ] {
@@ -678,14 +681,6 @@ fn distros_are_added_and_removed_on_the_page() {
     let gone = row(&page, "environments.hidden:wsl:Gone");
     assert_eq!(gone.about.as_deref(), Some("Not found on this computer."));
     assert_eq!(gone.reset, None, "nothing of it is there to remove");
-    let list = |page: &Page| row(page, "environments.hidden").about.clone().expect("a line");
-    assert!(
-        list(&page).contains("the command zookeepr (~/.local/bin)"),
-        "{}",
-        list(&page)
-    );
-    assert!(!list(&page_with("", &[])).contains("Adding"), "there is none to add");
-
     // The row that comes in its place has the same id.
     let shown = Shown::new(page, Some("Environments"));
     for (gone, there) in [

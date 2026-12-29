@@ -264,14 +264,22 @@ impl Deploy {
             .collect()
     }
 
+    /// Whether zookeepr was put there before; `None` when that cannot be told. It runs a program there, which would start a
+    /// stopped distro, and writes nothing.
+    pub fn is_there(&self) -> Option<bool> {
+        let bundle = bundle(&self.bundle).ok()?;
+        let done = run(self.command(Mode::Look, &bundle), None::<File>, CALL_TIMEOUT).ok()?;
+        deploy::is_there(done.success, &done.stdout)
+    }
+
     /// Runs `check`, and `deploy` with the bundle on stdin when the binary is missing or corrupt (D54, P3). Every
-    /// script stderr line is logged; an error is the reason the connect attempt fails.
-    pub fn ensure(&self) -> Result<Outcome, String> {
+    /// script stderr line is logged; an error is the reason the connect attempt fails. `sending`: the bundle goes there.
+    pub fn ensure(&self, sending: impl Fn()) -> Result<Outcome, String> {
         let bundle = bundle(&self.bundle).map_err(|e| format!("{}: {e}", self.bundle.display()))?;
         let mut mode = Mode::Check;
         loop {
             let input = match mode {
-                Mode::Check => None,
+                Mode::Look | Mode::Check => None,
                 Mode::Deploy => Some(File::open(&self.bundle).map_err(|e| format!("{}: {e}", self.bundle.display()))?),
             };
             let done = run(
@@ -283,7 +291,10 @@ impl Deploy {
                 tracing::warn!(target: "deploy", "deploy[{}] {line}", self.label);
             }
             match deploy::next(mode, done.success, &done.stdout, &done.stderr) {
-                Step::Run(again) => mode = again,
+                Step::Run(again) => {
+                    mode = again;
+                    sending();
+                }
                 Step::Bridge(root) => {
                     if mode == Mode::Deploy {
                         tracing::info!(target: "deploy", "deploy[{}] deployed {} into {root}", self.label, bundle.key);

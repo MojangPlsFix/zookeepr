@@ -1,16 +1,13 @@
 # What an agent types for each action of the app (`ACTIONS` in crates/zookeepr-app/src/ui/actions.rs), or why there is
 # nothing (AGENTS.md; DECISIONS "Agents and the environments"). `ci/test-policy.py` (rule agent-commands) fails on an
 # action without a line, a line without its action, and a command the guide (`zookeepr skill`) does not name.
+# `tab.new_<agent>` stands for the quick launch of every agent in the app's table (vm/tabs/harness.rs).
 #   <action> = <noun> [<verb>]      the command
 #   <action> - <reason>             none: what an agent does instead, or why it is the user's alone
 palette.open - the window's own: it leads to the other actions
 tab.new = terminal new
 tab.new_shell = terminal new
-tab.new_claude = agent spawn
-tab.new_codex = agent spawn
-tab.new_omp = agent spawn
-tab.new_pi = agent spawn
-tab.new_opencode = agent spawn
+tab.new_<agent> = agent spawn
 tab.close = terminal close
 tab.close_others = terminal close
 tab.reopen = terminal reopen
@@ -54,6 +51,8 @@ files.find - the user's view; an agent finds with `files find`
 changes.show = changes open
 change.next - the user's view; `changes show` prints every change
 change.prev - the user's view
+change.seen - what the user has seen, only he can tell
+change.fold - the user's view
 changes.base = changes open
 changes.split - the user's view
 changes.spacing - the user's view; `changes list --ignore-spacing` leaves them out
@@ -79,6 +78,7 @@ file.reveal - opens the user's file manager
 edit.copy - the user's clipboard; an agent reads with `terminal read`
 edit.paste = terminal send
 edit.find - an agent searches the text of `terminal read --lines 2000` itself
+terminal.clear - only the user deletes what he can read there; `terminal send` of `clear` does it in a shell
 scroll.page_up - the user's view; `terminal read` has the history
 scroll.page_down - the user's view
 scroll.top - the user's view
