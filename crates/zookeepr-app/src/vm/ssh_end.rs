@@ -14,6 +14,8 @@ use super::status::sanitize_msg;
 pub enum Stage {
     /// `ssh` connects and signs in, and the login shell starts the script. Nothing was heard from it yet.
     Connecting,
+    /// Nothing of zookeepr is there, and the script waits for the user's yes.
+    Asking,
     /// The script takes the program.
     Installing,
     /// The program is on its way whole; the server checks it.

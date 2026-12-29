@@ -69,7 +69,6 @@ pub struct Run<'a> {
     pub parts: &'a [Part],
     pub rank: u64,
     pub isolated: bool,
-    pub known: bool,
     pub flags: &'a [&'a str],
 }
 
@@ -92,14 +91,13 @@ pub fn script(run: &Run<'_>) -> String {
         .collect::<String>();
     let flags = list(run.flags.iter().map(|flag| format!("'{flag}'")).collect());
     format!(
-        "$id = '{}'\n$root = '{}'\n$key = '{}'\n$rank = [long]{}\n$isolated = {}\n$flags = {flags}\n$known = {}\n\
+        "$id = '{}'\n$root = '{}'\n$key = '{}'\n$rank = [long]{}\n$isolated = {}\n$flags = {flags}\n\
          $files = @(\n{files})\n{SCRIPT}",
         run.id,
         run.root,
         run.key,
         run.rank,
         u8::from(run.isolated),
-        u8::from(run.known),
     )
 }
 
@@ -209,19 +207,18 @@ mod tests {
             parts: &[part(FILES[0], 11), part(FILES[3], 7)],
             rank: 9,
             isolated: true,
-            known: false,
             flags: &["ZOOKEEPR_ALLOW_REAL_HOME", "ZOOKEEPR_ALLOW_NETWORK"],
         };
         let sha = "ab".repeat(32);
         let expected = format!(
             "$id = 'n1'\n$root = '.zookeepr-home/01234567'\n$key = '0.1.0-af6482d3'\n$rank = [long]9\n$isolated = 1\n\
-             $flags = @('ZOOKEEPR_ALLOW_REAL_HOME', 'ZOOKEEPR_ALLOW_NETWORK')\n$known = 0\n$files = @(\n\
+             $flags = @('ZOOKEEPR_ALLOW_REAL_HOME', 'ZOOKEEPR_ALLOW_NETWORK')\n$files = @(\n\
              ,@('zookeepr.exe', 11, '{sha}')\n,@('conpty\\x64\\OpenConsole.exe', 7, '{sha}')\n)\n"
         );
         assert_eq!(script(&run).strip_suffix(SCRIPT), Some(expected.as_str()));
-        (run.isolated, run.known, run.flags) = (false, true, &[]);
+        (run.isolated, run.flags) = (false, &[]);
         let text = script(&run);
-        assert!(text.contains("$isolated = 0\n$flags = @()\n$known = 1\n"), "{text}");
+        assert!(text.contains("$isolated = 0\n$flags = @()\n$files"), "{text}");
     }
 
     #[test]

@@ -50,7 +50,7 @@ Other ways to install, and what your system needs: [Install](#install).
 </td><td><img src="docs/assets/resuming-crop.png" width="400" alt="A Codex tab marked resuming, back in its session"></td></tr>
 <tr><td>
 
-**Windows, WSL and servers in one window.** Windows itself and every WSL distro sit in the rail, each with its own projects, terminals and agents. Nothing to install inside WSL: the first connection copies zookeepr's small Linux core in. [Servers](#servers-over-ssh) join them over SSH: Linux, and from Windows also other Windows PCs and Windows Server.
+**Windows, WSL and servers in one window.** Windows itself and the WSL distros you add sit in the rail, each with its own projects, terminals and agents. Nothing to install inside WSL by hand: after your yes zookeepr copies its small Linux core in. [Servers](#servers-over-ssh) join them over SSH: Linux, and from Windows also other Windows PCs and Windows Server.
 
 </td><td><img src="docs/assets/app.png" width="400" alt="The window with a Linux server selected in the rail, below Windows and WSL Ubuntu"></td></tr>
 <tr><td colspan="2">
@@ -234,7 +234,7 @@ Drag an environment's icon in the rail to move it, or press `Alt+↑` / `Alt+↓
 
 Right-click an icon, or use `⋯` beside the environment's name, to give it its own name, icon and colour, or to hide it. **Settings › Environments** shows a hidden one again.
 
-Choosing a distro behind `+` starts it if it is stopped, copies zookeepr's Linux core into it (`~/.local/share/zookeepr`) and makes `zookeepr` a command in its terminals (a link in `~/.local/bin`, where nothing has that name). After that zookeepr connects it whenever it runs, and never boots it by itself except at its start, when it starts the distros that had live agents and the one you had selected. **Remove WSL distro…** in the same menu takes it out of zookeepr again; what is in the distro stays there until you uninstall zookeepr. Nothing needs installing inside WSL by hand. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
+Choosing a distro behind `+` asks once whether to set it up. Then zookeepr starts it if it is stopped, copies zookeepr's Linux core into it (`~/.local/share/zookeepr`) and makes `zookeepr` a command in its terminals (a link in `~/.local/bin`, where nothing has that name). After that zookeepr connects it whenever it runs, and never boots it by itself except at its start, when it starts the distros that had live agents and the one you had selected. **Remove WSL distro…** in the same menu takes it out of zookeepr again; what is in the distro stays there until you uninstall zookeepr. Nothing needs installing inside WSL by hand. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
 
 A core stays running while it has terminals. A core with no terminals and no app connected exits after 60 seconds. In a WSL distro with systemd it stays, and keeps the distro running, while something you [left running outside its tab](#quit-semantics) still runs.
 
@@ -246,9 +246,9 @@ A server works like a WSL distro: it has its own projects, terminals, agents and
 
 **Signing in.** zookeepr uses the SSH program of your PC, with your keys and settings. The first time it shows the server's fingerprint, and you decide whether it is the right one. If SSH needs a password, a passphrase or a code, a window asks for it. zookeepr never stores the answer and only asks after you click. With a key that needs no question it connects by itself, at its start and after a lost connection.
 
-**A Windows PC as a server.** From zookeepr on Windows you can add another PC with Windows 11, or a Windows Server 2019 or newer, in the same way. It must accept SSH: the **Add server** dialog copies the setup for the other PC, or runs it on this one (Windows asks for an administrator first). If zookeepr is open on that PC too, both show the same terminals.
+**A Windows PC as a server.** From zookeepr on Windows you can add another PC with Windows 11, or a Windows Server 2019 or newer, in the same way. It must accept SSH: **Settings › Environments** has **Reach another Windows PC from here**, which copies the setup for it, and **Reach this PC from another one**, which runs it on this PC (Windows asks for an administrator first). If zookeepr is open on that PC too, both show the same terminals.
 
-**What it puts there** (on a Linux server). One program of about 10 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. A link `~/.local/bin/zookeepr`, where nothing has that name, makes `zookeepr` a command in every terminal there, as in a WSL distro; if the shell does not look there, zookeepr tells you once. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
+**What it puts there** (on a Linux server). Nothing before you say yes to `Set up zookeepr on …?`, which it asks once. Then one program of about 10 MB, in `~/.local/share/zookeepr` (after updates also the one or two before it), and its records in `~/.local/state/zookeepr`. A link `~/.local/bin/zookeepr`, where nothing has that name, makes `zookeepr` a command in every terminal there, as in a WSL distro; if the shell does not look there, zookeepr tells you once. It needs no root and opens no port. Agents must be installed and signed in on the server. zookeepr adds its hook and skill to them only after you agree, as everywhere.
 
 **What keeps running:**
 

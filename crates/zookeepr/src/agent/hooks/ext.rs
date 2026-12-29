@@ -4,7 +4,7 @@
 //! report-session <harness> --path … --id …` from the terminal's `ZOOKEEPR_BIN_DIR`. The plugin of [`super::plugin`]
 //! reports the id the same way. Ours is recognised by its marker line; it is rewritten only when it differs. Pure.
 
-use super::super::harness::{Harness, Hook};
+use super::super::harness::{Hook, Mark};
 
 /// The extension's file name in the harness's extension dir.
 pub const FILE: &str = "zookeepr-session.ts";
@@ -14,12 +14,12 @@ const EXTENSION: &str = include_str!("../../../assets/hooks/zookeepr-session.ts"
 const TUI_PLUGIN: &str = include_str!("../../../assets/hooks/zookeepr-session.tui.js");
 
 /// The text of `harness`'s extension or plugin.
-pub fn text(harness: Harness) -> String {
-    match harness.spec().hook {
+pub fn text(harness: &Mark) -> String {
+    match harness.hook {
         Some((Hook::TuiPlugin, _)) => TUI_PLUGIN,
         _ => EXTENSION,
     }
-    .replace("@HARNESS@", harness.key())
+    .replace("@HARNESS@", harness.key)
     .replace("@VERSION@", &VERSION.to_string())
 }
 
@@ -33,8 +33,8 @@ pub fn is_ours(text: &str) -> bool {
 }
 
 /// Whether `text` is ours for `harness`.
-pub fn is_of(text: &str, harness: Harness) -> bool {
-    let marker = format!("// ZOOKEEPR_INTEGRATION={}", harness.key());
+pub fn is_of(text: &str, harness: &Mark) -> bool {
+    let marker = format!("// ZOOKEEPR_INTEGRATION={}", harness.key);
     is_ours(text) && text.lines().take(8).any(|line| line == marker)
 }
 
@@ -45,22 +45,22 @@ mod run_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::harness::Harness;
 
     #[test]
     fn each_harness_gets_its_own_copy() {
-        let omp = text(Harness::Omp);
-        assert!(omp.contains("const HARNESS = \"omp\";"));
-        assert!(omp.contains("// ZOOKEEPR_INTEGRATION=omp\n// ZOOKEEPR_INTEGRATION_VERSION=1\n"));
-        assert!(!omp.contains("@HARNESS@") && !omp.contains("@VERSION@"));
-        assert!(text(Harness::Pi).contains("const HARNESS = \"pi\";"));
-        assert!(is_ours(&omp));
+        let ours = text(&Harness::Test.mark());
+        assert!(ours.contains("const HARNESS = \"zk-test-harness\";"));
+        assert!(ours.contains("// ZOOKEEPR_INTEGRATION=zk-test-harness\n// ZOOKEEPR_INTEGRATION_VERSION=1\n"));
+        assert!(!ours.contains("@HARNESS@") && !ours.contains("@VERSION@"));
+        assert!(is_ours(&ours));
         assert!(!is_ours("export default function (pi) {}\n// ZOOKEEPR_INTEGRATION=x"));
         assert!(!is_ours(""));
     }
 
     #[test]
     fn it_reports_through_the_terminals_own_zookeepr() {
-        let pi = text(Harness::Pi);
+        let extension = text(&Harness::Test.mark());
         for needle in [
             "env.ZOOKEEPR_TERMINAL_ID && !!env.ZOOKEEPR_SOCKET && !!env.ZOOKEEPR_BIN_DIR",
             "[\"agent\", \"report-session\", HARNESS]",
@@ -68,7 +68,7 @@ mod tests {
             "\"--path\", file",
             "\"--id\", id",
         ] {
-            assert!(pi.contains(needle), "{needle}");
+            assert!(extension.contains(needle), "{needle}");
         }
     }
 }

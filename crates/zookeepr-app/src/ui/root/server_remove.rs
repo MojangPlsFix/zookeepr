@@ -9,34 +9,28 @@ use crate::ssh_remove::Removal;
 use crate::ui::window::AppConfig;
 use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server::Server;
-use crate::vm::server_dialog::SETUP_TOLD;
+use crate::vm::settings::{PC_TOLD, Pc};
 use crate::vm::{server_remove, ssh_remove};
 use zookeepr_proto::model::ServerKey;
 
 impl RootView {
-    /// Copies what prepares another Windows PC as a server; nothing runs here.
-    pub(super) fn copy_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (text, with_key) = (AppConfig::get(cx).setup.text)();
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        self.servers.setup_copied = Some(std::time::Instant::now());
-        self.note_setup(SETUP_TOLD[usize::from(!with_key)].to_owned(), window, cx);
-    }
-
-    /// Prepares this PC as a server: Windows asks the user for the rights first.
-    pub(super) fn setup_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let said = match (AppConfig::get(cx).setup.here)() {
-            Ok(()) => SETUP_TOLD[2].to_owned(),
-            Err(err) => format!("PowerShell could not start: {err}."),
+    /// On the settings page: prepares a Windows PC as a server, this one once Windows asked, or another with a text to copy.
+    pub(super) fn prepare_pc(&mut self, pc: Pc, cx: &mut Context<Self>) {
+        let setup = AppConfig::get(cx).setup;
+        let said = match pc {
+            Pc::This => match (setup.here)() {
+                Ok(()) => PC_TOLD[2].to_owned(),
+                Err(err) => format!("PowerShell could not start: {err}."),
+            },
+            Pc::Other => {
+                let (text, with_key) = (setup.text)();
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                self.servers.setup_copied = Some(std::time::Instant::now());
+                PC_TOLD[usize::from(!with_key)].to_owned()
+            }
         };
-        self.note_setup(said, window, cx);
-    }
-
-    fn note_setup(&mut self, said: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.servers.dialog.clone() {
-            view.update(cx, |view, cx| {
-                view.update_dialog(|dialog| dialog.note(said), window, cx)
-            });
-        }
+        self.servers.pc_told[pc as usize] = Some(said);
+        self.sync_settings(cx);
     }
 
     /// The confirmed removal of the server `key`; `uninstall`: zookeepr is taken off it first, and the entry stays when

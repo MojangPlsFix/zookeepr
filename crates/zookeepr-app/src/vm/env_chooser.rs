@@ -145,9 +145,13 @@ pub fn stopped_text(name: &str) -> String {
     format!("{name} is stopped")
 }
 
-/// `Starting Arch`, in both.
-pub fn starting_text(name: &str) -> String {
-    format!("Starting {name}")
+/// `Starting Arch`, in both; while zookeepr is put there it says that.
+pub fn starting_text(name: &str, setting_up: bool) -> String {
+    if setting_up {
+        super::set_up::setting_up(name)
+    } else {
+        format!("Starting {name}")
+    }
 }
 
 /// `Start Arch`: the banner's button, and the accept row of [`start_confirmation`].
@@ -171,7 +175,7 @@ pub fn notice(env_id: &str, name: &str, state: EnvState) -> Option<Notice> {
         }),
         EnvState::Starting => Some(Notice {
             kind: NOTICE_STARTING,
-            text: starting_text(name),
+            text: starting_text(name, false),
             action: None,
         }),
     }

@@ -21,12 +21,12 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::TypedAgent;
 use zookeepr_proto::model::{Retry, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{TerminalInfo, TerminalNew};
-use zookeepr_proto::terminal::{command_note, restriction_note};
+use zookeepr_proto::terminal::{command_note, restriction_note, unsupported_note};
 
 use super::clock::DaemonClock;
 use super::hub::Hub;
 use super::server::Shared;
-use crate::agent::harness::{Harness, Unrecorded};
+use crate::agent::harness::{Harness, Unrecorded, name_of, no_longer};
 use crate::agent::launch::{Kind, start_flags};
 use crate::agent::options;
 use crate::agent::sys::{Request, launch_settings};
@@ -83,10 +83,22 @@ struct Launched {
     harness: Option<Harness>,
 }
 
-/// What a shell says that comes back without the agent `typed` for a restriction that would be gone.
+/// What a shell says that comes back without the agent `typed`: its harness is no longer supported, or a restriction
+/// would be gone.
 fn left_out(typed: Option<TypedAgent>) -> Option<String> {
-    let typed = typed.filter(|typed| options::restriction_lost(&typed.options))?;
-    Harness::from_key(&typed.harness).map(|harness| restriction_note(harness.name()))
+    let typed = typed?;
+    match Harness::from_key(&typed.harness) {
+        None => Some(unsupported_note(&no_longer(&typed.harness))),
+        Some(harness) => options::restriction_lost(&typed.options).then(|| restriction_note(harness.name())),
+    }
+}
+
+/// Why `rec` stays stopped, for `reason` of [`plan`].
+fn told(rec: &TerminalRec, reason: &str) -> String {
+    match &rec.kind {
+        TermKind::Agent { harness, .. } if reason == plan::HARNESS_UNSUPPORTED => no_longer(harness),
+        _ => reason.to_owned(),
+    }
 }
 
 /// What a plan is made for.
@@ -489,13 +501,14 @@ impl Resumer {
                 ));
             }
             Decision::Stop(reason) => {
-                return Err(ErrorBody::bad_request(format!("{id} cannot be resumed: {reason}")));
+                let why = told(&rec, reason);
+                return Err(ErrorBody::bad_request(format!("{id} cannot be resumed: {why}")));
             }
         };
         let taken = match &rec.kind {
             TermKind::Agent { harness, .. } if plan::guess_taken(&records, &rec) => Some(format!(
                 "another {} terminal in {} already resumes its latest session",
-                Harness::from_key(harness).map_or(harness.as_str(), |h| h.name()),
+                name_of(harness),
                 rec.worktree.as_str()
             )),
             _ => None,

@@ -10,8 +10,21 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde_json::{Value, json};
 use zookeepr_testkit::skip_without;
 
-use super::super::super::harness::Harness;
+use super::super::super::harness::{Hook, Mark};
 use super::text;
+
+fn hooked(key: &'static str, hook: Hook) -> Mark {
+    Mark {
+        key,
+        name: key,
+        hook: Some((hook, |_| None)),
+        skill: zookeepr_proto::skill::SkillTarget::Agents,
+    }
+}
+
+fn extension(key: &'static str) -> Mark {
+    hooked(key, Hook::Extension)
+}
 
 /// Loads the extension, then raises the events of `CALLS`; prints the events it subscribed to.
 const DRIVER: &str = r#"
@@ -115,15 +128,15 @@ impl Rig {
 
     /// Runs `harness`'s copy with the terminal's variables and `extra`: the events it subscribed to and the argument
     /// lists `zookeepr` got, sorted (the runs overlap).
-    fn run(&self, harness: Harness, extra: &[(&str, &str)], calls: &Value) -> (Value, Vec<Value>) {
+    fn run(&self, harness: &Mark, extra: &[(&str, &str)], calls: &Value) -> (Value, Vec<Value>) {
         let calls = calls.to_string();
         let env = [&[("CALLS", calls.as_str())], extra].concat();
         self.drive("driver.mjs", harness, &env)
     }
 
     /// What `driver` printed for `harness`'s copy, and the reports.
-    fn drive(&self, driver: &str, harness: Harness, env: &[(&str, &str)]) -> (Value, Vec<Value>) {
-        let asset = self.root.join(format!("{}.mjs", harness.key()));
+    fn drive(&self, driver: &str, harness: &Mark, env: &[(&str, &str)]) -> (Value, Vec<Value>) {
+        let asset = self.root.join(format!("{}.mjs", harness.key));
         fs::write(&asset, text(harness)).unwrap();
         let log = self.root.join("log");
         let _ = fs::remove_file(&log);
@@ -171,7 +184,7 @@ fn the_extension_reports_the_session_the_user_runs() {
         ["agent_start", {}, "tui", false, null, ""],
         ["session_switch", {}, "tui", false, file, "switched"],
     ]);
-    let (events, reports) = rig.run(Harness::Pi, &[], &calls);
+    let (events, reports) = rig.run(&extension("pi"), &[], &calls);
     assert_eq!(events, json!(["agent_start", "session_start"]));
     assert_eq!(
         reports,
@@ -194,7 +207,7 @@ fn the_extension_reports_the_session_the_user_runs() {
         ["session_switch", {"reason": "new"}, "", true, file, "abc"],
         ["agent_start", {}, "tui", false, file, "nested"],
     ]);
-    let (events, reports) = rig.run(Harness::Omp, &[], &calls);
+    let (events, reports) = rig.run(&extension("omp"), &[], &calls);
     assert_eq!(events, json!(["agent_start", "session_start", "session_switch"]));
     assert_eq!(
         reports,
@@ -212,8 +225,11 @@ fn the_extension_reports_the_session_the_user_runs() {
 
     // An omp started from another omp's shell, and a shell outside zookeepr, subscribe to nothing.
     let none = (json!([]), Vec::new());
-    assert_eq!(rig.run(Harness::Omp, &[("OMPCODE", "1")], &json!([])), none);
-    assert_eq!(rig.run(Harness::Pi, &[("ZOOKEEPR_TERMINAL_ID", "")], &json!([])), none);
+    assert_eq!(rig.run(&extension("omp"), &[("OMPCODE", "1")], &json!([])), none);
+    assert_eq!(
+        rig.run(&extension("pi"), &[("ZOOKEEPR_TERMINAL_ID", "")], &json!([])),
+        none
+    );
 }
 
 #[test]
@@ -242,7 +258,7 @@ fn the_plugin_reports_the_session_on_the_screen_and_the_status_version_1_does_no
             ("SCREENS", &screens),
             ("ZOOKEEPR_TERMINAL_ID", terminal),
         ];
-        rig.drive("plugin.mjs", Harness::OpenCode, &env)
+        rig.drive("plugin.mjs", &hooked("opencode", Hook::TuiPlugin), &env)
     };
     let told = |id: &str| json!(["report-session", "opencode", "--id", id]);
     let status = |status: &str| format!("\u{1b}]7501;state={status}\u{1b}\\");

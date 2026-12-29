@@ -2,7 +2,7 @@
 //! (`docs/spikes/f-ssh.md` section 1). Pure; `ssh_deploy.rs` moves the bytes.
 //!
 //! One `ssh` runs `assets/ssh-connect.sh`: it answers `ready` or `missing`, takes the program in the second case, and
-//! becomes the bridge. The app sends nothing before the answer to the step before, so nothing on the server can read
+//! becomes the bridge. Where zookeepr never was it answers `new` first, and writes nothing before [`AGREED`]. The app sends nothing before the answer to the step before, so nothing on the server can read
 //! ahead into what is meant for the next step.
 
 use std::time::Duration;
@@ -16,6 +16,9 @@ use super::status::sanitize_msg;
 
 /// The script (`assets/ssh-connect.sh`); [`script`] puts its settings in front.
 pub const SCRIPT: &str = include_str!("../../assets/ssh-connect.sh");
+
+/// What the script waits for after [`Answer::New`].
+pub const AGREED: &[u8] = b"yes\n";
 
 /// How long nothing may happen before a connection is given up.
 const QUIET: Duration = Duration::from_secs(45);
@@ -33,6 +36,8 @@ const NOISE_KEPT: usize = 2 << 10;
 pub fn patience(stage: Stage, asking: bool) -> Option<Duration> {
     match stage {
         Stage::Connecting if asking => None,
+        // The user reads the question.
+        Stage::Asking => None,
         Stage::Connecting | Stage::Installing | Stage::Starting => Some(QUIET),
         Stage::Checking => Some(CHECKING),
         Stage::Connected => None,
@@ -73,9 +78,6 @@ pub struct Run<'a> {
     pub crc: u32,
     pub rank: u64,
     pub isolated: bool,
-    /// The app was connected there before, and nobody has just asked for this connection: zookeepr that is gone from
-    /// there stays gone ([`Answer::Gone`]).
-    pub known: bool,
     /// [`super::deploy::FORWARDED_FLAGS`] that are on.
     pub flags: &'a [&'a str],
 }
@@ -83,7 +85,7 @@ pub struct Run<'a> {
 /// What goes to the server first: the script with its settings in front.
 pub fn script(run: &Run<'_>) -> String {
     let flags: Vec<String> = run.flags.iter().map(|flag| format!("{flag}=1")).collect();
-    let settings: [(&str, &str); 10] = [
+    let settings: [(&str, &str); 9] = [
         ("id", run.id),
         ("root", run.root),
         ("key", &run.bundle.key),
@@ -93,7 +95,6 @@ pub fn script(run: &Run<'_>) -> String {
         ("crc", &run.crc.to_string()),
         ("isolated", if run.isolated { "1" } else { "0" }),
         ("flags", &flags.join(" ")),
-        ("known", if run.known { "1" } else { "0" }),
     ];
     let mut text = String::with_capacity(SCRIPT.len() + 512);
     for (name, value) in settings {
@@ -140,8 +141,8 @@ pub enum Answer {
     CannotRun { root: String },
     /// `Linux aarch64`.
     Unsupported(String),
-    /// [`Run::known`], and zookeepr is not there any more.
-    Gone,
+    /// zookeepr is not set up there: the script waits for [`AGREED`].
+    New,
     /// Nothing this build knows.
     Unknown(String),
 }
@@ -214,7 +215,7 @@ fn answer(line: &str) -> Answer {
         ("installed", Some((key, root))) => Answer::Installed { key, root },
         ("administrator", _) => Answer::Administrator,
         ("missing", _) => Answer::Missing,
-        ("gone", _) => Answer::Gone,
+        ("new", _) => Answer::New,
         ("damaged", _) => Answer::Damaged { bytes: rest.to_owned() },
         ("cannot-run", _) => Answer::CannotRun { root: rest.to_owned() },
         ("unsupported", _) => Answer::Unsupported(sanitize_msg(rest)),
@@ -225,6 +226,8 @@ fn answer(line: &str) -> Answer {
 /// What follows an answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
+    /// Ask whether zookeepr may be put there.
+    Ask,
     /// Send the program.
     Send,
     /// The next bytes are the protocol's; `key` is the program that runs.
@@ -243,7 +246,7 @@ pub fn next(sent: bool, answer: Answer, bytes: u64) -> Step {
         Answer::Installed { key, root } if sent => Step::Bridge { key, root },
         Answer::Missing if !sent => Step::Send,
         Answer::Unsupported(system) => Step::End(End::Unsupported(system)),
-        Answer::Gone if !sent => Step::End(End::Gone),
+        Answer::New if !sent => Step::Ask,
         Answer::Damaged { bytes: got } => failed(format!("The copy arrived damaged ({got} of {bytes} bytes).")),
         Answer::CannotRun { root } if root.starts_with('/') => {
             failed(format!("The server runs no programs from {root}."))
@@ -355,13 +358,12 @@ mod tests {
             crc: 7,
             rank: 9,
             isolated: true,
-            known: true,
             flags: &["ZOOKEEPR_ALLOW_REAL_HOME", "ZOOKEEPR_ALLOW_NETWORK"],
         };
         let text = script(&run);
         let expected = format!(
             "id='n1'\nroot='.zookeepr-home/01234567'\nkey='0.1.0-af6482d3'\nrank='9'\nbytes='11'\nsha256='{}'\n\
-             crc='7'\nisolated='1'\nflags='ZOOKEEPR_ALLOW_REAL_HOME=1 ZOOKEEPR_ALLOW_NETWORK=1'\nknown='1'\n",
+             crc='7'\nisolated='1'\nflags='ZOOKEEPR_ALLOW_REAL_HOME=1 ZOOKEEPR_ALLOW_NETWORK=1'\n",
             "ab".repeat(32)
         );
         assert_eq!(text.strip_suffix(SCRIPT), Some(expected.as_str()));
@@ -432,7 +434,7 @@ mod tests {
         }
         assert_eq!(answer("administrator"), Answer::Administrator);
         assert_eq!(answer("missing"), Answer::Missing);
-        assert_eq!(answer("gone"), Answer::Gone);
+        assert_eq!(answer("new"), Answer::New);
         assert_eq!(answer("damaged 3"), Answer::Damaged { bytes: "3".into() });
         assert_eq!(answer("cannot-run /a b"), Answer::CannotRun { root: "/a b".into() });
         assert_eq!(
@@ -457,13 +459,13 @@ mod tests {
         assert_eq!(next(false, ready(), 5), bridge);
         assert_eq!(next(false, Answer::Missing, 5), Step::Send);
         assert_eq!(next(true, installed(), 5), bridge);
-        assert_eq!(next(false, Answer::Gone, 5), Step::End(End::Gone));
+        assert_eq!(next(false, Answer::New, 5), Step::Ask);
         // Out of order: the server does not run our script.
         for (sent, answer) in [
             (true, ready()),
             (true, Answer::Missing),
             (false, installed()),
-            (true, Answer::Gone),
+            (true, Answer::New),
             (false, Answer::Unknown("x".into())),
         ] {
             assert!(

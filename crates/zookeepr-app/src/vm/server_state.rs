@@ -17,7 +17,7 @@ use super::server_words;
 /// `copy.server_connecting`.
 const CONNECTING: &str = "Connecting to {name}";
 /// `copy.server_installing`: in the panel, which has the server's name above.
-const INSTALLING: &str = "Installing zookeepr, {percent} %";
+const INSTALLING: &str = "Setting up, {percent} %";
 /// `copy.server_away`: no answer, no address, nobody listens; then a connection that ended.
 const AWAY: &str = "{name} does not answer. zookeepr keeps trying.";
 const NOT_FOUND: &str = "{name} was not found on the network. zookeepr keeps trying.";
@@ -39,8 +39,8 @@ const LATER: &str =
     "What is open on {name} now still ends when you disconnect. What you start from now on keeps running.";
 /// `copy.server_stopped`: from another app.
 const STOPPED: &str = "All terminals on {name} were stopped outside this window.";
-/// `copy.server_gone_action`; its text is [`server_words::failure`]'s.
-const INSTALL_AGAIN: &str = "Install again";
+/// `copy.server_set_up_action`: where zookeepr is not; the texts are [`server_words::failure`]'s. The question follows.
+const SET_UP: &str = "Set up…";
 /// `copy.server_actions`.
 const TRY_NOW: &str = "Try now";
 const TRY_AGAIN: &str = "Try again";
@@ -180,6 +180,7 @@ pub fn banner(link: &Link<'_>) -> Option<ServerBanner> {
         End::Failed(_) => ("server_failed", failed(server, end)),
         End::NotInstalled(_) => ("server_not_installed", failed(server, end)),
         End::NewerCore => ("server_newer", failed(server, end)),
+        End::NotSetUp => ("server_not_set_up", (server_words::failure(server, end), SET_UP)),
         End::Gone => return Some(gone_banner(server)),
     };
     Some(ServerBanner {
@@ -194,7 +195,7 @@ pub fn gone_banner(server: &Server) -> ServerBanner {
     ServerBanner {
         key: "server_gone",
         text: server_words::failure(server, &End::Gone),
-        actions: vec![(INSTALL_AGAIN, Act::Connect)],
+        actions: vec![(SET_UP, Act::Connect)],
     }
 }
 
@@ -322,8 +323,9 @@ mod tests {
         }
     }
 
-    fn every_end() -> [End; 15] {
+    fn every_end() -> [End; 16] {
         [
+            End::NotSetUp,
             End::SignIn,
             End::UnknownHost,
             End::StrictHost,
@@ -446,7 +448,7 @@ mod tests {
         );
         assert_eq!(action(EnvState::Connected, false), None);
         let installing = panel_notice("box", EnvState::Starting, Some(7), false).expect("a line");
-        assert_eq!(installing.text, "Installing zookeepr, 7 %");
+        assert_eq!(installing.text, "Setting up, 7 %");
     }
 
     /// AC-SSH-54: what becomes of the agents is told while nobody can see them.
@@ -481,7 +483,11 @@ mod tests {
             ("server_waits", list(&[SIGN_IN, UNKNOWN])),
             ("server_stopped", toml::Value::from(STOPPED)),
             ("server_gone", toml::Value::from(gone_banner(&any).text)),
-            ("server_gone_action", toml::Value::from(INSTALL_AGAIN)),
+            ("server_set_up_action", toml::Value::from(SET_UP)),
+            (
+                "server_not_set_up",
+                toml::Value::from(server_words::failure(&any, &End::NotSetUp)),
+            ),
             ("server_changed", toml::Value::from(CHANGED)),
             ("server_return", toml::Value::from(RETURN)),
             ("server_logout", list(&[ENDS, CHANGING, NOT_ALLOWED, CANNOT, LATER])),

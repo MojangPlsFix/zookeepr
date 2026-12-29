@@ -4,6 +4,11 @@
 //! environment's [`Record`], and only what it says is set up follows the running build at the core's start. Harnesses
 //! that read the same skill root (all but Claude Code) share its file: it goes with the last of them. Pure: [`sys`]
 //! reads and writes.
+//!
+//! Of a harness zookeepr no longer supports ([`harness::retired`]) the start takes the hook out by itself: nothing listens
+//! to it any more. The skill still works for whoever runs that program in a shell, so it stays until a Remove or the
+//! uninstall. The record keeps what the user chose, so that the release before brings the hook back; a row
+//! ([`left_rows`]) says all this until the user removes the rest.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +18,7 @@ use zookeepr_proto::setup::{Answer, SetupAction, SetupOutcome, SetupRow, SetupSt
 use zookeepr_proto::skill::{SkillState, SkillTarget};
 use zookeepr_proto::statefile::{Schema, StateFile};
 
-use super::harness::{self, Harness};
+use super::harness::{self, Harness, Mark};
 use crate::skill::Op as SkillOp;
 
 pub mod sys;
@@ -26,6 +31,10 @@ const MISSING_SKILL: &str = "It cannot use zookeepr commands yet.";
 const MISSING_HOOK: &str = "It does not come back after a restart yet.";
 const EDITED: &str = "Your edited skill stays as it is.";
 const KEPT: &str = "Another zookeepr on this system still uses it.";
+/// Behind [`harness::no_longer`], on the row of such a harness: what is gone, and what a Remove still takes.
+const TAKEN_OUT: &str = "It took its session hook out.";
+const SKILL_LEFT: &str = "It took its session hook out; the skill is still there.";
+const HOOK_LEFT: &str = "Its session hook is still there.";
 
 /// How the user answered the first offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,8 +91,8 @@ pub fn skill_key(target: SkillTarget) -> &'static str {
 }
 
 impl Record {
-    fn chosen(&self, harness: Harness) -> Option<bool> {
-        self.harnesses.get(harness.key()).copied()
+    fn chosen(&self, key: &str) -> Option<bool> {
+        self.harnesses.get(key).copied()
     }
 
     fn offered_to(&mut self, found: &[Harness]) {
@@ -105,10 +114,10 @@ impl Record {
     }
 
     /// The user removes the setup of `harness`; `skill_goes`: no other harness still needs its skill root.
-    pub fn remove(&mut self, harness: Harness, skill_goes: bool) {
-        self.harnesses.insert(harness.key().to_owned(), false);
+    pub fn remove(&mut self, harness: &Mark, skill_goes: bool) {
+        self.harnesses.insert(harness.key.to_owned(), false);
         if skill_goes {
-            self.skills.insert(skill_key(harness.spec().skill).to_owned(), false);
+            self.skills.insert(skill_key(harness.skill).to_owned(), false);
         }
     }
 
@@ -148,7 +157,14 @@ impl Record {
         found
             .iter()
             .copied()
-            .filter(|harness| self.chosen(*harness) == Some(true))
+            .filter(|harness| self.chosen(harness.key()) == Some(true))
+            .collect()
+    }
+
+    /// The harnesses the user set up that zookeepr no longer supports: their hooks go at the core's start.
+    pub fn retired(&self) -> Vec<Mark> {
+        harness::retired()
+            .filter(|mark| self.chosen(mark.key) == Some(true))
             .collect()
     }
 
@@ -165,7 +181,7 @@ impl Record {
     fn offers(&self, harness: Harness, action: Option<SetupAction>) -> bool {
         self.answer != Some(Answered::NotNow)
             && incomplete(action)
-            && self.chosen(harness).is_none()
+            && self.chosen(harness.key()).is_none()
             && !self.offered.iter().any(|key| key == harness.key())
     }
 
@@ -211,7 +227,7 @@ pub struct Facts {
 
 /// Whether `facts`'s harness is set up, so it needs its skill root: the user set it up, or an earlier build did.
 fn set_up(record: &Record, facts: &Facts) -> bool {
-    match record.chosen(facts.harness) {
+    match record.chosen(facts.harness.key()) {
         Some(chosen) => chosen,
         None => {
             facts.hook.present()
@@ -221,22 +237,23 @@ fn set_up(record: &Record, facts: &Facts) -> bool {
 }
 
 /// Whether another harness that is set up reads `harness`'s skill root: one of `all`, the harnesses found, or one the
-/// user set up that is not on the `PATH` right now.
-pub fn skill_shared(record: &Record, all: &[Facts], harness: Harness) -> bool {
-    harness::ALL
-        .into_iter()
-        .filter(|other| *other != harness && other.spec().skill == harness.spec().skill)
-        .any(|other| match all.iter().find(|facts| facts.harness == other) {
-            Some(facts) => set_up(record, facts),
-            None => record.chosen(other) == Some(true),
-        })
+/// user set up that is not on the `PATH` right now, or no longer supported.
+pub fn skill_shared(record: &Record, all: &[Facts], harness: &Mark) -> bool {
+    harness::marks()
+        .filter(|other| other != harness && other.skill == harness.skill)
+        .any(
+            |other| match all.iter().find(|facts| facts.harness.key() == other.key) {
+                Some(facts) => set_up(record, facts),
+                None => record.chosen(other.key) == Some(true),
+            },
+        )
 }
 
 /// The status, action and note of `facts`, one of `all` the harnesses found.
 fn view(record: &Record, all: &[Facts], facts: &Facts) -> (SetupState, Option<SetupAction>, Option<&'static str>) {
     use SetupAction::{Install, Remove, Update};
-    let chosen = record.chosen(facts.harness);
-    let shared = skill_shared(record, all, facts.harness);
+    let chosen = record.chosen(facts.harness.key());
+    let shared = skill_shared(record, all, &facts.harness.mark());
     let left = chosen == Some(false) && facts.kept && facts.hook.present();
     let hook = if left { &HookPart::Missing } else { &facts.hook };
     if let HookPart::Failed { ours, .. } = hook {
@@ -273,8 +290,59 @@ fn view(record: &Record, all: &[Facts], facts: &Facts) -> (SetupState, Option<Se
     }
 }
 
-/// The rows of `all`; `failed` is what an install or removal just could not do, and why.
-pub fn rows(record: &Record, all: &[Facts], failed: &[(Harness, String)]) -> Vec<SetupRow> {
+/// What a harness that zookeepr no longer supports still has on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Left {
+    pub harness: Mark,
+    /// The file our hook is still in.
+    pub hook: Option<PathBuf>,
+    /// Another live instance keeps the hook there.
+    pub kept: bool,
+    /// Its skill is there, and no harness that is set up reads it.
+    pub skill: bool,
+}
+
+/// The rows of `left`: of each harness the user set up, whose hook is still there or whose removal just failed. Its one
+/// action is Remove, which takes the rest out and ends the row.
+pub fn left_rows(record: &Record, left: &[Left], failed: &[(&'static str, String)]) -> Vec<SetupRow> {
+    left.iter()
+        .filter_map(|left| {
+            let key = left.harness.key;
+            let why = failed
+                .iter()
+                .find(|(failed, _)| *failed == key)
+                .map(|(_, why)| why.as_str());
+            let mine = left.hook.is_some() && !left.kept;
+            if !mine && why.is_none() && record.chosen(key) != Some(true) {
+                return None;
+            }
+            let (state, rest) = match why {
+                Some(why) => (SetupState::Failed, why),
+                None if mine => (SetupState::Installed, HOOK_LEFT),
+                None if left.kept => (SetupState::NotInstalled, KEPT),
+                None if left.skill => (SetupState::Installed, SKILL_LEFT),
+                None => (SetupState::NotInstalled, TAKEN_OUT),
+            };
+            Some(SetupRow {
+                harness: key.to_owned(),
+                name: left.harness.name.to_owned(),
+                state,
+                action: Some(SetupAction::Remove),
+                note: Some(format!("{}. {rest}", harness::no_longer(key))),
+                paths: left
+                    .hook
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect(),
+                outcome: None,
+                offer: false,
+            })
+        })
+        .collect()
+}
+
+/// The rows of `all`; `failed` is what an install or removal just could not do, by the harness's key, and why.
+pub fn rows(record: &Record, all: &[Facts], failed: &[(&'static str, String)]) -> Vec<SetupRow> {
     all.iter()
         .map(|facts| {
             let (mut state, action, note) = view(record, all, facts);
@@ -282,7 +350,7 @@ pub fn rows(record: &Record, all: &[Facts], failed: &[(Harness, String)]) -> Vec
             if let HookPart::Failed { why, .. } = &facts.hook {
                 note = Some(why.clone());
             }
-            if let Some((_, why)) = failed.iter().find(|(harness, _)| *harness == facts.harness) {
+            if let Some((_, why)) = failed.iter().find(|(key, _)| *key == facts.harness.key()) {
                 (state, note) = (SetupState::Failed, Some(why.clone()));
             }
             SetupRow {
@@ -327,14 +395,15 @@ pub fn to_record(rows: &[SetupRow], only: Option<&[Harness]>) -> Vec<Harness> {
         .collect()
 }
 
-/// `after`, the rows an install of `only` left, each with what it did for the harness if `before` was not complete.
+/// `after`, the rows an install of `only` left, each with what it did for the harness if its row in `before` was not
+/// complete.
 pub fn with_outcomes(mut after: Vec<SetupRow>, before: &[SetupRow], only: Option<&[Harness]>) -> Vec<SetupRow> {
     for row in &mut after {
         let asked = only.is_none_or(|only| only.iter().any(|only| only.key() == row.harness));
-        let complete = before
+        let incomplete = before
             .iter()
-            .any(|old| old.harness == row.harness && old.state == SetupState::Installed);
-        if asked && !complete {
+            .any(|old| old.harness == row.harness && old.state != SetupState::Installed);
+        if asked && incomplete {
             row.outcome = Some(match row.state {
                 SetupState::Installed => SetupOutcome::Done,
                 SetupState::Modified => SetupOutcome::Modified,

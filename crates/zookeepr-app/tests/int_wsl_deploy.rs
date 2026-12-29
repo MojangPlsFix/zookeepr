@@ -250,8 +250,16 @@ fn fresh_empty_home() {
     let home = t.home();
     let root = format!("{home}/{ROOT}");
     assert_eq!(check(&d, &b), (Status::Missing, root.clone()));
+    // AC-RAIL-29: whether it has to be asked about is told without writing.
+    assert_eq!(d.is_there(), Some(false));
+    assert_eq!(
+        t.sh("ls -A | grep -c '^\\.local$' || true"),
+        "0",
+        "looking left something"
+    );
 
-    let out = d.ensure().expect("deploy");
+    let out = d.ensure(|| {}).expect("deploy");
+    assert_eq!(d.is_there(), Some(true));
     assert_eq!(
         (out.root.as_str(), out.key.as_str(), out.deployed),
         (root.as_str(), b.key.as_str(), true)
@@ -292,9 +300,9 @@ fn second_start_no_redeploy() {
     let t = target!("second");
     let file = t.bundle(&bundle_bytes());
     let d = t.deploy(ROOT, &file);
-    assert!(d.ensure().expect("first start").deployed);
+    assert!(d.ensure(|| {}).expect("first start").deployed);
     let before = t.sh(&format!("stat -c %Y.%i {}/core/*/zookeepr", q(ROOT)));
-    let again = d.ensure().expect("second start");
+    let again = d.ensure(|| {}).expect("second start");
     assert!(!again.deployed, "no deploy call on the second start");
     assert_eq!(
         t.sh(&format!("stat -c %Y.%i {}/core/*/zookeepr", q(ROOT))),
@@ -310,7 +318,7 @@ fn link_reconciled_without_redeploy() {
     let t = target!("link");
     let file = t.bundle(&bundle_bytes());
     let d = t.deploy(ROOT, &file);
-    let first = d.ensure().expect("deploy");
+    let first = d.ensure(|| {}).expect("deploy");
     let bin = deploy::binary(&first.root, &first.key);
     let link = q(&format!("{}/bin/zookeepr", first.root));
     for (case, break_it) in [
@@ -326,7 +334,7 @@ fn link_reconciled_without_redeploy() {
         ("elsewhere", format!("ln -sfn /bin/true {link}")),
     ] {
         t.sh(&break_it);
-        let again = d.ensure().unwrap_or_else(|e| panic!("{case}: {e}"));
+        let again = d.ensure(|| {}).unwrap_or_else(|e| panic!("{case}: {e}"));
         assert!(!again.deployed, "{case}: no binary bytes piped");
         assert_eq!(t.sh(&format!("readlink {link}")), bin, "{case}");
     }
@@ -338,14 +346,14 @@ fn a_command_that_is_no_link_of_ours_stays() {
     let t = target!("own");
     let file = t.bundle(&bundle_bytes());
     let d = t.deploy(ROOT, &file);
-    let first = d.ensure().expect("deploy");
+    let first = d.ensure(|| {}).expect("deploy");
     let command = q(&format!("{}/bin/zookeepr", first.root));
     let manifest = q(&format!("{}/.install-manifest", first.root));
     t.sh(&format!("rm {command}; echo mine > {command}"));
-    d.ensure().expect("a file stays");
+    d.ensure(|| {}).expect("a file stays");
     assert_eq!(t.sh(&format!("cat {command}")), "mine");
     t.sh(&format!("touch {manifest}; ln -sfn /bin/true {command}"));
-    d.ensure().expect("beside a manifest");
+    d.ensure(|| {}).expect("beside a manifest");
     assert_eq!(t.sh(&format!("readlink {command}")), "/bin/true");
 }
 
@@ -355,10 +363,10 @@ fn every_terminal_finds_the_command() {
     let t = target!("command");
     let file = t.bundle(&bundle_bytes());
     let d = t.deploy(ROOT, &file);
-    let first = d.ensure().expect("deploy");
+    let first = d.ensure(|| {}).expect("deploy");
     let ours = format!("{}/bin/zookeepr", first.root);
     let command = ".local/bin/zookeepr";
-    let again = || assert!(!d.ensure().expect("connect again").deployed);
+    let again = || assert!(!d.ensure(|| {}).expect("connect again").deployed);
     let leads = || t.sh(&format!("readlink {command} || true"));
 
     assert_eq!(leads(), ours);
@@ -387,7 +395,7 @@ fn every_terminal_finds_the_command() {
     again();
     assert_eq!(leads(), "", "beside an installation");
     let isolated = t.deploy(".zookeepr-home/1ff21a4b", &file);
-    assert!(isolated.ensure().expect("an isolated instance").deployed);
+    assert!(isolated.ensure(|| {}).expect("an isolated instance").deployed);
     assert_eq!(leads(), "", "an isolated instance");
 
     // It cannot be made: the distro is connected all the same.
@@ -407,7 +415,7 @@ fn corrupt_existing_binary_replaced() {
     let file = t.bundle(&bundle_bytes());
     let d = t.deploy(ROOT, &file);
     let b = wsl_deploy::bundle(&file).expect("hash");
-    let first = d.ensure().expect("deploy");
+    let first = d.ensure(|| {}).expect("deploy");
     let bin = q(&deploy::binary(&first.root, &first.key));
     for (case, corrupt) in [
         ("0 bytes", format!(": > {bin}")),
@@ -420,7 +428,7 @@ fn corrupt_existing_binary_replaced() {
     ] {
         t.sh(&format!("{corrupt}; chmod 755 {bin}"));
         assert_eq!(check(&d, &b).0, Status::Corrupt, "{case}");
-        let again = d.ensure().unwrap_or_else(|e| panic!("{case}: {e}"));
+        let again = d.ensure(|| {}).unwrap_or_else(|e| panic!("{case}: {e}"));
         assert!(again.deployed, "{case}: redeployed");
         assert_eq!(
             published(&t, &first.root, &first.key),
@@ -456,7 +464,7 @@ fn truncated_pipe_publishes_nothing() {
     t.sh(&format!(
         "touch -d '11 minutes ago' {dir}/.z.stale && touch {dir}/.z.fresh"
     ));
-    let out = d.ensure().expect("the next run deploys");
+    let out = d.ensure(|| {}).expect("the next run deploys");
     assert!(out.deployed);
     assert_eq!(
         published(&t, &root, &b.key),
@@ -507,7 +515,7 @@ fn killed_pipe_publishes_nothing() {
         "0",
     );
     assert_nothing_published(&t, &root, &b.key);
-    assert!(d.ensure().expect("the next run deploys").deployed);
+    assert!(d.ensure(|| {}).expect("the next run deploys").deployed);
     assert_eq!(
         published(&t, &root, &b.key),
         format!("755 {} {}", b.sha256, deploy::binary(&root, &b.key))
@@ -547,7 +555,7 @@ fn isolated_instance_roots() {
     );
     assert_ne!(a, b);
     for root in [&a, &b] {
-        let out = t.deploy(root, &file).ensure().expect("deploy");
+        let out = t.deploy(root, &file).ensure(|| {}).expect("deploy");
         assert_eq!(out.root, format!("{home}/{root}"));
         assert_eq!(
             t.sh(&format!("readlink {}", q(&format!("{root}/bin/zookeepr")))),
@@ -610,7 +618,7 @@ fn readonly_home_fails_clean() {
     let file = t.bundle(&bundle_bytes());
     let d = t.deploy(ROOT, &file);
     t.sh("mkdir -p .local/share && chmod 0555 .local/share");
-    let err = d.ensure().expect_err("a read-only home cannot deploy");
+    let err = d.ensure(|| {}).expect_err("a read-only home cannot deploy");
     assert!(err.starts_with("deploy[test] deploy failed: "), "{err}");
     assert_eq!(t.sh("ls -A .local/share | wc -l"), "0");
     t.sh("chmod 0755 .local/share");

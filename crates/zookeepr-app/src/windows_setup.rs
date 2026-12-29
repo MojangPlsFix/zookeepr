@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use crate::vm::windows_setup::{elevated, public_key, text};
 use crate::wsl_deploy;
 
-/// What the dialog that adds a server does for a Windows PC; a test names a stand-in, since the second changes the computer.
+/// What the settings page does to prepare a Windows PC; a test names a stand-in, since the second changes the computer.
 #[derive(Clone, Copy)]
 pub struct Setup {
     pub text: fn() -> (String, bool),

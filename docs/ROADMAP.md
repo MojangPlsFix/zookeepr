@@ -850,6 +850,15 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
   - Logs with their colours instead of the escape codes.
   - GIFs that move.
 - [x] **A distro is added by the user** (user, 2026-12-29, "so we don't just install ourselves like a worm without askin"): a new installation shows this computer and `+`; DECISIONS "A distro is added by the user".
+- [ ] **Small things others have** (user, 2026-12-29): he chose 44 of 148 from the features of 19 apps that zookeepr lacks. In five parts:
+  - **Terminal:** bold, clear all, back to the newest line, a scrollbar to drag, smooth scrolling, copy on select (off at first), double-click for a path, three clicks for a command's output, "Copied", no line breaks from
+    the edge, `Ctrl`+click on a file name, a menu on links.
+  - **Tabs:** more in their menu, move to a worktree, open beside the current one, a picture on hover (if it costs little), signs for running, worked, failed and new output; own variables (global, project, worktree), completion of `zookeepr`.
+  - **Panel:** done inside a folded project, an agent's last message, lines per worktree, next agent that needs him, all read, last used first in the palette, a project's name that stays, F11, drag into order, undo, copy path and branch.
+    Back and forward only after he saw pictures ("depends on the ui/ux design").
+  - **Files:** search with the selection, in files and changes, last opened first, `main.rs:42`, fold and tick files, drag a file into the terminal.
+  - **Notifications and agents:** a command ended, which ones come, a sound that he chooses from several, the number on the taskbar, restart an agent with its conversation.
+  Not wanted: more doors to other programs, and what the agents do themselves. The mouse pointer hides while typing already.
 - [ ] **The web app** for the browser and the phone: `spikes/w-web.md`, DECISIONS "User direction (2026-12-21)" with what was
   added on 2026-12-25 (SolidJS, QR code, no cloud).
   With the four rules of [Pi roam and Herdr](research/ideas-pi-roam.md): reconnect at once, an answer counts once, the device's key out of reach of

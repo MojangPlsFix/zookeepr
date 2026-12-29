@@ -1,5 +1,5 @@
 //! The dialog that adds a server (AC-SSH-40, AC-SSH-44), in the dress of the Edit modal: the address with
-//! the hosts of `~/.ssh/config` below it, above it what adding writes there, the name, one line that explains, tells how the connection comes about or why it
+//! the hosts of `~/.ssh/config` below it, the name, one line that explains, tells how the connection comes about or why it
 //! failed, and the buttons. What a key or click does is decided in `vm/server_dialog.rs`; the root does it
 //! ([`ServerEvent`]).
 
@@ -19,9 +19,7 @@ use crate::ui::{
     theme,
 };
 use crate::vm::keymap::{Chord, Key};
-use crate::vm::server_dialog::{
-    ADD_TITLE, ADDRESS, ADDRESS_PLACEHOLDER, DialogKey, NAME, Outcome, PUTS, ServerDialog, Stop,
-};
+use crate::vm::server_dialog::{ADD_TITLE, ADDRESS, ADDRESS_PLACEHOLDER, DialogKey, NAME, Outcome, ServerDialog, Stop};
 
 // The Edit modal's sizes (`metrics.modal.*`).
 const WIDTH: f32 = 420.0;
@@ -48,10 +46,6 @@ pub enum ServerEvent {
     Done,
     /// Save what the fields hold.
     Submit,
-    /// Copy what prepares another Windows PC.
-    SetupCopy,
-    /// Prepare this PC, once Windows asked.
-    SetupHere,
 }
 
 /// The key of the dialog that `chord` is.
@@ -153,7 +147,7 @@ impl ServerDialogView {
         match self.dialog.focus() {
             Stop::Address => self.address.focus_handle(cx),
             Stop::Name => self.name.focus_handle(cx),
-            Stop::SetupCopy | Stop::SetupHere | Stop::Cancel | Stop::Primary => self.focus.clone(),
+            Stop::Cancel | Stop::Primary => self.focus.clone(),
         }
     }
 
@@ -180,8 +174,6 @@ impl ServerDialogView {
             Outcome::Cancel => cx.emit(ServerEvent::Cancel),
             Outcome::Done => cx.emit(ServerEvent::Done),
             Outcome::Submit => cx.emit(ServerEvent::Submit),
-            Outcome::SetupCopy => cx.emit(ServerEvent::SetupCopy),
-            Outcome::SetupHere => cx.emit(ServerEvent::SetupHere),
             Outcome::Fill(text) => self.address.update(cx, |input, cx| input.set_text(&text, window, cx)),
         }
         self.sync_focus(window, cx);
@@ -302,28 +294,6 @@ impl ServerDialogView {
         Some(gpui::deferred(ui_id(list, "server.hosts")).into_any_element())
     }
 
-    /// A quiet line that prepares a Windows PC.
-    fn setup(&self, stop: Stop, label: &'static str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let id = if stop == Stop::SetupCopy {
-            "server.setup:copy"
-        } else {
-            "server.setup:here"
-        };
-        let focused = self.dialog.focus() == stop && self.focus.is_focused(window);
-        let line = small(label, if focused { theme::FG_STRONG } else { theme::MUTED })
-            .id(id)
-            .role(Role::Button)
-            .aria_label(label)
-            .underline()
-            .hover(|s| s.text_color(theme::FG_STRONG))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dialog.set_focus(stop);
-                let outcome = this.dialog.handle(DialogKey::Enter);
-                this.after(outcome, window, cx);
-            }));
-        ui_focus_id(line, id, focused)
-    }
-
     fn button(&self, stop: Stop, label: &'static str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let primary = stop == Stop::Primary;
         let id = if primary {
@@ -398,14 +368,6 @@ impl Render for ServerDialogView {
             .relative()
             .child(self.field(Stop::Address, window, cx))
             .children(self.hosts(window, cx));
-        let setups = self.dialog.setups();
-        let setups = (!setups.is_empty()).then(|| {
-            let lines: Vec<_> = setups
-                .iter()
-                .map(|&(stop, label)| self.setup(stop, label, window, cx).into_any_element())
-                .collect();
-            div().flex_none().mt(px(GAP)).flex().gap(px(PADDING)).children(lines)
-        });
         let buttons = div()
             .flex_none()
             .mt(px(BUTTONS_MARGIN_TOP))
@@ -441,11 +403,9 @@ impl Render for ServerDialogView {
             .text_color(theme::FG)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(heading)
-            .child(div().mt(px(GAP)).child(ui_id(small(PUTS, theme::MUTED), "server.puts")))
             .child(div().mt(px(FIELDS_GAP)).child(address))
             .child(div().mt(px(FIELDS_GAP)).child(self.field(Stop::Name, window, cx)))
             .child(div().mt(px(LINE_MARGIN_TOP)).min_h(px(LINES_MIN)).child(line))
-            .children(setups)
             .child(buttons)
             .hairline_frame(theme::LINE_STRONG, window);
         let modal = self.slides.place(modal, cx);

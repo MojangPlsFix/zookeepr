@@ -14,6 +14,8 @@
 
 use std::{collections::BTreeMap, fmt};
 
+use crate::vm::tabs::{self, AGENTS, around};
+
 /// A key without modifiers. Letters are stored lowercase; `Shift` is a separate flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Key {
@@ -242,17 +244,18 @@ pub const ALLOWED_CHORDS: &str = "only Ctrl+Shift with a key, Ctrl+Tab and the z
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
-pub const DEFAULT_KEYS: [(&str, &[&str]); 44] = [
+/// Quick launch (user decision 2026-12-14) has one chord per program, fixed whatever the chooser shows; the agents' are
+/// in their table (`vm::tabs`).
+pub const DEFAULT_KEYS: [(&str, &[&str]); KEYS_BEFORE.len() + AGENTS + KEYS_AFTER.len()] =
+    around(&KEYS_BEFORE, &tabs::KEYS, &KEYS_AFTER);
+
+const KEYS_BEFORE: [(&str, &[&str]); 3] = [
     ("palette.open", &["Ctrl+Shift+P"]),
     ("tab.new", &["Ctrl+Shift+T"]),
-    // Quick launch (user decision 2026-12-14): one chord per program, fixed whatever the chooser shows.
     ("tab.new_shell", &["Ctrl+Shift+1"]),
-    ("tab.new_claude", &["Ctrl+Shift+2"]),
-    ("tab.new_codex", &["Ctrl+Shift+3"]),
-    ("tab.new_omp", &["Ctrl+Shift+4"]),
-    ("tab.new_pi", &["Ctrl+Shift+5"]),
-    // No chord: `Ctrl+Shift+6` is `Ctrl+^` to the programs of everyone, whether they have OpenCode or not.
-    ("tab.new_opencode", &[]),
+];
+
+const KEYS_AFTER: [(&str, &[&str]); 36] = [
     ("tab.close", &["Ctrl+Shift+W"]),
     // A letter, so every layout has it where the letter is.
     ("tab.reopen", &["Ctrl+Shift+R"]),

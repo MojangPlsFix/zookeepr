@@ -35,7 +35,6 @@ fn an_agent_tab_comes_back_with_the_session_it_showed_last() {
         ("omp", "a1", file, Kind::Reported("/h/s.jsonl")),
         ("omp", "", file, Kind::Reported("/h/s.jsonl")),
         ("pi", "a1", None, Kind::Reported("a1")),
-        ("opencode", "ses_1aB", None, Kind::Resume("ses_1aB")),
     ] {
         let session = session(&moved(1, harness, id, file, 0));
         assert_eq!(session, shown(id, file), "{harness} {id}");

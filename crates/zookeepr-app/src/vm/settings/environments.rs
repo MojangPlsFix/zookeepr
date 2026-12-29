@@ -9,6 +9,33 @@ use crate::vm::server_dialog::ADD;
 use crate::vm::server_state;
 use crate::vm::wsl_id;
 
+/// A Windows PC that is prepared so that zookeepr reaches it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pc {
+    This,
+    Other,
+}
+
+/// `copy.pc_this`, `copy.pc_other`: the title, what it is for and the button.
+pub const PC: [[&str; 3]; 2] = [
+    [
+        "Reach this PC from another one",
+        "Opens this PC to SSH sign-ins, so that zookeepr on your other computers can connect to it.",
+        "Set up",
+    ],
+    [
+        "Reach another Windows PC from here",
+        "Copies a text that you run on that PC. Then add the PC as a server above.",
+        "Copy",
+    ],
+];
+/// `copy.pc_told`: the text was copied, with the user's key or without one; and Windows asks for this PC.
+pub const PC_TOLD: [&str; 3] = [
+    "Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with your key and with passwords.",
+    "Copied. Paste it into PowerShell as administrator on that PC; it begins with '# Lets your other computers connect'. It opens that PC to sign-ins with passwords.",
+    "Windows may ask you first. Then a window opens this PC to sign-ins with passwords and says how to connect.",
+];
+
 impl Builder<'_> {
     /// A switch for every distro the user added, `Add` for each of the others, then a switch for every other id the list holds.
     pub(super) fn environments(&self) -> Vec<Row> {
@@ -72,6 +99,32 @@ impl Builder<'_> {
             look,
             act: Some(Act::Distro { id: id.to_owned(), add }),
         }
+    }
+
+    /// On Windows: how this PC and another one are prepared, each with what came of it.
+    pub(super) fn pcs(&self) -> impl Iterator<Item = Row> {
+        let told = self.input.pc.into_iter();
+        told.flat_map(|told| [Pc::This, Pc::Other].into_iter().zip(told))
+            .map(|(pc, told)| {
+                let [title, about, button] = PC[pc as usize];
+                let key = match pc {
+                    Pc::This => "this",
+                    Pc::Other => "other",
+                };
+                Row {
+                    id: format!("pc.{key}"),
+                    title: title.to_owned(),
+                    about: Some(told.clone().unwrap_or_else(|| about.to_owned())),
+                    cells: vec![Cell {
+                        id: format!("settings.pc:{key}"),
+                        label: button.to_owned(),
+                        name: format!("{button}: {title}"),
+                        look: Look::Action,
+                        act: Some(Act::Pc(pc)),
+                    }],
+                    ..Row::default()
+                }
+            })
     }
 
     /// A server: to connect or disconnect it, to change its entry, to hide it and to remove it.
