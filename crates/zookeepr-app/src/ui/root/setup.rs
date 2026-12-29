@@ -161,6 +161,7 @@ impl RootView {
     pub(super) fn follow_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_given_up(window, cx);
         self.settle_app_asks(cx);
+        self.follow_set_up(window, cx);
         self.follow_asking(window, cx);
         self.follow_unstopped(window, cx);
         self.follow_question(window, cx);

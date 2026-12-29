@@ -14,11 +14,12 @@ use zookeepr_proto::files::Against;
 
 use super::changes_rows::COMMENTED;
 use super::hub::{Hub, HubEvent, Place};
-use super::rows::{chevron, comment_mark, counts, cursor, dot, letter, name, note, plain, row};
+use super::rows::{chevron, comment_mark, counts, cursor, dot, dragged, letter, name, note, plain, row};
 use super::{changes_rows, look};
 use crate::icons::Icon;
 use crate::ui::actions::{chord_from_keystroke, is_menu_key};
-use crate::ui::fonts::ui_font;
+use crate::ui::clock::WallClock;
+use crate::ui::fonts::{tabular_font, ui_font};
 use crate::ui::icons::icon;
 use crate::ui::root::{HEAD_HEIGHT, UiZoom};
 use crate::ui::scrollbar::scrollbar;
@@ -30,7 +31,7 @@ use crate::ui::titlebar::CaptionDrag;
 use crate::vm::a11y::activates;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::tree::{Kind, Outcome, Row, parent};
-use crate::vm::files::{changes, tree};
+use crate::vm::files::{changes, find, recent, tree};
 use crate::vm::keymap::{self, Focus, Keymap, ListKey, Route};
 use crate::vm::metrics::ZoomStep;
 use crate::vm::tabs::Chrome;
@@ -38,6 +39,7 @@ use crate::vm::tabs::Chrome;
 const CHANGES_INSIDE: &str = "changes inside";
 
 pub const FIND: &str = "Find a file";
+const LAST_OPENED: &str = "Last opened";
 /// The least a head may show of its counts: under it only the two sides stand there.
 const COUNTS_ROOM: f32 = 230.0;
 
@@ -362,20 +364,17 @@ impl FilesList {
             _ => return,
         };
         cx.stop_propagation();
-        if !typed {
-            // Down from the empty field leads into the tree.
-            if key == ListKey::Down {
-                self.focus_rows(window, cx);
-            }
-            return;
-        }
-        let open = self
+        let did = self
             .hub
             .update(cx, |hub, cx| hub.act(cx, |files, _| files.find.key(key)));
         let at = self.hub.read(cx).files().find.cursor();
         self.find_scroll.scroll_to_item(at, ScrollStrategy::Nearest);
-        if let Some(path) = open {
-            self.hub.update(cx, |_, cx| cx.emit(HubEvent::OpenFile(path)));
+        match did {
+            find::Outcome::None => {}
+            find::Outcome::Tree => self.focus_rows(window, cx),
+            find::Outcome::Open(path, line) => {
+                self.hub.update(cx, |_, cx| cx.emit(HubEvent::OpenFile(path, line)));
+            }
         }
     }
 
@@ -417,7 +416,7 @@ impl FilesList {
 
     pub(super) fn did(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
         let event = match outcome {
-            Outcome::Open(path) => HubEvent::OpenFile(path),
+            Outcome::Open(path) => HubEvent::OpenFile(path, None),
             Outcome::Leave => HubEvent::Leave,
             Outcome::None | Outcome::Moved | Outcome::Folded => return,
         };
@@ -433,7 +432,7 @@ impl FilesList {
                 }
             });
             if !dir {
-                cx.emit(HubEvent::OpenFile(path.to_owned()));
+                cx.emit(HubEvent::OpenFile(path.to_owned(), None));
             }
         });
         if dir {
@@ -541,7 +540,7 @@ impl FilesList {
                 this.hub
                     .update(cx, |hub, cx| hub.act(cx, |files, _| files.tree.hover(&path, hovered)));
             }));
-        ui_focus_id(line, id, focused).into_any_element()
+        ui_focus_id(dragged(line, &of.path), id, focused).into_any_element()
     }
 
     /// The `⋯` of a hovered row, or of the one with the keyboard's cursor.
@@ -573,16 +572,20 @@ impl FilesList {
         let zoom = UiZoom::get(cx);
         let hub = self.hub.clone();
         let find = &hub.read(cx).files().find;
-        let at = find.cursor();
+        let (at, to, now) = (find.cursor(), find.line(), WallClock::of(cx).unix_ms());
         let start = range.start;
-        let paths: Vec<String> = find.paths().get(range).unwrap_or_default().to_vec();
-        let one = |(i, path): (usize, String)| {
+        let rows: Vec<find::Row> = find.rows().get(range).unwrap_or_default().to_vec();
+        let small = px(zoom.scaled(look::SMALL_TEXT));
+        let one = |(i, find::Row { path, at_ms }): (usize, find::Row)| {
             let state = RowState {
                 selected: start + i == at,
                 ..RowState::default()
             };
             let id = format!("files.found:{path}");
             let (open, menu) = (path.clone(), path.clone());
+            // The line it opens at, else when it was opened last.
+            let told = to.map(|line| format!("line {line}"));
+            let told = told.or_else(|| at_ms.map(|at| recent::told(now, at)));
             let line = row(&id, 0, state, zoom)
                 .role(Role::ListItem)
                 .aria_label(plain(&path))
@@ -596,25 +599,31 @@ impl FilesList {
                         .child(plain(tree::name(&path))),
                 )
                 .child(name(plain(parent(&path))).text_color(theme::MUTED))
+                .child(div().flex_1())
+                .children(told.map(|told| {
+                    let told = div().flex_none().text_size(small).text_color(theme::MUTED).child(told);
+                    told.font(tabular_font(400))
+                }))
                 .children(cursor(state, window))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.hub.update(cx, |_, cx| cx.emit(HubEvent::OpenFile(open.clone())));
+                    this.hub
+                        .update(cx, |_, cx| cx.emit(HubEvent::OpenFile(open.clone(), to)));
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| this.open_menu(&menu, cx)),
                 );
-            ui_id(line, id).into_any_element()
+            ui_id(dragged(line, &path), id).into_any_element()
         };
-        paths.into_iter().enumerate().map(one).collect()
+        rows.into_iter().enumerate().map(one).collect()
     }
 
-    fn files_side(&mut self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn files_side(&mut self, zoom: ZoomStep, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let field = self.find_field(zoom, window, cx).into_any_element();
         let files = self.hub.read(cx).files();
         let side = div().size_full().flex().flex_col().child(field);
         if files.find.is_on() {
-            let count = files.find.paths().len();
+            let count = files.find.rows().len();
             let told = files
                 .find
                 .note()
@@ -632,8 +641,34 @@ impl FilesList {
             .track_scroll(&self.tree_scroll)
             .flex_1()
             .min_h_0();
-        side.child(self.rows_frame("files.tree", list.into_any_element(), &self.tree_scroll, cx))
-            .into_any_element()
+        let tree = self.rows_frame("files.tree", list.into_any_element(), &self.tree_scroll, cx);
+        let last = self.is_finding(window, cx).then(|| self.last_opened(zoom, window, cx));
+        side.children(last.flatten()).child(tree).into_any_element()
+    }
+
+    /// While he is in the empty field: the files he opened last, over the tree.
+    fn last_opened(&mut self, zoom: ZoomStep, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.hub.read(cx).files().find.rows().len();
+        if count == 0 {
+            return None;
+        }
+        let rows = self.found_rows(0..count, window, cx);
+        let title = div()
+            .px(px(look::PADDING))
+            .pt(px(look::LEAD_GAP))
+            .text_size(px(zoom.scaled(look::SMALL_TEXT)))
+            .text_color(theme::MUTED)
+            .child(LAST_OPENED);
+        let last = div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .pb(px(look::LEAD_GAP))
+            .child(title)
+            .children(rows)
+            .hairlines(theme::Sides::BOTTOM, theme::LINE, window);
+        Some(ui_id(last, "files.last").into_any_element())
     }
 
     /// The frame of a list with its keyboard focus and its scrollbar.

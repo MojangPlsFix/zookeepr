@@ -3642,7 +3642,7 @@ shit why is it in agents tab? and not just on top???" What is not marked is by t
   go to, not a report.
 - **A pin changes nothing anywhere else.** A pinned agent has its row in `Agents` in that list's order and folds there as every idle one, and one that asks shows its sign in
   `Pinned` and stands in `Attention` as every other. A plain terminal is in neither.
-- **In his order.** A row is dragged to its place, or moved with `Ctrl+Shift+↑`/`↓` when it has the keyboard; a new pin comes last. The order is the app's, in `ui.json`, as the
+- **In his order.** A row is dragged to its place, or moved with `Ctrl+Shift+↑`/`↓` when it has the keyboard; a new pin comes last. The order is the app's, in `ui.json` (version 9), as the
   pins of several environments stand in one list and no core knows the others' tabs.
 - **Six rows at most, then it scrolls**, and in a short window it gives way down to one before the other sections go below their least.
 - **It belongs to the tab, in the core:** every app sees it, it survives restarts, and a closed tab that is opened again has it. A core older than this
@@ -3676,8 +3676,16 @@ every registered distro stood in the rail, and one that ran when the app started
 - **`+` offers the distros that are not in the rail and a server** **[user]**, in the palette as every choice of the app: name, `Running`, `Stopped` or `Hidden`, and last
   `Server over SSH…`. Whether they run is one `wsl.exe -l --running -q` when the step opens; until it answers no state is shown. With no distro to add, and on Linux, `+` opens the
   server dialog at once. The palette's own action is `Add WSL distro…`, beside `Add server…`. A hidden distro is in the step too, since it is not in the rail either; choosing it shows it.
-- **Choosing is the yes** **[user]**. Under the step's field stands what it does: the program in `~/.local/share/zookeepr`, the command in `~/.local/bin`, and that a stopped distro is
-  started. No second question follows. The dialog for a server says the same of the server, which it did not, above the address, where the offered names and an error leave it readable.
+- **The question comes with the choice** (user, 2026-12-29, after he had tried it: "for + why the text? just say when connecting that it needs to be setup?"). The step behind `+` and the
+  server dialog have no text about it. Before zookeepr is put anywhere for the first time stands `Set up zookeepr in Ubuntu?` with one line in plain words and `Set up`; while it works it says
+  `Setting up Ubuntu`. Where zookeepr is, nothing is asked: a folder `core` of ours says so. A newer version is not asked about, it is the same yes. The paths are in the README.
+- **A stopped distro is asked about even when it has zookeepr**: looking would start it. The question says that it is started, and a yes changes nothing where zookeepr is.
+- **A server** says first that nothing is there and writes nothing until it hears the yes, over the same `ssh`, so nobody signs in twice. What the user did not begin (the app's start, an entry
+  written by hand into `config.toml`) asks nothing and shows `Set up…` over that server.
+- **A command never says yes for him** **[user]** ("nothing is auto installed"): `zookeepr env add` and `env connect` get the same question in the window, with who wants it, and wait for it. That
+  question starts on `Cancel`, because it comes while he may be typing. In the tray the command says who has to answer.
+- **What prepares a Windows PC is on the settings page** (user, 2026-12-29: "also whats this set up this pc as server?"), under Environments: `Reach this PC from another one` and `Reach another
+  Windows PC from here`, each with one sentence. Somebody who adds a server looks for neither.
 - **Whoever has zookeepr loses nothing** **[user]**. Which distros are added is a list in `ui.json` (D9: the environments are the app's), by the GUID of the registration, so that a renamed distro
   stays and another one under its name does not come in. The first start without that list makes it from what the app before kept on the Windows side. A distro stays when its snapshot
   (`envs/wsl-<hash8>.json`) has a project or a tab, which only a core can have told, or when there is a snapshot and it was the selected environment, had something selected in it, was looked at
@@ -3729,3 +3737,52 @@ Chosen by the user from an idea deck with a picture for each. How each is built 
 - **Everywhere the app says it**: the worktrees' rows, the branch rows of `New worktree ›`, `from ›` and `Compare with` (there `400 behind`, the word with its number), and the line under the choice in Changes.
 - **What stands beside them stays muted**: the age, the branch it is compared with, the `*`. The arrow, the sign and the word say it without the colour.
 - Amends D27 and R8 (`type.roles.git_counters`: muted), which wanted no hue in a row but its glyph.
+## Small things for the files (user, 2026-12-29)
+
+Seven of the 44 he picked in a page of pictures. The words after each name are those he saw there; the rest is by the agent.
+
+- **Search starts with the selected text** **[user]**: "Mark a word, press Ctrl+F, done". In the terminal and on the page. What goes over lines is no text to look for, so the line keeps the one it
+  had, and pressed again while he is in it, it changes nothing. In a terminal the chord stays `Ctrl+Shift+F`: `Ctrl+F` is the program's there (2026-12-23).
+- **Search in files and changes** **[user]**: "Ctrl+F works there too". One line for both, drawn by the same code, and `Ctrl+Shift+F` opens it on the page as well. It looks through a file, a rendered
+  Markdown text (what is read, not its signs: `**to**tal` is found by `total`), a table's cells, a log in colours and the changes. Unlike the terminal's it goes to the first match from where he reads while
+  he types, as in a browser, and `Enter` goes down, as a file is read. The changes are read whole for it, folded files too, whose match opens them: "no match" is never said of what was not
+  looked at, and a file of which only the beginning is here ends the count in `+`. Lines left out between two changes are not looked through. A file over 2 MB comes cut, so this
+  runs on the window's thread (`docs/perf.md`). Closed, the match he was at is selected.
+  The matches are marked as in the terminal (`colors.input_selection`, the one gone to outlined), not yellow as in the picture he chose from: "make sure we don't get inconsistencies with colors or any ui/ux" **[user]**.
+- **Not in PDFs**: a page is a picture that another process draws, and its words would need a question and an answer of their own there. The notice says it. Pictures have none.
+- **`Find a file` shows the last opened ones first** **[user]**. In the empty field up to five of them stand over the tree with their time, the one on the page left out; the tree stays below, so that a click into the field
+  takes nothing away. Typed, they come first among files that fit *equally* well: `main.rs` stays the first for `main.rs`. The 20 last of each worktree are remembered in `ui.json`; one that cannot be read
+  is forgotten.
+- **It understands `main.rs:42`** **[user]**: "Opens the file right at line 42", also `:42:7` as compilers write it, and `./` before it. The row says `line 42`.
+- **Fold single files** **[user]**: "Huge files fold by themselves". A press on the header or `F`; from 2,000 changed lines on, and by name what a tool writes (lock files, `.min.js`, source maps, code from
+  `protoc` and the like), with the reason in the header. No setting and no `.gitattributes`: a wrong guess costs one press. A folded file is not asked of the core. Its row in the list, a comment in it, a search
+  that finds something in it and the box he writes in open it; one in conflict and one with comments that wait never fold by themselves.
+- **Tick files one has seen** **[user]**: "So you know what is left". A box before the name in the list and in the header, the one a dialog's checkbox has, `X` on both, `2 / 3` over the list and in the page's bar once one is ticked. On the page the key goes on to
+  the next file that is not ticked, so that he reads through with one key; a ticked file is folded and `Next change` passes it.
+- **A tick stands for a content**, the ids git gives both sides, so that it is lost by an edit of as many lines too, and *not* by staging, by a restart or by looking at another comparison; when the file is again what he saw,
+  it is back. The core tells the ids of ticked files with the list (`changes.list` `contents`, one `git hash-object` for all of them, nothing while there is no tick) and with every diff (`content`), so
+  a tick is of the diff he had before him, not of what an agent wrote a moment later. The last 500 of each worktree are in `ui.json` (version 8). A core before alpha 8 has no boxes.
+- **Drag a file from the list into the terminal** **[user]**: "Its path is typed for you". The whole path, quoted as a dropped file's is, never Enter. The list and the terminal are on one machine, so nothing is translated or sent, in a
+  distro and on a server too. From the tree, the search, the files opened last and the changes; a folder as well. While a file's page covers the terminal there is nothing to drop it on.
+- "basially not too much programm interaction. Since for example I can open vs code easily in the terminal anyway" **[user]**: nothing here opens another program.
+## A harness is one entry, and one that goes leaves nothing (user, 2026-12-29)
+
+"ok so no hardcoded stuff and that is pluggable? so for example. Harness x is now bad person and we remove it, then we can just do that? You know robust Software Architecture", then
+"ok do the claenup". Pluggable for us in the source: there are still no plugins that a user loads (D2). The rest is the agent's.
+
+- **One entry in the core, one row in the app.** The core's `Spec` (`agent/harness/<name>.rs`) has every fact; the app's row (`vm/tabs/harness.rs`) has the mark and the default chord, and the
+  enum, icon, quick launch, title, place on the settings page and the text for an older core come from it. The app's row repeats the key and the display name, since the actions are named before any
+  core answers; `ci/test-policy.py` compares both, and the order, with the core's. Look and order did not change; only the row that a core of alpha 2 gets for its shared skill now lists the agents in the
+  chooser's order, as its icons did.
+- **Retiring takes two releases.** First the entry says `retired` and the app's row goes: the harness is neither offered nor started, its sessions do not resume, and all that zookeepr wrote for it is still
+  known. Later its file is deleted, and one row stays in `agent/harness/gone.rs`: key, name, how its hook was installed and where, and the skill root it read. That is all a removal needs. The row
+  stays for good, since a user may come from any release.
+- **The update takes the hook out by itself** where the user had set the agent up, and says so. It was zookeepr's own text, nothing listens to it any more, and it would start zookeepr at every session of a
+  program zookeepr has nothing to do with. Another zookeepr on the system that still keeps it is respected. The Agents page keeps a row for the harness: `zookeepr no longer supports <name>. It took its
+  session hook out.`, with `Remove`, which takes the rest and ends the row.
+- **The skill stays until `Remove` or the uninstall.** It still works for whoever runs that program in a shell, and other agents read the same file.
+- **Old tabs say it in words**: `zookeepr no longer supports <name>`, with `Shell` and `Close tab`; `agent spawn`, `agent resume` and `terminal reopen` answer the same, and a shell whose hand-typed agent does not
+  come back says it in a line. The same holds for a harness this build never knew, because a newer release was here before: it is called by its key.
+- **Going back loses nothing.** Neither the tab's record nor the choice in `setup.json` is changed: the state `harness_unsupported` is told, never stored. The release before resumes the tab and puts the hook back.
+- A shortcut the user gave a retired agent's quick launch is then an unknown action in `config.toml`, which is told as any other and not changed.
+

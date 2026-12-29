@@ -158,8 +158,6 @@ pub struct Palette {
     selected: Option<usize>,
     /// A refusal shown under the field until the text changes (`project.add` failed).
     error: Option<String>,
-    /// What choosing a row does, shown under the field.
-    note: Option<&'static str>,
     /// The Create row Enter chose before `worktree.branches` named the base: it runs when the answer arrives.
     pending: Option<String>,
     /// Why `worktree.branches` gave no base (a folder project, a git failure): a Create shows it.
@@ -180,7 +178,6 @@ impl Palette {
             results: Vec::new(),
             selected: None,
             error: None,
-            note: None,
             pending: None,
             no_base: None,
             clone: clone::Asked::default(),
@@ -236,13 +233,6 @@ impl Palette {
         self
     }
 
-    /// The step with `note` under its field, whatever is typed.
-    #[must_use]
-    pub fn noted(mut self, note: &'static str) -> Palette {
-        self.note = Some(note);
-        self
-    }
-
     /// A confirmation step: `accept` runs `action`, Cancel closes.
     pub fn confirm(
         prompt: impl Into<Cow<'static, str>>,
@@ -272,10 +262,6 @@ impl Palette {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
-    }
-
-    pub fn note(&self) -> Option<&'static str> {
-        self.note
     }
 
     /// Whether the open step still waits for `worktree.branches` (neither its base nor its failure arrived).

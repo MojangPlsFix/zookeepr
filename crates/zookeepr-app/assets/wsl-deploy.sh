@@ -1,8 +1,9 @@
 set -eu
 # D54 deploy over the wsl.exe pipe (M1.W2, PLAN §WSL deploy, connect, keepalive). The app runs it as
-#   wsl.exe -d <distro> --exec /bin/sh -c '<this script>' sh <check|deploy> <root> <ver>-<hash8> <bytes> <sha256>
+#   wsl.exe -d <distro> --exec /bin/sh -c '<this script>' sh <look|check|deploy> <root> <ver>-<hash8> <bytes> <sha256>
 # <root> is relative to $HOME unless absolute (`.local/share/zookeepr`, or `.zookeepr-home/<hash8>` for an isolated
 # ZOOKEEPR_HOME). The last stdout line is `<status> <absolute root>`:
+# - `look` writes nothing: `there` when a zookeepr was put there before, else `new`;
 # - `check` never reads stdin: `ok` (binary verified, `bin/zookeepr` link reconciled), `missing` or `corrupt`;
 # - `deploy` reads exactly <bytes> bytes from stdin into a temp file, verifies length and SHA-256, publishes it
 #   (chmod 755, rename), reconciles the link and prints `deployed`. On any failure it deletes its temp file,
@@ -38,6 +39,7 @@ verified() {
         test "$(sha256sum "$1" | cut -d' ' -f1)" = "$s"
 }
 case $mode in
+look) if test -e "$root/core"; then echo "there $root"; else echo "new $root"; fi ;;
 check)
     if verified "$b"; then
         link

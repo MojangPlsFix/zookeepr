@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 use super::*;
+use crate::vm::files::state::{Side, shown};
 
 pub(crate) const PID: u32 = 4242;
 pub(crate) const NOW: u64 = 1_765_612_345;
@@ -216,6 +217,7 @@ fn new_state() -> UiState {
             split: true,
             code: vec![shown::Kind::Markdown],
             open: BTreeMap::from([("native".into(), BTreeMap::from([("w_1".into(), vec!["src".into()])]))]),
+            ..FilesState::default()
         },
         collapsed_projects: vec!["p_1c2d3e4f".into()],
         zoom: -2,
@@ -436,7 +438,7 @@ fn recovery_from_bak_and_quarantine() {
 
 #[test]
 fn newer_or_unreadable_files_block_saving() {
-    for (primary, bak) in [(Some("{\"version\":8}"), None), (None, Some("{\"version\":9}"))] {
+    for (primary, bak) in [(Some("{\"version\":10}"), None), (None, Some("{\"version\":10}"))] {
         let fs = Fs::default();
         if let Some(p) = primary {
             fs.put(FILE_NAME, p.as_bytes());
@@ -483,7 +485,7 @@ fn quarantine_gives_up_after_1000_names() {
 #[test]
 fn parse_verdicts_and_defaults() {
     assert_eq!(parse(b"{\"version\":1}"), Kind::Ok(UiState::default()));
-    assert_eq!(parse::<UiState>(b"{\"version\":8}"), Kind::TooNew(8));
+    assert_eq!(parse::<UiState>(b"{\"version\":10}"), Kind::TooNew(10));
     assert_eq!(parse::<UiState>(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
     for bad in [
         &b"{}"[..],

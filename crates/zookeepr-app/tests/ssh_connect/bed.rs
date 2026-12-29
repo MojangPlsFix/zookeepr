@@ -147,6 +147,42 @@ fn a_fresh_server_gets_the_program_once() {
     assert!(env.lines().any(|line| line == set), "{env}");
 }
 
+/// AC-SSH-104: a server without zookeepr gets nothing before the user's yes. An attempt he did not start does not ask; one he
+/// started waits for him, over the same `ssh`.
+#[test]
+fn a_fresh_server_gets_nothing_before_the_yes() {
+    let bed = bed!();
+    let before = names(&bed.sshd.home());
+    let mut launch = bed.launch();
+    ssh_of(&mut launch).agreed = false;
+    assert_eq!(attempt(&launch).failed(), End::NotSetUp);
+    ssh_of(&mut launch).known = true;
+    assert_eq!(attempt(&launch).failed(), End::Gone);
+    ssh_of(&mut launch).known = false;
+    assert_eq!(names(&bed.sshd.home()), before);
+
+    ssh_of(&mut launch).asking = true;
+    for yes in [false, true] {
+        let inbox = Inbox::default();
+        let link = Link::spawn(&launch, &inbox, 0, 1).must("start the link");
+        let mut seen = Vec::new();
+        wait(&inbox, &mut seen, "the question", |item| *item == Item::New);
+        assert_eq!(names(&bed.sshd.home()), before, "nothing while it waits");
+        link.answer_set_up(yes);
+        if yes {
+            wait(&inbox, &mut seen, "the core", |item| matches!(item, Item::Msg(_)));
+            assert!(bed.installed().exists());
+        } else {
+            wait(&inbox, &mut seen, "the end", |item| *item == Item::Why(End::NotSetUp));
+            assert_eq!(names(&bed.sshd.home()), before);
+        }
+    }
+
+    // Set up now: nobody is asked again.
+    ssh_of(&mut launch).asking = false;
+    attempt(&launch).connected();
+}
+
 /// AC-SSH-14: whatever the login shell is and prints.
 #[test]
 fn chatty_login_shells_are_no_matter() {

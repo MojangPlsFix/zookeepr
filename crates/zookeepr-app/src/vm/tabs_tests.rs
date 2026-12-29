@@ -703,10 +703,8 @@ fn chooser_entries_follow_the_reported_harnesses() {
         kinds(&["omp", "codex", "claude", "claude", "emacs"]),
         [Harness::Shell, Harness::Claude, Harness::Codex, Harness::Omp]
     );
-    assert_eq!(
-        kinds(&["opencode", "pi"]),
-        [Harness::Shell, Harness::Pi, Harness::OpenCode]
-    );
+    let reversed: Vec<&str> = Harness::ALL.iter().skip(1).rev().map(|h| h.id()).collect();
+    assert_eq!(kinds(&reversed), Harness::ALL);
     assert!(chooser_entries(&[]).iter().all(|e| e.on_path));
     let reported = vec!["codex".to_owned()];
     assert!(available(Harness::Shell, &[]) && available(Harness::Codex, &reported));

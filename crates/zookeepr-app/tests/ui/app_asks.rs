@@ -255,6 +255,64 @@ fn an_agent_adds_a_server_and_never_answers_for_the_user() {
     assert!(agent.asking.borrow().is_empty(), "ssh could ask: {:?}", agent.asking);
 }
 
+/// AC-CLI-66: a server that a command wants gets zookeepr only after the user's yes, and the command waits for it. After a no
+/// the server it added is gone again; in the tray there is nobody to ask, and the command says who has to answer.
+#[test]
+fn a_command_waits_for_the_users_yes() {
+    let mut agent = Agent::start("# mine\n");
+    let question = |agent: &mut Agent| agent.app.read(|r, cx| r.dialog(cx).cloned());
+    let line = "env add dev@new.example --name New";
+    let answer = agent.run_while(line, |agent| {
+        if let Some(asked) = question(agent) {
+            assert_eq!(asked.title, "Set up zookeepr on New?");
+            assert!(
+                asked.body.starts_with("The terminal “planner” wants to connect it."),
+                "{}",
+                asked.body
+            );
+            // The user was typing: his Enter says no.
+            agent.app.driver.keys("enter");
+        } else {
+            agent.end("ssh:new", &End::NotSetUp);
+        }
+    });
+    let (code, said) = Agent::error(line, answer);
+    assert!(
+        code == "needs_user" && said.contains("does not want zookeepr on New"),
+        "{said}"
+    );
+    assert!(!agent.file.text().contains("new.example"), "{}", agent.file.text());
+    assert_eq!(agent.rail(), ["native", "wsl:Ubuntu"]);
+
+    let agreed = std::cell::Cell::new(false);
+    let answer = agent.run_while(line, |agent| {
+        if agreed.get() {
+            agent.end("ssh:new", &End::Unreachable(String::new()));
+        } else if question(agent).is_some() {
+            agent.app.driver.click("dialog.btn:action");
+            agreed.set(true);
+        } else {
+            agent.end("ssh:new", &End::NotSetUp);
+        }
+    });
+    let (code, said) = Agent::error(line, answer);
+    assert!(agreed.get() && code == "not_connected", "it was tried again: {said}");
+    assert!(agent.asking.borrow().is_empty(), "ssh could ask: {:?}", agent.asking);
+
+    let root = agent.app.root.clone();
+    let detach = |cx: &mut gpui::App| root.update(cx, |root, cx| root.detach_window(cx));
+    agent.app.driver.cx.update(detach);
+    let line = "env connect ssh:new";
+    let answer = agent.run_while(line, |agent| {
+        agent.end("ssh:new", &End::NotSetUp);
+    });
+    let (code, said) = Agent::error(line, answer);
+    assert!(
+        code == "needs_user" && said.contains("the user has to open its window"),
+        "{said}"
+    );
+}
+
 /// AC-CLI-47, AC-CLI-49: a server is connected, moved, hidden, shown, disconnected and removed by an agent; what runs
 /// there is not left behind without `--force`.
 #[test]

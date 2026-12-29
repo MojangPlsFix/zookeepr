@@ -18,6 +18,7 @@ mod boxes;
 mod diagrams;
 mod front;
 mod hands;
+mod kept;
 pub(crate) mod live;
 mod logged;
 mod moving;
@@ -25,9 +26,11 @@ pub(crate) mod papers;
 mod pictured;
 mod places;
 mod rendered;
+mod sought;
 mod start;
 mod tabled;
 mod talk;
+mod ticks;
 mod tray;
 
 const BASE: &str = "s-files";
@@ -130,6 +133,21 @@ fn ac_files_57_golden_s_changes_pictures() {
         "AC-FILES-57",
         "s-changes-pictures",
     );
+}
+
+#[test]
+fn ac_files_93_golden_s_changes_find() {
+    golden("ac_files_93_golden_s_changes_find", "AC-FILES-93", "s-changes-find");
+}
+
+#[test]
+fn ac_files_94_golden_s_changes_seen() {
+    golden("ac_files_94_golden_s_changes_seen", "AC-FILES-94", "s-changes-seen");
+}
+
+#[test]
+fn ac_files_95_golden_s_file_last() {
+    golden("ac_files_95_golden_s_file_last", "AC-FILES-95", "s-file-last");
 }
 
 #[test]

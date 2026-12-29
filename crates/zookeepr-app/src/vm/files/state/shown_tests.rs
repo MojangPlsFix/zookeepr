@@ -170,6 +170,9 @@ fn a_heading_is_gone_to_once_the_text_is_there() {
         fn guess(&self, _: usize) -> f32 {
             10.0
         }
+        fn place(&mut self, _: usize, _: std::ops::Range<usize>) -> (f32, f32) {
+            (0.0, 10.0)
+        }
     }
     let room = markdown::view::Room {
         width: 100.0,

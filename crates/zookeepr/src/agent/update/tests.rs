@@ -1,7 +1,6 @@
 use serde_json::json;
 
 use super::*;
-use crate::agent::harness::{ALL, Setup};
 use crate::resume::returns::Back;
 
 const H: Harness = Harness::Claude;
@@ -48,76 +47,12 @@ fn publishers_answer_with_text_or_a_json_field() {
     assert_eq!(answer(&Published { url: "u", field: None }, b"\xff1.2.3"), None);
 }
 
-/// The version comes from where each harness's own updater takes it (`docs/research/agents.md` §Updates).
-#[test]
-fn the_source_follows_the_install_and_its_channel() {
-    let npm = "/home/u/.npm-global/lib/node_modules/@x/y/cli.js";
-    let source = |harness: Harness, file, installed: &str, settings| {
-        let version = v(installed);
-        let setup = Setup {
-            file,
-            version: version.as_ref(),
-            settings,
-        };
-        let published = (harness.spec().updates.unwrap().source)(&setup);
-        (published.url, published.field)
-    };
-    let stable = Some(r#"{"autoUpdatesChannel":"stable"}"#);
-    let release = "https://downloads.claude.ai/claude-code-releases/";
-    let native = "/home/u/.local/share/claude/versions/2.1.355";
-    assert_eq!(source(H, native, "", None), (format!("{release}latest").as_str(), None));
-    assert_eq!(
-        source(H, native, "", Some("{broken")),
-        (format!("{release}latest").as_str(), None)
-    );
-    assert_eq!(
-        source(H, native, "", stable),
-        (format!("{release}stable").as_str(), None)
-    );
-    assert_eq!(source(H, npm, "", None).1, Some("latest"));
-    assert_eq!(source(H, npm, "", stable).1, Some("stable"));
-    assert!(
-        source(Harness::Codex, "/home/u/.codex/packages/standalone/x/codex", "", None)
-            .0
-            .contains("openai.com")
-    );
-    let windows = r"C:\Users\u\AppData\Roaming\npm\node_modules\@openai\codex\bin\codex.js";
-    for file in [npm, windows] {
-        assert!(
-            source(Harness::Codex, file, "", None).0.contains("registry.npmjs.org"),
-            "{file}"
-        );
-    }
-    assert_eq!(source(Harness::Omp, npm, "19.8.10", None).1, Some("latest"));
-    assert_eq!(source(Harness::Omp, npm, "19.4.11-canary.1", None).1, Some("canary"));
-    // OpenCode's version decides, not the install: 1 is never told of a 2, whose package is another.
-    let one = ("https://registry.npmjs.org/opencode-ai/latest", Some("version"));
-    let two = ("https://opencode.ai/update/api/latest/cli/npm", Some("version"));
-    for (installed, want) in [("1.19.6", one), ("", one), ("2.0.0", two), ("3.1.0", two)] {
-        assert_eq!(source(Harness::OpenCode, npm, installed, None), want, "{installed}");
-    }
-    for harness in ALL {
-        assert!(
-            source(harness, npm, "1.0.0", None).0.starts_with("https://"),
-            "{harness:?}"
-        );
-    }
-}
-
 #[test]
 fn a_version_without_status_reports_is_too_old() {
     let old = "Claude Code 2.1.294 is too old to report its status to zookeepr (2.1.295 or newer does)";
     assert_eq!(too_old(H, v("2.1.294").as_ref()).as_deref(), Some(old));
     for fine in ["2.1.295", "2.1.295-beta.1", "3.0.0", "unreadable"] {
         assert_eq!(too_old(H, v(fine).as_ref()), None, "{fine}");
-    }
-    // OpenCode 1 and 2 each began with a version of their own.
-    for (installed, needed) in [("1.14.9", "1.15.0"), ("2.0.32", "2.1.0")] {
-        let warning = too_old(Harness::OpenCode, v(installed).as_ref()).expect(installed);
-        assert!(warning.contains(&format!("({needed} or newer does)")), "{warning}");
-    }
-    for fine in ["1.15.0", "1.19.6", "2.1.0"] {
-        assert_eq!(too_old(Harness::OpenCode, v(fine).as_ref()), None, "{fine}");
     }
 }
 
@@ -208,7 +143,7 @@ fn only_what_was_asked_for_is_updated() {
         wanted(&UpdateParams { harnesses, all }).map_err(|err| err.code)
     };
     assert_eq!(ask(&["pi", "claude", "pi"], false), Ok(vec![Harness::Pi, H]));
-    assert_eq!(ask(&[], true), Ok(ALL.to_vec()));
+    assert_eq!(ask(&[], true), Ok(supported().collect()));
     for (harnesses, all) in [(&[][..], false), (&["pi"], true), (&["bash"], false)] {
         assert_eq!(ask(harnesses, all), Err(ErrorCode::BadRequest), "{harnesses:?} {all}");
     }

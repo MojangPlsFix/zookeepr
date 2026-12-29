@@ -63,7 +63,7 @@ impl RootView {
         .detach();
     }
 
-    /// The user chose the distro with the environment id `id`: it is an environment from now on, and its core is put there
+    /// The distro with the environment id `id`, to which the user said yes ([`Self::choose_distro`]): it is an environment from now on, and its core is put there
     /// and connected, which starts a stopped one. `on_page`: the settings page stays, and what is shown under it.
     pub(super) fn add_distro(&mut self, id: &str, on_page: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = wsl_id::distro_of(id).filter(|_| cx.has_global::<AppConfig>()) else {

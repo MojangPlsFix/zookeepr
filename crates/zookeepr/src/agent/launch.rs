@@ -83,16 +83,19 @@ pub fn unix_find(program: &str, path: &str, skip: Option<&str>, usable: impl Fn(
 }
 
 /// Where harness installers put their programs, under the home: `~/.local/bin` (Claude Code's and Codex's
-/// installers), `~/.bun/bin` (omp and pi through bun), `~/.npm-global/bin` (a common npm prefix) and `~/.opencode/bin`
-/// (OpenCode's installer); nvm's node versions follow them ([`unix_search_path`]).
-pub const INSTALL_DIRS: [&str; 4] = [".local/bin", ".bun/bin", ".npm-global/bin", ".opencode/bin"];
+/// installers), `~/.bun/bin` (omp and pi through bun) and `~/.npm-global/bin` (a common npm prefix); those of one
+/// harness alone ([`Spec::install_dir`](super::harness::Spec::install_dir)) and nvm's node versions follow them
+/// ([`unix_search_path`]).
+pub const INSTALL_DIRS: [&str; 3] = [".local/bin", ".bun/bin", ".npm-global/bin"];
 
-/// The harness install folders under `home`: [`INSTALL_DIRS`], then the `bin` of nvm's `nvm` versions newest first.
+/// The harness install folders under `home`: [`INSTALL_DIRS`] and the harnesses' own, then the `bin` of nvm's `nvm`
+/// versions newest first.
 pub fn unix_install_dirs(home: &str, nvm: &[String]) -> Vec<String> {
     let home = home.trim_end_matches('/');
     let mut versions: Vec<&String> = nvm.iter().collect();
     versions.sort_by_cached_key(|name| std::cmp::Reverse(node_version(name)));
-    let installs = INSTALL_DIRS.iter().map(|dir| format!("{home}/{dir}"));
+    let own = harness::supported().filter_map(|harness| harness.spec().install_dir);
+    let installs = INSTALL_DIRS.into_iter().chain(own).map(|dir| format!("{home}/{dir}"));
     let nvm = versions
         .iter()
         .map(|version| format!("{home}/.nvm/versions/node/{version}/bin"));

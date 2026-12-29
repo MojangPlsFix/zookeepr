@@ -284,19 +284,6 @@ fn lead_icon(asset: Icon) -> impl IntoElement {
     icons::icon(asset, ICON_BOX, theme::MUTED)
 }
 
-/// What a screen reader says after a row's title.
-fn described(item: &PaletteItem, note: Option<&str>) -> Option<SharedString> {
-    let Some(note) = note else {
-        return item
-            .detail
-            .as_ref()
-            .map(|detail| SharedString::from(detail.to_string()));
-    };
-    // The state of what is chosen comes before what choosing it does.
-    let end = item.end.as_ref().map(|end| format!("{end}. "));
-    Some(SharedString::from(end.unwrap_or_default() + note))
-}
-
 /// A `size` px slot holding row `key`'s status glyph (`palette.row.status:<key>`), empty without one.
 fn status_slot(key: &str, status: Option<TabStatus>, size: f32, cx: &mut Context<PaletteView>) -> impl IntoElement {
     let slot = div().flex().flex_none().items_center().justify_center().size(px(size));
@@ -313,14 +300,7 @@ fn status_slot(key: &str, status: Option<TabStatus>, size: f32, cx: &mut Context
     ui_id(slot, format!("palette.row.glyph:{key}"))
 }
 
-/// `note`: what choosing it does, which a screen reader says with it.
-fn row(
-    item: &PaletteItem,
-    ranked: &Ranked,
-    selected: bool,
-    note: Option<&str>,
-    cx: &mut Context<PaletteView>,
-) -> impl IntoElement {
+fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<PaletteView>) -> impl IntoElement {
     let key = item.id.as_ref();
     let title_color = if selected { theme::FG_STRONG } else { theme::FG };
     let title = div().flex().flex_none().items_center().children(spans(
@@ -433,7 +413,9 @@ fn row(
         .when(!selected, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
         .role(Role::ListBoxOption)
         .aria_label(SharedString::from(item.title.to_string()))
-        .when_some(described(item, note), |d, described| d.aria_description(described))
+        .when_some(item.detail.as_ref().or(item.end.as_ref()), |d, described| {
+            d.aria_description(SharedString::from(described.to_string()))
+        })
         .when_some(item.chord, |d, chord| {
             d.aria_keyshortcuts(SharedString::from(chord.to_string()))
         })
@@ -495,21 +477,6 @@ impl Render for PaletteView {
             )
         });
 
-        // Wrapped, not cut: it is what the user agrees to.
-        let note = self.palette.note().map(|note| {
-            ui_id(
-                div()
-                    .flex_none()
-                    .px(px(ROW_PADDING_X))
-                    .pt(px(ROW_GAP))
-                    .text_size(px(SMALL_SIZE))
-                    .line_height(px(LINE))
-                    .text_color(theme::MUTED)
-                    .child(note),
-                "palette.note",
-            )
-        });
-
         let results = self.palette.results();
         let text_step = self.palette.mode().path().is_some();
         let mut list = div().flex().flex_col();
@@ -552,7 +519,7 @@ impl Render for PaletteView {
             if selected {
                 selected_child = Some(children);
             }
-            list = list.child(row(item, ranked, selected, self.palette.note(), cx));
+            list = list.child(row(item, ranked, selected, cx));
             children += 1;
         }
         if selected_child != self.scrolled_to {
@@ -585,7 +552,6 @@ impl Render for PaletteView {
             .occlude()
             .child(ui_id(query, "palette.query"))
             .children(error)
-            .children(note)
             .children(list)
             .child(scrollbar("palette.scrollbar", &self.scroll))
             .hairline_frame(theme::LINE_STRONG, window);

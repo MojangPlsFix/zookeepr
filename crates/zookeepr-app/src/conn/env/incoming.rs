@@ -22,7 +22,7 @@ use super::clones;
 use super::features::{self, LINK_ENDED};
 use super::files;
 use super::refusal::{log_refusal, refused};
-use super::{EnvConn, Item, Pending, StreamFrame, TAB_UPDATE_IDS, Update};
+use super::{EnvConn, Item, Pending, SetUp, StreamFrame, TAB_UPDATE_IDS, Update};
 use crate::vm::close::StopResult;
 use crate::vm::network_login;
 use crate::vm::palette::completion_answer;
@@ -58,6 +58,10 @@ impl EnvConn {
                 }
                 vec![Update::Stream { terminal, frame }]
             }
+            Item::New => {
+                self.set_up.asks = true;
+                vec![Update::Phase]
+            }
             Item::Installing(percent) => {
                 self.installing = Some(percent);
                 vec![Update::Phase]
@@ -70,6 +74,7 @@ impl EnvConn {
             Item::Build(build) => {
                 self.link_build = Some(build);
                 self.installing = None;
+                self.set_up = SetUp::default();
                 Vec::new()
             }
             // Dropping the link closes the bridge's stdin, which ends it; its late `Ended` is stale. A `welcome` queued
@@ -123,6 +128,7 @@ impl EnvConn {
         self.held_view = None;
         self.link_build = None;
         self.installing = None;
+        self.set_up.asks = false;
         self.linger = Linger::Untold;
         self.pending.clear();
         self.ops.clear();

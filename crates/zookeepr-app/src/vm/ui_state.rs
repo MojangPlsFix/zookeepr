@@ -29,12 +29,14 @@ use zookeepr_proto::statefile::{self, Migration, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
 use crate::vm::distro_list::Added;
-use crate::vm::files::bar;
-use crate::vm::files::state::{Side, shown};
 use crate::vm::metrics::{ZoomState, ZoomStep};
 use crate::vm::programs;
 use crate::vm::tabs::Harness;
 use crate::vm::update::Memory;
+
+mod files;
+
+pub use files::FilesState;
 
 /// The file name inside the app state dir (PLAN §Paths).
 pub const FILE_NAME: &str = "ui.json";
@@ -141,7 +143,7 @@ impl UiState {
     pub fn forget_env(&mut self, env: &str) {
         self.env_order.retain(|other| other != env);
         self.selection.remove(env);
-        self.files.open.remove(env);
+        self.files.forget_env(env);
         self.command_told.retain(|told| told != env);
         self.selected_env.take_if(|selected| selected == env);
     }
@@ -265,64 +267,6 @@ impl Default for PanelState {
     }
 }
 
-/// The sidebar "Files and changes".
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct FilesState {
-    pub width: u32,
-    pub visible: bool,
-    pub side: Side,
-    /// A change shows its old lines beside the new ones where there is room.
-    pub split: bool,
-    /// The kinds of files that are shown as their code, and not as what it is for.
-    pub code: Vec<shown::Kind>,
-    /// Per environment id and worktree id: the open folders.
-    pub open: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-}
-
-impl Default for FilesState {
-    fn default() -> Self {
-        Self {
-            width: bar::DEFAULT_WIDTH,
-            visible: false,
-            side: Side::default(),
-            split: false,
-            code: Vec::new(),
-            open: BTreeMap::new(),
-        }
-    }
-}
-
-impl FilesState {
-    /// The folders left open in `worktree` of environment `env`.
-    pub fn open_in(&self, env: &str, worktree: &str) -> Vec<String> {
-        let open = self.open.get(env).and_then(|env| env.get(worktree));
-        open.cloned().unwrap_or_default()
-    }
-
-    /// `open` are the open folders of `worktree` now; true when that is new. One without any takes no place.
-    pub fn record_open(&mut self, env: &str, worktree: &str, open: Vec<String>) -> bool {
-        if self.open_in(env, worktree) == open {
-            return false;
-        }
-        let worktrees = self.open.entry(env.to_owned()).or_default();
-        if open.is_empty() {
-            worktrees.remove(worktree);
-        } else {
-            worktrees.insert(worktree.to_owned(), open);
-        }
-        self.open.retain(|_, worktrees| !worktrees.is_empty());
-        true
-    }
-
-    /// Of environment `env` only the worktrees `listed` are remembered.
-    pub fn keep(&mut self, env: &str, listed: impl Fn(&str) -> bool) {
-        if let Some(worktrees) = self.open.get_mut(env) {
-            worktrees.retain(|worktree, _| listed(worktree));
-        }
-    }
-}
-
 /// A logical-px rectangle (a display's visible bounds, a window's bounds).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -438,6 +382,16 @@ impl Document for UiState {
             Migration {
                 from: 6,
                 // Version 6 had no diagrams to keep as code.
+                apply: Ok,
+            },
+            Migration {
+                from: 7,
+                // Version 7 remembered no ticks of changed files, and not which files were opened last.
+                apply: Ok,
+            },
+            Migration {
+                from: 8,
+                // Version 8 had no order of the pinned rows, and the palette did not start with what was used last.
                 apply: Ok,
             },
         ],

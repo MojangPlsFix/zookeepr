@@ -6,7 +6,7 @@ use gpui::{AppContext as _, DragMoveEvent};
 
 use super::*;
 use crate::ui::actions::chord_from_keystroke;
-use crate::ui::projects::DraggedName;
+use crate::ui::files::Ghost;
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::pinned::{landing, moved, pinned};
 
@@ -143,13 +143,14 @@ impl PinnedView {
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 this.key_down(&keyed, event, window, cx);
             }))
-            .on_drag(DraggedPin, move |_, _, _, cx| {
+            .on_drag(DraggedPin, move |_, pressed, _, cx| {
                 // The list may be gone; then nothing moves.
                 let _ = view.update(cx, |this, cx| {
                     this.dragging = Some((dragged.clone(), None));
                     cx.notify();
                 });
-                cx.new(|_| DraggedName(shown.clone()))
+                let name = shown.clone();
+                cx.new(|_| Ghost { name, pressed })
             });
         ui_focus_id(body, id, focused).into_any_element()
     }

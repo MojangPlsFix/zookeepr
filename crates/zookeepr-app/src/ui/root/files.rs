@@ -120,11 +120,9 @@ impl RootView {
     fn files_asked(&mut self, _: Entity<Hub>, event: &HubEvent, cx: &mut Context<Self>) {
         match event {
             HubEvent::Ask(env, asks) => self.ask_files(env, asks.clone(), cx),
-            HubEvent::Folders(open) => {
-                let place = self.files.hub.read(cx).place().cloned();
-                if let Some(place) = place
-                    && self.ui.files.record_open(&place.env, &place.worktree, open.clone())
-                {
+            HubEvent::Keep(place, kept) => {
+                let new = self.ui.files.record(&place.env, &place.worktree, (**kept).clone());
+                if new {
                     self.changed(cx);
                 }
             }
@@ -257,7 +255,7 @@ impl RootView {
         }
         let ui = &self.ui.files;
         self.files.hub.update(cx, |hub, cx| {
-            hub.go(place, |place| ui.open_in(&place.env, &place.worktree), status, live, cx);
+            hub.go(place, |place| ui.kept_in(&place.env, &place.worktree), status, live, cx);
         });
         if moved {
             self.files.list.update(cx, |list, cx| list.moved(window, cx));
@@ -374,7 +372,7 @@ impl RootView {
     fn open_there(&mut self, place: &Place, open: impl FnOnce(&mut Files, u64), cx: &mut Context<Self>) {
         let ui = &self.ui.files;
         self.files.hub.update(cx, |hub, cx| {
-            hub.act_on(place.clone(), |place| ui.open_in(&place.env, &place.worktree), cx, open);
+            hub.act_on(place.clone(), |place| ui.kept_in(&place.env, &place.worktree), cx, open);
         });
     }
 
@@ -520,10 +518,10 @@ impl RootView {
 
     fn files_event(&mut self, event: HubEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            HubEvent::Ask(..) | HubEvent::Folders(_) => {}
+            HubEvent::Ask(..) | HubEvent::Keep(..) => {}
             HubEvent::Say(why) => self.files_notice(why, cx),
             HubEvent::Went => self.files_told_over(cx),
-            HubEvent::OpenFile(path) => self.open_file(&path, None, true, window, cx),
+            HubEvent::OpenFile(path, line) => self.open_file(&path, line, true, window, cx),
             HubEvent::Follow(goes) => self.follow(goes, window, cx),
             HubEvent::OpenChange(id) => self.open_changes(Some((id, true)), true, window, cx),
             HubEvent::Side(side) => {
@@ -719,6 +717,13 @@ impl RootView {
         if focus {
             self.leave_settings(window, cx);
             self.files.shown = true;
+            // He has it before him, whoever opened it.
+            let now = self.clock.unix_ms();
+            self.files.hub.update(cx, |hub, cx| {
+                if let Some(Page::File(path)) = hub.files().page().cloned() {
+                    hub.act(cx, |files, _| files.opened(&path, now));
+                }
+            });
         }
         self.files_page_changed(window, cx);
         if focus {
@@ -740,6 +745,7 @@ impl RootView {
         self.files
             .hub
             .update(cx, |hub, cx| hub.act(cx, |files, _| files.close()));
+        self.files.page.update(cx, |page, cx| page.drop_find(cx));
         self.files_page_changed(window, cx);
         if shown {
             self.focus_shown(window, cx);

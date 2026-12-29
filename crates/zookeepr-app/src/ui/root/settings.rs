@@ -19,7 +19,7 @@ use crate::vm::keymap::{Chord, Key};
 use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::panel;
 use crate::vm::programs;
-use crate::vm::rail::{Distro, EnvState, NATIVE_ID, wsl_env_id};
+use crate::vm::rail::{Distro, EnvState, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::settings::shortcuts::Shortcuts;
 use crate::vm::settings::{HIDDEN, Input, Page, ServerRow};
 use crate::vm::upgrade::Upgrade;
@@ -83,7 +83,8 @@ impl RootView {
                 SettingsEvent::Set { path, value } => this.change_setting(path, value.as_ref(), cx),
                 SettingsEvent::Update(action) => this.run_update(*action, cx),
                 SettingsEvent::Server { id, what } => this.page_server_act(id, *what, window, cx),
-                SettingsEvent::Distro { id, add: true } => this.add_distro(id, true, window, cx),
+                SettingsEvent::Distro { id, add: true } => this.choose_distro(id, true, window, cx),
+                SettingsEvent::Pc(pc) => this.prepare_pc(*pc, cx),
                 SettingsEvent::Distro { id, add: false } => this.ask_remove_distro(id, window, cx),
                 SettingsEvent::Show { id, shown } => {
                     let (_, result) = this.set_shown(id, *shown, cx);
@@ -133,6 +134,7 @@ impl RootView {
     /// Takes the open page away; the next one starts at its category.
     pub(super) fn take_settings(&mut self, cx: &gpui::App) -> Option<OpenSettings> {
         let open = self.settings.take()?;
+        self.servers.pc_told = Default::default();
         self.settings_category = Some(open.view.read(cx).shown().category());
         Some(open)
     }
@@ -210,6 +212,7 @@ impl RootView {
             distros: &ids(config.distros()),
             offered: &ids(config.offered()),
             servers: &servers,
+            pc: (super::native_host(cx) == NativeOs::Windows).then_some(&self.servers.pc_told),
             actions: &action_titles(config.config()),
             keymap: &self.keymap,
             version: &self.version_line(cx),

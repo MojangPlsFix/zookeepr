@@ -16,6 +16,7 @@ use crate::vm::{
     keymap::{Chord, Key, KeyLayout, Keymap, POSITIONAL},
     metrics::ZoomPick,
     palette::PaletteItem,
+    tabs::{self, AGENTS, around},
 };
 
 /// Where an action applies.
@@ -54,17 +55,29 @@ pub const TAB_NEW_SHELL: &str = "tab.new_shell";
 ///
 /// The palettes list an entry once its host handles it: tabs, panel, zoom, config and quit (M1), worktrees, groups,
 /// project editing, reordering and the filter (M2.U1–U5), the search, the Agents list, agent tabs and
-/// the skills page (M3), usage (M4).
-pub const ACTIONS: &[ActionDef] = &[
+/// the skills page (M3), usage (M4). The agents' quick launches are those of their table (`vm::tabs`).
+pub const ACTIONS: &[ActionDef] = &ALL;
+
+const ALL: [ActionDef; BEFORE.len() + AGENTS + AFTER.len()] = around(BEFORE, &AGENT_TABS, AFTER);
+
+const AGENT_TABS: [ActionDef; AGENTS] = {
+    let mut all = [def("", "", Ctx::Global); AGENTS];
+    let mut at = 0;
+    while at < AGENTS {
+        all[at] = def(tabs::ACTIONS[at], tabs::TITLES[at], Ctx::Global);
+        at += 1;
+    }
+    all
+};
+
+const BEFORE: &[ActionDef] = &[
     def(PALETTE_OPEN, "Command palette", Ctx::Global),
     def("tab.new", "New tab…", Ctx::Palette),
     // Quick launch (user decision 2026-12-14): the shell needs nothing more; the agents start with M3.
     def(TAB_NEW_SHELL, "New shell tab", Ctx::Global),
-    def("tab.new_claude", "New Claude Code tab", Ctx::Global),
-    def("tab.new_codex", "New Codex tab", Ctx::Global),
-    def("tab.new_omp", "New omp tab", Ctx::Global),
-    def("tab.new_pi", "New Pi tab", Ctx::Global),
-    def("tab.new_opencode", "New OpenCode tab", Ctx::Global),
+];
+
+const AFTER: &[ActionDef] = &[
     def("tab.close", "Close tab", Ctx::Terminal),
     def("tab.reopen", "Reopen last closed tab", Ctx::Global),
     def("tab.closed", "Reopen closed tab…", Ctx::Palette),
@@ -122,6 +135,8 @@ pub const ACTIONS: &[ActionDef] = &[
     def("changes.spacing", "Hide spacing changes", Ctx::Global),
     def("file.show", "Open file", Ctx::List),
     def("file.code", "Show code or rendered", Ctx::Global),
+    def("change.seen", "Mark file as seen", Ctx::List),
+    def("change.fold", "Fold file", Ctx::List),
     def("changes.stage", "Stage file", Ctx::List),
     def("changes.unstage", "Unstage file", Ctx::List),
     def("changes.stage_part", "Stage change or selected lines", Ctx::Global),
@@ -197,7 +212,7 @@ fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
 }
 
 /// What a switch does now and what it does once it is chosen, by its action: a menu and the palette name the first.
-const SWITCHES: [(&str, &str, &str); 8] = [
+const SWITCHES: [(&str, &str, &str); 10] = [
     ("sidebar.toggle", "Show panel", "Hide panel"),
     ("files.toggle", "Show files and changes", "Hide files and changes"),
     (
@@ -207,6 +222,8 @@ const SWITCHES: [(&str, &str, &str); 8] = [
     ),
     ("changes.spacing", "Hide spacing changes", "Show spacing changes"),
     ("file.code", "Show code", "Show rendered"),
+    ("change.seen", "Mark file as seen", "Mark file as not seen"),
+    ("change.fold", "Fold file", "Unfold file"),
     ("tab.pin", "Pin tab", "Unpin tab"),
     ("comment.done", "Mark comment done", "Mark comment not done"),
     ("window.full_screen", "Enter full screen", "Leave full screen"),
@@ -329,6 +346,17 @@ mod tests {
         // Every default binding names a registry action.
         for (id, _) in crate::vm::keymap::DEFAULT_KEYS {
             assert!(find(id).is_some(), "{id}");
+        }
+    }
+
+    /// The quick launches of the agents' table stand behind the shell's, each with its title.
+    #[test]
+    fn each_agent_has_its_action() {
+        let shell = ids().position(|id| id == TAB_NEW_SHELL).expect("the shell's");
+        for (at, harness) in tabs::Harness::ALL.iter().enumerate().skip(1) {
+            let action = &ACTIONS[shell + at];
+            assert_eq!(action.id, harness.action());
+            assert_eq!(action.title, format!("New {} tab", harness.name()));
         }
     }
 

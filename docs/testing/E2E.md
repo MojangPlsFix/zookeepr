@@ -922,12 +922,12 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 
 - **Setup:** Linux. The testkit's `sshd` (§2.15) as the server `box`, with a repository and a FAKE `claude` of its own; the app's `ssh` is the client that knows it. Skipped where there is no `sshd`.
 - **Steps** (`e2e_38_a_server_from_adding_to_removing`):
-  1. **Add.** `+` on the rail, the address, Enter: the core is installed there and connected, with no question (AC-SSH-40, AC-RAIL-26, AC-SSH-12).
+  1. **Add.** `+` on the rail, the address, Enter: one question whether zookeepr may be set up there, and nothing there before the yes; then the core is installed and connected (AC-SSH-40, AC-SSH-104, AC-RAIL-26, AC-SSH-12).
   2. **Use.** The first project by its path there, then a shell by its shortcut with no click in between, and an agent (AC-SSH-47, AC-KEY-17).
   3. **Close and open the window.** Both are there and run (AC-SSH-47).
   4. **Quit and start the app.** The server connects by itself, with the same two terminals (AC-SSH-21, AC-SSH-47).
   5. **Remove, with the tick.** The question counts both; afterwards nothing of zookeepr runs or lies on the server, and the entry and its snapshot are gone here (AC-SSH-42, AC-SSH-43).
-- **ACs:** AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26.
+- **ACs:** AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-SSH-104, AC-RAIL-26.
 
 #### E2E-39 · A Linux server that goes away and comes back
 
@@ -981,7 +981,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Setup:** Linux and Windows. An instance and two more as the distros `wsl:Fake` (with the project `lib`) and `wsl:Other`, which WSL has and the user did not add (`offered_env`, §2.10).
 - **Steps** (`e2e_43_the_user_adds_a_distro`, `e2e_43_an_update_keeps_the_distro_in_use`):
   1. **First start.** The rail has this computer alone, the app one bridge, and no core runs in either distro (AC-RAIL-30).
-  2. **Behind `+`** `Fake` is chosen: connected, shown, a shell works in it, and `ui.json` names it; nothing runs in `Other` (AC-RAIL-29). The next start has it without a question.
+  2. **Behind `+`** `Fake` is chosen, and nothing runs in it before the yes: then connected, shown, a shell works in it, and `ui.json` names it; nothing runs in `Other` (AC-RAIL-29). The next start has it without a question.
   3. **An update.** An app that connects every distro has a shell in `Fake`; its `ui.json` is made one of alpha 7. The next start has `Fake` with that shell, still running, and `Other` behind `+` (AC-RAIL-30).
 - **ACs:** AC-RAIL-29, AC-RAIL-30.
 
@@ -1451,7 +1451,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-35 | AC-ERR-01, AC-ERR-02, AC-ERR-03, AC-ERR-04, AC-ERR-05, AC-ERR-06 |
 | E2E-36 | AC-PKG-30, AC-PKG-31, AC-PKG-32, AC-RAIL-24, AC-STATE-27 |
 | E2E-37 | AC-RESUME-37, AC-AGENT-54, AC-MODAL-39, AC-PANEL-57 |
-| E2E-38 | AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-RAIL-26 |
+| E2E-38 | AC-KEY-17, AC-SSH-12, AC-SSH-21, AC-SSH-40, AC-SSH-42, AC-SSH-43, AC-SSH-47, AC-SSH-104, AC-RAIL-26 |
 | E2E-39 | AC-SSH-23, AC-SSH-48, AC-SSH-49, AC-SSH-50, AC-SSH-51, AC-SSH-52, AC-SSH-53, AC-SSH-54, AC-SSH-56, AC-SSH-77 |
 | E2E-40 | AC-SSH-40, AC-SSH-43, AC-SSH-72, AC-SSH-73 |
 | E2E-41 | AC-SSH-56, AC-SSH-75, AC-SSH-76, AC-SSH-77 |
@@ -1478,7 +1478,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 |---|---|
 | INT-08 Daemon lifecycle and layout | AC-PERSIST-37, AC-PERSIST-38, AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-CORE-62, AC-CORE-64, AC-CORE-66, AC-ENV-07, AC-ENV-23, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-PROTO-47, AC-SEC-01, AC-SEC-02, AC-PERSIST-29, AC-PERSIST-30, AC-PERSIST-31, AC-PERSIST-32, AC-UPG-15, AC-ERR-08, AC-ERR-09, AC-RESUME-42, AC-RESUME-43, AC-PERSIST-35, AC-PERSIST-36 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-38, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
-| INT-10 Agents and resume | AC-RESUME-45, AC-SKILL-03, AC-SKILL-12, AC-SKILL-20, AC-SKILL-25, AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-AGENT-55, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-AGENT-50, AC-AGENT-51, AC-AGENT-52, AC-AGENT-53, AC-AGENT-54, AC-AGENT-56, AC-RESUME-37, AC-RESUME-38, AC-CLI-45, AC-CLI-46, AC-SEC-18, AC-NOTIF-21, AC-NOTIF-16, AC-NOTIF-17, AC-NOTIF-22, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35, AC-RESUME-40, AC-RESUME-41, AC-RESUME-44 |
+| INT-10 Agents and resume | AC-RESUME-45, AC-RESUME-46, AC-AGENT-57, AC-SKILL-03, AC-SKILL-12, AC-SKILL-20, AC-SKILL-25, AC-AGENT-15, AC-AGENT-17, AC-AGENT-48, AC-AGENT-55, AC-RESUME-30, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-AGENT-47, AC-AGENT-49, AC-AGENT-50, AC-AGENT-51, AC-AGENT-52, AC-AGENT-53, AC-AGENT-54, AC-AGENT-56, AC-RESUME-37, AC-RESUME-38, AC-CLI-45, AC-CLI-46, AC-SEC-18, AC-NOTIF-21, AC-NOTIF-16, AC-NOTIF-17, AC-NOTIF-22, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27, AC-RESUME-32, AC-RESUME-33, AC-RESUME-35, AC-RESUME-40, AC-RESUME-41, AC-RESUME-44 |
 | INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-CLI-51, AC-CLI-55, AC-CLI-56, AC-CLI-57, AC-CLI-58, AC-CLI-59, AC-SEC-15, AC-SEC-16, AC-CLI-60, AC-CLI-61, AC-CLI-62, AC-CLI-63, AC-CLI-65 |
 | INT-12 Projects, git, worktrees | AC-GIT-15, AC-GIT-17, AC-GIT-18, AC-PROJ-01, AC-PROJ-02, AC-PROJ-03, AC-PROJ-04, AC-PROJ-08, AC-PROJ-09, AC-PROJ-10, AC-PROJ-12, AC-PROJ-14, AC-PROJ-15, AC-PROJ-19, AC-PROJ-22, AC-PROJ-29, AC-PROJ-30, AC-PROJ-36, AC-WTREE-02, AC-WTREE-07, AC-WTREE-09, AC-WTREE-17, AC-WTREE-24, AC-WTREE-28, AC-WTREE-32, AC-WTREE-33, AC-GIT-22, AC-GIT-23, AC-GIT-24, AC-GIT-25, AC-GIT-26, AC-GIT-27, AC-GIT-28, AC-GIT-34, AC-GIT-29, AC-GIT-30, AC-GIT-31, AC-GIT-32, AC-PROJ-37, AC-PROJ-38, AC-PROJ-39, AC-PROJ-40, AC-PROJ-41, AC-PROJ-42 |
 | INT-13 WSL logic on Linux | AC-WSL-02, AC-WSL-03, AC-WSL-05, AC-WSL-06, AC-WSL-27, AC-WSL-28, AC-WSL-29, AC-WSL-30, AC-WSL-34, AC-WSL-35, AC-WSL-42, AC-WSL-46, AC-WSL-61, AC-WSL-62 |

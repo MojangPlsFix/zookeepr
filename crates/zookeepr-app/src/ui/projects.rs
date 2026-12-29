@@ -109,7 +109,7 @@ mod name_on_top;
 
 pub(crate) use cells::dim_branch;
 use cells::{folder_cells, waits_inside, worktree_cells};
-pub(crate) use drag::{DraggedName, landing_line};
+pub(crate) use drag::landing_line;
 
 /// What the tree asks of the root view.
 #[derive(Clone, Debug, PartialEq, Eq)]

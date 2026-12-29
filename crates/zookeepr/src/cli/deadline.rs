@@ -61,7 +61,11 @@ pub fn deadline_for(call: &Call) -> Duration {
         AGENT_VERSIONS => VERSIONS,
         AGENT_UPDATE => {
             let named = call.params["harnesses"].as_array().map_or(0, Vec::len);
-            let harnesses = if named == 0 { harness::ALL.len() } else { named };
+            let harnesses = if named == 0 {
+                harness::supported().count()
+            } else {
+                named
+            };
             VERSIONS + UPDATE_EACH * u32::try_from(harnesses).unwrap_or(u32::MAX)
         }
         _ => DEFAULT_DEADLINE,

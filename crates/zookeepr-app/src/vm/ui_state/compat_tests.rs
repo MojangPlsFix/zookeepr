@@ -51,8 +51,24 @@ fn kept_errors_are_written_as_this_version() {
 /// this build's with everything else in them.
 #[test]
 fn the_view_states_of_older_builds_are_taken_over() {
+    let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 8)).expect("JSON");
+    now["version"] = 9.into();
+    let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 8));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
+        now,
+        "before there was an order of the pins"
+    );
+    let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 7)).expect("JSON");
+    now["version"] = 9.into();
+    let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 7));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
+        now,
+        "before there were ticks"
+    );
     let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 6)).expect("JSON");
-    now["version"] = 7.into();
+    now["version"] = 9.into();
     let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 6));
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
@@ -60,7 +76,7 @@ fn the_view_states_of_older_builds_are_taken_over() {
         "before there were diagrams"
     );
     let mut now: serde_json::Value = serde_json::from_slice(&fixture(StateFile::Ui, 5)).expect("JSON");
-    now["version"] = 7.into();
+    now["version"] = 9.into();
     let written = next_write::<UiState>(FILE_NAME, &fixture(StateFile::Ui, 5));
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
@@ -193,10 +209,10 @@ fn an_older_file_migrates_instead_of_being_set_aside() {
 /// emptied, as the primary or as the `.bak`.
 #[test]
 fn a_newer_file_is_left_as_it_is() {
-    let current = String::from_utf8(fixture(StateFile::Ui, 7)).expect("utf-8");
+    let current = String::from_utf8(fixture(StateFile::Ui, 9)).expect("utf-8");
     let by_value = "holds data of a newer build";
     for (from, to, said) in [
-        ("\"version\": 7", "\"version\": 8", "version 8 is newer than 7"),
+        ("\"version\": 9", "\"version\": 10", "version 10 is newer than 9"),
         ("\"code\": [", "\"code\": [\n      \"pdf\",", by_value),
         ("\"zoom\": 2", "\"zoom\": 2, \"theme\": \"light\"", by_value),
         ("\"width\": 300", "\"width\": 300, \"side\": \"right\"", by_value),

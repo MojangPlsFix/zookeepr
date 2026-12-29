@@ -122,6 +122,7 @@ mod server_remove;
 mod servers;
 mod session;
 /// The settings page (AC-CONFIG-07).
+mod set_up;
 mod settings;
 /// The agents' setup: the question, the bar and "Set up all" (User decisions 2026-12-22).
 mod setup;

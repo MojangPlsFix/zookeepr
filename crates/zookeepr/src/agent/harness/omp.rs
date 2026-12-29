@@ -97,6 +97,8 @@ pub(super) const SPEC: Spec = Spec {
         ("--prepaint", Arg::Skipped),
     ],
     skill: SkillTarget::Agents,
+    install_dir: None,
+    joined_values: false,
     parent_session_env: None,
     statusline: false,
     shared_daemon: false,
@@ -107,6 +109,7 @@ pub(super) const SPEC: Spec = Spec {
         settings: None,
         argv: &["update"],
     }),
+    retired: false,
 };
 
 /// Behind the prompt of the shape chosen for it ([`SHAPES`]), or between two lines (`pi`), with a hint on keys at the right
@@ -172,4 +175,103 @@ fn published(setup: &Setup<'_>) -> Published {
 
 fn hook_dir(roots: &Roots) -> Option<&Path> {
     roots.omp.as_deref()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{Case, NPM_FILE, U, kept, new, plays, source};
+    use super::super::*;
+    use super::{Around, Look};
+
+    const H: Harness = Harness::Omp;
+
+    #[test]
+    fn its_arguments() {
+        let plain = Options::default();
+        let cases: &[Case] = &[
+            (new(Some(U), None), &plain, &["--session-id", U]),
+            (Start::Resume(U), &plain, &["--session-id", U]),
+            (Start::Continue, &plain, &["--continue"]),
+        ];
+        for (start, opts, want) in cases {
+            assert_eq!(argv(H, *start, opts), [&["omp"], *want].concat(), "{start:?}");
+        }
+    }
+
+    #[test]
+    fn its_facts() {
+        for app in ["omp", "oh-my-pi"] {
+            assert_eq!(Harness::from_app(app), Some(H));
+            assert!(reports_done(Some(app)));
+        }
+        assert_eq!(H.min_version(18), Version(18, 10, 3));
+        assert!(H.owns_session_id());
+        assert_eq!(H.unrecorded(), Unrecorded::Invalid);
+        assert!(typed_argv(H, SessionRef::Path("/s.jsonl")).is_some());
+    }
+
+    #[test]
+    fn its_composers() {
+        plays(H, include_str!("../../../tests/fixtures/composers/omp.json"));
+        plays(H, include_str!("../../../tests/fixtures/composers/omp_shapes.json"));
+    }
+
+    /// Without a mark whose colour its hints have, or without colours, nobody can say whose the text behind the cursor is.
+    #[test]
+    fn a_text_behind_its_cursor_may_be_a_hint() {
+        for (row, status, look) in [
+            ("\x1b[38;5;8mnext", " \x1b[38;5;8mπ\x1b[0m · model", Look::Empty),
+            ("half", " \x1b[38;5;8mπ\x1b[0m · model", Look::Text),
+            ("\x1b[38;5;8mnext", " \x1b[38;5;8m⠙\x1b[0m · model", Look::Hint),
+            ("next", " π · model", Look::Hint),
+            ("", " model", Look::Empty),
+        ] {
+            let mut vt = zookeepr_vt::Terminal::new(40, 6, zookeepr_vt::Hooks::new()).unwrap();
+            vt.write(format!("❯ {row}\x1b[0m\r\n{status}\x1b[1;3H").as_bytes());
+            assert_eq!(super::composer(&Around::of(&vt).unwrap()), look, "{row:?} {status:?}");
+        }
+    }
+
+    #[test]
+    fn its_version_source_follows_the_channel() {
+        assert_eq!(source(H, NPM_FILE, "19.8.10", None).1, Some("latest"));
+        assert_eq!(source(H, NPM_FILE, "19.4.11-canary.1", None).1, Some("canary"));
+    }
+
+    #[test]
+    fn its_options_and_restrictions_come_back() {
+        let typed = [
+            "--profile=work",
+            "--thinking",
+            "max",
+            "--api-key",
+            "k",
+            "--resume=abc",
+            "--approval-mode=write",
+            "@notes.md",
+        ];
+        assert_eq!(
+            kept(H, &typed),
+            ["--profile=work", "--thinking", "max", "--approval-mode=write"]
+        );
+        // What takes services or spending away too.
+        for typed in [
+            &["--config", "careful.yml", "--only-mcp", "docs", "--no-extensions"][..],
+            &[
+                "--offline",
+                "--no-judge",
+                "--no-spotlight",
+                "--no-pty",
+                "--no-lsp",
+                "--no-skills",
+                "--no-rules",
+                "--no-context-files",
+                "--max-cost=2.50",
+                "--warn-cost",
+                "1",
+            ],
+        ] {
+            assert_eq!(kept(H, typed), typed);
+        }
+    }
 }

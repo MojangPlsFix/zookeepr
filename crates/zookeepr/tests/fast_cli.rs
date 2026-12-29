@@ -227,7 +227,7 @@ fn fast_cli_agent_hooks_remove_takes_out_only_ours() {
     let dir = home.path("providers/claude");
     fs::create_dir_all(&dir).unwrap();
     let mine = "{\n  // mine\n  \"model\": \"opus\"\n}\n";
-    let with_ours = hooks::install(Some(mine), &hooks::group(Harness::Claude, Os::Unix))
+    let with_ours = hooks::install(Some(mine), &hooks::group(&Harness::Claude.mark(), Os::Unix))
         .unwrap()
         .unwrap();
     fs::write(dir.join("settings.json"), &with_ours).unwrap();

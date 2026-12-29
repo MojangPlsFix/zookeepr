@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::thread;
 
 use super::{BUILD, THREAD_STACK};
-use crate::ssh_deploy::{self, Session, Ssh};
+use crate::ssh_deploy::{self, Session, Ssh, Told};
 use crate::vm::server::{End, Server};
 use crate::wsl_deploy::{Deploy, FileMemo};
 
@@ -158,11 +158,13 @@ impl Launch {
     }
 
     /// Everything before the bridge, then the bridge. It takes as long as that does, so it runs on the link's own thread.
-    /// `session` is a server's `ssh`, and `installing` gets the percentage while the program is sent to it.
-    pub(super) fn open(&self, session: &Arc<Session>, installing: impl FnMut(u8)) -> Result<Opened, Failed> {
+    /// `session` is a server's `ssh`, and `told` hears what the user has to answer and how much is sent.
+    pub(super) fn open(&self, session: &Arc<Session>, told: impl Fn(Told)) -> Result<Opened, Failed> {
         match &self.deploy {
             None => Err(Failed::from("nothing to do before the bridge".to_owned())),
-            Some(Before::Distro(deploy)) => self.open_distro(deploy).map_err(Failed::from),
+            Some(Before::Distro(deploy)) => self
+                .open_distro(deploy, || told(Told::Installing(0)))
+                .map_err(Failed::from),
             Some(Before::Server(ssh)) => {
                 let launch = |args| {
                     let mut launch = self.clone();
@@ -170,7 +172,7 @@ impl Launch {
                     launch.command()
                 };
                 let bridge = session
-                    .connect(ssh, &self.program, launch, installing)
+                    .connect(ssh, &self.program, launch, told)
                     .map_err(|end| Failed {
                         text: format!("bridge[{}] {end:?}", self.label),
                         end: Some(end),
@@ -185,8 +187,8 @@ impl Launch {
         }
     }
 
-    fn open_distro(&self, deploy: &Deploy) -> Result<Opened, String> {
-        let outcome = deploy.ensure()?;
+    fn open_distro(&self, deploy: &Deploy, sending: impl Fn()) -> Result<Opened, String> {
+        let outcome = deploy.ensure(sending)?;
         let bridge = Launch {
             args: deploy.bridge_args(&outcome),
             ..self.clone()

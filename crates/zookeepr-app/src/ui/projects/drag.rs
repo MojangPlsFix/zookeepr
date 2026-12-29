@@ -4,40 +4,15 @@
 use gpui::{Div, DragMoveEvent, Stateful};
 
 use super::*;
+use crate::ui::files::Ghost;
 use crate::vm::tree::Landing;
 
 /// How near to an end of the list the pointer makes it scroll, and by how much a frame.
 const EDGE: f32 = 16.0;
 const STEP: f32 = 4.0;
-/// How far from the pointer the name stands.
-const NAME_OFFSET: f32 = 12.0;
 
 /// What is dragged, for GPUI: the view knows which row.
 struct DraggedRow;
-
-/// The name beside the pointer.
-pub(crate) struct DraggedName(pub(crate) SharedString);
-
-impl Render for DraggedName {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let zoom = UiZoom::get(cx);
-        div().pl(px(NAME_OFFSET)).child(
-            div()
-                .h(px(zoom.scaled(ROW_HEIGHT)))
-                .px(px(SIDE_PADDING))
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .font(ui_font(ROW_WEIGHT))
-                .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
-                .text_color(theme::FG_STRONG)
-                .bg(theme::FILL_SELECTED)
-                .border(theme::hairline(window))
-                .border_color(theme::LINE_STRONG)
-                .child(self.0.clone()),
-        )
-    }
-}
 
 /// The line at `y` of its list where a dragged row lands.
 pub(crate) fn landing_line(y: f32, window: &Window) -> Div {
@@ -64,7 +39,7 @@ impl ProjectsView {
             return body;
         }
         let (key, name, view) = (key.clone(), SharedString::from(name.to_owned()), cx.weak_entity());
-        body.on_drag(DraggedRow, move |_, _, _, cx| {
+        body.on_drag(DraggedRow, move |_, pressed, _, cx| {
             // The list may be gone; then nothing moves.
             let _ = view.update(cx, |this, cx| {
                 this.dragging = Some(Dragging {
@@ -73,7 +48,8 @@ impl ProjectsView {
                 });
                 cx.notify();
             });
-            cx.new(|_| DraggedName(name.clone()))
+            let name = name.clone();
+            cx.new(|_| Ghost { name, pressed })
         })
     }
 

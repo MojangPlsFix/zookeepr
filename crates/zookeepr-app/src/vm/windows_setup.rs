@@ -50,7 +50,7 @@ pub fn elevated(text: &str) -> [String; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vm::server_dialog::SETUP_TOLD;
+    use crate::vm::settings::PC_TOLD;
 
     const BEGINS: &str = "# Lets your other computers connect";
     const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJ5PZfkgkVhcSJtYqNmDGFYH5PbLNZvBrNkEmSdnmMCk";
@@ -82,7 +82,7 @@ mod tests {
         assert!(text(None).contains("$key = ''\n"));
         // What the user is told to look for before he runs it.
         assert!(text(None).starts_with(BEGINS));
-        assert!(SETUP_TOLD[..2].iter().all(|told| told.contains(BEGINS)));
+        assert!(PC_TOLD[..2].iter().all(|told| told.contains(BEGINS)));
     }
 
     #[test]

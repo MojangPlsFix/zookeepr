@@ -505,7 +505,7 @@ fn setup_methods_decode_their_harness_and_answer() {
     );
     assert_eq!(
         h.request(5, "setup.remove", json!({"harness":"pi"})),
-        setup(5, SetupOp::Remove(Agent::Pi))
+        setup(5, SetupOp::Remove(Agent::Pi.mark()))
     );
     assert_eq!(
         h.request(6, "setup.answer", json!({"answer":"choose"})),

@@ -160,3 +160,30 @@ fn a_rectangle_of_cells_is_copied_as_a_spreadsheet_pastes_it() {
     view.read(Arc::new(Table::read("name\n", ',', false)));
     assert_eq!(view.selected(), Some((0..1, 0..1)));
 }
+
+/// Cells are found row by row, the head too, and come in sight below it.
+#[test]
+fn a_cell_that_was_found_comes_in_sight() {
+    let look = |view: &mut TableView, text: &str| view.look_for(crate::vm::needle::Needle::new(text).as_ref());
+    let rows: String = (1..100)
+        .map(|row| format!("{row},{}\n", if row == 60 { "Total" } else { "x" }))
+        .collect();
+    let mut view = view(&format!("total,sum\n{rows}"));
+    let laid_out = |view: &mut TableView| {
+        let (lengths, height) = (view.lengths(), view.height());
+        view.set_size(lengths, 100.0, height);
+        view.position()
+    };
+    look(&mut view, "total");
+    assert_eq!((view.hits().all(), view.hits().at()), (&[(0, 0), (60, 1)][..], Some(0)));
+    assert_eq!(laid_out(&mut view), 0.0);
+    view.step_hit(true);
+    assert!(laid_out(&mut view) > 0.0 && view.rows().contains(&60));
+    assert!(view.y_of(60) >= 2.0 * view.lengths().row && view.columns().contains(&1));
+    assert_eq!(
+        (view.found(60, 1), view.found(0, 0), view.found(59, 1)),
+        ((true, true), (true, false), (false, false))
+    );
+    view.select_hit();
+    assert_eq!(view.copy().as_deref(), Some("Total"));
+}

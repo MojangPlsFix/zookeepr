@@ -52,9 +52,11 @@ pub fn root(windows_home: Option<&str>) -> String {
     }
 }
 
-/// The two calls of the script.
+/// The calls of the script.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    /// Whether zookeepr was put there before; writes nothing.
+    Look,
     /// Verify the existing binary and reconcile the link; reads nothing.
     Check,
     /// Read the binary from stdin, verify, publish, link.
@@ -64,6 +66,7 @@ pub enum Mode {
 impl Mode {
     pub fn arg(self) -> &'static str {
         match self {
+            Mode::Look => "look",
             Mode::Check => "check",
             Mode::Deploy => "deploy",
         }
@@ -151,6 +154,16 @@ pub enum Step {
     Bridge(String),
     /// The connect attempt fails with this reason (for the app log and the connection state).
     Failed(String),
+}
+
+/// Whether zookeepr was put there before, from what a finished [`Mode::Look`] printed; `None` when it did not say.
+pub fn is_there(success: bool, stdout: &str) -> Option<bool> {
+    let line = stdout.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+    match line.split_once(' ')?.0 {
+        "there" if success => Some(true),
+        "new" if success => Some(false),
+        _ => None,
+    }
 }
 
 /// The last non-blank line of `text`.

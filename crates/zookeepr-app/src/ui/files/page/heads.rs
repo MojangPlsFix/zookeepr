@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::vm::files::compare::Picture;
+use crate::vm::files::view::Folded;
 
 impl FilesPage {
     /// The header of file `at`, `y` below the view's top.
@@ -85,6 +86,59 @@ impl FilesPage {
             ui_id(button, id)
         });
         let menu = matches!(block.key, Key::File(_)).then(|| block.path().to_owned());
+        let files = self.hub.read(cx).files();
+        let of = match &block.key {
+            Key::File(of) => Some(of.clone()),
+            _ => None,
+        };
+        let seen = of.as_ref().is_some_and(|of| view.is_seen(of));
+        let page = cx.entity();
+        let ticked = of.as_ref().and_then(|of| {
+            tick::tick_box(files, of, &id, window, move |of, _, cx| {
+                page.update(cx, |page, cx| {
+                    page.hub
+                        .update(cx, |hub, cx| hub.act(cx, |files, now| files.turn_tick(of, now)));
+                });
+            })
+        });
+        let folded = block.folded;
+        let why = folded.and_then(Folded::told).map(|why| {
+            let why = div().flex_none().text_color(theme::MUTED).child(why);
+            ui_id(why.font(ui_font(400)), format!("{id}.folded"))
+        });
+        // Out of sight with its lines.
+        let waits = folded.is_some() && files.comments.files().contains(block.path());
+        // The file's name and all beside it folds and opens it.
+        let fold = |part: &str| {
+            let id = SharedString::from(format!("{id}.{part}"));
+            let part = div().id(id).h_full().flex().items_center();
+            match of.clone() {
+                Some(of) => part.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.hub
+                        .update(cx, |hub, cx| hub.act(cx, |files, _| files.turn_fold(&of)));
+                })),
+                None => part,
+            }
+        };
+        let label = if folded.is_some() { "Unfold  F" } else { "Fold  F" };
+        let turn = of.is_some().then(|| {
+            let turn = fold("fold")
+                .role(Role::Button)
+                .aria_label(label.trim_end_matches("  F"))
+                .aria_expanded(folded.is_none())
+                .flex_none()
+                .child(chevron(folded.is_none()))
+                .tooltip(move |_, cx| tooltip(label, cx));
+            ui_id(turn, format!("{id}.fold"))
+        });
+        let named = fold("name")
+            .flex_1()
+            .min_w_0()
+            .gap(px(look::CODE_PADDING))
+            .children(block.change.as_ref().map(|change| letter(change.kind)))
+            .child(div().flex_none().child(title))
+            .children(folder.map(|folder| name(folder.into()).font(ui_font(400)).text_color(theme::MUTED)))
+            .children(why);
         let header = div()
             .id(SharedString::from(id.clone()))
             .role(Role::Heading)
@@ -101,12 +155,12 @@ impl FilesPage {
             .bg(theme::FILL_HOVER)
             .font(ui_font(TITLE_WEIGHT))
             .text_size(px(zoom.scaled(look::ROW_TEXT)))
-            .text_color(theme::FG_STRONG)
+            .text_color(if seen { theme::MUTED } else { theme::FG_STRONG })
             .occlude()
-            .children(block.change.as_ref().map(|change| letter(change.kind)))
-            .child(div().flex_none().child(title))
-            .children(folder.map(|folder| name(folder.into()).font(ui_font(400)).text_color(theme::MUTED)))
-            .child(div().flex_1())
+            .children(turn)
+            .children(ticked)
+            .child(named)
+            .children(waits.then(comment_mark))
             .children(counts(lines, zoom))
             .children(look)
             .children(stage)

@@ -21,6 +21,11 @@ impl Measure for Heights<'_> {
     fn guess(&self, _: usize) -> f32 {
         10.0
     }
+
+    /// Lines 10 high of 10 bytes each.
+    fn place(&mut self, _: usize, range: Range<usize>) -> (f32, f32) {
+        ((range.start / 10 * 10) as f32, 10.0)
+    }
 }
 
 const ROOM: Room = Room {
@@ -199,4 +204,50 @@ fn wide_code_scrolls_for_itself() {
     assert_eq!((view.left(0), view.left(1)), (0.0, 30.0));
     view.scroll_left(1, -50.0, 30.0);
     assert_eq!(view.left(1), 0.0);
+}
+
+/// What is looked for comes in sight wherever it stands, and he stays at it while the text is written above it.
+#[test]
+fn a_place_that_was_found_comes_in_sight() {
+    let look = |view: &mut View, text: &str| view.look_for(Needle::new(text).as_ref());
+    let far = format!("400 {}total", "a ".repeat(150));
+    let blocks = ["40 total", "40 b", "40 c", &far, "40 d", "40 total"];
+    let mut view = view(&blocks);
+    seen(&mut view);
+    look(&mut view, "total");
+    assert_eq!((view.hits().all().len(), view.hits().at()), (3, Some(0)));
+    assert_eq!(seen(&mut view)[0], (0, 0.0), "it is in sight already");
+    view.step_hit(true);
+    // 300 px into a block of 400: in the middle of the view.
+    assert_eq!(seen(&mut view)[0], (3, -250.0));
+    assert_eq!(
+        view.take_aside().map(|(pos, end)| (pos.block, end - pos.byte)),
+        Some((3, 5))
+    );
+    let (all, gone) = view.found(3);
+    assert_eq!((all.len(), gone), (1, all.first().cloned()));
+
+    let more = ["40 total", "40 new", "40 b", "40 c", &far, "40 d", "40 total"];
+    view.read(page(&more));
+    assert_eq!((view.hits().at(), seen(&mut view)[0]), (Some(1), (4, -250.0)));
+    view.step_hit(true);
+    view.step_hit(true);
+    assert_eq!((view.hits().at(), seen(&mut view)[0].0), (Some(0), 0), "round");
+    view.select_hit();
+    assert_eq!(view.copy().as_deref(), Some("total"));
+    look(&mut view, "nowhere");
+    assert_eq!((view.hits().at(), seen(&mut view)[0].0), (None, 0));
+}
+
+/// The line stands open when another file comes: the first place in it is found, from the beginning.
+#[test]
+fn a_text_that_comes_later_is_looked_through() {
+    let mut view = View::default();
+    view.look_for(Needle::new("total").as_ref());
+    view.read(page(&["40 a", "40 b", "40 c", "40 d", "40 total"]));
+    let at = seen(&mut view);
+    assert!(
+        view.hits().at() == Some(0) && at.iter().any(|(block, _)| *block == 4),
+        "{at:?}"
+    );
 }
