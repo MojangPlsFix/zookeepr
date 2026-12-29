@@ -1,13 +1,11 @@
 //! The sounds of the notices (DECISIONS "Notices, sounds and a restart of an agent"): which there are, which one a notice
-//! plays, when none does, and the step of the settings page that chooses one. What plays them is `sound_sys`.
+//! plays, when none does, and what the settings page offers. What plays them is `sound_sys`.
 //!
 //! Each was made for zookeepr by `ci/sounds.py`; the first of each [`Moment`] in use is the one the user chose.
 
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::vm::attention::Kind;
-use crate::vm::palette::{Group, Mode, Palette, PaletteItem};
 
 pub mod wav;
 
@@ -50,15 +48,6 @@ impl Moment {
 
     pub fn of_path(path: &str) -> Option<Moment> {
         Moment::ALL.into_iter().find(|moment| moment.path() == path)
-    }
-
-    /// `copy.settings_sound_step`: the placeholder of the step that chooses it.
-    pub const fn step(self) -> &'static str {
-        match self {
-            Moment::Asks => "Sound when an agent waits for you",
-            Moment::Done => "Sound when something is done",
-            Moment::Failed => "Sound when something failed",
-        }
     }
 }
 
@@ -139,6 +128,14 @@ pub fn label(value: &str) -> &str {
     }
 }
 
+/// What one hears with `value`, of ours.
+pub fn about(value: &str) -> Option<&'static str> {
+    match choice(value) {
+        Some(Choice::Ours(sound)) => Some(sound.line),
+        _ => None,
+    }
+}
+
 /// What is to be played.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Play {
@@ -215,56 +212,29 @@ impl Presence {
     }
 }
 
-/// The row that asks for a file.
-const OWN: &str = "own";
-const ROW: &str = "sound:";
-/// `copy.settings_sound_own`.
-pub const OWN_TITLE: &str = "Your own WAV file…";
-/// The end text of the one in use.
-const CHOSEN: &str = "Chosen";
+/// `copy.settings_sound_own`: the last entry of the list.
+pub const OWN_TITLE: &str = "Choose a file…";
+/// `copy.settings_play`: the tooltip of the button beside a sound.
+pub const PLAY: &str = "Play";
 
-/// The rows of the step for `moment`, whose value is `now`: none, those made for it, the others, a file of one's own.
-pub fn items(moment: Moment, now: &str) -> Vec<PaletteItem> {
-    let row = |id: &str, title: Cow<'static, str>, chosen: bool| {
-        let item = PaletteItem::new(format!("{ROW}{id}"), title).group(Group::Choices);
-        if chosen { item.end(CHOSEN) } else { item }
-    };
-    let ours = |own: bool| SOUNDS.iter().filter(move |sound| (sound.made_for == moment) == own);
-    let sounds = ours(true).chain(ours(false)).map(|sound| {
-        let item = row(sound.id, sound.name.into(), sound.id == now);
-        item.second(sound.line, Vec::new())
-    });
-    let file = match choice(now) {
-        Some(Choice::Own(path)) => row(OWN, OWN_TITLE.into(), true).second(path.to_owned(), Vec::new()),
-        _ => row(OWN, OWN_TITLE.into(), false),
-    };
-    let none = row(NONE, label(NONE).to_owned().into(), now == NONE);
-    sounds.chain([none, file]).collect()
+/// What the settings page asks for about a sound.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Use this value, and let him hear it.
+    Use(Moment, String),
+    /// He looks for a file of his own.
+    File(Moment),
+    /// Let him hear the one in use.
+    Play(Moment),
 }
 
-/// The step for `moment`, at the sound in use.
-pub fn palette(moment: Moment, now: &str) -> Palette {
-    let mut palette = Palette::open(Mode::Sound(moment), items(moment, now));
-    let id = match choice(now) {
-        Some(Choice::Own(_)) => OWN,
-        _ => now,
-    };
-    palette.select(&format!("{ROW}{id}"));
-    palette
-}
-
-/// What the row `key` of the step stands for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Row<'a> {
-    /// This value.
-    Value(&'a str),
-    /// The user chooses a file.
-    Own,
-}
-
-pub fn of_row(key: &str) -> Option<Row<'_>> {
-    let id = key.strip_prefix(ROW)?;
-    Some(if id == OWN { Row::Own } else { Row::Value(id) })
+/// The values to choose from for `moment`, whose value is `now`: those made for it, the others, none, and his own file
+/// while it is in use.
+pub fn values(moment: Moment, now: &str) -> impl Iterator<Item = &str> {
+    let ours = move |own: bool| SOUNDS.iter().filter(move |sound| (sound.made_for == moment) == own);
+    let own = matches!(choice(now), Some(Choice::Own(_))).then_some(now);
+    let sounds = ours(true).chain(ours(false)).map(|sound| sound.id);
+    sounds.chain([NONE]).chain(own)
 }
 
 #[cfg(test)]

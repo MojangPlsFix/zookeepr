@@ -3872,6 +3872,10 @@ should stay so"). What is not marked is by the agent.
   `[notify]`. What a program says by itself (`zookeepr notify`, OSC 9) goes with the switch for all.
 - **A sound** **[user]**, off at first, made for zookeepr by `ci/sounds.py`: sixteen, each a third of a second, that he chose by ear from several rounds. Asks: Owl; done: Zookeeper's keys; failed: Turtle. Any of the sixteen can be
   chosen for each of the three, or none, or a WAV file of his own, and choosing one plays it. One volume for all.
+- **A sound is chosen in its row** **[user]** ("sound isn't done via settings? do we always need an modal for that can't we add a select box with also a test sound button?"): in Settings a value of a fixed list is chosen from a
+  small list at its field, never in the palette. This replaces, for Settings alone, the rule that the palette is the only chooser (AC-PAL-13). Only the three sounds had such a step; the few words of the other choices stay in their rows, numbers and
+  paths stay fields. The box is the field that was there with the panel's chevron, the list has the palette's rows; nothing in it is a new sign. The button beside a sound plays the one in use, also while the sounds are off, and moving through the list
+  with the keys plays nothing. The list shows the names alone; what each sounds like is told to a screen reader.
 - **The app plays it**, never the core, so agents in WSL and on servers are heard on the computer he sits at. It comes with a notification and never without one: what is switched off or not shown makes no sound. The notification itself is then silent, so that
   Windows does not add its own; with zookeepr's sounds off Windows plays its own as before. Two within 2 s are one.
 - **Quiet when it should be** **[user]**: nothing is heard while do not disturb is on, a game or another program fills the screen, or a presentation runs. zookeepr itself filling the screen is no reason. While the screen is locked it is heard: he may be in the next
