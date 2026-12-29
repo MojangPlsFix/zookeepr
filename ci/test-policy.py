@@ -34,6 +34,8 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    number, the yellow of a waiting agent, the plug of a lost connection and a button's frame stand only
                    in the files that own them (DECISIONS "One look for one thing"). The set of signs is closed:
                    the app draws those of `[signs]` in the spec, and no dot of its own
+  site-demo        the window on the website (site/demo*) uses the app's words, colours, lengths and signs: the table of
+                   demo-words.js, the variables of the style sheets and the names of the signs are compared with the spec
   Exceptions sit on the line or the line above, with a reason: `// root-safe: <reason>`, `// sleep: <reason>`,
   `// harness-name: <reason>`, `// not-a-skip: <reason>`, `// defaulted: <reason>`, `// one-look: <reason>`.
 The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
@@ -518,6 +520,100 @@ def check_one_look(root: Path) -> list[str]:
     return problems
 
 
+# The website's window follows the app (AGENTS.md "the website and its demo follow the app"). What can be compared without
+# drawing it: its words, colours, lengths and signs, each by the name it has in the spec. Not where things stand.
+SITE = "site"
+# In the window already, decided with the user, and in the spec with the branches of the small menus, the Edit window and
+# the arrows. What the spec has by now is a problem here, so that the list ends empty.
+SITE_AWAITED = {
+    "menu_rows", "modal_edit_worktree", "modal_edit_tab", "tooltip_go", "tooltip_nowhere", "arrow_left", "arrow_right",
+    "disabled", "menu-min-width", "menu-max-width", "menu-row-height", "menu-padding-y", "menu-end-gap",
+}
+SITE_WORDS = re.compile(r"^Demo\.words = (\{.*?^\});", re.MULTILINE | re.DOTALL)
+SITE_LENGTH = re.compile(r"--([a-z][a-z-]*): (\d+)px;")
+SITE_COLOUR = re.compile(r"--([a-z][a-z-]*): (#[0-9a-f]{3,6});")
+SITE_HEX = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
+SITE_SIGN = re.compile(r"""\bid="i-([a-z-]+)"|^\s+\['([a-z-]+)', '[-\d. ]+', '<""", re.MULTILINE)
+SITE_TEXT = re.compile(r'"(?:[^"\\\n]|\\.)*"|`[^`]*`')
+
+
+def check_site_demo(root: Path, awaited: set[str] = SITE_AWAITED) -> list[str]:
+    site = root / SITE
+    spec = tomllib.loads((root / LOOK_SPEC).read_text(encoding="utf-8"))
+    files = {p.name: p.read_text(encoding="utf-8") for p in sorted(site.glob("*")) if p.suffix in (".js", ".css", ".html")}
+    problems = []
+
+    def found(name: str, at: int, why: str) -> None:
+        problems.append(f"site-demo: {SITE}/{name}:{files[name].count(chr(10), 0, at) + 1}: {why}")
+
+    table = SITE_WORDS.search(files.get("demo-words.js", ""))
+    if not table:
+        return [f"site-demo: {SITE}/demo-words.js has no `Demo.words`: this rule has to follow it"]
+    for key, said in json.loads(table.group(1)).items():
+        at = files["demo-words.js"].index(f'"{key}"')
+        real = spec["copy"].get(key)
+        if real is None and key in awaited:
+            continue
+        if real is None:
+            found("demo-words.js", at, f"`{key}` is not in `[copy]` of {LOOK_SPEC}: the app no longer says it")
+        elif key == "menu_rows":
+            for row in sorted(set(said) - set(real)):
+                found("demo-words.js", at, f"no menu of the app says {row!r} (`copy.menu_rows` in {LOOK_SPEC})")
+        elif said != real:
+            found("demo-words.js", at, f"`{key}` says {said!r}, the app {real!r}")
+
+    colours = {**spec["colors"], **{state: v["color"] for state, v in spec["status"].items() if isinstance(v, dict)}, **spec["swatches"]}
+    known = {v.lower() for v in [*colours.values(), *spec["colors"]["ansi"].values(), *spec["colors"]["code"].values()]
+             if isinstance(v, str) and v.startswith("#")}
+    whole = lambda hex_: "#" + "".join(c * 2 for c in hex_[1:]) if len(hex_) == 4 else hex_.lower()
+    lengths = {f"{t}-{k}".replace("_", "-"): v for t, keys in spec["metrics"].items() if isinstance(keys, dict)
+               for k, v in keys.items()} | {k.replace("_", "-"): v for k, v in spec["metrics"].items()}
+    for name in (n for n in files if n.endswith(".css")):
+        text = files[name]
+        for m in SITE_COLOUR.finditer(text):
+            real = colours.get(m.group(1).replace("-", "_"))
+            if real is None and m.group(1) in awaited:
+                continue
+            if real != whole(m.group(2)):
+                found(name, m.start(), f"--{m.group(1)} is {m.group(2)}, in {LOOK_SPEC} {real or 'there is none'}")
+        for m in SITE_LENGTH.finditer(text):
+            real = lengths.get(m.group(1))
+            if not name.startswith("demo") or real is None and m.group(1) in awaited:
+                continue
+            if real != int(m.group(2)):
+                found(name, m.start(), f"--{m.group(1)} is {m.group(2)}px, in {LOOK_SPEC} {real or 'there is none'}")
+        for m in SITE_HEX.finditer(text):
+            line = text.count("\n", 0, m.start())
+            if whole(m.group()) not in known and "site-demo:" not in text.splitlines()[line]:
+                found(name, m.start(), f"{m.group()} is no colour of the app")
+
+    icons = spec["icons"]
+    problems += [f"site-demo: the spec has `{name}` now: take it out of SITE_AWAITED" for name in sorted(awaited)
+                 if name in spec["copy"] or name in colours or name in lengths or name in icons]
+    signs = {*icons, *spec["signs"]["drawn"], *(g["name"] for g in icons["curated"])}
+    # The names the page has for two of them, and the mark of GitHub's button, which is not in the window.
+    signs |= {"files", "github"}
+    for name, text in files.items():
+        for m in SITE_SIGN.finditer(text):
+            sign = m.group(1) or m.group(2)
+            if sign.replace("-", "_") not in signs | awaited:
+                found(name, m.start(), f"the app has no sign `{sign}` (`[signs]` and `[icons]` in {LOOK_SPEC})")
+    words = [(re.compile(pattern), say) for pattern, say in spec["words"]["avoid"]]
+    for name in (n for n in files if n.startswith("demo") and n.endswith(".js") and n not in ("demo-icons.js", "demo-glyphs.js")):
+        # What the invented agents print is theirs; only what the window and the guide say is ours.
+        if name == "demo-data.js":
+            continue
+        for m in SITE_TEXT.finditer(files[name]):
+            text = m.group()[1:-1]
+            if " " not in text and not text[:1].isupper():
+                continue
+            line = files[name].count("\n", 0, m.start())
+            for pattern, say in words:
+                if (hit := pattern.search(text)) and "site-demo:" not in files[name].splitlines()[line]:
+                    found(name, m.start(), f"{hit.group()!r} in {text[:60]!r}: {say}")
+    return problems
+
+
 def cargo_metadata(root: Path) -> dict:
     r = subprocess.run(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"],
@@ -788,6 +884,26 @@ def selftest() -> int:
         (root / LOOK_SPEC).write_text("")
         if not check_one_look(root):
             failures.append("one-look passed without its word list")
+
+        (root / SITE).mkdir()
+        (root / LOOK_SPEC).write_text(
+            '[words]\navoid = [["\\\\bblocked\\\\b", "say that it waits for you"]]\n[signs]\ndrawn = ["check"]\n'
+            '[icons]\ncurated = [{ name = "owl", cp = "f03d2" }]\n[copy]\nsave = "Save"\nmenu_rows = ["Pin"]\n'
+            '[colors]\nbg = "#000000"\n[colors.ansi]\n[colors.code]\n[status.done]\ncolor = "#65de9a"\n[swatches]\n'
+            '[metrics.rail]\nwidth = 44\n')
+        (root / "site/demo-words.js").write_text('Demo.words = {\n  "save": "Keep",\n  "gone": "Gone",\n  "menu_rows": ["Pin", "Fly"]\n};\n')
+        (root / "site/demo.css").write_text(
+            ".frame { --rail-width: 44px; }\n.a { --rail-width: 45px; }\n.b { --bg: #000; --done: #65de9a; }\n"
+            ".c { --bg: #111; }\n.d { color: #123456; } /* site-demo: the page's own */\n")
+        (root / "site/demo-icons.js").write_text("  ['owl', '0 0 9 9', '<path/>'],\n  ['play', '0 0 9 9', '<path/>'],\n")
+        (root / "site/demo-view.js").write_text('const a = "It waits for you";\nconst b = "It is blocked";\nconst c = "blocked";\n')
+        got = sorted(re.search(r"site/(\S+:\d+):", p).group(1) for p in check_site_demo(root, set()))
+        want = ["demo-icons.js:2", "demo-view.js:2", "demo-words.js:2", "demo-words.js:3", "demo-words.js:4",
+                "demo.css:2", "demo.css:4", "demo.css:4"]
+        if got != want:
+            failures.append(f"site-demo found {got}, expected {want}")
+        if not any("take it out" in p for p in check_site_demo(root, {"save"})):
+            failures.append("site-demo did not say that what it waits for has come")
     for f in failures:
         print(f"test-policy: selftest: {f}", file=sys.stderr)
     if failures:
@@ -810,6 +926,7 @@ def main() -> int:
     problems += check_silent_skip(ROOT, test_sources(ROOT))
     problems += check_defaulted_assert(ROOT, test_sources(ROOT))
     problems += check_one_look(ROOT)
+    problems += check_site_demo(ROOT)
     for p in problems:
         print(f"test-policy: {p}", file=sys.stderr)
     if problems:
