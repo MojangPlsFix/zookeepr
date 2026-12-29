@@ -36,6 +36,8 @@ fn launch(sshd: &Sshd) -> Launch {
     ssh.bundle = bin_dir().join("zookeepr");
     ssh.root = ".local/share/zookeepr".to_owned();
     ssh.isolated = false;
+    // The user said yes to setting it up there (AC-SSH-104).
+    ssh.agreed = true;
     launch
 }
 
