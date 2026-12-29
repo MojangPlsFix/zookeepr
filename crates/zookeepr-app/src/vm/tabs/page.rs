@@ -88,10 +88,13 @@ impl TabStrip {
         if self.page == page {
             return false;
         }
+        let before: Vec<String> = self.tabs.iter().map(|tab| tab.id.clone()).collect();
         self.page = page;
         self.compose();
         self.widths = Vec::new();
-        self.drag = None;
+        if !self.tabs.iter().map(|tab| &tab.id).eq(&before) {
+            self.drag = None;
+        }
         true
     }
 

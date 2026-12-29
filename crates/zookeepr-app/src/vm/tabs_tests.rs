@@ -427,7 +427,7 @@ fn active_tone_and_close() {
     assert!(s.hover("t_nvim", false));
     assert!(!s.shows_close(&s.tabs()[2].clone()));
     assert!(!s.hover("t_nvim", false));
-    // A new snapshot keeps the hover and drops a drag.
+    // A new snapshot of the same tabs keeps the hover and a drag; one with another tab ends it.
     s.hover("t_nvim", true);
     s.begin_drag("t_zsh", 0.0);
     let moved = StripInput {
@@ -436,7 +436,11 @@ fn active_tone_and_close() {
     };
     s.set_title_widths(vec![90.0, 20.0, 30.0]);
     assert!(s.set_input(moved.clone()));
-    assert!(!s.dragging());
+    assert!(s.dragging(), "a sign may change meanwhile");
+    let mut more = moved.clone();
+    more.tabs.push(tab("t_more", Harness::Shell, "zsh"));
+    assert!(s.set_input(more) && !s.dragging());
+    assert!(s.set_input(moved.clone()));
     // The widths measured for the tabs before it go: they are measured again.
     let fresh = TabStrip::new(moved.clone());
     assert_eq!(s.layout_input(None), fresh.layout_input(None));

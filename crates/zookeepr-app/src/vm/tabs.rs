@@ -545,8 +545,9 @@ impl TabStrip {
         strip
     }
 
-    /// Takes a new daemon snapshot; the pointer stays over whatever tab it hovers, a drag in progress ends. False for
-    /// one that shows what the strip shows already: then nothing changes.
+    /// Takes a new daemon snapshot; the pointer stays over whatever tab it hovers, and a drag goes on while the
+    /// tabs are the same: a title or a sign may change meanwhile. False for one that shows what the strip shows already: then
+    /// nothing changes.
     pub fn set_input(&mut self, input: StripInput) -> bool {
         let mut next = TabStrip {
             widths: self.widths.clone(),
@@ -559,12 +560,19 @@ impl TabStrip {
         if next == *self {
             return false;
         }
+        let drag = next.drag.take().filter(|_| next.has_tabs_of(self));
         *self = TabStrip {
             widths: Vec::new(),
-            drag: None,
+            drag,
             ..next
         };
         true
+    }
+
+    /// Whether the same tabs stand in the same places in `other`.
+    fn has_tabs_of(&self, other: &TabStrip) -> bool {
+        let ids = self.tabs.iter().map(|tab| &tab.id);
+        ids.eq(other.tabs.iter().map(|tab| &tab.id))
     }
 
     /// What hovering `tab` says: its whole title, and on the second line where it is.
