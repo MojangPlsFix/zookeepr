@@ -3902,6 +3902,7 @@ The user wants zookeepr to look and behave the same everywhere: one meaning for 
 - **`zookeepr changes comment`** is the command for what the window calls a comment; `note` and its kin still work.
 - **`Copied`** answers everything the user copies (AC-COPY-15).
 - **A tab keeps its width and its name under the pointer**, and its signs too: the cross comes over the padding at its end. A tooltip of the strip stands below the strip, not over the tabs beside the one it is about.
+- **A program's name goes without `.exe`**, so a plain tab is `powershell` on Windows as it is `zsh` on Linux. What the user or a program called it stays.
 - **What has no word says it in a tooltip** (AC-A11Y-13), and nothing that opens is wider than the window (AC-MODAL-44).
 - **Checks hold it**: `ci/test-policy.py` (rule `one-look`) reads the words the app does not say from `[words]` in the spec and knows the files that own a colour, a sign and a button's frame; the scenes are walked for the rest.
 - Left for a task of its own: the UI zoom does not reach dialogs, the palette and the settings.

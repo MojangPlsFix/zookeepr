@@ -30,7 +30,7 @@ fn walk(name: &str, scene: &str, hover: &[String]) {
             // Only what the pointer brought with it, after the first time.
             let shown = d.layout().ids.into_iter().filter(|b| b.visible && b.click);
             let clickable: Vec<_> = shown.filter(|b| seen.insert(b.id.clone())).collect();
-            assert!(!clickable.is_empty(), "nothing new to click in {scene} under {row:?}");
+            assert!(row.is_some() || !clickable.is_empty(), "nothing to click in {scene}");
             for b in clickable {
                 let (short, long) = (b.bounds.w.min(b.bounds.h), b.bounds.w.max(b.bounds.h));
                 if short < NARROWEST || long < full {

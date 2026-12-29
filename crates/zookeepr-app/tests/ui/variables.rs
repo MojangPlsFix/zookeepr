@@ -28,7 +28,7 @@ fn ac_pal_29_a_variable_is_set_for_a_project_and_new_terminals_have_it() {
     choose(&mut app, "varadd:project:");
     app.driver.type_text("TERM=x").keys("enter");
     let dump = app.driver.text_dump();
-    assert!(dump.has("TERM is set by zookeepr itself"), "{:?}", dump.strings());
+    assert!(dump.has("TERM is set by zookeepr itself."), "{:?}", dump.strings());
     app.driver.keys("ctrl-a").type_text("GREETING=goodbye").keys("enter");
     assert!(!app.driver.layout().has_id("palette.query.input"));
     let text = file.text();

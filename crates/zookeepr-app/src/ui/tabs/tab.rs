@@ -19,13 +19,9 @@ use crate::ui::{
 };
 use crate::vm::metrics::ZoomStep;
 use crate::vm::tabs::{
-    HARNESS_ICON, HEIGHT, ICON_SMALL, PAGE, Span, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, Tab, TabsEvent,
+    HARNESS_ICON, HEIGHT, ICON_SMALL, PAGE, Span, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TabsEvent,
+    end_width,
 };
-
-/// How wide the end of a tab takes the click of its cross or pin, over the whole height: where the tab keeps room for it, and
-/// over the right padding of one that has it only under the pointer.
-const END_WIDTH: f32 = TAB_PADDING_X + ICON_SMALL + 4.0;
-const END_WIDTH_HOVERED: f32 = TAB_PADDING_X + 4.0;
 
 /// `copy.tooltip_unpin_tab`.
 const TOOLTIP_UNPIN: &str = "Unpin tab";
@@ -49,7 +45,8 @@ fn closed(id: &str) -> TabsEvent {
 impl Tabs {
     /// The button at the end of `tab`: it closes the tab, or takes the pin away. It lies over the tab, so that nothing in it
     /// moves when the button comes with the pointer.
-    fn end_button(&self, tab: &Tab, cx: &mut Context<Self>) -> AnyElement {
+    fn end_button(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let tab = &self.model.tabs()[index];
         let (icon, tip, element) = match (tab.pinned, tab.page) {
             (true, _) => (Icon::Pinned, TOOLTIP_UNPIN, format!("tabs.tab.pin:{}", tab.id)),
             (_, Some(_)) => (Icon::Close, TOOLTIP_CLOSE_TAB, "tabs.page.close".to_owned()),
@@ -69,9 +66,9 @@ impl Tabs {
             .h_full()
             .flex()
             .items_center()
-            .map(|d| match self.model.keeps_end(tab) {
-                true => d.w(px(END_WIDTH)).justify_end().pr(px(TAB_PADDING_X)),
-                false => d.w(px(END_WIDTH_HOVERED)).justify_center(),
+            .map(|d| match self.model.end_fits(index) {
+                true => d.w(px(end_width(true))).justify_end().pr(px(TAB_PADDING_X)),
+                false => d.w(px(end_width(false))).justify_center(),
             })
             .group(CLOSE_GROUP)
             .child(ui_id(sign, element))
@@ -115,7 +112,7 @@ impl Tabs {
         let ring = focused && window.last_input_was_keyboard();
         let key_id = id.clone();
         let keeps_end = self.model.keeps_end(tab);
-        let close = self.model.shows_close(tab).then(|| self.end_button(tab, cx));
+        let close = self.model.shows_close(tab).then(|| self.end_button(index, cx));
         let status = self.sign(tab, cx);
         let fresh = self.model.shows_fresh(tab).then(|| signs::fresh(&id));
         let (click_id, aux_id, menu_id) = (id.clone(), id.clone(), id.clone());
@@ -181,10 +178,7 @@ impl Tabs {
             ))
             .children(status)
             // The right padding, and the room of the button where the tab always has one.
-            .child(div().flex_none().w(px(match keeps_end {
-                true => TAB_GAP + ICON_SMALL + TAB_PADDING_X,
-                false => TAB_PADDING_X,
-            })))
+            .child(div().flex_none().w(px(end_width(keeps_end))))
             .children(fresh)
             .children(close)
             // The ring's right side is the tab's own right hairline turned `muted`, so the focused tab shows one loop

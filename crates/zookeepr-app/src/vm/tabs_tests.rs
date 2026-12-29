@@ -160,20 +160,21 @@ fn harness_ids_round_trip() {
 
 #[test]
 fn ac_tabs_02_width_is_content_clamped_to_88_200() {
-    // 12 + 14 + 8 + title + 12 + 1 = title + 47; a status glyph adds 8 + 14, the active close 8 + 12.
+    // 12 + 14 + 8 + title + 8 + 12 + 1 = title + 55, the last gap for a close button under the pointer; a status glyph adds
+    // 8 + 14, the active close 12.
     assert_eq!(tab_width(0.0, false, false), TAB_MIN_WIDTH);
     assert_eq!(
-        tab_width(41.0, false, false),
+        tab_width(33.0, false, false),
         TAB_MIN_WIDTH,
-        "88 exactly at a 41 px title"
+        "88 exactly at a 33 px title"
     );
-    assert_eq!(tab_width(42.0, false, false), 89.0);
-    assert_eq!(tab_width(41.2, false, false), 89.0, "rounded up to whole px");
-    assert_eq!(tab_width(42.0, true, false), 111.0);
+    assert_eq!(tab_width(34.0, false, false), 89.0);
+    assert_eq!(tab_width(33.2, false, false), 89.0, "rounded up to whole px");
+    assert_eq!(tab_width(42.0, true, false), 119.0);
     assert_eq!(tab_width(42.0, false, true), 109.0);
     assert_eq!(tab_width(42.0, true, true), 131.0);
-    assert_eq!(tab_width(153.0, false, false), TAB_MAX_WIDTH);
-    assert_eq!(tab_width(152.0, false, false), 199.0);
+    assert_eq!(tab_width(145.0, false, false), TAB_MAX_WIDTH);
+    assert_eq!(tab_width(144.0, false, false), 199.0);
     assert_eq!(tab_width(111.0, true, true), TAB_MAX_WIDTH);
     assert_eq!(tab_width(110.0, true, true), 199.0);
     assert_eq!(tab_width(500.0, true, true), TAB_MAX_WIDTH);

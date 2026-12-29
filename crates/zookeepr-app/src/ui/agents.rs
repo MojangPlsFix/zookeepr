@@ -438,18 +438,7 @@ impl AgentsView {
                     .child(words.to_owned());
                 ui_id(line, format!("panel.agents.row.words:{}", s.tab))
             });
-        let time = s.age(now).map(|age| {
-            ui_id(
-                div()
-                    .flex_none()
-                    .pl(px(TIME_PADDING))
-                    .font(tabular_font(400))
-                    .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
-                    .text_color(theme::MUTED)
-                    .child(age),
-                format!("panel.agents.row.time:{}", s.tab),
-            )
-        });
+        let time = time_cell(s, &id, cursor, now, zoom);
         let line = div()
             .h(px(zoom.scaled(ROW_HEIGHT)))
             .flex()
@@ -632,6 +621,21 @@ fn env_tag(s: &Session, selected_env: &str, zoom: ZoomStep) -> Option<gpui::Div>
             .text_color(theme::MUTED)
             .child(s.env_label.clone())
     })
+}
+
+/// How long the agent of the row `row` is in its state. All of it gives way to the row's [`more`], which may be narrower.
+fn time_cell(s: &Session, row: &str, cursor: bool, now: u64, zoom: ZoomStep) -> Option<impl IntoElement + use<>> {
+    let age = s.age(now)?;
+    let time = div()
+        .flex_none()
+        .pl(px(TIME_PADDING))
+        .font(tabular_font(400))
+        .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
+        .text_color(theme::MUTED)
+        .when(cursor, |d| d.invisible())
+        .group_hover(SharedString::from(row.to_owned()), |d| d.invisible())
+        .child(age);
+    Some(ui_id(time, row.replacen(':', ".time:", 1)))
 }
 
 /// The mark at the end of pinned tab `tab`'s row.

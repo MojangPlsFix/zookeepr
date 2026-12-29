@@ -102,6 +102,36 @@ fn ac_panel_61_mark_everything_as_read() {
     assert!(!app.driver.layout().has_id("panel.attention.read"));
 }
 
+/// AC-PANEL-63 (c3-main): under the pointer a row in Agents and Attention shows its menu button, and nothing of the time that
+/// stood there, however long it is.
+#[test]
+fn ac_panel_63_a_rows_menu_button_takes_the_place_of_its_time() {
+    case(
+        "ac_panel_63_a_rows_menu_button_takes_the_place_of_its_time",
+        Some("AC-PANEL-63"),
+        "c3-main",
+        "probe",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            let tab = real_id(&core_key("c3-main"), "t_zk_codex");
+            for list in ["agents", "attention"] {
+                let shot = d.hover(&format!("panel.{list}.row:{tab}")).capture();
+                let more = shot.bounds_of(&format!("panel.{list}.row.more:{tab}"));
+                let time = shot.bounds_of(&format!("panel.{list}.row.time:{tab}"));
+                assert!(time.x < more.x, "the time is the wider one: {time:?} {more:?}");
+                let left = crate::harness::ids::Rect {
+                    w: more.x - time.x,
+                    ..time
+                };
+                if shot.backend.has_pixels() {
+                    let fill = crate::harness::Spec::get().color("fill_hover");
+                    shot.probe_region(left, fill);
+                }
+            }
+        },
+    );
+}
+
 /// AC-TREE-29 (c3-main): a worktree's menu copies its path and its branch.
 #[test]
 fn ac_tree_29_a_worktrees_path_and_branch_are_copied() {

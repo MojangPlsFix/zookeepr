@@ -35,7 +35,7 @@ use crate::core::settings;
 use crate::env::shell_integration;
 use crate::ipc::holder::link::Holders;
 use crate::model::random_ids;
-use crate::pty::{Exit, Processes, Size, Spawn};
+use crate::pty::{Exit, Processes, Size, Spawn, win_plan};
 use crate::status::attention::Marks;
 use crate::status::{self, Event};
 
@@ -734,12 +734,11 @@ fn owned(status: ProgramStatus<'_>) -> ProgramStatus<'static> {
     }
 }
 
-/// The file name of the program `argv` runs.
+/// The name of the program `argv` runs, as every place in the app shows it: without its folder and `.exe`.
 fn program_name(argv: &[OsString]) -> String {
-    argv.first()
-        .map(Path::new)
-        .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned())
+    let image = argv.first().map(|program| program.to_string_lossy());
+    image
+        .map(|image| win_plan::program_name(&image).to_owned())
         .unwrap_or_default()
 }
 

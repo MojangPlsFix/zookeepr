@@ -95,18 +95,7 @@ impl AttentionView {
             .gap(px(ATT_COLUMN_GAP))
             .child(past(s).child(glyph_slot(s, "panel.attention.row", cx)))
             .child(who)
-            .children(s.age(now).map(|age| {
-                ui_id(
-                    div()
-                        .flex_none()
-                        .pl(px(TIME_PADDING))
-                        .font(tabular_font(400))
-                        .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
-                        .text_color(theme::MUTED)
-                        .child(age),
-                    format!("panel.attention.row.time:{}", s.tab),
-                )
-            }));
+            .children(time_cell(s, &id, cursor, now, zoom));
         let msg = s.msg.clone().map(|msg| {
             div()
                 .h(px(zoom.scaled(ATT_LINE)))

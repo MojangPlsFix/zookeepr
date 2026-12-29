@@ -346,12 +346,20 @@ pub fn neighbour_after_close<'a>(before: &[&str], active: &str, now: &'a [&str])
 
 /// A tab's width: padding · icon · gap · title · (gap · status) · (gap · close, on the active tab) · padding ·
 /// right hairline, rounded up to whole px and clamped to [`TAB_MIN_WIDTH`, `TAB_MAX_WIDTH`] (AC-TABS-02). A
-/// hovered tab shows its close button over the right padding: neither its width nor its title changes (AC-TABS-05).
+/// hovered tab shows its close button in its right padding, which is a gap wider for it: neither its width nor its title
+/// changes (AC-TABS-05).
 pub fn tab_width(title_width: f32, status: bool, active: bool) -> f32 {
+    content_width(title_width, status, active).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
+}
+
+fn content_width(title_width: f32, status: bool, close: bool) -> f32 {
     let status = if status { TAB_GAP + STATUS_GLYPH } else { 0.0 };
-    let close = if active { TAB_GAP + ICON_SMALL } else { 0.0 };
-    let content = TAB_PADDING_X + HARNESS_ICON + TAB_GAP + title_width + status + close + TAB_PADDING_X + HAIRLINE;
-    content.ceil().clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
+    (TAB_PADDING_X + HARNESS_ICON + TAB_GAP + title_width + status + end_width(close) + HAIRLINE).ceil()
+}
+
+/// What of a tab is behind its title and sign: the place of its close button, or of one that comes with the pointer.
+pub fn end_width(close: bool) -> f32 {
+    TAB_GAP + TAB_PADDING_X + if close { ICON_SMALL } else { 0.0 }
 }
 
 /// The collapsed-panel label's width, whole px: padding · tool · gap · name · padding · right hairline (no tool
@@ -727,6 +735,15 @@ impl TabStrip {
     /// Whether the width of `tab` has room for the button at its end ([`tab_width`]).
     pub fn keeps_end(&self, tab: &Tab) -> bool {
         tab.pinned || tab.active
+    }
+
+    /// Whether the button at the end of tab `i` stands where the active tab's does: the tab keeps room for it, or is wider than
+    /// what is in it.
+    pub fn end_fits(&self, i: usize) -> bool {
+        let tab = &self.tabs[i];
+        let title = self.widths.get(i).copied().unwrap_or(0.0);
+        let sign = tab.status.is_some() || tab.command.is_some();
+        self.keeps_end(tab) || content_width(title, sign, true) <= self.width(i)
     }
 
     /// `×` shows on the active and the hovered tab (AC-TABS-05); a pinned one has its pin there.

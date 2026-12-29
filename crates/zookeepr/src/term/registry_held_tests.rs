@@ -100,3 +100,17 @@ fn an_agent_behind_an_npm_shim_is_still_in_front() {
     assert_eq!(still_in_front(&codex, front("node", &["node", "server.js"])), None);
     assert_eq!(still_in_front(&status(None), || panic!("read for no agent")), None);
 }
+
+/// AC-COPY-17: a plain tab is called `powershell` on Windows as it is `zsh` on Linux.
+#[test]
+fn a_programs_name_has_no_folder_and_no_exe() {
+    let name = |program: &str| program_name(&[OsString::from(program), "-NoLogo".into()]);
+    assert_eq!(
+        name(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+        "powershell"
+    );
+    assert_eq!(name("PWSH.EXE"), "PWSH");
+    assert_eq!(name("/usr/bin/zsh"), "zsh");
+    assert_eq!(name("run.exe.sh"), "run.exe.sh");
+    assert_eq!(program_name(&[]), "");
+}
