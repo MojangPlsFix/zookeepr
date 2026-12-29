@@ -5,7 +5,7 @@ use std::path::Path;
 
 use toml::Value;
 use zookeepr_app::vm::config::{
-    ChangeError, Config, ConfigFs, ConfigLoader, ConfigPaths, Edit, Key, Reload, Section, StdFs, TEMPLATE, Trigger,
+    ChangeError, Config, ConfigFs, ConfigLoader, ConfigPaths, Edit, Reload, Section, StdFs, TEMPLATE, Trigger,
 };
 use zookeepr_app::vm::keymap::{Chord, KeyLayout};
 use zookeepr_app::vm::settings::shortcuts::Shortcuts;
@@ -298,7 +298,7 @@ fn a_file_with_variables_is_the_users_alone() {
     std::fs::set_permissions(&path, PermissionsExt::from_mode(0o644)).expect("mode");
     let mode = || std::fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
     let loader = dir.loader();
-    let key = |name| Key {
+    let key = |name| zookeepr_app::vm::config::Key {
         table: "variables",
         name,
     };

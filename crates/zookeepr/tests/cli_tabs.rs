@@ -5,8 +5,11 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
+#[cfg(unix)]
 use zookeepr_proto::msg::EventBody;
-use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
+use zookeepr_testkit::Instance;
+#[cfg(unix)]
+use zookeepr_testkit::{PATIENCE, TestApp, wait_for};
 
 #[track_caller]
 fn ok(inst: &Instance, args: &[&str]) -> Value {
