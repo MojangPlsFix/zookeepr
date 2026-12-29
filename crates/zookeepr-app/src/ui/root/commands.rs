@@ -169,6 +169,7 @@ impl RootView {
                 }
             }
             variables::OPEN => self.open_variables(window, cx),
+            TAB_REOPEN if self.reopens_page(cx) => self.reopen_page(window, cx),
             TAB_REOPEN => self.reopen_tab(None, window, cx),
             TAB_CLOSED => self.list_closed(),
             TAB_NEXT => self.cycle_tab(true, window, cx),
@@ -231,6 +232,7 @@ impl RootView {
                 self.session.is_some()
             }
             TAB_CLOSE | TAB_RENAME => self.session.is_some() && self.menu_tab_here(),
+            TAB_REOPEN if self.reopens_page(cx) => true,
             TAB_REOPEN | TAB_CLOSED => self.session.as_ref().is_some_and(|s| s.env().keeps_closed()),
             variables::OPEN => self.has_variables(cx),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),

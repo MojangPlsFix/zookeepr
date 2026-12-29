@@ -77,39 +77,16 @@ fn nothing_is_heard_in_a_game_a_presentation_or_do_not_disturb() {
     assert!((0..=8).all(|state| !hears(state, true, true)));
 }
 
-/// AC-CONFIG-23: all sixteen for each, those made for it first.
+/// AC-CONFIG-23: all sixteen for each, those made for it first, then none, and a file of his own while it is in use.
 #[test]
-fn the_step_offers_every_sound_none_and_a_file() {
+fn every_sound_is_offered_for_each() {
     for moment in Moment::ALL {
-        let rows = items(moment, "sloth");
-        assert_eq!(rows.len(), SOUNDS.len() + 2);
-        let made: Vec<Moment> = rows
-            .iter()
-            .filter_map(|row| match of_row(&row.id)? {
-                Row::Value(id) => SOUNDS.iter().find(|sound| sound.id == id).map(|sound| sound.made_for),
-                Row::Own => None,
-            })
-            .collect();
-        let first = made.iter().take_while(|made| **made == moment).count();
+        let offered: Vec<&str> = values(moment, "sloth").collect();
+        assert_eq!((offered.len(), offered.last()), (SOUNDS.len() + 1, Some(&NONE)));
+        let made = |id: &str| SOUNDS.iter().find(|sound| sound.id == id).map(|sound| sound.made_for);
+        let first = offered.iter().take_while(|id| made(id) == Some(moment)).count();
         assert_eq!(first, SOUNDS.iter().filter(|sound| sound.made_for == moment).count());
-        assert_eq!(made.len(), SOUNDS.len());
-        let chosen: Vec<&str> = rows
-            .iter()
-            .filter(|row| row.end.is_some())
-            .map(|row| row.id.as_ref())
-            .collect();
-        assert_eq!(chosen, ["sound:sloth"]);
-        let shown = |now: &str| palette(moment, now).selected().map(|row| row.id.to_string());
-        assert_eq!(shown("sloth").as_deref(), Some("sound:sloth"));
-        assert_eq!(shown("none").as_deref(), Some("sound:none"));
-        assert_eq!(shown("/x/ding.wav").as_deref(), Some("sound:own"));
+        assert!(SOUNDS.iter().all(|sound| offered.contains(&sound.id)));
+        assert_eq!(values(moment, "/x/ding.wav").last(), Some("/x/ding.wav"));
     }
-    let rows = items(Moment::Done, "/x/ding.wav");
-    let own = rows.last().expect("the last row");
-    assert_eq!((own.id.as_ref(), own.end.as_deref()), ("sound:own", Some(CHOSEN)));
-    assert!(own.second.as_ref().is_some_and(|second| second.text == "/x/ding.wav"));
-    assert_eq!(rows.iter().filter(|row| row.end.is_some()).count(), 1);
-    assert_eq!(of_row("sound:own"), Some(Row::Own));
-    assert_eq!(of_row("sound:none"), Some(Row::Value("none")));
-    assert_eq!(of_row("tab.close"), None);
 }

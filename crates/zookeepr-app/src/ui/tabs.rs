@@ -318,15 +318,14 @@ impl Tabs {
         sent
     }
 
-    /// `tab.move_left` / `tab.move_right`; true when a `terminal.update {id, order}` went out (then
-    /// [`TabsEvent::Moved`] follows).
+    /// `tab.move_left` / `tab.move_right`; true when the tab went there (then [`TabsEvent::Moved`] follows).
     pub fn move_active(&mut self, direction: Move, cx: &mut Context<Self>) -> bool {
-        let sent = self.model.move_active(direction, &mut *self.requests);
-        if sent {
-            cx.emit(TabsEvent::Moved);
+        let moved = self.model.move_active(direction, &mut *self.requests);
+        if let Some(moved) = moved {
+            cx.emit(TabsEvent::Moved(moved));
             cx.notify();
         }
-        sent
+        moved.is_some()
     }
 
     /// The button came up, `on_strip` or beside it. GPUI takes a press that travels a few px for a drag and drops its
@@ -334,7 +333,7 @@ impl Tabs {
     fn finish_drag(&mut self, on_strip: bool, cx: &mut Context<Self>) {
         if self.model.dragging() {
             match self.model.end_drag(&mut *self.requests) {
-                DragEnd::Moved => cx.emit(TabsEvent::Moved),
+                DragEnd::Moved(moved) => cx.emit(TabsEvent::Moved(moved)),
                 DragEnd::OnItself(id) if on_strip => cx.emit(tab::activated(&id)),
                 DragEnd::OnItself(_) | DragEnd::Back => {}
             }

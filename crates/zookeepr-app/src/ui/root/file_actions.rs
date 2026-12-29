@@ -91,8 +91,8 @@ impl RootView {
                 page.update(cx, |page, cx| page.copy(cx));
             }
             (EDIT_FIND, _) => page.update(cx, |page, cx| page.open_find(window, cx)),
-            // The tab has no name of its own and no place among the others.
-            (super::TAB_RENAME | super::TAB_MOVE_LEFT | super::TAB_MOVE_RIGHT, _) => {}
+            // The tab has no name of its own.
+            (super::TAB_RENAME, _) => {}
             (_, Some(ScrollStep::PageUp)) => page.update(cx, |page, cx| page.page_by(-1.0, cx)),
             (_, Some(ScrollStep::PageDown)) => page.update(cx, |page, cx| page.page_by(1.0, cx)),
             (_, Some(ScrollStep::Top)) => page.update(cx, |page, cx| page.to_end(false, cx)),

@@ -2,7 +2,7 @@
 //! scrolling, rename and move.
 
 use zookeepr_app::ui::tabs::TabsEvent;
-use zookeepr_app::vm::tabs::{CAPTION_BUTTON_WIDTH, Harness, Move, RENAME_TAB_PATH, StripInput};
+use zookeepr_app::vm::tabs::{CAPTION_BUTTON_WIDTH, Harness, Move, Moved, RENAME_TAB_PATH, StripInput};
 
 use super::{STRIP_X, Update, assert_near, c3_main, open, tab_overflow};
 use crate::harness::{Scenario, case};
@@ -37,7 +37,7 @@ fn ac_tabs_14_drag_reorders_through_terminal_update() {
             assert_near(&shot, "zsh first", zsh.x, STRIP_X);
             assert_near(&shot, "nvim second", nvim.x, zsh.right());
             assert_near(&shot, "update last", update.x, nvim.right());
-            assert!(opened.take_events().contains(&TabsEvent::Moved));
+            assert!(opened.take_events().contains(&TabsEvent::Moved(Moved::Order)));
             // One released where it started sends nothing and is a click, however far it went.
             let zsh = shot.bounds_of("tabs.tab:t_zsh");
             opened.drag((zsh.x + 20.0, 16.0), &[zsh.x + 30.0, zsh.x + 22.0]);

@@ -44,8 +44,6 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         user_title: None,
         status: None,
         msg: None,
-        command: None,
-        fresh: false,
         pinned: false,
     }
 }
@@ -429,7 +427,7 @@ fn active_tone_and_close() {
     assert!(s.hover("t_nvim", false));
     assert!(!s.shows_close(&s.tabs()[2].clone()));
     assert!(!s.hover("t_nvim", false));
-    // A new snapshot keeps the hover and drops a drag.
+    // A new snapshot of the same tabs keeps the hover and a drag; one with another tab ends it.
     s.hover("t_nvim", true);
     s.begin_drag("t_zsh", 0.0);
     let moved = StripInput {
@@ -438,7 +436,11 @@ fn active_tone_and_close() {
     };
     s.set_title_widths(vec![90.0, 20.0, 30.0]);
     assert!(s.set_input(moved.clone()));
-    assert!(!s.dragging());
+    assert!(s.dragging(), "a sign may change meanwhile");
+    let mut more = moved.clone();
+    more.tabs.push(tab("t_more", Harness::Shell, "zsh"));
+    assert!(s.set_input(more) && !s.dragging());
+    assert!(s.set_input(moved.clone()));
     // The widths measured for the tabs before it go: they are measured again.
     let fresh = TabStrip::new(moved.clone());
     assert_eq!(s.layout_input(None), fresh.layout_input(None));
@@ -483,7 +485,7 @@ fn ac_tabs_14_drag_reorders_and_sends_order() {
     assert!(s.drag_to(250.0));
     assert_eq!(drawn(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert!(!s.drag_to(5000.0));
-    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved);
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved(Moved::Order));
     assert!(!s.dragging());
     assert_eq!(ids(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert_eq!(sent.0, [("t_update_ui_plan".to_string(), "order=2".to_string())]);
@@ -498,7 +500,7 @@ fn ac_tabs_14_drag_reorders_and_sends_order() {
     s.begin_drag("t_update_ui_plan", 0.0);
     assert!(s.drag_to(44.0));
     assert_eq!(drawn(&s), ["t_update_ui_plan", "t_zsh", "t_nvim"]);
-    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved);
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved(Moved::Order));
     assert_eq!(sent.0[1], ("t_update_ui_plan".to_string(), "order=0".to_string()));
     // An unknown id starts nothing.
     s.begin_drag("t_gone", 0.0);
@@ -535,28 +537,28 @@ fn ac_tabs_24_move_active_left_right() {
     let mut s = TabStrip::new(c3());
     let mut sent = Sent::default();
     assert!(
-        !s.move_active(Move::Left, &mut sent),
+        s.move_active(Move::Left, &mut sent).is_none(),
         "first tab: Move left sends nothing"
     );
     assert!(sent.0.is_empty());
-    assert!(s.move_active(Move::Right, &mut sent));
-    assert!(s.move_active(Move::Right, &mut sent));
+    assert_eq!(s.move_active(Move::Right, &mut sent), Some(Moved::Order));
+    assert_eq!(s.move_active(Move::Right, &mut sent), Some(Moved::Order));
     assert_eq!(ids(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert!(
-        !s.move_active(Move::Right, &mut sent),
+        s.move_active(Move::Right, &mut sent).is_none(),
         "last tab: Move right sends nothing"
     );
-    assert!(s.move_active(Move::Left, &mut sent));
+    assert_eq!(s.move_active(Move::Left, &mut sent), Some(Moved::Order));
     assert_eq!(ids(&s), ["t_zsh", "t_update_ui_plan", "t_nvim"]);
     let orders: Vec<&str> = sent.0.iter().map(|(_, o)| o.as_str()).collect();
     assert_eq!(orders, ["order=1", "order=2", "order=1"]);
     assert!(sent.0.iter().all(|(id, _)| id == "t_update_ui_plan"));
     let mut none = TabStrip::new(StripInput { active: None, ..c3() });
-    assert!(!none.move_active(Move::Right, &mut sent));
+    assert!(none.move_active(Move::Right, &mut sent).is_none());
     // Measured widths move with the tab.
     let mut m = TabStrip::new(c3());
     m.set_title_widths(vec![90.0, 20.0, 30.0]);
-    assert!(m.move_active(Move::Right, &mut sent));
+    assert_eq!(m.move_active(Move::Right, &mut sent), Some(Moved::Order));
     let widths: Vec<f32> = m.spans().into_iter().map(|(_, s)| s.w).collect();
     assert_eq!(widths, [88.0, 179.0, 88.0]);
 }
@@ -745,53 +747,4 @@ fn closing_the_active_tab_selects_its_right_neighbour_else_the_left() {
     );
     assert_eq!(pick(&["a", "b"], "b", &[]), None);
     assert_eq!(pick(&["a"], "z", &["a"]), None);
-}
-
-/// AC-TABS-41, 42: a command's sign takes the room of a state, never beside one; the dot takes none, and the tab in front has
-/// none.
-#[test]
-fn signs_of_a_command_and_of_new_output() {
-    use crate::vm::command_sign::CommandSign;
-    let signed = |status| TabInput {
-        status,
-        command: Some(CommandSign::Worked),
-        fresh: true,
-        ..tab("a", Harness::Shell, "zsh")
-    };
-    let mut input = StripInput::new(Chrome::LinuxServer);
-    input.tabs = vec![
-        signed(None),
-        signed(Some(TabStatus::Working)),
-        TabInput {
-            fresh: true,
-            ..tab("b", Harness::Shell, "zsh")
-        },
-        signed(None),
-    ];
-    input.tabs[3].id = "front".into();
-    input.active = Some("front".into());
-    let mut strip = TabStrip::new(input);
-    strip.set_title_widths(vec![60.0; 4]);
-    let fresh = |strip: &TabStrip| strip.tabs().iter().map(|t| strip.shows_fresh(t)).collect::<Vec<_>>();
-    assert_eq!(fresh(&strip), [true, true, true, false]);
-    strip.hover("b", true);
-    assert_eq!(
-        fresh(&strip),
-        [true, true, false, false],
-        "its close button stands there"
-    );
-    strip.hover("a", true);
-    let hovered = strip.tabs()[0].clone();
-    let said = strip.tooltip(&hovered).note.unwrap_or_default();
-    assert!(said.contains("Command "), "{said}");
-    let tabs = strip.tabs();
-    assert_eq!(tabs[0].command, Some(CommandSign::Worked));
-    assert_eq!(tabs[1].command, None, "the agent's state stands there");
-    let widths: Vec<f32> = strip.spans().iter().map(|(_, span)| span.w).collect();
-    assert_eq!(widths[0], widths[1]);
-    assert_eq!(
-        widths[2],
-        tab_width(60.0, false, false),
-        "the dot stands in the padding"
-    );
 }

@@ -7,7 +7,7 @@ use crate::harness::{Backend, Scenario};
 use crate::tab_menu::choose;
 
 /// A window whose strip has room for every tab, whatever the shell of the system calls itself: a scrolled one is drawn elsewhere.
-fn wide(home: &Home) -> App {
+pub(crate) fn wide(home: &Home) -> App {
     App::open_in(
         vec![home.spec()],
         None,
@@ -18,7 +18,7 @@ fn wide(home: &Home) -> App {
 }
 
 /// The strip from left to right: ids, the page as [`PAGE`].
-fn strip(app: &mut App) -> Vec<String> {
+pub(crate) fn strip(app: &mut App) -> Vec<String> {
     let tabs = app.read(|r, cx| r.strip_tabs(cx));
     let drawn = app.driver.layout();
     let ids: Vec<String> = tabs.iter().map(|tab| tab.id.clone()).collect();

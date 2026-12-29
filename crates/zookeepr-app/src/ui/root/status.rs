@@ -11,7 +11,6 @@ use super::RootView;
 use super::batch::Changes;
 use crate::conn::env::EnvConn;
 use crate::ui::status::Spinner;
-use crate::vm::command_sign::CommandSign;
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume;
 use crate::vm::status::{self as status_vm, TreeStatus};
@@ -43,9 +42,17 @@ pub(super) fn tab_msg(t: &TerminalInfo) -> Option<String> {
     t.status.as_ref().and_then(|s| s.status.msg.clone())
 }
 
-/// How the command of the tab goes ([`CommandSign::of`]); nothing where what is known is old.
-pub(super) fn tab_command(conn: &EnvConn, t: &TerminalInfo) -> Option<CommandSign> {
-    CommandSign::of(t).filter(|_| conn.terminals_live())
+/// The sign of `t`'s tab with its message: the agent's state, else how its shell's command goes; that only where what is
+/// known is not old.
+pub(super) fn tab_sign(conn: &EnvConn, t: &TerminalInfo) -> (Option<TabStatus>, Option<String>) {
+    let status = tab_status(conn, t);
+    if status.is_none()
+        && conn.terminals_live()
+        && let Some((status, msg)) = conn.commands.sign(t.id.as_str())
+    {
+        return (Some(status), msg);
+    }
+    (status, tab_msg(t))
 }
 
 /// The timers that show held statuses (AC-STAT-13): one per environment, armed at its earliest due time.
@@ -83,20 +90,6 @@ impl RootView {
             });
         });
         self.releases.0.insert(env, (due, task));
-    }
-
-    /// Terminal `terminal` printed something: its tab in the strip is marked, unless the user looks at it.
-    pub(super) fn tab_output(&mut self, terminal: &str, window: Option<&mut Window>, cx: &mut Context<Self>) {
-        let now = self.now_ms(cx);
-        let Some(s) = self.session.as_mut() else { return };
-        let marked = s.unseen.output(terminal, window.is_none(), now);
-        let listed = s.strip.tabs.iter().any(|tab| tab.id == terminal);
-        if marked
-            && listed
-            && let Some(window) = window
-        {
-            self.refresh_tabs(window, cx);
-        }
     }
 
     fn release_statuses(&mut self, env: usize, window: &mut Window, cx: &mut Context<Self>) {

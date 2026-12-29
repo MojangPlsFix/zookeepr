@@ -14,7 +14,7 @@ use zookeepr_app::vm::settings::shown::{SEARCH_PLACEHOLDER, Shown};
 use zookeepr_app::vm::settings::{
     Act, Cell, Input, Look, Page, Row, ServerRow, Step, TITLE, cut_middle, entered, typed,
 };
-use zookeepr_app::vm::sounds::{Moment, OWN_TITLE, SOUNDS, wav::NOT_WAV};
+use zookeepr_app::vm::sounds::{Ask, Moment, OWN_TITLE, PLAY, SOUNDS, wav::NOT_WAV};
 use zookeepr_app::vm::update::{self, Line};
 
 #[path = "fast_settings/servers.rs"]
@@ -166,8 +166,7 @@ fn the_page_says_what_the_spec_says() {
         .iter()
         .map(|sound| Value::from(vec![sound.id, sound.name, sound.line]));
     assert_eq!(copy("sounds"), Value::from(sounds.collect::<Vec<_>>()));
-    let steps = Moment::ALL.map(Moment::step).to_vec();
-    assert_eq!(copy("settings_sound_step"), Value::from(steps));
+    assert_eq!(copy("settings_play"), Value::from(PLAY));
     assert_eq!(copy("settings_sound_own"), Value::from(OWN_TITLE));
     assert_eq!(copy("settings_sound_wrong"), Value::from(NOT_WAV));
 }
@@ -362,9 +361,9 @@ fn values_read_as_words_and_a_change_offers_the_default_back() {
         ("app.start_at_login", &["On"][..]),
         ("notify.os_toasts", &["On"]),
         ("notify.sound", &["Off"]),
-        ("notify.sound_asks", &["Owl"]),
-        ("notify.sound_done", &["None"]),
-        ("notify.sound_failed", &["ding.wav"]),
+        ("notify.sound_asks", &["Owl", "Play"]),
+        ("notify.sound_done", &["None", "Play"]),
+        ("notify.sound_failed", &["ding.wav", "Play"]),
         ("notify.sound_volume", &["100%"]),
         ("terminal.font_size", &["15 px"]),
         ("terminal.line_height", &["1.25"]),
@@ -452,7 +451,18 @@ fn a_control_asks_for_its_change() {
     assert_eq!(acts("app.start_at_login"), [set("app.start_at_login", true)]);
     assert_eq!(acts("ui.reduce_motion"), [set("ui.reduce_motion", true)]);
     for moment in Moment::ALL {
-        assert_eq!(acts(moment.path()), [Some(Act::Sound(moment))]);
+        let [Some(Act::Select(choices)), Some(play)] = &acts(moment.path())[..] else {
+            panic!("a select box and the button that plays");
+        };
+        assert_eq!(play, &Act::Sound(Ask::Play(moment)));
+        let chosen: Vec<&Act> = choices.iter().filter(|c| c.chosen).map(|c| &c.act).collect();
+        let now = Config::default().notify.sound_for(moment).to_owned();
+        assert_eq!(chosen, [&Act::Sound(Ask::Use(moment, now))]);
+        let last = choices.last().expect("the last entry");
+        assert_eq!(
+            (last.label.as_str(), &last.act),
+            (OWN_TITLE, &Act::Sound(Ask::File(moment)))
+        );
     }
     assert_eq!(acts("terminal.line_height"), [edit("terminal.line_height", "1.5")]);
     assert_eq!(

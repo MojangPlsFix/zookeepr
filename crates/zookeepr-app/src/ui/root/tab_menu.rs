@@ -75,7 +75,13 @@ impl RootView {
             Some(path) => self.file_menu_items(path, cx),
             None => Vec::new(),
         };
-        items.extend(actions::listed_items(&[TAB_CLOSE], &self.keymap, &|_| true));
+        let others = self.closes_others(PAGE, cx);
+        let listed = |id: &str| id != TAB_CLOSE_OTHERS || others;
+        items.extend(actions::listed_items(
+            &[TAB_CLOSE_OTHERS, TAB_CLOSE],
+            &self.keymap,
+            &listed,
+        ));
         self.open_palette(Palette::open(Mode::Commands, items), window, cx);
         self.files.menu = file;
         self.menu_tab = self.selected_env().map(|env| (env.to_owned(), PAGE.to_owned()));
@@ -159,10 +165,7 @@ impl RootView {
     /// Whether one of the actions of this file that name a tab can do something now.
     pub(super) fn tab_handles(&self, id: &str, cx: &gpui::App) -> bool {
         match id {
-            TAB_CLOSE_OTHERS => self.named_terminal().is_some_and(|t| {
-                let kept = t.id.as_str();
-                self.other_tabs(kept, cx).next().is_some()
-            }),
+            TAB_CLOSE_OTHERS => self.kept_tab().is_some_and(|kept| self.closes_others(kept, cx)),
             TAB_COPY_PATH => self.named_terminal().is_some(),
             TAB_TO_WORKTREE => self
                 .named_terminal()
@@ -172,15 +175,18 @@ impl RootView {
     }
 
     pub(super) fn run_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if id == TAB_CLOSE_OTHERS {
+            if let Some(kept) = self.kept_tab().map(str::to_owned)
+                && let Some(s) = self.session.as_mut()
+            {
+                s.envs[s.selected].check_close_others(&kept);
+            }
+            return;
+        }
         let Some(tab) = self.named_terminal().cloned() else {
             return;
         };
         match id {
-            TAB_CLOSE_OTHERS => {
-                if let Some(s) = self.session.as_mut() {
-                    s.envs[s.selected].check_close_others(tab.id.as_str());
-                }
-            }
             TAB_COPY_PATH => self.copy_text(tab.cwd, cx),
             TAB_TO_WORKTREE => {
                 let items = self.other_worktrees(&tab, cx);
@@ -188,6 +194,21 @@ impl RootView {
             }
             _ => {}
         }
+    }
+
+    /// The tab `Close other tabs` leaves open: the one whose menu it was chosen in, else the one in front, a file's too.
+    fn kept_tab(&self) -> Option<&str> {
+        if self.menu_tab.is_none() && self.files_page_shown() {
+            return Some(PAGE);
+        }
+        let named = self.named_tab()?;
+        (named == PAGE || self.named_terminal().is_some()).then_some(named)
+    }
+
+    /// Whether there are others beside `kept` that close.
+    fn closes_others(&self, kept: &str, cx: &gpui::App) -> bool {
+        let page = kept != PAGE && self.files.hub.read(cx).files().page().is_some();
+        page || self.other_tabs(kept, cx).next().is_some()
     }
 
     /// The terminals beside `kept` in the strip; not the pinned ones, which are to stay, nor those that only begin.
@@ -240,7 +261,12 @@ impl RootView {
 
     /// The tab that stays shows, then the others close.
     pub(super) fn close_all_but(&mut self, all: &close_others::Others, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_tab(Some(all.kept.clone()), window, cx);
+        if all.kept == PAGE {
+            self.show_files_page(true, window, cx);
+        } else {
+            self.select_tab(Some(all.kept.clone()), window, cx);
+            self.close_files_page(window, cx);
+        }
         if let Some(s) = self.session.as_mut() {
             let conn = &mut s.envs[s.selected];
             for (id, force) in &all.close {

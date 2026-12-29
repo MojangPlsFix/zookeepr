@@ -36,8 +36,9 @@ use crate::vm::metrics::ZoomAction;
 use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::panel;
 use crate::vm::projects::tab_worktree;
-use crate::vm::tabs::{PageSpots, StripButton, StripPage, TabStatus};
+use crate::vm::tabs::{Spot, StripButton, StripPage, TabStatus};
 use crate::vm::trust;
+use crate::vm::ui_state::PageTab;
 
 pub(super) struct FilesUi {
     pub(super) hub: Entity<Hub>,
@@ -48,8 +49,8 @@ pub(super) struct FilesUi {
     pub(super) room: Option<u32>,
     /// Its tab is the one in front.
     pub(super) shown: bool,
-    /// Where the tab stands in each worktree.
-    pub(super) spots: std::cell::RefCell<PageSpots>,
+    /// The tab he closed last, until a terminal closes after it.
+    pub(super) closed: Option<(Place, PageTab)>,
     /// The worktree whose tab comes to the front once it is the current one.
     wanted: Option<Place>,
     /// What a notice of theirs said last.
@@ -98,7 +99,7 @@ impl FilesUi {
             resize: bar::Resize::default(),
             room: None,
             shown: false,
-            spots: Default::default(),
+            closed: None,
             wanted: None,
             told: None,
             menu: None,
@@ -264,6 +265,7 @@ impl RootView {
             self.files.list.update(cx, |list, cx| list.moved(window, cx));
             self.files.page.update(cx, |page, cx| page.moved(window, cx));
             self.files.set_menu(None);
+            self.restore_page(cx);
         }
         if self.files.hub.read(cx).files().page().is_none() {
             self.files.shown = false;
@@ -409,6 +411,7 @@ impl RootView {
         self.files
             .page
             .update(cx, |page, cx| page.set_font(self.font, zoom, cx));
+        self.keep_page(cx);
         let strip = self.files_strip(width, cx);
         if let Some(s) = &self.session {
             s.tabs.update(cx, |tabs, cx| tabs.set_files(strip, cx));
@@ -449,16 +452,11 @@ impl RootView {
                 Page::Changes => Icon::Diff,
             },
             shown: self.files.shown,
-            beside: None,
+            spot: hub
+                .place()
+                .and_then(|place| self.ui.files.tab_in(&place.env, &place.worktree))
+                .map_or_else(Spot::default, |tab| tab.spot.clone()),
         });
-        let active = self.session.as_ref().and_then(|s| s.active.as_deref());
-        let beside = hub.place().and_then(|place| {
-            let what = files.page().map(|page| format!("{page:?}"));
-            let at = format!("{}/{}", place.env, place.worktree);
-            let mut spots = self.files.spots.borrow_mut();
-            spots.beside(&at, what.as_deref(), active, self.files.shown)
-        });
-        let page = page.map(|page| StripPage { beside, ..page });
         let button = (hub.place().is_some() && self.files.room.is_some()).then(|| StripButton {
             lines: files.lines(),
             open: self.ui.files.visible,
@@ -731,46 +729,7 @@ impl RootView {
         self.show_files_page(focus, window, cx);
     }
 
-    pub(super) fn show_files_page(&mut self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if focus {
-            self.leave_settings(window, cx);
-            self.files.shown = true;
-            // He has it before him, whoever opened it.
-            let now = self.clock.unix_ms();
-            self.files.hub.update(cx, |hub, cx| {
-                if let Some(Page::File(path)) = hub.files().page().cloned() {
-                    hub.act(cx, |files, _| files.opened(&path, now));
-                }
-            });
-        }
-        self.files_page_changed(window, cx);
-        if focus {
-            self.focus_shown(window, cx);
-        }
-    }
-
-    /// Another tab is in front now, or none; the focus is the caller's.
-    pub(super) fn leave_files_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.files.shown {
-            self.files.shown = false;
-            self.files_page_changed(window, cx);
-        }
-    }
-
-    /// The tab goes; the terminal shows again.
-    pub(super) fn close_files_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = std::mem::take(&mut self.files.shown);
-        self.files
-            .hub
-            .update(cx, |hub, cx| hub.act(cx, |files, _| files.close()));
-        self.files.page.update(cx, |page, cx| page.drop_find(cx));
-        self.files_page_changed(window, cx);
-        if shown {
-            self.focus_shown(window, cx);
-        }
-    }
-
-    fn files_page_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn files_page_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_files(window, cx);
         if self.session.is_some() {
             self.refresh_tabs(window, cx);

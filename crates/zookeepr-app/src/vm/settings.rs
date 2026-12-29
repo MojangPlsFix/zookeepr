@@ -7,6 +7,7 @@ pub mod agent;
 pub mod catalog;
 mod environments;
 pub use environments::{PC, PC_TOLD, Pc};
+pub mod select;
 pub mod shortcuts;
 pub mod shown;
 
@@ -20,9 +21,10 @@ use crate::vm::config::{Config, Problem, keys_path};
 use crate::vm::keymap::Keymap;
 use crate::vm::rail::EnvState;
 use crate::vm::server_state::ServerBanner;
-use crate::vm::sounds::{self, Moment};
+use crate::vm::sounds::{self, Ask, Moment};
 use crate::vm::update::{self, Line};
 use catalog::{Action, Entry, Item, SECTIONS, SERVER_ADD, SHORTCUTS, SHORTCUTS_ABOUT};
+use select::Choice;
 
 /// `copy.settings_title`.
 pub const TITLE: &str = "Settings";
@@ -154,8 +156,10 @@ pub enum Act {
     },
     /// Press the new shortcut of this action.
     Record(&'static str),
-    /// Choose the sound for this.
-    Sound(Moment),
+    /// Open the list of these.
+    Select(Vec<Choice>),
+    /// Choose or play a sound.
+    Sound(sounds::Ask),
 }
 
 /// How a control is drawn.
@@ -170,6 +174,10 @@ pub enum Look {
     Field {
         set: bool,
     },
+    /// The value of a select box: a list opens at it.
+    Select,
+    /// Plays the sound beside it: a small icon.
+    Play,
     /// In the place of a value there is none of: a word without a frame.
     Unset,
     /// Runs an action, in the place of a value.
@@ -666,18 +674,48 @@ impl Builder<'_> {
                 let text = own.unwrap_or_default().to_owned();
                 vec![automatic, field(id, label, name, own.is_some(), text)]
             }
-            Kind::Sound => Moment::of_path(path)
-                .map(|moment| Cell {
-                    id,
-                    name: format!("{}: {text}", entry.title),
-                    label: cut_middle(&text, SHOWN_PATH),
-                    look: Look::Field { set: true },
-                    act: self.act(Act::Sound(moment)),
-                })
-                .into_iter()
-                .collect(),
+            Kind::Sound => {
+                let now = value.as_str().unwrap_or_default();
+                let sound = Moment::of_path(path).map(|moment| self.sound(entry, moment, id, now));
+                sound.into_iter().flatten().collect()
+            }
             Kind::Environments => Vec::new(),
         }
+    }
+
+    /// The select box `id` of the sound for `moment`, now `now`, and the button that plays it.
+    fn sound(&self, entry: &Entry, moment: Moment, id: String, now: &str) -> [Cell; 2] {
+        let choice = |value: &str| Choice {
+            label: sounds::label(value).to_owned(),
+            about: sounds::about(value),
+            chosen: value == now,
+            act: Act::Sound(Ask::Use(moment, value.to_owned())),
+        };
+        let own = Choice {
+            label: sounds::OWN_TITLE.to_owned(),
+            about: None,
+            chosen: false,
+            act: Act::Sound(Ask::File(moment)),
+        };
+        let choices = sounds::values(moment, now).map(choice).chain([own]).collect();
+        let volume = self.input.config.notify.sound_volume;
+        let heard = sounds::play(now, volume, true).is_some();
+        [
+            Cell {
+                id,
+                name: entry.title.to_owned(),
+                label: sounds::label(now).to_owned(),
+                look: Look::Select,
+                act: self.act(Act::Select(choices)),
+            },
+            Cell {
+                id: format!("settings.play:{}", entry.path),
+                name: format!("{}: {}", sounds::PLAY, entry.title),
+                label: sounds::PLAY.to_owned(),
+                look: Look::Play,
+                act: self.act(Act::Sound(Ask::Play(moment))).filter(|_| heard),
+            },
+        ]
     }
 
     /// Word `i` of a choice, which sets `value`; `now` is the one in force.

@@ -36,6 +36,7 @@ use super::{Item, Launch, Link, StreamFrame, Wire};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::clone::Failed;
 use crate::vm::close::{Action, StopResult};
+use crate::vm::commands::Commands;
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::files::ask::Ask;
 use crate::vm::harness_versions::HarnessVersions;
@@ -338,8 +339,6 @@ pub enum Update {
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
     CloseChecked(String),
-    /// This terminal printed something; at most once a second.
-    Output(String),
     /// The last lines of a terminal, for its tab's tooltip.
     Peeked(Peek),
     /// The same before the tabs beside this one close.
@@ -505,6 +504,8 @@ pub struct EnvConn {
     network_read: bool,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
     pace: StatusPacer<StatusView>,
+    /// How their commands go; the arcs wait for it too.
+    pub commands: Commands,
     /// The terminals the core's last `core` event said were waiting to resume.
     resuming: Vec<TerminalId>,
     /// Exited tabs already sent `terminal.close` ([`EnvConn::close_exited`]).
@@ -570,6 +571,7 @@ impl EnvConn {
             moving: false,
             network_read: false,
             pace: StatusPacer::default(),
+            commands: Commands::default(),
             resuming: Vec::new(),
             closing: Vec::new(),
             limits: Default::default(),

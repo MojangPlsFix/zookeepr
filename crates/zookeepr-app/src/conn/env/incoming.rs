@@ -211,7 +211,7 @@ impl EnvConn {
                 }
                 (Some(pending), reply) => {
                     self.ops.retain(|_, id| *id != response.id);
-                    self.on_reply(response.id, pending, reply)
+                    self.on_reply(response.id, pending, reply, now)
                 }
                 (None, reply) if response.id >= TAB_UPDATE_IDS => self.tab_answered(response.id, &reply),
                 (None, _) => Vec::new(),
@@ -221,7 +221,7 @@ impl EnvConn {
     }
 
     /// The answer `reply` to request `id`.
-    fn on_reply(&mut self, id: u64, pending: Pending, reply: Reply) -> Vec<Update> {
+    fn on_reply(&mut self, id: u64, pending: Pending, reply: Reply, now: u64) -> Vec<Update> {
         let value = match reply {
             Reply::Ok(value) => value,
             Reply::Op(_) => return Vec::new(),
@@ -365,9 +365,9 @@ impl EnvConn {
             }
             Pending::RestartIfIdle => self.guarded_answer(Ok(())),
             Pending::TerminalList => {
-                self.set_terminals(value);
+                let updates = self.set_terminals(value, now);
                 self.mark_resuming();
-                vec![Update::Terminals]
+                updates
             }
             Pending::CoreStatus => {
                 if let (Ok(status), Some(welcome)) =
@@ -384,8 +384,9 @@ impl EnvConn {
                 vec![Update::Phase]
             }
             Pending::RemovalCheck(removal) => {
-                self.set_terminals(value);
-                vec![Update::Terminals, Update::RemovalChecked(removal)]
+                let mut updates = self.set_terminals(value, now);
+                updates.push(Update::RemovalChecked(removal));
+                updates
             }
             Pending::Hide { hidden, name } => match self.read::<Worktree>(value) {
                 Ok(worktree) => {
@@ -408,8 +409,9 @@ impl EnvConn {
                 Vec::new()
             }
             Pending::QuitCheck => {
-                self.set_terminals(value);
-                vec![Update::Terminals, Update::QuitChecked]
+                let mut updates = self.set_terminals(value, now);
+                updates.push(Update::QuitChecked);
+                updates
             }
             Pending::Peek(terminal) => {
                 let read = self.read::<TerminalText>(value).ok();
@@ -418,13 +420,14 @@ impl EnvConn {
                     .collect()
             }
             Pending::CloseCheck { terminal, others } => {
-                self.set_terminals(value);
+                let mut updates = self.set_terminals(value, now);
                 let checked = if others {
                     Update::OthersChecked(terminal)
                 } else {
                     Update::CloseChecked(terminal)
                 };
-                vec![Update::Terminals, checked]
+                updates.push(checked);
+                updates
             }
             Pending::UsageRefresh => {
                 self.usage.answered(serde_json::from_value(value).ok());
@@ -474,7 +477,7 @@ impl EnvConn {
             Pending::TerminalNew { request } => match self.read::<TerminalInfo>(value) {
                 Ok(info) => {
                     let terminal = info.id.as_str().to_owned();
-                    self.upsert_terminal(info);
+                    self.upsert_terminal(info, now);
                     vec![Update::Terminals, Update::TerminalCreated { request, terminal }]
                 }
                 Err(err) => vec![Update::TerminalNewFailed {
@@ -485,7 +488,7 @@ impl EnvConn {
             Pending::AgentSpawn { request } => match self.read::<AgentSpawned>(value) {
                 Ok(spawned) => {
                     let terminal = spawned.terminal.id.as_str().to_owned();
-                    self.upsert_terminal(spawned.terminal);
+                    self.upsert_terminal(spawned.terminal, now);
                     vec![Update::Terminals, Update::TerminalCreated { request, terminal }]
                 }
                 Err(err) => vec![Update::TerminalNewFailed {
@@ -572,7 +575,7 @@ impl EnvConn {
     }
 
     /// `op.done`: the end of a long operation this connection started, unless its reply came first.
-    fn on_op_done(&mut self, done: zookeepr_proto::msg::OpDone) -> Vec<Update> {
+    fn on_op_done(&mut self, done: zookeepr_proto::msg::OpDone, now: u64) -> Vec<Update> {
         let Some(id) = self.ops.remove(done.op.as_str()) else {
             return Vec::new();
         };
@@ -583,7 +586,7 @@ impl EnvConn {
             zookeepr_proto::msg::OpOutcome::Ok(value) => Reply::Ok(value),
             zookeepr_proto::msg::OpOutcome::Err(err) => Reply::Err(err),
         };
-        self.on_reply(id, pending, reply)
+        self.on_reply(id, pending, reply, now)
     }
 
     /// The readable rows of a readings list; true when they changed.
@@ -598,7 +601,7 @@ impl EnvConn {
                 kind: RecordKind::Terminal,
                 value,
             } => match self.record::<TerminalInfo>("terminal", value) {
-                Some(info) => self.upsert_terminal(info),
+                Some(info) => self.upsert_terminal(info, now),
                 None => Vec::new(),
             },
             EventBody::Remove {
@@ -607,6 +610,7 @@ impl EnvConn {
             } => {
                 self.terminals.retain(|t| t.id.as_str() != id);
                 self.pace.forget(&id);
+                self.commands.forget(&id);
                 if let Some(stream) = self.stream_of(&id) {
                     self.streams.remove(&stream);
                 }
@@ -665,9 +669,8 @@ impl EnvConn {
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
             EventBody::CommandEnded(ended) => vec![Update::CommandEnded(ended)],
             EventBody::Clipboard(write) => vec![Update::Clipboard(write.text)],
-            EventBody::Activity { terminal } => vec![Update::Output(terminal.as_str().to_owned())],
             EventBody::CoreStopped { removed } => self.stopped_elsewhere(removed),
-            EventBody::OpDone(done) => self.on_op_done(done),
+            EventBody::OpDone(done) => self.on_op_done(done, now),
             EventBody::Errors(changed) => {
                 self.read_errors();
                 if changed.cleared {

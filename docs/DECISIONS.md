@@ -3712,21 +3712,37 @@ Picked by him from what other terminal managers have. In his words where quoted;
   told to change it, and a silent `cd` would type into it. Not by a drag, which would be a second way for something rare.
 - **A new tab beside the current one** **[user]**, done by the app with the `order` the core has long had, so it works with an older core. What an agent or a script opens
   goes to the end: it does not push itself between what the user looks at.
-- **Runs, worked, failed, for every command** **[user]**, from the marks our shell integration sets (OSC 133). Only in tabs without an agent, whose own state says more. The colours are the
-  agents' for the same words, and so are the check and the circled cross, so that a sign means one thing in the whole app (a bare cross closes); they are
-  smaller, and what runs has a still triangle for the turning arc. Not after `Ctrl+C`: the user knows. A program's own
-  tab says by being there that it runs. In cmd and in shells without our integration there is no sign rather than a guessed one.
-- **New output** **[user]** is a dot where the tab has its empty right end, white as the unread mark, so that nothing moves. A shell that redraws its prompt when its tab is left, and
-  one that starts, are no news. An agent's tab has none: its state is the news.
-- **What it costs.** The core tells of the end of output once per 250 ms at most and of a command's outcome only when it is another. The app paints when a sign changes, never for more output.
+- **Runs, worked, failed, for every command** **[user]**, from the marks our shell integration sets (OSC 133). Only in tabs without an agent, whose own state says more. How it looks he decided a day
+  later, below: exactly as an agent does. Not after `Ctrl+C`: the user knows. A program's own tab says by being there that it runs, so it has only its end. In cmd and in shells
+  without our integration there is no sign rather than a guessed one.
 
 - **A small picture on hover** **[user]**, "depends on the effort and performance": the last eight lines as text in the tooltip that is there anyway, not a drawing of the
   screen. Measured on his PC: 0.2 ms in the core once per tooltip, and 0.2 ms more in the one frame that draws it. Nothing is asked before it comes or while it stands there.
+
+**The signs of a terminal's tab** (user, 2026-12-30). He saw a filled blue triangle for a command that runs and a white dot for new output side by side: "new info + play button looks really shit.
+I am very sad to see that even with our existing ui you don't understand it at all". Neither was anywhere else in the app.
+
+- **A tab has one sign at most, and it is one the agents have** **[user]** ("like our agents so A man inconsistencies", chosen from a picture): their arc while a command runs, then their tick or their error
+  sign. It is the same component (`ui/status.rs`): size, place, colour, movement, tooltip. The second line of the error's tooltip is `Exit code 3`, where an agent has its message.
+- **It behaves like theirs too.** The tick and the error go when he has seen the tab in the window that has the focus; what ends before his eyes shows neither. At the edge of the strip the number of the tabs
+  out of sight has the sign of a command that ended, as of an agent. What is news is the app's to know, in memory: after a restart of the app there is none.
+- **The arc comes after 1 s** (agent). The agents have no such rule, as none is done in a moment; `ls` is, and would flash.
+- **The dot for new output is gone** **[user]**, with the one more word of the core at the end of a terminal's output that was made for it. `activity` is the pulse it was before.
+- **The set of signs is closed** **[user]**. A new sign, a dot or a filled shape is shown to him in a picture first and built after his yes. `[signs]` in the spec has them all, and the rule `one-look` refuses
+  others.
 
 **The strip**, after he saw it with a file open ("also that looks weird: file and tabs open?? man check that") and pinned a tab ("pin tab is shit why is it in agents tab? and not just on
 top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out of sight":
 
 - **The tab of a file is a tab like all others** **[user]**, beside the one it was opened from. It stood fixed behind the strip's end, with its cross always there, so that two tabs looked open.
+- **It is one to the hands too** **[user]** (2026-12-29: "why is the file tab always last? Can't I move it? shouldn't it behave like a normal tab?"). It was last for good in two cases: when it was opened with no
+  terminal in the worktree, and as soon as the terminal it stood beside was closed. Every new terminal then came before it. Now it is dragged, moved and passed as the others, and stays where it is put, also
+  over a restart, for which the tab itself comes back (`ui.json` is version 11). It does not come in front then: a start shows the terminal.
+- **Its place is the app's** (agent). The core's order is what the panel, the command and other windows show, and it knows no files. So `ui.json` keeps the terminals left and right of it, and it stands where the
+  fewest of them changed sides. That holds whoever moves, pins or closes them.
+- **Another file takes its place** and does not go beside the terminal it was opened from: there is one such tab, and he put it there. Several at a time is a question he was asked.
+- **`Ctrl+Shift+R` brings it back** where it stood, if no terminal was closed after it. The list `Reopen closed tab…` is the core's and has none; the files opened last are in the search of the sidebar.
+- **It cannot be pinned** (agent). A pin is kept by the core, on a terminal, and orders its list. One for this tab would be the app's own: a flag beside its place, and a place among the pinned ones.
 - **Pinned tabs stand first and do not scroll** **[user]**, with a small pin in the place of the cross, which takes the pin away. The order is the core's, so the panel and every app agree.
 - **The number of tabs out of sight is at the edge, never between tabs** **[user]**. With pinned tabs the left edge is between them and the others, so there is one number then, at the right.
 
@@ -3872,6 +3888,10 @@ should stay so"). What is not marked is by the agent.
   `[notify]`. What a program says by itself (`zookeepr notify`, OSC 9) goes with the switch for all.
 - **A sound** **[user]**, off at first, made for zookeepr by `ci/sounds.py`: sixteen, each a third of a second, that he chose by ear from several rounds. Asks: Owl; done: Zookeeper's keys; failed: Turtle. Any of the sixteen can be
   chosen for each of the three, or none, or a WAV file of his own, and choosing one plays it. One volume for all.
+- **A sound is chosen in its row** **[user]** ("sound isn't done via settings? do we always need an modal for that can't we add a select box with also a test sound button?"): in Settings a value of a fixed list is chosen from a
+  small list at its field, never in the palette. This replaces, for Settings alone, the rule that the palette is the only chooser (AC-PAL-13). Only the three sounds had such a step; the few words of the other choices stay in their rows, numbers and
+  paths stay fields. The box is the field that was there with the panel's chevron, the list has the palette's rows; nothing in it is a new sign. The button beside a sound plays the one in use, also while the sounds are off, and moving through the list
+  with the keys plays nothing. The list shows the names alone; what each sounds like is told to a screen reader.
 - **The app plays it**, never the core, so agents in WSL and on servers are heard on the computer he sits at. It comes with a notification and never without one: what is switched off or not shown makes no sound. The notification itself is then silent, so that
   Windows does not add its own; with zookeepr's sounds off Windows plays its own as before. Two within 2 s are one.
 - **Quiet when it should be** **[user]**: nothing is heard while do not disturb is on, a game or another program fills the screen, or a presentation runs. zookeepr itself filling the screen is no reason. While the screen is locked it is heard: he may be in the next
@@ -3901,7 +3921,7 @@ The user wants zookeepr to look and behave the same everywhere: one meaning for 
 - **A tab keeps its width and its name under the pointer**, and its signs too: the cross comes over the padding at its end. A tooltip of the strip stands below the strip, not over the tabs beside the one it is about.
 - **A program's name goes without `.exe`**, so a plain tab is `powershell` on Windows as it is `zsh` on Linux. What the user or a program called it stays.
 - **What has no word says it in a tooltip** (AC-A11Y-13), and nothing that opens is wider than the window (AC-MODAL-44).
-- **Checks hold it**: `ci/test-policy.py` (rule `one-look`) reads the words the app does not say from `[words]` in the spec and knows the files that own a colour, a sign and a button's frame; the scenes are walked for the rest.
+- **Checks hold it**: `ci/test-policy.py` (rule `one-look`) reads the words the app does not say from `[words]` in the spec and knows the files that own a colour, a sign and a button's frame, and `[signs]`, the closed set of signs; the scenes are walked for the rest.
 - Left for a task of its own: the UI zoom does not reach dialogs, the palette and the settings.
 
 ## Three clicks and the whole output (user, 2026-12-29)
