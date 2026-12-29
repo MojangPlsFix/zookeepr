@@ -3940,7 +3940,9 @@ agents tab". He approved it on a picture. Amends D31 (icons for projects and gro
 - **A tab's own icon stands where its program's does** **[user]**, in the strip, in `Pinned` and in the palette's rows. **`Agents` and `Attention` always show the agent's own logo** **[user]**: there one looks for who it is.
 - **A colour tints the icon that stands there, whichever it is; without an icon it shows nothing.** So the terminal's icon and an agent's logo take it, and the folder of a project or group does too, which was grey in the tree
   and tinted in the window. The icons in `Move worktree to group…` have the colours of the tree. The colour stays on a tab that is not in front, as a project's stays on a row that is not chosen.
-- **A worktree's icon goes with the worktree**; a tab's survives the core, a move to another worktree, and closing and opening again. A server's picture files are not shown, as for projects.
+- **A worktree's icon goes with the worktree**; a tab's survives the core, a move to another worktree, and closing and opening again.
+- **A picture in a distro or on a server comes over the connection** (`files.icon`, AC-PROJ-44; Main asked for it, 2026-12-30). The core keeps its path alone, which Windows cannot open; on a server it was left out. The app asks the core there for the file,
+  64 KiB at a time so that typing passes, keeps it 128 px wide, and never opens such a path here. `Choose image…` stays away for a server: the file would have to be put there first.
 - **By the command too**: `zookeepr worktree rename` and `zookeepr terminal rename` take `--icon` and `--color` as `project rename` does. The guide tells an agent to do so only when the user asks.
 - **`marks.json` holds them, and the pins**, beside `workspace.json`. Alpha 7 refuses a `workspace.json` with a key it does not know, and a pin was such a key: one pinned tab, and the core of alpha 7 did not start. No release
   had written it, but development builds had: their pins are read from there and from `tabs.json` once and moved. `tests/going_back.rs` now pins, styles and moves tabs, sets a variable and undoes a removal before it starts the

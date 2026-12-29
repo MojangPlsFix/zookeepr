@@ -12,6 +12,7 @@ use super::{
     BAD_HEX, ColorPick, EMPTY_NAME, Edit, IconPick, Kind, Outcome, RESERVED_GROUP, Request, Stop, hex, parse_hex,
 };
 use crate::vm::env_look::EnvEdit;
+use crate::vm::far_picture;
 use crate::vm::tabs::sanitize_title;
 
 impl Edit {
@@ -146,6 +147,6 @@ pub(super) fn icon_param(icon: &IconPick) -> String {
     match icon {
         IconPick::Folder => NONE.to_owned(),
         IconPick::Glyph(c) => format!("U+{:04X}", u32::from(*c)),
-        IconPick::Image(path) => path.clone(),
+        IconPick::Image(path) => far_picture::path(path).to_owned(),
     }
 }

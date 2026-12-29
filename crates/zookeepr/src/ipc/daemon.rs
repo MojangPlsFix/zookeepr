@@ -627,6 +627,7 @@ fn serve() -> i32 {
         files::FILES_LIST,
         zookeepr_proto::notes::CHANGES_NOTES,
         files::FILES_PART,
+        files::FILES_ICON,
         files::CHANGES_FILE,
         zookeepr_proto::closed::TERMINAL_CLOSED,
         zookeepr_proto::since::WHEEL,

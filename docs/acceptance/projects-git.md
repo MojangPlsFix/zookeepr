@@ -436,6 +436,13 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** DECISIONS "The small things of the panel" (user, 2026-12-29)
 - **Milestone:** M5
 
+#### AC-PROJ-44 · A picture chosen as an icon elsewhere
+- **Statement:** A `.png` or `.svg` that is the icon of a project, a group, a worktree or a tab in a WSL distro or on a server is drawn like one of this computer. The core there gives it out over the connection (`files.icon`), 64 KiB at a time, up to 6 MiB; no path from elsewhere is opened here. It is asked for once per connection, one after the other, at most 64 for an environment. Until it is here, and where it cannot be drawn, the icon is the thing's own. With a core that does not give it out there is none, and `Choose image…` is not offered in a distro; for a server it is not, as before.
+- **Verify:** unit; integration; e2e
+- **Test:** `crates/zookeepr-app/src/vm/far_picture.rs`; `crates/zookeepr/tests/git_files.rs::an_icon_is_given_out_and_nothing_else`; `crates/zookeepr-app/tests/ui/own_icons.rs::ac_tree_32_a_picture_of_a_distro_or_a_server_is_drawn`; E2E-42
+- **Source:** DECISIONS "One window to edit a project, group, worktree or tab"
+- **Milestone:** M5
+
 #### AC-PROJ-43 · A worktree has an icon and a colour
 - **Statement:** `worktree rename app/fix --icon md-rocket --color teal` returns the worktree with `icon` and `color`, by the rules of AC-PROJ-13 to 17; its name stays. Both survive a new core, are nowhere in `workspace.json`, and go with the worktree: one created again at the same place has none.
 - **Verify:** integration; unit

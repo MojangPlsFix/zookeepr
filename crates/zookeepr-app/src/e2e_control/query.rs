@@ -280,6 +280,7 @@ impl Driver {
                 "usage": usage,
                 "update": update,
                 "facts": r.e2e_facts(cx),
+                "icon_pictures": crate::ui::picture::far_held(cx),
             })
         });
         let (menu, tooltip, attention) = self.cx.update(|cx| {

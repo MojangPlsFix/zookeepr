@@ -12,6 +12,9 @@ pub const FILES_LIST: &str = "files.list";
 pub const FILES_READ: &str = "files.read";
 /// `files.part` [`FilesPart`] → [`FilePart`]: a file as it is on the disk, however large, in parts.
 pub const FILES_PART: &str = "files.part";
+/// `files.icon` [`FilesIcon`] → [`FilePart`]: a picture chosen as an icon, wherever it is where the core runs, for an app that
+/// runs elsewhere.
+pub const FILES_ICON: &str = "files.icon";
 /// `files.find` [`FilesFind`] → [`FoundFiles`]: files whose path fits a typed text, the best first.
 pub const FILES_FIND: &str = "files.find";
 /// `changes.list` [`ChangesList`] → [`Changes`]: which files changed and by how many lines.
@@ -113,6 +116,21 @@ pub enum FileContent {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesPart {
     pub worktree: String,
+    pub path: String,
+    #[serde(default)]
+    pub from: u64,
+    #[serde(default)]
+    pub stamp: String,
+}
+
+/// The largest picture given out.
+pub const MAX_PICTURE: usize = 6 << 20;
+/// The bytes of one [`FILES_ICON`] part: it comes unasked, and what is typed passes between two.
+pub const ICON_PART: usize = 64 << 10;
+
+/// `files.icon` params: as [`FilesPart`], of the `.png` or `.svg` at the absolute `path`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesIcon {
     pub path: String,
     #[serde(default)]
     pub from: u64,

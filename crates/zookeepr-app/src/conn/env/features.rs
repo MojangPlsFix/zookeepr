@@ -4,7 +4,9 @@ use serde_json::{Value, json};
 use zookeepr_proto::agent::{AGENT_MARK_UNREAD, AGENT_RESTART};
 use zookeepr_proto::closed::TERMINAL_CLOSED;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::files::FILES_ICON;
 use zookeepr_proto::mgmt::CORE_STOP_RESUME;
+use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::TERMINAL_JOBS;
 use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::since::WHEEL;
@@ -140,6 +142,21 @@ impl EnvConn {
     /// Whether the core keeps the icon and colour of a worktree or tab: an older one would drop them in silence.
     pub fn keeps_styles(&self) -> bool {
         self.has_feature(OWN_STYLES)
+    }
+
+    /// Whether a picture chosen as an icon there comes over the connection. This computer's own is read from its disk.
+    pub fn gives_icons(&self) -> bool {
+        self.spec.id != EnvId::Native.to_string() && self.has_feature(FILES_ICON)
+    }
+
+    /// Whether a picture of this computer can be chosen as an icon there: a server cannot read it, and an older core of a distro
+    /// cannot show it.
+    pub fn takes_picture(&self) -> bool {
+        match self.spec.id.parse() {
+            Ok(EnvId::Native) => true,
+            Ok(EnvId::Wsl(_)) => self.welcome.is_none() || self.gives_icons(),
+            Ok(EnvId::Ssh(_)) | Err(_) => false,
+        }
     }
 
     /// Whether the core keeps pins: an older one would drop the wish in silence.

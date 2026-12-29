@@ -6,8 +6,9 @@ use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{
     Against, Bases, CHANGES_BASES, CHANGES_DIFF, CHANGES_FILE, CHANGES_LIST, CHANGES_STAGE, ChangeId, Changes,
-    ChangesBases, ChangesDiff, ChangesFile, ChangesList, ChangesStage, FILES_FIND, FILES_LIST, FILES_PART, FILES_READ,
-    FileContent, FileDiff, FileEntries, FilePart, FilesFind, FilesList, FilesPart, FilesRead, FoundFiles, Part,
+    ChangesBases, ChangesDiff, ChangesFile, ChangesList, ChangesStage, FILES_FIND, FILES_ICON, FILES_LIST, FILES_PART,
+    FILES_READ, FileContent, FileDiff, FileEntries, FilePart, FilesFind, FilesIcon, FilesList, FilesPart, FilesRead,
+    FoundFiles, Part,
 };
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::notes::{
@@ -47,6 +48,8 @@ pub enum Call {
         from: u64,
         stamp: String,
     },
+    /// Of a picture that is an icon ([`crate::vm::far_picture`]); of no worktree.
+    Icon(FilesIcon),
     /// The picture `path`, which a text in the worktree names.
     Picture(String),
     /// What the changed file `id` was (`old`) or is, as `against` compares it; `of` counts the comparisons.
@@ -141,6 +144,7 @@ impl Ask {
             Call::List(_) => FILES_LIST,
             Call::Read(_) | Call::Picture(_) | Call::Stands { .. } => FILES_READ,
             Call::Part { .. } => FILES_PART,
+            Call::Icon(_) => FILES_ICON,
             Call::Find(_) => FILES_FIND,
             Call::Changes(..) => CHANGES_LIST,
             Call::Diff { .. } => CHANGES_DIFF,
@@ -183,6 +187,7 @@ impl Ask {
                 from,
                 stamp,
             }),
+            Call::Icon(part) => json(part),
             Call::Find(text) => json(FilesFind { worktree, text }),
             Call::Changes(of) => json(ChangesList {
                 worktree,
@@ -262,7 +267,7 @@ impl Ask {
         Ok(match self.call {
             Call::List(_) => Answer::List(read(value)?),
             Call::Read(_) | Call::Picture(_) | Call::Stands { .. } | Call::Version { .. } => Answer::Read(read(value)?),
-            Call::Part { .. } => Answer::Part(read(value)?),
+            Call::Part { .. } | Call::Icon(_) => Answer::Part(read(value)?),
             Call::Find(_) => Answer::Find(read(value)?),
             Call::Changes(..) => Answer::Changes(read(value)?),
             Call::Diff { .. } => Answer::Diff(read(value)?),

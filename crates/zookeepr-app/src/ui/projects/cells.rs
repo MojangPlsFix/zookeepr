@@ -192,7 +192,7 @@ pub(super) fn worktree_cells(
             .text_color(theme::MUTED)
     };
     let style = &worktree.style;
-    let icon = chosen_icon(style.icon.as_ref(), style.color.as_deref(), theme::MUTED);
+    let icon = chosen_icon(style.icon.as_ref(), style.color.as_deref(), theme::MUTED, None);
     let room = room - if icon.is_some() { ICON_BOX + ICON_MARGIN } else { 0.0 };
     let branch = worktree.branch.as_ref().map(|branch| {
         ui_id(

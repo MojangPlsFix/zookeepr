@@ -658,6 +658,9 @@ impl RootView {
         result: Result<Value, String>,
         cx: &mut Context<Self>,
     ) {
+        if matches!(ask.call, crate::vm::files::ask::Call::Icon(_)) {
+            return self.icon_picture_came(env, result, cx);
+        }
         let Some(env) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
             return;
         };

@@ -21,6 +21,7 @@ use crate::ui::{
 };
 use crate::vm::conn_state::not_connected;
 use crate::vm::edit::{Edit, Kind, Request};
+use crate::vm::far_picture;
 use crate::vm::groups::{MoveToGroup, remove_group};
 use crate::vm::keymap::{self, Focus, Route};
 use crate::vm::new_worktree::tilde;
@@ -230,12 +231,8 @@ impl RootView {
 
     /// Opens the modal of `edit`, which is about something of the selected environment.
     fn show_here(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let env = self.session.as_ref().map(|s| s.env().spec.id.parse());
-        let edit = if matches!(env, Some(Ok(EnvId::Ssh(_)))) {
-            edit.without_images()
-        } else {
-            edit
-        };
+        let shows = self.session.as_ref().is_none_or(|s| s.env().takes_picture());
+        let edit = if !shows { edit.without_images() } else { edit };
         self.show_edit(edit, window, cx);
         true
     }
@@ -324,12 +321,19 @@ impl RootView {
             let path = if here {
                 path
             } else {
-                crate::conn::env_file_path(&path, &env, root.as_deref())
+                let path = crate::conn::env_file_path(&path, &env, root.as_deref());
+                match env.parse() {
+                    Ok(EnvId::Native) => path,
+                    _ => far_picture::mark(&env, &path),
+                }
             };
             // The root or the modal may be gone by now; then nothing changes.
             let _ = this.update_in(cx, |root, window, cx| {
                 if let Some(modal) = root.editing.modal.clone() {
                     modal.update(cx, |m, cx| m.chosen(&path, window, cx));
+                    if let Some(env) = root.session.as_ref().map(|s| s.selected) {
+                        root.load_icon_pictures(env, cx);
+                    }
                 }
             });
         })

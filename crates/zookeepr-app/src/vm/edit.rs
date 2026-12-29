@@ -319,7 +319,8 @@ impl Edit {
         Some(edit)
     }
 
-    /// The same without `Choose image…`: a server cannot read this computer's images.
+    /// The same without `Choose image…`: a server cannot read this computer's images, and an
+    /// older core cannot show its own.
     pub fn without_images(mut self) -> Edit {
         self.images = false;
         self
@@ -597,6 +598,14 @@ impl Edit {
     pub fn set_query(&mut self, lines: &str, query: &str) {
         if self.glyphs.is_some() {
             self.glyphs = Some((search(lines, query), 0));
+        }
+    }
+
+    /// The file that is chosen as the icon.
+    pub fn picture(&self) -> Option<&str> {
+        match &self.icon {
+            IconPick::Image(path) => Some(path),
+            _ => None,
         }
     }
 

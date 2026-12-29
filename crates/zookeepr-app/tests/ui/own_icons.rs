@@ -2,12 +2,13 @@
 //! and the Edit modal by keyboard against a real core. AC-TREE-31, AC-TABS-46, AC-MODAL-45.
 
 use zookeepr_app::{icons, icons::Icon, vm::edit::Stop};
+use zookeepr_proto::msg::Settings;
 
 use crate::{
     agents::core_key,
     conn::{App, Home},
     harness::{
-        Scenario, case,
+        Backend, Scenario, case,
         fake_core::real_id,
         ids::Rect,
         render::Shot,
@@ -122,6 +123,42 @@ fn ac_tabs_46_a_tabs_icon_is_the_users_but_not_in_the_lists_of_agents() {
             }
         },
     );
+}
+
+/// AC-TREE-32 through a real core and its bridge: a green picture of a project is drawn in the tree, of a distro and of a server.
+/// The path is one of this computer too, which is not looked at: it is gone before the picture could be read from it.
+#[test]
+fn ac_tree_32_a_picture_of_a_distro_or_a_server_is_drawn() {
+    const GREEN: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42mNQOOBAU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULACVngD1iCym4AAAAAElFTkSuQmCC";
+    for env in ["wsl:Fake", "ssh:build"] {
+        let mut home = Home::new();
+        let file = home.root.join("green.png");
+        std::fs::write(&file, zookeepr_proto::base64::decode(GREEN).expect("base64")).expect("a picture");
+        let mut app = App::open_in(
+            vec![home.spec_as(env, "There")],
+            None,
+            Settings::default(),
+            Backend::selected(),
+            (1000.0, 600.0),
+        );
+        app.connected(&mut home);
+        app.new_tab_and_run("echo ready", "ready");
+        let id = home.cli(&["project", "list"], &[])[0]["id"]
+            .as_str()
+            .expect("a project")
+            .to_owned();
+        home.cli(&["project", "rename", &id, "--icon", &file.to_string_lossy()], &[]);
+        app.wait("the picture", |a| {
+            a.read(|_, cx| zookeepr_app::ui::picture::far_held(cx) == 1)
+        });
+        std::fs::remove_file(&file).expect("gone");
+        let shot = app.driver.capture();
+        if !shot.backend.has_pixels() {
+            continue;
+        }
+        let icon = shot.bounds_of(&format!("panel.tree.row.icon:{id}"));
+        assert!(has_ink(&shot, icon, Rgb::parse("#20c040").expect("hex")), "{env}");
+    }
 }
 
 /// AC-MODAL-45 with the keys alone: `rename` finds `Edit tab…`, the first cell is the terminal's own icon, the one beside it

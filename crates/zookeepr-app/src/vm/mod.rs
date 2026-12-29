@@ -35,6 +35,7 @@ pub mod env_chooser;
 pub mod env_look;
 pub mod env_snapshot;
 pub mod errors;
+pub mod far_picture;
 pub mod file_links;
 pub mod files;
 pub mod filter;

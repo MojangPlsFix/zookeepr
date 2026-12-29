@@ -7,8 +7,9 @@ use std::fs;
 
 use view_repo::Repo;
 use zookeepr::files;
+use zookeepr_proto::base64;
 use zookeepr_proto::error::ErrorCode;
-use zookeepr_proto::files::{EntryKind, FileContent, FileEntries, FilePart, FilesPart};
+use zookeepr_proto::files::{EntryKind, FileContent, FileEntries, FilePart, FilesIcon, FilesPart, ICON_PART};
 
 fn rows(entries: &FileEntries) -> Vec<(&str, EntryKind, bool)> {
     entries
@@ -279,4 +280,38 @@ fn a_folder_one_may_not_read_is_refused() {
     rights(0o755);
     assert_eq!(refused.unwrap_err().code, ErrorCode::NotAvailable);
     assert_eq!(read.unwrap_err().code, ErrorCode::NotAvailable);
+}
+
+/// AC-PROJ-44: a picture that is an icon comes in small parts from wherever it is; nothing else is given out this way.
+#[test]
+fn an_icon_is_given_out_and_nothing_else() {
+    let repo = Repo::with(&[("a", "a\n")]);
+    let at = |name: &str| repo.path(name).to_string_lossy().into_owned();
+    let ask = |path: String, from: u64, stamp: &str| {
+        files::icon(FilesIcon {
+            path,
+            from,
+            stamp: stamp.to_owned(),
+        })
+    };
+    let file: Vec<u8> = (0..ICON_PART + 5).map(|n| n as u8).collect();
+    std::fs::write(at("a.png"), &file).expect("a picture");
+    let first = ask(at("a.png"), 0, "").expect("the beginning");
+    let last = ask(at("a.png"), ICON_PART as u64, &first.stamp).expect("the end");
+    assert_eq!((first.size, last.from), (file.len() as u64, ICON_PART as u64));
+    let read = [&first.data, &last.data].map(|data| base64::decode(data).expect("base64"));
+    assert_eq!(read.concat(), file);
+    std::fs::write(at("key"), "secret").expect("another file");
+    std::fs::create_dir(at("dir.png")).expect("a folder");
+    let large = std::fs::File::create(at("large.png")).expect("a file");
+    large.set_len(files::MAX_PICTURE as u64 + 1).expect("sparse");
+    for (path, code) in [
+        (at("key"), ErrorCode::BadRequest),
+        ("a.png".to_owned(), ErrorCode::BadRequest),
+        (at("dir.png"), ErrorCode::BadRequest),
+        (at("large.png"), ErrorCode::BadRequest),
+        (at("gone.png"), ErrorCode::PathNotFound),
+    ] {
+        assert_eq!(ask(path.clone(), 0, "").map_err(|err| err.code), Err(code), "{path}");
+    }
 }

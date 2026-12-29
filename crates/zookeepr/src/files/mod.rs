@@ -14,8 +14,11 @@ use std::time::UNIX_EPOCH;
 use zookeepr_proto::base64;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::files::{
-    EntryKind, FOUND_MAX, FileContent, FileEntries, FileEntry, FilePart, FilesPart, FoundFiles,
+    EntryKind, FOUND_MAX, FileContent, FileEntries, FileEntry, FilePart, FilesIcon, FilesPart, FoundFiles, ICON_PART,
 };
+use zookeepr_proto::model::{Choice, Icon, parse_icon};
+
+pub use zookeepr_proto::files::MAX_PICTURE;
 
 use crate::git::view::{View, succeeded};
 use crate::ipc::platform;
@@ -26,8 +29,6 @@ pub const MAX_ENTRIES: usize = 5000;
 const MAX_SCANNED: usize = 50_000;
 /// The text of one file answered.
 pub const MAX_TEXT: usize = 2 * 1024 * 1024;
-/// The largest picture answered.
-pub const MAX_PICTURE: usize = 6 * 1024 * 1024;
 /// The bytes of one part ([`part`]).
 pub const MAX_PART: usize = 4 * 1024 * 1024;
 /// The most entries a walk without git looks at.
@@ -291,8 +292,40 @@ fn stamp(meta: &Metadata) -> String {
 /// As [`read`].
 pub fn part(root: &str, ask: &FilesPart) -> Result<FilePart, ErrorBody> {
     let rel = ask.path.as_str();
+    part_of(&inside(root, rel)?, ask, MAX_PART)
+}
+
+/// The part of a picture chosen as an icon that `ask` names.
+///
+/// # Errors
+/// `bad_request` for what cannot be an icon ([`Workspace::look`](crate::model::Workspace)) or is larger than
+/// [`MAX_PICTURE`], `path_not_found`.
+pub fn icon(ask: FilesIcon) -> Result<FilePart, ErrorBody> {
+    let icon = matches!(parse_icon(&ask.path), Ok(Choice::Set(Icon::Image(_))));
+    if !icon || !Path::new(&ask.path).is_absolute() {
+        return Err(ErrorBody::bad_request(format!(
+            "{} is no picture for an icon",
+            ask.path
+        )));
+    }
+    let ask = FilesPart {
+        worktree: String::new(),
+        path: ask.path,
+        from: ask.from,
+        stamp: ask.stamp,
+    };
+    let part = part_of(Path::new(&ask.path), &ask, ICON_PART)?;
+    if part.size > MAX_PICTURE as u64 {
+        return Err(ErrorBody::bad_request(format!("{} is too large for an icon", ask.path)));
+    }
+    Ok(part)
+}
+
+/// At most `max` bytes of the file at `full`, which `ask` names.
+fn part_of(full: &Path, ask: &FilesPart, max: usize) -> Result<FilePart, ErrorBody> {
+    let rel = ask.path.as_str();
     let failed = |err: io::Error| io_error(rel, &err);
-    let Some((mut file, meta)) = open(&inside(root, rel)?).map_err(failed)? else {
+    let Some((mut file, meta)) = open(full).map_err(failed)? else {
         return Err(ErrorBody::bad_request(format!("{rel} is no file")));
     };
     let stamp = stamp(&meta);
@@ -302,8 +335,8 @@ pub fn part(root: &str, ask: &FilesPart) -> Result<FilePart, ErrorBody> {
         0
     };
     file.seek(SeekFrom::Start(from)).map_err(failed)?;
-    let mut data = Vec::with_capacity((meta.len() - from).min(MAX_PART as u64) as usize);
-    file.take(MAX_PART as u64).read_to_end(&mut data).map_err(failed)?;
+    let mut data = Vec::with_capacity((meta.len() - from).min(max as u64) as usize);
+    file.take(max as u64).read_to_end(&mut data).map_err(failed)?;
     Ok(FilePart {
         stamp,
         size: meta.len(),

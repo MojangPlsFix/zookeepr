@@ -91,6 +91,7 @@ impl RootView {
             app_asks: Default::default(),
             files,
             trail: Trail::default(),
+            icon_pictures: Default::default(),
             held: Cell::new(None),
             settings: None,
             settings_category: None,

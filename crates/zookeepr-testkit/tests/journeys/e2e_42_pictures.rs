@@ -32,6 +32,24 @@ fn picture(dir: &Path) {
     std::fs::write(dir.join("picture"), out).must("write the picture");
 }
 
+/// 32 × 32 pixels of one colour, and more bytes than one part: noise after the picture's end, which no reader minds.
+fn icon(dir: &Path) -> String {
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42mNQOOBAU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULACVngD1iCym4AAAAAElFTkSuQmCC";
+    let mut file = zookeepr_proto::base64::decode(PNG).must("a picture");
+    file.resize(200_000, 7);
+    let path = dir.join("icon.png");
+    std::fs::write(&path, file).must("write the icon");
+    path.to_string_lossy().into_owned()
+}
+
+/// Waits until `count` pictures of other environments are here to be drawn as icons.
+#[track_caller]
+fn icons(app: &mut AppDriver, count: usize) {
+    until(app, &format!("{count} icons"), |state: &Value| {
+        (state["icon_pictures"] == count).then_some(())
+    });
+}
+
 /// Prints it, and types on meanwhile. As the programs that show pictures do, the shell's echo is off: it would land in the
 /// middle of the picture.
 fn show(app: &mut AppDriver) {
@@ -67,6 +85,12 @@ zk_journey! {
         j.step("a program shows a picture, and the shell answers", &["AC-TERM-26"], || {
             show(&mut app);
             drawn(&mut app, &tab, 1);
+        });
+        j.step("the picture of a project comes over the bridge", &["AC-PROJ-44"], || {
+            icons(&mut app, 0);
+            let folder = lib[0]["path"].as_str().must("its folder");
+            ok(&t.b, &["project", "rename", "lib", "--icon", &icon(Path::new(folder))]);
+            icons(&mut app, 1);
         });
         j.step("another environment and back", &["AC-TERM-26"], || {
             select_env(&mut app, "native");
@@ -115,6 +139,11 @@ zk_journey! {
         j.step("a picture of a program on a server", &["AC-TERM-26"], || {
             show(&mut app);
             drawn(&mut app, &tab, 1);
+        });
+        j.step("the picture of a tab there", &["AC-PROJ-44"], || {
+            icon(&home.join("work"));
+            app.type_text("zookeepr terminal rename $ZOOKEEPR_TERMINAL_ID --icon ~/work/icon.png\n");
+            icons(&mut app, 1);
         });
     }
 }

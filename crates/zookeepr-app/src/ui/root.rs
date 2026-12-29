@@ -101,6 +101,7 @@ mod flows;
 mod focus;
 mod front;
 mod held_note;
+mod icon_pictures;
 mod keyboard;
 mod keys;
 mod layout;
@@ -472,6 +473,8 @@ pub struct RootView {
     files: files::FilesUi,
     /// Where the user was, for back and forward.
     trail: Trail,
+    /// The pictures that are icons elsewhere, on their way here.
+    icon_pictures: icon_pictures::IconPictures,
     /// The button of the note about waiting messages (`held_note`), and since when it is that one.
     held: Cell<Option<(String, u64)>>,
     /// The open settings page, in the terminal's place.

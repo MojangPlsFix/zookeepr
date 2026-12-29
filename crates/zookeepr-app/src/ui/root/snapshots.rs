@@ -80,6 +80,7 @@ impl RootView {
             self.refresh_lists(cx);
             self.sync_rail_search(cx);
         }
+        self.load_icon_pictures(env, cx);
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         let (Some(snapshots), conn) = (s.snapshots.as_mut(), &s.envs[env]) else {

@@ -24,7 +24,7 @@ A WSL distro belongs to you like the rest of the computer. A server may be share
 
 | Attempt | What happens | Criterion |
 |---|---|---|
-| Send a path that is a program, or a network share that asks for your Windows sign-in | No path of a server is opened or loaded here: not in the file manager, not as a project icon | AC-ENV-25, AC-SSH-33, AC-SSH-60 |
+| Send a path that is a program, or a network share that asks for your Windows sign-in | No path of a server is opened or loaded here: not in the file manager, not as an icon: a picture there comes over the connection, at most 6 MiB and 64 of them | AC-ENV-25, AC-SSH-33, AC-SSH-60 |
 | Bring its terminal to the front while you type a password in another environment | It gets a mark. While you have that server selected and nothing is open over its terminal, a program there can change the tab and raise the window, also from the tray and over another program, once in 30 s | AC-SSH-34 |
 | Claim to be another environment, or use the id of a terminal that you have elsewhere | The connection says what belongs to whom, never the server. An id that is in use already is not shown | AC-ENV-24, AC-SSH-36 |
 | Send without end, or thousands of notifications | What waits is limited and the server has to wait. Notifications are limited per server, and each names it | AC-SSH-35, AC-SSH-37, AC-SSH-38 |

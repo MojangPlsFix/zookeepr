@@ -70,5 +70,5 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("errors.clear"), Some(Method::ErrorsClear));
     assert_eq!(Method::route("errors.app"), Some(Method::ErrorsApp));
     assert_eq!(Method::route("project.undo_remove"), Some(Method::ProjectUndoRemove));
-    assert_eq!(METHODS.len(), 97);
+    assert_eq!(METHODS.len(), 98);
 }

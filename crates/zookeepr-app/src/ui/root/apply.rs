@@ -135,6 +135,7 @@ impl RootView {
     /// Environment `env` is subscribed on a new link.
     fn subscribed(&mut self, env: usize, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.send_app_errors(Some(env));
+        self.reload_icon_pictures(env, cx);
         let Some(s) = self.session.as_mut() else { return };
         let selected = env == s.selected;
         if selected {

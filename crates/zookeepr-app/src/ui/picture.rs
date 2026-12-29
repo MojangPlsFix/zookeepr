@@ -1,21 +1,123 @@
 //! A picture the user chose as an icon. GPUI samples a big one with a few of its pixels, so it is scaled down once, when it
 //! is loaded and off the UI thread, to the device pixels it takes; the result is kept like any image of GPUI's.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{App, Asset, ImageAssetLoader, ImageCacheError, Img, RenderImage, Resource, Styled as _, Window, img, px};
+use gpui::{
+    App, Asset, Global, ImageAssetLoader, ImageCacheError, Img, RenderImage, Resource, Styled as _, Window, img, px,
+};
 use image::imageops::{FilterType, resize};
 use image::{Frame, RgbaImage};
 
-/// The picture at `path`, at most `size` px wide and high and in the middle of that square.
+use crate::svg::{Art, Fit};
+use crate::vm::far_picture;
+
+/// The picture at `path`, at most `size` px wide and high and in the middle of that square; one that is marked as elsewhere's
+/// ([`far_picture`]) as soon as it is here. Until then, and without it, the fallback is drawn.
 pub fn picture(path: &str, size: f32) -> Img {
-    let path: Arc<Path> = Path::new(path).into();
-    let source = move |window: &mut Window, cx: &mut App| {
-        let device = (size * window.scale_factor()).round().max(1.0) as u32;
-        window.use_asset::<Picture>(&(path.clone(), device), cx)
+    let device = move |window: &Window| (size * window.scale_factor()).round().max(1.0) as u32;
+    let img = if far_picture::parts(path).is_some() {
+        let name = path.to_owned();
+        img(move |window: &mut Window, cx: &mut App| {
+            let made = cx.has_global::<Far>().then(|| {
+                let far = cx.global_mut::<Far>();
+                far.at(&name, device(window))
+            });
+            Some(
+                made.flatten()
+                    .ok_or_else(|| ImageCacheError::Asset("it is not here".into())),
+            )
+        })
+    } else {
+        let path: Arc<Path> = Path::new(path).into();
+        img(move |window: &mut Window, cx: &mut App| window.use_asset::<Picture>(&(path.clone(), device(window)), cx))
     };
-    img(source).size(px(size)).flex_none()
+    img.size(px(size)).flex_none()
+}
+
+/// The pictures of other environments that are here, by their marked paths.
+#[derive(Default)]
+struct Far(HashMap<String, Held>);
+
+struct Held {
+    whole: Arc<RenderImage>,
+    /// By the device pixels it takes: one or two, for the zoom and the window it was in before.
+    sizes: HashMap<u32, Arc<RenderImage>>,
+}
+
+impl Global for Far {}
+
+impl Far {
+    fn at(&mut self, name: &str, size: u32) -> Option<Arc<RenderImage>> {
+        let Held { whole, sizes } = self.0.get_mut(name)?;
+        let made = sizes.entry(size).or_insert_with(|| {
+            small(whole, size).map_or_else(
+                || whole.clone(),
+                |small| Arc::new(RenderImage::new([Frame::new(small)])),
+            )
+        });
+        Some(made.clone())
+    }
+}
+
+/// The widest and highest an icon is kept: 16 px at 400 % on a screen of twice the pixels.
+const FAR_SIDE: u32 = 128;
+
+/// The picture whose file came from elsewhere, called `name`; `None` when it is none. It takes its time.
+pub fn far(name: &str, file: &[u8]) -> Option<Arc<RenderImage>> {
+    let whole = if name.to_ascii_lowercase().ends_with(".svg") {
+        let fit = Fit {
+            scale: f32::MAX,
+            least: 0.0,
+            width: FAR_SIDE,
+            height: FAR_SIDE,
+        };
+        drawn(crate::svg_sys::drawn(Art::Svg, std::str::from_utf8(file).ok()?, &fit).ok()?)?.image
+    } else {
+        decode(file)?
+    };
+    Some(small(&whole, FAR_SIDE).map_or(whole, |small| Arc::new(RenderImage::new([Frame::new(small)]))))
+}
+
+/// `whole` is the picture `name` from now on.
+pub fn hold_far(name: String, whole: Arc<RenderImage>, cx: &mut App) {
+    let held = Held {
+        whole,
+        sizes: HashMap::new(),
+    };
+    let old = cx.default_global::<Far>().0.insert(name, held);
+    drop_held(old, cx);
+}
+
+/// Of the pictures of environment `env` those that are `wanted` stay.
+pub fn keep_far(env: &str, wanted: impl Fn(&str) -> bool, cx: &mut App) {
+    if !cx.has_global::<Far>() {
+        return;
+    }
+    let gone = |name: &String| far_picture::parts(name).is_some_and(|(of, _)| of == env) && !wanted(name);
+    let gone: Vec<Held> = cx
+        .global_mut::<Far>()
+        .0
+        .extract_if(|name, _| gone(name))
+        .map(|(_, held)| held)
+        .collect();
+    drop_held(gone, cx);
+}
+
+fn drop_held(held: impl IntoIterator<Item = Held>, cx: &mut App) {
+    for image in held
+        .into_iter()
+        .flat_map(|held| held.sizes.into_values().chain([held.whole]))
+    {
+        cx.drop_image(image, None);
+    }
+}
+
+/// How many pictures of other environments are here.
+pub fn far_held(cx: &App) -> usize {
+    cx.try_global::<Far>().map_or(0, |far| far.0.len())
 }
 
 /// A picture file at a width and height in device pixels.
