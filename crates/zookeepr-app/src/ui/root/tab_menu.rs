@@ -11,7 +11,7 @@ use crate::vm::close::TabClose;
 use crate::vm::close_others::{self, close_others};
 use crate::vm::files::state::Page;
 use crate::vm::jump;
-use crate::vm::palette::{Mode, Palette, PaletteItem};
+use crate::vm::palette::{Mode, Palette, PaletteItem, Step};
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume::can_restart;
 use crate::vm::tab_move;
@@ -295,5 +295,20 @@ impl RootView {
         }
         self.select_tab(Some(next.id.clone()), window, cx);
         self.refresh_tabs(window, cx);
+    }
+
+    /// `tab.rename`: the palette text step over the visible tab's title, selected (AC-TABS-23); a pending tab has
+    /// no terminal to rename yet.
+    pub(super) fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let Some(prompt) = self
+            .named_tab()
+            .filter(|a| !s.pending.contains(a))
+            .and_then(|id| s.tabs.read(cx).rename_prompt(id))
+        else {
+            return;
+        };
+        let palette = Palette::text(Step::RenameTab(prompt.id), &prompt.query);
+        self.open_text(palette, true, window, cx);
     }
 }

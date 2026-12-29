@@ -18,7 +18,7 @@ use zookeepr_app::{
     ui::tabs::{Tabs, TabsEvent},
     vm::tabs::{
         ADD_BUTTON, CAPTION_BUTTON_HEIGHT, CAPTION_BUTTON_WIDTH, COLLAPSED_TOGGLE_WIDTH, Chrome, HARNESS_ICON, HEIGHT,
-        Harness, Hit, ICON_SMALL, LayoutInput, Scroll, StripInput, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH,
+        Harness, Hit, ICON_SMALL, LayoutInput, NAV_WIDTH, Scroll, StripInput, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH,
         TAB_PADDING_X, TOOLTIP_CLOSE_TAB, TOOLTIP_MAX_WIDTH, TabInput, TabRequests, TabStatus, tab_width,
     },
 };
@@ -34,12 +34,15 @@ use crate::harness::{
 mod actions;
 mod cycle;
 mod keys;
+mod nav;
 mod zoom;
 
 /// The c3 work column: 1280 − rail 44 − hairline − panel 264 − hairline.
 const STRIP_WIDTH: f32 = 970.0;
 const WINDOW: (f32, f32) = (STRIP_WIDTH + 1.0, 120.0);
 const STRIP_X: f32 = 1.0;
+/// Where what is in it begins, behind the arrows.
+const FIRST_X: f32 = STRIP_X + NAV_WIDTH;
 
 fn token(name: &str) -> Rgb {
     Spec::get().color(name)
@@ -365,7 +368,7 @@ fn ac_tabs_02_tabs_are_content_sized_within_88_200() {
         "layout",
         || {
             let shot = open("c3-main", c3_main()).driver.capture();
-            let mut x = STRIP_X;
+            let mut x = FIRST_X;
             for id in C3_TABS {
                 let t = shot.bounds_of(&format!("tabs.tab:{id}"));
                 let icon = shot.bounds_of(&format!("tabs.tab.icon:{id}"));
@@ -437,7 +440,7 @@ fn ac_tabs_02_long_title_is_capped_and_truncated() {
             );
             assert_near(&shot, "glyph → close gap", close.x - glyph.right(), TAB_GAP);
             let next = shot.bounds_of("tabs.tab:t_zsh");
-            assert_near(&shot, "next tab x", next.x, STRIP_X + TAB_MAX_WIDTH);
+            assert_near(&shot, "next tab x", next.x, FIRST_X + TAB_MAX_WIDTH);
         },
     );
 }
@@ -716,6 +719,7 @@ fn ac_tabs_09_drawn_regions_match_the_hit_test_map() {
             let layout = LayoutInput {
                 chrome: Chrome::Windows,
                 add: true,
+                nav: NAV_WIDTH,
                 label_width: None,
                 zoom_width: None,
                 files: Default::default(),
@@ -758,7 +762,7 @@ fn ac_tabs_17_collapsed_label_precedes_tabs() {
             let shot = opened.driver.capture();
             let label = shot.bounds_of("tabs.worktree");
             let toggle = shot.bounds_of("tabs.show_panel");
-            assert_near(&shot, "label x", label.x, STRIP_X);
+            assert_near(&shot, "label x", label.x, FIRST_X);
             shot.assert_width("tabs.show_panel", COLLAPSED_TOGGLE_WIDTH);
             assert_near(&shot, "toggle x", toggle.x, label.x + 4.0);
             assert_near(

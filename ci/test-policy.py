@@ -469,6 +469,8 @@ LOOK_RULES = [
      "yellow is an agent that waits and usage from 80 %; use `theme::FG` or, for what failed, `theme::ERROR`"),
     ("the plug of a lost connection", re.compile(r"\bIcon::Disconnected\b"),
      {"ui/root/bar.rs", "icons.rs"}, "give the bar a `vm::sign::Sign`"),
+    ("the grey of a button that cannot do anything now", re.compile(r"\btheme::DISABLED\b"),
+     {"ui/button.rs"}, "draw it with `ui::button::off`"),
     ("a dot of its own", re.compile(r"\.rounded_full\(\)"),
      {"ui/files/rows.rs", "ui/icon_picker.rs", "ui/rail.rs"},
      "the set of signs is closed: draw one the app has, or show the user a picture and wait for his yes"),

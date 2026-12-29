@@ -130,8 +130,10 @@ fn assert_proportional(base: &Shot, scaled: &Shot) {
             .id(&b.id)
             .unwrap_or_else(|| panic!("{what}: {} is not drawn", b.id));
         assert!(got.visible, "{what}: {} is clipped", b.id);
+        // What is cut to fit between two others snaps to the device px at both its edges, each within one.
+        let edges = (got.bounds.x - b.bounds.x).abs() <= tol && (got.bounds.right() - b.bounds.right()).abs() <= tol;
         assert!(
-            (got.bounds.w - b.bounds.w).abs() <= tol && (got.bounds.h - b.bounds.h).abs() <= tol,
+            (edges || (got.bounds.w - b.bounds.w).abs() <= tol) && (got.bounds.h - b.bounds.h).abs() <= tol,
             "{what}: {} is {:?}, {:?} at 100 %",
             b.id,
             got.bounds,
