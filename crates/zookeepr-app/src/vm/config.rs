@@ -157,6 +157,8 @@ pub struct Terminal {
     pub scrollback_max_bytes: u64,
     /// Whether programs in terminals may put text on the clipboard (OSC 52); they never read it.
     pub clipboard_write: bool,
+    /// Whether text goes to the clipboard as soon as the mouse has selected it.
+    pub copy_on_select: bool,
     /// How many closed tabs can be opened again, enforced in the daemon.
     pub closed_tabs: u32,
     /// For how many days.
@@ -179,6 +181,7 @@ impl Default for Terminal {
             scrollback_lines: 10_000,
             scrollback_max_bytes: 8 * 1024 * 1024,
             clipboard_write: true,
+            copy_on_select: false,
             closed_tabs: ClosedLimits::default().tabs,
             closed_tab_days: ClosedLimits::default().days,
         }

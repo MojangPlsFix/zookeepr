@@ -31,7 +31,7 @@ const LOGIN: &str = "decides whether zookeepr uses the login of an agent program
 const STARTS: &str = "decides which programs start, or how";
 
 /// Every key of `config.toml`. One without a line here is the user's ([`right`]), and a test fails.
-const RIGHTS: [(&str, Right); 29] = [
+const RIGHTS: [(&str, Right); 30] = [
     ("app.start_at_login", Right::User(STARTS)),
     ("app.check_updates", Right::User(NETWORK)),
     ("terminal.font_size", Right::Agent),
@@ -42,6 +42,7 @@ const RIGHTS: [(&str, Right); 29] = [
         "terminal.clipboard_write",
         Right::User("decides what programs may do with your clipboard"),
     ),
+    ("terminal.copy_on_select", Right::Agent),
     ("terminal.closed_tabs", Right::Agent),
     ("terminal.closed_tab_days", Right::Agent),
     ("shell.windows", Right::User(STARTS)),

@@ -76,6 +76,7 @@ file.reveal - opens the user's file manager
 edit.copy - the user's clipboard; an agent reads with `terminal read`
 edit.paste = terminal send
 edit.find - an agent searches the text of `terminal read --lines 2000` itself
+terminal.clear - only the user deletes what he can read there; `terminal send` of `clear` does it in a shell
 scroll.page_up - the user's view; `terminal read` has the history
 scroll.page_down - the user's view
 scroll.top - the user's view

@@ -74,7 +74,7 @@ impl Driver {
         self
     }
 
-    fn dispatch(&mut self, event: PlatformInput) {
+    pub fn dispatch(&mut self, event: PlatformInput) {
         self.send(event);
         self.cx.run_until_parked();
     }

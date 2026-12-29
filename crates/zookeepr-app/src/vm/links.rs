@@ -6,6 +6,8 @@
 //!
 //! In a terminal on a server an address of the server itself, or a file there, is a link that says why it does not open
 //! from here ([`refused`]): this computer's own would answer in its place.
+//!
+//! The name of a file is a link too, once the core has said that the worktree has it ([`to_file`]).
 
 use std::net::Ipv6Addr;
 use std::ops::Range;
@@ -40,10 +42,19 @@ pub fn rows(cols: u16) -> u32 {
     (MAX_LEN as u32).div_ceil(u32::from(cols.max(1)))
 }
 
+/// What a click on a link opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opens {
+    /// An address, in the browser.
+    Address(String),
+    /// A file, by its path in the worktree, at a line.
+    File { path: String, line: Option<u32> },
+}
+
 /// A link under the pointer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
-    pub url: String,
+    pub opens: Opens,
     /// Its cells: a row of the screen and the scrollback together, and columns `from..to`.
     pub reach: Vec<(u32, Range<u16>)>,
     /// Its text on the screen is not its address, so a tooltip tells the address.
@@ -53,7 +64,7 @@ pub struct Link {
 /// A link where a frame shows it: all that its underline, its tooltip and a click need, whatever the terminal does next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placed {
-    pub url: String,
+    pub opens: Opens,
     /// Its cells in the viewport, one span a row.
     pub spans: Vec<Span>,
     /// As [`Link::tell`], and also when part of it is out of sight.
@@ -73,9 +84,32 @@ impl Placed {
         self.spans.iter().any(|s| s.row == row && (s.from..s.to).contains(&col))
     }
 
-    /// The address as the tooltip shows it.
+    /// Where it leads, as the tooltip shows it.
     pub fn told(&self) -> String {
-        told(&self.url)
+        match &self.opens {
+            Opens::Address(url) => told(url),
+            Opens::File { path, line: None } => told(path),
+            Opens::File { path, line: Some(line) } => told(&format!("{path}:{line}")),
+        }
+    }
+
+    /// Why it does not open from here, in a terminal on server `server`.
+    pub fn refused(&self, server: Option<&str>) -> Option<String> {
+        match &self.opens {
+            Opens::Address(url) => refused(url, server?),
+            Opens::File { .. } => None,
+        }
+    }
+
+    /// The same link once something covers the rows from `row` on.
+    pub fn over(mut self, row: u64) -> Placed {
+        self.tell |= self.spans.iter().any(|s| s.row as u64 >= row);
+        self
+    }
+
+    /// Whether `other` leads to the same from the same cells.
+    pub fn is(&self, other: &Placed) -> bool {
+        self.opens == other.opens && self.spans == other.spans
     }
 }
 
@@ -94,7 +128,7 @@ impl Link {
         let spans = self.spans(offset, rows);
         Placed {
             tell: self.tell || spans.len() < self.reach.len(),
-            url: self.url,
+            opens: self.opens,
             spans,
         }
         .under(covered)
@@ -230,8 +264,17 @@ pub fn from_osc8(line: &Line, url: String, files: bool, mut same: impl FnMut(&Li
     Some(Link {
         tell: !is_address(&text, &url),
         reach: reach(cells),
-        url,
+        opens: Opens::Address(url),
     })
+}
+
+/// The link of `cells` to the file at `path` in the worktree; `tell`: they do not name it.
+pub fn to_file(cells: &[LineCell], path: String, line: Option<u32>, tell: bool) -> Link {
+    Link {
+        opens: Opens::File { path, line },
+        reach: reach(cells),
+        tell,
+    }
 }
 
 /// The address in the text of `line` around `line.at`; with `files` also a file's.
@@ -251,7 +294,7 @@ pub fn from_text(line: &Line, files: bool) -> Option<Link> {
     let url: String = cells.iter().map(|c| c.text.as_str()).collect();
     (cells.contains(on) && is_link(&url, files)).then(|| Link {
         reach: reach(cells),
-        url,
+        opens: Opens::Address(url),
         tell: false,
     })
 }
@@ -276,7 +319,7 @@ fn starts_address(cells: &[LineCell], i: usize, files: bool) -> bool {
 }
 
 /// How many cells of `cells` the address keeps: not the marks that end a sentence or close what stood around it.
-fn trimmed(cells: &[LineCell]) -> usize {
+pub(crate) fn trimmed(cells: &[LineCell]) -> usize {
     let mut len = cells.len();
     while let Some(last) = len.checked_sub(1) {
         let count = |mark: &str| cells[..len].iter().filter(|c| c.text == mark).count();
@@ -332,8 +375,15 @@ mod tests {
         Line { cells, at }
     }
 
+    fn address(link: Link) -> String {
+        match link.opens {
+            Opens::Address(url) => url,
+            Opens::File { path, .. } => panic!("a file: {path}"),
+        }
+    }
+
     fn url(text: &str, under: &str) -> Option<String> {
-        from_text(&line(text, 500, under), false).map(|l| l.url)
+        from_text(&line(text, 500, under), false).map(address)
     }
 
     #[test]
@@ -462,7 +512,7 @@ mod tests {
     #[test]
     fn a_file_of_a_server_is_a_link_that_says_so() {
         let text = "report: file:///srv/out/index.html.";
-        let found = |under, files| from_text(&line(text, 500, under), files).map(|l| l.url);
+        let found = |under, files| from_text(&line(text, 500, under), files).map(address);
         assert_eq!(found("srv", true).as_deref(), Some("file:///srv/out/index.html"));
         assert_eq!((found("srv", false), found("report", true)), (None, None));
         let osc8 = |url: &str| from_osc8(&line("index", 500, "index"), url.to_owned(), true, |_| true).map(|l| l.tell);
@@ -514,7 +564,7 @@ mod tests {
     #[test]
     fn an_address_reaches_over_wrapped_rows_and_wide_characters() {
         let l = from_text(&line("ab https://a.example/漢字 end", 10, "a.example"), false).expect("a link");
-        assert_eq!(l.url, "https://a.example/漢字");
+        assert_eq!(address(l.clone()), "https://a.example/漢字");
         assert_eq!(l.reach, [(7, 3..10), (8, 0..10), (9, 0..5)]);
         let span = |row, from, to| Span { row, from, to };
         assert_eq!(l.spans(7, 3), [span(0, 3, 10), span(1, 0, 10), span(2, 0, 5)]);
@@ -552,16 +602,15 @@ mod tests {
     #[test]
     fn a_long_address_tells_its_whole_host() {
         let link = |url: String| Placed {
-            url,
+            opens: Opens::Address(url),
             spans: vec![],
             tell: true,
         };
         let host = |len: usize| format!("https://{}", "a".repeat(len));
         assert!(openable(&host(HOST_MAX)) && !openable(&host(HOST_MAX + 1)));
-        let long = link(format!("{}/{}é", host(HOST_MAX), "b".repeat(30)));
-        assert_eq!(long.told(), long.url);
-        let longer = link(format!("{}c", long.url));
-        assert_eq!(longer.told(), format!("{}…", long.url));
+        let url = format!("{}/{}é", host(HOST_MAX), "b".repeat(30));
+        assert_eq!(link(url.clone()).told(), url);
+        assert_eq!(link(format!("{url}c")).told(), format!("{url}…"));
     }
 
     #[test]
@@ -583,6 +632,10 @@ mod tests {
                 "{offset} {rows} {covered}"
             );
         }
+        // The button to the newest line covers the last rows.
+        for (row, tell) in [(3, false), (2, true), (0, true)] {
+            assert_eq!(link().seen(7, 3, 0).over(row).tell, tell, "{row}");
+        }
         let placed = Link { tell: true, ..link() }.seen(6, 9, 0);
         assert!(placed.tell);
         // Rows 1 to 3 of the viewport, the last one short.
@@ -595,6 +648,19 @@ mod tests {
         ] {
             assert_eq!(placed.covers(cell), on, "{cell:?}");
         }
+    }
+
+    #[test]
+    fn a_file_says_where_it_is_and_opens_on_a_server_too() {
+        let line = line("a.rs:3 b", 500, "a.rs");
+        let file = |number| to_file(&line.cells[..6], "src/a.rs".into(), number, false).seen(7, 1, 0);
+        assert_eq!(
+            (file(Some(3)).told(), file(None).told()),
+            ("src/a.rs:3".into(), "src/a.rs".into())
+        );
+        assert_eq!(file(None).refused(Some("Build box")), None);
+        assert_eq!(file(None).spans, [Span { row: 0, from: 0, to: 6 }]);
+        assert!(file(None).is(&file(None).under(9)) && !file(None).is(&file(Some(3))));
     }
 
     #[test]

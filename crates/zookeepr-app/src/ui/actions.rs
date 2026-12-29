@@ -146,6 +146,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("edit.copy", "Copy", Ctx::Terminal),
     def("edit.paste", "Paste", Ctx::Terminal),
     def("edit.find", "Find in terminal", Ctx::Terminal),
+    def("terminal.clear", "Clear terminal and history", Ctx::Terminal),
     def("scroll.page_up", "Scroll page up", Ctx::Terminal),
     def("scroll.page_down", "Scroll page down", Ctx::Terminal),
     def("scroll.top", "Scroll to top", Ctx::Terminal),

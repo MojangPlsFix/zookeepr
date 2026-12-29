@@ -14,7 +14,8 @@ use zookeepr_proto::msg::{
 use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE,
+    TERMINAL_CLEAR, TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE, TERMINAL_PUT_FILE, TERMINAL_PUT_PART,
+    TERMINAL_UPDATE,
 };
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
@@ -44,6 +45,7 @@ fn action(method: &str) -> Option<&'static str> {
         USAGE_REFRESH => "reload the usage",
         AGENT_MARK_UNREAD => "mark the agent as unread",
         TERMINAL_LINE_EMPTY => "send the message",
+        TERMINAL_CLEAR => "clear the terminal",
         PROJECT_UPDATE => "move the project",
         PROJECT_CLONE_CANCEL => "cancel the clone",
         WORKTREE_UPDATE => "move the worktree",
@@ -107,6 +109,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::PutPart { .. } => TERMINAL_PUT_PART,
         Pending::Picture { .. } => TERMINAL_PICTURE,
         Pending::Files(ask) => ask.method(),
+        Pending::Locate { .. } => TERMINAL_LOCATE,
         Pending::Errors => ERRORS_LIST,
         Pending::Fire(method) => method,
     }
@@ -126,6 +129,7 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::CoreStatus
         | Pending::Harness(HarnessCall::Versions)
         | Pending::Setup(SetupCall::Status | SetupCall::Answer { .. })
+        | Pending::Locate { .. }
         | Pending::Errors => true,
         Pending::Fire(method) => action(method).is_none(),
         _ => false,

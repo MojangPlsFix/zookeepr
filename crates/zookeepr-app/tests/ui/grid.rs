@@ -222,6 +222,8 @@ fn inked(shot: &Shot, (x0, y0, x1, y1): (u32, u32, u32, u32), bg: Rgb) -> usize 
 const FOCUSED: GridView = GridView {
     focused: true,
     scroll: None,
+    held: false,
+    cut: gpui::px(0.0),
 };
 
 /// Rows: SGR backgrounds (green, red); full blocks in red, bright black, black and the default foreground; a wide
@@ -448,6 +450,8 @@ fn ac_term_07_full_block_fill_has_no_seams_at_fractional_scales() {
 const UNFOCUSED: GridView = GridView {
     focused: false,
     scroll: None,
+    held: false,
+    cut: gpui::px(0.0),
 };
 
 #[test]
@@ -577,15 +581,15 @@ fn ac_term_04_the_scroll_thumb_shows_only_while_scrolled_back() {
                 (
                     "\x1b[?25l",
                     GridView {
-                        focused: true,
                         scroll: Some(back),
+                        ..FOCUSED
                     },
                 ),
                 (
                     "\x1b[?25l",
                     GridView {
-                        focused: true,
                         scroll: Some(live),
+                        ..FOCUSED
                     },
                 ),
             ];

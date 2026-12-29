@@ -123,6 +123,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "edit.copy",
             "edit.paste",
             "edit.find",
+            "terminal.clear",
             "scroll.page_up",
             "scroll.page_down",
             "scroll.top",

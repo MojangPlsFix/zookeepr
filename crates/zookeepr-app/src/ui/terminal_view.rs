@@ -3,7 +3,7 @@
 //! Derived from herdr-app src/terminal.rs (`TerminalView`: `ingest`/`output_turn`, `key_down`, `mouse`, `scroll`,
 //! `select`, `copy`, `paste`, the `EntityInputHandler` impl), Apache-2.0; modified: the mirror is fed by a
 //! [`ByteSource`] and input goes to an [`InputSink`] (the daemon attach stream arrives with M1.U12); links and find are
-//! our own (`terminal_view/links.rs`, `find.rs`); no inline images, context menu or copy-on-select; every decision lives in `vm/terminal_input.rs` and, for paste,
+//! our own (`terminal_view/links.rs`, `find.rs`); every decision lives in `vm/terminal_input.rs` and, for paste,
 //! image paste and dropped files (`terminal_view/paste.rs`), `vm/paste.rs`.
 //!
 //! The view owns a local `zookeepr_vt` mirror. Output is fed in turns of at most `motion.drain_pacing_ms` (6 ms),
@@ -25,10 +25,8 @@
 
 use std::{cell::RefCell, future::poll_fn, rc::Rc, task::Poll, time::Instant};
 
-use std::path::PathBuf;
-
 use gpui::{
-    App, Context, ElementInputHandler, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
+    App, Bounds, Context, ElementInputHandler, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
     ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
@@ -36,8 +34,8 @@ use gpui::{
 use zookeepr_vt::{
     Error, Hooks, Terminal,
     input::{self, FOCUS_REPORTING, FocusEvent, KeyEncoder, KeyEvent, Mods, MouseEncoder},
-    render::RenderState,
-    text::{Scroll, Scrollbar},
+    render::{RenderState, Row},
+    text::Scroll,
 };
 
 use crate::{
@@ -49,11 +47,11 @@ use crate::{
     },
     vm::{
         frame_rate::FrameRate,
+        glide::Glide,
         input_hold::{HeldInput, InputHold},
         keymap::Keymap,
         links::Placed,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
-        scroll_step::ScrollStep,
         stray::Deaf,
         terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
     },
@@ -66,6 +64,8 @@ enum HeldKey {
     Release(Keystroke),
 }
 
+mod event;
+mod files;
 mod find;
 mod ime;
 mod links;
@@ -73,29 +73,11 @@ mod mouse;
 mod paint;
 mod paste;
 mod pictures;
+mod scroll;
+mod select;
 
+pub use event::TerminalEvent;
 pub use paste::{ClipImage, TargetFn};
-
-/// What the view tells its host.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TerminalEvent {
-    /// A paste the safety check refused (line breaks without bracketed paste); nothing was sent. The host may
-    /// confirm it with [`TerminalView::paste_confirmed`].
-    PasteRefused(String),
-    /// A clipboard image to put on the terminal's machine; the host pastes the path it gets back with
-    /// [`TerminalView::paste_image_path`].
-    PasteImage(ClipImage),
-    /// Copied or dropped files of this computer for a terminal on a server; the host sends them and pastes their paths
-    /// there with [`TerminalView::paste_sent_files`].
-    SendFiles(Vec<PathBuf>),
-    /// What was asked for and does not happen, to show with its reason: a dropped file another distro holds, a link to the
-    /// server the terminal is on.
-    Refused(String),
-    /// A click with Ctrl on this `http` or `https` address: the host opens it in the browser.
-    OpenLink(String),
-    /// `Ctrl+wheel`: this many terminal zoom steps (positive zooms in); the host owns the level.
-    Zoom(i32),
-}
 
 /// Cell geometry at one scale and font size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,14 +109,23 @@ pub struct TerminalView {
     cell: (u32, u32),
     /// Where the pictures come from ([`TerminalView::set_pictures`]).
     pictures: Option<pictures::Source>,
-    /// The top-left of cell (0, 0) at the last paint, window coordinates.
+    /// The view and the top-left of its first row's first cell at the last paint, window coordinates.
+    bounds: Bounds<Pixels>,
     origin: Point<Pixels>,
+    /// See `terminal_view/scroll.rs`; `painted_cut` in whole device pixels, as the last frame had it.
+    cut: f32,
+    painted_cut: f32,
+    glide: Option<Glide>,
+    lane: scroll::Lane,
+    /// The row under the viewport the last cut frame showed.
+    below: Option<Row>,
     visible: bool,
     paints: u64,
     /// The paint rate, logged at debug under `zookeepr::perf::frames` (M5.X5's frame trace).
     frame_rate: FrameRate,
-    /// The left-button selection in progress.
+    /// The left-button selection in progress, and what it took whole.
     drag: Option<Drag>,
+    unit: Option<select::Unit>,
     /// Buttons pressed into a program that tracks the mouse.
     held: Vec<Button>,
     /// Touchpad lines not yet scrolled.
@@ -143,6 +134,8 @@ pub struct TerminalView {
     zoom_wheel: WheelZoom,
     /// The pointer and the link under it.
     pointer: Option<links::Pointer>,
+    /// The texts asked about, and what is known of the last ones.
+    files: files::Files,
     /// A press with Ctrl on a link: the link as the screen showed it, or `None` when the click opens nothing (the screen
     /// did not show it yet, or a double click goes on).
     link_press: Option<Option<Placed>>,
@@ -322,15 +315,23 @@ impl TerminalView {
             grid: (80, 24),
             cell: (0, 0),
             pictures: None,
+            bounds: Bounds::default(),
             origin: Point::default(),
+            cut: 0.0,
+            painted_cut: 0.0,
+            glide: None,
+            lane: scroll::Lane::default(),
+            below: None,
             visible: true,
             paints: 0,
             frame_rate: FrameRate::default(),
             drag: None,
+            unit: None,
             held: Vec::new(),
             wheel: 0.0,
             zoom_wheel: WheelZoom::default(),
             pointer: None,
+            files: files::Files::default(),
             link_press: None,
             floated: false,
             find: None,
@@ -366,6 +367,7 @@ impl TerminalView {
         self.drag = None;
         self.held.clear();
         self.wheel = 0.0;
+        (self.cut, self.glide) = (0.0, None);
         self.link_press = None;
         self.invalidate_render();
         self.input_hold.hold();
@@ -490,32 +492,6 @@ impl TerminalView {
         self.term.selection_format_alloc()
     }
 
-    /// Scrolls by keyboard or palette ([`ScrollStep`]): the viewport, which typing returns to the output, or on the
-    /// alternate screen the program itself.
-    pub fn scroll_step(&mut self, step: ScrollStep, cx: &mut Context<Self>) {
-        report(self.try_scroll_step(step));
-        cx.notify();
-    }
-
-    fn try_scroll_step(&mut self, step: ScrollStep) -> Result<(), Error> {
-        if !self.any_mode(&terminal_input::ALT_SCREEN)? {
-            return self.term.scroll_viewport(step.viewport(self.grid.1));
-        }
-        if let Some(key) = step.program_key()
-            && !self.input_hold.is_held()
-        {
-            let mut out = Vec::new();
-            self.encode_key(&key, &mut out)?;
-            self.sink.send(&out);
-        }
-        Ok(())
-    }
-
-    /// Where the viewport sits in the scrollback.
-    pub fn scrollbar(&self) -> Result<Scrollbar, Error> {
-        self.term.scrollbar()
-    }
-
     /// Feeds waiting output into the mirror for one turn of [`terminal_input::DRAIN_PACING`]; more output waits for
     /// the next turn, after input and painting.
     pub fn pump(&mut self, cx: &mut Context<Self>) {
@@ -606,7 +582,7 @@ impl TerminalView {
             cx.notify();
         }
         self.term.clear_selection()?;
-        self.term.scroll_viewport(Scroll::Bottom)
+        self.scroll_to(Scroll::Bottom)
     }
 
     fn encode_key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<u8>) -> Result<(), Error> {
@@ -798,6 +774,7 @@ impl Render for TerminalView {
             .on_scroll(cx.listener(Self::scroll))
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 if !over {
+                    this.lane_moved(None, false, cx);
                     this.leave_link(cx);
                 }
             }))
@@ -821,6 +798,7 @@ impl Render for TerminalView {
             .relative()
             .size_full()
             .child(screen)
+            .children(self.newest_button(window, cx))
             .children(self.find_line(window, cx))
             .children(self.link_tip(window, cx))
     }

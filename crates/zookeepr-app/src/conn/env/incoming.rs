@@ -13,7 +13,7 @@ use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo,
 };
-use zookeepr_proto::terminal::{Detached, TerminalFilePut};
+use zookeepr_proto::terminal::{Detached, Located, TerminalFilePut};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
@@ -301,6 +301,11 @@ impl EnvConn {
                     }
                     Pending::Picture { key } => vec![Update::Picture { key, part: None }],
                     Pending::Files(ask) => vec![files::answered(ask, Err(err))],
+                    Pending::Locate { terminal, names } => vec![Update::Located {
+                        terminal,
+                        names,
+                        file: None,
+                    }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -407,6 +412,11 @@ impl EnvConn {
                 part: serde_json::from_value(value).ok(),
             }],
             Pending::Files(ask) => vec![files::answered(ask, Ok(value))],
+            Pending::Locate { terminal, names } => vec![Update::Located {
+                terminal,
+                names,
+                file: serde_json::from_value::<Located>(value).unwrap_or_default().file,
+            }],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {

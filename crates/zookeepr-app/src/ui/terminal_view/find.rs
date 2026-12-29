@@ -201,7 +201,7 @@ impl TerminalView {
             return Ok(());
         };
         if let Some(top) = find::reveal(rows, self.term.scrollbar()?, self.find_covers) {
-            self.term.scroll_viewport(Scroll::Row(top))?;
+            self.scroll_to(Scroll::Row(top))?;
         }
         Ok(())
     }

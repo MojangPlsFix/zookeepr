@@ -184,7 +184,7 @@ impl RootView {
         }
         // So does the page of a file or the changes.
         if self.files_page_shown() {
-            let body = body.child(self.files.page.clone()).children(self.zoom_pill(window, cx));
+            let body = body.child(self.files.page.clone()).children(self.pill(window, cx));
             let body = body.children(self.held_note(s, window, cx));
             return ui_id(term.child(body), "term");
         }
@@ -192,7 +192,7 @@ impl RootView {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
         }
-        .children(self.zoom_pill(window, cx))
+        .children(self.pill(window, cx))
         .children(self.held_note(s, window, cx));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
@@ -595,7 +595,7 @@ impl RootView {
                     .w_full()
                     .py(px(TERM_PADDING_Y))
                     .px(px(TERM_PADDING_X))
-                    .children(self.zoom_pill(window, cx)),
+                    .children(self.pill(window, cx)),
                 "term",
             ));
         row = row.child(work).children(closing);
@@ -701,7 +701,7 @@ impl RootView {
             || s.taken().is_some()
             || closing_over
             || !leaving.is_empty()
-            || self.zoom_pill.is_some()
+            || self.pill.is_some()
             || self.usage_popover().is_some()
             || self.update_card().is_some();
         if let Some(view) = s.active.as_deref().and_then(|id| s.mirrors.view(id)) {

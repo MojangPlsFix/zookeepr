@@ -1,9 +1,22 @@
 //! Scrolling the visible terminal by keyboard or palette (AC-KEY-16, AC-TERM-13).
 
+use crate::vm::keymap::Keymap;
 use zookeepr_vt::{
     input::{Key, KeyEvent, Mods},
     text::Scroll,
 };
+
+/// `copy.term_newest`: the button to the newest line.
+pub const NEWEST: &str = "Newest";
+
+/// The button's tooltip, with the chord of the action it runs.
+pub fn newest_tip(keymap: &Keymap) -> String {
+    let tip = "Scroll to bottom";
+    match keymap.chord_for("scroll.bottom") {
+        Some(chord) => format!("{tip}  {chord}"),
+        None => tip.to_owned(),
+    }
+}
 
 /// A scroll of the visible terminal by keyboard or palette (`scroll.*` actions). Over the scrollback it moves the
 /// mirror's viewport only and sends nothing, whatever modes the program set. The alternate screen has no scrollback:

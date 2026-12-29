@@ -4,20 +4,14 @@
 //! Derived from herdr-app src/terminal.rs (`mouse`, `scroll`, `select`), Apache-2.0; modified (see
 //! `ui/terminal_view.rs`).
 
-use gpui::{
-    Context, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent,
-    TouchPhase, Window,
-};
+use gpui::{Context, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window};
 use zookeepr_vt::Error;
 use zookeepr_vt::input::{Key as VtKey, KeyEvent, MouseAction, MouseButton, MouseEvent, MouseGeometry};
 use zookeepr_vt::text::{Pos, Scroll};
 
-use super::{TerminalEvent, TerminalView, button, mods, report};
+use super::{TerminalView, button, mods, report, select};
 use crate::ui::press;
-use crate::vm::metrics::WHEEL_LINES_PER_NOTCH;
-use crate::vm::terminal_input::{
-    self, ALT_SCREEN, ALTERNATE_SCROLL, Button, Drag, MOUSE_TRACKING, Phase, PressRoute, SelectStep, WheelRoute,
-};
+use crate::vm::terminal_input::{self, Button, Drag, MOUSE_TRACKING, PressRoute, SelectStep, WheelRoute};
 
 impl TerminalView {
     /// The pointer as device px from the grid's top-left (mouse reports and SGR-pixels use device px).
@@ -66,12 +60,17 @@ impl TerminalView {
         Ok(())
     }
 
+    /// The columns and rows that show, also in part.
+    pub(super) fn shown_grid(&self) -> (u16, u16) {
+        (self.grid.0, self.grid.1 + u16::from(self.painted_cut > 0.0))
+    }
+
     /// The screen cell under `at`.
     pub(super) fn screen_cell(&self, at: Point<Pixels>) -> Result<Option<(u16, u32)>, Error> {
         let Some(c) = self.cells else { return Ok(None) };
         let (x, y) = self.local(at, 1.0);
         let cell = (f32::from(c.grid.cell.width), f32::from(c.grid.cell.height));
-        let (col, row) = terminal_input::cell_at(x, y, cell, self.grid);
+        let (col, row) = terminal_input::cell_at(x, y, cell, self.shown_grid());
         let offset = self.term.scrollbar()?.offset;
         Ok(Some((col, terminal_input::screen_row(offset, row))))
     }
@@ -92,6 +91,15 @@ impl TerminalView {
         self.deaf.end();
         window.focus(&self.focus, cx);
         let Some(b) = button(event.button) else { return };
+        if b == Button::Left && self.press_lane(event.position, cx) {
+            self.leave_link(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if b == Button::Right && self.press_menu(event, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if b == Button::Left && self.press_link(event.position, event.modifiers, event.click_count, cx) {
             cx.stop_propagation();
             return;
@@ -112,13 +120,17 @@ impl TerminalView {
                     };
                     let (drag, step) = Drag::press(at, event.click_count);
                     self.drag = Some(drag);
-                    self.apply(step)
+                    self.unit = self.unit_at(at, event.click_count)?;
+                    match self.unit {
+                        Some(unit) => self.select_unit(unit),
+                        None => self.apply(step),
+                    }
                 }
                 PressRoute::Paste => {
                     self.middle_paste(cx);
                     Ok(())
                 }
-                PressRoute::Ignore => Ok(()),
+                PressRoute::Menu => Ok(()),
             }
         });
         report(result);
@@ -127,6 +139,11 @@ impl TerminalView {
     }
 
     pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let pressed = event.pressed_button == Some(gpui::MouseButton::Left);
+        if self.drag.is_none() && self.held.is_empty() && self.lane_moved(Some(event.position), pressed, cx) {
+            self.leave_link(cx);
+            return;
+        }
         self.hover(event, window, cx);
         let result = if let Some(drag) = self.drag {
             self.drag_to(drag, event.position)
@@ -151,11 +168,16 @@ impl TerminalView {
             let (_, y) = self.local(at, 1.0);
             let lines = terminal_input::drag_scroll_lines(y, f32::from(c.grid.cell.height), self.grid.1);
             if lines != 0 {
-                self.term.scroll_viewport(Scroll::Delta(lines))?;
+                self.scroll_to(Scroll::Delta(lines))?;
             }
         }
         match self.screen_cell(at)? {
-            Some(to) => self.apply(drag.to(to)),
+            // The path or the output pressed on stays whole until the pointer leaves it.
+            Some(to) if self.unit.is_some_and(|unit| select::holds(unit, to)) => Ok(()),
+            Some(to) => {
+                self.unit = None;
+                self.apply(drag.to(to))
+            }
             None => Ok(()),
         }
     }
@@ -165,7 +187,12 @@ impl TerminalView {
         if b == Button::Left && self.release_link(event.position, cx) {
             return;
         }
+        if b == Button::Left && self.release_lane(event.position, cx) {
+            return;
+        }
         if b == Button::Left && self.drag.take().is_some() {
+            self.unit = None;
+            self.selected(cx);
             cx.notify();
             return;
         }
@@ -175,39 +202,14 @@ impl TerminalView {
         }
     }
 
-    pub(super) fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        cx.stop_propagation();
-        let Some(c) = self.cells else { return };
-        let lines = match event.delta {
-            ScrollDelta::Lines(p) => p.y,
-            ScrollDelta::Pixels(p) => f32::from(p.y) / f32::from(c.grid.cell.height),
-        };
-        if event.modifiers.control {
-            let steps = self.zoom_wheel.push(lines / WHEEL_LINES_PER_NOTCH);
-            if steps != 0 {
-                cx.emit(TerminalEvent::Zoom(steps));
-            }
-            return;
-        }
-        let phase = match event.touch_phase {
-            TouchPhase::Started => Phase::Started,
-            TouchPhase::Moved => Phase::Moved,
-            TouchPhase::Ended | TouchPhase::Cancelled => Phase::Ended,
-        };
-        let n = terminal_input::wheel_lines(&mut self.wheel, phase, lines, self.grid.1);
-        if n == 0 {
-            return;
-        }
-        report(self.wheel_by(n, event.position, event.modifiers));
-        cx.notify();
-    }
-
-    fn wheel_by(&mut self, n: i32, at: Point<Pixels>, modifiers: Modifiers) -> Result<(), Error> {
-        let route = terminal_input::wheel_route(
-            self.any_mode(&MOUSE_TRACKING)?,
-            self.any_mode(&ALT_SCREEN)?,
-            self.term.mode(ALTERNATE_SCROLL)?,
-        );
+    /// `n` whole wheel lines (up is positive) go to `route`.
+    pub(super) fn wheel_by(
+        &mut self,
+        route: WheelRoute,
+        n: i32,
+        at: Point<Pixels>,
+        modifiers: Modifiers,
+    ) -> Result<(), Error> {
         let up = n > 0;
         match route {
             WheelRoute::Program => {
@@ -232,7 +234,7 @@ impl TerminalView {
                 }
                 Ok(())
             }
-            WheelRoute::Viewport => self.term.scroll_viewport(terminal_input::viewport_scroll(n)),
+            WheelRoute::Viewport => self.scroll_to(terminal_input::viewport_scroll(n)),
         }
     }
 }

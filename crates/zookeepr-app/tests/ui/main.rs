@@ -75,6 +75,7 @@ mod tab_menu;
 mod tabs;
 mod term;
 mod term_view;
+mod terminal_hands;
 mod text_input;
 mod tok;
 mod tray;

@@ -32,6 +32,8 @@ use crate::harness::{
     spec::Rgb,
 };
 
+mod bold;
+mod files;
 mod find;
 mod glyphs;
 mod links;
@@ -39,6 +41,8 @@ mod memory;
 mod output;
 mod paste;
 mod pictures;
+mod scrolling;
+mod selecting;
 mod server_links;
 mod taller;
 

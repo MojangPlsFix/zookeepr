@@ -28,6 +28,7 @@ use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
+use zookeepr_proto::terminal::LocatedFile;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
@@ -208,6 +209,11 @@ enum Pending {
     Picture {
         key: PictureKey,
     },
+    /// `terminal.locate` of `names` for `terminal`, answered as [`Update::Located`].
+    Locate {
+        terminal: String,
+        names: Vec<String>,
+    },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
     /// Answered as [`Update::Files`].
@@ -370,6 +376,12 @@ pub enum Update {
     Picture {
         key: PictureKey,
         part: Option<PicturePart>,
+    },
+    /// The file that one of `names`, which `terminal` shows, stands for; without one also where the core did not say.
+    Located {
+        terminal: String,
+        names: Vec<String>,
+        file: Option<LocatedFile>,
     },
     /// The comments on the changes of a worktree are others now.
     Comments(String),

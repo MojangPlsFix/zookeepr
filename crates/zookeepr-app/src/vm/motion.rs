@@ -2,7 +2,7 @@
 //! `motion.panel_slide_ms` when it collapses or expands, and the palette, the row menu and the dialogs come in from
 //! `motion.open_slide_px` above over `motion.open_slide_ms` when they open and go back out that way over
 //! `motion.close_slide_ms` when they close. Hover, tab switches and terminal content stay instant; reduced motion
-//! turns every slide off. A slide is a function of the time since it started: ease-out cubic, one frame every
+//! turns every slide off. The wheel over a terminal has its own way (`glide.rs`). A slide is a function of the time since it started: ease-out cubic, one frame every
 //! `1000 / motion.max_fps` ms until it ends, then no timer.
 
 /// `motion.panel_slide_ms`.

@@ -144,6 +144,36 @@ fn terminal(area: (f32, f32)) -> (Vec<Frame>, usize, (u16, u16)) {
     (frames, sprites, grid)
 }
 
+/// The same terminal scrolled through 2,000 lines of that text: by whole rows, three every frame, as with reduced motion,
+/// or by 7 px, where nearly every frame stands between two rows.
+fn history(area: (f32, f32), smooth: bool) -> (Vec<Frame>, usize) {
+    let mut t = Term::open(1.0, area, Keymap::defaults(), false);
+    t.driver
+        .cx
+        .update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, smooth));
+    let grid = t.driver.cx.update(|cx| t.view.read(cx).grid());
+    for i in 0..2000 / usize::from(grid.1) {
+        t.feed(&screen(i, grid).replace("\x1b[H", "\r\n"));
+    }
+    let (x, y) = (area.0 / 2.0, area.1 / 2.0);
+    let delta = if smooth {
+        ScrollDelta::Pixels(Point { x: px(0.0), y: px(7.0) })
+    } else {
+        ScrollDelta::Lines(Point { x: 0.0, y: 3.0 })
+    };
+    let frames = time_frames(&mut t, term_driver, |t, i| {
+        let painted = t.driver.cx.update(|cx| t.view.read(cx).paints());
+        t.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position: Point { x: px(x), y: px(y) },
+            delta,
+            ..Default::default()
+        }));
+        let now = t.driver.cx.update(|cx| t.view.read(cx).paints());
+        assert_eq!(now, painted + 1, "frame {i}: one grid paint");
+    });
+    (frames, t.driver.glyph_sprites().len())
+}
+
 /// The changes of 100 files, 79,000 lines, in one scroll: the wheel moves it by three lines every frame, or by a whole
 /// view (`page`), where every line is new. The diffs and colours arrive meanwhile, as they do for the user.
 fn changes_row(page: bool) -> (Vec<Frame>, usize) {
@@ -305,6 +335,8 @@ fn ui_frames() {
         .render()
         .bounds_of("term");
     let (term, term_sprites, grid) = terminal((area.w, area.h));
+    let (rows, rows_sprites) = history((area.w, area.h), false);
+    let (between, between_sprites) = history((area.w, area.h), true);
     let (gate, gate_sprites) = gate_grid();
     let (changes, changes_sprites) = changes_row(false);
     let (pages, pages_sprites) = changes_row(true);
@@ -355,6 +387,22 @@ fn ui_frames() {
             ),
             &term,
             term_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Terminal: that text scrolled back by whole rows, three every frame",
+            &rows,
+            rows_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Terminal: the same by 7 px every frame, between two rows",
+            &between,
+            between_sprites
         )
     );
     println!(

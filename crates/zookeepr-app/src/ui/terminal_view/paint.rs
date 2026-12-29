@@ -111,7 +111,11 @@ impl TerminalView {
             // The marks were read before the resize moved their cells.
             self.refresh_find(cx);
         }
-        self.origin = grid_paint::grid_origin(bounds, scale);
+        self.glide(window, cx);
+        self.follow_drag(window, cx);
+        self.painted_cut = (self.cut * scale).round() / scale;
+        self.bounds = bounds;
+        self.origin = grid_paint::grid_origin(bounds, scale) - point(px(0.0), px(self.painted_cut));
         if !self.visible {
             return;
         }
@@ -119,11 +123,21 @@ impl TerminalView {
             Ok(render) => self.render.insert(render),
             Err(e) => return report(Err(e)),
         };
-        let frame = match render.render(&mut self.term, Instant::now()) {
+        let mut frame = match render.render(&mut self.term, Instant::now()) {
             Ok(frame) => frame,
             Err(e) => return report(Err(e)),
         };
         let deadline = render.hold_deadline();
+        // A held frame shows again what it did.
+        if self.painted_cut == 0.0 {
+            self.below = None;
+        } else if !frame.held || self.below.is_none() {
+            self.below = match render.row_below(&mut self.term, self.below.as_ref()) {
+                Ok(row) => row,
+                Err(e) => return report(Err(e)),
+            };
+        }
+        frame.rows.extend(self.below.clone());
         self.schedule_hold(deadline, cx);
         let (selection, scrollbar) = match (self.term.selection(), self.term.scrollbar()) {
             (Ok(sel), Ok(sb)) => (sel, sb),
@@ -131,7 +145,7 @@ impl TerminalView {
         };
         let reselected = self.painter.set_selection(
             selection
-                .map(|sel| terminal_input::selection_spans(&sel, scrollbar.offset, self.grid))
+                .map(|sel| terminal_input::selection_spans(&sel, scrollbar.offset, self.shown_grid()))
                 .unwrap_or_default(),
         );
         // A held frame keeps the marks it was painted with.
@@ -150,6 +164,8 @@ impl TerminalView {
                 offset: scrollbar.offset,
                 len: scrollbar.len,
             }),
+            held: self.thumb_held(),
+            cut: px(if self.below.is_some() { self.painted_cut } else { 0.0 }),
         };
         let pictures = self.drawn(&frame, &c, scale, cx);
         self.painter

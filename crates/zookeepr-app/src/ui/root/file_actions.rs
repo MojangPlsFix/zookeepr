@@ -284,7 +284,7 @@ impl RootView {
     }
 
     /// The environment of the current worktree and the whole path of `relative` in it.
-    fn whole_path(&self, relative: &str, cx: &gpui::App) -> Option<(String, String)> {
+    pub(super) fn whole_path(&self, relative: &str, cx: &gpui::App) -> Option<(String, String)> {
         let place = self.files.hub.read(cx).place()?;
         let tree = self.projects.read(cx).tree();
         let worktree = tree

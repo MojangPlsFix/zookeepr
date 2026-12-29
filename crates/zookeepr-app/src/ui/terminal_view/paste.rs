@@ -65,20 +65,6 @@ impl TerminalView {
         })
     }
 
-    /// `edit.copy`: the selection's text to the clipboard (and, on Linux, the primary selection).
-    pub fn copy(&mut self, cx: &mut Context<Self>) {
-        match self.term.selection_format_alloc() {
-            Ok(Some(text)) => {
-                // GPUI has a primary selection on Linux only.
-                #[cfg(target_os = "linux")]
-                cx.write_to_primary(ClipboardItem::new_string(text.clone()));
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
-            Ok(None) => {}
-            Err(e) => report(Err(e)),
-        }
-    }
-
     /// `edit.paste`: the clipboard's text, its copied files, or its image ([`paste::clip`]); false when nothing
     /// was pasted, so the chord goes to the program.
     pub fn paste(&mut self, cx: &mut Context<Self>) -> bool {

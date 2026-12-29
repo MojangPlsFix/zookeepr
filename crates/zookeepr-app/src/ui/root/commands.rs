@@ -13,6 +13,7 @@ use super::programs::own;
 use super::search::SESSION_GOTO;
 use super::servers;
 use super::tab_menu::TAB_PIN;
+use super::terminal_actions::TERMINAL_CLEAR;
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH,
     PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SETTINGS_OPEN, SIDEBAR_FOCUS,
@@ -147,6 +148,7 @@ impl RootView {
             AGENTS_INSTALL_ALL => self.run_setup(Plan::All, cx),
             USAGE_REFRESH => self.reload_usage(),
             CORE_STOP => self.quit(cx),
+            TERMINAL_CLEAR => self.clear_terminal(),
             TAB_NEW => {
                 if let Some(s) = &self.session {
                     s.tabs.update(cx, |tabs, cx| tabs.new_tab(cx));
@@ -219,6 +221,7 @@ impl RootView {
             TAB_REOPEN | TAB_CLOSED => self.session.as_ref().is_some_and(|s| s.env().keeps_closed()),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             TAB_PIN => self.pin_target(cx).is_some(),
+            TERMINAL_CLEAR => self.can_clear(),
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session
                     .as_ref()
