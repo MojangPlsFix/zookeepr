@@ -28,6 +28,12 @@ fn ticks_and_the_files_opened_last_are_kept_too() {
     assert!(!files.record("native", "w1", kept.clone()), "nothing to save");
     kept.ticks.set("a", "1");
     assert!(files.record("native", "w1", kept.clone()));
+    let folders = vec!["src".to_owned()];
+    let both = Kept {
+        open: folders,
+        ..kept.clone()
+    };
+    assert!(files.record("native", "w3", both), "two of them at once");
     kept.recent.note("a", 5);
     assert!(files.record("native", "w1", kept.clone()) && files.record("native", "w2", kept.clone()));
     assert!(!files.record("native", "w1", kept.clone()));
