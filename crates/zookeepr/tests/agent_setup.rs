@@ -106,7 +106,7 @@ fn an_alpha_2_install_keeps_its_hook_and_is_offered_the_rest_once() {
     let inst = Instance::builder().fake_harnesses(&["claude"]).build();
     let settings = inst.path("providers/claude/settings.json");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    let group = hooks::group(Harness::Claude, Os::HOST);
+    let group = hooks::group(&Harness::Claude.mark(), Os::HOST);
     let hook = hooks::install(Some("{\n  \"model\": \"opus\"\n}\n"), &group)
         .unwrap()
         .unwrap();

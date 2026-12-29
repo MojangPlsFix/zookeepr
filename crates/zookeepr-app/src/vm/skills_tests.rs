@@ -157,10 +157,9 @@ fn a_section_says_what_limits_it() {
     let both = old(&[("claude", Installed, REMOVE), ("agents", NotInstalled, INSTALL)]);
     page.answered("native", &both, true, &SetupCall::Status);
     assert_eq!(section(&page, "native").note, Some(OLDER_CORE));
-    assert_eq!(
-        rows(&page, "native")[1].icons(),
-        [Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode]
-    );
+    let shared = rows(&page, "native")[1].icons();
+    assert!(shared.len() > 1 && !shared.contains(&Harness::Shell), "{shared:?}");
+    assert_eq!(rows(&page, "native")[0].icons().len(), 1);
     assert!(!page.offers_all(), "it takes no Set up all");
     assert!(page.activate(&action("native", "agents")).is_some());
     page.answered(

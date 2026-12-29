@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::statefile::{Parsed, Schema, StateFile, parse_unversioned};
 
-use super::super::harness::{self, Harness};
+use super::super::harness::Mark;
 use super::Roots;
 use crate::term::spawn::Os;
 
@@ -78,13 +78,13 @@ pub fn union(lists: &[&[PathBuf]]) -> Vec<PathBuf> {
     all
 }
 
-/// The config dir in `roots` of each harness with a hook.
-pub fn dirs(roots: &Roots) -> Vec<(Harness, PathBuf)> {
-    harness::ALL
-        .into_iter()
+/// The config dir in `roots` of each of `harnesses` with a hook.
+pub fn dirs(roots: &Roots, harnesses: &[Mark]) -> Vec<(Mark, PathBuf)> {
+    harnesses
+        .iter()
         .filter_map(|harness| {
-            let (_, dir) = harness.spec().hook?;
-            Some((harness, dir(roots)?.to_path_buf()))
+            let (_, dir) = harness.hook?;
+            Some((*harness, dir(roots)?.to_path_buf()))
         })
         .collect()
 }
@@ -113,13 +113,15 @@ pub fn kept(others: &[Record], live: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::harness;
 
     fn real(home: &str) -> Roots {
         super::super::roots(None, Path::new(home), &|_| None)
     }
 
     fn config_dirs(roots: &Roots) -> Vec<PathBuf> {
-        dirs(roots).into_iter().map(|(_, dir)| dir).collect()
+        let marks: Vec<Mark> = harness::marks().collect();
+        dirs(roots, &marks).into_iter().map(|(_, dir)| dir).collect()
     }
 
     /// `parts` joined as the host joins paths.
@@ -128,26 +130,17 @@ mod tests {
     }
 
     #[test]
-    fn every_harness_has_its_config_dir() {
-        assert_eq!(
-            config_dirs(&real("/u")),
-            [
-                p(&["/u", ".claude"]),
-                p(&["/u", ".codex"]),
-                p(&["/u", ".omp", "agent", "extensions"]),
-                p(&["/u", ".pi", "agent", "extensions"]),
-                p(&["/u", ".config", "opencode"]),
-            ]
-        );
-        // omp shares Pi's dir: one entry for it.
+    fn a_harness_without_a_folder_of_its_own_has_no_entry() {
+        let found = config_dirs(&real("/u"));
+        let hooked = harness::marks().filter(|mark| mark.hook.is_some());
+        assert_eq!(found.len(), hooked.count());
+        assert!(found.iter().all(|dir| dir.starts_with("/u")), "{found:?}");
+        // omp shares Pi's dir: one entry for both.
         let shared_dir = super::super::roots(None, Path::new("/u"), &|name| {
             (name == "PI_CODING_AGENT_DIR").then(|| "/u/agent".to_owned())
         });
-        let harnesses: Vec<Harness> = dirs(&shared_dir).into_iter().map(|(h, _)| h).collect();
-        assert_eq!(
-            harnesses,
-            [Harness::Claude, Harness::Codex, Harness::Pi, Harness::OpenCode]
-        );
+        assert_eq!(shared_dir.omp, None);
+        assert_eq!(config_dirs(&shared_dir).len(), found.len() - 1);
     }
 
     #[test]

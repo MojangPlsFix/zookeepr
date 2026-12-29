@@ -135,7 +135,7 @@ impl Setup {
             match op {
                 SetupOp::Status => Ok(sys::status(&site, &found, on)),
                 SetupOp::Install(only) => sys::install(&site, &found, on, only.as_deref()),
-                SetupOp::Remove(harness) => sys::remove(&site, &found, on, harness),
+                SetupOp::Remove(harness) => sys::remove(&site, &found, on, &harness),
                 SetupOp::Answer(answer) => sys::answer(&site, &found, on, answer),
             }
         })

@@ -1,5 +1,5 @@
-//! Adding a WSL distro and taking one out again (DECISIONS "A distro is added by the user"): what `+` offers, what it says
-//! before the user chooses, and the question before a distro leaves the list. Pure; `ui/root/distro_add.rs` does it.
+//! Adding a WSL distro and taking one out again (DECISIONS "A distro is added by the user"): what `+` offers, and the
+//! question before a distro leaves the list. The one before it is set up is `vm/set_up.rs`'s. Pure; `ui/root/distro_add.rs` does it.
 
 use super::close::{Action, Dialog};
 use super::env_chooser::runs;
@@ -11,9 +11,6 @@ use super::settings::catalog::SERVER_ADD;
 
 /// `copy.tooltip_add_env`: `+` while a distro can be added, and the step it opens.
 pub const ADD_ENV: &str = "Add WSL distro or server";
-/// `copy.distro_add_note`: everything that adding one does there, in front of the user before he chooses.
-pub const NOTE: &str = "Adding a distro puts zookeepr's program (~/.local/share/zookeepr) and the command zookeepr \
-                        (~/.local/bin) into your home there and connects. A stopped distro is started.";
 /// `copy.distro_add_server`: the row that goes on to the dialog for a server.
 pub const SERVER_ROW: &str = "Server over SSH…";
 /// `copy.distro_states`: at the end of a distro's row.
@@ -67,7 +64,7 @@ pub fn items(offers: &[Offer], running: Option<&[String]>) -> Vec<PaletteItem> {
 
 /// The step `+` opens.
 pub fn palette(offers: &[Offer], running: Option<&[String]>) -> Palette {
-    Palette::open(Mode::Pick(ADD_ENV), items(offers, running)).noted(NOTE)
+    Palette::open(Mode::Pick(ADD_ENV), items(offers, running))
 }
 
 /// The environment id of the distro that the row `key` adds.
@@ -159,20 +156,12 @@ mod tests {
         );
     }
 
-    /// AC-RAIL-29: the sentence stands there before anything is chosen, and names all that lands in the distro.
+    /// Only a distro's row names one.
     #[test]
-    fn the_step_says_what_adding_does() {
+    fn a_row_names_its_distro() {
         let palette = palette(&[offer("Arch", false)], None);
-        let note = palette.note().expect("the sentence");
-        for named in [
-            "~/.local/share/zookeepr",
-            "command zookeepr (~/.local/bin)",
-            "is started",
-        ] {
-            assert!(note.contains(named), "{named}: {note}");
-        }
-        assert_eq!(of_row(&palette.items()[0].id), Some("wsl:Arch"));
-        assert_eq!(of_row(&palette.items()[1].id), None, "a server is no distro");
+        let rows: Vec<_> = palette.items().iter().map(|item| of_row(&item.id)).collect();
+        assert_eq!(rows, [Some("wsl:Arch"), None]);
     }
 
     /// AC-RAIL-31: the question says what goes on or ends, and what stays there.

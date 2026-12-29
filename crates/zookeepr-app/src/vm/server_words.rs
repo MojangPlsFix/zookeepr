@@ -8,7 +8,7 @@ use super::server::{End, Server};
 
 /// `copy.server_*`.
 pub const CHECKING: &str = "Checking {name}…";
-pub const INSTALLING: &str = "Installing zookeepr on {name}, {percent} %…";
+pub const INSTALLING: &str = "Setting up {name}, {percent} %…";
 pub const STARTING: &str = "Starting zookeepr on {name}…";
 pub const ROOT: &str = "Connected. You sign in as root: agents there can change everything on this server.";
 /// To a server that runs Windows ([`super::ssh_deploy::Answer::Administrator`]).
@@ -113,7 +113,8 @@ pub fn failure(server: &Server, end: &End) -> String {
         }
         End::NewerCore => format!("{name} runs a newer zookeepr. Update zookeepr on this computer."),
         End::Same { id, name: other } => same(name, id, other),
-        End::Gone => format!("zookeepr was removed from {name}. Connecting installs it there again."),
+        End::NotSetUp => format!("zookeepr is not set up on {name}."),
+        End::Gone => format!("zookeepr was removed from {name}."),
         End::Lost => format!("The connection to {name} ended. Try again."),
     }
 }
@@ -128,11 +129,11 @@ mod tests {
     #[test]
     fn progress_names_the_step() {
         assert_eq!(progress("box", None), "Checking box…");
-        assert_eq!(progress("box", Some(0)), "Installing zookeepr on box, 0 %…");
-        assert_eq!(progress("box", Some(99)), "Installing zookeepr on box, 99 %…");
+        assert_eq!(progress("box", Some(0)), "Setting up box, 0 %…");
+        assert_eq!(progress("box", Some(99)), "Setting up box, 99 %…");
         assert_eq!(progress("box", Some(100)), "Starting zookeepr on box…");
         // A name is text, not a template.
-        assert_eq!(progress("{percent}", Some(7)), "Installing zookeepr on {percent}, 7 %…");
+        assert_eq!(progress("{percent}", Some(7)), "Setting up {percent}, 7 %…");
     }
 
     #[test]
@@ -206,7 +207,8 @@ mod tests {
                 ],
             ),
             (End::NewerCore, ["newer zookeepr", "Update zookeepr"]),
-            (End::Gone, ["was removed from", "installs it there again"]),
+            (End::Gone, ["zookeepr was", "removed from"]),
+            (End::NotSetUp, ["zookeepr is", "not set up"]),
             (End::Lost, ["ended", "Try again"]),
         ] {
             let text = failure(&server, &end);

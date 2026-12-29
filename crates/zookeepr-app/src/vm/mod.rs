@@ -74,6 +74,7 @@ pub mod server_state;
 pub mod server_words;
 pub mod session;
 pub mod session_updates;
+pub mod set_up;
 pub mod settings;
 pub mod setup;
 pub mod skills;

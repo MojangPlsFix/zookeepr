@@ -18,6 +18,7 @@
 //! The model decides; `ui/skills.rs` paints it and `ui/root/skills.rs` sends what [`Page::activate`] asks for.
 
 use zookeepr_proto::setup::{SetupAction, SetupRow, SetupState, SetupStatus};
+use zookeepr_proto::skill::SkillTarget;
 
 use crate::vm::env_chooser;
 use crate::vm::harness_versions::{HarnessVersions, Note, Shown};
@@ -157,7 +158,7 @@ impl Row {
     /// The row's icons: its harness, or the harnesses that read an older core's skill root.
     pub fn icons(&self) -> Vec<Harness> {
         match self.key.as_str() {
-            "agents" => vec![Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode],
+            "agents" => Harness::readers(SkillTarget::Agents),
             key => vec![Harness::of_key(key)],
         }
     }

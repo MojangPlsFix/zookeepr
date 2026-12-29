@@ -86,7 +86,10 @@ impl EnvConn {
             let name = self.spec.name.clone();
             return Some(Banner::DistroStopped { name });
         }
-        let banner = self.state.banner(now, &self.spec.name);
+        let mut banner = self.state.banner(now, &self.spec.name);
+        if let Some(Banner::DistroStarting { setting_up, .. }) = &mut banner {
+            *setting_up = self.installing.is_some();
+        }
         let Some(server) = self.server() else {
             return banner.or_else(|| self.network_banner(None));
         };
@@ -169,7 +172,11 @@ impl EnvConn {
             return server_state::panel_notice(&self.spec.name, state, None, true);
         }
         if !self.on_server() {
-            return env_chooser::notice(&self.spec.id, &self.spec.name, state);
+            let mut notice = env_chooser::notice(&self.spec.id, &self.spec.name, state);
+            if let Some(notice) = notice.as_mut().filter(|_| self.installing.is_some()) {
+                notice.text = env_chooser::starting_text(&self.spec.name, true);
+            }
+            return notice;
         }
         let told = matches!(self.banner(now), Some(Banner::Server(_)));
         server_state::panel_notice(&self.spec.name, state, self.installing, told)

@@ -5,6 +5,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use zookeepr_app::conn::Item;
 use zookeepr_app::ui::root::set_test_native_os;
 use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::distro_list::{Added, DistroList, Registered};
@@ -64,6 +65,20 @@ impl App {
         added.unwrap_or_default().into_iter().map(|a: Added| a.name).collect()
     }
 
+    /// The open question's title, text and button.
+    fn question(&mut self) -> [String; 3] {
+        self.d.cx.run_until_parked();
+        self.d.capture();
+        let dialog = self.read(|root, cx| root.dialog(cx).cloned()).expect("a question");
+        [dialog.title, dialog.body, dialog.confirm]
+    }
+
+    fn asks(&mut self) -> bool {
+        self.d.cx.run_until_parked();
+        self.d.capture();
+        self.read(|root, cx| root.dialog(cx).is_some())
+    }
+
     fn rows(&mut self) -> Option<Vec<String>> {
         let rows = palette(&mut self.d)?;
         let row = |item: &zookeepr_app::vm::palette::PaletteItem| match &item.end {
@@ -94,7 +109,7 @@ impl App {
 }
 
 /// AC-RAIL-30, AC-RAIL-29: a first start shows this computer alone and enters no distro, also not the running one. `+` lists
-/// both with their state and says what adding does; the chosen one is started, connected, shown and saved, the other is
+/// both with their state; the chosen one is asked about, and after the yes it is started, connected, shown and saved, the other is
 /// left alone.
 #[test]
 fn a_first_start_shows_this_computer_and_adds_what_is_chosen() {
@@ -121,17 +136,32 @@ fn a_first_start_shows_this_computer_and_adds_what_is_chosen() {
                 app.rows().expect("the step"),
                 ["Ubuntu · Running", "Arch · Stopped", "Server over SSH…"]
             );
-            assert!(app.d.capture().has_id("palette.note"));
             assert_eq!(app.entered(), Vec::<String>::new(), "looking at it adds nothing");
 
             // Left again: nothing happened.
             app.d.keys("escape");
             assert_eq!((app.rail_ids().len(), app.added().len()), (1, 0));
 
-            app.d.click("rail.add");
-            app.d.type_text("arch").keys("enter");
+            // Said no to: still nothing.
+            for yes in [false, true] {
+                app.d.click("rail.add");
+                app.d.type_text("arch").keys("enter");
+                assert_eq!(
+                    app.question(),
+                    [
+                        "Set up zookeepr in Arch?",
+                        "Puts zookeepr's program and command into your folder there. Starts Arch.",
+                        "Set up"
+                    ]
+                );
+                assert_eq!((app.entered().len(), app.added().len()), (0, 0));
+                app.picture("question");
+                app.d.keys(if yes { "enter" } else { "escape" });
+            }
             app.asking("wsl:Arch");
-            app.picture("adding");
+            app.deliver(1, Item::Installing(0));
+            app.picture("setting-up");
+            assert!(app.d.text_dump().has("Setting up Arch"));
             assert_eq!(app.entered(), ["wsl:Arch"]);
             assert_eq!(
                 app.rail(),
@@ -196,6 +226,10 @@ fn a_hidden_distro_comes_back_through_the_step() {
                 assert_eq!(app.rail_ids(), ["native"]);
                 app.d.click("rail.add");
                 app.d.type_text("ubuntu").keys("enter");
+                // The added one was asked about when it was added.
+                if app.asks() {
+                    app.d.keys("enter");
+                }
                 app.asking("wsl:Ubuntu");
                 assert_eq!(app.rail_ids(), ["native", "wsl:Ubuntu"]);
                 assert!(!app.file.text().contains("wsl:Ubuntu"), "{}", app.file.text());
@@ -238,6 +272,7 @@ fn a_distro_is_taken_out_again() {
 
             app.d.click("rail.add");
             app.d.type_text("ubuntu").keys("enter");
+            app.d.keys("enter");
             app.asking("wsl:Ubuntu");
             assert_eq!(app.rail_ids(), ["native", "wsl:Ubuntu"]);
         },
@@ -259,6 +294,8 @@ fn the_settings_page_adds_and_removes_a_distro() {
             app.d.click("settings.category:Environments");
             app.picture("settings");
             app.d.click("settings.distro.add:wsl:Arch");
+            assert!(app.asks());
+            app.d.click("dialog.btn:action");
             app.asking("wsl:Arch");
             app.picture("settings-added");
             assert!(app.read(|root, _| root.settings().is_some()), "the page stays");
@@ -297,6 +334,11 @@ fn a_distro_installed_later_waits_behind_the_plus() {
 
             app.d.click("rail.add");
             app.d.type_text("new").keys("enter");
+            assert_eq!(
+                app.question()[1],
+                "Puts zookeepr's program and command into your folder there."
+            );
+            app.d.keys("enter");
             app.d.capture();
             let notice = app.read(|root, _| root.notice().map(|n| n.text.clone()));
             assert!(notice.is_some_and(|n| n.contains("New is still being set up")));
@@ -312,6 +354,51 @@ fn a_distro_installed_later_waits_behind_the_plus() {
             };
             app.reads(vec![again]);
             assert_eq!((app.rail_ids().len(), app.entered().len()), (1, 0));
+        },
+    );
+}
+
+/// AC-RAIL-29: a running distro that has zookeepr is connected without a question. The app's own script looks, in a home that
+/// stands for the distro's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_distro_that_has_zookeepr_is_not_asked_about() {
+    use zookeepr_app::conn::Launch;
+    use zookeepr_app::wsl_deploy::Deploy;
+
+    case(
+        "a_distro_that_has_zookeepr_is_not_asked_about",
+        Some("AC-RAIL-29"),
+        "s-servers",
+        "interact",
+        || {
+            let dir = crate::harness::test_home();
+            let bundle = dir.join("zookeepr");
+            std::fs::create_dir_all(&dir).expect("the home");
+            std::fs::write(&bundle, "#!/bin/sh\nexec cat\n").expect("a stand-in for the program");
+            let mut app = first_start("");
+            let home = dir.clone();
+            app.d.cx.update(|cx| {
+                let launch = move |name: &str| {
+                    let mut deploy = Deploy::wsl(name, bundle.clone(), None);
+                    deploy.program = "env".into();
+                    deploy.prefix = vec![format!("HOME={}", home.display()).into()];
+                    Launch::wsl(deploy)
+                };
+                cx.global_mut::<AppConfig>().set_distro_launch(Box::new(launch));
+            });
+            let choose = |app: &mut App| {
+                app.d.click("rail.add");
+                app.d.type_text("ubuntu").keys("enter");
+                app.asks()
+            };
+            assert!(choose(&mut app));
+            app.d.keys("escape");
+            assert!(!dir.join(".local").exists(), "looking and asking leave nothing");
+            std::fs::create_dir_all(dir.join(".local/share/zookeepr/core")).expect("a folder of zookeepr");
+            assert!(!choose(&mut app));
+            assert_eq!(app.rail_ids(), ["native", "wsl:Ubuntu"]);
+            let _ = std::fs::remove_dir_all(&dir);
         },
     );
 }

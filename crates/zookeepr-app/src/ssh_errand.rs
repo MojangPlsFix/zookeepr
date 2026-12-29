@@ -58,7 +58,6 @@ pub(crate) fn errand(ssh: &Ssh, system: System, id: &str) -> Result<Errand, End>
                 crc,
                 rank,
                 isolated: ssh.isolated,
-                known: ssh.known,
                 flags: &flags,
             });
             Ok(Errand {
@@ -81,7 +80,6 @@ pub(crate) fn errand(ssh: &Ssh, system: System, id: &str) -> Result<Errand, End>
                 parts: &program.parts,
                 rank,
                 isolated: ssh.isolated,
-                known: ssh.known,
                 flags: &flags,
             });
             Ok(Errand {

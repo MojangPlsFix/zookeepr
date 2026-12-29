@@ -70,6 +70,7 @@ fn page_offering(text: &str, servers: &[ServerRow], offered: &[String]) -> Page 
         distros: &["wsl:Ubuntu".to_owned(), "wsl:Arch".to_owned()],
         offered,
         servers,
+        pc: None,
         actions: &ACTIONS,
         keymap: &keymap,
         version: &version(),
@@ -677,14 +678,6 @@ fn distros_are_added_and_removed_on_the_page() {
     let gone = row(&page, "environments.hidden:wsl:Gone");
     assert_eq!(gone.about.as_deref(), Some("Not found on this computer."));
     assert_eq!(gone.reset, None, "nothing of it is there to remove");
-    let list = |page: &Page| row(page, "environments.hidden").about.clone().expect("a line");
-    assert!(
-        list(&page).contains("the command zookeepr (~/.local/bin)"),
-        "{}",
-        list(&page)
-    );
-    assert!(!list(&page_with("", &[])).contains("Adding"), "there is none to add");
-
     // The row that comes in its place has the same id.
     let shown = Shown::new(page, Some("Environments"));
     for (gone, there) in [

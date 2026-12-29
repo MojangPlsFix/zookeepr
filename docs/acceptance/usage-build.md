@@ -37,21 +37,21 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-USE-01 — Statusline injected when none is configured
 - **Statement:** With `usage.claude.enabled` and `usage.claude.statusline` both true (the defaults), and no `statusLine` key in the **user-scoped** settings (`$CLAUDE_CONFIG_DIR/settings.json`, default `~/.claude/settings.json`), nor in the project (`<cwd>/.claude/settings.json`) or local (`<cwd>/.claude/settings.local.json`) settings, `agent spawn claude` launches argv containing `--settings` followed by exactly `{"statusLine":{"type":"command","command":"<state>/terminal-bin/zookeepr usage report-claude"}}`. The argv contains no `--chain`. (A project or local `statusLine` suppresses the injection altogether: AC-USE-46.)
 - **Verify:** unit; integration (a fake `claude` script on PATH records its argv)
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_statusline_injected_when_unset`; `crates/zookeepr/tests/usage_reporter.rs::spawn_passes_settings_argv`
+- **Test:** `crates/zookeepr/src/agent/harness/claude.rs::tests::the_statusline_is_injected_when_unset`; `crates/zookeepr/tests/usage_reporter.rs::spawn_passes_settings_argv`
 - **Source:** D48; PLAN §Usage › Sources and priority; M4.Q11
 - **Milestone:** M4
 
 #### AC-USE-02 — An existing statusLine is chained
 - **Statement:** When the **user-scoped** settings (`$CLAUDE_CONFIG_DIR/settings.json`) define `statusLine.command = "X"` and no project or local settings define a `statusLine`, the injected command is `<abs zookeepr> usage report-claude --chain <base64(X)>`. Decoding the argument yields `X` byte for byte. This includes commands containing quotes, `$`, newlines and non-ASCII text (`echo "ü $HOME"`). Only user-scoped commands are ever chained; a project or local command is never decoded into `--chain` (AC-USE-46).
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_statusline_chains_user_scoped_setting`
+- **Test:** `crates/zookeepr/src/agent/harness/claude.rs::tests::the_statusline_chains_a_user_scoped_setting`
 - **Source:** D48; PLAN §Usage › Sources and priority
 - **Milestone:** M4
 
 #### AC-USE-03 — Injection is applied on auto-resume too
 - **Statement:** With statusline injection enabled (the default), a resumed Claude terminal (`claude --resume <uuid>`, from the D41 resume path) carries the same `--settings` argument that AC-USE-01 and AC-USE-02 would produce at resume time. The core resume criteria (AC-RESUME-01, -05, -23) disable injection in their fixtures and assert the exact `claude --resume U` argv; this criterion owns the enabled case.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_resume_argv_keeps_statusline`
+- **Test:** `crates/zookeepr/src/agent/harness/claude.rs::tests::its_arguments`
 - **Source:** D48; PLAN §Usage › Sources and priority; M4.Q11
 - **Milestone:** M4
 
@@ -65,7 +65,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-USE-05 — Switches disable the injection
 - **Statement:** With either `usage.claude.enabled` or `usage.claude.statusline` set to false, the Claude argv contains no `--settings` argument added by zookeepr.
 - **Verify:** unit
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_statusline_respects_switches`
+- **Test:** `crates/zookeepr/src/agent/harness/claude.rs::tests::the_statusline_is_injected_when_unset`
 - **Source:** D50; PLAN §config.toml `[usage.claude]`
 - **Milestone:** M4
 

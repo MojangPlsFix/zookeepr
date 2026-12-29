@@ -1,16 +1,17 @@
 ---
 name: zk-add-harness
 description: >-
-  Add a coding-agent harness to zookeepr (a new `agent spawn` program beside Claude Code, Codex, omp, Pi and OpenCode): the
-  harness table entry, its session hook, the fake that tests it, its app icon, and what to check against the real
-  program. Use when adding, removing or changing support for a harness, or when the `harness-names` test-policy rule
-  fails because code needs a fact about one.
+  Add or retire a coding-agent harness (an `agent spawn` program such as Claude Code, Codex, omp, Pi or OpenCode): its one
+  entry in the core, its one row in the app, its session hook, the fake that tests it, what to check against the real
+  program, and how support ends without leaving anything on a user's machine. Use when adding, removing or changing
+  support for a harness, or when the `harness-names` test-policy rule fails because code needs a fact about one.
 ---
 
-# Add a harness
+# Add or retire a harness
 
 Everything about a harness is its `Spec` (`crates/zookeepr/src/agent/harness.rs`). Code elsewhere asks for a fact and
-never names a harness; a new question is a new `Spec` field answered for every harness.
+never names a harness; a new question is a new `Spec` field answered for every harness. How the app shows it is its row in
+`crates/zookeepr-app/src/vm/tabs/harness.rs`. To end support, go to "Retire a harness".
 
 ## 1. Check the real program first
 
@@ -36,8 +37,9 @@ Use a throwaway `HOME`, never the user's harness config. Record the answers and 
 
 ## 2. The table entry
 
-1. `crates/zookeepr/src/agent/harness/<name>.rs`: a `SPEC`, copied from the closest harness. The compiler asks for every
-   field. The module doc says how it takes an image, with the source.
+1. `crates/zookeepr/src/agent/harness/<name>.rs`: a `SPEC`, copied from the closest harness, and its `mod tests` with
+   what is true of this one alone. The compiler asks for every field. The module doc says how it takes an image, with the
+   source.
    `updates` is the published source its own updater uses (fixed HTTPS address, text or one JSON field), the settings
    file that names its channel, and the updater's arguments. `None`: no version check and no update.
 2. In `agent/harness.rs`: `mod <name>;` and one row in `table!` (the chooser order).
@@ -64,22 +66,47 @@ That is enough for launch, status, `agent list`, resume, versions and updates (`
 
 - Teach the fake how it reads its argv: `invocation`, `min_version` and `npm_entry` in
   `crates/zookeepr-testkit/src/fake_harness.rs`; its hook in `fake_hooks.rs`.
-- `crates/zookeepr/tests/agent_update.rs` is the same for its version and update; add the real one's sources to
-  `agent/update/tests.rs`.
-- `crates/zookeepr/tests/agent_seam.rs` is the whole path for a test-only fifth harness (launch, status, list, image
-  path, resume). Add the real one's argv to `tests/agent_launch.rs`, `resume_e2e.rs` and, with a hook,
-  `resume_typed.rs`, and its rows to the unit tests in `agent/harness_tests.rs` (they pin the real table).
+- By themselves: `crates/zookeepr/tests/agent_seam.rs` and `agent_update.rs` are the whole path for a test-only extra harness
+  (launch, status, list, image path, resume, update), and `agent_retired.rs` retires each one of the table in turn.
+- What only this one does against a real core goes into a file of its own, as `tests/agent_opencode.rs`. With a hook, add its
+  row to `resume_typed.rs`; with a composer, its recording to `user_line/agents.rs`.
+- The tests of all harnesses (`agent/harness_tests.rs`, setup, hooks) go over the table and name none. One that needs some
+  harness takes `supported()`, `Harness::Test` (retired in unit tests) or a `Mark` of its own.
 
 ## 5. The app (presentation only)
 
-For its own icon and quick launch: a variant in `vm/tabs.rs` with its arms in `vm/tabs/harness.rs`, the glyph in
-`icons.rs`, the action in `ui/actions.rs` and `vm/keymap.rs`. The icon and name are `ui-spec` values, so they need a
-`docs/DECISIONS.md` entry.
+For its own mark and quick launch: `crates/zookeepr-app/assets/icons/<key>.svg` and one row in `vm/tabs/harness.rs`, at its
+place in the core's order. The icon, the action, its title, its chord and its place on the settings page come from the row;
+`just test-policy` compares it with the core's entry. The mark, name, title and chord are values of
+`docs/ui/ui-spec.toml` (`[icons]`, `harness_names`, `quick_launch_actions`, `[keys]`), so they need a `docs/DECISIONS.md`
+entry. The mark's licence goes into `about.hbs` (`just notices`).
 
 ## 6. Also name it
 
 `crates/zookeepr/src/skill/GUIDE.md` and `SKILL.md`, `changes/<name>.md`. A usage rail entry is
 separate work (`usage/`, a usage provider).
+
+## Retire a harness
+
+The user decides that support ends (`docs/DECISIONS.md`). It takes two releases, so that nothing stays behind and a user can
+go back.
+
+First release:
+
+1. `retired: true` in its `Spec`. It is not offered, started or resumed; a core's start takes its hook out where the user had
+   set it up, and the Agents page and its old tabs say that zookeepr no longer supports it. Records stay as they are.
+2. Take its row and its svg (unless a usage provider has it too) out of the app, and its values out of `docs/ui/ui-spec.toml`.
+3. Take it out of the texts of step 6, `README.md`, `site/` and `about.hbs`. One line in `changes/`.
+4. Delete the tests that only it has: `rg -i <key> crates docs/acceptance docs/ui`. A golden goes only with the user's word.
+
+A later release:
+
+1. Move its key, name, `hook` (with the function that names its folder) and `skill` into a row of
+   `crates/zookeepr/src/agent/harness/gone.rs`. The row never goes: a user may come from any release.
+2. Delete `<name>.rs`, its `mod` line and its row in `table!`, then its arms in the testkit's `fake_harness.rs`, `fake_hooks.rs`
+   and `fake.rs` and its fixtures.
+3. Keep what its row in `gone.rs` needs: its folder in `hooks::Roots` with its variables, and its way to install (`Hook`), even
+   when no other harness uses them.
 
 ## Checks
 

@@ -3672,8 +3672,16 @@ every registered distro stood in the rail, and one that ran when the app started
 - **`+` offers the distros that are not in the rail and a server** **[user]**, in the palette as every choice of the app: name, `Running`, `Stopped` or `Hidden`, and last
   `Server over SSH…`. Whether they run is one `wsl.exe -l --running -q` when the step opens; until it answers no state is shown. With no distro to add, and on Linux, `+` opens the
   server dialog at once. The palette's own action is `Add WSL distro…`, beside `Add server…`. A hidden distro is in the step too, since it is not in the rail either; choosing it shows it.
-- **Choosing is the yes** **[user]**. Under the step's field stands what it does: the program in `~/.local/share/zookeepr`, the command in `~/.local/bin`, and that a stopped distro is
-  started. No second question follows. The dialog for a server says the same of the server, which it did not, above the address, where the offered names and an error leave it readable.
+- **The question comes with the choice** (user, 2026-12-29, after he had tried it: "for + why the text? just say when connecting that it needs to be setup?"). The step behind `+` and the
+  server dialog have no text about it. Before zookeepr is put anywhere for the first time stands `Set up zookeepr in Ubuntu?` with one line in plain words and `Set up`; while it works it says
+  `Setting up Ubuntu`. Where zookeepr is, nothing is asked: a folder `core` of ours says so. A newer version is not asked about, it is the same yes. The paths are in the README.
+- **A stopped distro is asked about even when it has zookeepr**: looking would start it. The question says that it is started, and a yes changes nothing where zookeepr is.
+- **A server** says first that nothing is there and writes nothing until it hears the yes, over the same `ssh`, so nobody signs in twice. What the user did not begin (the app's start, an entry
+  written by hand into `config.toml`) asks nothing and shows `Set up…` over that server.
+- **A command never says yes for him** **[user]** ("nothing is auto installed"): `zookeepr env add` and `env connect` get the same question in the window, with who wants it, and wait for it. That
+  question starts on `Cancel`, because it comes while he may be typing. In the tray the command says who has to answer.
+- **What prepares a Windows PC is on the settings page** (user, 2026-12-29: "also whats this set up this pc as server?"), under Environments: `Reach this PC from another one` and `Reach another
+  Windows PC from here`, each with one sentence. Somebody who adds a server looks for neither.
 - **Whoever has zookeepr loses nothing** **[user]**. Which distros are added is a list in `ui.json` (D9: the environments are the app's), by the GUID of the registration, so that a renamed distro
   stays and another one under its name does not come in. The first start without that list makes it from what the app before kept on the Windows side. A distro stays when its snapshot
   (`envs/wsl-<hash8>.json`) has a project or a tab, which only a core can have told, or when there is a snapshot and it was the selected environment, had something selected in it, was looked at
@@ -3717,3 +3725,24 @@ Seven of the 44 he picked in a page of pictures. The words after each name are t
 - **Drag a file from the list into the terminal** **[user]**: "Its path is typed for you". The whole path, quoted as a dropped file's is, never Enter. The list and the terminal are on one machine, so nothing is translated or sent, in a
   distro and on a server too. From the tree, the search, the files opened last and the changes; a folder as well. While a file's page covers the terminal there is nothing to drop it on.
 - "basially not too much programm interaction. Since for example I can open vs code easily in the terminal anyway" **[user]**: nothing here opens another program.
+## A harness is one entry, and one that goes leaves nothing (user, 2026-12-29)
+
+"ok so no hardcoded stuff and that is pluggable? so for example. Harness x is now bad person and we remove it, then we can just do that? You know robust Software Architecture", then
+"ok do the claenup". Pluggable for us in the source: there are still no plugins that a user loads (D2). The rest is the agent's.
+
+- **One entry in the core, one row in the app.** The core's `Spec` (`agent/harness/<name>.rs`) has every fact; the app's row (`vm/tabs/harness.rs`) has the mark and the default chord, and the
+  enum, icon, quick launch, title, place on the settings page and the text for an older core come from it. The app's row repeats the key and the display name, since the actions are named before any
+  core answers; `ci/test-policy.py` compares both, and the order, with the core's. Look and order did not change; only the row that a core of alpha 2 gets for its shared skill now lists the agents in the
+  chooser's order, as its icons did.
+- **Retiring takes two releases.** First the entry says `retired` and the app's row goes: the harness is neither offered nor started, its sessions do not resume, and all that zookeepr wrote for it is still
+  known. Later its file is deleted, and one row stays in `agent/harness/gone.rs`: key, name, how its hook was installed and where, and the skill root it read. That is all a removal needs. The row
+  stays for good, since a user may come from any release.
+- **The update takes the hook out by itself** where the user had set the agent up, and says so. It was zookeepr's own text, nothing listens to it any more, and it would start zookeepr at every session of a
+  program zookeepr has nothing to do with. Another zookeepr on the system that still keeps it is respected. The Agents page keeps a row for the harness: `zookeepr no longer supports <name>. It took its
+  session hook out.`, with `Remove`, which takes the rest and ends the row.
+- **The skill stays until `Remove` or the uninstall.** It still works for whoever runs that program in a shell, and other agents read the same file.
+- **Old tabs say it in words**: `zookeepr no longer supports <name>`, with `Shell` and `Close tab`; `agent spawn`, `agent resume` and `terminal reopen` answer the same, and a shell whose hand-typed agent does not
+  come back says it in a line. The same holds for a harness this build never knew, because a newer release was here before: it is called by its key.
+- **Going back loses nothing.** Neither the tab's record nor the choice in `setup.json` is changed: the state `harness_unsupported` is told, never stored. The release before resumes the tab and puts the hook back.
+- A shortcut the user gave a retired agent's quick launch is then an unknown action in `config.toml`, which is told as any other and not changed.
+

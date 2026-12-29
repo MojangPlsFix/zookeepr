@@ -16,7 +16,7 @@ use zookeepr_proto::update::{
 
 use super::resumer::returning;
 use super::server::Shared;
-use crate::agent::harness::{ALL, Harness, Updates};
+use crate::agent::harness::{Harness, Updates, supported};
 use crate::agent::update::gate::Updating;
 use crate::agent::update::sessions::session;
 use crate::agent::update::sys::{self, Found, Place};
@@ -158,7 +158,11 @@ fn missing(shared: &Shared, harness: Harness) -> ErrorBody {
 /// `agent.versions`.
 pub fn versions(shared: &Shared, params: &VersionsParams) -> Result<AgentVersions, ErrorBody> {
     let wanted = named(&params.harnesses)?;
-    let wanted = if wanted.is_empty() { ALL.to_vec() } else { wanted };
+    let wanted = if wanted.is_empty() {
+        supported().collect()
+    } else {
+        wanted
+    };
     let found = survey(shared, &wanted, &place(shared));
     let rows = found.iter().map(|found| {
         let harness = found.harness;
@@ -310,7 +314,8 @@ impl Shared {
         }
         let shared = Arc::clone(self);
         let spawned = thread::Builder::new().name("zk-agent-check".to_owned()).spawn(move || {
-            let found = survey(&shared, &ALL, &place(&shared));
+            let every: Vec<Harness> = supported().collect();
+            let found = survey(&shared, &every, &place(&shared));
             for found in &found {
                 if let Some(warning) = too_old(found.harness, found.version.as_ref()) {
                     tracing::warn!("{warning}: zookeepr agent update {}", found.harness.key());

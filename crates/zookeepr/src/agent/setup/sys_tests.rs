@@ -1,16 +1,53 @@
 //! The setup on real directories: one instance with its own harness and skill folders, and two that share a home.
 
 use std::fs;
+use std::sync::LazyLock;
 
-use zookeepr_proto::setup::{SetupAction, SetupOutcome, SetupState};
+use zookeepr_proto::setup::{SetupAction, SetupOutcome, SetupRow, SetupState};
 
 use super::*;
+use crate::agent::harness::Hook;
 use crate::agent::hooks::ext;
 use crate::agent::scratch::Scratch;
 use crate::skill::{seal, stub};
 
-const ALL: [Harness; 5] = harness::ALL;
+static ALL: LazyLock<Vec<Harness>> = LazyLock::new(|| harness::supported().collect());
 const EDITED: &str = "# my own skill\n";
+
+/// The harness with a skill root of its own, and three that share theirs: whichever the table has.
+fn alone() -> Harness {
+    reader(SkillTarget::Claude, 0)
+}
+fn one() -> Harness {
+    reader(SkillTarget::Agents, 0)
+}
+fn two() -> Harness {
+    reader(SkillTarget::Agents, 1)
+}
+fn reader(skill: SkillTarget, n: usize) -> Harness {
+    let mut readers = harness::supported().filter(|harness| harness.spec().skill == skill);
+    readers.nth(n).expect("a harness that reads it")
+}
+
+/// A harness whose hook is a file of ours, and that file.
+fn with_extension(site: &Site<'_>) -> (Harness, PathBuf) {
+    let found = harness::supported().find(|harness| matches!(harness.spec().hook, Some((Hook::Extension, _))));
+    let harness = found.expect("a harness with an extension");
+    let (_, file) = hooks::inspect(&site.roots, Os::HOST, &harness.mark()).expect("its file");
+    (harness, file)
+}
+
+/// The text an earlier build put there.
+fn earlier(harness: Harness) -> String {
+    format!(
+        "// installed by zookeepr\n// ZOOKEEPR_INTEGRATION={}\n// old\n",
+        harness.key()
+    )
+}
+
+fn remove(site: &Site<'_>, found: &[Harness], on: bool, harness: Harness) -> Result<SetupStatus, ErrorBody> {
+    super::remove(site, found, on, &harness.mark())
+}
 
 /// An instance under `base` whose state is in `base/<name>`.
 fn place(base: &Path, name: &str) -> Place {
@@ -77,7 +114,7 @@ fn a_fresh_system_gets_nothing_until_the_user_installs() {
     assert!(fresh.harnesses.iter().all(|row| row.state == SetupState::NotInstalled));
     assert_eq!(files(tmp.path()), [], "a status or a start wrote something");
     // Only what is on the system has a row.
-    let two = status(&place.site(), &[Harness::Codex, Harness::Pi], true);
+    let two = status(&place.site(), &[one(), two()], true);
     assert_eq!(two.harnesses.len(), 2);
 
     let done = install(&place.site(), &ALL, true, None).unwrap();
@@ -108,23 +145,28 @@ fn removed_stays_removed_and_leaves_the_shared_skill_to_the_others() {
     install(&place.site(), &ALL, true, None).unwrap();
     let removed = |harness| remove(&place.site(), &ALL, true, harness).unwrap();
 
-    let after = removed(Harness::Codex);
-    assert_eq!(state_of(&after, Harness::Codex), SetupState::NotInstalled);
-    assert_eq!(state_of(&after, Harness::Pi), SetupState::Installed);
+    let after = removed(one());
+    assert_eq!(state_of(&after, one()), SetupState::NotInstalled);
+    assert_eq!(state_of(&after, two()), SetupState::Installed);
     assert!(skill.is_file() && !offers(&after));
     start(&place, &ALL);
     let restarted = status(&place.site(), &ALL, true);
     assert_eq!(told(&restarted), told(&after));
 
-    removed(Harness::Omp);
-    removed(Harness::Pi);
-    assert!(skill.is_file());
-    let last = removed(Harness::OpenCode);
+    let mut last = after;
+    for harness in ALL
+        .iter()
+        .filter(|harness| harness.spec().skill == SkillTarget::Agents)
+        .skip(1)
+    {
+        assert!(skill.is_file(), "{harness:?} still reads it");
+        last = removed(*harness);
+    }
     assert!(!skill.exists(), "the last of them takes the skill");
     start(&place, &ALL);
     assert!(!skill.exists());
     assert_eq!(told(&status(&place.site(), &ALL, true)), told(&last));
-    assert_eq!(state_of(&last, Harness::Claude), SetupState::Installed);
+    assert_eq!(state_of(&last, alone()), SetupState::Installed);
 }
 
 /// What alpha 2 left: every hook, no skill, no record.
@@ -133,8 +175,10 @@ fn an_earlier_builds_hooks_stay_as_they_are_until_the_user_answers() {
     let tmp = Scratch::new("setup-alpha2");
     let place = place(tmp.path(), "one");
     place.site().install_hooks(&ALL);
-    let old = ext::text(Harness::Pi).replace("ZOOKEEPR_INTEGRATION_VERSION=1", "ZOOKEEPR_INTEGRATION_VERSION=0");
-    fs::write(place.roots().pi.join(ext::FILE), &old).unwrap();
+    let (extended, file) = with_extension(&place.site());
+    let old = ext::text(&extended.mark());
+    let old = old.replace("ZOOKEEPR_INTEGRATION_VERSION=1", "ZOOKEEPR_INTEGRATION_VERSION=0");
+    fs::write(file, &old).unwrap();
     let before = files(tmp.path());
     start(&place, &ALL);
     let found = status(&place.site(), &ALL, true);
@@ -170,10 +214,9 @@ fn both_parts_follow_the_running_build_but_never_an_edited_skill() {
     install(&place.site(), &ALL, true, None).unwrap();
     let site = place.site();
     let (claude, agents) = (site.skills.claude.join("SKILL.md"), site.skills.agents.join("SKILL.md"));
-    let extension = site.roots.pi.join(ext::FILE);
-    let earlier = "// installed by zookeepr\n// ZOOKEEPR_INTEGRATION=pi\n// old\n";
+    let (extended, extension) = with_extension(&site);
     let age = || {
-        fs::write(&extension, earlier).unwrap();
+        fs::write(&extension, earlier(extended)).unwrap();
         fs::write(
             &claude,
             seal("---\nname: zookeepr\n---\n<!-- zookeepr:managed v1 -->\nold\n"),
@@ -183,26 +226,31 @@ fn both_parts_follow_the_running_build_but_never_an_edited_skill() {
     };
     age();
     start(&place, &ALL);
-    assert_eq!(fs::read_to_string(&extension).unwrap(), ext::text(Harness::Pi));
+    assert_eq!(fs::read_to_string(&extension).unwrap(), ext::text(&extended.mark()));
     assert_eq!(fs::read_to_string(&claude).unwrap(), stub());
     assert_eq!(fs::read_to_string(&agents).unwrap(), EDITED);
     let now = status(&place.site(), &ALL, true);
-    assert_eq!(state_of(&now, Harness::Claude), SetupState::Installed);
-    assert_eq!(state_of(&now, Harness::Pi), SetupState::Modified);
+    assert_eq!(state_of(&now, alone()), SetupState::Installed);
+    assert_eq!(state_of(&now, extended), SetupState::Modified);
 
     // Set up all does the same, and says which ones stay the user's.
     age();
     let done = install(&place.site(), &ALL, true, None).unwrap();
     let outcomes: Vec<_> = done.harnesses.iter().map(|row| row.outcome).collect();
     let modified = Some(SetupOutcome::Modified);
-    assert_eq!(
-        outcomes,
-        [Some(SetupOutcome::Done), modified, modified, modified, modified]
-    );
-    assert_eq!(fs::read_to_string(&extension).unwrap(), ext::text(Harness::Pi));
+    let edited = |harness: &Harness| harness.spec().skill == SkillTarget::Agents;
+    let want = ALL.iter().map(|harness| {
+        if edited(harness) {
+            modified
+        } else {
+            Some(SetupOutcome::Done)
+        }
+    });
+    assert_eq!(outcomes, want.collect::<Vec<_>>());
+    assert_eq!(fs::read_to_string(&extension).unwrap(), ext::text(&extended.mark()));
     // Remove takes the hooks and leaves the user's file.
-    for harness in [Harness::Codex, Harness::Omp, Harness::Pi, Harness::OpenCode] {
-        remove(&place.site(), &ALL, true, harness).unwrap();
+    for harness in ALL.iter().filter(|harness| edited(harness)) {
+        remove(&place.site(), &ALL, true, *harness).unwrap();
     }
     assert!(!extension.exists());
     assert_eq!(fs::read_to_string(&agents).unwrap(), EDITED);
@@ -236,7 +284,7 @@ fn a_file_that_cannot_be_changed_fails_its_harness_alone_and_says_why() {
     fs::write(&settings, "{}").unwrap();
     start(&place, &ALL);
     assert_eq!(
-        state_of(&status(&place.site(), &ALL, true), Harness::Claude),
+        state_of(&status(&place.site(), &ALL, true), alone()),
         SetupState::Installed
     );
 }
@@ -326,13 +374,13 @@ fn a_remove_leaves_the_hook_another_instance_keeps() {
         }),
         skills: Place::site(place).skills,
     };
-    let found = [Harness::Claude, Harness::Codex];
+    let found = [alone(), one()];
     install(&at(&first), &found, true, None).unwrap();
     install(&at(&second), &found, true, None).unwrap();
     let settings = roots.claude.join("settings.json");
     let hooked = || fs::read_to_string(&settings).unwrap().contains("report-session claude");
 
-    let removed = remove(&at(&first), &found, true, Harness::Claude).unwrap();
+    let removed = remove(&at(&first), &found, true, alone()).unwrap();
     assert!(hooked());
     let row = &removed.harnesses[0];
     assert_eq!(
@@ -345,16 +393,16 @@ fn a_remove_leaves_the_hook_another_instance_keeps() {
             .is_some_and(|note| note.contains("Another zookeepr")),
         "{row:?}"
     );
-    assert_eq!(state_of(&removed, Harness::Codex), SetupState::Installed);
+    assert_eq!(state_of(&removed, one()), SetupState::Installed);
     follow(&first, || at(&first), || found.to_vec(), true);
     assert_eq!(told(&status(&at(&first), &found, true)), told(&removed));
     assert_eq!(
-        state_of(&status(&at(&second), &found, true), Harness::Claude),
+        state_of(&status(&at(&second), &found, true), alone()),
         SetupState::Installed
     );
 
     // The last one that kept it takes it out; the first one's restart brings nothing back.
-    remove(&at(&second), &found, true, Harness::Claude).unwrap();
+    remove(&at(&second), &found, true, alone()).unwrap();
     follow(&first, || at(&first), || found.to_vec(), true);
     assert!(!hooked());
 }
@@ -378,10 +426,10 @@ fn a_skill_removed_by_the_cli_stays_removed() {
     skill_op(&place.site(), SkillOp::Install(Some(SkillTarget::Claude))).unwrap();
     let file = place.site().skills.claude.join("SKILL.md");
     fs::write(&file, seal("<!-- zookeepr:managed v1 -->\nold\n")).unwrap();
-    start(&place, &[Harness::Codex]);
+    start(&place, &[one()]);
     assert_eq!(fs::read_to_string(&file).unwrap(), stub());
     fs::remove_file(&file).unwrap();
-    start(&place, &[Harness::Codex]);
+    start(&place, &[one()]);
     assert!(!file.exists());
 }
 
@@ -395,10 +443,10 @@ fn a_newer_builds_record_is_left_alone() {
     let before = files(tmp.path());
     let told = status(&place.site(), &ALL, true);
     assert!(!offers(&told) && told.answered);
-    assert_eq!(state_of(&told, Harness::Claude), SetupState::NotInstalled);
+    assert_eq!(state_of(&told, alone()), SetupState::NotInstalled);
     for refused in [
         install(&place.site(), &ALL, true, None),
-        remove(&place.site(), &ALL, true, Harness::Claude),
+        remove(&place.site(), &ALL, true, alone()),
         answer(&place.site(), &ALL, true, Answer::NotNow),
     ] {
         assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict);
@@ -418,14 +466,14 @@ fn the_uninstall_takes_the_whole_setup() {
     let tmp = Scratch::new("setup-uninstall");
     let place = place(tmp.path(), "one");
     // Two choices, so the first one is in the record's backup.
-    install(&place.site(), &ALL, true, Some(&[Harness::Claude])).unwrap();
+    install(&place.site(), &ALL, true, Some(&[alone()])).unwrap();
     install(&place.site(), &ALL, true, None).unwrap();
     assert!(store::bak_path(&place.file()).is_file());
     let skills = place.site().skills;
     fs::write(skills.agents.join("SKILL.md"), EDITED).unwrap();
     let (text, code) = remove_all(&place.site());
     assert_eq!(code, 0, "{text}");
-    assert_eq!(text.matches("session hook from").count(), 5, "{text}");
+    assert_eq!(text.matches("session hook from").count(), ALL.len(), "{text}");
     assert!(text.contains(&format!(
         "removed the zookeepr skill {}",
         skills.claude.join("SKILL.md").display()
@@ -459,18 +507,18 @@ fn an_agreement_that_cannot_be_forgotten_is_told() {
     assert!(!place.site().skills.claude.exists());
 }
 
-/// Codex and Pi read one skill: it stays for a Pi that is off the `PATH` for a while, which then is set up again.
+/// Two harnesses read one skill: it stays for one that is off the `PATH` for a while, which then is set up again.
 #[test]
 fn the_shared_skill_stays_for_a_harness_that_is_away() {
     let tmp = Scratch::new("setup-away");
     let place = place(tmp.path(), "one");
-    let both = [Harness::Codex, Harness::Pi];
+    let both = [one(), two()];
     install(&place.site(), &both, true, None).unwrap();
-    remove(&place.site(), &[Harness::Codex], true, Harness::Codex).unwrap();
+    remove(&place.site(), &[one()], true, one()).unwrap();
     start(&place, &both);
     let back = status(&place.site(), &both, true);
-    assert_eq!(state_of(&back, Harness::Codex), SetupState::NotInstalled);
-    assert_eq!(state_of(&back, Harness::Pi), SetupState::Installed);
+    assert_eq!(state_of(&back, one()), SetupState::NotInstalled);
+    assert_eq!(state_of(&back, two()), SetupState::Installed);
 }
 
 /// Each start may be told of another `CLAUDE_CONFIG_DIR`: a removal takes the skill out of every one it was put into.
@@ -498,7 +546,7 @@ fn a_removal_finds_the_skills_of_earlier_claude_folders() {
             }),
         }
     };
-    let found = [Harness::Claude];
+    let found = [alone()];
     let skill = |dir: &str| at(dir).skills.claude.join("SKILL.md");
     let set_up = || {
         install(&at("first"), &found, true, None).unwrap();
@@ -507,7 +555,7 @@ fn a_removal_finds_the_skills_of_earlier_claude_folders() {
         assert!(["first", "second", "third"].iter().all(|dir| skill(dir).is_file()));
     };
     set_up();
-    remove(&at("third"), &found, true, Harness::Claude).unwrap();
+    remove(&at("third"), &found, true, alone()).unwrap();
     assert!(!["first", "second", "third"].iter().any(|dir| skill(dir).exists()));
 
     // The uninstall names each, and leaves the one the user edited.
@@ -535,14 +583,14 @@ fn a_copied_record_leads_no_removal_out_of_an_own_home() {
     skill::run(SkillOp::Install(None), &real).unwrap();
     let before = files(&tmp.path().join("user"));
     assert_eq!(before.len(), 2);
-    let found = [Harness::Claude];
+    let found = [alone()];
     let set_up = || {
         install(&own.site(), &found, true, None).unwrap();
         own.change(|record| record.claude_skill_in(&real.claude)).unwrap();
         assert!(own.site().skills.claude.exists());
     };
     set_up();
-    remove(&own.site(), &found, true, Harness::Claude).unwrap();
+    remove(&own.site(), &found, true, alone()).unwrap();
     assert!(!own.site().skills.claude.exists());
     assert_eq!(files(&tmp.path().join("user")), before);
     set_up();
@@ -560,26 +608,22 @@ fn a_complete_setup_without_a_record_follows_the_build_once_agreed() {
     install(&place.site(), &ALL, true, None).unwrap();
     fs::remove_file(place.file()).unwrap();
     let site = place.site();
-    let extension = site.roots.pi.join(ext::FILE);
+    let (extended, extension) = with_extension(&site);
     let (claude, agents) = (site.skills.claude.join("SKILL.md"), site.skills.agents.join("SKILL.md"));
     fs::write(&agents, EDITED).unwrap();
     let written = files(tmp.path());
 
     let done = install(&place.site(), &ALL, true, None).unwrap();
-    assert_eq!(state_of(&done, Harness::Claude), SetupState::Installed);
-    assert_eq!(state_of(&done, Harness::Pi), SetupState::Modified);
+    assert_eq!(state_of(&done, alone()), SetupState::Installed);
+    assert_eq!(state_of(&done, extended), SetupState::Modified);
     let mut now = files(tmp.path());
     now.retain(|(path, _)| !path.starts_with(&place.state));
     assert_eq!(now, written, "all of it was there already");
 
-    fs::write(
-        &extension,
-        "// installed by zookeepr\n// ZOOKEEPR_INTEGRATION=pi\n// old\n",
-    )
-    .unwrap();
+    fs::write(&extension, earlier(extended)).unwrap();
     fs::write(&claude, seal("<!-- zookeepr:managed v1 -->\nold\n")).unwrap();
     start(&place, &ALL);
-    assert_eq!(fs::read_to_string(&extension).unwrap(), ext::text(Harness::Pi));
+    assert_eq!(fs::read_to_string(&extension).unwrap(), ext::text(&extended.mark()));
     assert_eq!(fs::read_to_string(&claude).unwrap(), stub());
     assert_eq!(fs::read_to_string(&agents).unwrap(), EDITED);
 }
@@ -588,8 +632,124 @@ fn a_complete_setup_without_a_record_follows_the_build_once_agreed() {
 fn a_harness_that_is_not_here_is_refused() {
     let tmp = Scratch::new("setup-absent");
     let place = place(tmp.path(), "one");
-    let refused = install(&place.site(), &[Harness::Pi], true, Some(&[Harness::Codex])).unwrap_err();
+    let refused = install(&place.site(), &[two()], true, Some(&[one()])).unwrap_err();
     assert_eq!(refused.code, ErrorCode::HarnessNotFound);
-    assert!(refused.message.contains("Codex"), "{refused:?}");
+    assert!(refused.message.contains(one().name()), "{refused:?}");
     assert_eq!(files(tmp.path()), []);
+}
+
+/// The hook and the skill of a harness that was set up before zookeepr stopped supporting it, and its hook's file.
+fn set_up_before(place: &Place) -> PathBuf {
+    let gone = Harness::Test;
+    let site = place.site();
+    site.install_hooks(&[gone]);
+    skill::run(SkillOp::Install(Some(gone.spec().skill)), &site.skills).unwrap();
+    site.change(|record| record.install(&[gone], &[gone])).unwrap();
+    hooks::held(&site.roots, &gone.mark()).expect("its hook")
+}
+
+/// The start takes the hook of a harness that is no longer supported out by itself and says so; what the user chose stays
+/// for the release before, and the rest goes with a Remove.
+#[test]
+fn a_retired_harness_loses_its_hook_at_the_start_and_the_rest_by_a_remove() {
+    let tmp = Scratch::new("setup-retired");
+    let place = place(tmp.path(), "one");
+    let gone = Harness::Test.mark();
+    let hook = set_up_before(&place);
+    install(&place.site(), &[alone()], true, None).unwrap();
+    let chosen = fs::read_to_string(place.file()).unwrap();
+    let row = |status: &SetupStatus| status.harnesses.iter().find(|row| row.harness == gone.key).cloned();
+    let before = row(&status(&place.site(), &ALL, true)).expect("a row");
+    assert_eq!(before.paths, [hook.to_string_lossy()]);
+
+    for _ in 0..2 {
+        start(&place, &ALL);
+        assert!(!hook.exists());
+        assert_eq!(fs::read_to_string(place.file()).unwrap(), chosen);
+    }
+    let now = status(&place.site(), &ALL, true);
+    assert_eq!(state_of(&now, alone()), SetupState::Installed);
+    let left = row(&now).expect("a row");
+    assert_eq!((left.action, left.offer), (Some(SetupAction::Remove), false));
+    let note = "zookeepr no longer supports Test Harness. It took its session hook out; the skill is still there.";
+    assert_eq!(left.note.as_deref(), Some(note));
+    // A Set up all is none of its business.
+    let all = install(&place.site(), &ALL, true, None).unwrap();
+    assert_eq!(row(&all).expect("a row").outcome, None);
+    for harness in ALL.iter().filter(|harness| harness.spec().skill == gone.skill) {
+        remove(&place.site(), &ALL, true, *harness).unwrap();
+    }
+
+    let skill = place.site().skills.agents.join("SKILL.md");
+    assert!(skill.is_file(), "it is the last one that has it");
+    let after = super::remove(&place.site(), &ALL, true, &gone).unwrap();
+    assert_eq!(row(&after), None);
+    assert!(!skill.exists());
+    assert_eq!(state_of(&after, alone()), SetupState::Installed);
+}
+
+/// What cannot be taken out is told, and a hook another instance keeps stays.
+#[test]
+fn a_retired_harness_says_what_is_still_there() {
+    let gone = Harness::Test.mark();
+    let left = |hook: bool, kept, skill| Left {
+        harness: gone,
+        hook: hook.then(|| PathBuf::from("/f")),
+        kept,
+        skill,
+    };
+    let chosen = Record {
+        harnesses: [(gone.key.to_owned(), true)].into(),
+        ..Record::default()
+    };
+    let told = |record: &Record, left, failed: &[(&'static str, String)]| {
+        let row = super::super::left_rows(record, &[left], failed).pop()?;
+        let note = row.note?;
+        Some((
+            row.state,
+            note.strip_prefix("zookeepr no longer supports Test Harness. ")?
+                .to_owned(),
+        ))
+    };
+    let said = |state, rest: &str| Some((state, rest.to_owned()));
+    assert_eq!(
+        told(&chosen, left(true, false, true), &[]),
+        said(SetupState::Installed, "Its session hook is still there.")
+    );
+    assert_eq!(
+        told(&chosen, left(true, true, false), &[]),
+        said(
+            SetupState::NotInstalled,
+            "Another zookeepr on this system still uses it."
+        )
+    );
+    assert_eq!(
+        told(&chosen, left(false, false, false), &[]),
+        said(SetupState::NotInstalled, "It took its session hook out.")
+    );
+    // The user chose nothing for it here: a hook of ours is told, one of another instance is not.
+    let none = Record::default();
+    assert!(told(&none, left(true, false, false), &[]).is_some());
+    assert_eq!(told(&none, left(true, true, false), &[]), None);
+    assert_eq!(told(&none, left(false, false, true), &[]), None);
+    let failed = [(gone.key, "x is read-only".to_owned())];
+    assert_eq!(
+        told(&none, left(false, false, false), &failed),
+        said(SetupState::Failed, "x is read-only")
+    );
+}
+
+/// The uninstall, and a switch to no hooks, find the hook of a harness that is no longer supported.
+#[test]
+fn the_uninstall_takes_a_retired_harness_out() {
+    let tmp = Scratch::new("setup-retired-uninstall");
+    let place = place(tmp.path(), "one");
+    let hook = set_up_before(&place);
+    follow(&place, || place.site(), || ALL.to_vec(), false);
+    assert!(!hook.exists());
+    set_up_before(&place);
+    let (text, code) = remove_all(&place.site());
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("removed the Test Harness session hook from"), "{text}");
+    assert!(!hook.exists() && !place.site().skills.agents.exists());
 }

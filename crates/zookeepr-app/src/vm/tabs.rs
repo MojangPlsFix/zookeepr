@@ -63,19 +63,6 @@ pub const CAPTION_NAMES: [&str; 3] = ["Minimize", "Maximize", "Close"];
 /// `copy.palette_rename_tab_path`: the palette step of `tab.rename` (AC-TABS-23).
 pub const RENAME_TAB_PATH: &str = "Rename tab ›";
 
-/// What a tab runs: its icon, its fallback name and its new-tab chooser entry ([`harness`] has how each shows).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Harness {
-    Shell,
-    Claude,
-    Codex,
-    Omp,
-    Pi,
-    OpenCode,
-    /// A harness the app has no presentation of, by its key.
-    Other(&'static str),
-}
-
 /// The agent state a tab's status glyph shows (D27, R10). A tab without an agent has none (AC-TABS-12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabStatus {
@@ -265,6 +252,8 @@ mod layout;
 #[path = "tabs/pending.rs"]
 mod pending;
 pub use edges::{Edge, Edges, Lined, MORE_GAP, MORE_PADDING_X, More, more_label, more_text, more_width};
+pub(crate) use harness::agents;
+pub use harness::{ACTIONS, AGENTS, Harness, KEYS, TITLES, around};
 pub use layout::{Files, LayoutInput, StripButton, StripLayout, StripPage};
 pub use pending::{PENDING_PREFIX, PendingTab, PendingTabs};
 

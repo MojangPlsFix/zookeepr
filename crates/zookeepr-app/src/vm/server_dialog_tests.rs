@@ -3,7 +3,7 @@ use crate::vm::server::{Destination, Server};
 use zookeepr_proto::model::ServerKey;
 
 fn dialog(address: &str) -> ServerDialog {
-    let mut dialog = ServerDialog::add(false);
+    let mut dialog = ServerDialog::add();
     let hosts = ["build", "web-1", "web-2", "db", "mail", "old", "web-3"];
     dialog.set_hosts(hosts.map(str::to_owned).to_vec());
     dialog.set_address(address);
@@ -118,44 +118,10 @@ fn a_new_server_is_connected_in_front_of_the_user() {
     assert_eq!(d.handle(DialogKey::Enter), Outcome::Done);
 }
 
-/// AC-SSH-101: only the app for Windows offers to prepare a Windows PC, while nothing connects, and only on a click.
-#[test]
-fn a_windows_pc_is_prepared_only_when_asked() {
-    assert_eq!(dialog("x").setups(), []);
-    let mut d = ServerDialog::add(true);
-    d.set_address("me@pc");
-    let offered: Vec<Stop> = d.setups().iter().map(|(stop, _)| *stop).collect();
-    assert_eq!(offered, [Stop::SetupCopy, Stop::SetupHere]);
-    for stop in [
-        Stop::Name,
-        Stop::SetupCopy,
-        Stop::SetupHere,
-        Stop::Cancel,
-        Stop::Primary,
-    ] {
-        assert_eq!(d.handle(DialogKey::Next), Outcome::Stay);
-        assert_eq!(d.focus(), stop);
-    }
-    for (stop, outcome) in [
-        (Stop::SetupCopy, Outcome::SetupCopy),
-        (Stop::SetupHere, Outcome::SetupHere),
-    ] {
-        d.set_focus(stop);
-        assert_eq!(d.handle(DialogKey::Space), outcome);
-    }
-    d.refuse("No.".into(), true);
-    d.note("Copied.".into());
-    assert_eq!((d.error(), d.line(), d.address()), (None, "Copied.", "me@pc"));
-    d.set_address("me@pc2");
-    assert_eq!(d.line(), HINT);
-    d.progress("Checking…".into());
-    assert_eq!(d.setups(), []);
-}
-
 /// Every text the spec has for servers is the app's.
 #[test]
 fn the_texts_are_the_specs() {
-    use crate::vm::{distro_add, env_chooser, rail, server_remove, server_words as words, settings};
+    use crate::vm::{distro_add, env_chooser, rail, server_remove, server_words as words, set_up, settings};
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ui/ui-spec.toml");
     let spec: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
     let copy = |key: &str| spec["copy"][key].clone();
@@ -163,7 +129,15 @@ fn the_texts_are_the_specs() {
     assert_eq!(copy("server_title"), ADD_TITLE.into());
     assert_eq!(distro_add::tooltip(false), ADD_TITLE);
     assert_eq!(copy("tooltip_add_env"), distro_add::tooltip(true).into());
-    assert_eq!(copy("distro_add_note"), distro_add::NOTE.into());
+    assert_eq!(copy("set_up_title"), list(&set_up::TITLE));
+    assert_eq!(copy("set_up_action"), set_up::SET_UP.into());
+    assert_eq!(copy("set_up_does"), list(&set_up::DOES));
+    assert_eq!(copy("set_up_starts"), set_up::STARTS.into());
+    assert_eq!(copy("set_up_wanted"), set_up::WANTED.into());
+    assert_eq!(copy("set_up_running"), set_up::SETTING_UP.into());
+    assert_eq!(copy("pc_this"), list(&settings::PC[0]));
+    assert_eq!(copy("pc_other"), list(&settings::PC[1]));
+    assert_eq!(copy("pc_told"), list(&settings::PC_TOLD));
     assert_eq!(copy("distro_add_server"), distro_add::SERVER_ROW.into());
     assert_eq!(copy("distro_states"), list(&distro_add::STATES));
     assert_eq!(copy("distro_stays"), distro_add::STAYS.into());
@@ -172,9 +146,6 @@ fn the_texts_are_the_specs() {
     assert_eq!(copy("server_fields"), list(&[ADDRESS, NAME]));
     assert_eq!(copy("server_address_placeholder"), ADDRESS_PLACEHOLDER.into());
     assert_eq!(copy("server_hint"), HINT.into());
-    assert_eq!(copy("server_puts"), PUTS.into());
-    assert_eq!(copy("server_setup"), list(&SETUP));
-    assert_eq!(copy("server_setup_told"), list(&SETUP_TOLD));
     assert_eq!(copy("server_buttons"), list(&[ADD, RETRY, OK]));
     let progress = [words::CHECKING, words::INSTALLING, words::STARTING];
     assert_eq!(copy("server_progress"), list(&progress));

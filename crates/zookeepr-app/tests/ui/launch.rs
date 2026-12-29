@@ -74,13 +74,7 @@ fn ac_tabs_25_a_chord_for_a_program_off_path_opens_the_chooser() {
             for listed in ["tab.new_shell", "agent.next_blocked"] {
                 assert!(rows.iter().any(|r| r == listed), "{listed} is listed: {rows:?}");
             }
-            for hidden in [
-                "tab.new_claude",
-                "tab.new_codex",
-                "tab.new_omp",
-                "tab.new_pi",
-                "tab.new_opencode",
-            ] {
+            for hidden in zookeepr_app::vm::tabs::ACTIONS {
                 assert!(!rows.iter().any(|r| r == hidden), "{hidden} is hidden: {rows:?}");
             }
         },
