@@ -15,6 +15,7 @@ use crate::splitter;
 
 mod asks;
 mod boxes;
+mod diagrams;
 mod front;
 mod hands;
 pub(crate) mod live;
@@ -139,6 +140,11 @@ fn ac_files_61_golden_s_table() {
 #[test]
 fn ac_files_64_golden_s_log() {
     golden("ac_files_64_golden_s_log", "AC-FILES-64", "s-log");
+}
+
+#[test]
+fn ac_files_83_golden_s_diagrams() {
+    golden("ac_files_83_golden_s_diagrams", "AC-FILES-83", "s-diagrams");
 }
 
 #[test]

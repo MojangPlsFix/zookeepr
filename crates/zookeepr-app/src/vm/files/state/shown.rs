@@ -23,6 +23,8 @@ use crate::vm::table::view::TableView;
 pub enum Kind {
     Markdown,
     Svg,
+    /// Mermaid's.
+    Diagram,
     /// CSV and TSV.
     Table,
     /// A text with a terminal's colour codes, whatever it is called: the same page of lines, in those colours.
@@ -53,6 +55,7 @@ impl Kind {
         match name.rsplit_once('.') {
             Some((_, "md" | "markdown")) => Some(Kind::Markdown),
             Some((_, "svg")) => Some(Kind::Svg),
+            Some((_, "mmd" | "mermaid")) => Some(Kind::Diagram),
             Some((_, "csv" | "tsv")) => Some(Kind::Table),
             None if name == "readme" => doc.filter(|doc| reads_as_markdown(doc)).map(|_| Kind::Markdown),
             _ => None,
@@ -61,7 +64,7 @@ impl Kind {
 
     fn look(self) -> Look {
         match self {
-            Kind::Markdown => Look::Text,
+            Kind::Markdown | Kind::Diagram => Look::Text,
             Kind::Svg => Look::Drawing,
             Kind::Table => Look::Table,
             Kind::Log => Look::Code,
@@ -90,7 +93,7 @@ pub struct Shown {
     drawn: Option<(Arc<Doc>, Option<String>)>,
     /// What is being drawn.
     drawing: Option<Arc<Doc>>,
-    /// A Markdown file.
+    /// A Markdown file, or the one diagram of a file.
     pub text: View,
     /// A CSV or TSV file.
     pub table: TableView,

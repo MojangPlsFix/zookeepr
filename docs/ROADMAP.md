@@ -842,7 +842,7 @@ The rest of what was planned here ships in alpha 6 too (DECISIONS, 2026-12-25). 
 - [x] **Markdown and SVG rendered in the file page** (user, 2026-12-28), with a switch to the code.
 - [x] **PDF in the file page** (user, 2026-12-28): pages, scrolling, zoom; no text selection yet. See DECISIONS "PDF in the file page, and a bigger app".
   Open: the bench record of its frame times (AC-FILES-72), the size of both apps with it, and which test leaves `zk-test-block` processes behind.
-- [ ] **Diagrams in Markdown** (user, 2026-12-28), drawn by `merman` in our colours: DECISIONS "Diagrams in Markdown". With it the Markdown page gets closer to the
+- [x] **Diagrams in Markdown** (user, 2026-12-28), drawn by `merman` in our colours: DECISIONS "Diagrams in Markdown". With it the Markdown page gets closer to the
   app's look: text 13 on 20, headings 18, 16, 14 and 13 in weight 500, less space; he sees before and after.
 - [x] **More kinds of files** (user, 2026-12-28, "small and easy things sure gifs too"), after Markdown:
   - Changed pictures in Changes, old beside new; until now a line says `Binary file`.

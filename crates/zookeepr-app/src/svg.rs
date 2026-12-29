@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use resvg::tiny_skia::{Pixmap, Transform};
-use resvg::usvg::fontdb::{Database, Source};
+use resvg::usvg::fontdb::{Database, Family, Query, Source, Weight};
 use resvg::usvg::{self, FontFamily, FontResolver, ImageHrefResolver, Options, Tree, roxmltree};
 
 use crate::font_files::{FontFile, MONO_FAMILY, UI_FAMILY};
@@ -22,10 +22,20 @@ const PIXELS_MAX: f32 = 16_000_000.0;
 /// A colour with less contrast than that is lost on the page (WCAG asks 3 of a graphic).
 const CONTRAST: f32 = 2.2;
 
+/// What the text to be drawn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Art {
+    Svg,
+    /// Mermaid's ([`crate::diagram`]).
+    Diagram,
+}
+
 /// How large it is to be drawn: device pixels for one of its own, and the most of them each way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fit {
     pub scale: f32,
+    /// It is made no smaller than this part of its size to be as narrow as `width`.
+    pub least: f32,
     pub width: u32,
     pub height: u32,
 }
@@ -83,6 +93,25 @@ fn with_system(fonts: &mut Arc<Database>) {
     }
 }
 
+/// Whatever font a diagram names, it is drawn in the one its boxes were measured with.
+fn own_only() -> FontResolver<'static> {
+    let all = resolver();
+    FontResolver {
+        select_font: Box::new(|font, fonts| {
+            let is_mono = font.families().iter().any(|family| match family {
+                FontFamily::Named(name) => crate::diagram::is_mono(name),
+                family => matches!(family, FontFamily::Monospace),
+            });
+            fonts.query(&Query {
+                families: &[Family::Name(if is_mono { MONO_FAMILY } else { UI_FAMILY })],
+                weight: Weight(font.weight()),
+                ..Query::default()
+            })
+        }),
+        ..all
+    }
+}
+
 fn resolver() -> FontResolver<'static> {
     let (select, fall_back) = (
         FontResolver::default_font_selector(),
@@ -109,11 +138,27 @@ fn resolver() -> FontResolver<'static> {
 }
 
 /// Draws `text` to `fit`, or says in a line why not.
-pub fn draw(text: &str, fit: &Fit) -> Result<Drawing, String> {
-    draw_with(text, fit, embedded())
+pub fn draw(art: Art, text: &str, fit: &Fit) -> Result<Drawing, String> {
+    match art {
+        Art::Svg => draw_with(art, text, fit, embedded()),
+        Art::Diagram => draw_with(art, &crate::diagram::svg(text)?, fit, embedded()),
+    }
 }
 
-fn draw_with(text: &str, fit: &Fit, images: ImageHrefResolver<'_>) -> Result<Drawing, String> {
+fn options(art: Art, images: ImageHrefResolver<'_>) -> Options<'_> {
+    Options {
+        image_href_resolver: images,
+        font_resolver: match art {
+            Art::Svg => resolver(),
+            Art::Diagram => own_only(),
+        },
+        font_family: UI_FAMILY.to_owned(),
+        fontdb: fonts(),
+        ..Options::default()
+    }
+}
+
+fn draw_with(art: Art, text: &str, fit: &Fit, images: ImageHrefResolver<'_>) -> Result<Drawing, String> {
     if text.len() > TEXT_MAX {
         return Err("it is too large to be drawn".to_owned());
     }
@@ -127,25 +172,23 @@ fn draw_with(text: &str, fit: &Fit, images: ImageHrefResolver<'_>) -> Result<Dra
         err => format!("it is no valid SVG, {err}"),
     };
     let document = roxmltree::Document::parse_with_options(text, parsing).map_err(broken)?;
-    let options = Options {
-        image_href_resolver: images,
-        font_resolver: resolver(),
-        font_family: UI_FAMILY.to_owned(),
-        fontdb: fonts(),
-        ..Options::default()
-    };
+    let options = options(art, images);
     let tree = Tree::from_xmltree(&document, &options).map_err(|err| match err {
         usvg::Error::InvalidSize => "it has no size".to_owned(),
         usvg::Error::ElementsLimitReached => "it has too many parts to be drawn".to_owned(),
         err => format!("it is no valid SVG, {err}"),
     })?;
     let drawn = tree.size();
-    let size = own_size(&document, (drawn.width(), drawn.height()));
+    let size = match art {
+        Art::Svg => own_size(&document, (drawn.width(), drawn.height())),
+        Art::Diagram => (drawn.width(), drawn.height()),
+    };
     let (width, height) = pixels(size, fit);
     let mut pixmap = Pixmap::new(width, height).ok_or("it is too large to be drawn")?;
     let transform = Transform::from_scale(width as f32 / drawn.width(), height as f32 / drawn.height());
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    let ground = lost(pixmap.data());
+    // A diagram is made for a black page.
+    let ground = art == Art::Svg && lost(pixmap.data());
     let mut pixels = pixmap.take();
     pixels.as_chunks_mut::<4>().0.iter_mut().for_each(straight);
     Ok(Drawing {
@@ -179,7 +222,7 @@ fn own_size(document: &roxmltree::Document<'_>, (width, height): (f32, f32)) -> 
 fn pixels((width, height): (f32, f32), fit: &Fit) -> (u32, u32) {
     let scale = fit
         .scale
-        .min(fit.width as f32 / width)
+        .min((fit.width as f32 / width).max(fit.scale * fit.least))
         .min(fit.height as f32 / height)
         .min((PIXELS_MAX / (width * height)).sqrt());
     let side = |length: f32| (length * scale).round().max(1.0) as u32;
@@ -232,8 +275,13 @@ mod tests {
 
     use super::*;
 
+    fn draw(text: &str, fit: &Fit) -> Result<Drawing, String> {
+        super::draw(Art::Svg, text, fit)
+    }
+
     const FIT: Fit = Fit {
         scale: 1.0,
+        least: 0.0,
         width: 2_000,
         height: 2_000,
     };
@@ -279,7 +327,7 @@ mod tests {
         ] {
             let text = svg(size, &inside);
             assert_eq!(middle(&draw(&text, &FIT).expect("drawn"))[3], 0, "{name}");
-            let leaks = draw_with(&text, &FIT, ImageHrefResolver::default()).expect("drawn");
+            let leaks = draw_with(Art::Svg, &text, &FIT, ImageHrefResolver::default()).expect("drawn");
             // `usvg` itself refuses the last two and knows no addresses.
             assert_eq!(
                 middle(&leaks) == [0, 0, 255, 255],
@@ -338,6 +386,8 @@ mod tests {
         assert_eq!(of(Fit { scale: 1.5, ..FIT }), (size, 60, 30));
         let narrow = Fit { width: 30, ..FIT };
         assert_eq!(of(Fit { scale: 2.0, ..narrow }), (size, 30, 15));
+        let least = Fit { least: 0.9, ..narrow };
+        assert_eq!(of(least), (size, 36, 18), "no smaller than that");
         // The largest there is, and one nobody could draw whole.
         let huge = draw(
             &svg(r#"width="1e6" height="1e6""#, rect),
@@ -394,6 +444,103 @@ mod tests {
                 .count()
                 > 100
         );
+    }
+
+    /// Every text of a diagram with the smallest box around its middle.
+    fn labels(diagram: &str) -> Vec<(String, usvg::Rect, Option<usvg::Rect>)> {
+        fn walk(group: &usvg::Group, texts: &mut Vec<(String, usvg::Rect)>, boxes: &mut Vec<usvg::Rect>) {
+            for node in group.children() {
+                let bounds = node.abs_bounding_box();
+                match node {
+                    usvg::Node::Group(group) => walk(group, texts, boxes),
+                    usvg::Node::Text(text) => {
+                        let words = text.chunks().iter().map(|chunk| chunk.text()).collect();
+                        texts.push((words, bounds));
+                    }
+                    // Not the page itself, and no line.
+                    usvg::Node::Path(path) if path.fill().is_some() && bounds.height() > 8.0 => boxes.push(bounds),
+                    _ => {}
+                }
+            }
+        }
+        let text = crate::diagram::svg(diagram).expect("a diagram");
+        let tree = Tree::from_str(&text, &options(Art::Diagram, embedded())).expect("an SVG");
+        let (mut texts, mut boxes) = (Vec::new(), Vec::new());
+        walk(tree.root(), &mut texts, &mut boxes);
+        let around = |text: usvg::Rect| {
+            let (x, y) = (text.x() + text.width() / 2.0, text.y() + text.height() / 2.0);
+            let inside = |of: &&usvg::Rect| of.left() < x && x < of.right() && of.top() < y && y < of.bottom();
+            let size = |of: &usvg::Rect| of.width() * of.height();
+            let found = boxes.iter().filter(inside).min_by(|a, b| size(a).total_cmp(&size(b)));
+            found.copied()
+        };
+        texts
+            .into_iter()
+            .map(|(words, bounds)| (words, bounds, around(bounds)))
+            .collect()
+    }
+
+    /// AC-FILES-78: the engine's own guess of a width is too small for Geist, and the note stood out of its box.
+    #[test]
+    fn the_labels_of_a_diagram_are_in_their_boxes() {
+        let long = "WWW live window 1 MiB. More than 4 MiB behind: the backlog is dropped, MMM";
+        for (diagram, label) in [
+            (format!("sequenceDiagram\n  A->>B: x\n  Note over A,B: {long}\n"), long),
+            (
+                "flowchart LR\n  A[WWWWWWWWWWMMMMM] --> B[b]\n".to_owned(),
+                "WWWWWWWWWWMMMMM",
+            ),
+            (
+                "flowchart LR\n  A[WWWWWW] --> B[b]\n  style A font-family:Impact,font-weight:bold\n".to_owned(),
+                "WWWWWW",
+            ),
+            (
+                "stateDiagram-v2\n  WWWWWWWWWWMMMMM --> B\n".to_owned(),
+                "WWWWWWWWWWMMMMM",
+            ),
+            (
+                "classDiagram\n  class Animal {\n    +String WWWWWWWWWWWWWWWW\n  }\n".to_owned(),
+                "+String WWWWWWWWWWWWWWWW",
+            ),
+            (
+                "erDiagram\n  CUSTOMER {\n    string WWWWWWWWWWWWWWWW\n  }\n".to_owned(),
+                "WWWWWWWWWWWWWWWW",
+            ),
+        ] {
+            let all = labels(&diagram);
+            let (_, text, around) = all
+                .iter()
+                .find(|(words, ..)| words.contains(label))
+                .unwrap_or_else(|| panic!("{label} is not in one piece: {all:?}"));
+            let around = around.expect("a box");
+            assert!(
+                around.left() <= text.left() && text.right() <= around.right(),
+                "{diagram}: {text:?} in {around:?}"
+            );
+        }
+    }
+
+    /// AC-FILES-80: what a diagram says of its colours, fonts and limits is not asked, what it gives a part of its own is.
+    #[test]
+    fn a_diagram_is_in_our_colours_but_for_its_own_parts() {
+        let fit = Fit { scale: 1.0, ..FIT };
+        let plain = "flowchart LR\n  A[one two] --> B[three]\n";
+        let ours = super::draw(Art::Diagram, plain, &fit).expect("drawn");
+        assert!(!ours.ground, "it is made for a black page");
+        for init in [
+            r##"%%{init: {"theme":"default"}}%%"##,
+            r##"%%{init: {"theme":"base","themeVariables":{"primaryColor":"#ff0000","fontFamily":"Impact"}}}%%"##,
+            r##"%%{init: {"themeCSS":"* { font-family: Impact; fill: red } @import url(http://127.0.0.1/x.css);"}}%%"##,
+            r##"%%{init: {"securityLevel":"loose","maxTextSize":99999999,"maxEdges":99999999}}%%"##,
+        ] {
+            let drawn = super::draw(Art::Diagram, &format!("{init}\n{plain}"), &fit).expect(init);
+            assert!(drawn == ours, "{init} changed it");
+        }
+        let clicks = format!("{plain}  click A href \"https://a.example\" \"tip\"\n  click B call run()\n");
+        assert!(super::draw(Art::Diagram, &clicks, &fit).expect("drawn") == ours);
+        let green = |drawing: &Drawing| drawing.pixels.as_chunks::<4>().0.contains(&[0, 255, 0, 255]);
+        let own = super::draw(Art::Diagram, &format!("{plain}  style A fill:#00ff00\n"), &fit).expect("drawn");
+        assert!(green(&own) && !green(&ours));
     }
 
     #[test]

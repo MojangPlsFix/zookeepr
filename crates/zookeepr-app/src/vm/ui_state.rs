@@ -410,6 +410,11 @@ impl Document for UiState {
                 // snapshots to tell (`distro_list::used_before`).
                 apply: Ok,
             },
+            Migration {
+                from: 6,
+                // Version 6 had no diagrams to keep as code.
+                apply: Ok,
+            },
         ],
     };
 

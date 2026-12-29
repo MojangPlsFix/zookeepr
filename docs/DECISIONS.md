@@ -3462,6 +3462,28 @@ github" was scary) and takes the size for it ("ok if they are not that fast or n
 - **In zookeepr's colours**, its fonts, hairlines and corners, on black; a colour that the file names stays.
 - **New budgets:** the Linux app 62 MB (was 48), the Windows app 54 (was 38). He was told 60 and 51 as an estimate.
 
+How it was built (agent, 2026-12-29):
+
+- **`merman` 0.13.1, not 0.14.0**, which was three days old: nothing younger than 7 days is taken ("Dependencies before every release"). It draws every valid diagram
+  of the trial. Without its feature `native-compact`, which changes no byte of them and is 1 MB; without `layout-shoal` 12 of 17 fail.
+- **The words are measured with the app's own fonts** (`diagram.rs`). The engine guesses, too narrow for Geist: a note stood out of its box.
+- **A diagram wider than the text** is made smaller down to 75 %, where its words can still be read, and scrolled to the side from there, as wide code is. Not a
+  click that shows it large: ours are up to 4,700 px wide, so it would have to be scrolled there too.
+- **What is wrong is said below the code**, with the line within the block. The last good drawing stays with that line under it, also when nobody is writing any
+  more: no timer guesses when an agent is done. Opened anew, it is the code.
+- **`init` changes nothing** but what the engine needs to read the text: the theme, the letters and the limits are ours. `style` and `classDef` keep their colours.
+- **A `.mmd` file is a page with that one diagram**, not a picture fitted to the window as an SVG is: a wide one was too small to be read.
+- **`ui.json` is version 7**, for diagrams among the kinds shown as code.
+
+## Markdown closer to the app (user, 2026-12-28)
+
+"same for markdown rendering itself btw if it is possible to behave more like our style". It was as large as on GitHub, beside an app of 13 px.
+
+- **Text 13 on lines of 20** (was 14 on 22), headings 18, 16, 14 and three times 13 (were 24, 20, 17, 15, 14, 14) in weight 500, 24 above them (was 32). The other
+  gaps went along: 12 between paragraphs, 8 below a heading, 20 for a list. A line is 680 px at most (was 720), which are as many letters as before.
+- **Bold text and the heads of tables are 500 too** (were 600), or they would be louder than the headings: 600 is for matched characters and dialog titles alone (R0).
+- Levels 4 and 5 look the same and level 6 is `muted`; their size is that of the text, so the space above and `fg_strong` tell them from it.
+
 ## Not started at login (user, 2026-12-29)
 
 "start at login is auto enabled? please don't". `app.start_at_login` is off by default; amends D12. Up to alpha 7 the app registered itself with nobody asked.

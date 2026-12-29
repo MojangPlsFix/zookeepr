@@ -57,6 +57,9 @@ fn a_file_is_of_a_kind_by_its_name() {
         assert_eq!(kind(path, ""), Some(Kind::Markdown), "{path}");
     }
     assert_eq!(kind("a/b.SVG", ""), Some(Kind::Svg));
+    for path in ["a.mmd", "b/a.Mermaid"] {
+        assert_eq!(kind(path, ""), Some(Kind::Diagram), "{path}");
+    }
     for path in ["md", "a.mdx", "a.rs", "svg", "a.md.bak", ".md.d/x"] {
         assert_eq!(kind(path, "# A"), None, "{path}");
     }

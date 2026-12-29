@@ -13,6 +13,8 @@
 pub mod apart;
 pub mod applog;
 pub mod conn;
+#[cfg(feature = "gui")]
+pub mod diagram;
 pub mod dozen;
 #[cfg(feature = "test-hooks")]
 pub mod e2e_control;
