@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use serde_json::Value;
-use zookeepr_testkit::instance::remove_tree;
+use zookeepr_testkit::remove::remove_tree;
 use zookeepr_testkit::{Instance, PATIENCE, procs, wait_for};
 
 /// How many agents of each kind run.

@@ -103,7 +103,7 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
             use zookeepr_proto::handshake::Persistence;
             let welcome = welcome_with(Persistence::Durable, false, &["claude", "codex", "omp"]);
             let bytes = crate::resume::script_in_project(&welcome, vec![shell(1)]);
-            let (mut app, log) = open("s-new-tab-chooser", "launch", &bytes, "t_00000001");
+            let (log, mut app) = open("s-new-tab-chooser", "launch", &bytes, "t_00000001");
             in_project(&mut app);
             let spawned =
                 |log: &std::path::Path, harness: &str| sent(log).matches(&format!(r#""harness":"{harness}""#)).count();
@@ -174,7 +174,6 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
             }
             assert!(!rows.iter().any(|r| r == "tab.new_pi"), "Pi is hidden: {rows:?}");
             app.kill_bridge_trees();
-            let _ = std::fs::remove_file(&log);
         },
     );
 }
@@ -194,7 +193,7 @@ fn ac_pal_24_chooser_and_search_are_palette_steps() {
             use zookeepr_proto::handshake::Persistence;
             let welcome = welcome_with(Persistence::Durable, false, &["claude"]);
             let bytes = crate::resume::script_in_project(&welcome, vec![shell(1)]);
-            let (mut app, log) = open("s-new-tab-chooser", "steps", &bytes, "t_00000001");
+            let (_log, mut app) = open("s-new-tab-chooser", "steps", &bytes, "t_00000001");
             in_project(&mut app);
             app.driver.keys("ctrl-shift-t");
             assert_eq!(palette(&mut app).map(|(mode, _)| mode), Some(Mode::NewTab));
@@ -205,7 +204,6 @@ fn ac_pal_24_chooser_and_search_are_palette_steps() {
             app.driver.keys("escape");
             assert_eq!(palette(&mut app), None);
             app.kill_bridge_trees();
-            let _ = std::fs::remove_file(&log);
         },
     );
 }

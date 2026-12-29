@@ -342,8 +342,7 @@ fn ac_state_14_resume_all_sends_core_resume_all() {
         "s-safe-mode",
         "interact",
         || {
-            let log = std::env::temp_dir().join(format!("zk-safe-mode-{}.frames", std::process::id()));
-            let _ = std::fs::remove_file(&log);
+            let log = crate::resume::frames("safe-mode");
             let mut app = banner_app_on(
                 "s-safe-mode",
                 fake_bridge_logging(&safe_mode_welcome(), Some(&log)),
@@ -353,14 +352,13 @@ fn ac_state_14_resume_all_sends_core_resume_all() {
             assert_eq!(banner.text(), "Core crashed repeatedly.");
             assert_eq!(banner.actions(), ["Resume all"]);
             app.driver.capture();
-            let sent = |text: &str| std::fs::read(&log).is_ok_and(|b| String::from_utf8_lossy(&b).contains(text));
+            let sent = |text: &str| std::fs::read(&*log).is_ok_and(|b| String::from_utf8_lossy(&b).contains(text));
             assert!(!sent("core.resume_all"), "nothing is sent before the click");
             app.driver.click("term.banner.action:Resume all");
             if cfg!(unix) {
                 app.wait("core.resume_all", |_| sent("core.resume_all"));
             }
             app.kill_bridge_trees();
-            let _ = std::fs::remove_file(&log);
         },
     );
 }

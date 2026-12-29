@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use zookeepr_testkit::instance::remove_tree;
+use zookeepr_testkit::remove::remove_tree;
 use zookeepr_testkit::{Instance, PATIENCE, procs, wait_for};
 
 #[track_caller]

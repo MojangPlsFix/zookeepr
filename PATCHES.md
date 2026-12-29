@@ -66,7 +66,7 @@ Compared with Zed PR #67766, this patch parks after 1 tick without demand instea
 | | |
 |---|---|
 | Upstream | `gpui_platform_windows` 0.3.0 (crates.io, checksum `95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700`), a dependency of the pinned `gpui_platform =0.3.0` |
-| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+705 / −87 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; six independent fixes, below) |
+| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+705 / −87 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; seven independent fixes, below) |
 | Upstream | No released fix for any of the six. (1) Same design as https://github.com/zed-industries/zed/pull/66796 (closed unmerged as a stale draft) and https://github.com/zed-industries/zed/pull/63182 (closed; "internal plans to refactor this"). (3) Same fix as https://github.com/zed-industries/zed/pull/66177 (open) and https://github.com/zed-industries/zed/pull/67787 (closed unmerged). (2) and (4) No upstream equivalent found. (5) None either: `zed-industries/gpui` main (checked 2026-12-18) still keys `DrawGlyphRun`'s faces by address; its #729 fixes the italic/oblique swap in `font_style_from_dwrite`, one cause of the lossy round trip below. (6) Port of `zed-industries/gpui` #729 (commit `5dbca35046`, unreleased) |
 
 Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
@@ -168,7 +168,15 @@ The app hits both whenever bold or italic text falls back to another family, for
 
 **Effect.** The UI suite on Windows, with every kit reused: 600 passed, 0 failed. Other runs failed 3–14 text-dump tests in any build, af60751 included, depending on test order. The cause was the harness, not DirectWrite: two descriptors for one face (`Geist` and GPUI's default `.SystemUIFont`) share its glyph runs' id, and the text recorder took runs named by the `.SystemUIFont` id for fallback glyphs. The recorder now resolves `.SystemUIFont` to the kit's UI family; the suite then passed 3 runs in a row on Windows.
 
-**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), or upstream #729 (6), and D25's exact pin moves to it.
+### 7. Runs of one font are as wide as one run (`direct_write.rs`)
+
+**Why.** Every second run is laid out a hair larger (`next_up`) to keep ligatures from joining runs. `↑2 ↓1` in three coloured runs was 36.000004 px wide, in one run 36.0. GPUI rounds a text's width up, so the coloured one took 37 px, and the counters of a tree row stood one pixel off at 125 %.
+
+**Diff.** `layout_line_without_separators` rounds the width to 1/1024 px.
+
+**Effect.** `ac_a11y_10_the_layout_scales_proportionally_at_125` passes on Windows; the UI suite there: 1120 passed, 0 failed.
+
+**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), upstream #729 (6), or runs kept apart without a larger size (7), and D25's exact pin moves to it.
 
 ## gpui_platform_linux 0.3.0 and gpui_platform_windows 0.3.0: key equivalents for non-US layouts (M1.U11)
 

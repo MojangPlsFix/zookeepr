@@ -178,6 +178,18 @@ fn seen(token: &str) -> Vec<Seen> {
         .collect()
 }
 
+/// A provider and the folder its login lies in, which goes with it.
+struct Login<P> {
+    of: P,
+    dir: PathBuf,
+}
+
+impl<P> Drop for Login<P> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 fn scratch(name: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
@@ -194,9 +206,9 @@ fn transport(timeout: Duration) -> Arc<dyn Transport> {
     Arc::new(UreqTransport::trusting(&[CA], timeout))
 }
 
-fn fetch(provider: &dyn UsageProvider) -> Result<Reading, FetchError> {
+fn fetch<P: UsageProvider>(login: &Login<P>) -> Result<Reading, FetchError> {
     let switches = UsageSwitches::default();
-    provider.fetch(&FetchCtx {
+    login.of.fetch(&FetchCtx {
         env: &EnvId::Native,
         now_ms: 1_765_612_300_000,
         switches: &switches,
@@ -205,17 +217,18 @@ fn fetch(provider: &dyn UsageProvider) -> Result<Reading, FetchError> {
 }
 
 /// Claude with `token` as its OAuth access token, over the test transport.
-fn claude(token: &str, timeout: Duration) -> Claude {
+fn claude(token: &str, timeout: Duration) -> Login<Claude> {
     let dir = scratch("claude");
     let creds = json!({"claudeAiOauth": {"accessToken": token, "refreshToken": "r", "expiresAt": FAR_S * 1000,
                                          "subscriptionType": "max"}});
     std::fs::write(dir.join(".credentials.json"), creds.to_string()).unwrap();
-    Claude::new(
+    let of = Claude::new(
         dir.clone(),
         dir.join(".claude.json"),
         Arc::new(StdFs),
         transport(timeout),
-    )
+    );
+    Login { of, dir }
 }
 
 fn b64url(bytes: &[u8]) -> String {
@@ -234,7 +247,7 @@ fn b64url(bytes: &[u8]) -> String {
 }
 
 /// Codex with a ChatGPT login whose access token is returned.
-fn codex() -> (Codex, String) {
+fn codex() -> (Login<Codex>, String) {
     let dir = scratch("codex");
     let claims = json!({"exp": FAR_S}).to_string();
     let token = format!(
@@ -245,10 +258,13 @@ fn codex() -> (Codex, String) {
     );
     let auth = json!({"auth_mode": "chatgpt", "tokens": {"access_token": token, "account_id": "acct-1"}});
     std::fs::write(dir.join("auth.json"), auth.to_string()).unwrap();
-    (
-        Codex::new(dir, Vec::new(), Arc::new(StdFs), transport(Duration::from_secs(10))),
-        token,
-    )
+    let of = Codex::new(
+        dir.clone(),
+        Vec::new(),
+        Arc::new(StdFs),
+        transport(Duration::from_secs(10)),
+    );
+    (Login { of, dir }, token)
 }
 
 #[test]

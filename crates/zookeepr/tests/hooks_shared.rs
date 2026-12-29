@@ -121,5 +121,5 @@ fn one_instances_opt_out_keeps_the_others_capture() {
     opt_out(&dev, &registry);
     assert!(!hooked(&settings), "the last opt-out left the hook");
     drop((alpha, dev));
-    zookeepr_testkit::instance::remove_tree(&shared);
+    zookeepr_testkit::remove::remove_tree(&shared);
 }

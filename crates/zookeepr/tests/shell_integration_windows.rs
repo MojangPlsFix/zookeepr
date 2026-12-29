@@ -44,7 +44,7 @@ impl Temp {
 
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        zookeepr_testkit::remove::remove_left(&self.0);
     }
 }
 
@@ -339,6 +339,11 @@ fn powershell_osc_133(shell: &Path, daemon_env: &[(&str, &str)]) {
         .unwrap_or_else(|| panic!("no D in {tokens:?}"));
     assert_ne!(code, "D0", "a failed command ends with its failure code: {tokens:?}");
     assert_in_order(&tokens, &["D3", "A", "B"]);
+    // A cmdlet has no code of its own, and not that of the program before it.
+    let tokens = marks(&rig.run("Get-Item C:\\no-such-file"));
+    assert_in_order(&tokens, &["C", "D1", "A", "B"]);
+    let tokens = marks(&rig.run("cmd /c exit 3"));
+    assert_in_order(&tokens, &["C", "D3", "A", "B"]);
 }
 
 /// AC-SHELL-04: pwsh 7.

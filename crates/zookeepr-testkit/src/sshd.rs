@@ -25,7 +25,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
-use crate::instance::{TMP_ROOTS, live, remove_tree, unique_base_in};
+use crate::instance::{TMP_ROOTS, live, unique_base_in};
+use crate::remove::remove_tree;
 use crate::{Must, PATIENCE, eventually, procs, sh_quote, workspace_target};
 
 /// What the client calls the server: the `<destination>` of `ssh`.
