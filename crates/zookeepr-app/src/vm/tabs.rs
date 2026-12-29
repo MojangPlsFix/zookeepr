@@ -9,9 +9,7 @@
 //! drag, a move or a rename sends are decided here. Order and title changes leave through [`TabRequests`] as
 //! `terminal.update {id, order}` and `terminal.update {id, title}`; the daemon owns the order (PLAN §Tab strip).
 
-use unicode_segmentation::UnicodeSegmentation;
-use zookeepr_proto::text::hidden;
-
+use crate::vm::command_sign::CommandSign;
 use crate::vm::rail::{Tone, Tooltip};
 
 // Metrics (`ui-spec [metrics.strip]`, `[metrics]`, `[limits]`; logical px at scale 1).
@@ -35,6 +33,8 @@ pub const COLLAPSED_LABEL_GAP: f32 = 4.0;
 pub const HARNESS_ICON: f32 = 14.0;
 /// Status glyph box (R10).
 pub const STATUS_GLYPH: f32 = 14.0;
+/// `metrics.strip.fresh_dot`: new output, in the middle of a tab's right padding.
+pub const FRESH_DOT: f32 = 5.0;
 /// Close `×`, `+` and caption glyphs (`metrics.icon_small`).
 pub const ICON_SMALL: f32 = 12.0;
 pub const HAIRLINE: f32 = 1.0;
@@ -125,6 +125,10 @@ pub struct TabInput {
     pub status: Option<TabStatus>,
     /// The agent's status message (`msg`), unsanitized; the glyph tooltip's second line (AC-STAT-16).
     pub msg: Option<String>,
+    /// How the shell's command goes, where no agent has a state.
+    pub command: Option<CommandSign>,
+    /// Something was printed since the user looked.
+    pub fresh: bool,
 }
 
 /// One new-tab chooser entry; `on_path = false` draws it `faint` (AC-TABS-21).
@@ -264,9 +268,13 @@ mod harness;
 mod layout;
 #[path = "tabs/pending.rs"]
 mod pending;
+#[path = "tabs/title.rs"]
+mod title;
 pub use edges::{Edge, Edges, Lined, MORE_GAP, MORE_PADDING_X, More, more_label, more_text, more_width};
 pub use layout::{Files, LayoutInput, StripButton, StripLayout, StripPage};
 pub use pending::{PENDING_PREFIX, PendingTab, PendingTabs};
+use title::{cut, full_title};
+pub use title::{place_line, sanitize_title, short_name};
 
 /// The new-tab chooser: entries and the preselected one (Enter creates it).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -316,67 +324,6 @@ pub enum Move {
     Right,
 }
 
-/// Spinner glyphs programs animate in their title: Braille dots, Claude Code's asterisks, circle quarters.
-fn is_spinner(c: char) -> bool {
-    matches!(c,
-        '\u{2800}'..='\u{28ff}'
-        | '\u{2722}'..='\u{2723}' | '\u{2731}' | '\u{2733}'..='\u{273e}'
-        | '\u{25d0}'..='\u{25d3}' | '\u{25f4}'..='\u{25f7}')
-}
-
-/// `raw` with controls, invisible marks and spinner glyphs removed, whitespace runs collapsed to one space,
-/// trimmed.
-fn clean(raw: &str) -> String {
-    let mut clean = String::with_capacity(raw.len());
-    let mut space = false;
-    for c in raw.chars() {
-        if c.is_whitespace() || c.is_control() {
-            space = !clean.is_empty();
-        } else if !is_spinner(c) && !hidden(c) && !(c == '\u{b7}' && clean.is_empty()) {
-            if space {
-                clean.push(' ');
-                space = false;
-            }
-            clean.push(c);
-        }
-    }
-    clean
-}
-
-/// Cuts a cleaned title to `max` grapheme clusters.
-fn cut(title: &mut String, max: usize) {
-    if let Some((at, _)) = title.grapheme_indices(true).nth(max) {
-        title.truncate(at);
-        title.truncate(title.trim_end().len());
-    }
-}
-
-/// A title as the strip shows it: cleaned, at most [`TITLE_MAX_CHARS`] grapheme clusters (AC-TABS-10).
-pub fn sanitize_title(raw: &str) -> String {
-    let mut title = clean(raw);
-    cut(&mut title, TITLE_MAX_CHARS);
-    title
-}
-
-/// `raw` cleaned as a title, at most `max` grapheme clusters, the last one `…` when it is cut.
-pub fn short_name(raw: &str, max: usize) -> String {
-    let mut name = clean(raw);
-    if name.graphemes(true).nth(max).is_some() {
-        cut(&mut name, max.saturating_sub(1));
-        name.push('…');
-    }
-    name
-}
-
-/// The tab tooltip's second line, `project › worktree`, and in brackets the `branch` the worktree's name does not say,
-/// each name cleaned as a title; `None` when one of the two names is empty.
-pub fn place_line(project: &str, worktree: &str, branch: Option<&str>) -> Option<String> {
-    let [project, worktree] = [project, worktree].map(clean);
-    let branch = branch.map(clean).filter(|branch| !branch.is_empty());
-    let branch = branch.map_or_else(String::new, |branch| format!(" ({branch})"));
-    (!project.is_empty() && !worktree.is_empty()).then(|| format!("{project} › {worktree}{branch}"))
-}
-
 /// The tab that takes the place of the closed active tab: the next one to its right that is still listed, else the
 /// nearest to its left. `None` when `active` was not in `before` or nothing it neighboured remains.
 pub fn neighbour_after_close<'a>(before: &[&str], active: &str, now: &'a [&str]) -> Option<&'a str> {
@@ -386,19 +333,6 @@ pub fn neighbour_after_close<'a>(before: &[&str], active: &str, now: &'a [&str])
         .iter()
         .find_map(listed)
         .or_else(|| before[..at].iter().rev().find_map(listed))
-}
-
-/// Title precedence: the user's name, else the cleaned OSC title, else the harness or shell name. Uncut up to the
-/// tooltip's [`TOOLTIP_TITLE_MAX_CHARS`].
-fn full_title(user: Option<&str>, osc: Option<&str>, name: &str) -> String {
-    let mut title = [user, osc]
-        .into_iter()
-        .flatten()
-        .map(clean)
-        .find(|t| !t.is_empty())
-        .unwrap_or_else(|| clean(name));
-    cut(&mut title, TOOLTIP_TITLE_MAX_CHARS);
-    title
 }
 
 /// A tab's width: padding · icon · gap · title · (gap · status) · (gap · close, on the active tab) · padding ·
@@ -518,6 +452,8 @@ pub struct Tab {
     pub full_title: String,
     pub status: Option<TabStatus>,
     pub msg: Option<String>,
+    pub command: Option<CommandSign>,
+    pub fresh: bool,
     pub active: bool,
 }
 
@@ -576,14 +512,17 @@ impl TabStrip {
                 let full_title = full_title(t.user_title.as_deref(), t.osc_title.as_deref(), &t.name);
                 let mut title = full_title.clone();
                 cut(&mut title, TITLE_MAX_CHARS);
+                let active = input.active.as_deref() == Some(t.id.as_str());
                 Tab {
-                    active: input.active.as_deref() == Some(t.id.as_str()),
                     title,
                     full_title,
                     id: t.id,
                     harness: t.harness,
+                    command: t.command.filter(|_| t.status.is_none()),
+                    fresh: t.fresh && !active,
                     status: t.status,
                     msg: t.msg,
+                    active,
                 }
             })
             .collect();
@@ -670,7 +609,7 @@ impl TabStrip {
         let tab = &self.tabs[i];
         tab_width(
             self.widths.get(i).copied().unwrap_or(0.0),
-            tab.status.is_some(),
+            tab.status.is_some() || tab.command.is_some(),
             tab.active,
         )
     }

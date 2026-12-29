@@ -373,6 +373,11 @@ impl Records for Model {
             .map_or(Ok(()), |done| done.map(drop))
     }
 
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody> {
+        self.change(|model| model.move_to_worktree(id, worktree))
+            .map_or(Ok(()), |done| done.map(drop))
+    }
+
     fn set_status(&self, id: &TermId, status: &AgentStatus) {
         let done = self.change(|model| {
             let before = model

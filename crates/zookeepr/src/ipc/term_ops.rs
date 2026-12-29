@@ -4,8 +4,9 @@
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
+use zookeepr_proto::model::EnvPath;
 use zookeepr_proto::msg::{TERMINAL_LIST, TerminalInfo, TerminalNew};
-use zookeepr_proto::terminal::{TerminalScope, TerminalSend, TerminalSendKey, TerminalSent};
+use zookeepr_proto::terminal::{TerminalScope, TerminalSend, TerminalSendKey, TerminalSent, TerminalUpdate};
 
 use super::hub::ClientId;
 use super::server::Shared;
@@ -55,6 +56,20 @@ pub fn placed(
     };
     params.cwd = Some(admitted.dir.0);
     Ok(params)
+}
+
+/// `terminal.update`. A worktree is named as from the tab itself, so that a bare name is one of its project's.
+pub fn update(shared: &Shared, params: &TerminalUpdate) -> Result<(), ErrorBody> {
+    if let Some(sel) = &params.worktree {
+        let caller = Caller {
+            terminal: Some(params.id.clone()),
+            ..Caller::default()
+        };
+        shared.git.read_branches(shared, Some(sel), &caller);
+        let to = worktree_path(shared, sel, &caller)?;
+        shared.terminals.move_to_worktree(&params.id, &EnvPath(to))?;
+    }
+    shared.terminals.update(params)
 }
 
 /// The worktree paths `scope` keeps; `None` keeps every terminal.

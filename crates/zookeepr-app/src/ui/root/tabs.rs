@@ -5,7 +5,7 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::programs;
-use super::status::{tab_close_status, tab_harness, tab_msg, tab_status};
+use super::status::{tab_close_status, tab_command, tab_harness, tab_msg, tab_status};
 use super::{RootEvent, RootView, native_host};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
@@ -61,13 +61,15 @@ impl RootView {
         let pending = &s.pending;
         s.mirrors
             .retain(|id| pending.contains(id) || ids.iter().any(|t| t == id));
-        // The selected environment's pending tabs follow its tabs, where their terminals will appear.
-        let pending: Vec<String> = s.pending.of_env(s.selected).map(|p| p.key.clone()).collect();
+        // The selected environment's pending tabs stand where their terminals will appear.
+        let pending = s.pending.of_env(s.selected);
+        let pending: Vec<(String, Option<String>)> = pending.map(|p| (p.key.clone(), p.beside.clone())).collect();
         let keep = s
             .active
             .as_deref()
             .filter(|a| {
-                pending.iter().any(|p| p == a) || (!first_worktree && terminals.iter().any(|t| t.id.as_str() == *a))
+                pending.iter().any(|(key, _)| key == a)
+                    || (!first_worktree && terminals.iter().any(|t| t.id.as_str() == *a))
             })
             .map(str::to_owned);
         // A closed visible tab gives way to its neighbour; the first worktree's strip was a different list (every
@@ -100,7 +102,12 @@ impl RootView {
         });
         let last_used = self.ui.new_tab_kind();
         let page = self.files_page_shown();
+        let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
+        s.unseen.show(active.as_deref().filter(|_| !page), now);
+        let envs = &s.envs;
+        let listed = |id: &str| envs.iter().any(|e| e.terminals.iter().any(|t| t.id.as_str() == id));
+        s.unseen.retain(listed);
         let mut input = StripInput::new(titlebar::chrome(window, cx));
         input.chooser = tabs_vm::chooser_entries(s.env().harnesses());
         input.last_used = last_used;
@@ -114,8 +121,13 @@ impl RootView {
                 user_title: None,
                 status: tab_status(s.env(), t),
                 msg: tab_msg(t),
+                command: tab_command(s.env(), t),
+                fresh: tab_harness(t) == Harness::Shell && s.unseen.is_marked(t.id.as_str()),
             })
-            .chain(pending.into_iter().map(|key| TabInput {
+            .collect();
+        for (key, beside) in pending {
+            let at = beside.and_then(|of| input.tabs.iter().position(|t| t.id == of));
+            let tab = TabInput {
                 id: key,
                 harness: Harness::Shell,
                 name: Harness::Shell.name().to_owned(),
@@ -123,8 +135,11 @@ impl RootView {
                 user_title: None,
                 status: None,
                 msg: None,
-            }))
-            .collect();
+                command: None,
+                fresh: false,
+            };
+            input.tabs.insert(at.map_or(input.tabs.len(), |at| at + 1), tab);
+        }
         input.active = active.filter(|_| !page);
         input.worktree_label = label;
         input.panel_toggle = toggle;
@@ -292,7 +307,7 @@ impl RootView {
                 let Some(env) = self.session.as_ref().map(|s| s.env().spec.id.clone()) else {
                     return;
                 };
-                self.perform(action, &env, cx);
+                self.perform(action, &env, window, cx);
             }
             TabClose::Confirm(dialog) => self.open_dialog(dialog, window, cx),
         }
@@ -307,32 +322,46 @@ impl RootView {
 
     /// `decide` on what the selected environment knows about closing tab `id`; `None` when it lists no such tab.
     fn judge_close<R>(&self, id: &str, decide: impl FnOnce(&TabFacts<'_>) -> R, cx: &gpui::App) -> Option<R> {
-        let worktree = self
-            .projects
-            .read(cx)
-            .tree()
-            .selected()
-            .map(|w| w.display_name().to_owned());
+        let one = std::slice::from_ref(&id);
+        self.with_tab_facts(one, |facts| facts.first().map(decide), cx)
+            .flatten()
+    }
+
+    /// `decide` on what the selected environment knows about closing the tabs `ids` it lists.
+    pub(super) fn with_tab_facts<R>(
+        &self,
+        ids: &[impl AsRef<str>],
+        decide: impl FnOnce(&[TabFacts<'_>]) -> R,
+        cx: &gpui::App,
+    ) -> Option<R> {
+        let tree = self.projects.read(cx).tree();
         let s = self.session.as_ref()?;
-        let info = s.env().terminals.iter().find(|t| t.id.as_str() == id)?;
-        let worktree = worktree.unwrap_or_else(|| s.env().spec.name.clone());
-        Some(decide(&TabFacts {
-            id,
+        let worktree = tree.selected().map_or(s.env().spec.name.as_str(), |w| w.display_name());
+        let terminals = ids
+            .iter()
+            .filter_map(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id.as_ref()));
+        let facts = terminals.map(|info| TabFacts {
+            id: info.id.as_str(),
             harness: tab_harness(info),
             status: tab_close_status(info),
             running: info.running,
             foreground_child: running_program(info, tab_harness(info)),
-            worktree: &worktree,
-        }))
+            worktree,
+        });
+        Some(decide(&facts.collect::<Vec<_>>()))
     }
 
     /// A decided (or confirmed) destructive action on environment `env`'s core.
-    fn perform(&mut self, action: Action, env: &str, cx: &mut Context<Self>) {
+    pub(super) fn perform(&mut self, action: Action, env: &str, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(
             action,
             Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_)
         ) {
             self.send_removal(action, env, cx);
+            return;
+        }
+        if let Action::CloseOthers(all) = &action {
+            self.close_all_but(all, window, cx);
             return;
         }
         let Some(s) = self.session.as_mut() else { return };
@@ -366,6 +395,7 @@ impl RootView {
             Action::RemoveWorktree(_)
             | Action::RemoveProject { .. }
             | Action::HideWorktree(_)
+            | Action::CloseOthers(_)
             | Action::RemoveServer { .. }
             | Action::RemoveDistro { .. }
             | Action::Agents(_)
@@ -402,7 +432,7 @@ impl RootView {
                 Some(Action::UpdateFirst { update, named }) => this.update_first(update, named, cx),
                 Some(Action::RemoveServer { key, uninstall }) => this.remove_server(&key, uninstall, window, cx),
                 Some(Action::RemoveDistro { id }) => this.remove_distro(&id, Some(window), cx),
-                Some(action) => this.perform(action, &env, cx),
+                Some(action) => this.perform(action, &env, window, cx),
                 None => {}
             }
             cx.notify();

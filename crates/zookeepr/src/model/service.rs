@@ -729,6 +729,12 @@ impl<I: FnMut() -> u32> Service<I> {
         self.swap_in(Durability::Debounced, next)?;
         Ok(Outcome { value: true, events })
     }
+
+    /// `terminal.update {worktree}`: the terminal goes behind the tabs of the project worktree at `worktree`. Durable: which
+    /// tabs a removed worktree closes hangs on it.
+    pub fn move_to_worktree(&mut self, id: &TermId, worktree: &EnvPath) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| Ok(((), ws.move_to_worktree(id, worktree)?)))
+    }
 }
 
 #[cfg(test)]

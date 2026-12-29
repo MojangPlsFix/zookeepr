@@ -148,9 +148,10 @@ enum Pending {
         routed: String,
     },
     ClosedTabs,
-    /// `terminal.list` read before closing `terminal`, for its foreground program.
+    /// `terminal.list` read before closing `terminal`, or the `others` beside it, for the programs in front.
     CloseCheck {
         terminal: String,
+        others: bool,
     },
     /// An unforced `terminal.close` of `terminal`: `busy` ends in [`Update::CloseRefused`].
     Close {
@@ -310,6 +311,10 @@ pub enum Update {
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
     CloseChecked(String),
+    /// This terminal printed something; at most once a second.
+    Output(String),
+    /// The same before the tabs beside this one close.
+    OthersChecked(String),
     /// The core kept the tab: its agent is busy, so closing it takes a confirmation.
     CloseRefused(String),
     /// `worktree.create` ended: `worktree` was created (or, `created:false`, an existing checkout was reused).

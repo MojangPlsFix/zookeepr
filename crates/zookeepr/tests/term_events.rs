@@ -387,11 +387,13 @@ fn title_notify_and_coalescing() {
     }
     term.wait_screen("1,000 dots", |screen| screen.matches('.').count() == 1000);
     let log = std::mem::take(&mut *term.events.log.lock().unwrap());
-    let [Rec::Event(VtEvent::Activity), Rec::FlushAt(due)] = log[..] else {
-        panic!("one pulse, and the time of the next: {log:?}");
-    };
-    // The last of them is told too, once.
-    term.session.flush(due);
+    assert_eq!(log[0], Rec::Event(VtEvent::Activity));
+    // The last of them is told too, once: unless all came as one piece.
+    match log[1..] {
+        [] => return,
+        [Rec::FlushAt(due)] => term.session.flush(due),
+        _ => panic!("one pulse, and the time of the next: {log:?}"),
+    }
     term.session.flush(term.clock.at(25_000));
     let log = std::mem::take(&mut *term.events.log.lock().unwrap());
     assert_eq!(log, [Rec::Event(VtEvent::Activity)]);

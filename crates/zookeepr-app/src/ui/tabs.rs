@@ -34,7 +34,6 @@ use crate::{
         fonts::ui_font,
         icons::{icon, icon_hovered},
         root::UiZoom,
-        status,
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color},
         titlebar::{self, CaptionDrag},
@@ -43,7 +42,6 @@ use crate::{
         a11y::{Name, Rove, activates, rove_to, roving_stop},
         metrics::ZoomStep,
         rail::Tone,
-        status as status_vm,
         tabs::{
             ADD_BUTTON, CAPTION_NAMES, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL, Move, RenamePrompt, Scroll, Span,
             StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
@@ -62,6 +60,7 @@ pub(crate) use tooltip::{cover, is_covered, link_tooltip, note_tooltip, said_too
 mod files;
 mod label;
 mod more;
+mod signs;
 mod tooltip;
 mod zoom_label;
 
@@ -388,16 +387,8 @@ impl Tabs {
                 format!("tabs.tab.close:{id}"),
             )
         });
-        let status = tab.status.map(|status| {
-            let tip = status_vm::tooltip(status, tab.msg.as_deref());
-            ui_id(
-                status::glyph(status, SharedString::from(format!("tabs.tab.glyph:{id}")), cx)
-                    .ml(px(TAB_GAP))
-                    .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
-                    .on_hover(cx.listener(Self::hover_control)),
-                format!("tabs.tab.glyph:{id}"),
-            )
-        });
+        let status = self.sign(tab, cx);
+        let fresh = (tab.fresh && !shows_close).then(|| signs::fresh(&id));
         let (click_id, aux_id, hover_id, drag_id) = (id.clone(), id.clone(), id.clone(), id.clone());
         let weak = cx.entity().downgrade();
         let tip = self.model.tooltip(tab);
@@ -460,6 +451,7 @@ impl Tabs {
                     .min_w(px(HOVER_PADDING_MIN))
                     .h_full(),
             )
+            .children(fresh)
             // The ring's right side is the tab's own right hairline turned `muted`, so the focused tab shows one loop
             // and no hairline beside it (AC-A11Y-05).
             .when(ring, |d| {

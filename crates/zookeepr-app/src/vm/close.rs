@@ -47,6 +47,8 @@ pub enum Action {
     /// `terminal.close {id, force}`: the daemon kills the process tree and removes the tab. `force` (past its
     /// busy-agent guard) once the user confirmed, or when the program already ended.
     CloseTab { id: String, force: bool },
+    /// The tabs beside one close ([`crate::vm::close_others`]).
+    CloseOthers(crate::vm::close_others::Others),
     /// `core.stop` to every connected core of this computer, then exit ([`QuitStop`]).
     Quit,
     /// The core that a login over the network started stops, and starts again from this desktop.
@@ -151,6 +153,7 @@ impl Dialog {
     pub fn subject(&self) -> Subject<'_> {
         match &self.action {
             Action::CloseTab { id, .. } | Action::Paste { terminal: id, .. } => Subject::Tab(id),
+            Action::CloseOthers(all) => Subject::Tab(&all.kept),
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),

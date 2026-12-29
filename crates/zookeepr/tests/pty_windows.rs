@@ -542,6 +542,10 @@ impl Records for Book {
         self.edit(id, |_| {})
     }
 
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody> {
+        self.edit(id, |rec| rec.worktree.clone_from(worktree))
+    }
+
     fn set_status(&self, id: &TermId, status: &AgentStatus) {
         let _ = self.edit(id, |rec| rec.status = status.clone());
     }

@@ -39,7 +39,14 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
 
     // The tab that is not in front.
     app.driver.right_click(&format!("tabs.tab:{first}"));
-    assert_eq!(titles(&mut app), ["Close tab", "Rename tab…", "Pin tab"]);
+    let all = [
+        "Close tab",
+        "Close other tabs",
+        "Rename tab…",
+        "Copy path of tab",
+        "Pin tab",
+    ];
+    assert_eq!(titles(&mut app), all);
     assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), Some(second.clone()));
     choose(&mut app, "tab.pin");
     app.wait("the pinned row", |a| has(a, &row(&first)));
@@ -75,4 +82,79 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
     app.wait("the tab to close", |a| {
         a.read(|r, cx| r.tab_ids(cx)) == [second.as_str()]
     });
+}
+
+/// AC-TABS-38, 39, 40: a new tab stands behind the one it was opened from, for the core too; the others close with one
+/// question; the path of a tab is copied; and a tab goes to another worktree with its program running on.
+#[test]
+fn ac_tabs_38_39_40_a_tab_beside_another_the_others_closed_and_one_moved() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo one", "one");
+    app.new_tab_and_run("echo two", "two");
+    let ids = |app: &mut App| app.read(|r, cx| r.tab_ids(cx));
+    let before = ids(&mut app);
+    app.driver.click(&format!("tabs.tab:{}", before[0]));
+    app.new_tab_and_run("echo runs; sleep 1000", "runs");
+    let now = ids(&mut app);
+    let new = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("the new tab");
+    assert_eq!(now, [&before[0], &new, &before[1]].map(String::clone));
+    let listed = |home: &Home| -> Vec<String> {
+        let list = home.cli(&["terminal", "list"], &[]);
+        let ids = list
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|t| t["id"].as_str().expect("an id").to_owned());
+        ids.collect()
+    };
+    app.wait("the core to know the place", |_| listed(&home) == now);
+
+    app.driver.right_click(&format!("tabs.tab:{}", before[1]));
+    choose(&mut app, "tab.copy_path");
+    let copied = app
+        .driver
+        .cx
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|item| item.text());
+    let folder = home.cli(&["terminal", "list"], &[])[2]["cwd"]
+        .as_str()
+        .map(str::to_owned);
+    assert_eq!(copied, folder);
+
+    // There is one other worktree now.
+    let other = home.state().parent().expect("a home").join("other");
+    std::fs::create_dir_all(&other).expect("a folder");
+    let added = home.cli(&["project", "add", &other.to_string_lossy(), "--folder"], &[]);
+    let place = added["root"].as_str().expect("a root").to_owned();
+    app.wait("the new project", |a| {
+        a.read(|r, cx| r.projects().read(cx).tree().worktrees().len() == 2)
+    });
+    app.driver.right_click(&format!("tabs.tab:{}", before[1]));
+    choose(&mut app, "tab.to_worktree");
+    let rows = menu(&mut app);
+    assert_eq!(rows.len(), 1, "the one it is in is no place to go: {rows:?}");
+    choose(&mut app, &rows[0].0);
+    app.wait("the tab to go", |a| ids(a) == [&before[0], &new].map(String::clone));
+    let list = home.cli(&["terminal", "list", "--worktree", &place], &[]);
+    assert_eq!(
+        (&list[0]["id"], &list[0]["running"]),
+        (&before[1].as_str().into(), &true.into())
+    );
+
+    // One question for what runs beside it, and the tab that stays comes to the front.
+    app.wait("the program in front", |_| {
+        home.cli(&["terminal", "list"], &[])[1]["foreground"] == "sleep"
+    });
+    app.driver.right_click(&format!("tabs.tab:{}", before[0]));
+    choose(&mut app, "tab.close_others");
+    app.wait("the question", |a| has(a, "dialog"));
+    assert_eq!(ids(&mut app).len(), 2, "nothing closes before the answer");
+    app.driver.click("dialog.btn:action");
+    app.wait("the other tab to close", |a| ids(a) == [before[0].as_str()]);
+    assert_eq!(
+        app.read(|r, _| r.active_tab().map(str::to_owned)).as_deref(),
+        Some(before[0].as_str())
+    );
 }

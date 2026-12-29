@@ -99,6 +99,8 @@ pub trait Records: Send + Sync {
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody>;
     /// Moves the tab to `order` among its worktree's tabs (clamped); debounced.
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody>;
+    /// Moves the tab behind the tabs of `worktree`; durable: a removed worktree takes its tabs with it.
+    fn move_to_worktree(&self, id: &TermId, worktree: &EnvPath) -> Result<(), ErrorBody>;
     /// The agent status changed (M3.A1); debounced.
     fn set_status(&self, id: &TermId, status: &AgentStatus);
     /// An agent pane reported its session id (Codex, M3.A7); durable. An id another record holds is not bound twice.

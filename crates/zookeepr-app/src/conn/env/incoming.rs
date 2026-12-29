@@ -386,9 +386,14 @@ impl EnvConn {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::QuitChecked]
             }
-            Pending::CloseCheck { terminal } => {
+            Pending::CloseCheck { terminal, others } => {
                 self.set_terminals(value);
-                vec![Update::Terminals, Update::CloseChecked(terminal)]
+                let checked = if others {
+                    Update::OthersChecked(terminal)
+                } else {
+                    Update::CloseChecked(terminal)
+                };
+                vec![Update::Terminals, checked]
             }
             Pending::UsageRefresh => {
                 self.usage.answered(serde_json::from_value(value).ok());
@@ -639,6 +644,7 @@ impl EnvConn {
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
             EventBody::Clipboard(write) => vec![Update::Clipboard(write.text)],
+            EventBody::Activity { terminal } => vec![Update::Output(terminal.as_str().to_owned())],
             EventBody::CoreStopped { removed } => self.stopped_elsewhere(removed),
             EventBody::OpDone(done) => self.on_op_done(done),
             EventBody::Errors(changed) => {

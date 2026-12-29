@@ -210,6 +210,7 @@ fn redraws_itself(update: &Update) -> bool {
         update,
         Update::Attached { .. }
             | Update::Closed { .. }
+            | Update::Output(_)
             | Update::Usage
             | Update::Files { .. }
             | Update::Comments(_)

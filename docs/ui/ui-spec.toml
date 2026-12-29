@@ -125,6 +125,23 @@ color = "#c89aff"           # D27
 glyph = "eb37"              # codicon refresh, static (PLAN §Theme tokens "resuming uses a static ↻ glyph"); c3:210
 animated = false            # D27 working is the only animation
 
+[command]
+# The sign of a tab's command, user 2026-12-29 ("Runs, worked, failed": for every command, not only agents). Never one of the
+# agents' signs above: smaller, darker, other shapes but for the check, and always beside the mark of a shell (AC-TABS-41).
+box = 9
+
+[command.runs]
+color = "#3f93bd"
+glyph = "f04b"              # a filled triangle; the agents' is the turning arc
+
+[command.worked]
+color = "#4a9f6f"
+glyph = "eab2"
+
+[command.failed]
+color = "#d2606a"
+glyph = "f00d"              # a bare cross; the agents' is a circle
+
 # ---------------------------------------------------------------------------------------------------------------
 [swatches]
 # D31 [user]: 8 muted swatches + none + custom; tint only the project/group glyph icon. c3:11-17.
@@ -308,6 +325,7 @@ tab_padding_x = 12          # c3:96
 tab_gap = 8                 # c3:96
 tab_min_width = 88          # R7; PLAN §Tab strip; c3:96
 tab_max_width = 200         # R7; PLAN §Tab strip; c3:96
+fresh_dot = 5               # agent, 2026-12-29: new output, in the middle of the tab's right padding (AC-TABS-42)
 more_padding_x = 4          # agent, 2026-12-29: around the number of the tabs out of sight (AC-TABS-35)
 more_gap = 4                # between the sign of a state and that number, for which there is always room
 more_between_min = 44       # half a tab: what the two numbers leave between them, else there are none
@@ -780,6 +798,8 @@ chevron_left = "eab5"    # back to icons; c3:439
 close = "ea76"           # tab ×, toast ×; c3:393; f3:211
 add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
 more = "ea7c"            # codicon ellipsis: R2's row action `⋯` on worktree rows (user, 2026-12-16)
+command_runs = "f04b"    # agent, 2026-12-29: fa play, a tab's command runs (AC-TABS-41)
+command_failed = "f00d"  # fa times, it failed
 pinned = "eba0"          # agent, 2026-12-29: codicon pinned, at the end of a pinned Agents row (AC-PANEL-59)
 minimize = "eaba"        # PLAN chrome-minimize; c3:399
 maximize = "eab9"        # chrome-maximize; c3:399

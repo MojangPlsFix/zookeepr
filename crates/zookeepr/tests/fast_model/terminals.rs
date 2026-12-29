@@ -1,5 +1,7 @@
 //! Terminal records in `workspace.json`: the worktree they join, debounced cwd/title, moves inside a worktree.
 
+use zookeepr_proto::model::EnvPath;
+
 use super::*;
 
 fn ids_on_disk(doc: &Value) -> Vec<String> {
@@ -170,4 +172,42 @@ fn terminal_moves_stay_inside_their_worktree() {
         svc.move_terminal(&TermId::from_u32(9), 0).unwrap_err().code,
         ErrorCode::TerminalNotFound
     );
+}
+
+/// AC-CLI-66: a tab goes behind the tabs of another worktree, on the disk at once, and nothing else of it changes.
+#[test]
+fn a_tab_moves_to_another_worktree() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let (a, b) = (tmp.dir("a"), tmp.dir("b"));
+    svc.add_project(&a, None, true).unwrap();
+    svc.add_project(&b, None, true).unwrap();
+    for (n, dir) in [(1, &a), (2, &a), (3, &b)] {
+        svc.record_terminal(term(n, dir)).unwrap();
+    }
+    let to = EnvPath(b.clone());
+    let moved = svc.move_to_worktree(&TermId::from_u32(1), &to).unwrap();
+    assert_eq!(moved.events.len(), 2, "both projects");
+    let doc = json(&tmp.state());
+    assert_eq!(tab_order(&doc, 0), ["t_00000002"]);
+    assert_eq!(tab_order(&doc, 1), ["t_00000003", "t_00000001"]);
+    assert_eq!(ids_on_disk(&doc), ["t_00000002", "t_00000003", "t_00000001"]);
+    let rec = &doc["terminals"][2];
+    assert_eq!(
+        (&rec["worktree"], &rec["start_cwd"]),
+        (&Value::from(b), &Value::from(a))
+    );
+
+    assert!(
+        svc.move_to_worktree(&TermId::from_u32(1), &to)
+            .unwrap()
+            .events
+            .is_empty()
+    );
+    let nowhere = EnvPath(tmp.dir("nowhere"));
+    assert_eq!(
+        svc.move_to_worktree(&TermId::from_u32(1), &nowhere).unwrap_err().code,
+        ErrorCode::WorktreeNotFound
+    );
+    assert_eq!(tab_order(&json(&tmp.state()), 1), ["t_00000003", "t_00000001"]);
 }

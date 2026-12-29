@@ -353,6 +353,8 @@ struct Session {
     quit: Option<QuitStop>,
     /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.
     pending: PendingTabs,
+    /// Which tabs printed something nobody looked at.
+    unseen: crate::vm::unseen::Unseen,
     /// The environments' `envs/*.json` (M2.D2); `None` where nothing is persisted.
     snapshots: Option<crate::vm::env_snapshot::Snapshots>,
     /// The armed debounced snapshot write.

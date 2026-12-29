@@ -12,7 +12,7 @@ use super::flows;
 use super::programs::own;
 use super::search::SESSION_GOTO;
 use super::servers;
-use super::tab_menu::TAB_PIN;
+use super::tab_menu::{TAB_CLOSE_OTHERS, TAB_COPY_PATH, TAB_PIN, TAB_TO_WORKTREE};
 use super::{
     AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH,
     PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SETTINGS_OPEN, SIDEBAR_FOCUS,
@@ -138,6 +138,7 @@ impl RootView {
             AGENT_NEXT_BLOCKED => self.next_blocked(window, cx),
             AGENT_MARK_UNREAD => self.mark_unread(cx),
             TAB_PIN => self.pin_tab(cx),
+            TAB_CLOSE_OTHERS | TAB_COPY_PATH | TAB_TO_WORKTREE => self.run_tab(id, window, cx),
             PROJECT_ADD => self.open_add_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
@@ -219,6 +220,7 @@ impl RootView {
             TAB_REOPEN | TAB_CLOSED => self.session.as_ref().is_some_and(|s| s.env().keeps_closed()),
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             TAB_PIN => self.pin_target(cx).is_some(),
+            TAB_CLOSE_OTHERS | TAB_COPY_PATH | TAB_TO_WORKTREE => self.tab_handles(id, cx),
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session
                     .as_ref()

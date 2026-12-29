@@ -485,6 +485,26 @@ impl Workspace {
         Ok(vec![self.upsert(&self.projects[owner])])
     }
 
+    /// The tab goes behind the tabs of the worktree at `worktree`; nothing for the one it is in.
+    pub fn move_to_worktree(&mut self, id: &TermId, worktree: &EnvPath) -> Result<Vec<ProjectEvent>, ErrorBody> {
+        let mut rec = self.terminals[self.terminal_index(id)?].clone();
+        if rec.worktree == *worktree {
+            return Ok(Vec::new());
+        }
+        let meta = self.projects.iter().flat_map(|p| &p.worktrees);
+        // A tab in one that is off the list could not be reached.
+        if !meta.filter(|w| !w.hidden).any(|w| w.path == *worktree) {
+            return Err(ErrorBody::new(
+                ErrorCode::WorktreeNotFound,
+                format!("no worktree at {worktree} in the app's list"),
+            ));
+        }
+        let mut events = self.remove_terminal(id)?;
+        rec.worktree.clone_from(worktree);
+        events.extend(self.add_terminal(rec)?);
+        Ok(events)
+    }
+
     fn terminal_index(&self, id: &TermId) -> Result<usize, ErrorBody> {
         self.terminals
             .iter()

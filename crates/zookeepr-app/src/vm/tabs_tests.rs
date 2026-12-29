@@ -44,6 +44,8 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         user_title: None,
         status: None,
         msg: None,
+        command: None,
+        fresh: false,
     }
 }
 
@@ -743,4 +745,45 @@ fn closing_the_active_tab_selects_its_right_neighbour_else_the_left() {
     );
     assert_eq!(pick(&["a", "b"], "b", &[]), None);
     assert_eq!(pick(&["a"], "z", &["a"]), None);
+}
+
+/// AC-TABS-41, 42: a command's sign takes the room of a state, never beside one; the dot takes none, and the tab in front has
+/// none.
+#[test]
+fn signs_of_a_command_and_of_new_output() {
+    use crate::vm::command_sign::CommandSign;
+    let signed = |status| TabInput {
+        status,
+        command: Some(CommandSign::Worked),
+        fresh: true,
+        ..tab("a", Harness::Shell, "zsh")
+    };
+    let mut input = StripInput::new(Chrome::LinuxServer);
+    input.tabs = vec![
+        signed(None),
+        signed(Some(TabStatus::Working)),
+        TabInput {
+            fresh: true,
+            ..tab("b", Harness::Shell, "zsh")
+        },
+        signed(None),
+    ];
+    input.tabs[3].id = "front".into();
+    input.active = Some("front".into());
+    let mut strip = TabStrip::new(input);
+    strip.set_title_widths(vec![60.0; 4]);
+    let tabs = strip.tabs();
+    assert_eq!(tabs[0].command, Some(CommandSign::Worked));
+    assert_eq!(tabs[1].command, None, "the agent's state stands there");
+    assert_eq!(
+        tabs.iter().map(|t| t.fresh).collect::<Vec<_>>(),
+        [true, true, true, false]
+    );
+    let widths: Vec<f32> = strip.spans().iter().map(|(_, span)| span.w).collect();
+    assert_eq!(widths[0], widths[1]);
+    assert_eq!(
+        widths[2],
+        tab_width(60.0, false, false),
+        "the dot stands in the padding"
+    );
 }
