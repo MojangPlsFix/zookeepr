@@ -119,6 +119,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | `s-comments-send` | `s-comments` | M5 | The choice of the agent they go to. |
 | `s-changes-none` | `c3-main` | M5 | A branch that adds nothing to main, compared with it. |
 | `s-changes-bases` | `c3-main` | M5 | What to compare with; main is behind its remote. |
+| `s-changes-old-base` | `c3-main` | M5 | A branch compared with a main that nobody pulled for 412 commits. |
 | `s-changes-menu` | `s-files` | M5 | The menu of the changes, two switches on. |
 | `s-markdown` | `c3-main` | M5 | A README of a project as it is read, at 1280×1500. |
 | `s-markdown-narrow` | `c3-main` | M5 | Its table and code where the page is as narrow as it gets, at 880×700. |
@@ -525,6 +526,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-WT-12 | Withdrawn (user, 2026-12-14): the golden of `f3-new-worktree-agent`, superseded by AC-WT-05 and AC-WT-06. | — | — | — | — |
 | AC-WT-13 | Golden: f3-reuse matches its approved baseline. | `f3-reuse` | golden | D33a | M2 |
 | AC-WT-14 | A worktree removed from the list (`hidden`) is absent from the tree and the palette's worktree rows but its branch still lists with end text `copy.open_worktree_end`; Enter on it sends `worktree.hide {hidden:false}` (no create), lists it again and makes it current. | `c3-main`, `f3-reuse` | interact | user 2026-12-15, D33a | M2 |
+| AC-WT-15 | In the ref-chooser step a local branch that lacks 10 commits or more of its upstream ends in `400 behind origin/main`, checked out or not, and also where it is the base. The first step, where a branch is opened, is as AC-WT-04 says. | `s-new-worktree-from` | unit | DECISIONS "A hint that a branch is old (user, 2026-12-29)" | M5 |
 
 ### MODAL · Edit modals, confirm dialogs, scrim
 
@@ -800,6 +802,8 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-FILES-73 | When the file is written anew, the page and the place on it stay, or the last page is shown where there are fewer now. The old pages stay until the new ones are there. | `s-pdf` | interact, unit | DECISIONS "PDF in the file page, and a bigger app (user, 2026-12-28)" | M5 |
 | AC-FILES-74 | A PDF with a password, a broken or empty one, one over 100 MB and one that a core before alpha 8 cannot give are one line that says why, with `Open it in its own program` below it, which a server does not have. A page that takes longer than 10 s, or too much memory, says so in its place, and the others are shown. Nothing in a PDF is run or followed. | `s-pdf` | interact, unit, integration | DECISIONS "PDF in the file page, and a bigger app (user, 2026-12-28)" | M5 |
 | AC-FILES-75 | Golden: s-pdf matches its approved baseline. | `s-pdf` | golden | AC-FILES-70 | M5 |
+| AC-FILES-76 | Compared with a local branch that lacks 10 commits or more of the one it follows (its upstream, else the branch of its name at `origin`), a muted line under the choice says `main is 400 behind origin/main`. A click, or `Enter` on it as a stop of `Tab`, compares with that one: the line goes and the keyboard stays at the choice. The count comes with the branches, from the refs that are here; nothing is fetched. A core before alpha 8 counts for the usual base alone. | `s-changes-old-base` | interact, unit | DECISIONS "A hint that a branch is old (user, 2026-12-29)" | M5 |
+| AC-FILES-77 | Golden: s-changes-old-base matches its approved baseline. | `s-changes-old-base` | golden | AC-FILES-76 | M5 |
 
 ### PERF · UI idle and animation cost
 
@@ -1081,7 +1085,7 @@ Orchestrator (2026-12-15), applying the scope review: AC-TREE-18 amended in plac
 ### Status class
 
 - **Can be `human-pending`** (manual primary or secondary; needs a recorded MAN-* result before the milestone's release gate): AC-TERM-11 (MAN-IME), AC-TRAY-20 (MAN-TRAY-WIN, MAN-TRAY-LINUX, MAN-TOAST-WIN, MAN-TOAST-LINUX), AC-A11Y-11 (MAN-SR).
-- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-FILES-57, AC-FILES-61, AC-FILES-64, AC-FILES-75, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
+- **Can be `advisory`** (golden; advisory until the baseline is approved, then `pass`/`fail`): AC-TYPE-13, AC-PANEL-30, AC-PANEL-31, AC-PANEL-40, AC-PANEL-41, AC-CONFIG-06, AC-CONFIG-14, AC-TREE-23, AC-TABS-19, AC-TABS-30, AC-FILES-14–18, AC-FILES-25–27, AC-FILES-30–32, AC-FILES-52–54, AC-FILES-57, AC-FILES-61, AC-FILES-64, AC-FILES-75, AC-FILES-77, AC-USAGE-13, AC-PAL-22, AC-PAL-23, AC-WT-11, AC-WT-13, AC-MODAL-32–37, AC-MODAL-39, AC-PANEL-57, AC-TRAY-12, AC-STATE-04, AC-COPY-11. AC-PANEL-40 and AC-PANEL-41 also stay advisory until `docs/mockups/skills-page.html` is final.
 - `bench` parts (AC-FILES-13, AC-FILES-51, AC-FILES-72, AC-TOK-16, AC-TRAY-01 secondary; AC-PERF-05–07, 09, 10) are `pass`/`fail` from the release `just perf` record (`docs/perf.md`); without a record for the build under test they count as `fail` at the release gate.
 - Every other criterion is `pass`/`fail`.
 

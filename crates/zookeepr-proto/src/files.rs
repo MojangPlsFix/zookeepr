@@ -327,6 +327,9 @@ pub struct FileDiff {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangesBases {
     pub worktree: String,
+    /// The branch it is compared with now, for [`Bases::compared`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub against: Option<String>,
 }
 
 /// `usual` is what a new branch most likely left: the remote's default branch, else `main` or `master`; absent where the
@@ -339,6 +342,9 @@ pub struct Bases {
     /// The local branch of `usual`'s name, where its remote's is further.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub behind: Option<Behind>,
+    /// The branch asked about, where the one it follows is further. An older core never says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared: Option<Behind>,
 }
 
 /// `branch` lacks `count` commits of `of`.

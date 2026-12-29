@@ -22,6 +22,7 @@ use super::reply::{Content, Reply};
 use super::tree::{self, FileTree};
 use super::view::{CodeView, Taken};
 
+mod old_base;
 pub mod paper;
 pub mod shown;
 mod talk;
@@ -442,7 +443,11 @@ impl Files {
     /// The branches may be others by now: asked again whenever they are looked at.
     pub fn want_bases(&mut self, now: u64) {
         if self.live && self.status.git && self.basing.want() {
-            let serial = self.ask(Call::Bases);
+            let against = match &self.of.against {
+                Against::Branch(base) => Some(base.clone()),
+                _ => None,
+            };
+            let serial = self.ask(Call::Bases(against));
             self.basing.sent(serial, now);
         }
     }
@@ -589,7 +594,8 @@ impl Files {
                     }
                 }
             }
-            (Call::Bases, reply) => {
+            (Call::Bases(_), reply) => {
+                // One about another branch has an older number and the same branches.
                 self.basing.answered(ask.serial, now);
                 if let Ok(Reply::Bases(bases)) = reply {
                     self.bases = Some(bases);
@@ -781,6 +787,11 @@ impl Files {
         self.comparing = None;
         self.going = None;
         self.want_list(now);
+        // How old that branch is; the list alone says it.
+        if matches!(self.of.against, Against::Branch(_)) && self.showing.list == Some(Side::Changes) {
+            self.basing.replace();
+            self.want_bases(now);
+        }
     }
 
     pub fn set_ignore_spacing(&mut self, ignore: bool, now: u64) {

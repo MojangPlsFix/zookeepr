@@ -48,6 +48,7 @@ pub mod metrics;
 pub mod motion;
 pub mod network_login;
 pub mod new_worktree;
+pub mod old_branch;
 pub mod palette;
 pub mod panel;
 pub mod paste;

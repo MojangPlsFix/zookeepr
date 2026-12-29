@@ -126,7 +126,7 @@ pub(crate) fn perform(shared: &Shared, client: ClientId, op: FilesOp, caller: &C
         }
         FilesOp::Bases(params) => {
             let at = at(&params.worktree)?;
-            value(changes::bases(&at.need_view(&run)?)?)
+            value(changes::bases(&at.need_view(&run)?, params.against.as_deref())?)
         }
         FilesOp::Note(op, app) => notes::perform(shared, client, op, app, caller),
         FilesOp::Stage(params) => {

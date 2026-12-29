@@ -10,6 +10,7 @@ use crate::ui::files::hub::Hub;
 use crate::ui::files::page;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::{changes, tree};
+use crate::vm::old_branch;
 use crate::vm::palette::{Group, Mode, Palette, PaletteItem};
 use crate::vm::projects::tab_worktree;
 use crate::vm::scroll_step::ScrollStep;
@@ -377,8 +378,7 @@ impl RootView {
                 .group(Group::Choices);
             let behind = bases.behind.as_ref().filter(|behind| behind.branch == *name);
             item.end = (*files.against() == Against::Branch(name.clone())).then(|| "Compared now".into());
-            let told =
-                behind.map(|behind| format!("{} behind {}", behind.count, crate::ui::files::plain(&behind.of)).into());
+            let told = behind.map(|behind| old_branch::told(behind.count, &crate::ui::files::plain(&behind.of)).into());
             item.end = item.end.or(told);
             item
         };

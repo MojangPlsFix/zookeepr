@@ -3594,3 +3594,17 @@ the agent, the Windows notification goes away too." It extends D30. Chosen for h
   program's may have after the desktop started again, so there the desktop's own rule holds after a crash. Notifications of alpha 7 and before have no
   group and go as Windows lets them, after three days.
 - The app keeps 64 of them. The oldest beyond that goes too, as a click on it would open nothing.
+
+## A hint that a branch is old (user, 2026-12-29)
+
+The second of the four, told as "A small hint when your local `main` is far behind GitHub." On 2026-12-28 an old `main` had made merged work look new.
+Chosen for him by the agent:
+
+- **Under the choice in Changes**, only while such a branch is compared with: `main is 400 behind origin/main`, muted, one line. Pressed, it compares with
+  `origin/main`. For every branch that follows one, not for `main` alone; without an upstream the branch of the same name at `origin` counts.
+- **From 10 commits on.** A few are everyday and a line that always stands there is read by nobody. The rows of the choosers go on
+  counting from one: there the number stands beside others.
+- **In `New worktree › from ›`** such a branch ends in `400 behind origin/main`. The default base was never the problem: it is `origin/main`,
+  fetched just before (D33).
+- **No fetch by itself.** The number is as old as the last fetch, which the user, his agents and each new worktree make. It costs one `git rev-list --count`
+  with the list of branches (`changes.bases`, which now takes the branch compared with; `zookeepr changes bases --against main`).

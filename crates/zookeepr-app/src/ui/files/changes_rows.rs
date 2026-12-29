@@ -29,6 +29,7 @@ use crate::vm::files::state::Page;
 use crate::vm::files::tree;
 use crate::vm::keymap::ListKey;
 use crate::vm::metrics::ZoomStep;
+use crate::vm::old_branch;
 use crate::vm::rail::Tooltip;
 
 pub const NOT_COMMITTED: &str = "Not committed";
@@ -36,6 +37,7 @@ pub const AGAINST: &str = "Against";
 /// Where no branch is the usual one to compare with.
 const AGAINST_OTHER: &str = "Against…";
 pub const CHOOSE_BASE: &str = "changes.base";
+const OLD_BASE: &str = "changes.old_base";
 const STAGE: &str = "Stage";
 pub(super) const COMMENTED: &str = "has comments";
 const UNSTAGE: &str = "Unstage";
@@ -122,10 +124,70 @@ impl FilesList {
             .into_any_element()
     }
 
+    /// `main is 400 behind origin/main`: what was merged since looks new beside it. Pressed, it is compared with the other.
+    fn old_base(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let behind = self.hub.read(cx).files().old_base()?;
+        let (branch, of) = (plain(&behind.branch), plain(&behind.of));
+        let text = SharedString::from(format!("{branch} is {}", old_branch::told(behind.count, &of)));
+        let does = SharedString::from(format!("Compare with {of}"));
+        let against = Against::Branch(behind.of.clone());
+        let press = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            // The line goes with this.
+            if this.scope_focus[2].is_focused(window) {
+                window.focus(&this.scope_focus[1], cx);
+            }
+            let against = against.clone();
+            this.hub
+                .update(cx, |hub, cx| hub.act(cx, |files, now| files.compare_with(against, now)));
+        };
+        let click = press.clone();
+        let focus = &self.scope_focus[2];
+        let focused = focus.is_focused(window);
+        let button = keep_focus(div().id(OLD_BASE))
+            .role(Role::Button)
+            .aria_label(SharedString::from(format!("{text}. {does}")))
+            .track_focus(focus)
+            .relative()
+            .h(px(zoom.scaled(look::ROW)))
+            .px(px(look::CODE_PADDING))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .rounded(px(theme::RADIUS_MAX))
+            .text_color(theme::MUTED)
+            .hover(|s| s.bg(theme::FILL_HOVER))
+            .child(name(text))
+            .when(focused && window.last_input_was_keyboard(), |d| {
+                d.child(theme::focus_ring(window))
+            })
+            .tooltip(move |_, cx| tooltip(&does, cx))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
+                    cx.stop_propagation();
+                    press(this, window, cx);
+                }
+            }))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !event.is_keyboard() {
+                    click(this, window, cx);
+                }
+            }));
+        let line = div()
+            .flex_none()
+            .w_full()
+            .px(px(look::PADDING))
+            .pb(px(look::CODE_PADDING))
+            .flex()
+            .text_size(px(zoom.scaled(look::SMALL_TEXT)))
+            .child(ui_focus_id(button, OLD_BASE, focused));
+        Some(line.into_any_element())
+    }
+
     pub(super) fn changes_side(&mut self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let scope = self.scope_bar(zoom, window, cx);
+        let old = self.old_base(zoom, window, cx);
         let files = self.hub.read(cx).files();
-        let side = div().size_full().flex().flex_col().child(scope);
+        let side = div().size_full().flex().flex_col().child(scope).children(old);
         let count = files.list.rows().len();
         let told = match files.listed() {
             Some(Err(why)) => Some((why.to_owned(), true)),

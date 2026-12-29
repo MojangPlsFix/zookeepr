@@ -63,6 +63,7 @@ More commands:
     zookeepr files list [DIR]  |  files find TEXT     one folder of your worktree, or its files by a part of their name
     zookeepr files open PATH [--line N]          show the user a file in the app
     zookeepr changes list [--against BRANCH]     the changed files and their lines; `changes bases` lists the branches
+                                                 (with --against, how many commits that one lacks of its remote's)
     zookeepr changes show [PATH…] [--against BRANCH]  the changed lines as hunks, of every changed file without a path
     zookeepr changes stage|unstage PATH…         whole files or folders into the index or out; no file changes
     zookeepr changes stage|unstage PATH --hunk N      only the Nth block (from 1) that `changes show PATH` lists

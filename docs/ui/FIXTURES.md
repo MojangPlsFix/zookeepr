@@ -1145,6 +1145,7 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-comments-send` | s-comments + `dispatch changes.show`, `click page.send` | One that works twice, one that asks grey and last (AC-FILES-23, 27) |
 | `s-changes-none` | c3-main + a Codex tab in `w_fix_pty`; `click panel.tree.row:w_fix_pty`, `action files.toggle`, `click files.side.changes`, `dispatch changes.base`, `keys "enter"`, `dispatch changes.show` | Both say why there is nothing, at the top left (AC-FILES-28, 30) |
 | `s-changes-bases` | c3-main + a Codex tab in `w_scrollback_log`; the same up to `dispatch changes.base` | `main` says how far it is behind `origin/main` (AC-FILES-28, 31) |
+| `s-changes-old-base` | c3-main with `main` of herdr-app 412 behind + a Codex tab in `w_scrollback_log`; the same up to `dispatch changes.base`, `type main`, `keys enter`, `dispatch changes.show` | The line under `Against main` (AC-FILES-76, 77) |
 | `s-changes-menu` | s-files at 1600×900 + `dispatch changes.show`, `click page.spacing`, `click page.split`, `click page.menu` | Each switch says what choosing it does (AC-FILES-29, 32) |
 | `s-markdown` | c3-main at 1280×1500 + `w_ui_mockups` with the files of `fixtures/files/handbook`; `action files.toggle`, `click files.tree.row:README.md` | A README with a table, code, pictures, alerts, a footnote and the HTML that READMEs use (AC-FILES-42, 43, 52) |
 | `s-markdown-narrow` | the same at 880×700 + `keys "pagedown pagedown"` | Columns that share the room, code that is cut at its edge (AC-FILES-42, 53) |

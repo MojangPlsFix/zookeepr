@@ -3,6 +3,7 @@
 
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::files::state::Page;
+use zookeepr_proto::files::Against;
 
 use crate::harness::{
     Scenario, case,
@@ -86,6 +87,15 @@ fn ac_files_30_golden_s_changes_none() {
 #[test]
 fn ac_files_31_golden_s_changes_bases() {
     golden("ac_files_31_golden_s_changes_bases", "AC-FILES-31", "s-changes-bases");
+}
+
+#[test]
+fn ac_files_77_golden_s_changes_old_base() {
+    golden(
+        "ac_files_77_golden_s_changes_old_base",
+        "AC-FILES-77",
+        "s-changes-old-base",
+    );
 }
 
 #[test]
@@ -204,6 +214,41 @@ fn ac_files_01_the_sidebar_gives_way_in_a_narrow_window() {
             assert_eq!(wide.bounds_of("files").w, 320.0);
         },
     );
+}
+
+/// AC-FILES-76: the line under the choice leads to the branch that is not old and is gone then; from the keyboard, which stays
+/// beside where it was.
+#[test]
+fn ac_files_76_the_line_about_an_old_main_leads_to_its_remote() {
+    for by_key in [false, true] {
+        interact(
+            "ac_files_76_the_line_about_an_old_main_leads_to_its_remote",
+            "AC-FILES-76",
+            "s-changes-old-base",
+            |d| {
+                let against = |d: &mut Driver| root(d, |r, cx| r.files_hub().read(cx).files().against().clone());
+                assert_eq!(against(d), Against::Branch("main".into()));
+                let shown = if by_key {
+                    d.click("changes.against").keys("escape");
+                    while d.layout().focus() != Some("changes.old_base") {
+                        d.keys("tab");
+                    }
+                    after(d, |d| {
+                        d.keys("enter");
+                    })
+                } else {
+                    after(d, |d| {
+                        d.click("changes.old_base");
+                    })
+                };
+                assert_eq!(against(d), Against::Branch("origin/main".into()));
+                shown.assert_absent("changes.old_base");
+                if by_key {
+                    assert_eq!(shown.focus(), Some("changes.against"));
+                }
+            },
+        );
+    }
 }
 
 #[test]

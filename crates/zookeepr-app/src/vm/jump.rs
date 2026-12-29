@@ -144,6 +144,7 @@ pub fn branches_source(
                 remote: b.remote,
                 checkout,
                 end,
+                behind: b.upstream.clone().map(|of| (b.behind, of)),
             }
         })
         .collect();
@@ -173,6 +174,7 @@ pub fn worktree_source(project: &ProjectView, worktrees: &[Worktree], home: &str
                     path: Some(tilde(w.path.as_str(), home)),
                 }),
                 end: None,
+                behind: None,
             })
         })
         .collect();
@@ -392,6 +394,7 @@ mod tests {
                 ("origin/hotfix/login-fix", true, None, Some("2d")),
             ]
         );
+        assert_eq!(source.branches[1].behind, Some((3, "origin/feat/login-sso".into())));
         // AC-WT-08: a checkout the app has not listed still opens, by its id, with no path to show.
         assert_eq!(
             source.branches[2].checkout,
