@@ -29,6 +29,7 @@ use crate::{
     icons::Icon,
     ui::{
         actions::{chord_from_keystroke, is_menu_key},
+        button::MORE,
         fonts::{mono_font, tabular_font, ui_font},
         icons,
         panel_filter::{self, FilterEvent, PanelFilter},
@@ -89,8 +90,11 @@ const BRANCH_SHRINK: f32 = 1000.0;
 pub const HEADER_TITLE: &str = "Projects";
 pub const EMPTY_LINE: &str = "No projects added.";
 pub const EMPTY_ACTION: &str = "Add project…";
-/// The accessible name of the header's `+` (it has no tooltip; the palette row is `Add project…`).
+/// The name of the header's `+`; the palette row is `Add project…`.
 const HEADER_ADD_NAME: &str = "Add project";
+/// `copy.tooltip_add_worktree`: a row's `+`; its action carries the chord.
+const ADD_WORKTREE: &str = "New worktree";
+const WORKTREE_CREATE: &str = "worktree.create";
 /// `copy.no_matches` (AC-PANEL-12).
 pub const NO_MATCHES: &str = "No matches";
 /// `type.roles.section_count` weight: the blocked count of a folded row (AC-TREE-21).
@@ -448,6 +452,8 @@ impl ProjectsView {
                 None => (worktree.name.clone(), None),
             },
         };
+        // The actions stand over the row's end, however wide it is: that gives way whole.
+        let acts = state.hovered || state.cursor;
         let shown_name = match &row.kind {
             RowKind::Folder(folder) => &folder.name,
             RowKind::Worktree(worktree) => &worktree.name,
@@ -479,8 +485,11 @@ impl ProjectsView {
         body = match &row.kind {
             RowKind::Folder(folder) => {
                 let inside = (!folder.open).then(|| self.status.inside(&key));
+                let waits = inside.and_then(|inside| waits_inside(&key, inside, zoom, cx));
+                let tip = folder.tooltip.clone();
                 body.children(folder_cells(&key, folder, row, &marks))
-                    .children(inside.and_then(|inside| waits_inside(&key, inside, zoom, cx)))
+                    .children(waits.map(|waits| waits.when(acts, |d| d.invisible())))
+                    .tooltip(move |_, cx| tooltip(&tip, cx))
             }
             RowKind::Worktree(worktree) => {
                 let tip = worktree.tooltip.clone();
@@ -501,8 +510,16 @@ impl ProjectsView {
                 let width = f32::from(self.scroll.0.borrow().base_handle.bounds().size.width);
                 let before = INDENT_BASE + row.level as f32 * INDENT_STEP + LEAD + LEAD_MARGIN;
                 let room = width - before - PADDING_RIGHT;
-                body.children(worktree_cells(&key, worktree, glyph, &marks, room, window, zoom))
-                    .tooltip(move |_, cx| tooltip(&tip, cx))
+                body.children(worktree_cells(
+                    &key,
+                    worktree,
+                    glyph,
+                    &marks,
+                    (room, acts),
+                    window,
+                    zoom,
+                ))
+                .tooltip(move |_, cx| tooltip(&tip, cx))
             }
         };
         let click = row.key.clone();
@@ -537,11 +554,14 @@ impl ProjectsView {
     fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> AnyElement {
         let shown = state.hovered || state.cursor;
         let half = LEAD_MARGIN / 2.0;
-        let button = |part: &str, c: Icon, more: bool, cx: &mut Context<Self>| {
+        let button = |part: &str, tip: String, c: Icon, more: bool, cx: &mut Context<Self>| {
             let key = key.clone();
             let hit = format!("panel.tree.row.actions.{part}.hit:{ui_key}");
             let target = div()
                 .id(SharedString::from(hit.clone()))
+                .role(Role::Button)
+                .aria_label(a11y::Name::of(&tip).label.to_owned())
+                .tooltip(move |_, cx| tooltip(&tip, cx))
                 .h_full()
                 .pl(px(if more { half } else { LEAD_MARGIN }))
                 .pr(px(if more { PADDING_RIGHT } else { half }))
@@ -569,8 +589,11 @@ impl ProjectsView {
             }
         };
         let worktrees = self.tree.has_worktrees(key);
-        let add = worktrees.then(|| button("add", Icon::Add, false, cx));
-        let more = button("more", Icon::More, true, cx);
+        let add = worktrees.then(|| {
+            let tip = a11y::tooltip(ADD_WORKTREE, self.keymap.chord_for(WORKTREE_CREATE));
+            button("add", tip, Icon::Add, false, cx)
+        });
+        let more = button("more", MORE.to_owned(), Icon::More, true, cx);
         let strip = div()
             .absolute()
             .top_0()
@@ -620,10 +643,15 @@ impl ProjectsView {
             .hover(|s| s.bg(theme::FILL_HOVER))
             .child(EMPTY_ACTION)
             .when_some(state.outline(), |d, ink| d.child(outline(ink, window)))
-            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
+            // Enter and Space act on key down; GPUI's key-up click for them is ignored.
+            .on_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                if !event.is_keyboard() {
+                    cx.emit(ProjectsEvent::AddRequested);
+                }
+            }))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 let stroke = &event.keystroke;
-                if stroke.key == "enter" && !stroke.modifiers.modified() {
+                if a11y::activates(&stroke.key, !stroke.modifiers.modified()) {
                     cx.stop_propagation();
                     cx.emit(ProjectsEvent::AddRequested);
                 }

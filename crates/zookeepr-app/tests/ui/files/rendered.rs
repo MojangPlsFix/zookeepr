@@ -466,6 +466,8 @@ fn a_rendered_page_rests() {
     ]);
     open(&mut repo, "a.md");
     repo.wait("the picture", |a| a.driver.layout().has_id("page.text.picture:flow"));
+    // Off the row in the list, which names its file after a moment.
+    repo.app.driver.hover("page");
     repo.app.driver.app_draws();
     repo.app.driver.advance(std::time::Duration::from_secs(2));
     assert_eq!(repo.app.driver.app_draws(), 0);

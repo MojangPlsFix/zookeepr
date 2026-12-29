@@ -347,12 +347,12 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
                 "worktree.create",
                 "worktree.rename",
                 "worktree.move",
-                "worktree.remove",
                 "worktree.reveal",
                 "worktree.copy_path",
                 "worktree.copy_branch",
                 "worktree.move_up",
                 "worktree.move_down",
+                "worktree.remove",
             ];
             assert_eq!(rows, Some(want.map(String::from).to_vec()));
             driver.keys("escape");
@@ -395,7 +395,11 @@ fn ac_panel_16_header_add_shows_on_hover_and_takes_no_focus() {
             let pad = Spec::get().raw["metrics"]["panel_side_padding"]
                 .as_integer()
                 .expect("panel_side_padding") as f32;
-            assert!((shot.bounds_of(HEADER).right() - pad - shot.bounds_of(HEADER_ADD).right()).abs() <= tol);
+            // 24 px take the click; the sign in them stands where a row's does.
+            let add = shot.bounds_of(HEADER_ADD);
+            assert_eq!((add.w, add.h), (24.0, 24.0));
+            let sign = shot.bounds_of(HEADER).right() - pad - 8.0;
+            assert!((add.x + 12.0 - sign).abs() <= tol, "{add:?}");
             let pixels = shot.backend.has_pixels();
             if pixels {
                 assert!(blank(&shot, HEADER_ADD), "absent at rest");

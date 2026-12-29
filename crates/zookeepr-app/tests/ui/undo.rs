@@ -7,6 +7,34 @@ use crate::{
     tree::row_keys,
 };
 
+/// AC-MODAL-30: `Remove group` asks nothing, and `Undo` puts the group back with its worktrees.
+#[test]
+fn a_removed_group_comes_back() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    home.add_project();
+    app.wait("the worktree", |a| a.read(crate::conn::has_worktree));
+    home.cli(&["group", "create", "Later", "--project", "project"], &[]);
+    let groups = |a: &mut App| {
+        let keys = row_keys(&mut a.driver);
+        keys.into_iter()
+            .filter(|key| key.ends_with("/Later"))
+            .collect::<Vec<_>>()
+    };
+    app.wait("the group", |a| groups(a).len() == 1);
+    let row = groups(&mut app).remove(0);
+    app.driver
+        .right_click(&format!("panel.tree.row:{row}"))
+        .type_text("remove group")
+        .keys("enter");
+    app.wait("it to go", |a| groups(a).is_empty());
+    let undo = "term.notice.action:Undo";
+    app.wait("the notice", |a| a.driver.layout().has_id(undo));
+    app.driver.click(undo);
+    app.wait("it to come back", |a| groups(a) == [row.clone()]);
+}
+
 /// The project goes with its tab; the notice says so for ten seconds and brings both back, the tab in its place in the strip,
 /// and the palette can still do it after that.
 #[test]

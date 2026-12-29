@@ -2,6 +2,7 @@
 //! every result as read (AC-PANEL-20, AC-PANEL-61).
 
 use super::*;
+use crate::ui::button;
 use crate::vm::agents::unread;
 
 /// `metrics.attention`: padding, lead column, column gap, who gap, message padding.
@@ -64,21 +65,27 @@ impl AttentionView {
         let (click, key) = (open.clone(), open);
         let menu = menu_of(s);
         let (press, menu_model) = (menu.clone(), self.model.clone());
-        let tip = s.attention_tooltip();
+        let cursor = focused && window.last_input_was_keyboard();
+        let first_line = ATT_LINE + 2.0 * ATT_PADDING_Y;
+        let more = more(&id, first_line, cursor, menu.clone(), &self.model, zoom);
+        let tip = Tooltip {
+            title: s.agent_tooltip(),
+            note: s.msg.clone(),
+        };
         let who = div()
             .flex_1()
             .min_w_0()
             .flex()
             .items_center()
             .gap(px(ATT_WHO_GAP))
-            .child(icon(s.harness.icon()))
+            .child(past(s).child(icon(s.harness.icon())))
             .child(
                 div()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_color(theme::FG)
+                    .text_color(if s.stale { theme::MUTED } else { theme::FG })
                     .child(s.label.clone()),
             );
         let line = div()
@@ -86,7 +93,7 @@ impl AttentionView {
             .flex()
             .items_center()
             .gap(px(ATT_COLUMN_GAP))
-            .child(glyph_slot(s, "panel.attention.row", cx))
+            .child(past(s).child(glyph_slot(s, "panel.attention.row", cx)))
             .child(who)
             .children(s.age(now).map(|age| {
                 ui_id(
@@ -115,7 +122,7 @@ impl AttentionView {
         });
         let model = self.model.clone();
         let keyed = self.model.clone();
-        let name = tip.clone();
+        let name = tip.title.clone();
         let body = div()
             .id(SharedString::from(id.clone()))
             .role(Role::Button)
@@ -133,10 +140,10 @@ impl AttentionView {
             .child(line)
             .children(msg.map(|msg| under_lead(ATT_LEAD).child(msg)))
             .hover(|d| d.bg(theme::FILL_HOVER))
-            .when(focused && window.last_input_was_keyboard(), |d| {
-                d.child(outline(window))
-            })
-            .tooltip(move |_, cx| tooltip(&tip, cx))
+            .group(SharedString::from(id.clone()))
+            .child(more)
+            .when(cursor, |d| d.child(outline(window)))
+            .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(click.clone())))
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                 menu_model.update(cx, |_, cx| cx.emit(press.clone()));
@@ -148,7 +155,7 @@ impl AttentionView {
                     keyed.update(cx, |_, cx| cx.emit(menu.clone()));
                     return;
                 }
-                if stroke.key == "enter" && !stroke.modifiers.modified() {
+                if activates(&stroke.key, !stroke.modifiers.modified()) {
                     cx.stop_propagation();
                     keyed.update(cx, |_, cx| cx.emit(key.clone()));
                     return;
@@ -167,18 +174,11 @@ impl AttentionView {
     fn header(&self, count: usize, unread: bool, zoom: ZoomStep) -> impl IntoElement {
         let model = self.model.clone();
         let button = unread.then(|| {
-            let button = div()
-                .id("panel.attention.read")
-                .role(Role::Button)
-                .aria_label(MARK_READ)
-                .size(px(ATT_LEAD))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
+            let button = button::glyph("panel.attention.read", MARK_READ, Icon::CheckAll)
+                // The sign itself ends where the times of the rows do.
+                .mr(px((ATT_LEAD - button::GLYPH_SIZE) / 2.0))
                 .opacity(0.0)
                 .group_hover(HEADER_GROUP, |d| d.opacity(1.0))
-                .child(icons::icon(Icon::CheckAll, PIN_SIZE, theme::MUTED))
                 .tooltip(|_, cx| tooltip(MARK_READ, cx))
                 .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(PanelEvent::MarkRead)));
             ui_id(button, "panel.attention.read")
@@ -212,16 +212,24 @@ impl Render for AttentionView {
             return div().into_any_element();
         }
         let shown = layout.attention_rows.min(items.len());
-        let stop = self.rows.draw(&items, shown, window);
+        let overflows = layout.attention_more > 0;
+        let stop = self.rows.draw(&items, shown, overflows, window);
         let rows: Vec<AnyElement> = items[..shown]
             .iter()
             .map(|s| self.row(s, stop.as_deref() == Some(s.tab.as_str()), zoom, now, window, cx))
             .collect();
-        let more = (layout.attention_more > 0).then(|| {
-            let model = self.model.clone();
-            ui_id(
+        let more = overflows.then(|| {
+            let (model, keyed) = (self.model.clone(), self.model.clone());
+            let focus = self.rows.handle(MORE_ROW, stop.as_deref() == Some(MORE_ROW), cx);
+            let focused = focus.is_focused(window);
+            let ring = focused && window.last_input_was_keyboard();
+            ui_focus_id(
                 div()
                     .id("panel.attention.more")
+                    .role(Role::Button)
+                    .aria_label(more_label(layout.attention_more))
+                    .track_focus(&focus)
+                    .relative()
                     .h(px(zoom.scaled(ROW_HEIGHT)))
                     .flex_none()
                     .px(px(SIDE_PADDING))
@@ -233,10 +241,24 @@ impl Render for AttentionView {
                     .text_color(theme::MUTED)
                     .hover(|d| d.bg(theme::FILL_HOVER))
                     .child(more_label(layout.attention_more))
-                    .on_click(move |_: &ClickEvent, _, cx| {
-                        model.update(cx, |_, cx| cx.emit(PanelEvent::MoreAttention))
-                    }),
+                    .when(ring, |d| d.child(outline(window)))
+                    .on_click(move |event: &ClickEvent, _, cx| {
+                        // Enter and Space act on key down; GPUI's key-up click for them is ignored.
+                        if !event.is_keyboard() {
+                            model.update(cx, |_, cx| cx.emit(PanelEvent::MoreAttention));
+                        }
+                    })
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        let stroke = &event.keystroke;
+                        if activates(&stroke.key, !stroke.modifiers.modified()) {
+                            cx.stop_propagation();
+                            keyed.update(cx, |_, cx| cx.emit(PanelEvent::MoreAttention));
+                        } else if this.rows.rove(MORE_ROW, event, window, cx) {
+                            cx.notify();
+                        }
+                    })),
                 "panel.attention.more",
+                focused,
             )
         });
         let section = div()

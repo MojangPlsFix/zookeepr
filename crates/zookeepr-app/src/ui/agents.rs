@@ -22,6 +22,7 @@ use crate::{
     icons::Icon,
     ui::{
         actions::is_menu_key,
+        button::MORE,
         fonts::{tabular_font, ui_font},
         icons,
         root::UiZoom,
@@ -31,7 +32,7 @@ use crate::{
         theme,
     },
     vm::{
-        a11y::{Rove, rove_to, roving_stop},
+        a11y::{Rove, activates, rove_to, roving_stop},
         agents::{
             AgentRow, Cursor, PINNED, Session, agent_rows, agents, attention, cursor_rows, cursor_step, drawn_alike,
             first_idle, folded_count, idle_label, more_label,
@@ -49,7 +50,7 @@ mod roving;
 use attention::attention_item_height;
 pub use attention::{AttentionView, MARK_READ};
 pub use pinned::{PINNED_TITLE, PinnedView};
-use roving::Rows;
+use roving::{MORE_ROW, Rows};
 
 /// `metrics.row_height` and `metrics.panel.section_header_height`.
 const ROW_HEIGHT: f32 = 24.0;
@@ -72,6 +73,8 @@ const ICON_BOX: f32 = 14.0;
 const WORDS_LINE: f32 = 16.0;
 /// `metrics.icon_small`.
 const PIN_SIZE: f32 = 12.0;
+/// The click area of a row's `⋯`: to the row's end, as the tree's.
+const MORE_WIDTH: f32 = 30.0;
 /// `metrics.panel.agents_padding_top`, `agents_padding_bottom` (`vm::sections` lays out with the same values).
 const AGENTS_PADDING_TOP: f32 = 4.0;
 const AGENTS_PADDING_BOTTOM: f32 = 8.0;
@@ -334,6 +337,13 @@ impl AgentsView {
         }
     }
 
+    /// Keeps the row with the cursor in sight.
+    fn reveal(&self, stops: &[Cursor]) {
+        if let Some(at) = stops.iter().position(|stop| Some(stop) == self.cursor.as_ref()) {
+            self.scroll.scroll_to_item(at);
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
         let model = self.model.read(cx);
@@ -354,8 +364,13 @@ impl AgentsView {
         // The rows the last frame drew, folded the way it folded them.
         let stops = cursor_rows(&listed, &agent_rows(&listed, model.layout().folded && !self.unfolded));
         let event = match stroke.key.as_str() {
-            "down" | "up" => {
-                self.cursor = cursor_step(&stops, self.cursor.as_ref(), stroke.key == "down");
+            key @ ("down" | "up" | "home" | "end") => {
+                self.cursor = match key {
+                    "home" => stops.first().cloned(),
+                    "end" => stops.last().cloned(),
+                    _ => cursor_step(&stops, self.cursor.as_ref(), key == "down"),
+                };
+                self.reveal(&stops);
                 cx.stop_propagation();
                 cx.notify();
                 return;
@@ -403,6 +418,7 @@ impl AgentsView {
         };
         let (model, menu_model) = (self.model.clone(), self.model.clone());
         let menu = menu_of(s);
+        let more = more(&id, ROW_HEIGHT, cursor, menu.clone(), &self.model, zoom);
         let name = s.agent_tooltip();
         let tip = Tooltip {
             title: name.clone(),
@@ -453,8 +469,10 @@ impl AgentsView {
             .flex_none()
             .px(px(SIDE_PADDING))
             .whitespace_nowrap()
+            .group(SharedString::from(id.clone()))
             .child(line)
             .children(words)
+            .child(more)
             .when(cursor, |d| d.child(outline(window)))
             .hover(|d| d.bg(theme::FILL_HOVER))
             .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
@@ -563,6 +581,45 @@ fn menu_of(s: &Session) -> PanelEvent {
         env: s.env.clone(),
         tab: s.tab.clone(),
     }
+}
+
+/// The `⋯` over the end of the first line, `height` high, of row `row`, which is the hover group of that name: there with
+/// the pointer on the row, or its keyboard `cursor`.
+fn more(
+    row: &str,
+    height: f32,
+    cursor: bool,
+    menu: PanelEvent,
+    model: &Entity<PanelAgents>,
+    zoom: ZoomStep,
+) -> impl IntoElement + use<> {
+    // `panel.agents.row.more:<tab>`, as the row's other parts.
+    let id = row.replacen(':', ".more:", 1);
+    let model = model.clone();
+    let button = div()
+        .id(SharedString::from(id.clone()))
+        .role(Role::Button)
+        .aria_label(MORE)
+        .absolute()
+        .top_0()
+        .right_0()
+        .h(px(zoom.scaled(height)))
+        .w(px(MORE_WIDTH))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(if cursor { theme::BG } else { theme::FILL_HOVER })
+        .opacity(if cursor { 1.0 } else { 0.0 })
+        .group_hover(SharedString::from(row.to_owned()), |d| {
+            d.opacity(1.0).bg(theme::FILL_HOVER)
+        })
+        .child(icons::icon(Icon::More, PIN_SIZE, theme::MUTED))
+        .tooltip(|_, cx| tooltip(MORE, cx))
+        .on_click(move |_: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            model.update(cx, |_, cx| cx.emit(menu.clone()));
+        });
+    ui_id(button, id)
 }
 
 /// The environment of `s`, where it is not the selected one.

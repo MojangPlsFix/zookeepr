@@ -151,11 +151,6 @@ impl Session {
         };
         format!("{what}{DOT}{}", self.named())
     }
-
-    /// The tooltip of an Attention row (`Open ui-mockups · Claude Code`, AC-PANEL-22).
-    pub fn attention_tooltip(&self) -> String {
-        format!("Open {}{DOT}{}", self.named(), self.harness.name())
-    }
 }
 
 /// The last component of `path` (either separator), or `path` itself.

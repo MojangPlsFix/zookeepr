@@ -147,9 +147,9 @@ impl FilesPage {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme::FILL_SELECTED)
-            .hover(|s| s.bg(theme::FILL_HOVER))
-            .cursor_pointer()
+            // Over the line, so it has a fill of its own.
+            .bg(theme::FILL_HOVER)
+            .hover(|s| s.bg(theme::FILL_SELECTED))
             .occlude()
             // A line that reaches here ends before the button.
             .child(
@@ -161,7 +161,7 @@ impl FilesPage {
                     .w(px(look::PADDING))
                     .bg(block.line(rows.start, side).map_or(theme::BG, code::behind)),
             )
-            .child(icon(glyph, look::ICON_SMALL, theme::FG_STRONG))
+            .child(icon(glyph, look::ICON_SMALL, theme::MUTED))
             .tooltip(move |_, cx| tooltip(&format!("{label}  {key}"), cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.hub.update(cx, |hub, cx| {

@@ -1,7 +1,7 @@
 //! Group membership from the app (M2.U5; D31, AC-PAL-13): `Move worktree to group…` opens a palette step listing
 //! the worktree's project's groups (its own group left out) and, for a grouped worktree, `No group`; the chosen row
 //! is P8's `worktree.move {id, group}` (`none` unassigns, R2). `Remove group` sends `group.remove {project, group}`
-//! at once: the members stay, unassigned, so nothing is destroyed and no dialog asks (AC-MODAL-30).
+//! at once: the members stay, unassigned, so nothing is destroyed and no dialog asks (AC-MODAL-30); the notice has `Undo`.
 
 use zookeepr_proto::model::{NONE, ProjectView, Worktree};
 use zookeepr_proto::workspace::{GROUP_REMOVE, GroupRemove, WORKTREE_MOVE, WorktreeMove};

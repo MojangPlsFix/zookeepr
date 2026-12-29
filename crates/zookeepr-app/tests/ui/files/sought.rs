@@ -116,7 +116,7 @@ fn every_kind_of_text_is_looked_through() {
     open(&mut repo, "c.svg");
     assert_eq!(count(&mut repo.app), None, "nothing to look in");
     repo.app.driver.keys("ctrl-f");
-    let said = "Find does not look into pictures and PDFs";
+    let said = "Find does not look into pictures and PDFs.";
     assert!(repo.app.driver.text_dump().has(said));
 }
 

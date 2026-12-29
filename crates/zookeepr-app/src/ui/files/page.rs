@@ -265,6 +265,7 @@ impl FilesPage {
         let copied = text.is_some();
         if let Some(text) = text {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.hub.update(cx, |_, cx| cx.emit(HubEvent::Copied));
         }
         copied
     }

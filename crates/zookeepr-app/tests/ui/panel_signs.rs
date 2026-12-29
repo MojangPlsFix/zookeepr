@@ -115,6 +115,8 @@ fn ac_tree_29_a_worktrees_path_and_branch_are_copied() {
             let row = format!("panel.tree.row:{}", real_id(&core_key("c3-main"), "w_ui_mockups"));
             let mut copied = |action: &str| {
                 d.right_click(&row).click(&format!("palette.row:{action}"));
+                // AC-COPY-15.
+                assert!(d.layout().has_id("term.copied"), "{action}");
                 let item = d.cx.update(|cx| cx.read_from_clipboard());
                 item.and_then(|item| item.text()).unwrap_or_default()
             };

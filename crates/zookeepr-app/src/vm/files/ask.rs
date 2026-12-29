@@ -19,6 +19,7 @@ use zookeepr_proto::quote::Quote;
 
 use super::comments::{Anchor, Message};
 use super::doc;
+use crate::vm::notice::NoticeKind;
 
 /// A number nothing else in the app has: boxes and questions of every worktree and environment go through one page and one
 /// field, and an answer may come after its place was left, forgotten and opened again.
@@ -282,19 +283,29 @@ impl Ask {
 /// What helps where the core is from before the question; `restart`: a newer one is on offer.
 pub fn older_core(restart: bool) -> &'static str {
     match restart {
-        true => "The core that runs is older than this window: “Restart core” brings the one that can show this file",
-        false => "The zookeepr there is older than this window: update it to see this file",
+        true => "The core that runs is older than this window. Restart core brings the one that can show this file.",
+        false => "The zookeepr there is older than this window. Update it to see this file.",
     }
 }
 
-/// An agent that asks something takes no message.
-pub const WAITS: &str = "This agent waits for your answer first";
+/// An agent that waits for the user takes no message.
+pub const WAITS: &str = "This agent waits for you first.";
+pub const NO_AGENT: &str = "No agent runs in this worktree.";
+
+/// What kind of notice a refusal of the files is.
+pub fn kind(why: &str) -> NoticeKind {
+    if why == WAITS {
+        NoticeKind::Waits
+    } else {
+        NoticeKind::Error
+    }
+}
 
 /// What the user is told of the core's `err`: in the app's words where the core speaks of how a terminal takes text.
 pub fn refusal(ask: &Ask, err: ErrorBody) -> String {
     match (&ask.call, err.code) {
         (Call::Send { .. }, ErrorCode::PromptUnencodable) => {
-            "Not sent: this agent is not at its prompt. Try again once it is".to_owned()
+            "Not sent: this agent is not at its prompt. Try again once it is.".to_owned()
         }
         (Call::Send { .. }, ErrorCode::TargetBlocked) => WAITS.to_owned(),
         _ => err.message,

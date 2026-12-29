@@ -416,6 +416,8 @@ impl ChangeList {
         match key {
             ListKey::Up => to(self, at.map_or(Some(0), |at| at.checked_sub(1))),
             ListKey::Down => to(self, Some(at.map_or(0, |at| at + 1))),
+            ListKey::First => to(self, Some(0)),
+            ListKey::Last => to(self, self.rows.len().checked_sub(1)),
             ListKey::Leave => Outcome::Leave,
             ListKey::Activate | ListKey::Left | ListKey::Right => {
                 let (Some(row), Some(at)) = (row, at) else {

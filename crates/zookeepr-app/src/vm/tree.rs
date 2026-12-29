@@ -48,6 +48,8 @@ pub struct Folder {
     /// A swatch name or `#rrggbb` (D31); tints only a glyph icon.
     pub color: Option<String>,
     pub open: bool,
+    /// Where a project is; how many worktrees a group has.
+    pub tooltip: String,
 }
 
 /// A worktree row: glyph slot · name · branch · counters (AC-TREE-04).
@@ -179,7 +181,7 @@ pub fn tint(color: Option<&str>, swatches: &[(&str, u32)]) -> Option<u32> {
 }
 
 /// The palette actions `⋯` lists for a row (AC-TREE-12, D29): those that act on the tree's cursor row of its kind,
-/// in registry order once the host filters them. `New worktree…` does what the row's `+` does (user, 2026-12-26), so a folder
+/// in this order once the host filters them. `New worktree…` does what the row's `+` does (user, 2026-12-26), so a folder
 /// project (`worktrees` is false) has neither.
 pub fn row_actions(key: &RowKey, worktrees: bool) -> &'static [&'static str] {
     let all: &[&str] = match key {
@@ -602,6 +604,7 @@ impl Tree {
                     icon: p.icon.clone(),
                     color: p.color.clone(),
                     open,
+                    tooltip: p.root.as_str().to_owned(),
                 }),
             });
             if !open {
@@ -617,6 +620,10 @@ impl Tree {
                     name: group.name.clone(),
                 };
                 let open = filtering || !self.collapsed.contains(&key.ui_key());
+                let grouped = || {
+                    let of = |w: &&&Worktree| group_of(project, w) == Some(group.name.as_str());
+                    members.iter().filter(of)
+                };
                 rows.push(Row {
                     key,
                     level: 1,
@@ -625,13 +632,14 @@ impl Tree {
                         icon: group.icon.clone(),
                         color: group.color.clone(),
                         open,
+                        tooltip: match grouped().count() {
+                            1 => format!("{} · 1 worktree", group.name),
+                            n => format!("{} · {n} worktrees", group.name),
+                        },
                     }),
                 });
                 if open {
-                    let grouped = members
-                        .iter()
-                        .filter(|w| group_of(project, w) == Some(group.name.as_str()));
-                    rows.extend(grouped.map(|w| worktree_row(w, 2)));
+                    rows.extend(grouped().map(|w| worktree_row(w, 2)));
                 }
             }
         }
@@ -659,7 +667,9 @@ impl Tree {
     pub fn handle(&mut self, key: ListKey) -> Outcome {
         let Some(at) = self.cursor_index() else {
             return match key {
-                ListKey::Up | ListKey::Down => self.focus().map_or(Outcome::None, |_| Outcome::Moved),
+                ListKey::Up | ListKey::Down | ListKey::First | ListKey::Last => {
+                    self.focus().map_or(Outcome::None, |_| Outcome::Moved)
+                }
                 ListKey::Leave => Outcome::Leave,
                 _ => Outcome::None,
             };
@@ -672,6 +682,8 @@ impl Tree {
         match key {
             ListKey::Up => self.move_to(at.checked_sub(1)),
             ListKey::Down => self.move_to(Some(at + 1).filter(|i| *i < self.rows.len())),
+            ListKey::First => self.move_to(Some(0)),
+            ListKey::Last => self.move_to(self.rows.len().checked_sub(1)),
             ListKey::Left if folder_open == Some(true) => {
                 self.set_open(&row.key, false);
                 Outcome::Folded
@@ -696,10 +708,7 @@ impl Tree {
                 }
             },
             ListKey::Leave => Outcome::Leave,
-            ListKey::Remove => match row.key {
-                RowKey::Group { .. } => Outcome::None,
-                key => Outcome::Remove(key),
-            },
+            ListKey::Remove => Outcome::Remove(row.key),
             ListKey::ReorderUp => self.reorder(&row.key, false),
             ListKey::ReorderDown => self.reorder(&row.key, true),
             ListKey::EnvPrev | ListKey::EnvNext => Outcome::None,

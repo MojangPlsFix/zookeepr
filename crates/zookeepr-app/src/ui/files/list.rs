@@ -18,12 +18,13 @@ use super::rows::{chevron, comment_mark, counts, cursor, dot, dragged, letter, n
 use super::{changes_rows, look};
 use crate::icons::Icon;
 use crate::ui::actions::{chord_from_keystroke, is_menu_key};
+use crate::ui::button::MORE;
 use crate::ui::clock::WallClock;
 use crate::ui::fonts::{tabular_font, ui_font};
 use crate::ui::icons::icon;
 use crate::ui::root::{HEAD_HEIGHT, UiZoom};
 use crate::ui::scrollbar::scrollbar;
-use crate::ui::tabs::keep_focus;
+use crate::ui::tabs::{keep_focus, note_tooltip, tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::text_input::{TextInput, TextInputEvent, TextInputStyle};
 use crate::ui::theme::{self, Hairlines as _, RowState};
@@ -34,6 +35,7 @@ use crate::vm::files::tree::{Kind, Outcome, Row, parent};
 use crate::vm::files::{changes, find, recent, tree};
 use crate::vm::keymap::{self, Focus, Keymap, ListKey, Route};
 use crate::vm::metrics::ZoomStep;
+use crate::vm::rail::Tooltip;
 use crate::vm::tabs::Chrome;
 
 const CHANGES_INSIDE: &str = "changes inside";
@@ -506,7 +508,16 @@ impl FilesList {
             true => format!("{label}, {COMMENTED}"),
             false => label,
         };
-        let lead = open.map_or_else(|| div().w(px(look::LEAD)).flex_none(), chevron);
+        // A file has its letter where a folder has its chevron, as in the changes.
+        let lead = match (open, mark) {
+            (Some(open), _) => chevron(open),
+            (None, Some(mark)) => letter(mark),
+            (None, None) => div().w(px(look::LEAD)).flex_none(),
+        };
+        let tip = Tooltip {
+            title: plain(&of.path).to_string(),
+            note: mark.map(|mark| changes::word(mark).to_owned()),
+        };
         let (click, menu, hover) = (of.path.clone(), of.path.clone(), of.path.clone());
         let line = row(&id, of.level, state, zoom)
             .role(Role::TreeItem)
@@ -515,11 +526,11 @@ impl FilesList {
             .aria_selected(state.selected)
             .when_some(open, |d, open| d.aria_expanded(open))
             .when(of.ignored && !state.selected, |d| d.text_color(theme::MUTED))
+            .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
             .child(lead)
             .child(name(shown))
             .child(div().flex_1())
             .children(commented.then(comment_mark))
-            .children(mark.map(letter))
             .children(changed.then(dot))
             .children(self.more(&id, &of.path, state, cx))
             .children(cursor(state, window))
@@ -553,7 +564,8 @@ impl FilesList {
         let button = div()
             .id(SharedString::from(id.clone()))
             .role(Role::Button)
-            .aria_label("More actions")
+            .aria_label(MORE)
+            .tooltip(|_, cx| tooltip(MORE, cx))
             .h_full()
             .w(px(look::LEAD))
             .flex_none()

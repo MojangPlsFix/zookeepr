@@ -67,7 +67,7 @@ impl FilesPage {
         let svg = matches!(&block.key, Key::File(id) if Picture::of(&id.path) == Some(Picture::Svg));
         let look = (svg && self.hub.read(cx).files().turns()).then(|| {
             let code = self.hub.read(cx).files().shows_code();
-            let label = if code { "Show picture" } else { "Show lines" };
+            let label = if code { "Show rendered" } else { "Show code" };
             let id = format!("{id}.look");
             let button = div()
                 .id(SharedString::from(id.clone()))
@@ -214,7 +214,7 @@ impl FilesPage {
                             .id(SharedString::from(id.clone()))
                             .role(Role::Button)
                             .aria_label(text)
-                            .hover(|s| s.text_color(theme::FG_STRONG))
+                            .hover(|s| s.bg(theme::FILL_HOVER))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.hub.update(cx, |hub, cx| hub.act(cx, |files, _| files.widen(at)));
                             }));

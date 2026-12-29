@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The row after the tabs' own, `+2`, among those of a section.
+pub(super) const MORE_ROW: &str = "+";
+
 /// Named by their tab ids.
 #[derive(Default)]
 pub(super) struct Rows {
@@ -25,10 +28,13 @@ impl Rows {
             .map(|(tab, _)| tab.as_str())
     }
 
-    /// Before the first `shown` of the section's `items` are drawn: which of them Tab stops at.
-    pub(super) fn draw(&mut self, items: &[Session], shown: usize, window: &Window) -> Option<String> {
-        self.handles.retain(|tab, _| items.iter().any(|s| &s.tab == tab));
+    /// Before the first `shown` of the section's `items` are drawn, with a [`MORE_ROW`] below them: which of them Tab
+    /// stops at.
+    pub(super) fn draw(&mut self, items: &[Session], shown: usize, more: bool, window: &Window) -> Option<String> {
+        self.handles
+            .retain(|tab, _| (more && tab == MORE_ROW) || items.iter().any(|s| &s.tab == tab));
         self.drawn = items[..shown].iter().map(|s| s.tab.clone()).collect();
+        self.drawn.extend(more.then(|| MORE_ROW.to_owned()));
         let focused = self.focused(window).map(str::to_owned);
         if focused.is_some() {
             self.last.clone_from(&focused);

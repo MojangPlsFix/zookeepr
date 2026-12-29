@@ -506,7 +506,7 @@ impl FilesList {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(glyph, look::ICON_SMALL, theme::FG))
+                .child(icon(glyph, look::ICON_SMALL, theme::MUTED))
                 .tooltip(move |_, cx| tooltip(label, cx))
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     cx.stop_propagation();

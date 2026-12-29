@@ -184,6 +184,11 @@ enum Pending {
         id: String,
         name: String,
     },
+    /// `group.remove` of the group with the undo's id `id`, called `name`.
+    GroupRemove {
+        id: String,
+        name: String,
+    },
     /// `project.undo_remove` of what was called `name`.
     UndoRemove {
         name: String,

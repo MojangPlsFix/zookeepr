@@ -189,10 +189,10 @@ const AFTER: &[ActionDef] = &[
     def("distro.remove", "Remove WSL distro…", Ctx::Global),
     def("usage.refresh", "Reload usage", Ctx::Global),
     def("settings.open", "Open settings", Ctx::Global),
-    def("config.open", "Open config", Ctx::Global),
+    def("config.open", "Open config file", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
     def(crate::vm::update::CHECK, "Check for updates", Ctx::Global),
-    def("skills.open", "Manage agents", Ctx::Global),
+    def("skills.open", "Open agents page", Ctx::Global),
     def("agents.install_all", "Set up all agents", Ctx::Global),
     def("errors.open", "Show errors", Ctx::Global),
     def("logs.open", "Open logs folder", Ctx::Global),
@@ -266,11 +266,12 @@ pub fn command_items_with_envs(keymap: &Keymap, chooser: &Chooser, handles: &dyn
     items
 }
 
-/// The rows of `ids` that `handles` accepts, in registry order, with chords from `keymap` (a tree row's `⋯`).
+/// The menu of `ids`, those that `handles` accepts, with chords from `keymap`. It keeps their order: what opens or makes
+/// something, then what changes it, then its place, and what takes it away last, so that Enter on a fresh menu never does.
 pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
-    ACTIONS
-        .iter()
-        .filter(|a| ids.contains(&a.id) && handles(a.id))
+    ids.iter()
+        .filter(|id| handles(id))
+        .filter_map(|id| find(id))
         .map(|a| item(a, keymap))
         .collect()
 }
@@ -451,12 +452,9 @@ mod tests {
         let actions = ACTIONS.len() - 1;
         let zoom = &items[actions..];
         assert_eq!(zoom.len(), 26);
-        let row = zoom.iter().find(|i| i.title == "Zoom: 90 %").expect("Zoom: 90 %");
+        let row = zoom.iter().find(|i| i.title == "Zoom: 90%").expect("Zoom: 90%");
         assert_eq!((row.id.as_ref(), row.chord), ("zoom.terminal.90", None));
-        let row = zoom
-            .iter()
-            .find(|i| i.title == "UI zoom: 125 %")
-            .expect("UI zoom: 125 %");
+        let row = zoom.iter().find(|i| i.title == "UI zoom: 125%").expect("UI zoom: 125%");
         assert_eq!(row.id, "zoom.ui.125");
         // The chorded actions keep their rows and show the first chord.
         let zoom_in = items.iter().find(|i| i.id == "zoom.in").expect("zoom.in");
@@ -468,6 +466,6 @@ mod tests {
         for cut in ["Jump", "urgent", "Clear status", "Send next", "Prune", "Recent"] {
             assert!(ACTIONS.iter().all(|a| !a.title.contains(cut)), "{cut}");
         }
-        assert_eq!(find("skills.open").map(|a| a.title), Some("Manage agents"));
+        assert_eq!(find("skills.open").map(|a| a.title), Some("Open agents page"));
     }
 }

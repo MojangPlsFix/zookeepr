@@ -117,7 +117,7 @@ fn ac_state_14_safe_mode_banner_follows_the_core() {
     let banner = c.state.banner(5, "Linux").expect("banner");
     assert_eq!(
         (banner.key(), banner.text().as_str()),
-        ("safe_mode", "Core crashed repeatedly")
+        ("safe_mode", "Core crashed repeatedly.")
     );
     assert_eq!(banner.actions(), ["Resume all"]);
     c.on_item(link, core(false, &[]), 6);
@@ -180,7 +180,7 @@ fn ac_stat_08_terminals_waiting_to_resume_are_marked() {
         12,
     );
     let bar = bar(&c.terminals[0]).expect("a bar");
-    assert_eq!(bar.text, "Could not resume");
+    assert_eq!(bar.text, "Could not resume.");
 }
 
 /// AC-TABS-21: `core.status` replaces the harnesses the chooser lists.

@@ -251,7 +251,8 @@ fn rows_flatten_projects_groups_and_worktrees() {
             name: "zk".into(),
             icon: Some(Icon::Nf("md-owl".into())),
             color: Some("clay".into()),
-            open: true
+            open: true,
+            tooltip: "/src/zk".into(),
         }
     );
     let RowKind::Folder(herdr) = &tree.rows()[8].kind else {
@@ -616,7 +617,7 @@ fn keys_walk_the_tree() {
     assert_eq!(tree.handle(ListKey::EnvNext), Outcome::None);
 }
 
-/// AC-TREE-16: `Delete` asks to remove the worktree or project under the cursor; groups have no remove here.
+/// AC-TREE-16: `Delete` removes the row under the cursor, whatever it is.
 #[test]
 fn delete_targets_the_cursor_row() {
     let mut tree = c3_tree();
@@ -625,7 +626,7 @@ fn delete_targets_the_cursor_row() {
     tree.set_cursor(&proj(P_HERDR));
     assert_eq!(tree.handle(ListKey::Remove), Outcome::Remove(proj(P_HERDR)));
     tree.set_cursor(&group());
-    assert_eq!(tree.handle(ListKey::Remove), Outcome::None);
+    assert_eq!(tree.handle(ListKey::Remove), Outcome::Remove(group()));
 }
 
 /// AC-TREE-17, AC-TREE-24: reorder among siblings; the main checkout never moves and nothing passes it.

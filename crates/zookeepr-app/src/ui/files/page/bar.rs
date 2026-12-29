@@ -1,8 +1,8 @@
 //! The bar of the page: what is shown, and the buttons for it.
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::super::hub::HubEvent;
@@ -12,6 +12,7 @@ use super::super::rows::{Tool, counts, name, plain, tool};
 use super::super::tick;
 use super::{FilesPage, LOOK, LOOK_KEY, NEXT, PREV, SEND, SPACING, SPLIT, TITLE_WEIGHT};
 use crate::icons::Icon;
+use crate::ui::button::{Kind, MORE, button};
 use crate::ui::fonts::ui_font;
 use crate::ui::root::UiZoom;
 use crate::ui::tabs::{keep_focus, tooltip};
@@ -34,7 +35,6 @@ const SPACING_HIDDEN: &str = "Spacing hidden";
 const MOVED: &str = "Moved";
 const TIP_MOVED: &str = "Lines on blue only moved: they stand unchanged at another place";
 const TIP_SEND: &str = "Send your comments to an agent of this worktree";
-const TIP_MENU: &str = "More actions";
 const TIP_CODE: &str = "Show code";
 const TIP_RENDERED: &str = "Show rendered";
 const SENDING: &str = "Goes when the agent is done";
@@ -88,7 +88,7 @@ impl FilesPage {
                 };
                 let more = Tool {
                     id: "page.more",
-                    tip: "More actions".into(),
+                    tip: MORE.into(),
                     icon: Icon::More,
                     on: false,
                     off: false,
@@ -167,7 +167,7 @@ impl FilesPage {
                 };
                 let menu = Tool {
                     id: "page.menu",
-                    tip: TIP_MENU.into(),
+                    tip: MORE.into(),
                     icon: Icon::More,
                     on: false,
                     off: false,
@@ -240,24 +240,12 @@ impl FilesPage {
         let label = send_label(drafts);
         let focus = &self.tools[4];
         let focused = focus.is_focused(window);
-        let button = keep_focus(div().id("page.send"))
-            .role(Role::Button)
-            .aria_label(label.clone())
+        let ring = focused && window.last_input_was_keyboard();
+        let button = keep_focus(button("page.send", label, Kind::Main, ring, window))
             .track_focus(focus)
-            .relative()
-            .flex_none()
             .h(px(look::TOOL))
             .px(px(look::CODE_PADDING))
-            .flex()
-            .items_center()
-            .font(ui_font(400))
             .text_size(px(zoom.scaled(look::SMALL_TEXT)))
-            .bg(theme::FILL_SELECTED)
-            .hover(|s| s.bg(theme::FILL_HOVER))
-            .child(label)
-            .when(focused && window.last_input_was_keyboard(), |d| {
-                d.child(theme::focus_ring(window))
-            })
             .tooltip(|_, cx| tooltip(TIP_SEND, cx))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {

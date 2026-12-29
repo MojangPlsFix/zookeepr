@@ -3,8 +3,8 @@
 //!
 //! `panel.search`: `metrics.panel.search_height` tall with `search_margin_top`/`_x`/`_bottom`, the `icons.search` glyph
 //! and `copy.search_placeholder` in `muted`, and one hairline under it: `line`, or `fg` while it has keyboard focus. It
-//! reads as a field but is a button: the text is typed in the palette. No box, no fill (DD4); under the pointer the
-//! text is `fg`.
+//! reads as a field but is a button: the text is typed in the palette. No box and no fill at rest (DD4); under the pointer
+//! it has every button's fill.
 
 use std::rc::Rc;
 
@@ -32,9 +32,9 @@ const HEIGHT: f32 = 28.0;
 const MARGIN_TOP: f32 = 4.0;
 const MARGIN_X: f32 = 12.0;
 pub const MARGIN_BOTTOM: f32 = 8.0;
-const GAP: f32 = 8.0;
+pub const GAP: f32 = 8.0;
 /// `metrics.icon_box`.
-const ICON_BOX: f32 = 14.0;
+pub const ICON_BOX: f32 = 14.0;
 /// `type.roles.row` size.
 const TEXT_SIZE: f32 = 13.0;
 
@@ -77,7 +77,7 @@ where
         .font(ui_font(400))
         .text_size(px(zoom.scaled(TEXT_SIZE)))
         .text_color(theme::MUTED)
-        .hover(|s| s.text_color(theme::FG))
+        .hover(|s| s.bg(theme::FILL_HOVER))
         .child(ui_id(icon(Icon::Search, ICON_BOX, theme::MUTED), "panel.search.icon"))
         .child(
             div()

@@ -34,8 +34,7 @@ impl FilesPage {
     /// Opens the line, or goes back into it, with its text selected: what is selected on the page, else what it was.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.hub.read(cx).files().can_look() {
-            self.hub
-                .update(cx, |_, cx| cx.emit(HubEvent::Say(find::NO_TEXT.to_owned())));
+            self.hub.update(cx, |_, cx| cx.emit(HubEvent::Tell(find::NO_TEXT)));
             return;
         }
         let selected = match self.finds(window, cx) {

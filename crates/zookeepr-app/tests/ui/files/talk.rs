@@ -166,7 +166,7 @@ fn comments_go_to_an_agent_and_come_from_it() {
     home.fake_claude_launch(
         "print up\nemit raw \\x1b[?2004h\nemit 7501 state=blocked app=claude msg=Allow\nwait input go\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\n\
          wait input half\\r\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\nprint sent\n\
-         wait input my words\nprint taken\nwait input zookeepr changes note\nprint asked\nwait ctl\n",
+         wait input my words\nprint taken\nwait input zookeepr changes comment\nprint asked\nwait ctl\n",
     );
     let mut repo = Repo::start_in(home, true);
     let dir = repo.dir.to_str().expect("UTF-8").to_owned();

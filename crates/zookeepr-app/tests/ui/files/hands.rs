@@ -282,7 +282,7 @@ fn a_window_too_narrow_for_the_sidebar_says_so() {
     assert!(dir.exists());
     app.driver.keys("ctrl-shift-g");
     let told = app.read(|r, _| r.notice().map(|notice| notice.text.clone()));
-    assert_eq!(told.as_deref(), Some("This window is too narrow for the sidebar"));
+    assert_eq!(told.as_deref(), Some("This window is too narrow for the sidebar."));
     crate::narrow::resize_to(&mut app.driver, (1280.0, 800.0));
     assert!(app.read(|r, _| r.notice().is_none()), "no longer true");
 }
@@ -400,7 +400,7 @@ fn ac_files_38_a_file_opens_in_the_editor_at_its_line() {
     repo.wait("why not", |a| {
         a.read(|r, _| {
             r.notice()
-                .is_some_and(|told| told.text.ends_with("is not installed on this computer"))
+                .is_some_and(|told| told.text.ends_with("is not installed on this computer."))
         })
     });
 }

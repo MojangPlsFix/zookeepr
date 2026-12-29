@@ -28,7 +28,7 @@ pub(super) const AWAY_MAX: usize = 8;
 mod drawn;
 mod paper;
 
-const UNSENT: &str = "Not sent: the core stopped before the agent was done. Send it again";
+const UNSENT: &str = "Not sent: the core stopped before the agent was done. Send it again.";
 
 /// A worktree: its environment's id and its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +47,10 @@ pub enum HubEvent {
     Went,
     /// The user has to be told.
     Say(String),
+    /// Something the user is told that is no refusal.
+    Tell(&'static str),
+    /// What he selected is on the clipboard.
+    Copied,
     /// A link in the file on the page was pressed.
     Follow(Goes),
     /// A file was opened to be read, at a line when one was named, or a change in the list was.

@@ -69,7 +69,9 @@ impl PinnedView {
         let down = Chord::ctrl_shift(Key::Down);
         match chord_from_keystroke(stroke) {
             _ if is_menu_key(stroke) => self.model.update(cx, |_, cx| cx.emit(menu_of(s))),
-            Some(chord) if chord == Chord::bare(Key::Enter) => self.model.update(cx, |_, cx| cx.emit(open)),
+            Some(chord) if [Key::Enter, Key::Space].map(Chord::bare).contains(&chord) => {
+                self.model.update(cx, |_, cx| cx.emit(open));
+            }
             Some(chord) if chord == down || chord == Chord::ctrl_shift(Key::Up) => {
                 let step = |at: usize| if chord == down { Some(at + 1) } else { at.checked_sub(1) };
                 self.arrange(&s.tab, step, cx);
@@ -101,6 +103,8 @@ impl PinnedView {
             tab: s.tab.clone(),
         };
         let (menu, name) = (menu_of(s), s.agent_tooltip());
+        let cursor = focused && window.last_input_was_keyboard();
+        let more = more(&id, ROW_HEIGHT, cursor, menu.clone(), &self.model, zoom);
         let (model, menu_model, view) = (self.model.clone(), self.model.clone(), cx.weak_entity());
         let tip = Tooltip {
             title: name.clone(),
@@ -126,9 +130,9 @@ impl PinnedView {
             .child(label_cell(s, zoom).flex_1())
             .children(env_tag(s, selected_env, zoom))
             .child(pin_mark(&s.tab))
-            .when(focused && window.last_input_was_keyboard(), |d| {
-                d.child(outline(window))
-            })
+            .group(SharedString::from(id.clone()))
+            .child(more)
+            .when(cursor, |d| d.child(outline(window)))
             .hover(|d| d.bg(theme::FILL_HOVER))
             .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
             .on_click(move |event: &ClickEvent, _, cx| {
@@ -169,7 +173,7 @@ impl Render for PinnedView {
             self.rows.clear();
             return div().into_any_element();
         }
-        let stop = self.rows.draw(&items, items.len(), window);
+        let stop = self.rows.draw(&items, items.len(), false, window);
         let rows: Vec<AnyElement> = items
             .iter()
             .map(|s| self.row(s, stop.as_deref() == Some(s.tab.as_str()), &selected_env, window, cx))

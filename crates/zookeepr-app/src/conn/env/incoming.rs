@@ -298,10 +298,12 @@ impl EnvConn {
                         name,
                         message: err.message,
                     }],
-                    Pending::ProjectRemove { name, .. } => vec![Update::ProjectRemoveFailed {
-                        name,
-                        message: err.message,
-                    }],
+                    Pending::ProjectRemove { name, .. } | Pending::GroupRemove { name, .. } => {
+                        vec![Update::ProjectRemoveFailed {
+                            name,
+                            message: err.message,
+                        }]
+                    }
                     Pending::Harness(call) => self.harness_answer(call, Err(err.message)),
                     Pending::Setup(call) => self.setup_answered(id, call, Err(err.message)),
                     Pending::PutFile { terminal } => {
@@ -551,7 +553,7 @@ impl EnvConn {
                 let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
                 vec![Update::Errors(errors)]
             }
-            Pending::ProjectRemove { id, name } => self.off_list(id, name).into_iter().collect(),
+            Pending::ProjectRemove { id, name } | Pending::GroupRemove { id, name } => self.removed(id, name),
             Pending::UndoRemove { .. } | Pending::Close { .. } | Pending::AgentRestart { .. } | Pending::Fire(_) => {
                 Vec::new()
             }

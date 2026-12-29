@@ -17,6 +17,7 @@ use zookeepr_proto::worktree::{
 use super::refusal::{log_refusal, refused};
 use super::{EnvConn, Pending, Update, params};
 use crate::vm::close::Action;
+use crate::vm::groups;
 use crate::vm::remove::RemoveWorktree;
 use crate::vm::tabs::follow_strip;
 
@@ -170,10 +171,27 @@ impl EnvConn {
         self.live_request(PROJECT_REMOVE, params(ProjectRemove { id, force: false }), pending)
     }
 
-    /// Whoever removed project or worktree `id` here is offered its return, by a core that can.
+    /// `group.remove {project, group}`: its members stay, in no group. The tree follows the core's events, a refusal comes
+    /// as [`Update::ProjectRemoveFailed`].
+    pub fn remove_group(&mut self, project: &str, group: &str) -> bool {
+        let request = groups::remove_group(project, group);
+        let pending = Pending::GroupRemove {
+            // The id the core keeps it under for `project.undo_remove`.
+            id: format!("{project}/{group}"),
+            name: group.to_owned(),
+        };
+        self.live_request(request.method, request.params, pending)
+    }
+
+    /// Whoever removed project, worktree or group `id` here is offered its return, by a core that can.
     pub(super) fn off_list(&self, id: String, name: String) -> Option<Update> {
         self.core_takes(PROJECT_UNDO_REMOVE)
             .then_some(Update::OffList { id, name })
+    }
+
+    /// A project or group left the list.
+    pub(super) fn removed(&self, id: String, name: String) -> Vec<Update> {
+        self.off_list(id, name).into_iter().collect()
     }
 
     /// `project.undo_remove {id}` of what was called `name`: it comes back through the core's events, a refusal as

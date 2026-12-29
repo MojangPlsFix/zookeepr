@@ -112,6 +112,7 @@ mod tests {
                 name: name.to_owned(),
                 icon: None,
                 color: None,
+                tooltip: String::new(),
                 open: true,
             }),
         }

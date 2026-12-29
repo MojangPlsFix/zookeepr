@@ -20,7 +20,7 @@ use zookeepr_proto::terminal::{
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{
-    FS_COMPLETE, GROUP_CREATE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME,
+    FS_COMPLETE, GROUP_CREATE, GROUP_REMOVE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME,
     PROJECT_UNDO_REMOVE, PROJECT_UPDATE, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME, WORKTREE_UPDATE,
 };
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
@@ -96,6 +96,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::WorktreeCreate { .. } => WORKTREE_CREATE,
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
+        Pending::GroupRemove { .. } => GROUP_REMOVE,
         Pending::UndoRemove { .. } => PROJECT_UNDO_REMOVE,
         Pending::Hide { .. } => WORKTREE_HIDE,
         Pending::CoreStatus | Pending::StopReady => CORE_STATUS,

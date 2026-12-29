@@ -604,7 +604,7 @@ pub fn takers(agents: Vec<(TerminalId, String, Stands)>) -> Vec<Taker> {
                 row("Working · when it is done", Some(SendWhen::Idle)),
                 row("Working · now", Some(SendWhen::Now)),
             ],
-            Stands::Asks => vec![row("Waits for your answer", None)],
+            Stands::Asks => vec![row("Waits for you", None)],
         }
     });
     let mut rows: Vec<Taker> = rows.collect();

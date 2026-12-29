@@ -97,7 +97,7 @@ pub(super) fn folder_cells(key: &str, folder: &Folder, row: &Row, marks: &Marks)
 
 /// What waits in a folded project or group, right-aligned: its blocked agents as a number in `status.blocked.color`
 /// without a plate (AC-TREE-21), then the done glyph where a result was not looked at yet (AC-TREE-25).
-pub(super) fn waits_inside(key: &str, inside: Inside, zoom: ZoomStep, cx: &App) -> Option<AnyElement> {
+pub(super) fn waits_inside(key: &str, inside: Inside, zoom: ZoomStep, cx: &App) -> Option<gpui::Div> {
     let blocked = (inside.blocked > 0).then(|| {
         ui_id(
             div()
@@ -123,7 +123,6 @@ pub(super) fn waits_inside(key: &str, inside: Inside, zoom: ZoomStep, cx: &App) 
             .gap(px(LEAD_MARGIN))
             .children(blocked)
             .children(done)
-            .into_any_element()
     })
 }
 
@@ -184,13 +183,14 @@ fn changed_lines(worktree: &WorktreeRow, room: f32, zoom: ZoomStep, window: &Win
 
 /// glyph slot · name · branch · counters (AC-TREE-04, AC-TREE-05): a worktree without an agent leaves its slot
 /// empty (D27); the branch shows only where the name does not say it; the counters only when non-zero, right-aligned, with
-/// the changed lines in place of the `*` where the `room` for the cells after the slot allows it.
+/// the changed lines in place of the `*` where the `room` for the cells after the slot allows it. The counters keep their
+/// place while the row's actions stand over them (`acts`).
 pub(super) fn worktree_cells(
     key: &str,
     worktree: &WorktreeRow,
     glyph: Option<AnyElement>,
     marks: &Marks,
-    room: f32,
+    (room, acts): (f32, bool),
     window: &Window,
     zoom: ZoomStep,
 ) -> Vec<AnyElement> {
@@ -214,6 +214,7 @@ pub(super) fn worktree_cells(
                 .ml_auto()
                 .pl(px(COUNTERS_PADDING))
                 .flex_none()
+                .when(acts, |d| d.invisible())
                 .child(counters),
             format!("panel.tree.row.git:{key}"),
         )

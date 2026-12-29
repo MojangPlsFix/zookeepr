@@ -9,7 +9,7 @@ use super::pace::{Heard, Topic};
 use super::recent::{Opened, Recent};
 use crate::vm::keymap::ListKey;
 
-pub const NOTHING: &str = "No file fits";
+pub const NOTHING: &str = "No matches";
 pub const PARTIAL: &str = "The folder is too large to search whole";
 
 /// So many of the files opened last stand above the tree.

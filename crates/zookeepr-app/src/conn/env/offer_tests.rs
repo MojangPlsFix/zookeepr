@@ -76,7 +76,7 @@ fn closed_tabs_are_listed_and_one_is_opened_again() {
     else {
         panic!("the user reads nothing")
     };
-    assert_eq!(notice.text, "Could not list the closed tabs: the disk is full");
+    assert_eq!(notice.text, "Could not list the closed tabs: the disk is full.");
 }
 
 /// A core from before the frame kind ends the connection at one: it gets the wheel as typed input.
