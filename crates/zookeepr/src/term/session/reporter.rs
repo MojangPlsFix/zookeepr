@@ -9,7 +9,7 @@ use zookeepr_proto::notify::Notify;
 use zookeepr_vt::{Hooks, Notification, PromptKind, ReportedCwd, SemanticPrompt};
 
 use super::{Clock, Mark, Sink, VtEvent};
-use crate::term::coalesce::{self, Beat, Coalescer, Copy};
+use crate::term::coalesce::{self, Coalescer, Copy};
 use crate::term::signals::Signals;
 
 /// Turns VT reports into sink events. Owned by the VT's hooks and the session, never by [`Shared`] (whose VT owns
@@ -123,11 +123,8 @@ impl Reporter {
             self.emit(VtEvent::Mark(Mark::InputStart));
         }
         let now = self.clock.now();
-        let beat = self.lock().coalescer.output(now);
-        match beat {
-            Beat::Now => self.emit(VtEvent::Activity),
-            Beat::Due(at) => self.schedule(Some(at)),
-            Beat::Held => {}
+        if self.lock().coalescer.output(now) {
+            self.emit(VtEvent::Activity);
         }
     }
 

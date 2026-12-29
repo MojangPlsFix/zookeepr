@@ -470,6 +470,18 @@ impl App {
         backend: Backend,
         logical: (f32, f32),
     ) -> App {
+        App::open_as_left(UiState::default(), specs, config, settings, backend, logical)
+    }
+
+    /// As the app before left its `ui.json`.
+    pub(crate) fn open_as_left(
+        ui: UiState,
+        specs: Vec<EnvSpec>,
+        config: Option<zookeepr_app::ui::window::AppConfig>,
+        settings: Settings,
+        backend: Backend,
+        logical: (f32, f32),
+    ) -> App {
         let (mut cx, missing) = new_context(backend);
         // The palette text steps edit with the app's key bindings, as in production.
         cx.update(|cx| zookeepr_app::ui::text_input::bind_keys(cx).unwrap_or_else(|e| panic!("bind_keys: {e:?}")));
@@ -479,7 +491,7 @@ impl App {
         let notifies = Rc::new(std::cell::Cell::new(0));
         let mut root = None;
         let window = Driver::open_view(&mut cx, logical, notifies.clone(), |window, cx| {
-            let r = cx.new(|cx| RootView::new(UiState::default(), None, window, cx));
+            let r = cx.new(|cx| RootView::new(ui, None, window, cx));
             root = Some(r.clone());
             r
         });

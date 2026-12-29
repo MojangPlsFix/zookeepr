@@ -98,8 +98,6 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         user_title: None,
         status: None,
         msg: None,
-        command: None,
-        fresh: false,
         pinned: false,
     }
 }

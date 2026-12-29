@@ -106,6 +106,7 @@ mod keys;
 mod layout;
 mod links;
 mod overlays;
+mod page_tab;
 mod paste;
 /// The user's own programs in the new-tab menu and the palette.
 mod programs;
@@ -362,14 +363,14 @@ struct Session {
     quit: Option<QuitStop>,
     /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.
     pending: PendingTabs,
-    /// Which tabs printed something nobody looked at.
-    unseen: crate::vm::unseen::Unseen,
     /// The environments' `envs/*.json` (M2.D2); `None` where nothing is persisted.
     snapshots: Option<crate::vm::env_snapshot::Snapshots>,
     /// The armed debounced snapshot write.
     snapshot_task: Option<Task<()>>,
     /// The worktree the strip was last built for (AC-RAIL-19: the first one shows its remembered tab).
     strip_worktree: Option<String>,
+    /// The same with its environment, once the strip has its tabs.
+    strip_place: Option<crate::ui::files::hub::Place>,
     _pump: Task<()>,
 }
 

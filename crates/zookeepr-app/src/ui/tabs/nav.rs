@@ -65,8 +65,8 @@ impl Tabs {
         };
         let Some(to) = &arrow.to else {
             let off = button::Off {
-                id,
-                focus: focus.clone(),
+                id: id.into(),
+                focus: Some(focus.clone()),
                 sign,
                 size: (ADD_BUTTON, ICON_SMALL),
                 label: nowhere.into(),

@@ -240,7 +240,11 @@ impl LayoutInput {
         let Some(tab) = active.filter(|_| content > room) else {
             return Squeeze::default();
         };
-        let sign = self.edges.tabs.iter().any(|lined| lined.span == tab && lined.sign);
+        let sign = self
+            .edges
+            .tabs
+            .iter()
+            .any(|lined| lined.span == tab && lined.status.is_some());
         let least = TAB_MIN_WIDTH + if sign { TAB_GAP + STATUS_GLYPH } else { 0.0 };
         if room < least {
             return Squeeze::default();

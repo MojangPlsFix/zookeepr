@@ -103,9 +103,10 @@ pub fn glyph(id: impl Into<SharedString>, name: &'static str, sign: Icon) -> Sta
 
 /// How a sign's button stands that cannot do anything now.
 pub struct Off {
-    pub id: &'static str,
+    pub id: SharedString,
     /// Its place in the order of `Tab`, which it leaves; the button that can again takes it back with `tab_stop(true)`.
-    pub focus: FocusHandle,
+    /// `None` where only what can be used has one.
+    pub focus: Option<FocusHandle>,
     pub sign: Icon,
     /// The button's side and the sign's.
     pub size: (f32, f32),
@@ -123,14 +124,14 @@ pub fn off(button: Off, window: &Window, tip: impl Fn(&mut Window, &mut App) -> 
         size: (size, sign_size),
         label,
     } = button;
-    let focused = focus.is_focused(window);
+    let focused = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
     let named = Name::of(&label);
-    let el = keep_focus(div().id(id))
+    let el = keep_focus(div().id(id.clone()))
         .role(Role::Button)
         .aria_label(named.label.to_owned())
         .when_some(named.chord, |d, chord| d.aria_keyshortcuts(chord.to_owned()))
         // A button that had the keyboard as it went off keeps it, so that the keys still go somewhere.
-        .track_focus(&focus.tab_stop(false))
+        .when_some(focus, |d, focus| d.track_focus(&focus.tab_stop(false)))
         .relative()
         .size(px(size))
         .flex_none()

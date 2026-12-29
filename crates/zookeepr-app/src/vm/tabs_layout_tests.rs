@@ -372,7 +372,6 @@ fn the_active_tab_stands_clear_of_the_numbers() {
             tab,
             span: span(tab),
             status: None,
-            sign: false,
         });
         LayoutInput {
             chrome: Chrome::LinuxServer,
@@ -419,7 +418,6 @@ fn pinned_tabs_stand_still() {
             tab,
             span: span(tab),
             status: None,
-            sign: false,
         });
         LayoutInput {
             chrome: Chrome::LinuxServer,
@@ -465,8 +463,7 @@ fn the_tab_in_front_is_no_wider_than_what_is_seen_of_the_tabs() {
             Lined {
                 tab,
                 span,
-                status: None,
-                sign,
+                status: sign.then_some(TabStatus::Done),
             }
         });
         let tabs: Vec<Lined> = tabs.collect();

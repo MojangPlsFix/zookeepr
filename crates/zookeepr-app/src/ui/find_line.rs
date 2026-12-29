@@ -90,8 +90,8 @@ fn step_button(
     let name = Name::of(tip);
     if !line.matched {
         let off = button::Off {
-            id,
-            focus: handle.clone(),
+            id: id.into(),
+            focus: Some(handle.clone()),
             sign: glyph,
             size: (TOOL, TOOL_ICON),
             label: tip.into(),

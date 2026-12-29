@@ -255,8 +255,8 @@ pub fn tool(
         move |_: &mut Window, cx: &mut App| said_tooltip(move || TIPS.with_borrow(|tips| tips.get(id).cloned()), cx);
     if off {
         let off = button::Off {
-            id,
-            focus: focus.clone(),
+            id: id.into(),
+            focus: Some(focus.clone()),
             sign: glyph,
             size: (look::TOOL, look::ICON),
             label: tip,

@@ -174,6 +174,7 @@ impl RootView {
                 conn.detach_all();
             }
         }
+        self.look(None, None, cx);
         self.push_hidden_views();
         cx.notify();
     }

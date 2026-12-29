@@ -46,7 +46,7 @@ fn a_record_is_the_connections_whatever_env_it_names() {
             record["env"] = named.into();
             record
         };
-        c.set_terminals(json!([of(terminal("t_00000001")), of(terminal("t_00000002"))]));
+        c.set_terminals(json!([of(terminal("t_00000001")), of(terminal("t_00000002"))]), 0);
         for (kind, value) in [
             (RecordKind::Terminal, terminal("t_00000003")),
             (RecordKind::Project, project("p_0000000a")),

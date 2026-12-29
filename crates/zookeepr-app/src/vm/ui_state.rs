@@ -36,7 +36,7 @@ use crate::vm::update::Memory;
 
 mod files;
 
-pub use files::FilesState;
+pub use files::{FilesState, PageTab};
 
 /// The file name inside the app state dir (PLAN §Paths).
 pub const FILE_NAME: &str = "ui.json";
@@ -403,6 +403,11 @@ impl Document for UiState {
                     }
                     Ok(doc)
                 },
+            },
+            Migration {
+                from: 10,
+                // Version 10 did not know which file was open in a tab, and where that stood.
+                apply: Ok,
             },
         ],
     };
