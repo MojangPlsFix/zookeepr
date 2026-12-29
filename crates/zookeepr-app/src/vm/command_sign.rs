@@ -1,6 +1,6 @@
 //! How a tab's command goes (AC-TABS-41): it runs, worked or failed, by the marks of its shell; a program's own tab shows
-//! that it failed. A tab with an agent has the agent's state instead, whose signs these are not: the same colours for the
-//! same words, but smaller, of other shapes, and still.
+//! that it failed. A tab with an agent has the agent's state instead, whose signs these are not: the same for the
+//! same words, but smaller and still.
 
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 use zookeepr_proto::terminal::CommandState;
@@ -11,7 +11,7 @@ use crate::vm::rail::Tooltip;
 const STOPPED_BY_USER: [i32; 2] = [130, 0xc000_013a_u32 as i32];
 
 /// `command.box`: the sign is this wide, in the place of an agent's.
-pub const SIZE: f32 = 9.0;
+pub const SIZE: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandSign {

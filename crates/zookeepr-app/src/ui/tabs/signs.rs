@@ -32,7 +32,7 @@ impl Tabs {
         let (icon, color) = match command {
             CommandSign::Runs => (Icon::CommandRuns, theme::WORKING.color),
             CommandSign::Worked => (Icon::Check, theme::DONE.color),
-            CommandSign::Failed(_) => (Icon::CommandFailed, theme::ERROR.color),
+            CommandSign::Failed(_) => (Icon::Error, theme::ERROR.color),
         };
         let tip = command.tooltip();
         let element = format!("tabs.tab.command:{id}");

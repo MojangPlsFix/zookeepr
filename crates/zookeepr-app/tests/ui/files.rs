@@ -330,7 +330,7 @@ fn ac_files_06_one_tab_for_everything_read() {
         assert_eq!(root(d, |r, _| r.active_tab().map(str::to_owned)), active);
 
         // Ctrl+Tab goes on from it to the tab behind the one it stands beside, and back.
-        let id = active.clone().expect("a terminal in front");
+        let id = active.expect("a terminal in front");
         let at = before.iter().position(|tab| tab.ends_with(&id)).expect("in the strip");
         let next = before[(at + 1) % before.len()]
             .trim_start_matches("tabs.tab:")

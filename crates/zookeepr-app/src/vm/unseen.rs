@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// For how long after the user left a tab its output is still what he saw.
-pub const LEFT_MS: u64 = 1_000;
+/// For how long after the user left a tab its output is still what he saw: longer than the second a core may take to tell of it.
+pub const LEFT_MS: u64 = 1_500;
 /// For how long after its program started (or the first word of it) a terminal only draws its first screen: a shell's files
 /// may take their time.
 pub const START_MS: u64 = 10_000;
@@ -26,7 +26,8 @@ impl Unseen {
     pub fn show(&mut self, tab: Option<&str>, now: u64) {
         if self.shown.as_deref() != tab {
             if let Some(left) = self.shown.take() {
-                self.quiet.insert(left, now + LEFT_MS);
+                let until = self.quiet.entry(left).or_default();
+                *until = (*until).max(now + LEFT_MS);
             }
             self.shown = tab.map(str::to_owned);
         }
@@ -77,8 +78,8 @@ mod tests {
         let mut unseen = Unseen::default();
         unseen.show(Some("a"), 0);
         unseen.show(Some("b"), 5_000);
-        assert!(!unseen.output("a", false, 5_999), "what he saw it print");
-        assert!(unseen.output("a", false, 6_000));
+        assert!(!unseen.output("a", false, 6_499), "what he saw it print");
+        assert!(unseen.output("a", false, 6_500));
         assert!(!unseen.output("a", false, 7_000), "marked already");
         assert!(unseen.is_marked("a"));
         assert!(!unseen.output("b", false, 7_000), "he looks at it");
@@ -101,6 +102,12 @@ mod tests {
         assert!(!unseen.is_marked("new"));
         assert!(!unseen.output("new", false, 20_999));
         assert!(unseen.output("new", false, 21_000));
+        // To look at it meanwhile does not make its start news.
+        unseen.started("new", 30_000);
+        unseen.show(Some("new"), 31_000);
+        unseen.show(None, 32_000);
+        assert!(!unseen.output("new", false, 39_999));
+        assert!(unseen.output("new", false, 40_000));
         unseen.retain(|tab| tab != "new");
         assert!(!unseen.is_marked("new"));
     }
