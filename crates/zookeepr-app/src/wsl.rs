@@ -297,10 +297,10 @@ pub fn rail_distros(distros: &[Distro]) -> Vec<rail::Distro> {
         .collect()
 }
 
-/// The app's list of discovered distros: [`rail_distros`], and which of them are in their first-run setup.
+/// The app's list of discovered distros: [`rail_distros`], none of them added yet, and which are in their first-run setup.
 pub fn distro_list(distros: &[Distro]) -> DistroList {
     let setting_up = distros.iter().filter(|d| d.setting_up).map(|d| d.name.clone());
-    DistroList::new(rail_distros(distros), setting_up.collect())
+    DistroList::found(rail_distros(distros), setting_up.collect())
 }
 
 /// App start (M1.W1): the registered distros (`docker-desktop*` removed, `[environments] hidden` NOT applied,

@@ -49,13 +49,14 @@ use crate::vm::config::{
     Stamp, StdFs, Trigger,
 };
 use crate::vm::dev_mark::DevMark;
-use crate::vm::distro_list::{Changes, DistroList, Registered};
+use crate::vm::distro_list::DistroList;
 use crate::vm::keymap::Keymap;
 use crate::vm::programs;
 use crate::vm::rail::{Distro, NATIVE_ID, NativeOs, wsl_env_id};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 use crate::windows_setup::Setup;
 
+pub use distros::DistroQuery;
 pub use servers::{ServerLaunch, SshHosts};
 pub use state_dir::prepare_state_dir;
 
@@ -307,10 +308,10 @@ pub type OnApplied = Box<dyn FnMut(&Config, &ConfigDiff)>;
 /// - [`AppConfig::problems`]: what is wrong with the file, for the banner; also logged.
 /// - [`AppConfig::keymap`]: the keymap from `[keys]` over the defaults (`Keymap::from_config`), given the
 ///   registry's action ids.
-/// - [`AppConfig::distros`]: every registered WSL distro (`docker-desktop*` already removed,
+/// - [`AppConfig::distros`]: every registered WSL distro the user added (`docker-desktop*` already removed,
 ///   `[environments] hidden` NOT applied), with its state (`Connected` when running, else `Stopped`): the
 ///   `RailInput::distros` input, alongside [`AppConfig::hidden`] for `RailInput::hidden`.
-///   [`AppConfig::visible_distros`] applies `hidden`.
+///   [`AppConfig::visible_distros`] applies `hidden`; [`AppConfig::addable`] are the distros that `+` offers.
 /// - [`AppConfig::environments`]: the environments to connect to: native first, then the visible distros
 ///   (no launch until their core is deployed, M1.W2).
 /// - [`AppConfig::settings_for`]: the `core.settings` for one environment id (its `[shell]` entry by OS); none
@@ -340,9 +341,6 @@ pub struct AppConfig {
     ssh_hosts: SshHosts,
     pub(crate) setup: Setup,
 }
-
-/// The names of the running distros, `None` when that cannot be told. Asked off the UI thread.
-pub type DistroQuery = Arc<dyn Fn() -> Option<Vec<String>> + Send + Sync>;
 
 impl Global for AppConfig {}
 
@@ -398,27 +396,6 @@ impl AppConfig {
         self.on_applied = Some(hook);
     }
 
-    /// The launch of distro `name`'s core.
-    pub fn distro_launch(&self, name: &str) -> Launch {
-        (self.distro_launch)(name)
-    }
-
-    /// Replaces the launch a distro shown after a reload gets.
-    #[cfg(feature = "ui-test")]
-    pub fn set_distro_launch(&mut self, launch: Box<dyn Fn(&str) -> Launch>) {
-        self.distro_launch = launch;
-    }
-
-    /// The running-state query.
-    pub fn distro_query(&self) -> DistroQuery {
-        self.distro_query.clone()
-    }
-
-    /// Replaces the running-state query (tests answer for their stand-in distros).
-    pub fn set_distro_query(&mut self, query: DistroQuery) {
-        self.distro_query = query;
-    }
-
     /// The settings in force.
     pub fn config(&self) -> &Config {
         self.loader.config()
@@ -446,40 +423,9 @@ impl AppConfig {
         Keymap::from_config(&self.config().keys, known.into_iter().chain(own)).0
     }
 
-    /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start, or as a
-    /// later running-state query found it ([`AppConfig::set_distro_state`]).
-    pub fn distros(&self) -> &[Distro] {
-        self.distros.distros()
-    }
-
-    /// Records that distro `name` was found in `state` (its bridge ended and it no longer runs).
-    pub fn set_distro_state(&mut self, name: &str, state: crate::vm::rail::EnvState) {
-        self.distros.set_state(name, state);
-    }
-
-    /// Takes over the registrations as the watcher read them ([`DistroList::register`]).
-    pub fn register_distros(&mut self, now: &[Registered]) -> Changes {
-        self.distros.register(now)
-    }
-
-    /// Whether distro `name` is in its first-run setup, when it is neither asked whether it runs nor connected.
-    pub fn setting_up(&self, name: &str) -> bool {
-        self.distros.setting_up(name)
-    }
-
     /// `[environments] hidden`: environment ids (`wsl:Arch`).
     pub fn hidden(&self) -> &[String] {
         &self.config().environments.hidden
-    }
-
-    /// The distros shown: [`AppConfig::distros`] without the hidden ones (AC-RAIL-22).
-    pub fn visible_distros(&self) -> Vec<Distro> {
-        let environments = &self.config().environments;
-        self.distros()
-            .iter()
-            .filter(|d| !environments.is_hidden(&wsl_env_id(&d.name)))
-            .cloned()
-            .collect()
     }
 
     /// The environments to connect to: `native` (launching its core) first, then the visible distros and servers.
@@ -721,6 +667,10 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
     };
     let mut config = AppConfig::load(discover());
     config.follow();
+    let loaded = loaded.map(|(mut ui, store, source)| {
+        let decided = config.take_added(&mut ui, &store, unix_secs());
+        (ui, store, decided || source == Source::Empty)
+    });
     let envs = config.environments(native_launch());
     let mailbox = Mailbox::default();
     let mark = layout_inputs().map_or_else(|_| DevMark::default(), |(_, env, _)| DevMark::of(&env));
@@ -759,7 +709,7 @@ pub fn run(background: bool, discover: fn() -> DistroList) {
             Toasts::install_platform(cx, toasts);
         }
         let (ui, store, first_run) = match loaded {
-            Some((ui, store, source)) => (ui, Some(store), source == Source::Empty),
+            Some((ui, store, first_run)) => (ui, Some(store), first_run),
             None => (UiState::default(), None, false),
         };
         let app = TrayApp::start(
@@ -804,6 +754,7 @@ fn second_launch() -> ! {
     }
 }
 
+mod distros;
 mod servers;
 mod state_dir;
 #[cfg(test)]

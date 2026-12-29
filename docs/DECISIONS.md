@@ -76,7 +76,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D34 | **No per-repo setup scripts and no repo config file in v1.** **[user]** zookeepr never runs commands from a repository. A new worktree is created, and an agent requested at creation (CLI `--agent`) starts right away. **[user, 2026-12-14]** From the UI a new worktree opens one shell tab; agents start by quick launch from the tab strip. `.worktreeinclude` copying and per-worktree port blocks are deferred. |
 | D35 | Removal is safe. Refuse to remove the main checkout, locked worktrees, the caller's own worktree, or a dirty worktree without `--force`. Close the worktree's terminals and wait for them to exit, then `git worktree remove`. **Keep the branch** unless `--delete-branch` (safe `-d`). Nothing is ever cleaned up automatically. |
 | D36 | Status refresh is event-driven: OSC 133 D, OSC 7, agent state changes, mutations, window focus. Fallback: poll the active project every 60 s while the window is focused. No fs watchers. |
-| D37 | Plain (non-git) folders can be projects. WSL distros shown: all registered user distros except `docker-desktop*`. Discovery never boots a distro. |
+| D37 | Plain (non-git) folders can be projects. WSL distros shown: those the user added (user 2026-12-29, "A distro is added by the user"; until then all registered ones); `+` offers the other registered ones except `docker-desktop*`. Discovery never boots a distro. |
 
 ## Agents
 
@@ -86,7 +86,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D39 | Display states are working, blocked (blocked, or error not yet seen), done (unseen), and idle. An interrupted run (`working → idle`) shows idle, never done. Seen `done` and `error` become idle. "Seen" is stored in the daemon. An unseen result stays when its session is resumed (agent, 2026-12-23, "An unseen result outlives a resume"). There is no "Clear status" action. |
 | D40 | Agents run as the PTY's direct program, through a login-shell wrapper on Unix/WSL so PATH and env match. On Windows, zookeepr resolves the real `.exe` (or the node entry point) instead of a `.cmd` shim. If only a shim exists and the prompt exceeds cmd.exe limits or can't be encoded, the spawn fails with `prompt_too_long` / `prompt_unencodable`. zookeepr generates session IDs: `claude --session-id <uuid>` / `--resume <uuid>`, and `pi`/`omp --session-id <id>` (open-or-create). For Codex, the thread id is taken from Codex's own per-pane OSC 7577 saved-chat registration where the installed version emits it (openai/codex#66383; verify in M3). Only the validated UUID is extracted; reported argv and cwd are never executed (**[user, 2026-12-20]** amended: an authenticated OSC 7577 record of any program, Codex included, resumes its terminal with the reported argv and cwd, and the Codex id comes from that record's `codex resume <uuid>`; see User decisions 2026-12-20 "Programs resume through OSC 7577"). Otherwise it resumes with `codex resume --last` in that worktree, labelled ambiguous, and two panes are never bound to the same guessed id. Codex gets `--no-daemon` if supported. The initial prompt is passed as argv, never typed into a terminal that may not be ready. |
 | D41 | **Auto-resume** (amended 2026-12-23: agents whose harness has a newer version may be updated first, see "Agents are updated before their sessions come back") happens on daemon start for terminals that were lost (reboot, a PTY holder that died, `Quit zookeepr` and `zookeepr core stop` since 2026-12-26; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** **[user, 2026-12-20]** A terminal whose program reported an authenticated OSC 7577 record resumes that command first, before the table and the hand-typed agent (User decisions 2026-12-20 "Programs resume through OSC 7577"). |
-| D42 | WSL after a reboot: when the app starts (at login in the tray for who turned that on, D12), it boots only the distros that had live agent terminals, plus the selected environment. The daemons themselves are never registered to autostart; the tray app starts them. **[default]** |
+| D42 | WSL after a reboot: when the app starts (at login in the tray for who turned that on, D12), of the distros the user added ("A distro is added by the user", 2026-12-29) it boots only those that had live agent terminals, plus the selected environment. The daemons themselves are never registered to autostart; the tray app starts them. **[default]** |
 
 ## Agent control (agents drive the app)
 
@@ -1257,7 +1257,7 @@ job blocks the release.
   the agent quits to a shell.
 - (agent) Both are `workspace.json` fields, so the file is version 3: an older core refuses it and leaves it
   untouched (PLAN §State files).
-- **WSL distros installed or unregistered while the app runs appear in or leave the rail** **[user]**, without a
+- **WSL distros installed or unregistered while the app runs appear in or leave the rail** **[user]** (a new one no longer appears: it is behind `+`, 2026-12-29, "A distro is added by the user"), without a
   restart and without being booted by the check (D37). The app watches the registration
   (`HKCU\…\Lxss`) with a registry change notification, which costs nothing while idle (D15) (agent). A new distro
   behaves as one a config reload shows again: asked whether it runs, connected only on a positive answer. A gone one
@@ -3576,3 +3576,34 @@ colours, GIFs that move. Chosen for him by the agent:
   a click and cannot be stopped. A frame may have 4 million pixels and all that play at once 8 million; past that a picture shows its first
   frame. One thread per playing picture decodes one frame ahead and ends with it; no timer is armed for a picture that stands.
 - **`ui.json` is version 5**, for tables and logs among the kinds shown as code.
+
+## A distro is added by the user (user, 2026-12-29)
+
+"any way on initial setup we only show windows. But via + it is either an regocnized wsl or ssh? so we don't just install ourselves like a worm without askin". Until now
+every registered distro stood in the rail, and one that ran when the app started was connected, which put zookeepr's program into it. Amends D37 and D42, and
+"WSL distros installed or unregistered while the app runs" (2026-12-22). What is not marked is by the agent.
+
+- **The principle** **[user]**: "yes nothing is auto installed. I think that feels sneaky". Nothing is installed, and nothing is written into other programs' settings, before the user
+  has said yes, and where he says it stands everything that lands outside zookeepr's own folders. The skill and the session hook have a yes of their own
+  (`Set up your agents?`, D47): adding a distro is no answer to that question.
+- **A new installation shows this computer and `+`** **[user]**. Discovery goes on reading the registry only. A distro that is not added has no launch, no connection and no
+  file of ours on either side.
+- **`+` offers the distros that are not in the rail and a server** **[user]**, in the palette as every choice of the app: name, `Running`, `Stopped` or `Hidden`, and last
+  `Server over SSH…`. Whether they run is one `wsl.exe -l --running -q` when the step opens; until it answers no state is shown. With no distro to add, and on Linux, `+` opens the
+  server dialog at once. The palette's own action is `Add WSL distro…`, beside `Add server…`. A hidden distro is in the step too, since it is not in the rail either; choosing it shows it.
+- **Choosing is the yes** **[user]**. Under the step's field stands what it does: the program in `~/.local/share/zookeepr`, the command in `~/.local/bin`, and that a stopped distro is
+  started. No second question follows. The dialog for a server says the same of the server, which it did not, above the address, where the offered names and an error leave it readable.
+- **Whoever has zookeepr loses nothing** **[user]**. Which distros are added is a list in `ui.json` (D9: the environments are the app's), by the GUID of the registration, so that a renamed distro
+  stays and another one under its name does not come in. The first start without that list makes it from what the app before kept on the Windows side. A distro stays when its snapshot
+  (`envs/wsl-<hash8>.json`) has a project or a tab, which only a core can have told, or when there is a snapshot and it was the selected environment, had something selected in it, was looked at
+  while connected (`command_told`) or got a name, icon or colour. Older apps kept a snapshot of every distro they knew, so without one it is a registration they never met.
+- **Of a distro that was only connected nothing tells**: its snapshot is as empty as that of one that never ran. It goes behind `+`: he never used it there, and that zookeepr went into it
+  unasked is what he objects to. What is in it stays, and one click brings it back.
+- **`ui.json` is version 6.** As before, the app of the release before starts with its default view, does not write over it, and connects every running distro again as it always did. Going forward
+  again the list counts as it was.
+- **A distro installed later is behind `+`** **[user]**. An unregistered one goes with its lists, and from the list of the added ones.
+- **`Remove WSL distro…`** **[user]** is in a distro's menu and on the settings page, with one question that says what still runs and what stays there. Its link ends, and the app forgets its place, its
+  selection and its snapshot; name, icon and colour stay in `config.toml`. **Nothing in the distro changes.** The removal of a server with everything on it runs a script over `ssh`, made and
+  tested for that connection; a distro needs its own, for the keeper on the Windows side too. The uninstaller of the Windows app takes zookeepr out of every distro that has it, also of removed ones.
+- **`zookeepr env`**: `list` names the distros that are not added, with the sentence that only the user adds them. Every other command on one of them is `needs_user`. `env remove` takes a distro out as a
+  server; the terminals that run there and `--force` count as for servers, the caller's own is `caller_inside`, and the user reads who did it.

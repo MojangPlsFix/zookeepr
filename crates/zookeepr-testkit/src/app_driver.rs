@@ -69,6 +69,16 @@ pub fn pseudo_env(envs: &[(&str, &TestHome)]) -> (String, String) {
     (TEST_ENVS.to_owned(), Value::Array(list).to_string())
 }
 
+/// [`pseudo_env`] of distros that the user did not add.
+pub fn offered_env(envs: &[(&str, &TestHome)]) -> (String, String) {
+    let (key, value) = pseudo_env(envs);
+    let mut list: Value = serde_json::from_str(&value).must("ZOOKEEPR_TEST_ENVS is JSON");
+    for env in list.as_array_mut().must("a list") {
+        env["offered"] = json!(true);
+    }
+    (key, list.to_string())
+}
+
 /// Probe markers are unique within the test process, so one left on a screen is never mistaken for the next.
 static PROBES: AtomicU32 = AtomicU32::new(0);
 

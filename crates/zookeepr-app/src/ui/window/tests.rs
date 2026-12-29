@@ -5,6 +5,8 @@ use std::time::{Duration, SystemTime};
 use super::*;
 use crate::conn::Before;
 use crate::vm::config::FileStamp;
+use crate::vm::distro_list::Added;
+use crate::vm::env_snapshot::{EnvKey, Snapshots};
 use crate::wsl::{self, Lxss, LxssKey, WslHost};
 
 /// `config.toml` in memory, with a settable mtime.
@@ -151,6 +153,69 @@ fn a_hidden_running_distro_gets_no_launch_and_stays_for_a_reload() {
         ids(&config),
         ["native", "wsl:Ubuntu", "wsl:Debian", "wsl:my-docker-desktop"]
     );
+}
+
+/// AC-RAIL-30: from the registry to the environments. On a new installation there is this computer alone. After an app that
+/// kept a snapshot of every distro, the one with a tab stays, under its registration, and is saved; what is saved then counts,
+/// whatever a snapshot holds. A registration that was read only later is judged in the same way.
+#[test]
+fn only_the_added_distros_of_the_registry_are_environments() {
+    let dir = std::env::temp_dir().join(format!("zk-added-{}", std::process::id()));
+    let store = || UiStore::new(Box::new(StdUiFs), &dir, 1);
+    let found = wsl::discover(&Registry, &[]).distros;
+    let started = |list: DistroList, ui: &mut UiState| {
+        let paths = ConfigPaths::new(Path::new("/h/config"), Path::new("/h/state"));
+        let mut config = AppConfig::new(Box::new(MemFs::default()), paths, list);
+        let decided = config.take_added(ui, &store(), 1);
+        (decided, config)
+    };
+    let mut ui = UiState::default();
+    let (decided, config) = started(wsl::distro_list(&found), &mut ui);
+    assert_eq!((decided, ids(&config)), (true, vec!["native".to_owned()]));
+    assert_eq!((ui.distros, config.offered().len()), (Some(Vec::new()), 3));
+
+    let mut kept = Snapshots::default();
+    for distro in &found {
+        let key = EnvKey {
+            id: distro.env_id(),
+            name: distro.name.clone(),
+            guid: distro.guid.clone(),
+        };
+        kept.open(&store(), key, 1);
+    }
+    let tab = serde_json::json!({
+        "id": "t_00000001", "title": "x", "env": "wsl:Debian", "cwd": "/", "kind": "shell", "harness": null,
+        "running": true, "persistence": "durable", "sessions": 0,
+    });
+    kept.update_tabs("wsl:Debian", &[serde_json::from_value(tab).expect("a tab")], 1);
+    assert_eq!(kept.flush(1), Vec::<String>::new());
+
+    let mut ui = UiState::default();
+    let (decided, config) = started(wsl::distro_list(&found), &mut ui);
+    assert_eq!(
+        (decided, ids(&config)),
+        (true, vec!["native".to_owned(), "wsl:Debian".to_owned()])
+    );
+    let debian = Added {
+        name: "Debian".into(),
+        guid: Some("{2}".into()),
+    };
+    assert_eq!(ui.distros, Some(vec![debian.clone()]));
+    let (decided, config) = started(wsl::distro_list(&found), &mut ui);
+    assert_eq!((decided, ids(&config).len()), (false, 2));
+    ui.distros = Some(Vec::new());
+    assert_eq!(ids(&started(wsl::distro_list(&found), &mut ui).1), ["native"]);
+
+    // Discovery listed none at the start, the watcher does.
+    let mut ui = UiState::default();
+    let (decided, mut config) = started(DistroList::default(), &mut ui);
+    assert_eq!((decided, &ui.distros), (false, &None));
+    config.register_distros(&[], &mut ui, Some(&store()), 1);
+    assert_eq!(ui.distros, None, "there is still nothing to decide about");
+    let now = wsl::registered(&Registry).expect("the registry");
+    config.register_distros(&now, &mut ui, Some(&store()), 1);
+    assert_eq!((ids(&config).len(), ui.distros), (2, Some(vec![debian])));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// `core.settings` per environment: a distro core always takes `[shell] unix`; the native core this OS's.

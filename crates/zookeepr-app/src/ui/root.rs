@@ -86,6 +86,7 @@ mod comment_actions;
 /// The banner about problems in `config.toml` (AC-CONFIG-01).
 mod config;
 /// WSL distros installed or unregistered while the app runs (D37).
+mod distro_add;
 mod distros;
 /// The E2E invariant checker's facts (`$.facts`, testing/E2E.md §2.6).
 #[cfg(feature = "test-hooks")]

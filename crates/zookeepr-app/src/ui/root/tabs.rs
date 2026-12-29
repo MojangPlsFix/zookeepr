@@ -367,6 +367,7 @@ impl RootView {
             | Action::RemoveProject { .. }
             | Action::HideWorktree(_)
             | Action::RemoveServer { .. }
+            | Action::RemoveDistro { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => {}
         }
@@ -400,6 +401,7 @@ impl RootView {
                 Some(Action::Agents(reply)) => this.setup_reply(reply, Plan::All, window, cx),
                 Some(Action::UpdateFirst { update, named }) => this.update_first(update, named, cx),
                 Some(Action::RemoveServer { key, uninstall }) => this.remove_server(&key, uninstall, window, cx),
+                Some(Action::RemoveDistro { id }) => this.remove_distro(&id, Some(window), cx),
                 Some(action) => this.perform(action, &env, cx),
                 None => {}
             }

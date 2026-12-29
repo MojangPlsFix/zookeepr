@@ -98,7 +98,7 @@ pub struct Launch {
     pub host: TrayHost,
     pub ui: UiState,
     pub store: Option<crate::vm::ui_state::UiStore>,
-    /// `ui.json` did not exist: write it right away (AC-PERSIST-01).
+    /// `ui.json` did not exist, or does not hold which distros are added: write it right away (AC-PERSIST-01).
     pub first_run: bool,
     pub envs: Vec<EnvSpec>,
     /// The main window's options for the root's state (bounds, title, background).
@@ -173,7 +173,7 @@ impl TrayApp {
         let root = cx.new(|cx| {
             let mut root = RootView::detached(ui, store, cx);
             if first_run {
-                root.save(cx);
+                root.save_first(cx);
             }
             root
         });

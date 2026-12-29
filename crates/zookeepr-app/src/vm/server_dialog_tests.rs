@@ -155,16 +155,24 @@ fn a_windows_pc_is_prepared_only_when_asked() {
 /// Every text the spec has for servers is the app's.
 #[test]
 fn the_texts_are_the_specs() {
-    use crate::vm::{env_chooser, rail, server_remove, server_words as words, settings};
+    use crate::vm::{distro_add, env_chooser, rail, server_remove, server_words as words, settings};
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ui/ui-spec.toml");
     let spec: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
     let copy = |key: &str| spec["copy"][key].clone();
     let list = |texts: &[&str]| toml::Value::from(texts.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>());
     assert_eq!(copy("server_title"), ADD_TITLE.into());
-    assert_eq!(rail::ADD_TOOLTIP, ADD_TITLE);
+    assert_eq!(distro_add::tooltip(false), ADD_TITLE);
+    assert_eq!(copy("tooltip_add_env"), distro_add::tooltip(true).into());
+    assert_eq!(copy("distro_add_note"), distro_add::NOTE.into());
+    assert_eq!(copy("distro_add_server"), distro_add::SERVER_ROW.into());
+    assert_eq!(copy("distro_states"), list(&distro_add::STATES));
+    assert_eq!(copy("distro_stays"), distro_add::STAYS.into());
+    assert_eq!(copy("confirm_title_remove_distro"), distro_add::REMOVE_TITLE.into());
+    assert_eq!(copy("confirm_action_remove_distro"), distro_add::REMOVE.into());
     assert_eq!(copy("server_fields"), list(&[ADDRESS, NAME]));
     assert_eq!(copy("server_address_placeholder"), ADDRESS_PLACEHOLDER.into());
     assert_eq!(copy("server_hint"), HINT.into());
+    assert_eq!(copy("server_puts"), PUTS.into());
     assert_eq!(copy("server_setup"), list(&SETUP));
     assert_eq!(copy("server_setup_told"), list(&SETUP_TOLD));
     assert_eq!(copy("server_buttons"), list(&[ADD, RETRY, OK]));

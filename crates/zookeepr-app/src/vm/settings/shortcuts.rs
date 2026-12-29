@@ -144,6 +144,8 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "server.connect",
             "server.disconnect",
             "server.remove",
+            "distro.add",
+            "distro.remove",
         ],
     ),
     (

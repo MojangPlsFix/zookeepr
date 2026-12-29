@@ -31,7 +31,7 @@ use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailInput, RailModel, ServerE
 use crate::vm::saver::Saver;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
-use crate::vm::{boot, env_chooser, panel as panel_vm};
+use crate::vm::{boot, distro_add, env_chooser, panel as panel_vm};
 
 impl RootView {
     /// `ui` is the loaded `ui.json`; `store` is `None` where nothing may be persisted (fixtures, tests).
@@ -280,7 +280,7 @@ impl RootView {
         }
     }
 
-    /// Every discovered distro gets a connection, hidden ones included, so a reload that shows one again can
+    /// Every distro the user added gets a connection, hidden ones included, so a reload that shows one again can
     /// select it; one without a deployed core (M1.W2) never connects.
     pub(super) fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
         let Some(config) = cx.try_global::<AppConfig>() else {
@@ -415,7 +415,7 @@ impl RootView {
                     })
                     .collect()
             }),
-            add_server: config.is_some(),
+            add: config.map(|config| distro_add::tooltip(config.addable().next().is_some())),
             hidden: config.map_or_else(Vec::new, |c| c.hidden().to_vec()),
             looks: config.map_or_else(BTreeMap::new, |c| {
                 let ids = s.envs.iter().map(|e| &e.spec.id);

@@ -28,6 +28,7 @@ use zookeepr_proto::errors::ErrorsFile;
 use zookeepr_proto::statefile::{self, Migration, Parsed, Schema, StateFile};
 pub use zookeepr_proto::statefile::{Plan, bak_path, quarantine_name, tmp_path};
 
+use crate::vm::distro_list::Added;
 use crate::vm::files::bar;
 use crate::vm::files::state::{Side, shown};
 use crate::vm::metrics::{ZoomState, ZoomStep};
@@ -80,6 +81,9 @@ pub struct UiState {
     /// The environments whose `command_notice` was shown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub command_told: Vec<String>,
+    /// The WSL distros the user added; `None` until the first start that found any decided about those of an older app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distros: Option<Vec<Added>>,
 }
 
 impl Default for UiState {
@@ -98,6 +102,7 @@ impl Default for UiState {
             last_new_tab_kind: None,
             updates: Memory::default(),
             command_told: Vec::new(),
+            distros: None,
         }
     }
 }
@@ -397,6 +402,12 @@ impl Document for UiState {
             Migration {
                 from: 4,
                 // Version 4 had no tables to keep as code.
+                apply: Ok,
+            },
+            Migration {
+                from: 5,
+                // Up to version 5 every distro was an environment. Which of them the user had in use takes the
+                // snapshots to tell (`distro_list::used_before`).
                 apply: Ok,
             },
         ],

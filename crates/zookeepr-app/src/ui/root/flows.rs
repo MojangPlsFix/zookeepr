@@ -186,6 +186,7 @@ impl RootView {
             | Action::StayOpen
             | Action::Paste { .. }
             | Action::RemoveServer { .. }
+            | Action::RemoveDistro { .. }
             | Action::Agents(_)
             | Action::UpdateFirst { .. } => return,
         };
