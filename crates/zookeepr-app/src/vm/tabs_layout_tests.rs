@@ -314,6 +314,7 @@ fn the_active_tab_stands_clear_of_the_numbers() {
             tab,
             span: span(tab),
             status: None,
+            sign: false,
         });
         LayoutInput {
             chrome: Chrome::LinuxServer,
@@ -359,6 +360,7 @@ fn pinned_tabs_stand_still() {
             tab,
             span: span(tab),
             status: None,
+            sign: false,
         });
         LayoutInput {
             chrome: Chrome::LinuxServer,
@@ -394,7 +396,7 @@ fn pinned_tabs_stand_still() {
 /// AC-TABS-02: a strip narrower than the tab in front cuts its title, not its close button.
 #[test]
 fn the_tab_in_front_is_no_wider_than_what_is_seen_of_the_tabs() {
-    let input = |file_width: f32| {
+    let input = |file_width: f32, sign: bool| {
         let widths = [120.0, file_width, 88.0];
         let mut x = 0.0;
         let tabs = widths.into_iter().enumerate().map(|(tab, w)| {
@@ -404,6 +406,7 @@ fn the_tab_in_front_is_no_wider_than_what_is_seen_of_the_tabs() {
                 tab,
                 span,
                 status: None,
+                sign,
             }
         });
         let tabs: Vec<Lined> = tabs.collect();
@@ -425,15 +428,19 @@ fn the_tab_in_front_is_no_wider_than_what_is_seen_of_the_tabs() {
     };
     let file = Span { x: 120.0, w: 200.0 };
     let last = Span { x: 320.0, w: 88.0 };
-    let l = input(200.0).layout(232.0, &mut Scroll::default());
+    let l = input(200.0, false).layout(232.0, &mut Scroll::default());
     assert_eq!((l.viewport.w, l.squeeze.drawn(file).w), (200.0, 140.0), "both numbers");
     assert_eq!(l.offset, 90.0, "it stands between them");
     assert_eq!(l.squeeze.drawn(last), Span { x: 260.0, w: 88.0 });
     assert_eq!(l.content_x(171.0), 321.0, "where the last one is dragged");
-    let l = input(200.0).layout(100.0, &mut Scroll::default());
+    let l = input(200.0, false).layout(140.0, &mut Scroll::default());
     assert_eq!(l.squeeze.drawn(file).w, TAB_MIN_WIDTH);
+    let l = input(200.0, true).layout(150.0, &mut Scroll::default());
+    assert_eq!(l.squeeze.drawn(file).w, TAB_MIN_WIDTH + 22.0, "a sign has its own room");
+    let l = input(200.0, true).layout(132.0, &mut Scroll::default());
+    assert_eq!(l.squeeze.drawn(file).w, 200.0, "the name goes before the cross");
     for (w, width) in [(130.0, 232.0), (200.0, 440.0)] {
-        let l = input(w).layout(width, &mut Scroll::default());
+        let l = input(w, false).layout(width, &mut Scroll::default());
         assert_eq!(l.squeeze.drawn(Span { x: 120.0, w }).w, w, "it has the room");
     }
 }

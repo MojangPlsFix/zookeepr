@@ -226,13 +226,18 @@ impl LayoutInput {
         }
     }
 
-    /// Tabs that overflow `room` px leave the one in front what the numbers do not cover, and `limits.tab_min_width` at
-    /// least.
+    /// Tabs that overflow `room` px leave the one in front what the numbers do not cover, and at least what a short title has
+    /// beside its sign. Where not even that is seen the title goes before the close button.
     fn squeeze(&self, active: Option<Span>, still: f32, room: f32) -> Squeeze {
         let content = self.content - still;
         let Some(tab) = active.filter(|_| content > room) else {
             return Squeeze::default();
         };
+        let sign = self.edges.tabs.iter().any(|lined| lined.span == tab && lined.sign);
+        let least = TAB_MIN_WIDTH + if sign { TAB_GAP + STATUS_GLYPH } else { 0.0 };
+        if room < least {
+            return Squeeze::default();
+        }
         let [left, right] = self.edges.pads(room, content, still > 0.0);
         let left = if tab.x > still { left } else { 0.0 };
         // Beside pinned tabs the right number counts both ends.
@@ -241,7 +246,7 @@ impl LayoutInput {
         } else {
             0.0
         };
-        let w = tab.w.min((room - left - right).max(TAB_MIN_WIDTH));
+        let w = tab.w.min((room - left - right).max(least));
         Squeeze {
             tab: Span { w, ..tab },
             by: tab.w - w,

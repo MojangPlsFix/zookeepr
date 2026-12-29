@@ -480,6 +480,11 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// Whether a sign stands behind its title, of its agent or its shell's command.
+    pub fn has_sign(&self) -> bool {
+        self.status.is_some() || self.command.is_some()
+    }
+
     /// The `tabs.tab:<id>` element id, `tabs.page` of the page's.
     pub fn element_id(&self) -> String {
         match self.page {
@@ -637,7 +642,7 @@ impl TabStrip {
         let tab = &self.tabs[i];
         tab_width(
             self.widths.get(i).copied().unwrap_or(0.0),
-            tab.status.is_some() || tab.command.is_some(),
+            tab.has_sign(),
             tab.active || tab.pinned,
         )
     }
@@ -688,6 +693,7 @@ impl TabStrip {
                         tab,
                         span,
                         status: self.tabs[tab].status,
+                        sign: self.tabs[tab].has_sign(),
                     })
                     .collect(),
                 ..Edges::default()
@@ -742,7 +748,7 @@ impl TabStrip {
     pub fn end_fits(&self, i: usize) -> bool {
         let tab = &self.tabs[i];
         let title = self.widths.get(i).copied().unwrap_or(0.0);
-        let sign = tab.status.is_some() || tab.command.is_some();
+        let sign = tab.has_sign();
         self.keeps_end(tab) || content_width(title, sign, true) <= self.width(i)
     }
 

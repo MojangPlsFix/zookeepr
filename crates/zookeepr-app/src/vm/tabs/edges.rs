@@ -39,6 +39,8 @@ pub struct Lined {
     pub tab: usize,
     pub span: Span,
     pub status: Option<TabStatus>,
+    /// A sign stands behind its title, of its agent or its command.
+    pub sign: bool,
 }
 
 /// The tabs left to right, and the room a number takes. Without room (the default) there are none.
@@ -236,6 +238,7 @@ mod tests {
                 w: 100.0,
             },
             status: states.iter().find(|(at, _)| *at == tab).map(|(_, state)| *state),
+            sign: false,
         };
         let tabs = (0..n).map(tab).collect();
         (
