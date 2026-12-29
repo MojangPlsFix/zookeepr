@@ -137,7 +137,7 @@ impl Workspace {
         })
     }
 
-    fn name_taken(&self, p: usize, name: &str) -> Result<(), ErrorBody> {
+    pub(super) fn name_taken(&self, p: usize, name: &str) -> Result<(), ErrorBody> {
         let project = &self.projects[p];
         if project.groups.iter().any(|g| g.name == name) {
             return Err(invalid(format!(
@@ -219,6 +219,7 @@ impl Workspace {
     pub fn remove_group(&mut self, project: &str, group: &str) -> Result<Vec<ProjectEvent>, ErrorBody> {
         let p = self.resolve(project)?;
         let g = self.group_index(p, group)?;
+        self.keep_group(p, g);
         let gone = self.projects[p].groups.remove(g);
         let members = self.regroup(p, &gone.name, None);
         Ok(self.group_events(p, &members))
@@ -236,7 +237,7 @@ impl Workspace {
         moved
     }
 
-    fn group_events(&self, p: usize, members: &[usize]) -> Vec<ProjectEvent> {
+    pub(super) fn group_events(&self, p: usize, members: &[usize]) -> Vec<ProjectEvent> {
         let project = &self.projects[p];
         let mut events = vec![self.upsert(project)];
         events.extend(members.iter().map(|&w| self.upsert_worktree(project, w)));

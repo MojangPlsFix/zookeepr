@@ -408,6 +408,38 @@ fn group_remove_unassigns_only_its_members() {
     );
 }
 
+/// AC-PROJ-42: a removed group comes back where it stood, with its look and those of its worktrees that went nowhere else.
+#[test]
+fn a_removed_group_is_put_back() {
+    let mut ws = ws();
+    ws.create_group("app", "Features", choices(Some("cod-squirrel"), Some("sage")), no_file)
+        .unwrap();
+    ws.create_group("app", "Fixes", Choices::default(), no_file).unwrap();
+    ws.move_worktree(&wid(A), "Features").unwrap();
+    ws.move_worktree(&wid(B), "Features").unwrap();
+    let before = ws.projects.clone();
+    let id = format!("{}/Features", before[0].id.as_str());
+    ws.remove_group("app", "Features").unwrap();
+    let limits = zookeepr_proto::closed::ClosedLimits::default();
+    let (_, events) = ws.undo_remove(&id, 1, limits).unwrap();
+    assert_eq!(ws.projects, before);
+    assert_eq!(
+        kinds(&events),
+        ["project app", &format!("worktree {A}"), &format!("worktree {B}")]
+    );
+
+    ws.remove_group("app", "Features").unwrap();
+    ws.move_worktree(&wid(B), "Fixes").unwrap();
+    ws.undo_remove(&id, 1, limits).unwrap();
+    assert_eq!(group_of(&ws, A).as_deref(), Some("Features"));
+    assert_eq!(group_of(&ws, B).as_deref(), Some("Fixes"), "he put it elsewhere since");
+
+    // One of that name was made since: both cannot be.
+    ws.remove_group("app", "Features").unwrap();
+    ws.create_group("app", "Features", Choices::default(), no_file).unwrap();
+    assert_eq!(ws.undo_remove(&id, 1, limits).unwrap_err().code, ErrorCode::InvalidName);
+}
+
 #[test]
 fn a_refresh_never_groups_anything() {
     let mut ws = ws();

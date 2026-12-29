@@ -1,9 +1,9 @@
-//! What was taken off the list lately (`project.remove`, `worktree.hide`), so that `project.undo_remove` can put it back
-//! (AC-PROJ-42). Kept while the core runs, never written: it is for a slip that is noticed at once.
+//! What was taken off the list lately (`project.remove`, `worktree.hide`, `group.remove`), so that `project.undo_remove` can
+//! put it back (AC-PROJ-42). Kept while the core runs, never written: it is for a slip that is noticed at once.
 
 use zookeepr_proto::closed::{ClosedLimits, ClosedRec};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::model::{EnvPath, Project, ProjectEvent, ProjectKind, TermId, worktree_id};
+use zookeepr_proto::model::{EnvPath, Group, Project, ProjectEvent, ProjectKind, TermId, WorktreeMeta, worktree_id};
 
 use super::{Workspace, closed};
 
@@ -14,6 +14,13 @@ const KEPT: usize = 10;
 enum What {
     Project(Box<Project>),
     Worktree(EnvPath),
+    /// The one at the place `at` among the groups of `project`, with its members.
+    Group {
+        project: String,
+        at: usize,
+        group: Group,
+        members: Vec<EnvPath>,
+    },
 }
 
 /// One removal with the notes of the tabs it closed, in their order.
@@ -79,7 +86,25 @@ impl Workspace {
         });
     }
 
-    /// `project.undo_remove`: puts project or worktree `id` back where it stood, with its names, groups and colours, and the
+    /// Before group `g` of the project at `p` goes. Its id is `<project>/<name>`.
+    pub(super) fn keep_group(&mut self, p: usize, g: usize) {
+        let project = &self.projects[p];
+        let group = project.groups[g].clone();
+        let of = |meta: &&WorktreeMeta| meta.group.as_deref() == Some(group.name.as_str());
+        let members = project.worktrees.iter().filter(of).map(|meta| meta.path.clone());
+        self.keep(Removed {
+            id: format!("{}/{}", project.id.as_str(), group.name),
+            what: What::Group {
+                project: project.id.as_str().to_owned(),
+                at: g,
+                members: members.collect(),
+                group,
+            },
+            tabs: Vec::new(),
+        });
+    }
+
+    /// `project.undo_remove`: puts project, worktree or group `id` back where it stood, with its names, groups and colours, and the
     /// notes of its tabs among the closed ones, as closed at `now_ms`. `project_not_found` when nothing is known of it
     /// (another core, too long ago), `conflict` when its folder is in the list again.
     pub fn undo_remove(
@@ -106,6 +131,16 @@ impl Workspace {
                 let project = (**project).clone();
                 self.put_back(project)?
             }
+            What::Group {
+                project,
+                at,
+                group,
+                members,
+            } => {
+                let (project, at) = (project.clone(), *at);
+                let (group, members) = (group.clone(), members.clone());
+                (None, self.put_group_back(&project, at, group, &members)?)
+            }
         };
         let mut notes = self.removed.remove(at).tabs;
         for note in &mut notes {
@@ -115,6 +150,29 @@ impl Workspace {
         self.closed.extend(notes);
         closed::prune(&mut self.closed, now_ms, limits);
         Ok((Undone { git_root, tabs }, events))
+    }
+
+    /// `group` with those of its `members` that are in no other one by now.
+    fn put_group_back(
+        &mut self,
+        project: &str,
+        at: usize,
+        group: Group,
+        members: &[EnvPath],
+    ) -> Result<Vec<ProjectEvent>, ErrorBody> {
+        let p = self.resolve(project)?;
+        self.name_taken(p, &group.name)?;
+        let name = group.name.clone();
+        let groups = &mut self.projects[p].groups;
+        groups.insert(at.min(groups.len()), group);
+        let mut back = Vec::new();
+        for (index, meta) in self.projects[p].worktrees.iter_mut().enumerate() {
+            if meta.group.is_none() && members.contains(&meta.path) {
+                meta.group = Some(name.clone());
+                back.push(index);
+            }
+        }
+        Ok(self.group_events(p, &back))
     }
 
     fn put_back(&mut self, project: Project) -> Result<(Option<String>, Vec<ProjectEvent>), ErrorBody> {
