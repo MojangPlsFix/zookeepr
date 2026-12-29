@@ -4,15 +4,13 @@
 
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
-};
+use gpui::{AnyElement, AppContext as _, Context, IntoElement as _, ParentElement as _, Window};
 use zookeepr_proto::setup::SetupStatus;
 
-use super::{RootView, Session, bar, bar_action};
+use super::bar::{bar, bar_action, bar_text};
+use super::{RootView, Session};
 use crate::conn::env::EnvConn;
-use crate::ui::{press::released, tabs, test_ids::ui_id, theme};
+use crate::ui::{press::released, tabs, test_ids::ui_id};
 use crate::vm::close;
 use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::rail::{EnvState, NATIVE_ID};
@@ -326,22 +324,15 @@ impl RootView {
             bar_action(
                 format!("term.setup.action:{}", reply.label()),
                 reply.label().to_owned(),
+                window,
                 cx.listener(move |this, _, window, cx| {
                     let plan = Plan::Offered(setup::offered(&this.asking_envs(cx)));
                     this.setup_reply(reply, plan, window, cx);
                 }),
             )
         });
-        let whole = text.clone();
-        let line = div()
-            .id("term.setup.text")
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(theme::FG)
-            .child(text)
-            .tooltip(move |_, cx| tabs::tooltip(&whole, cx));
-        Some(ui_id(bar(window).child(line).children(actions), "term.setup").into_any_element())
+        let row = bar(window).child(bar_text(text)).children(actions);
+        Some(ui_id(row, "term.setup").into_any_element())
     }
 
     /// What is offered and whether a "Set up all" runs, for tests and the e2e control channel.

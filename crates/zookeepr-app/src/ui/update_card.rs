@@ -13,6 +13,7 @@ use gpui::{
 use crate::ui::theme::Hairlines as _;
 use crate::ui::usage_popover::{LEFT, PADDING, RAIL_GAP, SECTION_GAP, USAGE_WIDTH as WIDTH, WINDOW_GAP};
 use crate::ui::{
+    button::{Kind, button},
     fonts::{mono_font, ui_font},
     test_ids::{ui_focus_id, ui_id},
     theme,
@@ -24,9 +25,6 @@ use crate::vm::update::{Action, Card};
 const TITLE_SIZE: f32 = 13.0;
 const TEXT_SIZE: f32 = 12.0;
 const LINE_HEIGHT: f32 = 16.0;
-/// `metrics.dialog.button_height`, `button_padding_x`.
-const BUTTON_HEIGHT: f32 = 24.0;
-const BUTTON_PADDING_X: f32 = 12.0;
 /// The bullet's column.
 const POINT_INDENT: f32 = 12.0;
 /// Free space kept above the card, whose text scrolls in a low window.
@@ -93,23 +91,8 @@ impl UpdateCard {
         let focused = self.button.is_focused(window);
         let ring = focused && window.last_input_was_keyboard();
         ui_focus_id(
-            div()
-                .id("update.action")
-                .role(Role::Button)
-                .aria_label(action.label())
+            button("update.action", action.label(), Kind::Main, ring, window)
                 .track_focus(&self.button)
-                .relative()
-                .flex_none()
-                .h(px(BUTTON_HEIGHT))
-                .px(px(BUTTON_PADDING_X))
-                .flex()
-                .items_center()
-                .rounded(px(theme::RADIUS_MAX))
-                .text_size(px(TITLE_SIZE))
-                .text_color(theme::FG_STRONG)
-                .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(action.label())
-                .hairline_frame(if ring { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
                 .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                     // Enter and Space act on key down; GPUI's key-up click for them is ignored.
                     if !event.is_keyboard() {
@@ -181,7 +164,7 @@ impl Render for UpdateCard {
         let button = self
             .card
             .action
-            .map(|action| div().flex().child(self.action(action, window, cx)));
+            .map(|action| div().flex().justify_end().child(self.action(action, window, cx)));
         let card = div()
             .id("update.card")
             .role(Role::Dialog)

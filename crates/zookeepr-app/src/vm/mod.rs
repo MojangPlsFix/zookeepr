@@ -82,6 +82,7 @@ pub mod session_updates;
 pub mod set_up;
 pub mod settings;
 pub mod setup;
+pub mod sign;
 pub mod skills;
 pub mod sounds;
 pub mod ssh_args;

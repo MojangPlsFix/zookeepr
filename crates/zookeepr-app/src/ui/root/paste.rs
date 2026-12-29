@@ -147,7 +147,7 @@ impl RootView {
                     self.image_paste.sent(id);
                     return true;
                 }
-                "Can't paste the image: the terminal's core is not connected.".to_owned()
+                "Cannot paste the image: the terminal's core is not connected.".to_owned()
             }
             Err(err) => err.to_string(),
         };
@@ -176,7 +176,7 @@ impl RootView {
                     view.update(cx, |v, cx| v.paste_image_path(&path, cx));
                 }
             }
-            Err(err) => self.paste_notice(NoticeKind::Error, format!("Can't paste the image: {err}"), cx),
+            Err(err) => self.paste_notice(NoticeKind::Error, format!("Cannot paste the image: {err}"), cx),
         }
         cx.notify();
     }

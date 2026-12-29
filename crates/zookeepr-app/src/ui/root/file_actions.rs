@@ -1,6 +1,6 @@
 //! The actions on the files and changes of the worktree: those of the page, of the sidebar and of a file's menu.
 
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{Context, Window};
 use zookeepr_proto::files::{Against, ChangeGroup, ChangeId, ChangeKind};
 
 use super::status::{tab_harness, tab_status};
@@ -9,8 +9,9 @@ use crate::ui::file_manager::{self, OpenFile};
 use crate::ui::files::hub::Hub;
 use crate::ui::files::page;
 use crate::vm::files::state::{Page, Side};
-use crate::vm::files::{changes, tree};
+use crate::vm::files::{ask, changes, tree};
 use crate::vm::find::{self, EDIT_FIND};
+use crate::vm::notice::NoticeKind;
 use crate::vm::old_branch;
 use crate::vm::palette::{Group, Mode, Palette, PaletteItem};
 use crate::vm::projects::tab_worktree;
@@ -36,7 +37,7 @@ const OPEN_EDITOR: &str = "file.open_editor";
 const REVEAL: &str = "file.reveal";
 const GIVE: &str = "file.give";
 
-/// The menu of a file, in the registry's order.
+/// The menu of a file.
 const MENU: &[&str] = &[
     SHOW,
     SEEN,
@@ -205,7 +206,7 @@ impl RootView {
     pub(super) fn run_file(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             TOGGLE if self.files.room.is_none() => {
-                self.files_notice(super::files::NARROW.to_owned(), cx);
+                self.files_notice(NoticeKind::Info, super::files::NARROW, cx);
             }
             TOGGLE => {
                 let open = self.files_open(cx);
@@ -278,8 +279,8 @@ impl RootView {
                 let paths = vec![path.to_owned()];
                 self.files.hub.update(cx, |hub, cx| hub.stage(paths, id == STAGE, cx));
             }
-            COPY_PATH => cx.write_to_clipboard(ClipboardItem::new_string(whole)),
-            COPY_RELATIVE => cx.write_to_clipboard(ClipboardItem::new_string(path.to_owned())),
+            COPY_PATH => self.copy_text(whole, cx),
+            COPY_RELATIVE => self.copy_text(path.to_owned(), cx),
             OPEN_EDITOR => self.open_in_editor(env, path, whole, cx),
             REVEAL => {
                 let conn = self.session.as_ref().map(Session::env);
@@ -289,7 +290,7 @@ impl RootView {
                     parent => self.whole_path(parent, cx).map_or(whole, |(_, whole)| whole),
                 };
                 if let Err(why) = file_manager::open(cx, &env, folder.trim_end_matches('/'), root) {
-                    self.files_notice(why, cx);
+                    self.files_notice(NoticeKind::Error, &why, cx);
                 }
             }
             GIVE => self.give(path, window, cx),
@@ -316,7 +317,7 @@ impl RootView {
                     line,
                 };
                 if let Err(why) = file_manager::open_file(cx, &file, found) {
-                    this.files_notice(why, cx);
+                    this.files_notice(NoticeKind::Error, &why, cx);
                 }
             })
         })
@@ -454,7 +455,7 @@ impl RootView {
         let others = bases.branches.iter().filter(|name| Some(*name) != bases.usual.as_ref());
         let items: Vec<PaletteItem> = bases.usual.iter().chain(others).map(row).collect();
         if items.is_empty() {
-            self.files_notice("There is no other branch to compare with".to_owned(), cx);
+            self.files_notice(NoticeKind::Info, "There is no other branch to compare with.", cx);
             return;
         }
         self.open_palette(Palette::open(Mode::Pick(PICK_BASE), items), window, cx);
@@ -509,12 +510,12 @@ impl RootView {
     fn give(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         match self.takers(cx) {
             (takers, blocked) if takers.is_empty() => {
-                let why = if blocked {
-                    "The agent here waits for your answer"
+                let (kind, why) = if blocked {
+                    (NoticeKind::Waits, ask::WAITS)
                 } else {
-                    "No agent runs in this worktree"
+                    (NoticeKind::Info, ask::NO_AGENT)
                 };
-                self.files_notice(why.to_owned(), cx);
+                self.files_notice(kind, why, cx);
             }
             (takers, _) if takers.len() == 1 => self.give_to(&takers[0].0, path, window, cx),
             (takers, _) => {
@@ -535,7 +536,7 @@ impl RootView {
         };
         // What the agent does may have changed while the list of them was open.
         if !self.takers(cx).0.iter().any(|(taker, _)| taker == id) {
-            self.files_notice("The agent waits for your answer or is gone".to_owned(), cx);
+            self.files_notice(NoticeKind::Waits, "This agent waits for you first, or has ended.", cx);
             return;
         }
         self.select_tab(Some(id.to_owned()), window, cx);

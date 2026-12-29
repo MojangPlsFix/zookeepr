@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use gpui::{AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Task, Window};
+use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Task, Window};
 use zookeepr_proto::ssh_ask::{FromAsk, Secret};
 
 use super::{Incoming, RootView};
@@ -394,7 +394,7 @@ impl RootView {
         let Some(open) = &self.asking.open else { return };
         let (id, about) = (open.env.clone(), open.about);
         match event {
-            AskEvent::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
+            AskEvent::Copy(command) => self.copy_text(command.clone(), cx),
             AskEvent::Confirm(text) => {
                 self.answer(&id, about, text);
                 self.follow_question(window, cx);

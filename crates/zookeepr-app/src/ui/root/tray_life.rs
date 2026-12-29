@@ -5,6 +5,8 @@
 //! root: no reconnect, no new `events.subscribe`, the previous selection.
 
 use gpui::{AppContext as _, Context, Task, Window};
+
+use crate::vm::files::ask;
 use zookeepr_proto::msg::FocusOutcome;
 
 use super::batch::{Batch, Changes};
@@ -127,7 +129,7 @@ impl RootView {
         self.finish_errand(window, cx);
         self.open_waiting(window, cx);
         if let Some(told) = self.files.hub.update(cx, |hub, _| hub.open()) {
-            self.files_notice(told, cx);
+            self.files_notice(ask::kind(&told), &told, cx);
         }
     }
 

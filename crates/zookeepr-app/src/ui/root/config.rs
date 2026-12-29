@@ -1,15 +1,14 @@
 //! The banner about problems in `config.toml` (AC-CONFIG-01), in the dress of the connection banners (AC-STATE-20).
 
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Window};
 
-use super::{CONFIG_OPEN, ICON_BOX, RootView, bar, bar_action};
-use crate::icons::Icon;
+use super::bar::{bar, bar_action, bar_text, sign};
+use super::{CONFIG_OPEN, RootView};
 use crate::ui::actions;
-use crate::ui::icons::icon;
 use crate::ui::test_ids::ui_id;
-use crate::ui::theme;
 use crate::ui::window::AppConfig;
 use crate::vm::remove::DISMISS;
+use crate::vm::sign::Sign;
 
 impl RootView {
     /// The banner's text while `config.toml` has a problem the user did not dismiss.
@@ -22,8 +21,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// `term.banner:config`: the first problem with its line, what applies instead, `Open config` and `Dismiss`. The
-    /// text wraps instead of being cut: its end says what applies.
+    /// `term.banner:config`: the first problem with its line, what applies instead, `Open config` and `Dismiss`.
     pub(super) fn config_banner(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The open settings page says itself why a broken file leaves nothing to change.
         if self.settings.is_some() && AppConfig::get(cx).loader().broken().is_some() {
@@ -32,14 +30,12 @@ impl RootView {
         let text = self.config_problem(cx)?;
         let open = actions::find(CONFIG_OPEN).map_or(CONFIG_OPEN, |a| a.title);
         let row = bar(window)
-            .h_auto()
-            .min_h(gpui::px(super::BANNER_HEIGHT))
-            .py(gpui::px(5.0))
-            .child(icon(Icon::Error, ICON_BOX, theme::ERROR.color))
-            .child(div().flex_1().min_w_0().text_color(theme::FG).child(text))
+            .child(sign(Sign::Failed, "term.config.sign", cx))
+            .child(bar_text(text))
             .child(bar_action(
                 format!("term.banner.action:{open}"),
                 open.to_owned(),
+                window,
                 cx.listener(|this, _, window, cx| {
                     this.run_action(CONFIG_OPEN, window, cx);
                 }),
@@ -47,6 +43,7 @@ impl RootView {
             .child(bar_action(
                 format!("term.banner.action:{DISMISS}"),
                 DISMISS.to_owned(),
+                window,
                 cx.listener(|this, _, _, cx| this.dismiss_config_problem(cx)),
             ));
         Some(ui_id(row, "term.banner:config").into_any_element())

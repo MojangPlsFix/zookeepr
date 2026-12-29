@@ -7,11 +7,11 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
+use super::bar::{action, bar, bar_action, bar_text, sign};
 use super::batch::Drawn;
 use super::{
-    BANNER_HEIGHT, COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT,
-    ICON_BOX, PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar,
-    bar_action, search,
+    COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
+    PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, search,
 };
 use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
@@ -29,10 +29,9 @@ use crate::vm::rail::TOOLTIP_ENV_MENU;
 use crate::vm::rail::env_label;
 use crate::vm::resume::{self, Bar, BarKind};
 use crate::vm::server_state::ServerBanner;
+use crate::vm::sign::Sign;
 use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
 
-/// Above and below the lines of a banner that wraps.
-const BANNER_PADDING_Y: f32 = 4.0;
 /// Between the line and the action of a work column without a project.
 const EMPTY_GAP: f32 = 4.0;
 
@@ -51,21 +50,22 @@ impl RootView {
                 bar_action(
                     id,
                     label,
+                    window,
                     cx.listener(move |this, _, window, cx| this.banner_action(&action, window, cx)),
                 )
             })
             .collect();
         ui_id(
             bar(window)
-                .child(banner_glyph())
-                .child(div().flex_1().text_color(theme::FG).child(banner.text()))
+                .children(banner.sign().map(|of| sign(of, "term.banner.sign", cx)))
+                .child(bar_text(banner.text()))
                 .children(actions),
             format!("term.banner:{}", banner.key()),
         )
         .into_any_element()
     }
 
-    /// The banner of a server, whose text wraps: it has a reason and a next step.
+    /// The banner of a server.
     fn server_banner(
         &self,
         banner: &ServerBanner,
@@ -80,23 +80,15 @@ impl RootView {
                 bar_action(
                     format!("term.banner.action:{label}"),
                     (*label).to_owned(),
+                    window,
                     cx.listener(move |this, _, window, cx| this.server_banner_act(&act, window, cx)),
                 )
             })
             .collect();
         ui_id(
             bar(window)
-                .h_auto()
-                .min_h(px(BANNER_HEIGHT))
-                .py(px(BANNER_PADDING_Y))
-                .child(banner_glyph())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_color(theme::FG)
-                        .child(banner.text.clone()),
-                )
+                .children(banner.sign.map(|of| sign(of, "term.banner.sign", cx)))
+                .child(bar_text(banner.text.clone()))
                 .children(actions),
             format!("term.banner:{}", banner.key),
         )
@@ -117,19 +109,17 @@ impl RootView {
                 bar_action(
                     format!("{action_id}:{label}"),
                     label.to_owned(),
+                    window,
                     cx.listener(move |this, _, window, cx| this.exited_action(label, &tab, window, cx)),
                 )
             })
             .collect();
-        let row = match tab_bar.kind {
-            BarKind::Exited => bar(window),
-            BarKind::Banner(_) => bar(window).child(banner_glyph()),
-        };
-        ui_id(
-            row.child(div().flex_1().text_color(theme::FG).child(tab_bar.text))
-                .children(actions),
-            root_id,
-        )
+        let failed = matches!(tab_bar.kind, BarKind::Banner(_));
+        let row = bar(window)
+            .children(failed.then(|| sign(Sign::Failed, "term.tab.sign", cx)))
+            .child(bar_text(tab_bar.text))
+            .children(actions);
+        ui_id(row, root_id)
     }
 
     /// The work column's terminal slot once connected: the connection banner, the exited bar of the visible tab
@@ -184,7 +174,9 @@ impl RootView {
         }
         // So does the page of a file or the changes.
         if self.files_page_shown() {
-            let body = body.child(self.files.page.clone()).children(self.pill(window, cx));
+            let body = body
+                .child(self.files.page.clone())
+                .children(self.pill(false, window, cx));
             let body = body.children(self.held_note(s, window, cx));
             return ui_id(term.child(body), "term");
         }
@@ -192,14 +184,14 @@ impl RootView {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
         }
-        .children(self.pill(window, cx))
+        .children(self.pill(false, window, cx))
         .children(self.held_note(s, window, cx));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
             body.flex()
                 .items_center()
                 .justify_center()
-                .child(self.new_tab_action(cx))
+                .child(Self::new_tab_action(window, cx))
         } else if !self.panel_shown() && self.projects.read(cx).tree().count().is_none() {
             // The panel says so while it is shown.
             body.flex()
@@ -208,7 +200,7 @@ impl RootView {
                 .justify_center()
                 .gap(px(EMPTY_GAP))
                 .child(ui_id(div().text_color(theme::MUTED).child(EMPTY_LINE), "term.empty"))
-                .child(Self::add_project_action(cx))
+                .child(Self::add_project_action(window, cx))
         } else {
             body
         };
@@ -222,34 +214,21 @@ impl RootView {
     }
 
     /// `New tab` (`term.new_tab`): runs `tab.new`; the tooltip carries the chord (`copy.tooltip_new_tab`).
-    fn new_tab_action(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn new_tab_action(window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let run = cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.run_action("tab.new", window, cx);
+        });
+        let button = action("term.new_tab".to_owned(), NEW_TAB_PLACEHOLDER.to_owned(), window, run);
         ui_id(
-            div()
-                .id("term.new_tab")
-                .text_color(theme::FG)
-                .hover(|s| s.text_color(theme::FG_STRONG))
-                .child(NEW_TAB_PLACEHOLDER)
-                .tooltip(|_, cx| tabs::tooltip(TOOLTIP_NEW_TAB, cx))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.run_action("tab.new", window, cx);
-                })),
+            button.tooltip(|_, cx| tabs::tooltip(TOOLTIP_NEW_TAB, cx)),
             "term.new_tab",
         )
     }
 
     /// `Add project…` (`term.add_project`) while the panel, which has it otherwise, is hidden.
-    fn add_project_action(cx: &mut Context<Self>) -> impl IntoElement {
-        ui_id(
-            div()
-                .id("term.add_project")
-                .role(Role::Button)
-                .aria_label(EMPTY_ACTION)
-                .text_color(theme::FG)
-                .hover(|s| s.text_color(theme::FG_STRONG))
-                .child(EMPTY_ACTION)
-                .on_click(cx.listener(|this, _, window, cx| this.open_add_project(window, cx))),
-            "term.add_project",
-        )
+    fn add_project_action(window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_add_project(window, cx));
+        bar_action("term.add_project".to_owned(), EMPTY_ACTION.to_owned(), window, open)
     }
 
     /// The panel toggle (`panel.head.hide`, or `tabs.show_panel` while disconnected).
@@ -597,7 +576,7 @@ impl RootView {
                     .w_full()
                     .py(px(TERM_PADDING_Y))
                     .px(px(TERM_PADDING_X))
-                    .children(self.pill(window, cx)),
+                    .children(self.pill(false, window, cx)),
                 "term",
             ));
         row = row.child(work).children(closing);
@@ -717,7 +696,8 @@ impl RootView {
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }
-        row = row.children(self.server_dialog().cloned());
+        // A question about the server that is added stands in the place of its dialog, never over it.
+        row = row.children(self.server_dialog().filter(|_| self.dialog.is_none()).cloned());
         if let Some(dialog) = &self.dialog {
             row = row.child(dialog.clone());
         }
@@ -725,6 +705,7 @@ impl RootView {
             row = row.child(modal.clone());
         }
         row = row.children(self.ask_view().cloned());
+        row = row.children(self.pill(true, window, cx));
         let row = row.children(self.drag_layer(cx));
         ui_id(row, "window.root").into_any_element()
     }
@@ -733,9 +714,4 @@ impl RootView {
         let elapsed = cx.background_executor().now().saturating_duration_since(s.epoch);
         u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
     }
-}
-
-/// The icon at the start of a banner (`icons.disconnected` in `colors.error`).
-pub(super) fn banner_glyph() -> impl IntoElement {
-    icon(Icon::Disconnected, ICON_BOX, theme::ERROR.color)
 }

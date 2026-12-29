@@ -20,6 +20,7 @@ use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::rail::env_icon;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button::{self, Kind as ButtonKind, button},
     fonts::{mono_font, ui_font},
     icon_picker, icons,
     picture::picture,
@@ -47,10 +48,6 @@ const INFO_MARGIN_TOP: f32 = 4.0;
 const ERROR_PADDING_TOP: f32 = 4.0;
 const ERROR_LINE: f32 = 16.0;
 const STYLED_INDENT: f32 = 22.0;
-const BUTTONS_MARGIN_TOP: f32 = 24.0;
-const BUTTONS_GAP: f32 = 8.0;
-const BUTTON_HEIGHT: f32 = 28.0;
-const BUTTON_PADDING_X: f32 = 12.0;
 /// The rows of the body before those of [`icon_picker::rows`]: the address, the name, its error and the info line.
 const FIRST_ROW: usize = 4;
 /// `metrics.icon_box`, `limits.custom_icon_px`.
@@ -451,7 +448,7 @@ impl EditModal {
             Info::Path(path) => row.child(mono(path)),
             Info::Text(text) => row.text_size(px(SMALL_SIZE)).child(text.clone()),
             Info::Branch(branch) => row
-                .child(icons::icon(Icon::BranchInfo, ICON_BOX, theme::MUTED))
+                .child(icons::icon(Icon::Branch, ICON_BOX, theme::MUTED))
                 .child(mono(branch)),
         };
         Some(ui_id(row, "modal.info"))
@@ -463,32 +460,12 @@ impl EditModal {
             _ => ("modal.btn:cancel", CANCEL, false),
         };
         let focused = self.edit.focus() == stop && self.focus.is_focused(window);
-        let border = if focused { theme::FG_STRONG } else { theme::LINE_STRONG };
-        let color = if primary || focused {
-            theme::FG_STRONG
-        } else {
-            theme::MUTED
-        };
-        let button = div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(SharedString::from(label.to_string()))
-            .relative()
-            .h(px(BUTTON_HEIGHT))
-            .px(px(BUTTON_PADDING_X))
-            .flex()
-            .items_center()
-            .rounded(px(theme::RADIUS_MAX))
-            .font(ui_font(if primary { 500 } else { 400 }))
-            .text_color(color)
-            .hover(|s| s.bg(theme::FILL_HOVER))
-            .child(label)
-            .hairline_frame(border, window)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.edit.set_focus(stop);
-                let outcome = this.edit.handle(ModalKey::Enter);
-                this.after(outcome, window, cx);
-            }));
+        let kind = if primary { ButtonKind::Main } else { ButtonKind::Plain };
+        let button = button(id, label, kind, focused, window).on_click(cx.listener(move |this, _, window, cx| {
+            this.edit.set_focus(stop);
+            let outcome = this.edit.handle(ModalKey::Enter);
+            this.after(outcome, window, cx);
+        }));
         ui_focus_id(button, id, focused)
     }
 }
@@ -550,10 +527,10 @@ impl Render for EditModal {
             .children(pickers);
         let buttons = div()
             .flex_none()
-            .mt(px(BUTTONS_MARGIN_TOP))
+            .mt(px(button::MARGIN_TOP))
             .flex()
             .justify_end()
-            .gap(px(BUTTONS_GAP))
+            .gap(px(button::GAP))
             .child(self.button(Stop::Cancel, window, cx))
             .child(self.button(Stop::Primary, window, cx));
         let modal = div()
@@ -593,12 +570,9 @@ impl Render for EditModal {
             .absolute()
             .inset_0()
             .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-            // Modal: nothing under the scrim sees the pointer, so a press there only closes the modal.
+            // Modal: nothing under the scrim sees the pointer, so a click there only closes the modal.
             .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.after(Outcome::Close, window, cx)),
-            );
+            .on_click(cx.listener(|this, _, window, cx| this.after(Outcome::Close, window, cx)));
         // `TOP` from the top while the window has room; in a short window that gap gives way first and then the rows
         // scroll, so the buttons stay inside the window, `PADDING` clear of its edges.
         div()

@@ -6,7 +6,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Task, Window, div, px,
+    AnyElement, ClipboardItem, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Task, Window,
+    div, px,
 };
 
 use super::{RootView, UiZoom};
@@ -36,7 +37,13 @@ impl RootView {
         self.show_pill("term.zoom_pill", pill_text(step).into(), cx);
     }
 
-    /// Something of the terminal is on the clipboard.
+    /// Everything the window copies for the user goes to the clipboard here, or says [`Self::show_copied`] itself.
+    pub(super) fn copy_text(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.show_copied(cx);
+    }
+
+    /// What the user copied is on the clipboard.
     pub(super) fn show_copied(&mut self, cx: &mut Context<Self>) {
         self.show_pill("term.copied", COPIED.into(), cx);
     }
@@ -63,9 +70,9 @@ impl RootView {
         cx.notify();
     }
 
-    /// The pill as a child of the terminal area, while it shows.
-    pub(super) fn pill(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        let pill = self.pill.as_ref()?;
+    /// The pill while it shows: a child of the terminal area, or of the window (`over`) while something covers it.
+    pub(super) fn pill(&self, over: bool, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let pill = self.pill.as_ref().filter(|_| self.covered() == over)?;
         let top = PILL_TOP - open_offset(pill.slide.as_ref(), cx);
         Some(
             div()

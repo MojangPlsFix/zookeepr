@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{Context, Window};
 
 use super::RootView;
 use crate::conn::{Before, Launch};
@@ -120,7 +120,7 @@ impl RootView {
                 }
                 cx.notify();
             }
-            Act::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
+            Act::Copy(command) => self.copy_text(command.clone(), cx),
             Act::RestartHere => self.ask_restart_here(cx),
             Act::Read => {
                 if let Some(s) = self.session.as_mut() {

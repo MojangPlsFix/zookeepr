@@ -16,7 +16,7 @@ use crate::vm::edit::Edit;
 use crate::vm::env_look::EnvEdit;
 use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::palette::{Mode, Palette};
-use crate::vm::rail::{EnvIcon, NATIVE_ID};
+use crate::vm::rail::{EnvIcon, NATIVE_ID, WSL_LABEL};
 use crate::vm::settings::HIDDEN;
 use crate::vm::wsl_id;
 
@@ -83,7 +83,7 @@ impl RootView {
                     None,
                 )
             }
-            (None, Some(distro)) => (EnvIcon::of_distro(distro), Some(format!("{distro} in WSL"))),
+            (None, Some(distro)) => (EnvIcon::of_distro(distro), Some(format!("{WSL_LABEL}{distro}"))),
             (None, None) => (super::native_host(cx).icon(), Some("This computer".to_owned())),
         };
         let edit = Edit::environment(

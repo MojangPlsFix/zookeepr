@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use gpui::{AppContext as _, ClipboardItem, Context, Focusable as _, KeyDownEvent, Window};
+use gpui::{AppContext as _, Context, Focusable as _, KeyDownEvent, Window};
 use zookeepr_proto::setup::SetupStatus;
 
 use super::RootView;
@@ -129,7 +129,7 @@ impl RootView {
             Command::Send { env, key, action } => self.send_page(&env, action.call(&key), cx),
             Command::Start(env) => self.start_asked(&env, window, cx),
             Command::InstallAll => self.run_setup(Plan::All, cx),
-            Command::Copy(command) => cx.write_to_clipboard(ClipboardItem::new_string(command)),
+            Command::Copy(command) => self.copy_text(command, cx),
             Command::Sessions { env, key, update } => {
                 if let Some(conn) = self.conn_at(&env) {
                     conn.update_sessions(&key, update);

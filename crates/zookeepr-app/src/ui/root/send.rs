@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
-    KeyDownEvent, MouseButton, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Task, Window,
-    div, prelude::FluentBuilder as _, px,
+    KeyDownEvent, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 
-use super::render::banner_glyph;
+use super::bar::sign;
 use super::{RootView, Session, TERM_PADDING_X, UiZoom};
 use crate::conn::env::EnvConn;
 use crate::conn::local_files;
+use crate::ui::button::word;
 use crate::ui::fonts::ui_font;
 use crate::ui::tabs;
 use crate::ui::terminal_view::ClipImage;
@@ -26,6 +26,7 @@ use crate::vm::notice::NoticeKind;
 use crate::vm::paste::send::{self, Outgoing, Pace, Part, Refusal};
 use crate::vm::paste::sends::{self, Line, Next, Over};
 use crate::vm::paste::{self, IMAGE_NAME, ImageError};
+use crate::vm::sign::Sign;
 
 const NOT_CONNECTED: &str = "it is not connected";
 const LINK_ENDED: &str = "the connection ended";
@@ -47,7 +48,7 @@ impl Load {
             Load::Files(paths) => local_files::open(&paths).map_err(|refusal| refusal.to_string()),
             Load::Image(image) => {
                 let png = paste::png_bytes(image.format, image.bytes, send::MAX_PICTURE).map_err(|err| match err {
-                    ImageError::TooLarge(max) => format!("it is larger than {} MiB", max >> 20),
+                    ImageError::TooLarge(max) => format!("it is larger than {} MB", max >> 20),
                     err => err.to_string(),
                 })?;
                 let len = png.len() as u64;
@@ -356,19 +357,10 @@ impl RootView {
         let focus = &self.sends.button;
         let focused = focus.is_focused(window);
         let (of_click, of_key) = (tab.clone(), tab);
-        let button = tabs::keep_focus(div().id("term.sending.action"))
-            .role(Role::Button)
+        let ring = focused && window.last_input_was_keyboard();
+        let button = tabs::keep_focus(word("term.sending.action", label, ring, window))
             .aria_label(format!("{label}: {whole}"))
             .track_focus(focus)
-            .relative()
-            .flex_none()
-            .px(px(2.0))
-            .text_color(theme::FG)
-            .hover(|s| s.text_color(theme::FG_STRONG))
-            .child(label)
-            .when(focused && window.last_input_was_keyboard(), |d| {
-                d.child(theme::focus_ring(window))
-            })
             // Enter and Space act on key down; GPUI's key-up click for them is ignored.
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if !event.is_keyboard() {
@@ -397,7 +389,11 @@ impl RootView {
             .occlude()
             // A press here is not one in the terminal behind it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(failed, |d| d.child(banner_glyph()))
+            .child(sign(
+                if failed { Sign::Failed } else { Sign::Works },
+                "term.sending.sign",
+                cx,
+            ))
             .child(
                 div()
                     .id("term.sending.text")
@@ -406,7 +402,7 @@ impl RootView {
                     .child(text)
                     .tooltip(move |_, cx| tabs::tooltip(&whole, cx)),
             )
-            .children(percent.map(|percent| div().flex_none().child(format!("{percent} %"))))
+            .children(percent.map(|percent| div().flex_none().child(format!("{percent}%"))))
             .child(ui_focus_id(button, "term.sending.action", focused))
             .hairline_frame(theme::LINE_STRONG, window);
         Some(

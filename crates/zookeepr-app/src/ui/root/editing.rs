@@ -17,11 +17,13 @@ use crate::ui::{
     edit_modal::{EditModal, ModalEvent, modal_key},
     theme,
 };
+use crate::vm::conn_state::not_connected;
 use crate::vm::edit::{Edit, Kind, Request};
 use crate::vm::groups::{MoveToGroup, remove_group};
 use crate::vm::keymap::{self, Focus, Route};
 use crate::vm::new_worktree::tilde;
 use crate::vm::palette::{Mode, Palette};
+use crate::vm::remove::remove_failed;
 use crate::vm::tree::RowKey;
 
 /// The palette actions that open the modal (their ids are the CLI verbs, D29).
@@ -149,7 +151,15 @@ impl RootView {
                 return true;
             }
             (GROUP_REMOVE, RowKey::Group { project, name }) => {
-                self.send_request(remove_group(project, name), cx);
+                let Some(s) = self.session.as_mut() else {
+                    self.send_request(remove_group(project, name), cx);
+                    return true;
+                };
+                let conn = &mut s.envs[s.selected];
+                if !conn.remove_group(project, name) {
+                    self.notice = Some(remove_failed(name, &not_connected(&conn.spec.name)));
+                    cx.notify();
+                }
                 return true;
             }
             _ => {}

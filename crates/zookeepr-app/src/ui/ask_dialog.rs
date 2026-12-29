@@ -15,6 +15,7 @@ use zookeepr_proto::ssh_ask::Secret;
 use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button::{self, Kind, button},
     fonts::{mono_font, ui_font},
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputStyle},
@@ -29,16 +30,12 @@ const PADDING: f32 = 16.0;
 const TOP: f32 = 248.0;
 const EDGE: f32 = 16.0;
 const BODY_MARGIN_TOP: f32 = 8.0;
-const BUTTONS_MARGIN_TOP: f32 = 24.0;
-const BUTTONS_GAP: f32 = 8.0;
-const BUTTON_HEIGHT: f32 = 28.0;
-const BUTTON_PADDING_X: f32 = 12.0;
 // `metrics.ask.*`.
 const PART_MARGIN_TOP: f32 = 12.0;
 const QUOTE_PADDING: f32 = 8.0;
 const FACT_LABEL_WIDTH: f32 = 112.0;
 const FIELD_HEIGHT: f32 = 28.0;
-// `type.roles.dialog_title`, `dialog_body`, `button`, and the small 12 px roles.
+// `type.roles.dialog_title`, `dialog_body`, and the small 12 px roles.
 const TITLE_SIZE: f32 = 15.0;
 const BODY_SIZE: f32 = 13.0;
 const SMALL_SIZE: f32 = 12.0;
@@ -60,6 +57,8 @@ pub fn ask_key(chord: Chord) -> Option<AskKey> {
     match chord.key {
         Key::Tab if plain => Some(AskKey::Next),
         Key::Tab if chord.shift && !chord.ctrl && !chord.alt => Some(AskKey::Prev),
+        Key::Left if plain => Some(AskKey::Left),
+        Key::Right if plain => Some(AskKey::Right),
         Key::Enter if plain => Some(AskKey::Enter),
         Key::Space if plain => Some(AskKey::Space),
         Key::Escape if plain => Some(AskKey::Escape),
@@ -162,23 +161,9 @@ impl AskView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.stop == stop && self.focus.is_focused(window);
+        let kind = if stop == Stop::Confirm { Kind::Main } else { Kind::Plain };
         ui_focus_id(
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label)
-                .relative()
-                .flex_none()
-                .h(px(BUTTON_HEIGHT))
-                .px(px(BUTTON_PADDING_X))
-                .flex()
-                .items_center()
-                .rounded(px(theme::RADIUS_MAX))
-                .text_size(px(BODY_SIZE))
-                .text_color(if focused { theme::FG_STRONG } else { theme::FG })
-                .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(label)
-                .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
+            button(id, label, kind, focused, window)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.press(stop, window, cx))),
             id,
             focused,
@@ -199,7 +184,7 @@ impl AskView {
                 .child(div().flex_1().min_w_0().child(field.clone()))
                 .hairlines(
                     theme::Sides::BOTTOM,
-                    if focused { theme::FG } else { theme::LINE_STRONG },
+                    if focused { theme::FG } else { theme::LINE },
                     window,
                 )
                 .on_mouse_down(
@@ -262,7 +247,7 @@ impl AskView {
         div()
             .flex()
             .items_center()
-            .gap(px(BUTTONS_GAP))
+            .gap(px(button::GAP))
             .child(ui_id(
                 div()
                     .flex_1()
@@ -332,11 +317,11 @@ impl Render for AskView {
         let field = self.field.clone();
         let buttons = div()
             .flex_none()
-            .mt(px(BUTTONS_MARGIN_TOP))
+            .mt(px(button::MARGIN_TOP))
             .flex()
             .flex_wrap()
             .justify_end()
-            .gap(px(BUTTONS_GAP))
+            .gap(px(button::GAP))
             .child(self.button("ask.btn:cancel", Stop::Cancel, sheet.cancel, window, cx))
             .children(
                 sheet

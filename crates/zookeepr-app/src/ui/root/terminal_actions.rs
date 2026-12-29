@@ -1,7 +1,7 @@
 //! What the root does for the terminal in front beyond keys and paste: clearing it, the files its text names, the menu of a
 //! link, and the word that something was copied.
 
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{Context, Window};
 use zookeepr_proto::terminal::LocatedFile;
 
 use super::RootView;
@@ -112,12 +112,6 @@ impl RootView {
             return false;
         }
         true
-    }
-
-    /// `text` is on the clipboard, and the pill says so.
-    fn copy_text(&mut self, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.show_copied(cx);
     }
 }
 

@@ -7,13 +7,15 @@ use gpui::{
 };
 use zookeepr_proto::clone::ClonePlan;
 
-use super::{RootView, Session, bar, bar_action};
+use super::bar::{bar, bar_action, sign};
+use super::{RootView, Session};
 use crate::ui::tabs;
 use crate::ui::test_ids::ui_id;
 use crate::ui::theme;
 use crate::vm::clone::{self, Failed};
 use crate::vm::conn_state::not_connected;
 use crate::vm::palette::{Answer, Cloning, Palette, Step};
+use crate::vm::sign::Sign;
 
 impl RootView {
     /// The folder step asks where its address would go.
@@ -121,13 +123,15 @@ impl RootView {
         let cancel = bar_action(
             format!("term.clone.action:{}", clone::CANCEL),
             clone::CANCEL.to_owned(),
+            window,
             cx.listener(move |this, _, _, _| {
                 if let Some(s) = this.session.as_mut() {
                     s.envs[s.selected].cancel_clone(&op);
                 }
             }),
         );
-        let row = bar(window).child(line).children(more).child(cancel);
+        let sign = sign(Sign::Works, "term.clone.sign", cx);
+        let row = bar(window).child(sign).child(line).children(more).child(cancel);
         Some(ui_id(row, "term.clone").into_any_element())
     }
 }

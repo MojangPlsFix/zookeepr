@@ -28,7 +28,7 @@ use crate::ui::titlebar;
 use crate::ui::window::AppConfig;
 use crate::vm::app_asks;
 use crate::vm::conn_state::Phase;
-use crate::vm::files::ask::Ask;
+use crate::vm::files::ask::{self, Ask};
 use crate::vm::files::goes::Goes;
 use crate::vm::files::state::{Files, Page, Showing, Side, Status};
 use crate::vm::files::{bar, tree};
@@ -61,7 +61,7 @@ pub(super) struct FilesUi {
 }
 
 /// Said when the sidebar is asked for without room.
-pub(super) const NARROW: &str = "This window is too narrow for the sidebar";
+pub(super) const NARROW: &str = "This window is too narrow for the sidebar.";
 
 /// `[files] editor`. The smoke run's window has no settings.
 pub(super) fn editor_setting(cx: &gpui::App) -> &str {
@@ -519,7 +519,9 @@ impl RootView {
     fn files_event(&mut self, event: HubEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             HubEvent::Ask(..) | HubEvent::Keep(..) => {}
-            HubEvent::Say(why) => self.files_notice(why, cx),
+            HubEvent::Say(why) => self.files_notice(ask::kind(&why), &why, cx),
+            HubEvent::Tell(what) => self.files_notice(NoticeKind::Info, what, cx),
+            HubEvent::Copied => self.show_copied(cx),
             HubEvent::Went => self.files_told_over(cx),
             HubEvent::OpenFile(path, line) => self.open_file(&path, line, true, window, cx),
             HubEvent::Follow(goes) => self.follow(goes, window, cx),
@@ -566,7 +568,7 @@ impl RootView {
             Goes::Web(url) => {
                 let server = self.files_server();
                 match server.and_then(|server| crate::vm::links::refused(&url, &server)) {
-                    Some(why) => self.files_notice(why, cx),
+                    Some(why) => self.files_notice(NoticeKind::Info, &why, cx),
                     None => cx.open_url(&url),
                 }
             }
@@ -610,11 +612,11 @@ impl RootView {
         }
     }
 
-    pub(super) fn files_notice(&mut self, text: String, cx: &mut Context<Self>) {
+    pub(super) fn files_notice(&mut self, kind: NoticeKind, text: &str, cx: &mut Context<Self>) {
         // Names of files and what a core says of them.
-        let text = crate::ui::files::plain(&text).to_string();
-        self.files.told = Some(text.clone());
-        self.notice = Some(Notice::new(NoticeKind::Error, text));
+        let notice = Notice::new(kind, crate::ui::files::plain(text).to_string());
+        self.files.told = Some(notice.text.clone());
+        self.notice = Some(notice);
         cx.notify();
     }
 

@@ -8,8 +8,10 @@ use super::RootView;
 use super::status::{tab_harness, tab_status};
 use crate::icons::Icon;
 use crate::ui::files::page;
+use crate::vm::files::ask;
 use crate::vm::files::comments::{Comments, Item, Message, Stands, takers};
 use crate::vm::files::state::Files;
+use crate::vm::notice::NoticeKind;
 use crate::vm::palette::{Group, Lead, Mode, Palette, PaletteItem};
 use crate::vm::projects::tab_worktree;
 use crate::vm::tabs::{Harness, TabStatus};
@@ -25,14 +27,14 @@ const EXPLAIN: &str = "changes.explain";
 
 /// The menu of the bar over the changes.
 const MENU: &[&str] = &[
-    SEND,
-    EXPLAIN,
+    "changes.base",
+    page::SPLIT,
+    page::SPACING,
     ADD,
     NEXT,
     PREV,
-    "changes.base",
-    page::SPACING,
-    page::SPLIT,
+    SEND,
+    EXPLAIN,
 ];
 
 const PICK_SEND: &str = "Send comments to";
@@ -154,7 +156,7 @@ impl RootView {
                 .collect(),
         );
         if rows.is_empty() {
-            self.files_notice("No agent runs in this worktree".to_owned(), cx);
+            self.files_notice(NoticeKind::Info, ask::NO_AGENT, cx);
             return;
         }
         let (what, prompt) = match message {
@@ -195,7 +197,7 @@ impl RootView {
             _ => None,
         };
         let Some((terminal, when)) = when.and_then(|(id, when)| Some((id.parse().ok()?, when))) else {
-            self.files_notice(crate::vm::files::ask::WAITS.to_owned(), cx);
+            self.files_notice(NoticeKind::Waits, ask::WAITS, cx);
             return true;
         };
         self.files.hub.update(cx, |hub, cx| {

@@ -13,6 +13,7 @@ use crate::ui::edit_modal::{CANCEL, FIELD_HEIGHT, PADDING, SMALL_SIZE, TEXT_SIZE
 use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button::{self, Kind, button},
     fonts::ui_font,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
@@ -33,9 +34,6 @@ const HOST_HEIGHT: f32 = 24.0;
 const LINE_MARGIN_TOP: f32 = 12.0;
 /// Two lines are always kept, so that the buttons stay where they are while the text changes.
 const LINES_MIN: f32 = 2.0 * SMALL_LINE;
-const BUTTONS_MARGIN_TOP: f32 = 16.0;
-const BUTTON_HEIGHT: f32 = 28.0;
-const BUTTON_PADDING_X: f32 = 12.0;
 
 /// What the dialog asks of the root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,30 +300,12 @@ impl ServerDialogView {
             "server.btn:cancel"
         };
         let focused = self.dialog.focus() == stop && self.focus.is_focused(window);
-        let button = div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(label)
-            .relative()
-            .h(px(BUTTON_HEIGHT))
-            .px(px(BUTTON_PADDING_X))
-            .flex()
-            .items_center()
-            .rounded(px(theme::RADIUS_MAX))
-            .font(ui_font(if primary { 500 } else { 400 }))
-            .text_color(if primary || focused {
-                theme::FG_STRONG
-            } else {
-                theme::MUTED
-            })
-            .hover(|s| s.bg(theme::FILL_HOVER))
-            .child(label)
-            .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dialog.set_focus(stop);
-                let outcome = this.dialog.handle(DialogKey::Enter);
-                this.after(outcome, window, cx);
-            }));
+        let kind = if primary { Kind::Main } else { Kind::Plain };
+        let button = button(id, label, kind, focused, window).on_click(cx.listener(move |this, _, window, cx| {
+            this.dialog.set_focus(stop);
+            let outcome = this.dialog.handle(DialogKey::Enter);
+            this.after(outcome, window, cx);
+        }));
         ui_focus_id(button, id, focused)
     }
 }
@@ -370,7 +350,7 @@ impl Render for ServerDialogView {
             .children(self.hosts(window, cx));
         let buttons = div()
             .flex_none()
-            .mt(px(BUTTONS_MARGIN_TOP))
+            .mt(px(button::MARGIN_TOP))
             .flex()
             .justify_end()
             .gap(px(GAP))
@@ -415,15 +395,12 @@ impl Render for ServerDialogView {
             .inset_0()
             .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
             .occlude()
-            // A press beside it closes what is only being typed, never a connection on its way.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    if !this.dialog.connecting() {
-                        this.handle_key(DialogKey::Escape, window, cx);
-                    }
-                }),
-            );
+            // A click beside it closes what is only being typed, never a connection on its way.
+            .on_click(cx.listener(|this, _, window, cx| {
+                if !this.dialog.connecting() {
+                    this.handle_key(DialogKey::Escape, window, cx);
+                }
+            }));
         div()
             .absolute()
             .inset_0()

@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, px,
 };
 
 use crate::icons::Icon;
@@ -12,6 +12,7 @@ use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    button::{self, Kind, button},
     fonts::ui_font,
     icons::icon,
     test_ids::{ui_focus_id, ui_id},
@@ -24,6 +25,8 @@ use crate::vm::skills::PageKey;
 const WIDTH: f32 = 736.0;
 const TOP: f32 = 160.0;
 const PADDING: f32 = 16.0;
+/// Space kept beside the box in a window narrower than it.
+const SIDE_MARGIN: f32 = 16.0;
 const TITLE_SIZE: f32 = 15.0;
 const BODY_SIZE: f32 = 13.0;
 const DETAIL_SIZE: f32 = 12.0;
@@ -87,24 +90,12 @@ impl ErrorsView {
     fn button(&self, stop: Stop, label: &'static str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.page.focused() == stop;
         ui_focus_id(
-            div()
-                .id(SharedString::from(stop.id()))
-                .relative()
-                .h(px(ACTION_HEIGHT))
-                .px(px(COLUMN_GAP))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(theme::RADIUS_MAX))
-                .text_color(if focused { theme::FG_STRONG } else { theme::FG })
-                .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(label)
-                .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            button(stop.id(), label, Kind::Plain, focused, window).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
                     let command = this.page.activate(stop);
                     this.run(command, cx);
-                })),
+                },
+            )),
             stop.id(),
             focused,
         )
@@ -175,17 +166,10 @@ impl Render for ErrorsView {
             .text_color(theme::FG_STRONG)
             .child(TITLE);
         let close = ui_id(
-            div()
-                .id("errors.close")
+            button::close("errors.close")
                 .absolute()
                 .top(px(14.0))
                 .right(px(12.0))
-                .size(px(24.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(icon(Icon::Close, 12.0, theme::MUTED))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(Command::Close))),
             "errors.close",
         );
@@ -219,8 +203,11 @@ impl Render for ErrorsView {
             .collect();
         let modal = div()
             .id("errors.page")
+            .role(Role::Dialog)
+            .aria_label(TITLE)
             .relative()
             .w(px(WIDTH))
+            .max_w(window.viewport_size().width - px(2.0 * SIDE_MARGIN))
             .p(px(PADDING))
             .bg(theme::BG)
             .rounded(px(theme::RADIUS_MAX))
@@ -233,7 +220,15 @@ impl Render for ErrorsView {
             .child(close)
             .child(muted(ABOUT))
             .child(body)
-            .child(div().mt(px(PADDING)).flex().gap(px(COLUMN_GAP)).children(buttons))
+            .child(
+                div()
+                    .mt(px(PADDING))
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(button::GAP))
+                    .children(buttons),
+            )
             .child(scrollbar("errors.scrollbar", &self.scroll))
             .hairline_frame(theme::LINE_STRONG, window);
         let modal = self.slides.place(modal, cx);

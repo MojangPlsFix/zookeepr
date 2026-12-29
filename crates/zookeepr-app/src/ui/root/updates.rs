@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Subscription, Task, Window};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Subscription, Task, Window};
 use zookeepr_proto::app_ask::UpdateChecked;
 use zookeepr_proto::release::{Checked, Source, Version};
 
@@ -254,7 +254,7 @@ impl RootView {
                 let version = self.updates.as_mut().and_then(|updates| updates.vm.start_by_hand());
                 self.fetch_update(version, cx);
             }
-            Action::Copy => cx.write_to_clipboard(ClipboardItem::new_string(COMMAND.to_owned())),
+            Action::Copy => self.copy_text(COMMAND.to_owned(), cx),
             Action::Close => {}
         }
     }
@@ -431,7 +431,7 @@ impl RootView {
     fn card_event(&mut self, event: CardEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             CardEvent::Run(Action::Update) => self.update_now(cx),
-            CardEvent::Run(Action::Copy) => cx.write_to_clipboard(ClipboardItem::new_string(COMMAND.to_owned())),
+            CardEvent::Run(Action::Copy) => self.copy_text(COMMAND.to_owned(), cx),
             CardEvent::Run(Action::Close) | CardEvent::Dismiss => self.close_update(window, cx),
             CardEvent::PressedOutside(at) => {
                 // A press on the button closes the card by its own click.

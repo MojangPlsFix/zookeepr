@@ -4,6 +4,7 @@
 use gpui::{Context, Window};
 use zookeepr_proto::model::{ProjectView, Worktree};
 
+use super::editing::GROUP_REMOVE;
 use super::{PROJECT_REMOVE, RootEvent, RootView, WORKTREE_REMOVE};
 use crate::ui::{actions, projects::ProjectsEvent};
 use crate::vm::palette::{Mode, Palette};
@@ -76,6 +77,9 @@ impl RootView {
                 self.focus_shown(window, cx);
             }
             ProjectsEvent::Leave => self.focus_shown(window, cx),
+            ProjectsEvent::Remove(key @ RowKey::Group { .. }) => {
+                self.open_edit(GROUP_REMOVE, key, window, cx);
+            }
             ProjectsEvent::Remove(key) => {
                 let action = if matches!(key, RowKey::Project(_)) {
                     PROJECT_REMOVE

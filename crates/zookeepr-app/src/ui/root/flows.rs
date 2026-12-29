@@ -1,19 +1,17 @@
 //! The worktree and project flows (M2.U3; D35; PLAN §Create flow, §Remove flow): the end of a `worktree.create`
 //! (the new worktree becomes current with one focused shell tab), `Remove worktree…` / `Remove project…` (palette,
 //! tree `Delete`) behind their confirmation dialogs, the core's guards and results in the notice bar
-//! (`term.notice`), and "Open in Explorer" (`worktree.reveal`). The decisions are `vm/remove.rs`'s.
+//! (`term.notice`), and `worktree.reveal`. The decisions are `vm/remove.rs`'s.
 
-use gpui::{
-    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
-};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div};
 
+use super::bar::{bar, bar_action, bar_text, sign};
 use super::status::{tab_close_status, tab_harness};
-use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, paste, render::banner_glyph};
+use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, paste};
 use crate::conn::env::Update;
 use crate::vm::conn_state::not_connected;
 
-use crate::ui::{tabs, test_ids::ui_id, theme};
+use crate::ui::{test_ids::ui_id, theme};
 use crate::vm::close::{Action, Dialog, running_program};
 use crate::vm::notice::{self, Notice, NoticeKind, OffList};
 use crate::vm::projects::tab_worktree;
@@ -101,7 +99,7 @@ impl RootView {
                 let text = self.copied(id, &target, cx);
                 let copied = text.is_some();
                 if let Some(text) = text {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.copy_text(text, cx);
                 }
                 copied
             }
@@ -205,7 +203,7 @@ impl RootView {
             Action::RemoveWorktree(request) if request.checked && conn.remove_worktree(&request) => {
                 remove::removing(&request.name)
             }
-            Action::RemoveWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
+            Action::RemoveWorktree(request) => remove::delete_failed(&request.name, &not_connected(&conn.spec.name)),
             Action::RemoveProject { id, name } if conn.remove_project(&id, &name) => return,
             Action::RemoveProject { name, .. } => remove::remove_failed(&name, &not_connected(&conn.spec.name)),
             Action::HideWorktree(request)
@@ -498,8 +496,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// The notice bar under the connection banner (`term.notice`): the error glyph for a refusal, the text, then
-    /// its actions.
+    /// The notice bar under the connection banner (`term.notice`): its sign, the text, then its actions.
     pub(super) fn notice_row(&self, notice: &Notice, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let actions: Vec<AnyElement> = notice
             .actions(host())
@@ -508,38 +505,19 @@ impl RootView {
                 bar_action(
                     format!("term.notice.action:{label}"),
                     label.to_owned(),
+                    window,
                     cx.listener(move |this, _, _, cx| this.notice_action(label, cx)),
                 )
             })
             .collect();
-        let whole = notice.text.clone();
-        let mut row = bar(window);
-        if notice.kind == NoticeKind::Error {
-            row = row.child(banner_glyph());
-        }
-        let ink = if notice.kind == NoticeKind::Progress {
-            theme::MUTED
-        } else {
-            theme::FG
-        };
         let behind = self.notices_behind();
         let more = (behind > 0).then(|| more(behind, "term.notice.more"));
-        ui_id(
-            row.child(
-                div()
-                    .id("term.notice.text")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(ink)
-                    .child(notice.text.clone())
-                    .tooltip(move |_, cx| tabs::tooltip(&whole, cx)),
-            )
+        let row = bar(window)
+            .children(notice.sign().map(|of| sign(of, "term.notice.sign", cx)))
+            .child(bar_text(notice.text.clone()))
             .children(more)
-            .children(actions),
-            "term.notice",
-        )
-        .into_any_element()
+            .children(actions);
+        ui_id(row, "term.notice").into_any_element()
     }
 }
 

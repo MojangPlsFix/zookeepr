@@ -2,6 +2,7 @@
 
 use crate::vm::remove::{DISMISS, HostOs};
 use crate::vm::setup::SUMMARY_MS;
+use crate::vm::sign::Sign;
 
 /// How the notice reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,8 +13,10 @@ pub enum NoticeKind {
     Done,
     /// A result to read.
     Info,
-    /// A refusal or failure (the error glyph).
+    /// A refusal or failure.
     Error,
+    /// Not done because an agent waits for the user first.
+    Waits,
 }
 
 /// The one-line notice above the terminal (`term.notice`).
@@ -54,6 +57,14 @@ pub fn undo_failed(name: &str, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not bring {name} back: {message}"))
 }
 
+/// A notice is a sentence, also where a core or a program wrote its end.
+fn ended(mut text: String) -> String {
+    if !text.ends_with(['.', '…', '?', '!', '"', '”']) {
+        text.push('.');
+    }
+    text
+}
+
 impl Notice {
     /// When it goes by itself; `None`: it stays until it is dismissed.
     pub fn stays_ms(&self) -> Option<u64> {
@@ -64,9 +75,18 @@ impl Notice {
     pub(crate) fn new(kind: NoticeKind, text: String) -> Self {
         Notice {
             kind,
-            text,
+            text: ended(text),
             reveal: None,
             undo: None,
+        }
+    }
+
+    pub fn sign(&self) -> Option<Sign> {
+        match self.kind {
+            NoticeKind::Progress => Some(Sign::Works),
+            NoticeKind::Error => Some(Sign::Failed),
+            NoticeKind::Waits => Some(Sign::Waits),
+            NoticeKind::Done | NoticeKind::Info => None,
         }
     }
 
@@ -98,7 +118,7 @@ mod tests {
             name: name.into(),
         };
         let notice = off_list(of("shop"));
-        assert_eq!(notice.text, "shop removed");
+        assert_eq!(notice.text, "shop removed.");
         assert_eq!(notice.actions(HostOs::Linux), [UNDO, DISMISS]);
         assert_eq!(notice.stays_ms(), Some(10_000));
         assert_ne!(notice, off_list(of("game")), "the next one has its own time");
@@ -110,6 +130,6 @@ mod tests {
             assert_eq!(Notice::new(kind, "x".into()).stays_ms(), None);
         }
         let failed = undo_failed("shop", "it is in the list again");
-        assert_eq!(failed.text, "Could not bring shop back: it is in the list again");
+        assert_eq!(failed.text, "Could not bring shop back: it is in the list again.");
     }
 }
