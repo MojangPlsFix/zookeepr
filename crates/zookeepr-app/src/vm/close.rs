@@ -73,6 +73,12 @@ pub enum Action {
     },
     /// The WSL distro leaves the list; nothing in it changes (`vm/distro_add.rs`).
     RemoveDistro { id: String },
+    /// The answer to whether zookeepr may be put into the environment `id` (`vm/set_up.rs`).
+    SetUp {
+        id: String,
+        yes: bool,
+        from: crate::vm::set_up::From,
+    },
     /// The answer to `Set up your agents?`, for every connected environment (`vm/setup.rs`).
     Agents(crate::vm::setup::Reply),
     /// The answer to `Update agents before they resume?`, for the harnesses it `named` (`vm/session_updates.rs`).
@@ -103,7 +109,7 @@ pub struct Dialog {
     pub alternate: Option<Box<Alternate>>,
     /// A question rather than a destructive confirmation: its left button says this in place of `Cancel` and runs it, as
     /// Escape and the scrim do, its confirm button is not red, and the focus starts on the alternate action, or without one
-    /// on this; where it asks whether to quit, on that.
+    /// on this; where it asks whether to quit, or to set up what the user chose, on that.
     pub decline: Option<Box<Alternate>>,
     /// A checkbox under the sentence, off on open, that applies to the red button only (`Also delete branch x`).
     pub option: Option<Choice>,
@@ -165,7 +171,8 @@ impl Dialog {
             | Action::Agents(_)
             | Action::UpdateFirst { .. }
             | Action::RemoveServer { .. }
-            | Action::RemoveDistro { .. } => Subject::App,
+            | Action::RemoveDistro { .. }
+            | Action::SetUp { .. } => Subject::App,
         }
     }
 }
@@ -416,6 +423,7 @@ impl DialogState {
             focus: match &dialog.decline {
                 Some(_) if dialog.alternate.is_some() => Button::Alternate,
                 Some(_) if dialog.action == Action::Leave => Button::Confirm,
+                Some(_) if matches!(&dialog.action, Action::SetUp { from, .. } if from.expected()) => Button::Confirm,
                 _ => Button::Cancel,
             },
             alternate: dialog.alternate.is_some(),

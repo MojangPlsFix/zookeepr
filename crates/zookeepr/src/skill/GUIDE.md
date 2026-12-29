@@ -132,7 +132,8 @@ not. A `more` in an answer says that it holds only a part: ask for fewer paths. 
 
 The `env` commands ask the zookeepr app, so it has to run (else `not_available`), and they work only on the computer it
 runs on, not in a terminal on a server. `env add`, `env connect` and `env remove --uninstall` wait for the server, 110
-seconds by default (`--timeout S`, at most 600). They never ask anything: `needs_user` means that a password, a new
+seconds by default (`--timeout S`, at most 600). On a server without zookeepr the window asks the user first whether it may be
+set up there, and the command waits for his answer. They ask nothing else: `needs_user` means that a password, a new
 fingerprint or a changed identity is the user's to deal with, in the window. Tell him what the message says, and do not
 work around it with `ssh`, `ssh-keygen` or `known_hosts`. A new server stays in the list meanwhile.
 

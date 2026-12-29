@@ -49,7 +49,7 @@ fn sent(files: &mut Files) -> (Vec<String>, Vec<Ask>) {
         Call::List(dir) => format!("dir {dir}"),
         Call::Read(path) => format!("file {path}"),
         Call::Find(text) => format!("find {text}"),
-        Call::Changes(of) => format!("list {:?}", of.against),
+        Call::Changes(of, _) => format!("list {:?}", of.against),
         Call::Diff { files, .. } => format!("diff {}", files.len()),
         Call::Bases(None) => "bases".to_owned(),
         Call::Bases(Some(of)) => format!("bases of {of}"),
@@ -196,7 +196,7 @@ fn the_first_look_is_asked_after_only_when_it_found_something_else() {
                 files.set_status(look(counts), 50);
                 assert_eq!(sent(&mut files).0, Vec::<String>::new(), "one at a time");
             }
-            let list = asks.iter().find(|ask| matches!(ask.call, Call::Changes(_)));
+            let list = asks.iter().find(|ask| matches!(ask.call, Call::Changes(..)));
             let list = list.expect("the list is asked for");
             answer(&mut files, list, listed(&[("a", ChangeKind::Modified)]), 100);
             if !before {
@@ -520,7 +520,7 @@ fn a_search_goes_on_after_a_lost_connection() {
     assert_eq!(names.iter().filter(|name| *name == "find cart").count(), 1, "{names:?}");
     let find = asks.iter().find(|ask| matches!(ask.call, Call::Find(_))).expect("it");
     answer(&mut files, find, json!({ "paths": ["cart.ts"] }), 5);
-    assert_eq!(files.find.paths(), ["cart.ts"]);
+    assert_eq!(files.find.rows()[0].path, "cart.ts");
 }
 
 #[test]
@@ -583,7 +583,7 @@ fn leaving_spacing_out_asks_for_everything_anew() {
     let (_, diffs) = sent(&mut files);
     answer(&mut files, &diffs[0], diff_of(&diffs[0]), 2);
     let ignores = |ask: &Ask| match &ask.call {
-        Call::Changes(of) | Call::Diff { of, .. } => of.ignore_spacing,
+        Call::Changes(of, _) | Call::Diff { of, .. } => of.ignore_spacing,
         other => panic!("{other:?}"),
     };
     files.set_ignore_spacing(false, 3);

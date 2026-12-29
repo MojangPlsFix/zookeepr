@@ -15,11 +15,16 @@ use super::changes::{self, ChangeList, Part};
 use super::code::Dress;
 use super::compare::Shows;
 use super::doc::{Doc, Side};
+use crate::vm::needle::Needle;
 
 mod compare;
+mod fold;
+mod found;
 mod part;
 mod remarks;
 mod select;
+pub use fold::Folded;
+pub use found::Tally;
 pub use part::Taken;
 
 /// Up to so many files and lines the whole comparison is asked for in one question.
@@ -98,6 +103,13 @@ pub struct CodeView {
     reading: Option<(Spot, f32)>,
     /// What of the changes is shown as pictures.
     shows: Shows,
+    folds: fold::Folds,
+    /// What the find line looks for, the place he went to and where he is still to go.
+    needle: Option<Needle>,
+    hit: Option<Pos>,
+    seek: Option<found::Seek>,
+    /// The columns in sight.
+    room: f32,
 }
 
 impl Default for CodeView {
@@ -121,6 +133,11 @@ impl Default for CodeView {
             aim: None,
             reading: None,
             shows: Shows::default(),
+            folds: fold::Folds::default(),
+            needle: None,
+            hit: None,
+            seek: None,
+            room: 0.0,
         }
     }
 }
@@ -170,6 +187,10 @@ impl CodeView {
                 {
                     self.above = f64::from(block.top(row, self.metrics) + over);
                 }
+                // It was folded under him: its header stays in sight.
+                if block.folded.is_some() && self.above >= f64::from(block.height(self.metrics)) {
+                    self.above = 0.0;
+                }
             }
             // It is gone: what followed it moves up.
             None => {
@@ -195,6 +216,7 @@ impl CodeView {
         self.revision += 1;
         let old = block.doc.replace(Arc::clone(&doc));
         (block.dress, block.say) = (None, None);
+        block.look_for(self.needle.as_ref());
         block.lay_out(split && !matches!(block.key, Key::Plain(_)));
         let Some(old) = old else { return };
         let selected = self
@@ -202,6 +224,7 @@ impl CodeView {
             .as_mut()
             .map(|selection| [&mut selection.from.spot, &mut selection.to.spot]);
         let spots = selected.into_iter().flatten().chain(self.current.as_mut());
+        let spots = spots.chain(self.hit.as_mut().map(|hit| &mut hit.spot));
         for spot in spots.chain(self.reading.as_mut().map(|(spot, _)| spot)) {
             if spot.key == self.blocks[at].key
                 && let Some(now) = doc.follow(&old, spot.side, spot.number)
@@ -292,6 +315,7 @@ impl CodeView {
             });
             view.blocks = blocks.collect();
         });
+        self.refold();
     }
 
     /// Every file may differ from what is here, and no question is on its way any more.
@@ -310,6 +334,7 @@ impl CodeView {
             split: old.split,
             revision: old.revision + 1,
             shows: old.shows,
+            folds: old.folds,
             ..CodeView::default()
         };
     }
@@ -341,7 +366,7 @@ impl CodeView {
     }
 
     pub fn scroll_to(&mut self, y: f64) {
-        self.aim = None;
+        (self.aim, self.seek) = (None, None);
         self.place(y);
     }
 
@@ -355,7 +380,7 @@ impl CodeView {
         let guessed = self
             .blocks
             .iter()
-            .any(|block| block.doc.is_none() && block.say.is_none());
+            .any(|block| block.folded.is_none() && block.doc.is_none() && block.say.is_none());
         self.aim = guessed.then_some(key);
     }
 
@@ -394,6 +419,7 @@ impl CodeView {
 
     /// Scrolls sideways to `left` with `room` columns in sight.
     pub fn scroll_left(&mut self, left: f32, room: f32) {
+        self.room = room;
         self.left = left.min(self.columns() as f32 + 2.0 - room).max(0.0);
     }
 
@@ -554,7 +580,13 @@ impl CodeView {
     /// every one, so that the core finds what moved between them, of many those that come near.
     pub fn wanted(&self) -> Option<(Vec<ChangeId>, u32)> {
         let (start, height) = (self.position(), f64::from(self.height));
-        let lines: u64 = self.blocks.iter().map(|block| u64::from(block.guess)).sum();
+        let open = |block: &&Block| block.folded.is_none();
+        let lines: u64 = self
+            .blocks
+            .iter()
+            .filter(open)
+            .map(|block| u64::from(block.guess))
+            .sum();
         let few = self.blocks.len() <= FEW_FILES && lines <= FEW_LINES;
         let far = |at: usize| {
             let (top, end) = (self.tops[at] - start, self.tops[at + 1] - start);
@@ -568,10 +600,12 @@ impl CodeView {
         let mut near: Vec<(usize, f64)> = (0..self.blocks.len())
             .filter(|at| {
                 let block = &self.blocks[*at];
-                block.id().is_some() && block.asked.is_none() && (block.doc.is_none() || block.stale)
+                let open = block.folded.is_none() || self.reads_folded(block);
+                open && block.id().is_some() && block.asked.is_none() && (block.doc.is_none() || block.stale)
             })
             .map(|at| (at, far(at)))
-            .filter(|(_, far)| few || *far <= 2.0 * height)
+            // What is looked for may be in any of them.
+            .filter(|(at, far)| few || *far <= 2.0 * height || self.looks() && self.blocks[*at].is_unread())
             .collect();
         near.sort_by(|a, b| a.1.total_cmp(&b.1));
         let first = &self.blocks[near.first()?.0];
@@ -604,7 +638,8 @@ impl CodeView {
     pub fn compared(&mut self, ids: &[ChangeId], serial: u64, docs: Vec<(ChangeId, Arc<Doc>)>, why: Option<&str>) {
         self.keeping(|view| {
             let mut docs: HashMap<ChangeId, Arc<Doc>> = docs.into_iter().collect();
-            let whole = view.blocks.iter().filter(|block| block.id().is_some()).count() == ids.len();
+            let open = view.blocks.iter().filter(|block| block.folded.is_none());
+            let whole = open.filter_map(Block::id).all(|id| ids.contains(id));
             for at in 0..view.blocks.len() {
                 let block = &mut view.blocks[at];
                 let Some(id) = block.id().filter(|id| ids.contains(id)).cloned() else {
@@ -629,6 +664,7 @@ impl CodeView {
                 }
             }
         });
+        self.go_on_seeking();
     }
 
     /// The text of the file shown alone, or the line that stands for it.
@@ -641,6 +677,7 @@ impl CodeView {
                 Err(note) => block.say(note),
             }
         });
+        self.go_on_seeking();
     }
 
     /// The first file without its colours, those in sight before the others.
@@ -686,7 +723,8 @@ impl CodeView {
         // Every change with its distance from the beginning; a file whose diff is not here is one.
         let mut stops: Vec<(f64, usize, Option<usize>)> = Vec::new();
         for (at, block) in self.blocks.iter().enumerate() {
-            if block.stops.is_empty() && matches!(block.key, Key::File(_)) {
+            let seen = block.folded == Some(Folded::Seen);
+            if block.stops.is_empty() && matches!(block.key, Key::File(_)) && !seen {
                 stops.push((self.tops[at], at, None));
             }
             let rows = block.stops.iter().map(|row| *row as usize);

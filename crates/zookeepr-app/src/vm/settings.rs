@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod catalog;
 mod environments;
+pub use environments::{PC, PC_TOLD, Pc};
 pub mod shortcuts;
 pub mod shown;
 
@@ -16,7 +17,6 @@ use toml::Value;
 use crate::vm::about::{About, COPY, NEWS};
 use crate::vm::config::keys::{self, Kind, Word};
 use crate::vm::config::{Config, Problem, keys_path};
-use crate::vm::distro_add;
 use crate::vm::keymap::Keymap;
 use crate::vm::rail::EnvState;
 use crate::vm::server_state::ServerBanner;
@@ -145,6 +145,8 @@ pub enum Act {
         id: String,
         add: bool,
     },
+    /// Prepare a Windows PC so that zookeepr reaches it.
+    Pc(Pc),
     /// Type a value for the key, starting from this text.
     Edit {
         path: &'static str,
@@ -245,6 +247,8 @@ pub struct Input<'a> {
     /// Those of the others of this computer.
     pub offered: &'a [String],
     pub servers: &'a [ServerRow],
+    /// On Windows: what came of preparing this PC and another one.
+    pub pc: Option<&'a [Option<String>; 2]>,
     /// Every action's id and title.
     pub actions: &'a [(&'static str, &'static str)],
     pub keymap: &'a Keymap,
@@ -537,6 +541,7 @@ impl Builder<'_> {
                 std::iter::once(action_row(action))
                     .chain(servers)
                     .chain(wrong)
+                    .chain(self.pcs())
                     .collect()
             }
             Item::Action(action) if action.id == update::CHECK => vec![self.version(action)],
@@ -555,10 +560,7 @@ impl Builder<'_> {
             return Vec::new();
         };
         let default_text = shown(path, setting.kind, &default);
-        let mut about = format!("{} Default: {default_text}.{}", entry.about, entry.from.text());
-        if setting.kind == Kind::Environments && !self.input.offered.is_empty() {
-            about = format!("{about} {}", distro_add::NOTE);
-        }
+        let about = format!("{} Default: {default_text}.{}", entry.about, entry.from.text());
         let row = Row {
             id: path.to_owned(),
             title: entry.title.to_owned(),

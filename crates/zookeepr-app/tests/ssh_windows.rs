@@ -70,6 +70,7 @@ impl Pc {
             root: self.root.clone(),
             isolated: !self.root.is_empty(),
             known: self.known,
+            agreed: !self.known,
             ..ssh.clone()
         };
         launch

@@ -12,12 +12,11 @@ use gpui::{
     px,
 };
 
-use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
+    check_box::check_box,
     fonts::ui_font,
-    icons::icon,
     test_ids::{ui_focus_id, ui_id},
     theme,
 };
@@ -36,10 +35,7 @@ const BUTTON_HEIGHT: f32 = 28.0;
 const BUTTON_PADDING_X: f32 = 12.0;
 /// `metrics.dialog.option_*`: the checkbox row.
 const OPTION_MARGIN_TOP: f32 = 12.0;
-const OPTION_BOX: f32 = 14.0;
 const OPTION_GAP: f32 = 8.0;
-/// The checked mark (`icons.check`, `status.done.glyph`) size.
-const CHECK_SIZE: f32 = 12.0;
 /// `type.roles.dialog_title` / `dialog_body` / `button`.
 const TITLE_SIZE: f32 = 15.0;
 const BODY_SIZE: f32 = 13.0;
@@ -118,20 +114,8 @@ impl ConfirmView {
     /// checked, then its label.
     fn option(&self, label: String, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.state.focus() == Button::Option;
-        let mark = div()
-            .relative()
-            .size(px(OPTION_BOX))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(theme::RADIUS_MAX))
-            .children(
-                self.state
-                    .checked()
-                    .then(|| icon(Icon::Check, CHECK_SIZE, theme::FG_STRONG)),
-            )
-            .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window);
+        let frame = if focused { theme::FG_STRONG } else { theme::LINE_STRONG };
+        let mark = check_box(self.state.checked(), frame, window);
         ui_focus_id(
             div()
                 .id("dialog.option")

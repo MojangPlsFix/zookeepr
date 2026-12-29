@@ -1,0 +1,28 @@
+# docs/ui/FIXTURES.md `s-file-last`: the empty field `Find a file`, with the files opened last over the tree.
+id = "s-file-last"
+available = "M5"
+base = "s-files"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.tree.row:src"
+
+[[step]]
+click = "files.tree.row:src/cart"
+
+[[step]]
+click = "files.tree.row:src/cart/promo.ts"
+
+[[step]]
+click = "files.tree.row:src/cart/CartSummary.tsx"
+
+[[step]]
+click = "files.tree.row:package.json"
+
+[[step]]
+dispatch = "files.find"

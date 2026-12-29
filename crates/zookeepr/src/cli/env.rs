@@ -21,7 +21,7 @@ pub enum EnvCmd {
     /// List the environments of the app: this computer, WSL distros and servers, the hidden ones last, then the distros that the
     /// user has not added.
     List,
-    /// Add a server over SSH (Linux, or a Windows PC from the app on Windows) and connect it, without a question: a password or a new fingerprint is the user's.
+    /// Add a server over SSH (Linux, or a Windows PC from the app on Windows) and connect it. Whether zookeepr may be set up there, a password and a new fingerprint are the user's to answer.
     Add {
         /// user@server, with :port if needed, or a name from ~/.ssh/config.
         address: String,

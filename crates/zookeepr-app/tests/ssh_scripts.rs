@@ -248,7 +248,6 @@ fn connecting() -> String {
         crc: 7,
         rank: 9_000_000_000,
         isolated: false,
-        known: false,
         flags: &[],
     })
 }
@@ -594,15 +593,31 @@ fn what_cannot_be_deleted_is_not_called_gone() {
     assert!(bed.at(STATE).exists());
 }
 
-/// AC-SSH-83: gone, it is installed again only by somebody who asks for it.
+/// AC-SSH-104: where zookeepr is not, the script says so and writes nothing before the app's yes, whatever comes instead.
 #[test]
-fn an_app_that_only_connects_again_finds_zookeepr_gone() {
+fn nothing_is_written_before_the_yes() {
     let bed = Bed::new();
-    let known = connecting().replace("known='0'", "known='1'");
     assert_eq!(answer(&bed.run(&bed.removal())), "k7 removed");
-    assert_eq!(answer(&bed.run(&known)), "n1 gone");
-    assert!(!bed.at(SHARE).exists());
-    assert!(answer(&bed.run(&connecting())).starts_with("n1 missing"));
+    let there = || (bed.mine(), bed.at(SHARE).exists());
+    let mine = (bed.mine(), false);
+    let says = |input: &[u8]| {
+        let mut sh = bed.sh();
+        let mut child = sh
+            .args(["-c", &connecting()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .must("sh");
+        // It may have ended without reading.
+        let _ = child.stdin.take().must("its input").write_all(input);
+        answer(&child.wait_with_output().must("its end"))
+    };
+    for input in [&b""[..], b"no\n", b"yes please\n", b"\n"] {
+        assert_eq!(says(input), "n1 new", "{input:?}");
+        assert_eq!(there(), mine, "{input:?}");
+    }
+    let yes = says(ssh_deploy::AGREED);
+    assert!(yes.starts_with("n1 new\n\nn1 missing"), "{yes}");
 }
 
 /// AC-WSL-61: what `install.ps1` runs in a distro takes the app's link in `~/.local/bin` away, and no other command there.
@@ -681,7 +696,6 @@ fn a_server_gets_the_command_and_loses_it_with_zookeepr() {
             crc: 7,
             rank: 9_000_000_000,
             isolated,
-            known: false,
             flags: &[],
         });
         let answer = answer(&bed.run(&text));

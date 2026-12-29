@@ -187,6 +187,29 @@ fn changes_row(page: bool) -> (Vec<Frame>, usize) {
     (frames, app.driver.glyph_sprites().len())
 }
 
+/// The same changes, all of them read for the find line: a letter more or less of what every line has, in every frame.
+fn find_row() -> (Vec<Frame>, usize) {
+    let (mut app, _home) = crate::files::live::large(100, 395, Backend::selected());
+    let started = Instant::now();
+    app.driver.keys("ctrl-f").type_text("expor");
+    let tally = |app: &mut App| app.read(|r, cx| r.files_hub().read(cx).files().tally());
+    app.wait("every file", |a| !tally(a).reading);
+    println!(
+        "{} matches, all files read in {:.0} ms",
+        tally(&mut app).total,
+        ms(started.elapsed())
+    );
+    let frames = time_frames(
+        &mut app,
+        |app| &mut app.driver,
+        |app, i| {
+            let key = if i % 2 == 0 { "t" } else { "backspace" };
+            app.driver.keys(key);
+        },
+    );
+    (frames, app.driver.glyph_sprites().len())
+}
+
 /// What stands on the page at `id`, scrolled by the wheel or by a whole view (`page`) in every frame.
 fn scrolled(app: &mut App, id: &str, page: bool) -> Vec<Frame> {
     let area = app.driver.layout().bounds_of(id);
@@ -308,6 +331,7 @@ fn ui_frames() {
     let (gate, gate_sprites) = gate_grid();
     let (changes, changes_sprites) = changes_row(false);
     let (pages, pages_sprites) = changes_row(true);
+    let (find, find_sprites) = find_row();
     let (text, text_sprites) = markdown_row(false);
     let (text_pages, text_pages_sprites) = markdown_row(true);
     let (paper, paper_sprites) = pdf_row(false);
@@ -379,6 +403,14 @@ fn ui_frames() {
             "Changes: the same, a whole view further every frame",
             &pages,
             pages_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Changes: the same, a key in the find line that every line has a match for",
+            &find,
+            find_sprites
         )
     );
     println!(

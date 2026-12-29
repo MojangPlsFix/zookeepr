@@ -137,6 +137,7 @@ fn wait_for<T>(inbox: &Inbox, log: &Path, what: &str, mut pick: impl FnMut(&Daem
                 Item::Stream { .. }
                 | Item::BadEvent { .. }
                 | Item::NoWelcome
+                | Item::New
                 | Item::Installing(_)
                 | Item::Build(_)
                 | Item::Why(_) => {}

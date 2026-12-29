@@ -191,6 +191,9 @@ fn ac_rail_23_distros_join_and_leave_while_the_app_runs() {
                 driver.capture();
                 driver.click("rail.add");
                 driver.type_text(name).keys("enter");
+                driver.cx.run_until_parked();
+                driver.capture();
+                driver.click("dialog.btn:action");
                 started(driver, &marker(name));
             };
 

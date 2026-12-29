@@ -8,16 +8,16 @@ use gpui::{
     MouseDownEvent, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
-use zookeepr_proto::files::{Against, ChangeGroup};
+use zookeepr_proto::files::{Against, ChangeGroup, ChangeId};
 use zookeepr_proto::model::LineCount;
 
 use super::hub::HubEvent;
 use super::list::FilesList;
-use super::look;
-use super::rows::{chevron, comment_mark, counts, cursor, letter, name, note, plain, row};
+use super::rows::{chevron, comment_mark, counts, cursor, dragged, letter, name, note, plain, row};
+use super::{look, tick};
 use crate::icons::Icon;
 use crate::ui::actions::is_menu_key;
-use crate::ui::fonts::ui_font;
+use crate::ui::fonts::{tabular_font, ui_font};
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
 use crate::ui::tabs::{keep_focus, note_tooltip, tooltip};
@@ -109,6 +109,7 @@ impl FilesList {
                 }));
             ui_focus_id(button, id, focused).into_any_element()
         };
+        let seen = tick::progress(files);
         let first = choice(0, "changes.not_committed", NOT_COMMITTED.to_owned(), committed, cx);
         let second = choice(1, "changes.against", against, !committed, cx);
         div()
@@ -117,10 +118,24 @@ impl FilesList {
             .px(px(look::PADDING))
             .py(px(look::CODE_PADDING))
             .flex()
+            .items_center()
             .gap(px(look::LEAD_GAP))
             .text_size(px(zoom.scaled(look::ROW_TEXT)))
             .child(first)
             .child(second)
+            .children(seen.map(|seen| {
+                let seen = div()
+                    .flex_1()
+                    .flex()
+                    .justify_end()
+                    .flex_none()
+                    .ml_auto()
+                    .font(tabular_font(400))
+                    .text_size(px(zoom.scaled(look::SMALL_TEXT)))
+                    .text_color(theme::MUTED)
+                    .child(seen);
+                ui_id(seen, "changes.seen")
+            }))
             .into_any_element()
     }
 
@@ -226,6 +241,13 @@ impl FilesList {
         let stage = match typed {
             Some("+") => Some(true),
             Some("-") => Some(false),
+            Some(tick::KEY) if !event.keystroke.modifiers.modified() => {
+                if let Some(Key::File(id)) = key {
+                    cx.stop_propagation();
+                    self.tick(&id, cx);
+                }
+                return;
+            }
             Some(" " | "space") => staged.map(|staged| !staged),
             _ => None,
         };
@@ -255,6 +277,12 @@ impl FilesList {
             }
             (outcome, _) => self.did(outcome, cx),
         }
+    }
+
+    /// Ticks the file `id` as seen, or takes its tick away.
+    fn tick(&mut self, id: &ChangeId, cx: &mut Context<Self>) {
+        self.hub
+            .update(cx, |hub, cx| hub.act(cx, |files, now| files.turn_tick(id, now)));
     }
 
     /// Takes what `key` stands for into the next commit, or out of it; what is there already stays.
@@ -326,7 +354,8 @@ impl FilesList {
     ) -> AnyElement {
         let zoom = UiZoom::get(cx);
         let id = format!("changes.row:{}", of.key.ui_key());
-        let list = &self.hub.read(cx).files().list;
+        let files = self.hub.read(cx).files();
+        let (list, row_id) = (&files.list, id.clone());
         let small = px(zoom.scaled(look::SMALL_TEXT));
         let muted = |text: SharedString| name(text).text_color(theme::MUTED);
         let (cells, end, label, tip): (Vec<AnyElement>, _, String, Option<Tooltip>) = match &of.kind {
@@ -397,8 +426,17 @@ impl FilesList {
                 } else {
                     counts(lines, zoom)
                 };
+                let id = changes::id(change);
+                let seen = files.changes.is_seen(&id);
+                notes.extend(seen.then(|| tick::SEEN.to_owned()));
+                let rows = cx.entity();
+                let ticked = tick::tick_box(files, &id, &row_id, window, move |id, _, cx| {
+                    rows.update(cx, |rows, cx| rows.tick(id, cx));
+                });
+                let shown = name(shown).when(seen, |d| d.text_color(theme::MUTED));
                 let label = format!("{}, {}", plain(&change.path), notes.join(", "));
-                let cells = vec![letter(change.kind).into_any_element(), name(shown).into_any_element()];
+                let mut cells = Vec::from_iter(ticked);
+                cells.extend([letter(change.kind).into_any_element(), shown.into_any_element()]);
                 (cells, end, label, Some(tip))
             }
         };
@@ -440,6 +478,10 @@ impl FilesList {
                 this.hub
                     .update(cx, |hub, cx| hub.act(cx, |files, _| files.list.hover(&key, hovered)));
             }));
+        let line = match &of.key {
+            Key::File(id) => dragged(line, &id.path),
+            _ => line,
+        };
         ui_focus_id(line, id, focused).into_any_element()
     }
 

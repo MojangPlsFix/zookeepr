@@ -2,6 +2,7 @@
 # Windows PowerShell runs it as you. It opens no port and changes no setting, and writes only in the folder $base,
 # which is %LOCALAPPDATA%\zookeepr.
 #
+#   0. Where zookeepr never was, it says so and waits: it writes nothing before the app says that you agreed.
 #   1. It looks for zookeepr's own program in $base\core. If that is missing or damaged, the app sends it (14 MB).
 #   2. It starts that program, `zookeepr core connect`, which passes messages between the app and the zookeepr that
 #      runs here, and waits for it. It ends with the SSH connection; your terminals go on. A newer zookeepr that lies there
@@ -10,8 +11,7 @@
 # The app sets in front of this text: $id (random, marks the answers of this run), $root (the folder of a test
 # installation below your profile), $key (version and hash of the program, the name of its folder), $rank (the version as
 # one number), $files (name, length and SHA-256 of each file, in the order they are sent), $isolated (1 for a test
-# installation, which keeps everything in its folder), $flags (for a test installation) and $known (1 when the app was
-# connected here before and only connects again). $in is the connection, which has been read up to the end of this text.
+# installation, which keeps everything in its folder) and $flags (for a test installation). $in is the connection, which has been read up to the end of this text.
 
 $ErrorActionPreference = 'Stop'
 $out = [Console]::OpenStandardOutput()
@@ -25,6 +25,13 @@ function Write-Line($stream, $text) {
 
 # One line for the app. It skips everything before the first line that starts with $id, so a profile may print.
 function Say($text) { Write-Line $out "`n$id $text" }
+
+# The app's next line.
+function Read-Line {
+    $line = ''
+    while (($byte = $in.ReadByte()) -gt 10) { $line += [char]$byte }
+    return $line
+}
 
 function Get-Hex($sha) { -join ($sha.Hash | ForEach-Object { $_.ToString('x2') }) }
 
@@ -181,10 +188,10 @@ function Connect-Core {
     }
     $script:core = "$base\core"
 
-    # This app was here before, and nobody has just asked for this connection: zookeepr was removed meanwhile, on purpose.
-    if ($known -and -not [IO.Directory]::Exists($core)) {
-        Say 'gone'
-        return 0
+    # zookeepr is not set up here, or was removed. Nothing is written before you said yes.
+    if (-not [IO.Directory]::Exists($core)) {
+        Say 'new'
+        if ((Read-Line) -ne 'yes') { return 0 }
     }
 
     # What the app says to you once: your normal programs can write in $core, and what runs from there now has all your rights.

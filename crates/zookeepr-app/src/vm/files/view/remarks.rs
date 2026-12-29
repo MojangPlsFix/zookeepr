@@ -37,6 +37,8 @@ impl CodeView {
                 block.lay_out(view.split && !matches!(block.key, Key::Plain(_)));
             }
         });
+        // One is being written in a file that was folded.
+        self.refold();
     }
 
     /// The comments are as high as `height` says.
@@ -67,10 +69,12 @@ impl CodeView {
     /// The comments from the first to the last.
     pub fn remarks(&self) -> impl Iterator<Item = &Remark> + '_ {
         self.blocks.iter().flat_map(|block| {
-            block.rows.iter().filter_map(|row| match row {
+            let folded = block.remarks.iter().filter(|_| block.folded.is_some());
+            let open = block.rows.iter().filter_map(|row| match row {
                 Row::Remark(at) => block.remarks.get(*at as usize),
                 _ => None,
-            })
+            });
+            folded.chain(open)
         })
     }
 

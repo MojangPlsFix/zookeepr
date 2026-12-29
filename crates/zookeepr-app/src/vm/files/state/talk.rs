@@ -72,6 +72,8 @@ impl Files {
         self.follow_lines();
         // Of thousands of files a few have comments.
         let commented: HashSet<&str> = self.comments.paths().collect();
+        let waiting = self.comments.files();
+        self.changes.set_commented(waiting.iter().copied());
         let mut of_path: HashMap<&str, Vec<ChangeGroup>> = HashMap::new();
         for file in self.list.files() {
             if commented.contains(file.path.as_str()) {
@@ -158,6 +160,7 @@ impl Files {
         };
         self.name_line(false);
         let Some(view) = self.view_mut() else { return };
+        view.open_for(&item);
         if let Some((at, row)) = view.find_remark(&item) {
             view.show_row(at, row);
         }
@@ -230,7 +233,7 @@ impl Files {
         let Some(open) = self.comments.open().filter(|_| self.page == Some(Page::Changes)) else {
             return;
         };
-        if self.changes.find_remark(&Item::Writing(open.id)).is_none()
+        if !self.changes.holds(&Item::Writing(open.id))
             && !self.list.files().iter().any(|file| file.path == open.anchor.path)
         {
             let (path, line) = (open.anchor.path.clone(), open.anchor.first);
@@ -424,7 +427,7 @@ impl Files {
             (None, false) => all.last(),
         };
         // The one gone to last may have left the page.
-        let left = |item: &&Item| self.view().is_none_or(|view| view.find_remark(item).is_none());
+        let left = |item: &&Item| self.view().is_none_or(|view| !view.holds(item));
         let next = next.or_else(|| all.get(here?).filter(left));
         let Some(item) = next.cloned() else {
             // The last one may be out of sight.
@@ -432,7 +435,7 @@ impl Files {
             self.show_current();
             return here.is_some() && self.view().map(CodeView::position) != before;
         };
-        let there = self.view().is_some_and(|view| view.find_remark(&item).is_some());
+        let there = self.view().is_some_and(|view| view.holds(&item));
         if !there {
             let place = match &item {
                 Item::Note(id) => (self.comments.note(id)).map(|of| (of.note.path.clone(), of.at.map(|at| at.0))),

@@ -61,7 +61,8 @@ pub enum Call {
         path: String,
     },
     Find(String),
-    Changes(Comparison),
+    /// With what the files of these paths are now ([`ChangesList::contents`]).
+    Changes(Comparison, Vec<String>),
     Diff {
         of: Comparison,
         files: Vec<ChangeId>,
@@ -141,7 +142,7 @@ impl Ask {
             Call::Read(_) | Call::Picture(_) | Call::Stands { .. } => FILES_READ,
             Call::Part { .. } => FILES_PART,
             Call::Find(_) => FILES_FIND,
-            Call::Changes(_) => CHANGES_LIST,
+            Call::Changes(..) => CHANGES_LIST,
             Call::Diff { .. } => CHANGES_DIFF,
             Call::Version { .. } => CHANGES_FILE,
             Call::Bases(_) => CHANGES_BASES,
@@ -183,10 +184,11 @@ impl Ask {
                 stamp,
             }),
             Call::Find(text) => json(FilesFind { worktree, text }),
-            Call::Changes(of) => json(ChangesList {
+            Call::Changes(of, contents) => json(ChangesList {
                 worktree,
                 against: of.against,
                 ignore_spacing: of.ignore_spacing,
+                contents,
             }),
             Call::Diff { of, files, context } => json(ChangesDiff {
                 worktree,
@@ -263,7 +265,7 @@ impl Ask {
             Call::Read(_) | Call::Picture(_) | Call::Stands { .. } | Call::Version { .. } => Answer::Read(read(value)?),
             Call::Part { .. } => Answer::Part(read(value)?),
             Call::Find(_) => Answer::Find(read(value)?),
-            Call::Changes(_) => Answer::Changes(read(value)?),
+            Call::Changes(..) => Answer::Changes(read(value)?),
             Call::Diff { .. } => Answer::Diff(read(value)?),
             Call::Bases(_) => Answer::Bases(read(value)?),
             Call::Comments => Answer::Comments(read::<Notes>(value)?.notes),

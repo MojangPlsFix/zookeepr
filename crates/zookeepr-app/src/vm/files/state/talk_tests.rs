@@ -30,7 +30,7 @@ fn files(notes: Vec<PlacedNote>) -> Files {
     for _ in 0..3 {
         for ask in files.take_asks() {
             let value = match &ask.call {
-                Call::Changes(_) => serde_json::to_value(Changes {
+                Call::Changes(..) => serde_json::to_value(Changes {
                     files: vec![change(ChangeGroup::Unstaged, "a", ChangeKind::Modified, 1, 0)],
                     more: false,
                 })
@@ -404,7 +404,7 @@ fn comments_find_their_lines_whatever_comes_first() {
     let list = json!({ "files": [change(ChangeGroup::Unstaged, "a", ChangeKind::Modified, 1, 0)], "more": false });
     for against in [Against::Branch("main".to_owned()), Against::Commit] {
         files.compare_with(against, 6);
-        let ask = one_ask(&mut files, |call| matches!(call, Call::Changes(_)));
+        let ask = one_ask(&mut files, |call| matches!(call, Call::Changes(..)));
         answer(&mut files, &ask, Ok(list.clone()));
         let ask = one_ask(&mut files, |call| matches!(call, Call::Diff { .. }));
         let lines = json!([{ "kind": "same", "text": "eleven" }, { "kind": "added", "text": "new" }]);

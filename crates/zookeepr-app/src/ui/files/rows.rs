@@ -5,9 +5,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
-    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Pixels, Point, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::files::ChangeKind;
 use zookeepr_proto::model::LineCount;
@@ -15,13 +15,14 @@ use zookeepr_proto::text::hidden;
 
 use super::look;
 use crate::icons::Icon;
-use crate::ui::fonts::{mono_font, tabular_font};
+use crate::ui::fonts::{mono_font, tabular_font, ui_font};
 use crate::ui::icons::icon;
+use crate::ui::root::UiZoom;
 use crate::ui::tabs::{keep_focus, said_tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
-use crate::ui::theme::{self, Color, RowState};
+use crate::ui::theme::{self, Color, Hairlines as _, RowState};
 use crate::vm::a11y::{Name, activates};
-use crate::vm::files::changes;
+use crate::vm::files::{changes, tree};
 use crate::vm::metrics::ZoomStep;
 
 /// `name` as it can be shown: nothing in it hides or turns the text around it.
@@ -136,6 +137,53 @@ pub fn cursor(state: RowState, window: &Window) -> Option<Div> {
             .inset_0()
             .border(theme::hairline(window))
             .border_color(ink)
+    })
+}
+
+/// A file or folder of the worktree that is dragged out of the sidebar: a terminal takes its path.
+pub struct DraggedFile {
+    /// From the worktree's root.
+    pub path: String,
+}
+
+/// Its name beside the pointer.
+struct Ghost {
+    name: SharedString,
+    /// Where the row was pressed: GPUI draws this where the row would be.
+    pressed: Point<Pixels>,
+}
+
+impl Render for Ghost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let zoom = UiZoom::get(cx);
+        let label = div()
+            .flex_none()
+            .h(px(zoom.scaled(look::ROW)))
+            .px(px(look::CODE_PADDING))
+            .flex()
+            .items_center()
+            .relative()
+            .bg(theme::FILL_SELECTED)
+            .font(ui_font(400))
+            .text_size(px(zoom.scaled(look::ROW_TEXT)))
+            .text_color(theme::FG_STRONG)
+            .whitespace_nowrap()
+            .child(self.name.clone())
+            .hairlines(theme::Sides::ALL, theme::LINE_STRONG, window);
+        div()
+            .flex()
+            .pl(self.pressed.x + px(look::PADDING))
+            .pt(self.pressed.y + px(look::CODE_PADDING))
+            .child(label)
+    }
+}
+
+/// `row` can be dragged as the file or folder `path`.
+pub fn dragged(row: Stateful<Div>, path: &str) -> Stateful<Div> {
+    let file = DraggedFile { path: path.to_owned() };
+    row.on_drag(file, |file, pressed, _, cx| {
+        let name = plain(tree::name(&file.path));
+        cx.new(|_| Ghost { name, pressed })
     })
 }
 

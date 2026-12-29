@@ -229,6 +229,7 @@ impl Host {
             Action::RemoveProject { .. }
             | Action::RemoveServer { .. }
             | Action::RemoveDistro { .. }
+            | Action::SetUp { .. }
             | Action::RestartHere
             | Action::Leave
             | Action::StayOpen

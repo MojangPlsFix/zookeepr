@@ -20,7 +20,7 @@ use crate::ssh_errand::{Errand, errand, met, remember};
 use crate::vm::deploy;
 use crate::vm::server::{Destination, End, Server};
 use crate::vm::ssh_args::{self, OLDEST, SshVersion};
-use crate::vm::ssh_deploy::{Answer, Listener, Step, next, patience, percent};
+use crate::vm::ssh_deploy::{AGREED, Answer, Listener, Step, next, patience, percent};
 use crate::vm::ssh_end::{self, Local, Said, Stage};
 use crate::vm::ssh_windows::{self, System};
 use crate::vm::status::sanitize_msg;
@@ -74,8 +74,11 @@ pub struct Ssh {
     pub root: String,
     /// This app runs with a `ZOOKEEPR_HOME`: so does the core there, in `root`.
     pub isolated: bool,
-    /// See [`Run::known`].
+    /// The app was connected there before, and nobody has just asked for this connection: zookeepr that is gone from there
+    /// stays gone ([`End::Gone`]).
     pub known: bool,
+    /// The user agreed that zookeepr is put there.
+    pub agreed: bool,
 }
 
 impl Ssh {
@@ -91,6 +94,7 @@ impl Ssh {
             root: deploy::root(home),
             isolated: home.is_some(),
             known: false,
+            agreed: false,
         }
     }
 }
@@ -101,6 +105,15 @@ pub struct Bridge {
     pub stdout: ChildStdout,
     /// The build this app brings (`<ver>+<hash8>`).
     pub build: String,
+}
+
+/// What a connection tells while it comes about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// zookeepr is not there. Nothing happens before [`Session::answer_set_up`].
+    New,
+    /// So much of the program was sent, in percent.
+    Installing(u8),
 }
 
 /// One `ssh`, from its start to its end.
@@ -120,6 +133,8 @@ struct State {
     moved: Instant,
     /// [`Session::close`]: nobody waits for it any more.
     closed: bool,
+    /// The answer to [`Told::New`].
+    agreed: Option<bool>,
     /// Nothing moved for this long, so `ssh` was killed.
     quiet: Option<Duration>,
     /// The session's end is being told: no thread has to look after it any more.
@@ -193,6 +208,7 @@ impl Session {
                 stage: Stage::Connecting,
                 moved: Instant::now(),
                 closed: false,
+                agreed: None,
                 quiet: None,
                 over: false,
                 said: Said::default(),
@@ -243,16 +259,43 @@ impl Session {
         {
             let _ = child.kill();
         }
+        self.changed.notify_all();
+    }
+
+    /// The user's answer to [`Told::New`].
+    pub fn answer_set_up(&self, yes: bool) {
+        self.state().agreed = Some(yes);
+        self.changed.notify_all();
+    }
+
+    /// Whether zookeepr may be put where it is not: a yes of before, the user's now, or nobody is there to ask.
+    fn may_set_up(&self, ssh: &Ssh, told: &mut impl FnMut(Told)) -> Result<(), End> {
+        if ssh.agreed {
+            return Ok(());
+        }
+        if !ssh.asking {
+            return Err(if ssh.known { End::Gone } else { End::NotSetUp });
+        }
+        self.reached(Stage::Asking);
+        told(Told::New);
+        let waits = |state: &mut State| state.agreed.is_none() && !state.closed;
+        let state = self.changed.wait_while(self.state(), waits);
+        let agreed = state.unwrap_or_else(PoisonError::into_inner).agreed;
+        if agreed == Some(true) {
+            Ok(())
+        } else {
+            Err(End::NotSetUp)
+        }
     }
 
     /// Runs `ssh` (`program`, whose [`Command`] with its arguments `launch` makes) up to the protocol's first byte.
-    /// `installing` gets the percentage whenever it changes while the program is sent.
+    /// `told` hears what the user has to answer, and how much of the program is sent.
     pub fn connect(
         self: &Arc<Self>,
         ssh: &Ssh,
         program: &Path,
         launch: impl Fn(Vec<OsString>) -> Command,
-        mut installing: impl FnMut(u8),
+        mut told: impl FnMut(Told),
     ) -> Result<Bridge, End> {
         let version = version(program).map_err(End::Ssh)?;
         self.state().config = Some((Config::of(ssh, program, version), ssh.asking));
@@ -266,7 +309,7 @@ impl Session {
             let pipes = self
                 .start(launch(args.collect()), system, ssh.asking)
                 .map_err(|e| End::Ssh(format!("cannot start {}: {e}", program.display())))?;
-            match self.run(&errand, &id, pipes, &mut installing) {
+            match self.run(ssh, &errand, &id, pipes, &mut told) {
                 Ok((stdin, stdout)) => {
                     return Ok(Bridge {
                         stdin,
@@ -287,10 +330,11 @@ impl Session {
     /// Does `errand` over an `ssh` that was just started: its pipes, where the next byte each way is the protocol's.
     fn run(
         &self,
+        ssh: &Ssh,
         errand: &Errand,
         id: &str,
         (mut stdin, mut stdout): (ChildStdin, ChildStdout),
-        installing: &mut impl FnMut(u8),
+        told: &mut impl FnMut(Told),
     ) -> Result<(ChildStdin, ChildStdout), Over> {
         let len = errand.files.iter().map(|(_, len)| len).sum();
         // A write fails when the other side is gone; why it is gone, its output and its end tell.
@@ -315,9 +359,20 @@ impl Session {
                 }
             };
             match step {
+                Step::Ask => {
+                    if let Err(end) = self.may_set_up(ssh, told) {
+                        drop(stdin);
+                        self.end();
+                        return Err(Over::End(end));
+                    }
+                    self.reached(Stage::Installing);
+                    let _ = stdin.write_all(AGREED);
+                }
                 Step::Send => {
                     self.reached(Stage::Installing);
-                    let _ = self.send(&errand.files, len, &mut stdin, installing);
+                    let _ = self.send(&errand.files, len, &mut stdin, |percent| {
+                        told(Told::Installing(percent))
+                    });
                     self.reached(Stage::Checking);
                     sent = true;
                 }
@@ -439,7 +494,7 @@ impl Session {
         files: &[(PathBuf, u64)],
         len: u64,
         stdin: &mut ChildStdin,
-        installing: &mut impl FnMut(u8),
+        mut installing: impl FnMut(u8),
     ) -> io::Result<()> {
         let mut buf = vec![0; CHUNK];
         let (mut sent, mut told) = (0, 0);
@@ -700,6 +755,7 @@ mod tests {
             root: String::new(),
             isolated: false,
             known: false,
+            agreed: false,
         };
         let read = |text: &str| {
             std::fs::write(&file, text).unwrap();

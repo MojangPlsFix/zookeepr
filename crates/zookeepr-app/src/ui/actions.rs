@@ -132,6 +132,8 @@ const AFTER: &[ActionDef] = &[
     def("changes.spacing", "Hide spacing changes", Ctx::Global),
     def("file.show", "Open file", Ctx::List),
     def("file.code", "Show code or rendered", Ctx::Global),
+    def("change.seen", "Mark file as seen", Ctx::List),
+    def("change.fold", "Fold file", Ctx::List),
     def("changes.stage", "Stage file", Ctx::List),
     def("changes.unstage", "Unstage file", Ctx::List),
     def("changes.stage_part", "Stage change or selected lines", Ctx::Global),
@@ -206,7 +208,7 @@ fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
 }
 
 /// What a switch does now and what it does once it is chosen, by its action: a menu and the palette name the first.
-const SWITCHES: [(&str, &str, &str); 7] = [
+const SWITCHES: [(&str, &str, &str); 9] = [
     ("sidebar.toggle", "Show panel", "Hide panel"),
     ("files.toggle", "Show files and changes", "Hide files and changes"),
     (
@@ -216,6 +218,8 @@ const SWITCHES: [(&str, &str, &str); 7] = [
     ),
     ("changes.spacing", "Hide spacing changes", "Show spacing changes"),
     ("file.code", "Show code", "Show rendered"),
+    ("change.seen", "Mark file as seen", "Mark file as not seen"),
+    ("change.fold", "Fold file", "Unfold file"),
     ("tab.pin", "Pin tab", "Unpin tab"),
     ("comment.done", "Mark comment done", "Mark comment not done"),
 ];

@@ -511,6 +511,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         problems: &[],
         broken: None,
         servers: &[],
+        pc: Some(&[None, None]),
         distros: &["wsl:Arch".to_owned()],
         offered: &["wsl:Debian".to_owned()],
         actions: &titles,
