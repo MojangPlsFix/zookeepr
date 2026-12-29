@@ -89,7 +89,7 @@ AC-GIT-02 partial  # [3] Nothing checks that no index.lock was created during th
 AC-PERSIST-24 partial  # [3] No shown test asserts that only the app writes envs/native.json, i.e. that a daemon or CLI run without the app never creates or changes it.
 AC-PKG-20 partial  # [3] The `--background` launch is checked only through the app's self-reported state, not at OS level by xdotool under Xvfb, by its StatusNotifierItem appearing on a mock watcher, or by EnumWindows on Windows.
 AC-PROJ-22 partial  # [3] No integration test shows that creating worktrees through zookeepr, plus one with plain git, then refreshing, leaves every group null and the project's groups empty; only the model's listing sync is asserted.
-AC-PROJ-23 partial  # [3] No shown integration test asserts that the rename reply keeps branch feat/login, that `git worktree list` is unchanged, or that `worktree rename … --icon md-owl` exits 2.
+AC-PROJ-23 partial  # [3] No shown integration test asserts that the rename reply keeps branch feat/login or that `git worktree list` is unchanged.
 AC-PROTO-44 partial  # [3] No shown test checks group.list for nesting (the files show no such method being called), and extra-param tolerance on other methods is shown end to end only for worktree.rename.
 AC-SHELL-05 partial  # [3] No shown test asserts that the product terminal's cwd event is C:\Windows for a real cmd session through the bundled ConPTY on Windows; only the raw OSC 9;9 mark is checked, and OSC-to-event conversion is tested separately with synthetic input.
 AC-UPG-10 partial  # [3] No shown test asserts that records are `lost` after `core restart` without `--if-idle`; holder-backed tests assert they stay `running`, so this clause appears out of date and the criterion should be reconciled.

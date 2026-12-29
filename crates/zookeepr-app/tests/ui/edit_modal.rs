@@ -235,9 +235,9 @@ fn ac_modal_22_23_24_validation_shows_one_line_and_sends_nothing() {
 }
 
 #[test]
-fn ac_modal_20_21_rename_worktree_and_edit_group() {
+fn ac_modal_20_21_edit_worktree_and_edit_group() {
     case(
-        "ac_modal_20_21_rename_worktree_and_edit_group",
+        "ac_modal_20_21_edit_worktree_and_edit_group",
         Some("AC-MODAL-20"),
         "c3-edit-worktree",
         "unit, probe",
@@ -245,12 +245,11 @@ fn ac_modal_20_21_rename_worktree_and_edit_group() {
             let mut app = c3_app(Backend::NoGpu, "ac-modal-20");
             open(&mut app, "worktree.rename", RowKey::Worktree(W_LOGIN.into()));
             let e = edit(&app).expect("open");
-            assert_eq!((e.title(), e.initial_name()), ("Rename worktree", "Login rework"));
+            assert_eq!((e.title(), e.initial_name()), ("Edit worktree", "Login rework"));
             let shot = app.driver.capture();
             assert!(shot.has_id("modal.info"));
             shot.assert_absent("modal.name.icon");
-            shot.assert_absent("modal.icons");
-            shot.assert_absent("modal.colors");
+            assert!(shot.has_id("modal.icons") && shot.has_id("modal.colors"));
             // The alias is selected: typing replaces it.
             app.driver.type_text("Login").keys("enter");
             assert_eq!(
@@ -380,7 +379,7 @@ fn ac_modal_20_c3_edit_worktree_scenario() {
         "unit",
         || {
             let e = scenario_modal("c3-edit-worktree");
-            assert_eq!((e.title(), e.initial_name()), ("Rename worktree", "Login rework"));
+            assert_eq!((e.title(), e.initial_name()), ("Edit worktree", "Login rework"));
             assert_eq!(e.info(), Some(&Info::Branch("feat/login".into())));
         },
     );

@@ -30,9 +30,6 @@ impl TabRequests for Sent {
     fn update_order(&mut self, id: &str, order: usize) {
         self.0.push((id.into(), format!("order={order}")));
     }
-    fn update_title(&mut self, id: &str, title: &str) {
-        self.0.push((id.into(), format!("title={title}")));
-    }
 }
 
 fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
@@ -45,6 +42,7 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         status: None,
         msg: None,
         pinned: false,
+        style: Style::default(),
     }
 }
 
@@ -135,7 +133,6 @@ fn metrics_icons_and_copy_equal_ui_spec() {
         ("caption_minimize", CAPTION_NAMES[0]),
         ("caption_maximize", CAPTION_NAMES[1]),
         ("caption_close", CAPTION_NAMES[2]),
-        ("palette_rename_tab_path", RENAME_TAB_PATH),
     ] {
         assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
     }
@@ -617,27 +614,7 @@ fn pending_tabs_follow_their_requests() {
 }
 
 #[test]
-fn ac_tabs_23_rename_sends_one_title_update() {
-    let mut s = TabStrip::new(c3());
-    let mut sent = Sent::default();
-    let prompt = s.rename_prompt("t_zsh").expect("tab");
-    assert_eq!(
-        prompt,
-        RenamePrompt {
-            id: "t_zsh".into(),
-            path: "Rename tab ›",
-            query: "zsh".into(),
-        }
-    );
-    assert_eq!(s.rename_prompt("t_gone"), None);
-    assert!(!s.rename("t_zsh", "   ", &mut sent), "an empty name sends nothing");
-    assert!(!s.rename("t_zsh", "⠋", &mut sent));
-    assert!(!s.rename("t_gone", "x", &mut sent));
-    assert!(sent.0.is_empty());
-    assert!(s.rename("t_zsh", "  build\n", &mut sent));
-    assert_eq!(sent.0, [("t_zsh".to_string(), "title=build".to_string())]);
-    assert_eq!(s.tabs()[1].title, "build");
-    assert_eq!(s.rename_prompt("t_zsh").map(|p| p.query), Some("build".into()));
+fn ac_tabs_23_the_users_name_beats_the_programs() {
     // A restart reads `title_user` back, which beats any OSC title.
     let mut zsh = tab("t_zsh", Harness::Shell, "zsh");
     zsh.user_title = Some("build".into());

@@ -447,7 +447,7 @@ mod tests {
         assert_eq!(local.ranges, [4..12, 16..17], "`login-fi` and `x`");
         let firefox = row(&p, "branch:fix/login-firefox");
         assert_eq!(
-            (firefox.group, firefox.lead, firefox.mono.clone()),
+            (firefox.group, firefox.lead.clone(), firefox.mono.clone()),
             (Group::Local, Lead::Icon(Icon::Branch), vec![0..17])
         );
         assert_eq!(firefox.end.as_deref(), Some(OPEN_WORKTREE));

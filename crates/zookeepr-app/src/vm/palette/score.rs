@@ -1,5 +1,6 @@
 //! The palette scorer (M1.U19, R4): a title that starts with the query, then the query as a run at a word start,
-//! then anywhere in the title, then as a scattered subsequence. Inside the first three tiers every match ties and
+//! then anywhere in the title, then as a run in the words it is not drawn with ([`PaletteItem::keywords`]), then as a
+//! scattered subsequence. Inside the first three tiers every match ties and
 //! the row order decides (so `work` lists `New worktree…`, `Next worktree`, `Previous worktree` in that order);
 //! subsequence matches prefer word starts and short gaps. [`rank`] sorts rows by kind first, fixed rows first.
 
@@ -13,6 +14,7 @@ use super::row::{Group, PaletteItem, Span};
 const TIER_PREFIX: u32 = 3000;
 const TIER_WORD: u32 = 2000;
 const TIER_SUBSTRING: u32 = 1000;
+const TIER_KEYWORDS: u32 = 999;
 const SCATTER_BASE: u32 = 500;
 const SCATTER_WORD_BONUS: u32 = 20;
 
@@ -149,7 +151,7 @@ fn fits(rest: &str, chars: &[(usize, char, bool)], index: usize) -> bool {
 }
 
 /// A ranked row: index into the items plus its highlights.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ranked {
     pub index: usize,
     /// Matched spans of the title (R4).
@@ -160,15 +162,24 @@ pub struct Ranked {
     pub second: Vec<Span>,
 }
 
-/// The better of the title's and the detail's match.
+/// The better of the title's and the detail's match, or that of the keywords, which marks nothing.
 pub(super) fn match_item(query: &str, item: &PaletteItem) -> Option<(u32, Ranked)> {
+    if query.is_empty() {
+        return Some((0, Ranked::default()));
+    }
     let title = fuzzy_match(query, &item.title);
     let detail = item.detail.as_deref().and_then(|d| fuzzy_match(query, d));
     let (score, ranges, detail) = match (title, detail) {
         (Some(t), Some(d)) if d.score > t.score => (d.score, Vec::new(), d.ranges),
         (Some(t), _) => (t.score, t.ranges, Vec::new()),
         (None, Some(d)) => (d.score, Vec::new(), d.ranges),
-        (None, None) => return None,
+        (None, None) => (0, Vec::new(), Vec::new()),
+    };
+    let named = |k: &str| run_match(query, k).is_some();
+    let (score, ranges, detail) = match item.keywords.as_deref() {
+        Some(k) if score < TIER_KEYWORDS && named(k) => (TIER_KEYWORDS, Vec::new(), Vec::new()),
+        _ if score == 0 => return None,
+        _ => (score, ranges, detail),
     };
     Some((
         score,
@@ -188,15 +199,7 @@ pub fn rank(query: &str, items: &[PaletteItem]) -> Vec<Ranked> {
         .enumerate()
         .filter_map(|(index, item)| {
             let (score, ranked) = if item.fixed {
-                (
-                    u32::MAX,
-                    Ranked {
-                        index: 0,
-                        ranges: Vec::new(),
-                        detail: Vec::new(),
-                        second: Vec::new(),
-                    },
-                )
+                (u32::MAX, Ranked::default())
             } else {
                 match_item(query, item)?
             };
@@ -232,7 +235,7 @@ mod tests {
     #[test]
     fn tiers_rank_prefix_word_substring_scatter() {
         let list = [
-            "Rename worktree…",
+            "Edit worktree…",
             "Network",
             "Worktree next",
             "New worktree…",
@@ -242,7 +245,7 @@ mod tests {
         // Prefix beats word start beats inside-word; ties keep list order; non-matches drop out.
         assert_eq!(
             titles("work", &list),
-            ["Worktree next", "Rename worktree…", "New worktree…", "Network"]
+            ["Worktree next", "Edit worktree…", "New worktree…", "Network"]
         );
         assert_eq!(titles("WORK", &list), titles("work", &list));
         assert_eq!(titles("", &list), list);
@@ -257,6 +260,29 @@ mod tests {
             titles("nw", &["Next worktree", "New worktree…", "Unaware"]),
             ["New worktree…", "Next worktree", "Unaware"]
         );
+    }
+
+    /// `rename` finds what says `Edit …` now, below the titles that hold the query and above scattered letters.
+    #[test]
+    fn a_row_is_found_by_its_other_name() {
+        let edit = PaletteItem::new("tab.rename", "Edit tab…").keywords("Rename tab");
+        let list = [
+            PaletteItem::new("a", "Reveal new name"),
+            edit,
+            PaletteItem::new("b", "Rename file"),
+        ];
+        let found = |query: &str| {
+            let ranked = rank(query, &list);
+            ranked
+                .into_iter()
+                .map(|r| (r.index, !r.ranges.is_empty()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found("rename"), [(2, true), (1, false), (0, true)]);
+        assert_eq!(found("rename t"), [(1, false)]);
+        assert_eq!(found("edit"), [(1, true)]);
+        assert_eq!(found("rnt"), [], "the other name is not matched by scattered letters");
+        assert_eq!(found("").len(), 3);
     }
 
     #[test]

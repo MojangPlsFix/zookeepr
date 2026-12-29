@@ -251,7 +251,7 @@ pub fn unsupported_note(why: &str) -> String {
     format!("\x1b[38;2;138;138;138m{why}: the agent was not resumed\x1b[39m\r\n")
 }
 
-/// `terminal.update` [`TerminalUpdate`] → `{}`: moves, renames and/or pins a tab; all persist.
+/// `terminal.update` [`TerminalUpdate`] → `{}`: moves, renames, pins and/or styles a tab; all persist.
 pub const TERMINAL_UPDATE: &str = "terminal.update";
 /// The `welcome.features` entry of a daemon that takes [`TerminalUpdate::pinned`]; an older one would leave it out in silence.
 pub const TERMINAL_PIN: &str = "terminal.pin";
@@ -276,6 +276,11 @@ pub struct TerminalUpdate {
     pub seen: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned: Option<bool>,
+    /// The tab's own icon and colour, as [`crate::workspace::WorktreeRename`] has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// The command a shell ran last, by the marks of the shell integration (OSC 133).

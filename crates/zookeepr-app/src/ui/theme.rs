@@ -357,11 +357,11 @@ pub const SWATCHES: [(&str, u32); 8] = [
 /// Material Design glyphs by their name without the `md-` prefix.
 pub const CURATED_ICONS: [(&str, char); 48] = CURATED;
 
-/// The glyph an environment has no use for.
+/// The glyph that says "no icon" for a project or group.
 const FOLDER: char = '\u{f0256}';
 
-/// The same for an environment: its own icon (`default`) first, and no folder.
-pub const ENV_ICONS: [(&str, char); 48] = {
+/// The same for an environment, a tab or a worktree: how it looks by itself (`default`) first, and no folder.
+pub const ICONS_WITH_DEFAULT: [(&str, char); 48] = {
     let mut icons = [("default", '\0'); 48];
     let (mut from, mut to) = (0, 1);
     while from < CURATED.len() {

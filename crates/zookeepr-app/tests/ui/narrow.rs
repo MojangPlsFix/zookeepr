@@ -362,6 +362,17 @@ fn ac_modal_41_the_edit_modals_colors_fit_the_narrowest_window() {
     );
 }
 
+#[test]
+fn ac_modal_45_the_edit_modal_of_a_tab_fits_the_narrowest_window() {
+    case(
+        "ac_modal_45_the_edit_modal_of_a_tab_fits_the_narrowest_window",
+        Some("AC-MODAL-45"),
+        "s-edit-tab",
+        "layout",
+        || assert_fits("s-edit-tab", "modal"),
+    );
+}
+
 /// In the lowest window the rows of the Edit modal scroll between the title and the buttons, and the row with the focus is
 /// in view.
 #[test]

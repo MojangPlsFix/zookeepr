@@ -376,7 +376,11 @@ const OVERLAYS: [Over; 15] = [
     ("the palette", |repo| run(repo, "palette.open"), query),
     ("Search everything", |repo| run(repo, "session.goto"), query),
     ("New worktree", |repo| run(repo, "worktree.create"), query),
-    ("Rename tab", |repo| run(repo, "tab.rename"), query),
+    (
+        "Edit tab",
+        |repo| run(repo, "tab.rename"),
+        |r, _| is_open(r.edit_modal().is_some()),
+    ),
     ("Add project", |repo| run(repo, "project.add"), query),
     (
         "Add server",
@@ -548,7 +552,7 @@ fn a_click_on_a_notification_shows_its_tab_over_what_is_open() {
 #[test]
 fn what_he_wrote_over_a_tab_that_goes_reaches_no_terminal() {
     let (mut repo, tabs) = tabs();
-    run(&mut repo, "tab.rename");
+    run(&mut repo, "project.add");
     repo.app.driver.type_text("abc");
     repo.home.cli(&["terminal", "close", &tabs.here, "--force"], &[]);
     gone(&mut repo, &tabs);

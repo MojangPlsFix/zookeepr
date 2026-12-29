@@ -17,7 +17,8 @@ use gpui::{
 
 use crate::ui::files::ahead_behind;
 use crate::ui::fonts::mono_font;
-use crate::ui::icons::{glyph, icon};
+use crate::ui::icons::icon;
+use crate::ui::own_icon::tab_icon;
 use crate::ui::pick_list::{self, GAP, ICON, PADDING_X, ROW_HEIGHT, SMALL_TEXT, TEXT};
 use crate::ui::tabs::text_width;
 use crate::ui::test_ids::ui_id;
@@ -274,9 +275,9 @@ impl MenuView {
                 .child(end);
             ui_id(end, format!("menu.row.end:{}", item.id))
         });
-        let lead = match item.lead {
-            Lead::Icon(asset) => Some(icon(asset, ICON, theme::MUTED).into_any_element()),
-            Lead::Glyph(c) => Some(glyph(c, ICON, theme::MUTED).into_any_element()),
+        let lead = match &item.lead {
+            Lead::Icon(asset) => Some(icon(*asset, ICON, theme::MUTED).into_any_element()),
+            Lead::Own(asset, style) => Some(tab_icon(*asset, style, theme::MUTED).into_any_element()),
             Lead::Blank => Some(div().flex_none().size(px(ICON)).into_any_element()),
             Lead::None | Lead::Status(_) | Lead::Found { .. } => None,
         };

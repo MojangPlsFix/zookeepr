@@ -178,7 +178,7 @@ impl RootView {
             TAB_CLOSED => self.list_closed(),
             TAB_NEXT => self.cycle_tab(true, window, cx),
             TAB_PREV => self.cycle_tab(false, window, cx),
-            TAB_RENAME => self.open_rename(window, cx),
+            TAB_RENAME => self.edit_tab(window, cx),
             TAB_MOVE_LEFT => self.move_tab(Move::Left, cx),
             TAB_MOVE_RIGHT => self.move_tab(Move::Right, cx),
             id if file_actions::is_file(id) => self.run_file(id, window, cx),

@@ -86,7 +86,7 @@ const AFTER: &[ActionDef] = &[
     def("tab.prev", "Previous tab", Ctx::Global),
     def("nav.back", "Go back", Ctx::Global),
     def("nav.forward", "Go forward", Ctx::Global),
-    def("tab.rename", "Rename tab…", Ctx::Palette),
+    def("tab.rename", "Edit tab…", Ctx::Terminal),
     def("tab.copy_path", "Copy path of tab", Ctx::Terminal),
     def("tab.pin", "Pin tab", Ctx::Terminal),
     def("tab.move_left", "Move tab left", Ctx::Terminal),
@@ -94,7 +94,7 @@ const AFTER: &[ActionDef] = &[
     def("worktree.create", "New worktree…", Ctx::Palette),
     def("worktree.next", "Next worktree", Ctx::Global),
     def("worktree.prev", "Previous worktree", Ctx::Global),
-    def("worktree.rename", "Rename worktree…", Ctx::List),
+    def("worktree.rename", "Edit worktree…", Ctx::List),
     def("worktree.move", "Move worktree to group…", Ctx::Palette),
     def("worktree.remove", "Remove worktree…", Ctx::List),
     def(
@@ -216,7 +216,12 @@ pub fn ids() -> impl Iterator<Item = &'static str> {
 }
 
 fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
-    PaletteItem::new(action.id, action.title).chord(keymap.chord_for(action.id))
+    let item = PaletteItem::new(action.id, action.title).chord(keymap.chord_for(action.id));
+    // What edits a name is looked for by that word too.
+    match action.id.strip_suffix(".rename") {
+        Some(thing) => item.keywords(format!("Rename {thing}")),
+        None => item,
+    }
 }
 
 /// What a switch does now and what it does once it is chosen, by its action: a menu and the palette name the first.
@@ -381,7 +386,7 @@ mod tests {
         }
         for (title, method) in [
             ("New worktree…", "worktree.create"),
-            ("Rename worktree…", "worktree.rename"),
+            ("Edit worktree…", "worktree.rename"),
             ("Move worktree to group…", "worktree.move"),
             ("Remove worktree…", "worktree.remove"),
             ("Add project…", "project.add"),

@@ -1,0 +1,39 @@
+# docs/ui/FIXTURES.md `s-own-icons`: c3-main with icons of the user's on two worktrees, an agent's tab and a terminal's,
+# and a colour without an icon on a project.
+id = "s-own-icons"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+table = "worktree"
+id = "w_ui_mockups"
+fields = { icon = "rocket", color = "teal" }
+
+[[delta]]
+op = "set"
+table = "worktree"
+id = "w_fix_pty"
+fields = { icon = "penguin", color = "iris" }
+
+[[delta]]
+op = "set"
+table = "tab"
+id = "t_update_ui_plan"
+fields = { icon = "palette", color = "rose", pinned = true }
+
+[[delta]]
+op = "set"
+table = "tab"
+id = "t_zsh"
+fields = { icon = "code", color = "clay", pinned = true }
+
+# A colour alone tints the folder.
+[[delta]]
+op = "set"
+table = "project"
+id = "p_dotfiles"
+fields = { color = "sand" }

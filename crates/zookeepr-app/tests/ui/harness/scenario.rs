@@ -69,20 +69,25 @@ pub struct FixtureStep {
     pub hover: Option<[u16; 2]>,
     #[serde(default)]
     pub dispatch: Option<String>,
-    /// The fixture id (`p_*`, `w_*`, `g_*`) a `dispatch` acts on.
+    /// The fixture id (`p_*`, `w_*`, `g_*`) a `dispatch` acts on, or the tab (`t_*`) the Edit modal opens on.
     #[serde(default)]
     pub target: Option<String>,
 }
 
 /// `dispatch` of app action `id` on the root, on the core's row for fixture id `target` of `base`.
 fn dispatch(driver: &mut Driver, id: &str, target: Option<&str>, base: Option<&str>) {
-    use zookeepr_app::{ui::root::RootView, vm::tree::RowKey};
+    use zookeepr_app::{
+        ui::root::{Editable, RootView},
+        vm::tree::RowKey,
+    };
     let root = driver
         .cx
         .update_window(driver.window, |view, _, _| view.downcast::<RootView>())
         .expect("window open")
         .unwrap_or_else(|_| panic!("dispatch {id}: the scene's root is not a RootView"));
-    let key = target.map(|target| {
+    let tab = target.filter(|target| target.starts_with("t_")).zip(base);
+    let tab = tab.map(|(target, base)| Editable::Tab(super::fake_core::real_id(base, target)));
+    let key = target.filter(|_| tab.is_none()).map(|target| {
         let base = base.unwrap_or_else(|| panic!("dispatch {id} target {target}: no data base"));
         let real = super::fake_core::real_id(base, target);
         match (target.split_once('_').map(|(kind, _)| kind), real.split_once('/')) {
@@ -97,9 +102,10 @@ fn dispatch(driver: &mut Driver, id: &str, target: Option<&str>, base: Option<&s
     let ran = driver
         .cx
         .update_window(driver.window, |_, window, cx| {
-            root.update(cx, |root, cx| match &key {
-                Some(key) => root.open_edit(id, key, window, cx),
-                None => root.run_action(id, window, cx),
+            root.update(cx, |root, cx| match (&tab, &key) {
+                (Some(tab), _) => root.edit_thing(tab, window, cx),
+                (None, Some(key)) => root.open_edit(id, key, window, cx),
+                (None, None) => root.run_action(id, window, cx),
             })
         })
         .expect("window open");

@@ -232,6 +232,7 @@ fn project(id: &str, name: &str, env: EnvId) -> ProjectView {
 fn worktree(id: &str, project: &str, name: &str, branch: &str, main: bool) -> Worktree {
     Worktree {
         hidden: false,
+        style: Default::default(),
         id: id.parse().expect("worktree id"),
         project: project.parse().expect("project id"),
         env: EnvId::Wsl("Ubuntu".into()),

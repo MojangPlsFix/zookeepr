@@ -46,7 +46,7 @@ use crate::{
         keymap::{self, Focus, Keymap, Route},
         metrics::ZoomStep,
         status::TreeStatus,
-        tree::{Folder, IconDraw, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow, icon_draw, tint},
+        tree::{Folder, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow},
     },
 };
 use zookeepr_proto::model::{ProjectView, Worktree};
@@ -74,8 +74,6 @@ const ICON_SMALL: f32 = 12.0;
 /// `metrics.icon_box` and `metrics.tree.project_icon_margin`.
 const ICON_BOX: f32 = 14.0;
 const ICON_MARGIN: f32 = 8.0;
-/// `limits.custom_icon_px`: an image icon, untinted (AC-TREE-09).
-const CUSTOM_ICON: f32 = 16.0;
 /// `metrics.tree.branch_margin`, `metrics.tree.counters_padding`.
 const BRANCH_MARGIN: f32 = 8.0;
 const COUNTERS_PADDING: f32 = 8.0;

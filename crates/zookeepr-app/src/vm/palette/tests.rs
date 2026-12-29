@@ -223,8 +223,6 @@ fn completions_follow_the_text() {
     p.complete("/home/u/s", &["/home/u/src".into()]);
     assert_eq!(keys(&p), ["path:/home/u/src"]);
     assert_eq!(p.selected_index(), None);
-    let rename = Palette::text(Step::RenameTab("t".into()), "x");
-    assert_eq!(rename.completion_prefix(), None);
     let mut commands = Palette::open(Mode::Commands, items(&["a"]));
     commands.set_query("a");
     assert_eq!(commands.completion_prefix(), None);
@@ -241,19 +239,6 @@ fn a_refusal_shows_until_the_text_changes() {
     assert_eq!(p.error(), Some("No such folder"), "same text keeps it");
     p.set_query("/nop");
     assert_eq!(p.error(), None);
-}
-
-#[test]
-fn rename_step() {
-    let mut p = Palette::text(Step::RenameTab("t_zsh".into()), "zsh");
-    assert_eq!(p.query(), "zsh");
-    assert_eq!(p.mode().path().as_deref(), Some("Rename tab ›"));
-    assert!(p.results().is_empty());
-    assert_eq!(p.handle(PaletteKey::Down), Outcome::Stay);
-    assert_eq!(p.handle(PaletteKey::Enter), Outcome::Submit("zsh".into()));
-    p.set_query("");
-    assert_eq!(p.handle(PaletteKey::Enter), Outcome::Stay);
-    assert_eq!(p.handle(PaletteKey::Escape), Outcome::Close);
 }
 
 fn source(project: &str, base: &str, branches: &[&str]) -> Source {
@@ -326,7 +311,6 @@ fn placeholders_and_paths() {
     assert_eq!(Mode::Commands.placeholder(), COMMAND_PLACEHOLDER);
     assert_eq!(Mode::Search.placeholder(), "Search everything");
     assert_eq!(Mode::MoveToGroup.placeholder(), MOVE_GROUP_PLACEHOLDER);
-    assert_eq!(Mode::Text(Step::RenameTab("t".into())).placeholder(), "");
     assert_eq!(Mode::Commands.path(), None);
 }
 
@@ -334,11 +318,11 @@ fn placeholders_and_paths() {
 /// typed; then the better match wins, and of two alike the one used last.
 #[test]
 fn what_was_used_last_is_on_top_until_something_is_typed() {
-    let mut rows = items(&["Zoom in", "Zoom out", "Rename tab…", "Close tab"]);
+    let mut rows = items(&["Zoom in", "Zoom out", "Edit tab…", "Close tab"]);
     rows.push(PaletteItem::new("wt:w_1", "zoom-fix").group(Group::Worktrees));
-    let used = ["wt:w_1", "gone", "Rename tab…", "Zoom out"].map(str::to_owned);
+    let used = ["wt:w_1", "gone", "Edit tab…", "Zoom out"].map(str::to_owned);
     let mut p = Palette::open(Mode::Commands, rows).last_used(&used);
-    assert_eq!(keys(&p), ["wt:w_1", "Rename tab…", "Zoom out", "Zoom in", "Close tab"]);
+    assert_eq!(keys(&p), ["wt:w_1", "Edit tab…", "Zoom out", "Zoom in", "Close tab"]);
     assert_eq!(p.selected().map(|item| item.id.as_ref()), Some("wt:w_1"));
     let groups = |p: &Palette| p.results().iter().map(|r| p.items()[r.index].group).collect::<Vec<_>>();
     let (last, action) = (Group::LastUsed, Group::Actions);
@@ -348,9 +332,9 @@ fn what_was_used_last_is_on_top_until_something_is_typed() {
     p.set_query("zoom");
     assert_eq!(keys(&p), ["Zoom out", "Zoom in", "wt:w_1"], "each among its kind");
     p.set_query("tab");
-    assert_eq!(keys(&p), ["Rename tab…", "Close tab"]);
+    assert_eq!(keys(&p), ["Edit tab…", "Close tab"]);
     p.set_query("");
-    assert_eq!(keys(&p)[..3], ["wt:w_1", "Rename tab…", "Zoom out"]);
+    assert_eq!(keys(&p)[..3], ["wt:w_1", "Edit tab…", "Zoom out"]);
 
     let unused = Palette::open(Mode::Commands, items(&["a", "b"])).last_used(&[]);
     assert!(!unused.headings(), "no heading over nothing");

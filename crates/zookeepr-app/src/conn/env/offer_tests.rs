@@ -8,6 +8,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::TERMINAL_JOBS;
 use zookeepr_proto::notes::CHANGES_NOTES;
 use zookeepr_proto::since::WHEEL;
+use zookeepr_proto::workspace::OWN_STYLES;
 
 use super::*;
 
@@ -36,12 +37,13 @@ fn refused(id: u64, code: ErrorCode, why: &str) -> Item {
 fn the_sidebar_comments_and_closed_tabs_are_there_where_the_core_has_them() {
     let offered = |features: &[&str]| {
         let (c, _rx, _) = core("native", Some(1000), features);
-        [c.shows_files(), c.has_comments(), c.keeps_closed()]
+        [c.shows_files(), c.has_comments(), c.keeps_closed(), c.keeps_styles()]
     };
-    assert_eq!(offered(&[]), [false; 3]);
-    assert_eq!(offered(&[FILES_LIST]), [true, false, false]);
-    assert_eq!(offered(&[CHANGES_NOTES]), [false, true, false]);
-    assert_eq!(offered(&[TERMINAL_CLOSED]), [false, false, true]);
+    assert_eq!(offered(&[]), [false; 4]);
+    assert_eq!(offered(&[FILES_LIST]), [true, false, false, false]);
+    assert_eq!(offered(&[CHANGES_NOTES]), [false, true, false, false]);
+    assert_eq!(offered(&[TERMINAL_CLOSED]), [false, false, true, false]);
+    assert_eq!(offered(&[OWN_STYLES]), [false, false, false, true]);
 }
 
 #[test]

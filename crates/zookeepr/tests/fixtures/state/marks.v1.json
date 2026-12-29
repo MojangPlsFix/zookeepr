@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "worktrees": [
+    {
+      "path": "/home/u/src/app.worktrees/login",
+      "icon": {
+        "nf": "U+F14DF"
+      },
+      "color": "teal"
+    }
+  ],
+  "terminals": [
+    {
+      "id": "t_00000001",
+      "icon": {
+        "image": "/home/u/icons/f.svg"
+      },
+      "pinned": true
+    },
+    {
+      "id": "t_0000000c",
+      "color": "#aabbcc"
+    }
+  ]
+}

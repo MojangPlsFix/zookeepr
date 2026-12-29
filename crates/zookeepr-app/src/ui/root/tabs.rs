@@ -122,6 +122,7 @@ impl RootView {
                     status,
                     msg,
                     pinned: t.pinned,
+                    style: t.style.clone(),
                 }
             })
             .collect();
@@ -136,6 +137,7 @@ impl RootView {
                 status: None,
                 msg: None,
                 pinned: false,
+                style: Default::default(),
             };
             input.tabs.insert(at.map_or(input.tabs.len(), |at| at + 1), tab);
         }

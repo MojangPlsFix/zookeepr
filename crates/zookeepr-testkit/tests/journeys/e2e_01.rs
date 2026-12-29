@@ -95,7 +95,7 @@ zk_journey! {
             let native = dir.join("envs").join("native.json");
             let text = std::fs::read_to_string(&native).must("envs/native.json after one app start");
             let doc: Value = serde_json::from_str(&text).must("envs/native.json");
-            assert_eq!((&doc["version"], &doc["env"]), (&json!(1), &json!("native")), "{doc}");
+            assert_eq!((&doc["version"], &doc["env"]), (&json!(2), &json!("native")), "{doc}");
             let bridges = app.bridges();
             let [(env, pid)] = bridges.as_slice() else { panic!("one bridge: {bridges:?}") };
             assert_eq!((env.as_str(), *pid != app.pid()), ("native", true));

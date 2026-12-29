@@ -151,7 +151,8 @@ fn every_app_state_file_is_written_back_whole() {
             | StateFile::Setup
             | StateFile::Holder
             | StateFile::Notes
-            | StateFile::Tabs => continue,
+            | StateFile::Tabs
+            | StateFile::Marks => continue,
         };
         let old = fixture(file, file.version());
         assert_eq!(
@@ -160,6 +161,15 @@ fn every_app_state_file_is_written_back_whole() {
             "{file:?}"
         );
     }
+    let json = |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).expect("JSON");
+    let alpha_7 = fixture(StateFile::EnvSnapshot, 1);
+    let mut now = json(&alpha_7);
+    now["version"] = 2.into();
+    assert_eq!(
+        json(&next_write::<EnvSnapshot>("native.json", &alpha_7)),
+        now,
+        "before worktrees and tabs had icons"
+    );
 }
 
 /// A document at version 2, whose ladder renames version 1's `name`.
@@ -253,7 +263,7 @@ fn a_newer_file_is_left_as_it_is() {
 /// AC-PERSIST-30: a snapshot holding an enum value of a newer build is left as it is.
 #[test]
 fn a_snapshot_with_an_unknown_value_is_left_as_it_is() {
-    let current = String::from_utf8(fixture(StateFile::EnvSnapshot, 1)).expect("utf-8");
+    let current = String::from_utf8(fixture(StateFile::EnvSnapshot, 2)).expect("utf-8");
     for (from, to) in [
         ("\"persistence\": \"durable\"", "\"persistence\": \"remote\""),
         ("\"kind\": \"git\"", "\"kind\": \"jj\""),

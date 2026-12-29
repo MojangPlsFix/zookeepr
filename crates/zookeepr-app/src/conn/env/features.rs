@@ -12,6 +12,7 @@ use zookeepr_proto::terminal::{
     TERMINAL_CLEAR, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE, TERMINAL_PIN, TERMINAL_PUT_FILE, TERMINAL_PUT_PART,
     TERMINAL_UPDATE, TerminalFilesPut,
 };
+use zookeepr_proto::workspace::OWN_STYLES;
 
 use super::{EnvConn, Pending, Update, params};
 use crate::vm::files::ask::{Ask, older_core};
@@ -134,6 +135,11 @@ impl EnvConn {
             json!({ "id": terminal, "seen": true }),
             Pending::Fire(TERMINAL_UPDATE),
         )
+    }
+
+    /// Whether the core keeps the icon and colour of a worktree or tab: an older one would drop them in silence.
+    pub fn keeps_styles(&self) -> bool {
+        self.has_feature(OWN_STYLES)
     }
 
     /// Whether the core keeps pins: an older one would drop the wish in silence.

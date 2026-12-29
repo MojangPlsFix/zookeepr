@@ -240,10 +240,10 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M2
 
 #### AC-PROJ-23 · Worktree alias keeps git info
-- **Statement:** `worktree rename app/feat-login "Login rework"` returns `{name:"Login rework", branch:"feat/login", path:"…/app.worktrees/feat-login"}`. The directory name and `git worktree list` are unchanged. `worktree rename app/feat-login ""` restores `name:"feat-login"` (R3). `worktree rename app/feat-login X --icon md-owl` exits 2, because worktrees take no icon or colour.
+- **Statement:** `worktree rename app/feat-login "Login rework"` returns `{name:"Login rework", branch:"feat/login", path:"…/app.worktrees/feat-login"}`. The directory name and `git worktree list` are unchanged. `worktree rename app/feat-login ""` restores `name:"feat-login"` (R3).
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/project_metadata.rs::worktree_alias_keeps_its_path` (partly: see ci/test-pointer-allow.txt)
-- **Source:** D31 (alias on worktrees; icons only for projects and groups)
+- **Source:** D31 (alias on worktrees)
 - **Milestone:** M2
 
 #### AC-PROJ-24 · Metadata is never written to git
@@ -434,6 +434,13 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Verify:** e2e; interact; unit
 - **Test:** `crates/zookeepr/tests/closed_tabs.rs::a_removed_project_comes_back_with_its_tabs`; `crates/zookeepr-app/tests/ui/undo.rs`; `crates/zookeepr/src/model/workspace_tests.rs`; `crates/zookeepr-app/src/conn/env/ops_tests.rs::what_is_off_the_list_can_be_brought_back`
 - **Source:** DECISIONS "The small things of the panel" (user, 2026-12-29)
+- **Milestone:** M5
+
+#### AC-PROJ-43 · A worktree has an icon and a colour
+- **Statement:** `worktree rename app/fix --icon md-rocket --color teal` returns the worktree with `icon` and `color`, by the rules of AC-PROJ-13 to 17; its name stays. Both survive a new core, are nowhere in `workspace.json`, and go with the worktree: one created again at the same place has none.
+- **Verify:** integration; unit
+- **Test:** `crates/zookeepr/tests/cli_styles.rs::a_worktree_keeps_its_icon_until_it_goes`; `crates/zookeepr/src/model/groups_tests.rs::a_worktree_takes_an_icon_and_a_colour`
+- **Source:** DECISIONS "One window to edit a project, group, worktree or tab" (user, 2026-12-29)
 - **Milestone:** M5
 
 ---

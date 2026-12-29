@@ -22,7 +22,7 @@ pub const WORKTREE_LIST: &str = "worktree.list";
 pub const WORKTREE_UPDATE: &str = "worktree.update";
 /// `project.rename` [`ProjectRename`] → the project view: alias, icon and colour (M2.P8).
 pub const PROJECT_RENAME: &str = "project.rename";
-/// `worktree.rename` [`WorktreeRename`] → `Worktree`: the worktree's alias.
+/// `worktree.rename` [`WorktreeRename`] → `Worktree`: the worktree's alias, icon and colour.
 pub const WORKTREE_RENAME: &str = "worktree.rename";
 /// `worktree.move` [`WorktreeMove`] → `Worktree`: its manual group.
 pub const WORKTREE_MOVE: &str = "worktree.move";
@@ -40,6 +40,10 @@ pub const GROUP_RENAME: &str = "group.rename";
 pub const GROUP_REMOVE: &str = "group.remove";
 /// `fs.complete` [`FsComplete`] → `[path]`: the folders a typed path may go on to (the add-project step).
 pub const FS_COMPLETE: &str = "fs.complete";
+
+/// The `welcome.features` entry of a daemon that keeps the icon and colour of worktrees and tabs ([`WorktreeRename`],
+/// [`crate::terminal::TerminalUpdate`]); an older one would leave them out in silence.
+pub const OWN_STYLES: &str = "own_styles";
 
 /// `project.undo_remove` params: the id the project or the worktree had.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,11 +65,16 @@ pub struct ProjectRename {
 }
 
 /// `worktree.rename` params: `id` is a worktree selector (id, `<project>/<branch-or-slug>`, path relative to the
-/// caller's cwd, or `current`); an empty `name` clears the alias.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// caller's cwd, or `current`); the rest is as for [`ProjectRename`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeRename {
     pub id: String,
-    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// `worktree.move` params: `id` is a worktree selector as for [`WorktreeRename`]; `group` names a group of its

@@ -216,7 +216,7 @@ fn ac_tree_12_more_opens_the_rows_actions() {
             let modal = read(&app, |root, cx| {
                 root.edit_modal().map(|m| m.read(cx).edit().initial_name().to_owned())
             });
-            assert_eq!(modal.as_deref(), Some("fix-pty"), "Rename worktree… on the row");
+            assert_eq!(modal.as_deref(), Some("fix-pty"), "Edit worktree… on the row");
             app.driver.keys("escape");
 
             app.driver.hover(&row(P_HERDR)).click(&more(P_HERDR));

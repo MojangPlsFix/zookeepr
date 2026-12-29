@@ -27,6 +27,7 @@ fn info(harness: Option<&str>, status: Option<StatusView>) -> TerminalInfo {
         sessions: 0,
         command: None,
         pinned: false,
+        style: Default::default(),
     }
 }
 

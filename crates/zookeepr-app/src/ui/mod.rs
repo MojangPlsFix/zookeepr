@@ -28,6 +28,7 @@ pub mod icons;
 pub mod markdown;
 pub mod menu;
 pub mod motion;
+pub mod own_icon;
 pub mod palette;
 pub mod panel;
 pub mod panel_filter;

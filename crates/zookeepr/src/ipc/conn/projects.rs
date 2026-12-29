@@ -174,7 +174,13 @@ pub(super) fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response 
         ProjectOp::WorktreeRename(params, caller) => model
             .workspace()
             .select_worktree(&params.id, &caller)
-            .and_then(|w| model.rename_worktree(w.id.as_str(), &params.name))
+            .and_then(|w| {
+                let look = Choices {
+                    icon: params.icon.as_deref(),
+                    color: params.color.as_deref(),
+                };
+                model.rename_worktree(w.id.as_str(), params.name.as_deref(), look)
+            })
             .map(|done| (serde_json::to_value(done.value), done.events)),
         ProjectOp::WorktreeMove(params, caller) => model
             .workspace()

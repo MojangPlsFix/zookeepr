@@ -29,6 +29,8 @@ fn rec(n: u32, kind: TermKind, argv: &[&str]) -> TerminalRec {
         quiet: true,
         unread_hold: true,
         pinned: false,
+        pinned_here: false,
+        style: Default::default(),
     }
 }
 

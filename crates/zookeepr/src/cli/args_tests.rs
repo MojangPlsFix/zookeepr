@@ -234,6 +234,20 @@ fn worktree_and_group_verbs_map() {
         wired(&["worktree", "rename", "w_1", "n"]),
         ("worktree.rename", json!({"id":"w_1","name":"n"}))
     );
+    // As a project's and a group's: by the same words, and one of the three has to be there.
+    let style = ["--icon", "img/z.svg", "--color", "none"];
+    for (noun, id, method) in [
+        ("worktree", "w_1", "worktree.rename"),
+        ("terminal", "t_1", "terminal.update"),
+    ] {
+        let given = [&[noun, "rename", id], &style[..]].concat();
+        let icon = icon_path("img/z.svg".into(), Path::new(CWD));
+        assert_eq!(
+            wired(&given),
+            (method, json!({"id": id, "icon": icon, "color": "none"}))
+        );
+        assert!(Cli::try_parse_from(["zookeepr", noun, "rename", id]).is_err());
+    }
     assert_eq!(
         wired(&["worktree", "move", "w_1", "--group", "g"]),
         ("worktree.move", json!({"id":"w_1","group":"g"}))

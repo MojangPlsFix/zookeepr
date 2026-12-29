@@ -1,4 +1,4 @@
-//! What the user says of a tab: its name, its place, that it is pinned, and what he saw of it (D39): a result is seen when its tab is looked at in any app, and `agent.mark_unread` takes that back.
+//! What the user says of a tab: its name, its icon and colour, its place, that it is pinned, and what he saw of it (D39): a result is seen when its tab is looked at in any app, and `agent.mark_unread` takes that back.
 //! A mark made on a visible tab is held (the record's `unread_hold`) until no app shows that tab any more, or an app goes to
 //! it from another place; one made elsewhere is an ordinary unseen result.
 
@@ -6,11 +6,12 @@ use zookeepr_proto::msg::AppView;
 use zookeepr_proto::terminal::TerminalUpdate;
 
 use super::*;
+use crate::model::Look;
 
 impl Terminals {
-    /// `terminal.update`: the user's title (an empty one clears it) and the pin show at once and are upserted; they and
-    /// the new order persist.
-    pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
+    /// `terminal.update`: the user's title (an empty one clears it), the pin and the icon and colour of `look` show at once
+    /// and are upserted; they and the new order persist.
+    pub fn update(&self, params: &TerminalUpdate, look: Option<Look>) -> Result<(), ErrorBody> {
         if self.find(&params.id).is_err() && self.persisted(&params.id).is_none() {
             return Err(not_found(&params.id));
         }
@@ -23,7 +24,7 @@ impl Terminals {
         }
         let title = params.title.as_deref();
         let title = title.map(|title| Some(title).filter(|title| !title.is_empty()));
-        if title.is_none() && params.pinned.is_none() {
+        if title.is_none() && params.pinned.is_none() && look.is_none() {
             return Ok(());
         }
         if let Some(title) = title {
@@ -32,11 +33,21 @@ impl Terminals {
         if let Some(pinned) = params.pinned {
             self.pin(&params.id, pinned)?;
         }
+        let mut style = None;
+        if let Some(look) = look {
+            self.records.update(&params.id, &mut |rec| {
+                look.clone().apply(&mut rec.style);
+                style = Some(rec.style.clone());
+            })?;
+        }
         self.changed(&params.id, |info| {
             if let Some(title) = title {
                 info.user_title = title.map(str::to_owned);
             }
             info.pinned = params.pinned.unwrap_or(info.pinned);
+            if let Some(style) = style {
+                info.style = style;
+            }
         });
         Ok(())
     }

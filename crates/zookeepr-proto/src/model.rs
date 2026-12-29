@@ -272,6 +272,16 @@ pub struct Group {
     pub color: Option<String>,
 }
 
+/// The icon and colour the user gave a worktree or a tab; without them it looks as it does by itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Style {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    /// A swatch name or `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
 /// Persisted metadata of one worktree, keyed by path. A folder project has exactly one, at the project root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeMeta {
@@ -286,6 +296,9 @@ pub struct WorktreeMeta {
     /// an existing checkout again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Kept in `marks.json`, not with the record; clients read it from [`Worktree`].
+    #[serde(skip)]
+    pub style: Style,
 }
 
 /// A project as stored in `workspace.json`.
@@ -391,6 +404,8 @@ pub struct Worktree {
     /// Removed from the app's list (`worktree.hide`); `worktree list` still shows it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    #[serde(flatten)]
+    pub style: Style,
 }
 
 /// Hex digits of a detached HEAD's commit that [`Worktree::display_name`] shows.
@@ -684,9 +699,15 @@ pub struct TerminalRec {
     /// seen until the tab has been left (`agent.mark_unread`, D39). The mark itself is `status.seen_gen`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread_hold: bool,
-    /// The user pinned its tab: it stands on top of the app's list of agents.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// The user pinned its tab: it stands on top of the app's list of agents. Kept in `marks.json`, not with the record.
+    #[serde(skip)]
     pub pinned: bool,
+    /// The same as development builds before alpha 8 kept it, with the record, which alpha 7 refuses: read once.
+    #[serde(default, rename = "pinned", skip_serializing_if = "std::ops::Not::not")]
+    pub pinned_here: bool,
+    /// Kept in `marks.json`, not with the record.
+    #[serde(skip)]
+    pub style: Style,
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).

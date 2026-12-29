@@ -14,6 +14,7 @@ use zookeepr::clone::journal;
 use zookeepr::core::startup::{CORE_VERSION, CoreRecord};
 use zookeepr::errors::Files;
 use zookeepr::ipc::holder;
+use zookeepr::model::marks_file::{self, Marks};
 use zookeepr::model::tabs_file::{self, Tabs};
 use zookeepr::model::{OpenError, Service, random_ids};
 use zookeepr::notes;
@@ -160,6 +161,15 @@ fn next_write(file: StateFile, old: &[u8]) -> Vec<u8> {
             dir.put(tabs_file::FILE, old);
             let service = open_workspace(path).expect("opens");
             to_bytes(&Tabs::of(service.workspace())).unwrap()
+        }
+        StateFile::Marks => {
+            // Beside the records and the closed tabs it belongs to.
+            let beside = [StateFile::Workspace, StateFile::Tabs].map(|file| fixture(file, file.version()));
+            let path = dir.put("workspace.json", &beside[0]);
+            dir.put(tabs_file::FILE, &beside[1]);
+            dir.put(marks_file::FILE, old);
+            let service = open_workspace(path).expect("opens");
+            to_bytes(&Marks::of(service.workspace())).unwrap()
         }
         StateFile::Clones => {
             let path = dir.put(journal::FILE, old);

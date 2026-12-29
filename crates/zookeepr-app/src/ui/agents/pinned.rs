@@ -7,6 +7,7 @@ use gpui::{AppContext as _, DragMoveEvent};
 use super::*;
 use crate::ui::actions::chord_from_keystroke;
 use crate::ui::files::Ghost;
+use crate::ui::own_icon::tab_icon;
 use crate::vm::keymap::{Chord, Key};
 use crate::vm::pinned::{landing, moved, pinned};
 
@@ -129,7 +130,11 @@ impl PinnedView {
             .whitespace_nowrap()
             .text_color(if s.stale { theme::MUTED } else { theme::FG })
             .child(past(s).mr(px(LEAD_MARGIN)).child(glyph_slot(s, "panel.pinned.row", cx)))
-            .child(past(s).mr(px(HARNESS_MARGIN)).child(icon(s.harness.icon())))
+            .child(
+                past(s)
+                    .mr(px(HARNESS_MARGIN))
+                    .child(tab_icon(s.harness.icon(), &s.style, theme::MUTED)),
+            )
             .child(label_cell(s, zoom).flex_1())
             .children(env_tag(s, selected_env, zoom))
             .child(pin_mark(&s.tab))

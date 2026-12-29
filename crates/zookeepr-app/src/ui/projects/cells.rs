@@ -5,7 +5,7 @@ use gpui::App;
 
 use super::*;
 use crate::ui::files::{ahead_behind, counts, look};
-use crate::ui::picture::picture;
+use crate::ui::own_icon::{boxed, chosen_icon, icon_box};
 use crate::vm::rail::done_text;
 use crate::vm::status::Inside;
 use crate::vm::tabs::TabStatus;
@@ -51,20 +51,24 @@ fn name_cell(key: &str, name: &str, weight: u16, highlight: Option<&Range<usize>
     )
 }
 
+fn icon_cell(key: &str, icon: gpui::Div) -> AnyElement {
+    ui_id(icon.mr(px(ICON_MARGIN)), format!("panel.tree.row.icon:{key}")).into_any_element()
+}
+
 /// chevron · icon · name (AC-TREE-02): the chevron `icon_small` `muted`; the icon in its `icon_box`, tinted by the
-/// colour when it is a glyph (AC-TREE-08), the default folder `muted` (AC-TREE-07), an image untinted.
+/// colour, the default folder too, else `muted` (AC-TREE-07, AC-TREE-08); an image untinted.
 pub(super) fn folder_cells(key: &str, folder: &Folder, row: &Row, marks: &Marks) -> Vec<AnyElement> {
     let chevron = if folder.open {
         Icon::ChevronDown
     } else {
         Icon::ChevronRight
     };
-    let ink = tint(folder.color.as_deref(), &theme::SWATCHES).map_or(theme::MUTED, Color::hex);
-    let icon = match icon_draw(folder.icon.as_ref(), &theme::CURATED_ICONS) {
-        Some(IconDraw::Glyph(c)) => icons::glyph(c, ICON_BOX, ink).into_any_element(),
-        Some(IconDraw::Image(path)) => picture(&path, CUSTOM_ICON).into_any_element(),
-        None => icons::icon(Icon::Folder, ICON_BOX, theme::MUTED).into_any_element(),
-    };
+    let icon = icon_box(
+        Icon::Folder,
+        folder.icon.as_ref(),
+        folder.color.as_deref(),
+        theme::MUTED,
+    );
     let weight = if marks.ancestor {
         ANCESTOR_WEIGHT
     } else if matches!(row.key, RowKey::Project(_)) {
@@ -78,19 +82,7 @@ pub(super) fn folder_cells(key: &str, folder: &Folder, row: &Row, marks: &Marks)
     );
     vec![
         lead(key, Some(chevron.into_any_element())).into_any_element(),
-        ui_id(
-            div()
-                .w(px(ICON_BOX))
-                .h(px(ICON_BOX))
-                .mr(px(ICON_MARGIN))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon),
-            format!("panel.tree.row.icon:{key}"),
-        )
-        .into_any_element(),
+        icon_cell(key, icon),
         name_cell(key, &folder.name, weight, marks.name.as_ref()).into_any_element(),
     ]
 }
@@ -181,8 +173,8 @@ fn changed_lines(worktree: &WorktreeRow, room: f32, zoom: ZoomStep, window: &Win
     })
 }
 
-/// glyph slot · name · branch · counters (AC-TREE-04, AC-TREE-05): a worktree without an agent leaves its slot
-/// empty (D27); the branch shows only where the name does not say it; the counters only when non-zero, right-aligned, with
+/// glyph slot · the user's icon, if he chose one · name · branch · counters (AC-TREE-04, AC-TREE-05): a worktree without an
+/// agent leaves its slot empty (D27); the branch shows only where the name does not say it; the counters only when non-zero, right-aligned, with
 /// the changed lines in place of the `*` where the `room` for the cells after the slot allows it. The counters keep their
 /// place while the row's actions stand over them (`acts`).
 pub(super) fn worktree_cells(
@@ -199,6 +191,9 @@ pub(super) fn worktree_cells(
             .text_size(px(zoom.scaled(MONO_SIZE)))
             .text_color(theme::MUTED)
     };
+    let style = &worktree.style;
+    let icon = chosen_icon(style.icon.as_ref(), style.color.as_deref(), theme::MUTED);
+    let room = room - if icon.is_some() { ICON_BOX + ICON_MARGIN } else { 0.0 };
     let branch = worktree.branch.as_ref().map(|branch| {
         ui_id(
             dim_branch(matched(branch, marks.branch.as_ref()), zoom),
@@ -220,10 +215,9 @@ pub(super) fn worktree_cells(
         )
         .into_any_element()
     });
-    let mut cells = vec![
-        lead(key, glyph).into_any_element(),
-        name_cell(key, &worktree.name, ROW_WEIGHT, marks.name.as_ref()).into_any_element(),
-    ];
+    let mut cells = vec![lead(key, glyph).into_any_element()];
+    cells.extend(icon.map(|icon| icon_cell(key, boxed(icon))));
+    cells.push(name_cell(key, &worktree.name, ROW_WEIGHT, marks.name.as_ref()).into_any_element());
     cells.extend(branch);
     cells.extend(counters);
     cells

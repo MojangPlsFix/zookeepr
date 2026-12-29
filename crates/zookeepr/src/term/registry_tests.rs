@@ -406,8 +406,10 @@ fn program_status_reaches_record_and_events() {
         title: None,
         seen: Some(true),
         pinned: None,
+        icon: None,
+        color: None,
     };
-    f.terms.update(&seen).expect("seen");
+    f.terms.update(&seen, None).expect("seen");
     assert_eq!(f.recs()[0].status.seen_gen, 1);
     let last = lock(&f.events.bodies).last().cloned();
     let Some(EventBody::Status { status, .. }) = last else {
@@ -701,6 +703,8 @@ fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> Terminal
         unread_hold: false,
         typed_agent: None,
         pinned: false,
+        pinned_here: false,
+        style: Default::default(),
     }
 }
 
@@ -791,16 +795,18 @@ fn earlier_runs_are_listed_until_closed() {
         title: title.map(str::to_owned),
         seen: None,
         pinned: None,
+        icon: None,
+        color: None,
     };
-    f.terms.update(&update(Some(2), None)).expect("moved");
+    f.terms.update(&update(Some(2), None), None).expect("moved");
     assert_eq!(f.log(), ["move t_00000001 2"]);
-    f.terms.update(&update(None, Some("logs"))).expect("renamed");
+    f.terms.update(&update(None, Some("logs")), None).expect("renamed");
     assert_eq!(f.log()[1..], ["title Some(\"logs\")", "upsert running=false"]);
     let Some(EventBody::Upsert { value, .. }) = lock(&f.events.bodies).last().cloned() else {
         panic!("the rename is published");
     };
     assert_eq!(value["title"], "logs");
-    f.terms.update(&update(None, Some(""))).expect("cleared");
+    f.terms.update(&update(None, Some("")), None).expect("cleared");
     assert_eq!(f.recs()[0].title_user, None, "an empty title clears it");
     assert_eq!(f.terms.list()[0].title, "bash");
 
@@ -811,15 +817,11 @@ fn earlier_runs_are_listed_until_closed() {
         f.terms.close(&target(&one)).unwrap_err().code,
         ErrorCode::TerminalNotFound
     );
-    let gone = TerminalUpdate {
-        id: one,
-        worktree: None,
-        order: Some(0),
-        title: None,
-        seen: None,
-        pinned: None,
-    };
-    assert_eq!(f.terms.update(&gone).unwrap_err().code, ErrorCode::TerminalNotFound);
+    let gone = update(Some(0), None);
+    assert_eq!(
+        f.terms.update(&gone, None).unwrap_err().code,
+        ErrorCode::TerminalNotFound
+    );
 }
 
 /// Runs `discard` of `id` on a thread with a 10 s bound read on `now` and the hold `held`; returns the waiter.

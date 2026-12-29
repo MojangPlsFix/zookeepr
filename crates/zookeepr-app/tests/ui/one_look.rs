@@ -122,6 +122,7 @@ fn ac_modal_44_nothing_is_wider_than_the_window() {
                 ("f3-palette", "palette"),
                 ("f3-confirm", "dialog"),
                 ("c3-edit-worktree", "modal"),
+                ("s-edit-tab", "modal"),
                 ("s4-skills", "skills.page"),
             ] {
                 let mut d = Scenario::new(scene).backend(Backend::NoGpu).open();

@@ -116,6 +116,7 @@ impl TabStrip {
             status: None,
             msg: None,
             pinned: false,
+            style: Style::default(),
             page: Some(page.icon),
             active: shown,
         };
@@ -157,7 +158,6 @@ mod tests {
         fn update_order(&mut self, id: &str, order: usize) {
             self.0.push((id.to_owned(), order));
         }
-        fn update_title(&mut self, _: &str, _: &str) {}
     }
 
     /// `a` and `b` are pinned, `c` to `e` are not; a page beside `c`.
@@ -173,6 +173,7 @@ mod tests {
                 status: None,
                 msg: None,
                 pinned: id < "c",
+                style: Default::default(),
             })
             .to_vec();
         input.active = Some("c".to_owned());
@@ -210,7 +211,6 @@ mod tests {
             assert_eq!(strip.shows_close(&page), shown);
             strip.hover(PAGE, true);
             assert!(strip.shows_close(&page));
-            assert!(strip.rename_prompt(PAGE).is_none());
             strip.set_page(None);
             assert_eq!((ids(&strip).as_str(), active(&strip)), ("abcde", vec!["c".to_owned()]));
         }

@@ -24,7 +24,7 @@ pub fn items(tabs: &[ClosedTab], now_ms: u64) -> Vec<PaletteItem> {
         let mut item = PaletteItem::new(format!("{ROW}{}", tab.id.as_str()), tab.title.clone());
         item.group = Group::Choices;
         let harness = tab.harness.as_deref().map(Harness::of_key);
-        item.lead = Lead::Icon(harness.unwrap_or(Harness::Shell).icon());
+        item.lead = Lead::Own(harness.unwrap_or(Harness::Shell).icon(), tab.style.clone());
         item.second = Some(Line {
             mono: std::iter::once(0..tab.cwd.len()).collect(),
             text: tab.cwd.clone().into(),
@@ -42,6 +42,8 @@ pub fn of_row(key: &str) -> Option<TerminalId> {
 
 #[cfg(test)]
 mod tests {
+    use zookeepr_proto::model::Style;
+
     use super::*;
 
     #[test]
@@ -54,12 +56,13 @@ mod tests {
             worktree: "/w".into(),
             harness: harness.map(str::to_owned),
             closed_ms: 1_000,
+            style: Style::default(),
         };
         let rows = items(&[tab(1, Some("claude")), tab(2, None)], 1_000 + 7_200_000);
         assert_eq!(of_row(&rows[0].id), Some(TerminalId::from_u32(1)));
         assert_eq!(rows[0].end.as_deref(), Some("2h"));
-        assert_eq!(rows[0].lead, Lead::Icon(Harness::Claude.icon()));
-        assert_eq!(rows[1].lead, Lead::Icon(Harness::Shell.icon()));
+        assert_eq!(rows[0].lead, Lead::Own(Harness::Claude.icon(), Style::default()));
+        assert_eq!(rows[1].lead, Lead::Own(Harness::Shell.icon(), Style::default()));
         assert_eq!(of_row("wt:w_1"), None);
     }
 }

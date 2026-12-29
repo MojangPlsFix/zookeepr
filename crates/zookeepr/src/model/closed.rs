@@ -47,6 +47,8 @@ pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
             quiet: rec.quiet,
             unread_hold: false,
             pinned: rec.pinned,
+            pinned_here: false,
+            style: rec.style.clone(),
         },
     })
 }
@@ -106,6 +108,7 @@ fn row(note: &ClosedRec, is_dir: &dyn Fn(&str) -> bool) -> Option<ClosedTab> {
         harness: harness.map(str::to_owned),
         cwd,
         closed_ms: note.closed_ms,
+        style: rec.style.clone(),
     })
 }
 

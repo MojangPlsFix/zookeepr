@@ -45,7 +45,6 @@ struct NoDaemon;
 
 impl TabRequests for NoDaemon {
     fn update_order(&mut self, _: &str, _: usize) {}
-    fn update_title(&mut self, _: &str, _: &str) {}
 }
 
 /// The controls side by side in one window.
@@ -91,6 +90,7 @@ fn tab(id: &str, name: &str) -> TabInput {
         status: None,
         msg: None,
         pinned: false,
+        style: Default::default(),
     }
 }
 

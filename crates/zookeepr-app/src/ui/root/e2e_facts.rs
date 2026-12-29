@@ -113,7 +113,6 @@ impl RootView {
         });
         let palette = self.palette().map(|p| {
             let target = match p.read(cx).palette().mode() {
-                Mode::Text(Step::RenameTab(id)) => Some((Kind::Terminal, id.as_str())),
                 Mode::Text(Step::NewWorktree(source) | Step::From(source, _)) => {
                     Some((Kind::Project, source.project.as_str()))
                 }
