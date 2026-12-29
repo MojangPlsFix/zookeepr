@@ -3735,6 +3735,14 @@ I am very sad to see that even with our existing ui you don't understand it at a
 top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out of sight":
 
 - **The tab of a file is a tab like all others** **[user]**, beside the one it was opened from. It stood fixed behind the strip's end, with its cross always there, so that two tabs looked open.
+- **It is one to the hands too** **[user]** (2026-12-29: "why is the file tab always last? Can't I move it? shouldn't it behave like a normal tab?"). It was last for good in two cases: when it was opened with no
+  terminal in the worktree, and as soon as the terminal it stood beside was closed. Every new terminal then came before it. Now it is dragged, moved and passed as the others, and stays where it is put, also
+  over a restart, for which the tab itself comes back. It does not come in front then: a start shows the terminal.
+- **Its place is the app's** (agent). The core's order is what the panel, the command and other windows show, and it knows no files. So `ui.json` keeps the terminals left and right of it, and it stands where the
+  fewest of them changed sides. That holds whoever moves, pins or closes them.
+- **Another file takes its place** and does not go beside the terminal it was opened from: there is one such tab, and he put it there. Several at a time is a question he was asked.
+- **`Ctrl+Shift+R` brings it back** where it stood, if no terminal was closed after it. The list `Reopen closed tab…` is the core's and has none; the files opened last are in the search of the sidebar.
+- **It cannot be pinned** (agent). A pin is kept by the core, on a terminal, and orders its list. One for this tab would be the app's own: a flag beside its place, and a place among the pinned ones.
 - **Pinned tabs stand first and do not scroll** **[user]**, with a small pin in the place of the cross, which takes the pin away. The order is the core's, so the panel and every app agree.
 - **The number of tabs out of sight is at the edge, never between tabs** **[user]**. With pinned tabs the left edge is between them and the others, so there is one number then, at the right.
 

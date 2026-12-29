@@ -266,6 +266,7 @@ impl RootView {
             snapshots: None,
             snapshot_task: None,
             strip_worktree: None,
+            strip_place: None,
             _pump: pump,
         });
         self.add_distro_envs(cx);

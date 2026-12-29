@@ -36,7 +36,7 @@ use crate::vm::update::Memory;
 
 mod files;
 
-pub use files::FilesState;
+pub use files::{FilesState, PageTab};
 
 /// The file name inside the app state dir (PLAN §Paths).
 pub const FILE_NAME: &str = "ui.json";

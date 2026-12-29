@@ -44,7 +44,8 @@ pub enum Side {
 }
 
 /// What the tab shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Page {
     File(String),
     Changes,

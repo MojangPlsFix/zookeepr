@@ -9,6 +9,7 @@ use super::status::{tab_close_status, tab_harness, tab_sign};
 use super::{RootEvent, RootView, native_host};
 use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
+use crate::ui::files::hub::Place as FilesPlace;
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
@@ -21,7 +22,7 @@ use crate::vm::projects::tab_worktree;
 use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
 use crate::vm::session::Target;
 use crate::vm::setup::Plan;
-use crate::vm::tabs::{self as tabs_vm, Harness, Move, PendingTab, StripInput, TabInput};
+use crate::vm::tabs::{self as tabs_vm, Harness, Move, Moved, PendingTab, StripInput, TabInput};
 
 impl RootView {
     /// The current worktree's tabs, the pinned ones first (every tab while there is no project).
@@ -76,6 +77,10 @@ impl RootView {
         // tab), so it keeps the remembered-tab rule above.
         let before: Vec<&str> = s.strip.tabs.iter().map(|t| t.id.as_str()).collect();
         let now: Vec<&str> = terminals.iter().map(|t| t.id.as_str()).collect();
+        let is_gone = |id: &&str| !id.starts_with(tabs_vm::PENDING_PREFIX) && !ids.iter().any(|t| t == id);
+        if before.iter().any(is_gone) {
+            self.files.closed = None;
+        }
         let neighbour = s
             .active
             .as_deref()
@@ -141,6 +146,10 @@ impl RootView {
         input.add = add;
         input.place = place;
         s.strip = input.clone();
+        s.strip_place = s.strip_worktree.clone().map(|worktree| FilesPlace {
+            env: s.envs[s.selected].spec.id.clone(),
+            worktree,
+        });
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
         self.feed_tree_status(cx);
         self.sync_files(window, cx);
@@ -463,7 +472,7 @@ impl RootView {
         };
         let conn = s.env();
         let gone = view.read(cx).dialog().subject().gone(
-            |id| conn.terminals.iter().any(|t| t.id.as_str() == id),
+            |id| id == tabs_vm::PAGE || conn.terminals.iter().any(|t| t.id.as_str() == id),
             |id| conn.worktrees().iter().any(|w| w.id.as_str() == id),
             |id| conn.projects().iter().any(|p| p.project.id.as_str() == id),
         );
@@ -537,27 +546,30 @@ impl RootView {
                 }
             }
             TabsEvent::CloseWindow => window.remove_window(),
-            TabsEvent::Moved => self.follow_strip(cx),
+            TabsEvent::Moved(moved) => self.follow_strip(moved, cx),
         }
     }
 
     /// A tab moved in the strip (drag, `tab.move_left/right`): the environment's tab list takes the strip's order at
     /// once: the next refresh rebuilds the strip from that list.
-    fn follow_strip(&mut self, cx: &mut Context<Self>) {
+    fn follow_strip(&mut self, moved: Moved, cx: &mut Context<Self>) {
         let ids = self.tab_ids(cx);
-        if let Some(s) = self.session.as_mut() {
+        if moved == Moved::Order
+            && let Some(s) = self.session.as_mut()
+        {
             let env = &mut s.envs[s.selected];
             tabs_vm::follow_strip(&mut env.terminals, |t: &TerminalInfo| t.id.as_str(), &ids);
             if s.tab_wire.borrow().is_some() {
                 env.tab_moved(s.tab_request.get() - 1);
             }
         }
+        self.keep_spot(cx);
     }
 
     /// `tab.move_left` / `tab.move_right` on the visible tab (AC-TABS-24); a pending tab has no order yet.
     pub(super) fn move_tab(&mut self, direction: Move, cx: &mut Context<Self>) {
         if let Some(s) = &self.session
-            && !s.active.as_deref().is_some_and(|a| s.pending.contains(a))
+            && (self.files_page_shown() || !s.active.as_deref().is_some_and(|a| s.pending.contains(a)))
         {
             s.tabs.update(cx, |tabs, cx| tabs.move_active(direction, cx));
         }

@@ -105,6 +105,7 @@ mod keys;
 mod layout;
 mod links;
 mod overlays;
+mod page_tab;
 mod paste;
 /// The user's own programs in the new-tab menu and the palette.
 mod programs;
@@ -366,6 +367,8 @@ struct Session {
     snapshot_task: Option<Task<()>>,
     /// The worktree the strip was last built for (AC-RAIL-19: the first one shows its remembered tab).
     strip_worktree: Option<String>,
+    /// The same with its environment, once the strip has its tabs.
+    strip_place: Option<crate::ui::files::hub::Place>,
     _pump: Task<()>,
 }
 

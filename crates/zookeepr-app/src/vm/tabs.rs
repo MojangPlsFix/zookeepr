@@ -226,9 +226,8 @@ pub enum TabsEvent {
     ResetZoom,
     /// The caption close button (Linux CSD; on Windows the OS sends the close request).
     CloseWindow,
-    /// A drag or `tab.move_left`/`tab.move_right` moved a tab and sent its order; the host's tab list follows the
-    /// strip ([`follow_strip`]).
-    Moved,
+    /// A drag or `tab.move_left`/`tab.move_right` moved a tab; the host's tab list follows the strip ([`follow_strip`]).
+    Moved(Moved),
 }
 
 /// The tabs of `strip` take the places they had in `list`, in its order. True when one moved.
@@ -267,12 +266,12 @@ mod pending;
 #[path = "tabs/title.rs"]
 mod title;
 use drag::Drag;
-pub use drag::DragEnd;
+pub use drag::{DragEnd, Moved};
 pub use edges::{Edge, Edges, Lined, MORE_GAP, MORE_PADDING_X, More, more_label, more_text, more_width};
 pub(crate) use harness::agents;
 pub use harness::{ACTIONS, AGENTS, Harness, KEYS, TITLES, around};
 pub use layout::{Files, LayoutInput, StripButton, StripLayout};
-pub use page::{PAGE, PageSpots, StripPage};
+pub use page::{PAGE, Spot, StripPage};
 pub use peek::{ASKED as PEEK_ASKED, Peek};
 pub use pending::{PENDING_PREFIX, PendingTab, PendingTabs};
 use title::{cut, full_title};

@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::vm::files::bar;
 use crate::vm::files::recent::Recent;
 use crate::vm::files::state::seen::Kept;
-use crate::vm::files::state::{Side, shown};
+use crate::vm::files::state::{Page, Side, shown};
 use crate::vm::files::ticks::Ticks;
+use crate::vm::tabs::Spot;
 
 /// The sidebar "Files and changes".
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +29,17 @@ pub struct FilesState {
     pub ticks: OfWorktrees<Ticks>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub recent: OfWorktrees<Recent>,
+    /// The same: the open tab of a file or the changes.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub tabs: OfWorktrees<PageTab>,
+}
+
+/// The tab of a file or the changes: what it shows and where it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageTab {
+    pub shows: Page,
+    #[serde(default)]
+    pub spot: Spot,
 }
 
 /// Something of each worktree, by environment id and worktree id.
@@ -67,6 +79,7 @@ impl Default for FilesState {
             open: BTreeMap::new(),
             ticks: BTreeMap::new(),
             recent: BTreeMap::new(),
+            tabs: BTreeMap::new(),
         }
     }
 }
@@ -96,10 +109,37 @@ impl FilesState {
             | record(&mut self.recent, env, worktree, recent, no_recent)
     }
 
+    /// The open tab of `worktree`.
+    pub fn tab_in(&self, env: &str, worktree: &str) -> Option<&PageTab> {
+        of_worktree(&self.tabs, env, worktree)
+    }
+
+    /// `tab` is that of `worktree` now, or it has none; true when that is new.
+    pub fn record_tab(&mut self, env: &str, worktree: &str, tab: Option<PageTab>) -> bool {
+        if self.tab_in(env, worktree) == tab.as_ref() {
+            return false;
+        }
+        let tabs = self.tabs.entry(env.to_owned()).or_default();
+        match tab {
+            Some(tab) => tabs.insert(worktree.to_owned(), tab),
+            None => tabs.remove(worktree),
+        };
+        self.tabs.retain(|_, tabs| !tabs.is_empty());
+        true
+    }
+
+    /// The pending tab `key` has its terminal.
+    pub fn tab_became(&mut self, key: &str, terminal: &str) {
+        for tab in self.tabs.values_mut().flat_map(BTreeMap::values_mut) {
+            tab.spot.became(key, terminal);
+        }
+    }
+
     pub(super) fn forget_env(&mut self, env: &str) {
         self.open.remove(env);
         self.ticks.remove(env);
         self.recent.remove(env);
+        self.tabs.remove(env);
     }
 
     /// `open` are the open folders of `worktree` now; true when that is new. One without any takes no place.
@@ -118,5 +158,6 @@ impl FilesState {
         keep(&mut self.open, env, &listed);
         keep(&mut self.ticks, env, &listed);
         keep(&mut self.recent, env, &listed);
+        keep(&mut self.tabs, env, &listed);
     }
 }

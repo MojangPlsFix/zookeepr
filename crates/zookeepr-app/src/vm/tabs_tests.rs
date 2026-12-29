@@ -481,7 +481,7 @@ fn ac_tabs_14_drag_reorders_and_sends_order() {
     assert!(s.drag_to(250.0));
     assert_eq!(drawn(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert!(!s.drag_to(5000.0));
-    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved);
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved(Moved::Order));
     assert!(!s.dragging());
     assert_eq!(ids(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert_eq!(sent.0, [("t_update_ui_plan".to_string(), "order=2".to_string())]);
@@ -496,7 +496,7 @@ fn ac_tabs_14_drag_reorders_and_sends_order() {
     s.begin_drag("t_update_ui_plan", 0.0);
     assert!(s.drag_to(44.0));
     assert_eq!(drawn(&s), ["t_update_ui_plan", "t_zsh", "t_nvim"]);
-    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved);
+    assert_eq!(s.end_drag(&mut sent), DragEnd::Moved(Moved::Order));
     assert_eq!(sent.0[1], ("t_update_ui_plan".to_string(), "order=0".to_string()));
     // An unknown id starts nothing.
     s.begin_drag("t_gone", 0.0);
@@ -533,28 +533,28 @@ fn ac_tabs_24_move_active_left_right() {
     let mut s = TabStrip::new(c3());
     let mut sent = Sent::default();
     assert!(
-        !s.move_active(Move::Left, &mut sent),
+        s.move_active(Move::Left, &mut sent).is_none(),
         "first tab: Move left sends nothing"
     );
     assert!(sent.0.is_empty());
-    assert!(s.move_active(Move::Right, &mut sent));
-    assert!(s.move_active(Move::Right, &mut sent));
+    assert_eq!(s.move_active(Move::Right, &mut sent), Some(Moved::Order));
+    assert_eq!(s.move_active(Move::Right, &mut sent), Some(Moved::Order));
     assert_eq!(ids(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
     assert!(
-        !s.move_active(Move::Right, &mut sent),
+        s.move_active(Move::Right, &mut sent).is_none(),
         "last tab: Move right sends nothing"
     );
-    assert!(s.move_active(Move::Left, &mut sent));
+    assert_eq!(s.move_active(Move::Left, &mut sent), Some(Moved::Order));
     assert_eq!(ids(&s), ["t_zsh", "t_update_ui_plan", "t_nvim"]);
     let orders: Vec<&str> = sent.0.iter().map(|(_, o)| o.as_str()).collect();
     assert_eq!(orders, ["order=1", "order=2", "order=1"]);
     assert!(sent.0.iter().all(|(id, _)| id == "t_update_ui_plan"));
     let mut none = TabStrip::new(StripInput { active: None, ..c3() });
-    assert!(!none.move_active(Move::Right, &mut sent));
+    assert!(none.move_active(Move::Right, &mut sent).is_none());
     // Measured widths move with the tab.
     let mut m = TabStrip::new(c3());
     m.set_title_widths(vec![90.0, 20.0, 30.0]);
-    assert!(m.move_active(Move::Right, &mut sent));
+    assert_eq!(m.move_active(Move::Right, &mut sent), Some(Moved::Order));
     let widths: Vec<f32> = m.spans().into_iter().map(|(_, s)| s.w).collect();
     assert_eq!(widths, [88.0, 179.0, 88.0]);
 }

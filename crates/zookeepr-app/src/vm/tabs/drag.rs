@@ -1,5 +1,5 @@
 //! Moving a tab along the strip: by the pointer (AC-TABS-14) and by `tab.move_left`/`tab.move_right` (AC-TABS-24). A pinned tab
-//! stays among the pinned ones and the others behind them; the tab of a file has no place of its own to move to.
+//! stays among the pinned ones and the others behind them, the tab of a file too.
 
 use super::*;
 
@@ -14,11 +14,20 @@ pub(super) struct Drag {
     on_itself: bool,
 }
 
+/// What a tab that moved changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    /// The order of the terminals, which was sent.
+    Order,
+    /// Only where the tab of a file stands among them, which the core does not know.
+    Page,
+}
+
 /// What a drag came to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DragEnd {
     /// The tab went to another slot.
-    Moved,
+    Moved(Moved),
     /// The pointer never left the tab `id`, or came back to it.
     OnItself(String),
     /// Beside the tab, which stays in its slot.
@@ -28,7 +37,7 @@ pub enum DragEnd {
 impl TabStrip {
     /// Starts dragging tab `id`, held `grab` px right of its left edge.
     pub fn begin_drag(&mut self, id: &str, grab: f32) {
-        if let Some(from) = self.index(id).filter(|at| self.tabs[*at].page.is_none()) {
+        if let Some(from) = self.index(id) {
             self.drag = Some(Drag {
                 from,
                 grab,
@@ -87,10 +96,7 @@ impl TabStrip {
     /// Ends a drag: a tab dropped in a new slot moves there and its order is sent (AC-TABS-14).
     pub fn end_drag(&mut self, requests: &mut dyn TabRequests) -> DragEnd {
         match self.drag.take() {
-            Some(Drag { from, to, .. }) if from != to => {
-                self.move_tab(from, to, requests);
-                DragEnd::Moved
-            }
+            Some(Drag { from, to, .. }) if from != to => DragEnd::Moved(self.move_tab(from, to, requests)),
             Some(Drag {
                 from, on_itself: true, ..
             }) => self
@@ -101,33 +107,34 @@ impl TabStrip {
         }
     }
 
-    fn move_tab(&mut self, from: usize, to: usize, requests: &mut dyn TabRequests) {
+    fn move_tab(&mut self, from: usize, to: usize, requests: &mut dyn TabRequests) -> Moved {
+        let terminals = |tabs: &[Tab]| tabs.iter().filter(|tab| tab.page.is_none()).count();
+        let before = terminals(&self.tabs[..from]);
         let tab = self.tabs.remove(from);
-        // The core knows no page.
-        let order = self.tabs[..to].iter().filter(|tab| tab.page.is_none()).count();
-        requests.update_order(&tab.id, order);
+        let order = terminals(&self.tabs[..to]);
+        let moved = if tab.page.is_none() && order != before {
+            requests.update_order(&tab.id, order);
+            Moved::Order
+        } else {
+            Moved::Page
+        };
         self.tabs.insert(to, tab);
         if self.widths.len() == self.tabs.len() {
             let width = self.widths.remove(from);
             self.widths.insert(to, width);
         }
+        self.settle_page();
+        moved
     }
 
     /// `tab.move_left` / `tab.move_right`: moves the active tab one place; nothing at either end (AC-TABS-24).
-    pub fn move_active(&mut self, direction: Move, requests: &mut dyn TabRequests) -> bool {
-        let Some(from) = self.tabs.iter().position(|t| t.active && t.page.is_none()) else {
-            return false;
-        };
+    pub fn move_active(&mut self, direction: Move, requests: &mut dyn TabRequests) -> Option<Moved> {
+        let from = self.tabs.iter().position(|tab| tab.active)?;
         let to = match direction {
-            Move::Left => from.checked_sub(1),
-            Move::Right => Some(from + 1),
+            Move::Left => from.checked_sub(1)?,
+            Move::Right => from + 1,
         };
-        match to.filter(|to| self.places(from).contains(to)) {
-            Some(to) => {
-                self.move_tab(from, to, requests);
-                true
-            }
-            None => false,
-        }
+        let there = self.places(from).contains(&to);
+        there.then(|| self.move_tab(from, to, requests))
     }
 }

@@ -1,5 +1,7 @@
 use super::*;
+use crate::vm::files::state::Page;
 use crate::vm::files::state::seen::Kept;
+use crate::vm::tabs::Spot;
 
 /// Each worktree has its own open folders again; what is closed or gone leaves nothing in the file.
 #[test]
@@ -51,4 +53,31 @@ fn ticks_and_the_files_opened_last_are_kept_too() {
     };
     state.forget_env("native");
     assert_eq!(state.files, FilesState::default());
+}
+
+/// The open tab of a worktree is kept with its place, goes when it is closed, and is written by what it shows.
+#[test]
+fn the_tab_of_a_file_is_kept_with_its_place() {
+    let mut files = FilesState::default();
+    let tab = |shows| PageTab {
+        shows,
+        spot: Spot::beside(&["t_1", "t_2"], Some("t_1")),
+    };
+    let file = tab(Page::File("a.rs".to_owned()));
+    assert!(!files.record_tab("native", "w1", None), "nothing to save");
+    assert!(
+        files.record_tab("native", "w1", Some(file.clone())) && !files.record_tab("native", "w1", Some(file.clone()))
+    );
+    assert!(files.record_tab("native", "w2", Some(tab(Page::Changes))));
+    let text = serde_json::to_string(&files).expect("json");
+    assert!(
+        text.contains(r#""w1":{"shows":{"file":"a.rs"},"spot":{"left":["t_1"],"right":["t_2"]}}"#),
+        "{text}"
+    );
+    let mut back: FilesState = serde_json::from_str(&text).expect("what was written");
+    assert_eq!(back.tab_in("native", "w1"), Some(&file));
+    back.keep("native", |worktree| worktree == "w1");
+    assert!(back.tab_in("native", "w2").is_none());
+    assert!(back.record_tab("native", "w1", None));
+    assert_eq!(back, FilesState::default());
 }
