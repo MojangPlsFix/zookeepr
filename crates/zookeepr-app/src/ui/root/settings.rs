@@ -87,7 +87,7 @@ impl RootView {
                         Self::try_sound(Moment::Done, cx);
                     }
                 }
-                SettingsEvent::Sound(moment) => this.choose_sound(*moment, window, cx),
+                SettingsEvent::Sound(ask) => this.sound_asked(ask, cx),
                 SettingsEvent::Update(action) => this.run_update(*action, cx),
                 SettingsEvent::Server { id, what } => this.page_server_act(id, *what, window, cx),
                 SettingsEvent::Distro { id, add: true } => this.choose_distro(id, true, window, cx),
