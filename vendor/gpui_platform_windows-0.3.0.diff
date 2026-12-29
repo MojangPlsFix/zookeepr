@@ -646,8 +646,26 @@ diff -ru a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_windo
      }
 diff -ru a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.0/src/events.rs
 --- a/gpui_platform_windows-0.3.0/src/events.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/events.rs	2026-12-25 18:50:25.258484243 +0100
-@@ -251,6 +251,9 @@
++++ b/gpui_platform_windows-0.3.0/src/events.rs	2026-12-29 21:01:07.355999990 +0100
+@@ -134,6 +134,17 @@
+             WM_NCMBUTTONUP => {
+                 self.handle_nc_mouse_up_msg(handle, MouseButton::Middle, wparam, lparam)
+             }
++            // zookeepr patch: the side buttons over the caption, which upstream leaves out.
++            WM_NCXBUTTONDOWN | WM_NCXBUTTONDBLCLK => {
++                self.handle_xbutton_msg(handle, wparam, lparam, |this, handle, button, lparam| {
++                    this.handle_nc_mouse_down_msg(handle, button, wparam, lparam)
++                })
++            }
++            WM_NCXBUTTONUP => {
++                self.handle_xbutton_msg(handle, wparam, lparam, |this, handle, button, lparam| {
++                    this.handle_nc_mouse_up_msg(handle, button, wparam, lparam)
++                })
++            }
+             WM_LBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Left, lparam),
+             WM_RBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Right, lparam),
+             WM_MBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Middle, lparam),
+@@ -251,6 +262,9 @@
          } else {
              should_resize_renderer = true;
          }
@@ -657,7 +675,7 @@ diff -ru a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3
  
          self.handle_size_change(new_size, scale_factor, should_resize_renderer);
          Some(0)
-@@ -266,7 +269,9 @@
+@@ -266,7 +280,9 @@
  
          self.state.logical_size.set(new_logical_size);
          if should_resize_renderer {
@@ -668,7 +686,7 @@ diff -ru a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3
          }
          if let Some(mut callback) = self.state.callbacks.resize.take() {
              callback(new_logical_size, scale_factor);
-@@ -1354,7 +1359,9 @@
+@@ -1354,7 +1370,9 @@
          let graphics = lparam.0 as *const GraphicsSession;
          // The sender keeps the graphics handle alive for the synchronous message.
          let graphics = unsafe { &*graphics };
@@ -679,7 +697,7 @@ diff -ru a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3
              panic!("Device lost: {err}");
          }
          // Make sure the first `draw_window` after recovery (whether it comes
-@@ -1367,6 +1374,8 @@
+@@ -1367,6 +1385,8 @@
  
      fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
          self.state.direct_manipulation.on_pointer_hit_test(wparam);
@@ -688,7 +706,7 @@ diff -ru a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3
          None
      }
  
-@@ -1379,16 +1388,21 @@
+@@ -1379,16 +1399,21 @@
              }
              // Validate the region so a nested message pump doesn't keep
              // re-dispatching WM_PAINT for the still-invalid region in a busy
@@ -714,7 +732,7 @@ diff -ru a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3
  
          let events = self.state.direct_manipulation.drain_events();
          if !events.is_empty() {
-@@ -1404,7 +1418,9 @@
+@@ -1404,7 +1429,9 @@
          if force_render {
              // Re-enable drawing after a device loss recovery. The forced render
              // will rebuild the scene with fresh atlas textures.

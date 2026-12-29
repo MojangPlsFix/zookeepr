@@ -126,11 +126,6 @@ fn caption_buttons_stay_inside(name: &str, width: f32) {
         } else {
             shot.assert_absent("panel");
             shot.assert_absent("tabs.show_panel");
-            // Below the window's minimum width (the OS keeps it there) the label may have no room left.
-            let min = f32::from(zookeepr_app::ui::titlebar::min_size().width);
-            if width >= min {
-                assert!(shot.has_id("tabs.worktree"), "{width}: the worktree label shows");
-            }
         }
         assert_eq!(
             saved_panel(&mut d),
@@ -142,8 +137,7 @@ fn caption_buttons_stay_inside(name: &str, width: f32) {
 
 /// At 300, 480 and 640 px the caption buttons stay inside the window, and the panel is drawn as wide as fits beside
 /// the work column's minimum (with custom chrome: narrowed at 640, collapsed on its own at 480 and 300): collapsed,
-/// there is no panel, the worktree label shows without the show-panel tool, and `ui.json` still says shown at its
-/// width.
+/// there is no panel and no show-panel tool, and `ui.json` still says shown at its width.
 #[test]
 fn ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows() {
     caption_buttons_stay_inside("ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows", 300.0);

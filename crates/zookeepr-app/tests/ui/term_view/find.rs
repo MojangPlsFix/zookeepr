@@ -141,7 +141,7 @@ fn ac_term_17_the_buttons_step_by_pointer_and_keyboard() {
             t.driver.type_text("nothing");
             assert_eq!(count(&mut t).as_deref(), Some("No matches"));
             for id in [OLDER, NEWER] {
-                looks(&mut t, id, "faint");
+                looks(&mut t, id, "disabled");
                 t.driver.click(id);
                 assert_eq!(count(&mut t).as_deref(), Some("No matches"));
                 assert_eq!(focus(&mut t).as_deref(), Some("term.find.input"));

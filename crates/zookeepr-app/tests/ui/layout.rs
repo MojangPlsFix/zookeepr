@@ -215,8 +215,9 @@ fn ac_rail_16_collapsed_panel_keeps_the_rail() {
                 collapsed.bounds_of("term"),
                 rect(left, strip, 900.0 - left, 700.0 - strip)
             );
-            // The strip starts with the show-panel tool (`metrics.strip.collapsed_*`), above the strip hairline.
+            // Behind the arrows stands the show-panel tool (`metrics.strip.collapsed_*`), above the strip hairline.
             let worktree = collapsed.bounds_of("tabs.worktree");
+            let left = left + zookeepr_app::vm::tabs::NAV_WIDTH;
             assert_eq!((worktree.x, worktree.y, worktree.h), (left, 0.0, strip - 1.0));
             let tool = collapsed.bounds_of("tabs.show_panel");
             assert_eq!(tool.x, left + metric("strip", "collapsed_label_padding_left"));

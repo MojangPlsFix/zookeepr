@@ -108,6 +108,7 @@ fn ac_config_23_a_sound_is_heard_as_it_is_chosen() {
             d.click(ASKS);
             d.keys("n enter");
             assert_eq!((label(&mut d, ASKS).as_str(), heard(&sounds)), ("None", vec![]));
+            assert!(d.layout().ids_matching(PLAY)[0].disabled);
             d.click(PLAY);
             assert_eq!(heard(&sounds), []);
 

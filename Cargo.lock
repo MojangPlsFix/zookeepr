@@ -8135,6 +8135,7 @@ dependencies = [
 name = "zookeepr-app"
 version = "0.1.0-alpha.7"
 dependencies = [
+ "accesskit",
  "embed-resource",
  "futures",
  "futures-lite",
