@@ -106,6 +106,7 @@ pub mod tabs;
 pub mod terminal_input;
 pub mod text_edit;
 pub mod toast;
+pub mod trail;
 pub mod tray;
 pub mod tree;
 pub mod trust;

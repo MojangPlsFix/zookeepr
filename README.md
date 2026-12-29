@@ -285,6 +285,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+W` | Close tab (asks first if its agent works or waits for you) |
 | `Ctrl+Shift+R` | Open the tab again that you closed last |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (left to right, like a browser) |
+| Side buttons of the mouse | Back and forward through the tabs, files and changes you were at; for keys, give `nav.back` and `nav.forward` some |
 | `Ctrl+Shift+]`, `Ctrl+Shift+[` | Next, previous worktree |
 | `Ctrl+Shift+J` | The next agent that needs you: it asks, or it is done |
 | `Ctrl+Shift+N` | New worktree |

@@ -124,6 +124,7 @@ impl RootView {
     /// The tab goes; the terminal shows again.
     pub(super) fn close_files_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = std::mem::take(&mut self.files.shown);
+        self.forget_pages(cx);
         if let Some(place) = self.files.hub.read(cx).place() {
             let tab = self.ui.files.tab_in(&place.env, &place.worktree);
             self.files.closed = tab.map(|tab| (place.clone(), tab.clone()));

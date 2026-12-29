@@ -95,6 +95,8 @@ fn metrics_icons_and_copy_equal_ui_spec() {
         ("tab_max_width", TAB_MAX_WIDTH),
         ("add_button", ADD_BUTTON),
         ("caption_button_width", CAPTION_BUTTON_WIDTH),
+        ("front_min_width", FRONT_MIN_WIDTH),
+        ("narrow_drag_gap", NARROW_DRAG_GAP),
         ("caption_button_height", CAPTION_BUTTON_HEIGHT),
         ("collapsed_toggle_width", COLLAPSED_TOGGLE_WIDTH),
         ("collapsed_label_padding_left", COLLAPSED_LABEL_PADDING_LEFT),
@@ -366,14 +368,14 @@ fn layout_scrolls_active_into_view_and_maps_pointer() {
     assert_eq!(input.content, 18.0 * 88.0);
     let mut scroll = Scroll::default();
     let l = input.layout(970.0, &mut scroll);
-    assert_eq!(l.viewport.w, 754.0);
-    assert_eq!(l.offset, 18.0 * 88.0 - 754.0);
+    assert_eq!(l.viewport.w, 690.0);
+    assert_eq!(l.offset, 18.0 * 88.0 - 690.0);
     assert_eq!(l.content_x(l.viewport.x), l.offset);
-    assert_eq!(l.content_x(100.0), 100.0 + l.offset);
+    assert_eq!(l.content_x(NAV_WIDTH + 36.0), 36.0 + l.offset);
     // The label shifts the viewport and the mapping.
     s.set_title_widths(vec![21.0; 18]);
     let l = s.layout_input(Some(50.0)).layout(970.0, &mut Scroll::default());
-    assert_eq!(l.content_x(50.0), l.offset);
+    assert_eq!(l.content_x(NAV_WIDTH + 50.0), l.offset);
 }
 
 #[test]

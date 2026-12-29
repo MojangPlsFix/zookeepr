@@ -231,6 +231,7 @@ impl RootView {
         self.projects.update(cx, |p, cx| p.set_keymap(keymap.clone(), cx));
         self.keymap = keymap;
         self.files_keymap(cx);
+        self.refresh_nav(cx);
         self.sync_rail_search(cx);
         cx.notify();
     }

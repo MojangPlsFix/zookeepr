@@ -134,6 +134,17 @@ impl WindowsWindowInner {
             WM_NCMBUTTONUP => {
                 self.handle_nc_mouse_up_msg(handle, MouseButton::Middle, wparam, lparam)
             }
+            // zookeepr patch: the side buttons over the caption, which upstream leaves out.
+            WM_NCXBUTTONDOWN | WM_NCXBUTTONDBLCLK => {
+                self.handle_xbutton_msg(handle, wparam, lparam, |this, handle, button, lparam| {
+                    this.handle_nc_mouse_down_msg(handle, button, wparam, lparam)
+                })
+            }
+            WM_NCXBUTTONUP => {
+                self.handle_xbutton_msg(handle, wparam, lparam, |this, handle, button, lparam| {
+                    this.handle_nc_mouse_up_msg(handle, button, wparam, lparam)
+                })
+            }
             WM_LBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Left, lparam),
             WM_RBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Right, lparam),
             WM_MBUTTONDOWN => self.handle_mouse_down_msg(handle, MouseButton::Middle, lparam),

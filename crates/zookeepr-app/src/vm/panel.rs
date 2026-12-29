@@ -5,7 +5,7 @@
 //! while it runs and hands the final one back on release, so `ui.json` is written once per drag (the root
 //! schedules the debounced write). Collapsing keeps the stored width: nothing here touches it.
 
-use crate::vm::tabs::{ADD_BUTTON, CAPTION_BUTTON_WIDTH, Chrome, MIN_DRAG_GAP, TAB_MIN_WIDTH};
+use crate::vm::tabs::{ADD_BUTTON, CAPTION_BUTTON_WIDTH, Chrome, FRONT_MIN_WIDTH, NARROW_DRAG_GAP, NAV_WIDTH};
 use crate::vm::{rail, ui_state::DEFAULT_PANEL_WIDTH};
 
 /// `metrics.panel.width`: the default and reset width, including the right hairline (D26).
@@ -34,16 +34,20 @@ pub fn reset(stored: u32) -> Option<u32> {
     (stored != DEFAULT_WIDTH).then_some(DEFAULT_WIDTH)
 }
 
-/// The work column's narrowest (AC-TABS-27): the caption buttons and the drag gap with custom chrome, `+` and one
-/// tab at [`TAB_MIN_WIDTH`]. The panel gives way to keep it: down to its minimum width, then it collapses.
+/// The work column's narrowest (AC-TABS-27): the caption buttons and the drag gap with custom chrome, the arrows,
+/// `+` and one tab with its sign, name and cross, and the
+/// `+2` for those that have no room. The panel gives way to keep it: down to its minimum width, then it collapses.
 pub const fn work_min_width(chrome: Chrome) -> f32 {
     let caption = if chrome.caption_buttons() {
-        3.0 * CAPTION_BUTTON_WIDTH + MIN_DRAG_GAP
+        3.0 * CAPTION_BUTTON_WIDTH + NARROW_DRAG_GAP
     } else {
         0.0
     };
-    caption + ADD_BUTTON + TAB_MIN_WIDTH
+    caption + NAV_WIDTH + ADD_BUTTON + FRONT_MIN_WIDTH + MORE_ROOM
 }
+
+/// What `+2` beside the tab in front takes.
+const MORE_ROOM: f32 = 42.0;
 
 /// `metrics.window.min_height`: the window's minimum height (with [`window_min_width`], the OS stops a resize there).
 pub const WINDOW_MIN_HEIGHT: f32 = 360.0;
@@ -154,19 +158,18 @@ mod tests {
     /// AC-TABS-27: the panel narrows to its minimum as the window does, then collapses on its own, and comes back.
     #[test]
     fn the_panel_gives_way_to_the_work_column() {
-        let work = 304.0;
-        assert_eq!(window_min_width(work), 349.0);
+        let work = 415.0;
+        assert_eq!(window_min_width(work), 460.0);
         assert_eq!(WINDOW_MIN_HEIGHT, 360.0);
         // 1280: room for the widest panel.
         assert_eq!(room(1280.0, work), Some(MAX_WIDTH));
-        // 640: 640 − 45 − 304 = 291.
-        assert_eq!(room(640.0, work), Some(291));
-        assert_eq!(room(529.0, work), Some(MIN_WIDTH), "the narrowest panel still fits");
-        assert_eq!(room(528.9, work), None, "then it collapses");
+        // 640: 640 − 45 − 415 = 180.
+        assert_eq!(room(640.0, work), Some(MIN_WIDTH));
+        assert_eq!(room(639.9, work), None, "then it collapses");
         assert_eq!(room(480.0, work), None);
         assert_eq!(room(300.0, work), None);
-        assert_eq!(work_width(529.0, MIN_WIDTH), work);
-        assert_eq!(work_width(349.0, 0), work);
+        assert_eq!(work_width(640.0, MIN_WIDTH), work);
+        assert_eq!(work_width(460.0, 0), work);
     }
 
     #[test]

@@ -25,6 +25,7 @@ fg_strong = "#f0f0f0"       # R0 --fg-strong; tok:26
 fg = "#d0d0d0"              # R0 --fg; tok:25
 muted = "#8a8a8a"           # R0 --muted (6.1:1 on black, 5.0:1 on fill_selected); tok:27
 faint = "#6b6b6b"           # R0 --faint (3.9:1, icons and stopped states only); c3:9; f3:5 (tok:28 legacy #4a4a4a is superseded)
+disabled = "#3a3a3a"        # user 2026-12-29: the sign of a button that cannot do anything now, the value of line_strong; exempt from non_text_contrast_min
 scroll_thumb = "#2a2a2a"    # PLAN §Theme tokens (scroll indicator, terminal only)
 caret = "#f0f0f0"           # R5 caret is a 1 px fg_strong bar; c3:63; f3:73
 picker_handle = "#ffffff"   # custom colour picker ring and hue bar borders; c3:157-158 (only inside the picker)
@@ -37,9 +38,9 @@ disconnected_dim_opacity = 0.60  # PLAN §States "frames frozen, dimmed 60 %"
 # Which tokens may colour text in chrome (R0: three text greys; R10: colour only on glyphs; R13 error action text).
 text_tokens = ["fg_strong", "fg", "muted"]                  # R0; Do/Don't "3 text greys"
 text_tokens_state = ["error", "blocked"]                     # R6 error line, R13 destructive action, R10 usage >= 80/90 %, rail badge
-icon_only_tokens = ["faint"]                                 # R0 "--faint … icons only"
+icon_only_tokens = ["faint", "disabled"]                     # R0 "--faint … icons only"
 # Neutral chrome colours: anything else in a chrome region must be a status colour, swatch, or an exempt region.
-chrome_neutrals = ["bg", "line", "line_strong", "fill_hover", "fill_selected", "input_selection", "fg_strong", "fg", "muted", "faint"]
+chrome_neutrals = ["bg", "line", "line_strong", "fill_hover", "fill_selected", "input_selection", "fg_strong", "fg", "muted", "faint", "disabled"]
 
 # Colours that must never appear in chrome regions (R0 deleted tokens; DESIGN-NOTES §2 trope 13 off-palette hues;
 # flows-v2/layout-c2 fixes). Terminal grid pixels are exempt (ANSI palette may legitimately contain #e5c07b).
@@ -169,7 +170,7 @@ scale = 1.0                 # scenario contract
 narrow_width = 900          # tok:57 .window.narrow (scenario c3-collapsed)
 narrow_height = 700         # tok:57
 short_height = 480          # PROPOSED: s-short-window height for PLAN "At short heights … scroll the panel"
-min_width = 349             # accepted default 2026-12-17 (AC-TABS-27): rail 44 + hairline 1 + work column minimum 304 (3 × caption 46 + drag gap 46 + add 32 + tab_min_width 88)
+min_width = 460             # accepted default 2026-12-17 (AC-TABS-27): rail 44 + hairline 1 + work column minimum 415 (3 × caption 46 + narrow_drag_gap 24 + arrows 64 + add 32 + front_min_width 115 + the number beside it 42); 349 before the arrows (agent, 2026-12-29, AC-TABS-45)
 min_height = 360            # accepted default 2026-12-17 (AC-TABS-27): the OS stops a resize below min_width × min_height
 
 [metrics.rail]
@@ -331,6 +332,8 @@ more_padding_x = 4          # agent, 2026-12-29: around the number of the tabs o
 more_gap = 4                # between the sign of a state and that number, for which there is always room
 more_between_min = 44       # half a tab: what the two numbers leave between them, else there are none
 add_button = 32             # c3:101 (32×32)
+front_min_width = 115       # agent, 2026-12-29: a tab with its sign, the beginning of its name and its cross; the drag gap and the panel give way for it (AC-TABS-45)
+narrow_drag_gap = 24        # agent, 2026-12-29: what is left of the drag gap then, at least
 caption_button_width = 46   # PLAN §Tab strip "46×32 caption buttons"; c3:103
 caption_button_height = 32  # c3:103
 collapsed_toggle_width = 32 # c3:105 (.wt .tool, shown when the panel is collapsed)
@@ -622,6 +625,8 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "sidebar.focus" = "Ctrl+Shift+E"
 "agents.focus" = "Ctrl+Shift+A"
 "sidebar.toggle" = "Ctrl+Shift+B"
+"nav.back" = "none"                  # user 2026-12-29: palette, the arrows and the side buttons of a mouse (AC-TABS-45)
+"nav.forward" = "none"
 "files.toggle" = "Ctrl+Shift+G"      # user 2026-12-27: the sidebar "Files and changes"
 "change.next" = "Ctrl+Shift+."       # agent 2026-12-27: `>` and `<` on a US keyboard, free on every layout
 "change.prev" = "Ctrl+Shift+,"
@@ -742,7 +747,7 @@ area_budget_s = 15               # per AC area
 [a11y]
 text_contrast_min = 4.5          # D30a WCAG AA (1.4.3) normal text
 large_text_contrast_min = 3.0    # WCAG AA large text (not used: the largest UI text is 15 px)
-non_text_contrast_min = 3.0      # WCAG 1.4.11: icons, status glyphs, focus indicators
+non_text_contrast_min = 3.0      # WCAG 1.4.11: icons, status glyphs, focus indicators; not colors.disabled (1.4.11 exempts inactive controls)
 status_contrast_min = 7.9        # D27
 focus_ring_px = 1                # D30a "visible 1 px focus ring"; R3; R5; R13
 scales = [1.0, 1.25, 1.5, 2.0]   # M1.U9, M3.U2, M5.U2 "125–200 % scaling"
@@ -807,6 +812,8 @@ chevron_down = "eab4"    # R8; c3:283; the newer match (find line)
 chevron_up = "eab7"      # the older match (find line; user 2026-12-24)
 chevron_right = "eab6"   # R8; c3:283
 chevron_left = "eab5"    # back to icons; c3:439
+arrow_left = "ea9b"      # user 2026-12-29: back, at the start of the strip (AC-TABS-45)
+arrow_right = "ea9c"     # the same: forward
 close = "ea76"           # tab ×, toast ×; c3:393; f3:211
 add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
 more = "ea7c"            # codicon ellipsis: R2's row action `⋯` on worktree rows (user, 2026-12-16)
@@ -923,6 +930,8 @@ tooltip_env_menu = "Environment menu"          # agent, 2026-12-25: the panel he
 tooltip_env_done_one = "1 agent done"          # user 2026-12-18: environment tooltip line, done agents not seen yet (AC-RAIL-07)
 tooltip_env_done = "{n} agents done"           # user 2026-12-18: the same line above one agent (AC-RAIL-07)
 tooltip_close_tab = "Close tab  Ctrl+Shift+W"  # c3:393
+tooltip_go = ["Back to {place}", "Forward to {place}"]  # user 2026-12-29: the arrows at the start of the strip (AC-TABS-45)
+tooltip_nowhere = ["Nowhere to go back to", "Nowhere to go forward to"]  # user 2026-12-29: the same without a place to go to
 tooltip_new_tab = "New tab  Ctrl+Shift+T"      # f3:254 (c3:397 omits the chord)
 tooltip_refresh = "Reload usage"                    # R12; c3:411
 caption_minimize = "Minimize"                  # c3:399; accessible name only, no tooltip (user 2026-12-23)
@@ -1236,7 +1245,7 @@ avoid = [
 # Every sign the app draws, but the marks of the agents, which the harness table has. The set is closed (user, 2026-12-29): a new
 # sign, dot or filled shape is shown to him in a picture first, and stands here only after his yes. The same rule reads it.
 drawn = [
-  "add", "branch", "check", "check_all", "chevron_down", "chevron_left", "chevron_right", "chevron_up", "circle",
+  "add", "arrow_left", "arrow_right", "branch", "check", "check_all", "chevron_down", "chevron_left", "chevron_right", "chevron_up", "circle",
   "claude", "close", "code", "comment", "config", "copilot", "diff", "disconnected", "edit", "env_arch", "env_linux",
   "env_ubuntu", "env_windows", "error", "file", "files_toggle", "filter", "folder", "image", "loading", "maximize",
   "minimize", "modified", "more", "none", "openai", "panel_toggle", "pinned", "play", "refresh", "remove", "search", "shell",

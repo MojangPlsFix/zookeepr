@@ -521,7 +521,8 @@ impl RootView {
             .on_key_down(cx.listener(Self::key_down))
             .size_full()
             .bg(theme::BG)
-            .child(press::watch());
+            .child(press::watch())
+            .child(Self::watch_side_buttons(cx));
         if !self.snapshot {
             return ui_id(root, "window.root").into_any_element();
         }

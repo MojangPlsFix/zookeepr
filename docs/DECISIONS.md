@@ -243,8 +243,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   `metrics.panel.width_min`, then collapses on its own as if toggled, without changing the saved preference
   (`ui.json` keeps `panel.visible` and `panel.width`), and comes back when there is room again; while it is
   collapsed that way the strip's label has no show-panel tool and `sidebar.toggle`, `sidebar.focus`, `panel.search`
-  and `agents.focus` do nothing. The window's minimum size is `metrics.window.min_width` = 349 (rail, hairline and
-  the work column's 304) × `min_height` = 360, so the OS stops a resize there. In a narrow strip the zoom label
+  and `agents.focus` do nothing. The window's minimum size is `metrics.window.min_width` = 349, since 2026-12-29 460 (rail, hairline and
+  the work column's 304, then 415: "Back and forward") × `min_height` = 360, so the OS stops a resize there. In a narrow strip the zoom label
   gives way like the collapsed-panel label (before it). AC-TABS-27.
 
 ## User decisions (2026-12-16)
@@ -3939,6 +3939,20 @@ chooser" (AC-PAL-13, AC-PAL-24, DD7, R13 and that part of D29).
 - **No moves in the menus** **[user]**, by the picture: dragging, `Ctrl+Shift+↑`/`↓` and the palette do that.
 - **The first row is marked** **[user]**, by the picture, and it never removes anything. Letting the right button go where it went down chooses nothing.
 - **One list** for the menus and the select boxes of Settings (`vm/pick_list.rs`, `ui/pick_list.rs`), so that they cannot drift apart.
+## Back and forward (user, 2026-12-29)
+
+- **Two arrows at the start of the tab strip** **[user]**, picked from pictures, with the side buttons of the mouse. They go through the places he was at, over worktrees and environments. They are the arrows of the icon set, in the `+`'s size and colour, and
+  always stand there: before the pinned tabs, without a tab too, so that no tab moves when a way opens.
+- **A place is a tab**: a terminal or an agent, a file, or the changes, each in its worktree. The settings, a page and the palette are none, so back from the settings is where he was before. Not the line in a file. What closed is skipped, somewhere new drops what was ahead, 50 are kept, and nothing is saved.
+- **No key by default.** `Alt+Left` and `Alt+Right` move by a word in shells and editors, and `Ctrl+Shift+Left` and `Right` select one. The two actions are in the palette and the settings, where he can give them keys.
+- **The side buttons are always zookeepr's**, wherever the pointer is, also where the program in the terminal asked for the mouse, with or without `Ctrl` and `Shift`. The rule for clicks is another one, since a program that asked for them gets them; but no
+  program ever got these two from zookeepr, so nothing is taken away, and back that works everywhere but over some terminals would be no back.
+- **In a narrow window the panel gives way** for them, down to its minimum, then it collapses; at 640 px it is 180 px wide instead of 220. Then the free part of the strip, by which the window is dragged, goes from 46 to 24 px. The tab in front keeps its sign, a short name and its cross, and the number of the others stands beside it. The smallest
+  window is 460 px wide for that, before 349.
+- **A button that cannot do anything now looks like it** **[user]**: "nowhere to go yet shouldn't we indicate that better? Feels like we need clickable and disabled state". Its sign was `faint` beside `muted`, which nobody tells apart. It is now `disabled`,
+  the value of `line_strong`, without a fill, a press or a stop of `Tab`, announced as disabled, and its tooltip still says what it is. The same for every button that is a sign alone (`ui::button::off`, held by the rule `one-look`): those of the page of the
+  files, of the line that finds and of a sound set to none, too. `faint` stays for icons that say something, as a stopped environment.
+- **It is exempt from the contrast minimum** (AC-A11Y-02), as WCAG 1.4.11 exempts what cannot be used: the limit stays 3:1 for everything else.
 ## Three clicks and the whole output (user, 2026-12-29)
 
 "3 clicks doesn't copy the whole output only visible". The same output, copied in the Windows app from a core in WSL with his shell's settings, came whole every time; found on the way (agent):

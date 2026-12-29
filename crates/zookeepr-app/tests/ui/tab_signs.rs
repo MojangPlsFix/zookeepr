@@ -12,9 +12,10 @@ use crate::stat::{focus, turning_arcs};
 
 /// The sign of tab `tab` and what its tooltip adds.
 fn sign(app: &mut App, tab: &str) -> Option<(TabStatus, Option<String>)> {
+    let drawn = app.driver.layout_as_known();
     let tabs = app.read(|r, cx| r.strip_tabs(cx));
     let tab = tabs.into_iter().find(|t| t.id == tab)?;
-    let drawn = app.driver.layout().has_id(&format!("tabs.tab.glyph:{}", tab.id));
+    let drawn = drawn.has_id(&format!("tabs.tab.glyph:{}", tab.id));
     assert_eq!(drawn, tab.status.is_some());
     Some((tab.status?, tab.msg))
 }
