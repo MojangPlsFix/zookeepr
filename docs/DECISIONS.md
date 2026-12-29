@@ -3927,3 +3927,13 @@ The user wants zookeepr to look and behave the same everywhere: one meaning for 
 - **What has no word says it in a tooltip** (AC-A11Y-13), and nothing that opens is wider than the window (AC-MODAL-44).
 - **Checks hold it**: `ci/test-policy.py` (rule `one-look`) reads the words the app does not say from `[words]` in the spec and knows the files that own a colour, a sign and a button's frame, and `[signs]`, the closed set of signs; the scenes are walked for the rest.
 - Left for a task of its own: the UI zoom does not reach dialogs, the palette and the settings.
+
+## Three clicks and the whole output (user, 2026-12-29)
+
+"3 clicks doesn't copy the whole output only visible". The same output, copied in the Windows app from a core in WSL with his shell's settings, came whole every time; found on the way (agent):
+
+- **A selected output goes on with its command.** It ended where the output stood at the third click, so `Ctrl+C` a moment later missed the rest.
+- **A window that fell more than 4 MiB behind gets the history afterwards** (amends D46). It kept the screen alone until the tab was opened again: scrolling back ended there, and so did every selection. The core
+  paints it once more, with the history, when the window has taken everything; at most one such paint for each 4 MiB dropped.
+- **`Copied` is true.** Windows gives the clipboard to one program at a time and says nothing about what is lost, so the text is read back there, tried again for a moment, and then refused with a notice.
+- **The log has a line for each copy from a terminal**: how many rows were selected, how many lines and bytes were copied, how many rows the window holds. Never the text.

@@ -132,7 +132,7 @@ fn the_output_of_a_command_lies_between_two_prompts() {
     let mut painted = Terminal::new(20, 6, Hooks::default()).unwrap();
     painted.write(&live.repaint_final(100).unwrap().bytes);
     for (t, name) in [(&live, "live"), (&painted, "painted")] {
-        let rows: Vec<_> = (0..12).map(|at| t.output_rows(at).unwrap()).collect();
+        let rows: Vec<_> = (0..12).map(|at| t.output_rows(at, false).unwrap()).collect();
         let (first, second) = (Some((3, 5)), Some((8, 8)));
         assert_eq!(
             rows,
@@ -154,5 +154,11 @@ fn the_output_of_a_command_lies_between_two_prompts() {
             "{name}"
         );
     }
-    assert_eq!(terminal("a\r\nb\r\n").output_rows(0).unwrap(), None, "no marks");
+    let bare = terminal("a\r\nb\r\n");
+    assert_eq!(bare.output_rows(0, false).unwrap(), None, "no marks");
+    assert_eq!(
+        bare.output_rows(0, true).unwrap(),
+        Some((0, 1)),
+        "they fell out of the history"
+    );
 }

@@ -140,6 +140,36 @@ fn more_than_four_mib_waiting_is_dropped_for_a_recovery_paint() {
     assert_eq!(flow.uncredited(), WINDOW);
 }
 
+/// The paint after a drop has no history; the client gets that once it has taken everything, and once only.
+#[test]
+fn the_history_follows_a_recovery_once_the_client_has_caught_up() {
+    let mut flow = live();
+    assert_eq!(flow.output(&vec![0; WINDOW]), WINDOW);
+    assert_eq!(flow.output(&vec![0; LIVE_BACKLOG_MAX + 1]), 0);
+    let recovery = flow.painted();
+    assert!(flow.paint_written(recovery).is_empty());
+    assert_eq!(flow.phase(), Phase::Live);
+    assert!(flow.credit(WINDOW as u32 - 5).is_empty());
+    assert_eq!(flow.output(b"ab"), 2);
+    assert!(flow.credit(5).is_empty());
+    assert_eq!(flow.phase(), Phase::Live, "two bytes are on their way");
+    assert!(flow.credit(2).is_empty());
+    assert_eq!(flow.due_paint(), Some(false));
+    let whole = flow.painted();
+    assert!(flow.paint_written(whole).is_empty());
+    assert_eq!(flow.output(b"c"), 1);
+    assert!(flow.credit(1).is_empty());
+    assert_eq!(flow.phase(), Phase::Live);
+    // Nothing was on its way when the recovery went out: no credit will come.
+    let mut flow = Flow::new();
+    let first = flow.painted();
+    assert_eq!(flow.output(&vec![0; LIVE_BACKLOG_MAX + 1]), 0);
+    flow.paint_written(first);
+    let recovery = flow.painted();
+    flow.paint_written(recovery);
+    assert_eq!(flow.due_paint(), Some(false));
+}
+
 #[test]
 fn an_overflow_during_a_paint_asks_for_a_recovery_once_it_is_written() {
     let mut flow = Flow::new();
@@ -158,9 +188,9 @@ fn an_overflow_during_a_paint_asks_for_a_recovery_once_it_is_written() {
     let second = flow.painted();
     assert_eq!(second, first + 1);
     assert_eq!(flow.held(), 0);
-    // The recovery cleared the overflow: this paint goes live.
+    // The recovery cleared the overflow: what is due now is the history.
     assert!(flow.paint_written(second).is_empty());
-    assert_eq!(flow.phase(), Phase::Live);
+    assert_eq!(flow.phase(), Phase::Waiting { recovery: false });
 }
 
 #[test]

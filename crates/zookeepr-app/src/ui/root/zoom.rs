@@ -6,11 +6,11 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Task, Window,
-    div, px,
+    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Task, Window, div, px,
 };
 
 use super::{RootView, UiZoom};
+use crate::ui::clipboard;
 use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::ui_font,
@@ -19,8 +19,10 @@ use crate::ui::{
     theme,
 };
 use crate::vm::about::COPIED;
+use crate::vm::clipboard::NOT_COPIED;
 use crate::vm::metrics::ZoomStep;
 use crate::vm::motion::OPEN_SLIDE_MS;
+use crate::vm::notice::NoticeKind;
 use crate::vm::tabs::TITLE_SIZE;
 use crate::vm::zoom_indicator::{PILL_MS, PILL_PADDING_X, PILL_PADDING_Y, PILL_TOP, pill_text};
 
@@ -37,15 +39,19 @@ impl RootView {
         self.show_pill("term.zoom_pill", pill_text(step).into(), cx);
     }
 
-    /// Everything the window copies for the user goes to the clipboard here, or says [`Self::show_copied`] itself.
+    /// Everything the window copies for the user goes to the clipboard here, or says [`Self::tell_copied`] itself.
     pub(super) fn copy_text(&mut self, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.show_copied(cx);
+        let done = clipboard::copy(text, cx);
+        self.tell_copied(done, cx);
     }
 
-    /// What the user copied is on the clipboard.
-    pub(super) fn show_copied(&mut self, cx: &mut Context<Self>) {
-        self.show_pill("term.copied", COPIED.into(), cx);
+    /// What the user copied is on the clipboard, or not: then nothing says that it is.
+    pub(super) fn tell_copied(&mut self, done: bool, cx: &mut Context<Self>) {
+        if done {
+            self.show_pill("term.copied", COPIED.into(), cx);
+        } else {
+            self.paste_notice(NoticeKind::Error, NOT_COPIED.to_owned(), cx);
+        }
     }
 
     /// Shows `text` and (re-)arms the timer; a pill already showing keeps its slide.

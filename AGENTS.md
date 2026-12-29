@@ -56,6 +56,7 @@ every task needs (`just agent-docs` caps its length). Procedures are skills in `
 - Copied Herdr files carry a "Derived from herdr-… <path>, Apache-2.0; modified" header (D19).
 - What the UI can do an agent can do: a new action comes with its CLI command, or `ci/agent-commands.txt` says why not.
 - A change users notice adds one plain line in `changes/<name>.md` (format: `changes/README.md`), not in `CHANGELOG.md`.
+- If the website or its interactive demo (`site/`) shows what you changed, change it there too, from real renders.
 
 ## Tests
 

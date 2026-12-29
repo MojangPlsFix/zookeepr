@@ -246,8 +246,11 @@ fn repeated_overflow_recovers_exactly() {
         );
         app.viewer_mut(s).crediting = true;
         app.credit_all(s);
-        app.until("the mirror to catch up", |c| {
-            c.viewer(s).live_now() && Some(visible(c.viewer(s).mirror())) == server.terminals().with_vt(&id, visible)
+        app.until("the mirror to catch up, with its history", |c| {
+            let whole = c.viewer(s).paints.last().is_some_and(|p| !p.recovery);
+            whole
+                && c.viewer(s).live_now()
+                && Some(visible(c.viewer(s).mirror())) == server.terminals().with_vt(&id, visible)
         });
     }
 }

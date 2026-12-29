@@ -22,8 +22,8 @@ pub enum TerminalEvent {
     Refused(String),
     /// A click with Ctrl on this `http` or `https` address: the host opens it in the browser.
     OpenLink(String),
-    /// Text of the terminal is on the clipboard.
-    Copied,
+    /// Text of the terminal is on the clipboard, or another program kept that.
+    Copied(bool),
     /// Which file one of these texts stands for, the most likely first; [`super::TerminalView::located`] takes the answer.
     Locate(Vec<String>),
     /// A click with Ctrl on the name of a file of the worktree, with the line that stands with it.
