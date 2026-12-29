@@ -329,6 +329,7 @@ fn steady_tab(a: &TerminalInfo, b: &TerminalInfo) -> bool {
         last_active_ms: _,
         sessions: _,
         held: _,
+        command: _,
         pinned,
     } = a;
     (id, env, worktree, kind, harness) == (&b.id, &b.env, &b.worktree, &b.kind, &b.harness)

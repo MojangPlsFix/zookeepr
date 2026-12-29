@@ -398,7 +398,10 @@ fn prompt_marks_in_order() {
         Mark::CommandEnd { exit_code: Some(1) },
         Mark::CommandEnd { exit_code: None },
     ];
-    assert_eq!(term.events.take(), marks.map(|mark| Rec::Event(VtEvent::Mark(mark))));
+    let mut events = term.events.take();
+    // What the marks say of the command is told once its window ends.
+    events.retain(|rec| !matches!(rec, Rec::FlushAt(_)));
+    assert_eq!(events, marks.map(|mark| Rec::Event(VtEvent::Mark(mark))));
 }
 
 /// AC-SHELL-14/16 (session half): without a report the cwd comes from `/proc` on demand; a report wins; a full

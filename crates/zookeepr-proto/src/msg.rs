@@ -23,6 +23,7 @@ pub use crate::settings::{
     AgentSettings, DEFAULT_MAX_PARALLEL_AGENTS, DEFAULT_SCROLLBACK_LINES, DEFAULT_SCROLLBACK_MAX_BYTES, ResumeSettings,
     Scrollback, Settings, UpdateBeforeResume,
 };
+use crate::terminal::CommandState;
 use crate::update::SessionUpdate;
 
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
@@ -595,6 +596,9 @@ pub struct TerminalInfo {
     /// they go in once he sends or clears it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<String>,
+    /// The command its shell ran last in this run of the daemon; absent before the first one, and where nothing marks them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CommandState>,
     /// The user pinned it ([`crate::terminal::TERMINAL_PIN`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,

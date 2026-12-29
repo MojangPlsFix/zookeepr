@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, TermKind, TermState};
 use zookeepr_proto::msg::{Display, Settings, TerminalKind};
+use zookeepr_proto::terminal::CommandState;
 use zookeepr_vt::Hooks;
 
 use super::report::{self, Report};
@@ -131,6 +132,7 @@ impl Terminals {
                 attention_ms: None,
             },
             last_active_ms: self.host.wall_ms(),
+            command: None,
             typed: rec.typed_agent.clone(),
             sessions: u32::from(rec.typed_agent.is_some() || super::records::holds_session(&rec.kind)),
             prompt_back: false,
@@ -207,6 +209,9 @@ impl Terminals {
         session
             .signals()
             .restore(&session.vt(), reads, rec.line_unfinished, shell_waits);
+        // How an earlier one ended is not known any more.
+        let running = session.signals().lock().commands.running();
+        lock(&info).command = running.then_some(CommandState::Running);
         self.host.set_live(&self.running);
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))

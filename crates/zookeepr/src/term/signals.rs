@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use zookeepr_proto::terminal::CommandState;
 use zookeepr_vt::Terminal;
 
 use super::line::{Line, Typed};
@@ -323,8 +324,8 @@ impl Signals {
         }
     }
 
-    /// A shell's mark at `now`.
-    pub(crate) fn mark(&self, mark: Mark, now: u64) {
+    /// A shell's mark at `now`. Returns what it says of the shell's command.
+    pub(crate) fn mark(&self, mark: Mark, now: u64) -> Option<CommandState> {
         let mut state = self.lock();
         match mark {
             // The prompt of another shell (one inside this one, over ssh) may mark no input.
@@ -340,7 +341,7 @@ impl Signals {
             }
             Mark::CommandEnd { .. } => {}
         }
-        state.commands.mark(mark, now);
+        state.commands.mark(mark, now)
     }
 
     /// The agent there began a turn at `now`: it took what Enter sent. Returns whether that ends anything.
