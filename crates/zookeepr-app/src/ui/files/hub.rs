@@ -49,8 +49,8 @@ pub enum HubEvent {
     Say(String),
     /// Something the user is told that is no refusal.
     Tell(&'static str),
-    /// What he selected is on the clipboard.
-    Copied,
+    /// What he selected is on the clipboard, or another program kept that.
+    Copied(bool),
     /// A link in the file on the page was pressed.
     Follow(Goes),
     /// A file was opened to be read, at a line when one was named, or a change in the list was.

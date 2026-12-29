@@ -9,7 +9,7 @@
 //!   bytes wait in the backlog. Paint bytes are never credited and never count toward the backlog.
 //! - Live bytes go out while fewer than [`CREDIT_WINDOW`] sent bytes are uncredited; the rest waits. More than
 //!   [`LIVE_BACKLOG_MAX`] waiting bytes are dropped whole: a live stream then waits for a recovery paint (no
-//!   history); during an outstanding paint the recovery follows once that paint is written.
+//!   history, which follows once the client has caught up); during an outstanding paint the recovery follows once that paint is written.
 //! - Uncredited bytes stay counted across paints: the client credits every live byte it received, also those its
 //!   discarded mirror took before a `PAINT_BEGIN`.
 //! - A resize puts `SIZE_APPLIED` behind the bytes parsed before it. A waiting stream gets none: its paint carries
@@ -63,6 +63,8 @@ pub struct Flow {
     uncredited: usize,
     /// The backlog overflowed while a paint was outstanding.
     overflowed: bool,
+    /// The last paint had no history: the client gets it in a paint of its own once it has taken everything.
+    short: bool,
     /// Why the stream ends once everything before it is out.
     closing: Option<CloseReason>,
 }
@@ -83,6 +85,7 @@ impl Flow {
             held: 0,
             uncredited: 0,
             overflowed: false,
+            short: false,
             closing: None,
         }
     }
@@ -108,6 +111,7 @@ impl Flow {
     /// A paint was queued for the client: returns its `paint_seq`. The backlog it covers is dropped.
     pub fn painted(&mut self) -> u64 {
         self.paint_seq += 1;
+        self.short = self.phase == Phase::Waiting { recovery: true };
         self.phase = Phase::Painting { seq: self.paint_seq };
         self.drop_backlog();
         self.overflowed = false;
@@ -126,7 +130,16 @@ impl Flow {
             return Vec::new();
         }
         self.phase = Phase::Live;
-        self.drain()
+        let out = self.drain();
+        self.caught_up();
+        out
+    }
+
+    /// A client that took everything after a paint without history is due one with it.
+    fn caught_up(&mut self) {
+        if self.short && self.phase == Phase::Live && self.uncredited == 0 && self.backlog.is_empty() {
+            self.phase = Phase::Waiting { recovery: false };
+        }
     }
 
     /// Live bytes the VT just parsed: returns how many of them (a prefix) go out now; the rest is held. A waiting
@@ -154,7 +167,9 @@ impl Flow {
     /// The client consumed `n` live bytes.
     pub fn credit(&mut self, n: u32) -> Vec<Emit> {
         self.uncredited = self.uncredited.saturating_sub(n as usize);
-        self.drain()
+        let out = self.drain();
+        self.caught_up();
+        out
     }
 
     /// The terminal was resized at this point of its byte stream.

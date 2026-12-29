@@ -1,7 +1,7 @@
 //! The menu of a tab, opened on it in the strip or on its row in the panel, and the pin that puts it into the panel's
 //! Pinned section (AC-PANEL-59, AC-TABS-34). The palette lists the same actions for the tab in front.
 
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{Context, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::agents::AGENT_MARK_UNREAD;
@@ -181,7 +181,7 @@ impl RootView {
                     s.envs[s.selected].check_close_others(tab.id.as_str());
                 }
             }
-            TAB_COPY_PATH => cx.write_to_clipboard(ClipboardItem::new_string(tab.cwd)),
+            TAB_COPY_PATH => self.copy_text(tab.cwd, cx),
             TAB_TO_WORKTREE => {
                 let items = self.other_worktrees(&tab, cx);
                 self.open_palette(Palette::open(Mode::Pick(tab_move::PICK), items), window, cx);

@@ -1,11 +1,12 @@
 //! What an update of a core does ([`RootView::apply`]), with and without a window. Every kind stands there by name, so one
 //! that is new does not compile until it is decided what it does in the tray.
 
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{Context, Window};
 
 use super::batch::Changes;
 use super::focus::Focus;
 use super::{RootView, Update};
+use crate::ui::clipboard;
 use crate::ui::pictures::Ask;
 use crate::ui::window::AppConfig;
 use crate::vm::close::restart_refused;
@@ -31,7 +32,7 @@ impl RootView {
             // With no notice: a program that copies does so all the time.
             Update::Clipboard(text) => {
                 if AppConfig::get(cx).config().terminal.takes_clipboard(&text) && !self.servers.holds_clipboard() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    let _ = clipboard::copy(text, cx);
                 }
             }
             // OS notifications (M3.U9); the attention badges follow the status records instead. Tray-only nothing is

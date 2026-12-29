@@ -9,6 +9,7 @@ pub mod animation;
 pub mod ask_dialog;
 pub mod button;
 pub mod check_box;
+pub mod clipboard;
 pub mod clock;
 pub mod close_confirm;
 pub mod config_watch;

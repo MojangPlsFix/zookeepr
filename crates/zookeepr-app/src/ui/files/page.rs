@@ -6,11 +6,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, Role,
-    ScrollEvent, ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Window, canvas, container_query, div, img, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Entity, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent,
+    ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas,
+    container_query, div, img, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::files::{Change, ChangeGroup, ChangeKind};
 use zookeepr_proto::model::LineCount;
@@ -21,6 +21,7 @@ use super::look;
 use super::rows::{chevron, comment_mark, counts, letter, name, plain};
 use super::tick;
 use crate::icons::Icon;
+use crate::ui::clipboard;
 use crate::ui::fonts::ui_font;
 use crate::ui::icons::icon;
 use crate::ui::root::UiZoom;
@@ -264,8 +265,8 @@ impl FilesPage {
         let text = self.selection(cx);
         let copied = text.is_some();
         if let Some(text) = text {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.hub.update(cx, |_, cx| cx.emit(HubEvent::Copied));
+            let done = clipboard::copy(text, cx);
+            self.hub.update(cx, |_, cx| cx.emit(HubEvent::Copied(done)));
         }
         copied
     }

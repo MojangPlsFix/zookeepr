@@ -7,6 +7,7 @@ use super::servers::id_of;
 use crate::conn::Launch;
 use crate::ssh_remove::Removal;
 use crate::ui::window::AppConfig;
+use crate::vm::clipboard::NOT_COPIED;
 use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::server::Server;
 use crate::vm::settings::{PC_TOLD, Pc};
@@ -24,9 +25,12 @@ impl RootView {
             },
             Pc::Other => {
                 let (text, with_key) = (setup.text)();
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                self.servers.setup_copied = Some(std::time::Instant::now());
-                PC_TOLD[usize::from(!with_key)].to_owned()
+                if crate::ui::clipboard::copy(text, cx) {
+                    self.servers.setup_copied = Some(std::time::Instant::now());
+                    PC_TOLD[usize::from(!with_key)].to_owned()
+                } else {
+                    NOT_COPIED.to_owned()
+                }
             }
         };
         self.servers.pc_told[pc as usize] = Some(said);

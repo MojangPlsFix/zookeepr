@@ -123,6 +123,14 @@ fn lagging_viewer_gets_recovery_paint() {
     app.until("the mirror to catch up", |c| {
         c.viewer(s).live_now() && Some(visible(c.viewer(s).mirror())) == server.terminals().with_vt(&id, visible)
     });
+    app.until("the history", |c| {
+        c.viewer(s).live_now()
+            && c.viewer(s)
+                .paints
+                .last()
+                .is_some_and(|p| !p.recovery && p.history_lines > 0)
+    });
+    assert_eq!(screen(app.viewer(s).mirror()), daemon(&server, &id));
     let kinds = &app.viewer(s).kinds;
     let begins = kinds.iter().filter(|k| **k == Kind::PaintBegin).count();
     assert_eq!(begins, app.viewer(s).paints.len());

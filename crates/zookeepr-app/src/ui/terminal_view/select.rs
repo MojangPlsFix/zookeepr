@@ -8,7 +8,7 @@ use zookeepr_vt::{
 };
 
 use super::{TerminalEvent, TerminalView, report};
-use crate::ui::window::AppConfig;
+use crate::ui::{clipboard, window::AppConfig};
 use crate::vm::{file_links, links};
 
 /// The first and the last cell of a selected unit, as screen cells.
@@ -42,8 +42,26 @@ impl TerminalView {
         if self.target().harness.is_some() {
             return Ok(None);
         }
-        let rows = self.term.output_rows(row)?;
+        let rows = self.term.output_rows(row, self.marks)?;
         Ok(rows.map(|(first, last)| ((0, first), (self.grid.0 - 1, last))))
+    }
+
+    /// The selected output of a command goes on with it: what is copied is what stands there then.
+    pub(super) fn grow_output(&mut self) -> Result<(), Error> {
+        if !self.output {
+            return Ok(());
+        }
+        let Some(selected) = self.term.selection()? else {
+            self.output = false;
+            return Ok(());
+        };
+        if let Some(unit) = self.output_at(selected.end.1)?
+            && unit.0.1 <= selected.start.1
+            && unit.1.1 > selected.end.1
+        {
+            self.select_unit(unit)?;
+        }
+        Ok(())
     }
 
     pub(super) fn select_unit(&mut self, (first, last): Unit) -> Result<(), Error> {
@@ -59,13 +77,20 @@ impl TerminalView {
 
     /// `edit.copy`: the selection's text to the clipboard (and, on Linux, the primary selection).
     pub fn copy(&mut self, cx: &mut Context<Self>) {
+        report(self.grow_output());
         match self.term.selection_format_alloc() {
             Ok(Some(text)) if !text.is_empty() => {
+                let (lines, bytes) = (text.lines().count(), text.len());
                 // GPUI has a primary selection on Linux only.
                 #[cfg(target_os = "linux")]
                 cx.write_to_primary(ClipboardItem::new_string(text.clone()));
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                cx.emit(TerminalEvent::Copied);
+                let copied = clipboard::copy(text, cx);
+                // Never the text: how much of it there was tells whether a part is missing.
+                let selected = self.term.selection().ok().flatten();
+                let rows = selected.map_or(0, |at| at.start.1.abs_diff(at.end.1) + 1);
+                let held = self.term.scrollbar().map_or(0, |at| at.total);
+                tracing::info!(rows, lines, bytes, held, copied, "copied from a terminal");
+                cx.emit(TerminalEvent::Copied(copied));
             }
             Ok(_) => {}
             Err(e) => report(Err(e)),
@@ -85,6 +110,18 @@ impl TerminalView {
             self.copy(cx);
         }
     }
+}
+
+/// Whether a shell marks its commands in `bytes` (OSC 133).
+pub(super) fn has_marks(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    while let Some(at) = rest.iter().position(|byte| *byte == 0x1b) {
+        rest = &rest[at + 1..];
+        if rest.starts_with(b"]133;") {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `at` is in `unit`, from left to right and from top to bottom.

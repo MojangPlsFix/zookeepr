@@ -537,7 +537,7 @@ impl RootView {
             HubEvent::Ask(..) | HubEvent::Keep(..) => {}
             HubEvent::Say(why) => self.files_notice(ask::kind(&why), &why, cx),
             HubEvent::Tell(what) => self.files_notice(NoticeKind::Info, what, cx),
-            HubEvent::Copied => self.show_copied(cx),
+            HubEvent::Copied(done) => self.tell_copied(done, cx),
             HubEvent::Went => self.files_told_over(cx),
             HubEvent::OpenFile(path, line) => self.open_file(&path, line, true, window, cx),
             HubEvent::Follow(goes) => self.follow(goes, window, cx),
