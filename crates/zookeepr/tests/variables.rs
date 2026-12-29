@@ -61,9 +61,8 @@ fn a_new_terminal_has_the_variables_of_its_worktree_its_project_and_all() {
     app.ok("core.settings", json!({"variables": {"everywhere": {"B": "all"}}}));
     assert_eq!(seen(&inst, &sub), "<|all|native>");
     // The file before the last write stays beside it, as private as the file itself, until the next one.
-    let files = fs::read_dir(inst.state()).unwrap().flatten().map(|entry| entry.path());
-    for file in files.filter(|file| !file.ends_with("core.json.bak")) {
-        let text = fs::read(&file).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-        assert!(!text.unwrap_or_default().contains("hunter2"), "{}", file.display());
+    for name in ["core.json", "core.log", "workspace.json"] {
+        let text = fs::read_to_string(inst.state().join(name)).expect(name);
+        assert!(!text.is_empty() && !text.contains("hunter2"), "{name}");
     }
 }

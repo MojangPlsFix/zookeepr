@@ -493,6 +493,10 @@ impl Book {
 }
 
 impl Records for Book {
+    fn place(&self, _: &str) -> zookeepr_proto::variables::Place {
+        Default::default()
+    }
+
     fn terminals(&self) -> Vec<TerminalRec> {
         self.0.lock().unwrap().clone()
     }
