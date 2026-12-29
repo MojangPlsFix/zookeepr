@@ -91,16 +91,6 @@ impl FilesPage {
             Key::File(of) => Some(of.clone()),
             _ => None,
         };
-        let seen = of.as_ref().is_some_and(|of| view.is_seen(of));
-        let page = cx.entity();
-        let ticked = of.as_ref().and_then(|of| {
-            tick::tick_box(files, of, &id, window, move |of, _, cx| {
-                page.update(cx, |page, cx| {
-                    page.hub
-                        .update(cx, |hub, cx| hub.act(cx, |files, now| files.turn_tick(of, now)));
-                });
-            })
-        });
         let folded = block.folded;
         let why = folded.and_then(Folded::told).map(|why| {
             let why = div().flex_none().text_color(theme::MUTED).child(why);
@@ -155,10 +145,9 @@ impl FilesPage {
             .bg(theme::FILL_HOVER)
             .font(ui_font(TITLE_WEIGHT))
             .text_size(px(zoom.scaled(look::ROW_TEXT)))
-            .text_color(if seen { theme::MUTED } else { theme::FG_STRONG })
+            .text_color(theme::FG_STRONG)
             .occlude()
             .children(turn)
-            .children(ticked)
             .child(named)
             .children(waits.then(comment_mark))
             .children(counts(lines, zoom))

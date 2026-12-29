@@ -438,7 +438,7 @@ fn recovery_from_bak_and_quarantine() {
 
 #[test]
 fn newer_or_unreadable_files_block_saving() {
-    for (primary, bak) in [(Some("{\"version\":10}"), None), (None, Some("{\"version\":10}"))] {
+    for (primary, bak) in [(Some("{\"version\":11}"), None), (None, Some("{\"version\":11}"))] {
         let fs = Fs::default();
         if let Some(p) = primary {
             fs.put(FILE_NAME, p.as_bytes());
@@ -485,7 +485,7 @@ fn quarantine_gives_up_after_1000_names() {
 #[test]
 fn parse_verdicts_and_defaults() {
     assert_eq!(parse(b"{\"version\":1}"), Kind::Ok(UiState::default()));
-    assert_eq!(parse::<UiState>(b"{\"version\":10}"), Kind::TooNew(10));
+    assert_eq!(parse::<UiState>(b"{\"version\":11}"), Kind::TooNew(11));
     assert_eq!(parse::<UiState>(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
     for bad in [
         &b"{}"[..],

@@ -84,8 +84,6 @@ pub struct Doc {
     pub more: bool,
     /// What the core knows this comparison by, where lines of it can be staged alone.
     pub stamp: Option<String>,
-    /// What the file is on both sides ([`zookeepr_proto::files::FileDiff::content`]).
-    pub content: Option<String>,
 }
 
 impl Doc {
@@ -112,7 +110,6 @@ impl Doc {
             binary: diff.binary,
             more: diff.more,
             stamp: diff.stamp.clone(),
-            content: diff.content.clone(),
             ..Doc::default()
         };
         let mut seen = 1;

@@ -20,14 +20,13 @@ use super::find::Find;
 use super::pace::{Heard, IDLE_POLL_MS, Topic};
 use super::recent::Recent;
 use super::reply::{Content, Reply};
-use super::ticks::Ticks;
 use super::tree::{self, FileTree};
 use super::view::{CodeView, Taken};
 use crate::vm::needle::Needle;
 
+pub mod kept;
 mod old_base;
 pub mod paper;
-pub mod seen;
 pub mod shown;
 mod sought;
 mod stage;
@@ -135,11 +134,6 @@ pub struct Files {
     sending: Option<(u64, Message, SendWhen)>,
     /// Lines given to git, until the diff they are from was read again; whether git took them.
     parts: Vec<(Taken, bool)>,
-    /// What the changed files are as far as that is known, which of them he ticked, and those whose content is still to come.
-    contents: HashMap<ChangeId, String>,
-    ticks: Ticks,
-    ticking: HashSet<ChangeId>,
-    seen: usize,
     recent: Recent,
     /// What the find line of the page looks for.
     needle: Option<Needle>,
@@ -451,7 +445,7 @@ impl Files {
 
     fn want_list(&mut self, now: u64) {
         if self.live && self.list_shown() && self.listing.want() {
-            let serial = self.ask(Call::Changes(self.of.clone(), self.told_contents()));
+            let serial = self.ask(Call::Changes(self.of.clone()));
             self.listing.sent(serial, now);
         }
     }
@@ -533,7 +527,7 @@ impl Files {
             (Call::List(dir), Err(why)) => self.dir_read(dir, ask.serial, Err(why), now),
             (Call::Find(text), Ok(Reply::Find(found))) => self.found(text, ask.serial, Ok(found), now),
             (Call::Find(text), Err(why)) => self.found(text, ask.serial, Err(why), now),
-            (Call::Changes(_, asked), reply) => {
+            (Call::Changes(_), reply) => {
                 let Heard::Fresh { again } = self.listing.answered(ask.serial, now) else {
                     return None;
                 };
@@ -541,7 +535,6 @@ impl Files {
                     Ok(Reply::Changes(new)) => {
                         self.listed = Some(Ok(()));
                         self.list.set(new);
-                        self.contents_listed(asked);
                         if std::mem::take(&mut self.unread.0) {
                             self.moved = Some(now);
                         }
@@ -575,13 +568,7 @@ impl Files {
                 }
                 self.parts.retain(|(_, taken)| !taken);
                 match reply {
-                    Ok(Reply::Diff(docs)) => {
-                        for (id, doc) in &docs {
-                            self.content_told(id, doc.content.as_deref());
-                        }
-                        self.mark_seen();
-                        self.changes.compared(files, ask.serial, docs, None);
-                    }
+                    Ok(Reply::Diff(docs)) => self.changes.compared(files, ask.serial, docs, None),
                     Err(why) => self.changes.compared(files, ask.serial, Vec::new(), Some(&why)),
                     Ok(_) => {}
                 }
@@ -692,7 +679,6 @@ impl Files {
             self.want_dirs(dirs, now);
         }
         self.changes.show_changes(&self.list);
-        self.mark_seen();
         if let Some((id, exact)) = self.going.take() {
             self.go(&id, exact);
         }

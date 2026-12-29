@@ -723,8 +723,7 @@ impl CodeView {
         // Every change with its distance from the beginning; a file whose diff is not here is one.
         let mut stops: Vec<(f64, usize, Option<usize>)> = Vec::new();
         for (at, block) in self.blocks.iter().enumerate() {
-            let seen = block.folded == Some(Folded::Seen);
-            if block.stops.is_empty() && matches!(block.key, Key::File(_)) && !seen {
+            if block.stops.is_empty() && matches!(block.key, Key::File(_)) {
                 stops.push((self.tops[at], at, None));
             }
             let rows = block.stops.iter().map(|row| *row as usize);

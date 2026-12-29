@@ -62,8 +62,7 @@ pub enum Call {
         path: String,
     },
     Find(String),
-    /// With what the files of these paths are now ([`ChangesList::contents`]).
-    Changes(Comparison, Vec<String>),
+    Changes(Comparison),
     Diff {
         of: Comparison,
         files: Vec<ChangeId>,
@@ -185,11 +184,10 @@ impl Ask {
                 stamp,
             }),
             Call::Find(text) => json(FilesFind { worktree, text }),
-            Call::Changes(of, contents) => json(ChangesList {
+            Call::Changes(of) => json(ChangesList {
                 worktree,
                 against: of.against,
                 ignore_spacing: of.ignore_spacing,
-                contents,
             }),
             Call::Diff { of, files, context } => json(ChangesDiff {
                 worktree,

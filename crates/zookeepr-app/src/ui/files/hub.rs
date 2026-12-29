@@ -17,7 +17,7 @@ use crate::vm::files::code::Dress;
 use crate::vm::files::compare::Of;
 use crate::vm::files::goes::Goes;
 use crate::vm::files::reply::Reply;
-use crate::vm::files::state::seen::Kept;
+use crate::vm::files::state::kept::Kept;
 use crate::vm::files::state::shown::Kind;
 use crate::vm::files::state::{Files, Side, Status};
 use crate::vm::files::view::CodeView;

@@ -58,7 +58,6 @@ files.find - the user's view; an agent finds with `files find`
 changes.show = changes open
 change.next - the user's view; `changes show` prints every change
 change.prev - the user's view
-change.seen - what the user has seen, only he can tell
 change.fold - the user's view
 changes.base = changes open
 changes.split - the user's view
