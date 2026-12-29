@@ -71,12 +71,12 @@ More commands:
     zookeepr changes stage|unstage PATH…         whole files or folders into the index or out; no file changes
     zookeepr changes stage|unstage PATH --hunk N      only the Nth block (from 1) that `changes show PATH` lists
     zookeepr changes open [PATH] [--against BRANCH]   show the user what changed
-    zookeepr changes note PATH:LINE[-LAST] TEXT  a short note on lines of a change, shown to the user beside the diff;
+    zookeepr changes comment PATH:LINE[-LAST] TEXT  a short comment on lines of a change, shown to the user beside the diff;
                                           `--old` for lines as they were, `--staged` or `--against B` as in the list
-    zookeepr changes notes                the notes of your worktree with where their lines are now (`at` absent:
+    zookeepr changes comments             the comments in your worktree with where their lines are now (`at` absent:
                                           those lines are gone). The user's are what he wants from you
-    zookeepr changes note-done ID         mark a note of the user's done once you have dealt with it
-    zookeepr changes note-edit ID TEXT  |  changes note-remove ID      your own notes only
+    zookeepr changes comment-done ID      mark a comment of the user's done once you have dealt with it
+    zookeepr changes comment-edit ID TEXT  |  changes comment-remove ID      your own comments only
     zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME
     zookeepr project clone ADDRESS [PATH]    clone a Git repository and add it; waits until it is done. Without a PATH into the
                                           current folder, as git does. `project clone-cancel OP` stops one (`status` lists it)

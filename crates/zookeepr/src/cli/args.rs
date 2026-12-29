@@ -96,7 +96,7 @@ pub enum Noun {
         #[command(subcommand)]
         cmd: Option<SkillCmd>,
     },
-    /// The core daemon: status, stop, restart.
+    /// The core, which keeps the terminals: status, stop, restart.
     #[command(subcommand)]
     Core(CoreVerb),
     /// The errors of the core and the app here, with the log around each. Nothing is ever sent.
@@ -142,7 +142,7 @@ pub enum ProjectCmd {
     CloneCancel { op: String },
     /// List projects in user order.
     List,
-    /// Forget a project; nothing on disk changes.
+    /// Remove a project from the list; nothing on disk changes.
     Remove {
         project: String,
         #[arg(long)]
@@ -154,7 +154,7 @@ pub enum ProjectCmd {
         /// The place from the top, 0 first.
         order: u32,
     },
-    /// Change a project's alias, icon or colour.
+    /// Change a project's name in the list, its icon or colour.
     #[command(group(ArgGroup::new("change").args(["name", "icon", "color"]).required(true).multiple(true)))]
     Rename {
         project: String,
@@ -202,9 +202,9 @@ pub enum WorktreeCmd {
         #[arg(long)]
         focus: bool,
     },
-    /// Rename a worktree's alias.
+    /// Rename a worktree in the list; its branch and folder keep their names.
     Rename { worktree: String, name: String },
-    /// Assign a worktree to a manual group, or give it another place in its project.
+    /// Move a worktree to a group, or give it another place in its project.
     #[command(group(ArgGroup::new("to").args(["group", "order"]).required(true)))]
     Move {
         worktree: String,
@@ -214,7 +214,7 @@ pub enum WorktreeCmd {
         #[arg(long)]
         order: Option<u32>,
     },
-    /// Remove a worktree; refuses a dirty one, or one with a working or blocked agent, without --force.
+    /// Remove a worktree; refuses a dirty one, or one with an agent that works or waits for the user, without --force.
     Remove {
         worktree: String,
         #[arg(long)]
@@ -232,7 +232,7 @@ pub enum UpdateCmd {
 
 #[derive(Debug, Subcommand)]
 pub enum GroupCmd {
-    /// Create a manual group.
+    /// Create a group.
     Create {
         name: String,
         #[arg(long)]
@@ -283,7 +283,7 @@ pub struct SendArgs {
     /// Do not press Enter after the text.
     #[arg(long)]
     pub no_enter: bool,
-    /// Send at once: even to a blocked agent, or while the user has an unfinished line there.
+    /// Send at once: even to an agent that waits for the user, or while the user has an unfinished line there.
     #[arg(long)]
     pub force: bool,
 }
@@ -316,7 +316,7 @@ pub enum TerminalCmd {
         terminal: String,
         #[arg(required = true)]
         keys: Vec<String>,
-        /// Press them even in a blocked agent, or Enter into a line the user has not finished.
+        /// Press them even in an agent that waits for the user, or Enter into a line the user has not finished.
         #[arg(long)]
         force: bool,
     },
@@ -407,7 +407,7 @@ pub enum AgentCmd {
         title: Option<String>,
         #[arg(long)]
         focus: bool,
-        /// No notification when the agent is done; blocked and failed still notify.
+        /// No notification when the agent is done; one that waits for the user or failed still notifies.
         #[arg(long)]
         quiet: bool,
         #[arg(last = true)]
@@ -488,9 +488,9 @@ pub enum SkillCmd {
 
 #[derive(Debug, Subcommand)]
 pub enum CoreVerb {
-    /// The daemon's status; `{"running":false}` when none runs (never starts one).
+    /// The core's status; `{"running":false}` when none runs (never starts one).
     Status,
-    /// Stop the daemon and every terminal; the next start brings them back as after a reboot. Where systemd runs for the user,
+    /// Stop the core and every terminal; the next start brings them back as after a reboot. Where systemd runs for the user,
     /// what was started there with nohup, setsid or tmux ends too. The answer names the agents and programs that ended and do
     /// not come back.
     Stop {
@@ -504,7 +504,7 @@ pub enum CoreVerb {
         #[arg(long, hide = true)]
         removed: bool,
     },
-    /// Restart the daemon with this build; its terminals keep running.
+    /// Restart the core with this build; its terminals keep running.
     Restart {
         /// Refuse with `busy` while terminals or work are live.
         #[arg(long)]
