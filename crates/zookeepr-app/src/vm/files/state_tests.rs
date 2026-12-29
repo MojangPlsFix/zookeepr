@@ -51,7 +51,8 @@ fn sent(files: &mut Files) -> (Vec<String>, Vec<Ask>) {
         Call::Find(text) => format!("find {text}"),
         Call::Changes(of) => format!("list {:?}", of.against),
         Call::Diff { files, .. } => format!("diff {}", files.len()),
-        Call::Bases => "bases".to_owned(),
+        Call::Bases(None) => "bases".to_owned(),
+        Call::Bases(Some(of)) => format!("bases of {of}"),
         Call::Stage { stage, part, .. } => {
             format!("stage {stage}{}", if part.is_some() { " part" } else { "" })
         }
@@ -94,6 +95,40 @@ fn a_closed_sidebar_asks_nothing() {
     assert_eq!((files.due(), sent(&mut files).0.len()), (None, 0));
     files.show(TREE, 10_000);
     assert_eq!(sent(&mut files).0, ["list Commit", "dir "]);
+}
+
+/// AC-FILES-76: the branch compared with is old from ten commits on; a core that answers only for the usual base says it of
+/// that one. The question goes with the choice, and an answer about the branch before says nothing of this one.
+#[test]
+fn an_old_base_is_named_from_ten_commits_on() {
+    let behind =
+        |branch: &str, count: u32| json!({ "branch": branch, "of": format!("origin/{branch}"), "count": count });
+    let told = |files: &Files| files.old_base().map(|b| (b.of.clone(), b.count));
+    let mut files = files(LIST);
+    let (_, asks) = sent(&mut files);
+    let old = json!({ "branches": ["main", "next"], "behind": behind("main", 400) });
+    answer(&mut files, &asks[1], old.clone(), 100);
+    assert_eq!(told(&files), None, "compared with the last commit");
+
+    files.compare_with(Against::Branch("main".into()), 200);
+    let (names, asks) = sent(&mut files);
+    assert_eq!(names, ["list Branch(\"main\")", "bases of main"]);
+    assert_eq!(told(&files), Some(("origin/main".to_owned(), 400)));
+
+    files.compare_with(Against::Branch("next".into()), 300);
+    assert_eq!(told(&files), None);
+    let (names, newer) = sent(&mut files);
+    assert_eq!(names, ["list Branch(\"next\")", "bases of next"]);
+    for (count, shown) in [(9, None), (10, Some(("origin/next".to_owned(), 10)))] {
+        let mut answered = old.clone();
+        answered["compared"] = behind("next", count);
+        answer(&mut files, &newer[1], answered, 400);
+        assert_eq!(told(&files), shown);
+    }
+    let mut late = old;
+    late["compared"] = behind("main", 400);
+    answer(&mut files, &asks[1], late, 500);
+    assert_eq!(told(&files), None);
 }
 
 /// While an agent works, what is shown is asked for 3 s after the last answer; a move of the status alone does not hurry it.
@@ -192,7 +227,7 @@ fn the_answer_to_another_comparison_is_not_shown() {
     let main = Against::Branch("main".into());
     files.compare_with(main.clone(), 1);
     let (names, second) = sent(&mut files);
-    assert_eq!(names, [format!("list {main:?}")]);
+    assert_eq!(names, [format!("list {main:?}"), "bases of main".to_owned()]);
     answer(&mut files, &second[0], listed(&[("new", ChangeKind::Modified)]), 5);
     answer(&mut files, &first[0], listed(&[("old", ChangeKind::Modified)]), 9);
     assert_eq!(files.list.files()[0].path, "new");

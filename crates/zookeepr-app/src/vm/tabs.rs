@@ -202,6 +202,8 @@ pub enum TabsEvent {
     Activate(String),
     /// `×` or middle-click; the host applies the close rules (D12, M1.U14).
     Close(String),
+    /// Right-click or the menu key: what can be done with the tab.
+    Menu(String),
     /// `+` or `tab.new` with a single chooser entry: create this kind at once.
     NewTab(Harness),
     /// `+` or `tab.new` with several entries: open the chooser in the palette.
@@ -241,12 +243,15 @@ pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[
     true
 }
 
+#[path = "tabs/edges.rs"]
+mod edges;
 #[path = "tabs/harness.rs"]
 mod harness;
 #[path = "tabs/layout.rs"]
 mod layout;
 #[path = "tabs/pending.rs"]
 mod pending;
+pub use edges::{Edge, Edges, Lined, MORE_GAP, MORE_PADDING_X, More, more_label, more_text, more_width};
 pub(crate) use harness::agents;
 pub use harness::{ACTIONS, AGENTS, Harness, KEYS, TITLES, around};
 pub use layout::{Files, LayoutInput, StripButton, StripLayout, StripPage};
@@ -451,8 +456,8 @@ impl Scroll {
         self.offset
     }
 
-    /// Fits the scroll to this frame and returns the offset.
-    pub fn fit(&mut self, viewport: f32, content: f32, active: Option<(&str, Span)>) -> f32 {
+    /// Fits the scroll to this frame and returns the offset. `pad` px at each end of the viewport may be covered.
+    pub fn fit(&mut self, viewport: f32, content: f32, pad: f32, active: Option<(&str, Span)>) -> f32 {
         self.viewport = viewport;
         self.content = content;
         match active {
@@ -460,7 +465,7 @@ impl Scroll {
                 let seen = matches!(&self.revealed, Some((rid, rspan, rview))
                     if rid == id && *rspan == span && *rview == viewport);
                 if !seen {
-                    self.offset = scroll_into_view(self.offset, viewport, span);
+                    self.offset = scroll_into_view(self.offset + pad, viewport - 2.0 * pad, span) - pad;
                     self.revealed = Some((id.to_string(), span, viewport));
                 }
             }
@@ -468,6 +473,11 @@ impl Scroll {
         }
         self.offset = clamp_offset(self.offset, viewport, content);
         self.offset
+    }
+
+    /// To `offset`, which [`More::offset`] gives.
+    pub fn scroll_to(&mut self, offset: f32) {
+        self.offset = clamp_offset(offset, self.viewport, self.content);
     }
 
     /// A wheel or touchpad step of `delta` px (positive shows tabs further right).
@@ -691,6 +701,17 @@ impl TabStrip {
                 .iter()
                 .find(|(i, _)| self.tabs[*i].active)
                 .map(|(i, span)| (self.tabs[*i].id.clone(), *span)),
+            edges: Edges {
+                tabs: spans
+                    .iter()
+                    .map(|&(tab, span)| Lined {
+                        tab,
+                        span,
+                        status: self.tabs[tab].status,
+                    })
+                    .collect(),
+                width: 0.0,
+            },
         }
     }
 

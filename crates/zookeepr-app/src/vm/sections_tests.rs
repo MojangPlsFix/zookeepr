@@ -322,6 +322,17 @@ fn agents_grow_past_their_rows() {
     );
 }
 
+/// AC-PANEL-59: pinned rows stay in place where one more row fits below them; else all rows scroll, so that none is out of
+/// reach.
+#[test]
+fn pinned_rows_stay_while_one_more_fits() {
+    let of = |rows: f32| 1.0 + 4.0 + 24.0 + rows * 24.0 + 8.0;
+    assert!(pins_stay(M, of(3.0), 2, 9));
+    assert!(!pins_stay(M, of(3.0) - 1.0, 2, 9));
+    assert!(!pins_stay(M, of(9.0), 2, 2), "nothing scrolls below them");
+    assert!(!pins_stay(M, of(9.0), 0, 5));
+}
+
 /// A press where Projects already has no room to give: the drag cannot shrink the section below its minimum or
 /// grow it at all.
 #[test]

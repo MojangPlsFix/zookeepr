@@ -21,7 +21,6 @@ use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind,
 use zookeepr_proto::msg::{
     Display, EventBody, RecordKind, Settings, TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalText,
 };
-use zookeepr_proto::terminal::TerminalUpdate;
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use self::told::Told;
@@ -119,6 +118,7 @@ struct Entry {
 struct Info {
     /// `terminal.new --title`: shown instead of the program's title.
     user_title: Option<String>,
+    pinned: bool,
     /// The title the program set (OSC 0/2); empty when none or after a reset.
     vt_title: String,
     /// The program's file name, shown when there is no other title.
@@ -389,6 +389,7 @@ impl Terminals {
         let mut status = AgentStatus::default();
         let now = self.host.wall_ms();
         let mut marks = Marks::default();
+        let pinned = matches!(&origin, Origin::Resume { rec, .. } if rec.pinned);
         let (worktree, note) = match origin {
             Origin::New { by, quiet, .. } => {
                 marks.quiet = quiet;
@@ -416,6 +417,7 @@ impl Terminals {
                     session_ambiguous: false,
                     quiet,
                     unread_hold: false,
+                    pinned: false,
                     typed_agent: None,
                     line_unfinished: None,
                 })?;
@@ -453,6 +455,7 @@ impl Terminals {
         };
         let info = Arc::new(Mutex::new(Info {
             user_title: params.title,
+            pinned,
             vt_title: String::new(),
             program,
             cwd: cwd.to_string_lossy().into_owned(),
@@ -660,39 +663,6 @@ impl Terminals {
             cursor: [x, y],
             text: vt.read_text(params.line_count()).map_err(internal)?,
         })
-    }
-
-    /// `terminal.update`: the user's title (an empty one clears it) shows at once and is upserted; the title and
-    /// the new order persist (debounced).
-    pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
-        let entry = self.find(&params.id).ok();
-        if entry.is_none() && self.persisted(&params.id).is_none() {
-            return Err(not_found(&params.id));
-        }
-        if let Some(order) = params.order {
-            self.records.move_to(&params.id, order as usize)?;
-        }
-        if params.seen == Some(true) {
-            self.release_hold(&params.id);
-            self.seen(&params.id);
-        }
-        let Some(title) = &params.title else {
-            return Ok(());
-        };
-        let title = Some(title.as_str()).filter(|title| !title.is_empty());
-        self.records.set_title(&params.id, title)?;
-        let record = match &entry {
-            Some(entry) => {
-                let mut info = lock(&entry.info);
-                info.user_title = title.map(str::to_owned);
-                (!info.removed).then(|| record(&entry.id, &info, &self.facts))
-            }
-            None => self.persisted(&params.id).map(|rec| dormant(&rec, &self.facts)),
-        };
-        if let Some(record) = record {
-            self.host.publish(&upsert(&record));
-        }
-        Ok(())
     }
 
     /// The timer reached the coalescing deadline terminal `key` asked for: its reports due then go out.

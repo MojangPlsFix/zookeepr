@@ -21,6 +21,7 @@ use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
     ui::{
+        actions::is_menu_key,
         fonts::{tabular_font, ui_font},
         icons,
         root::UiZoom,
@@ -32,7 +33,7 @@ use crate::{
     vm::{
         a11y::{Rove, rove_to, roving_stop},
         agents::{
-            AgentRow, Cursor, Session, agent_rows, agents, attention, cursor_rows, cursor_step, drawn_alike,
+            AgentRow, Cursor, PINNED, Session, agent_rows, agents, attention, cursor_rows, cursor_step, drawn_alike,
             first_idle, folded_count, idle_label, more_label,
         },
         metrics::ZoomStep,
@@ -64,6 +65,8 @@ const LEAD_MARGIN: f32 = 4.0;
 const HARNESS_MARGIN: f32 = 8.0;
 const TIME_PADDING: f32 = 8.0;
 const ICON_BOX: f32 = 14.0;
+/// `metrics.icon_small`.
+const PIN_SIZE: f32 = 12.0;
 /// `metrics.panel.agents_padding_top`, `agents_padding_bottom` (`vm::sections` lays out with the same values).
 const AGENTS_PADDING_TOP: f32 = 4.0;
 const AGENTS_PADDING_BOTTOM: f32 = 8.0;
@@ -76,6 +79,8 @@ pub const AGENTS_TITLE: &str = "Agents";
 pub enum PanelEvent {
     /// A row was clicked or activated: show its tab (`session:` key of `vm::session`).
     Open { env: String, tab: String },
+    /// Right-click on a row, or the menu key: what can be done with its tab.
+    Menu { env: String, tab: String },
     /// The Attention `+N` entry: the palette over the items the strip does not show (AC-PANEL-21).
     MoreAttention,
     /// Escape in the focused Agents list.
@@ -326,6 +331,8 @@ impl AttentionView {
             tab: s.tab.clone(),
         };
         let (click, key) = (open.clone(), open);
+        let menu = menu_of(s);
+        let (press, menu_model) = (menu.clone(), self.model.clone());
         let tip = s.attention_tooltip();
         let who = div()
             .flex_1()
@@ -400,8 +407,16 @@ impl AttentionView {
             })
             .tooltip(move |_, cx| tooltip(&tip, cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(click.clone())))
+            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                menu_model.update(cx, |_, cx| cx.emit(press.clone()));
+            })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
+                if is_menu_key(stroke) {
+                    cx.stop_propagation();
+                    keyed.update(cx, |_, cx| cx.emit(menu.clone()));
+                    return;
+                }
                 if stroke.key == "enter" && !stroke.modifiers.modified() {
                     cx.stop_propagation();
                     keyed.update(cx, |_, cx| cx.emit(key.clone()));
@@ -552,11 +567,21 @@ impl AgentsView {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
+        let model = self.model.read(cx);
+        let listed = agents(model.sessions());
+        if is_menu_key(stroke) {
+            let at = listed
+                .iter()
+                .find(|s| self.cursor == Some(Cursor::Agent(s.tab.clone())));
+            if let Some(menu) = at.map(|s| menu_of(s)) {
+                cx.stop_propagation();
+                self.model.update(cx, |_, cx| cx.emit(menu));
+            }
+            return;
+        }
         if stroke.modifiers.modified() {
             return;
         }
-        let model = self.model.read(cx);
-        let listed = agents(model.sessions());
         // The rows the last frame drew, folded the way it folded them.
         let stops = cursor_rows(&listed, &agent_rows(&listed, model.layout().folded && !self.unfolded));
         let event = match stroke.key.as_str() {
@@ -606,7 +631,8 @@ impl AgentsView {
             env: s.env.clone(),
             tab: s.tab.clone(),
         };
-        let model = self.model.clone();
+        let (model, menu_model) = (self.model.clone(), self.model.clone());
+        let menu = menu_of(s);
         let tip = s.agent_tooltip();
         let tag = (s.env != selected_env).then(|| {
             div()
@@ -646,11 +672,15 @@ impl AgentsView {
             .child(past(s).mr(px(HARNESS_MARGIN)).child(icon(s.harness.icon())))
             .child(label_cell(s, zoom).flex_1())
             .children(tag)
+            .children(s.pinned.then(|| pin_mark(&s.tab)))
             .children(time)
             .when(cursor, |d| d.child(outline(window)))
             .hover(|d| d.bg(theme::FILL_HOVER))
             .tooltip(move |_, cx| tooltip(&tip, cx))
-            .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(open.clone())));
+            .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(open.clone())))
+            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                menu_model.update(cx, |_, cx| cx.emit(menu.clone()));
+            });
         ui_focus_id(body, id, focused).into_any_element()
     }
 }
@@ -680,6 +710,9 @@ impl Render for AgentsView {
         let at = self.cursor.clone().filter(|_| focused);
         let cursor = at.clone().filter(|_| window.last_input_was_keyboard());
         let on_idle = cursor == Some(Cursor::Idle);
+        let pinned = listed.iter().take_while(|s| s.pinned).count();
+        let stay = model_pins(self.model.read(cx), pinned, rows.len());
+        let mut on_top = div().flex_none().flex().flex_col();
         let mut list = div()
             .id("panel.agents.list")
             .flex_1()
@@ -688,8 +721,8 @@ impl Render for AgentsView {
             .track_scroll(&self.scroll)
             .flex()
             .flex_col();
-        for row in rows {
-            list = list.child(match row {
+        for (at_row, row) in rows.into_iter().enumerate() {
+            let row = match row {
                 AgentRow::Agent(i) => {
                     let s = &listed[i];
                     let on = |c: &Option<Cursor>| matches!(c, Some(Cursor::Agent(tab)) if *tab == s.tab);
@@ -720,7 +753,12 @@ impl Render for AgentsView {
                     at == Some(Cursor::Idle),
                 )
                 .into_any_element(),
-            });
+            };
+            if stay && at_row < pinned {
+                on_top = on_top.child(row);
+            } else {
+                list = list.child(row);
+            }
         }
         let section = div()
             .id("panel.agents")
@@ -736,6 +774,7 @@ impl Render for AgentsView {
             .font(ui_font(400))
             .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
             .child(header(AGENTS_TITLE, listed.len(), "panel.agents.header", zoom))
+            .when(stay, |d| d.child(ui_id(on_top, "panel.agents.pinned")))
             .child(list)
             .child(scrollbar("panel.agents.scrollbar", &self.scroll))
             .hairlines(theme::Sides::TOP, theme::LINE, window)
@@ -743,6 +782,34 @@ impl Render for AgentsView {
             .child(band(Split::Agents, -RESIZE_HIT - theme::HAIRLINE, &self.model));
         ui_id(section, "panel.agents").into_any_element()
     }
+}
+
+/// What a right-click on the row of `s` asks for.
+fn menu_of(s: &Session) -> PanelEvent {
+    PanelEvent::Menu {
+        env: s.env.clone(),
+        tab: s.tab.clone(),
+    }
+}
+
+/// Whether the `pinned` rows on top of `rows` stay while the list below them scrolls.
+fn model_pins(model: &PanelAgents, pinned: usize, rows: usize) -> bool {
+    let height = model.layout.agents;
+    model
+        .metrics
+        .is_some_and(|m| sections::pins_stay(m, height, pinned, rows))
+}
+
+/// The mark of the pinned tab `tab`, left of its time; the row names it.
+fn pin_mark(tab: &str) -> impl IntoElement {
+    let mark = div()
+        .id(SharedString::from(format!("panel.agents.row.pin:{tab}")))
+        .role(Role::Image)
+        .aria_label(PINNED)
+        .flex_none()
+        .pl(px(TIME_PADDING))
+        .child(icons::icon(Icon::Pinned, PIN_SIZE, theme::MUTED));
+    ui_id(mark, format!("panel.agents.row.pin:{tab}"))
 }
 
 /// The slot of a row's glyph or icon: weaker, as the row's text is, where the agent's environment is not connected.
@@ -754,8 +821,17 @@ fn past(s: &Session) -> gpui::Div {
 
 /// A row's label, with the branch of the worktree it names dim behind it where there is room.
 fn label_cell(s: &Session, zoom: ZoomStep) -> gpui::Div {
-    let label = div().min_w_0().overflow_hidden().text_ellipsis().child(s.label.clone());
-    let branch = s.label_branch().map(|branch| dim_branch(branch.to_owned(), zoom));
+    let (label, beside) = s.row_label();
+    let label = div()
+        .min_w_0()
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(label.to_owned());
+    let branch = beside.map(|beside| {
+        let dim = dim_branch(beside.to_owned(), zoom);
+        // Beside a plain terminal stands its worktree, which is no branch.
+        if s.agent { dim } else { dim.font(ui_font(400)) }
+    });
     div()
         .min_w_0()
         .overflow_hidden()

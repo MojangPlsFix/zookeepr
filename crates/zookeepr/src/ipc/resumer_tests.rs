@@ -43,6 +43,7 @@ fn claimant(n: u32, dir: &str, since_ms: u64) -> TerminalRec {
             seq: 1,
             resumed: false,
         }),
+        pinned: false,
     };
     rec.status.since_ms = since_ms;
     rec

@@ -34,6 +34,7 @@ pub struct FakeSessionBus {
     /// The notification server's connection: it owns the name and sends the server's signals.
     notifications: Connection,
     notified: Arc<Mutex<Vec<NotifyCall>>>,
+    closed: Arc<Mutex<Vec<u32>>>,
     server: Arc<ServerKnobs>,
 }
 
@@ -61,6 +62,7 @@ pub struct NotifyCall {
 /// The fake notification server: every `Notify` is recorded and gets the next id.
 struct Notifications {
     calls: Arc<Mutex<Vec<NotifyCall>>>,
+    closed: Arc<Mutex<Vec<u32>>>,
     knobs: Arc<ServerKnobs>,
 }
 
@@ -105,7 +107,9 @@ impl Notifications {
         id
     }
 
-    fn close_notification(&self, _id: u32) {}
+    fn close_notification(&self, id: u32) {
+        self.closed.lock().unwrap_or_else(PoisonError::into_inner).push(id);
+    }
 
     fn get_capabilities(&self) -> Vec<String> {
         self.knobs.capability_calls.fetch_add(1, Ordering::SeqCst);
@@ -182,12 +186,14 @@ impl FakeSessionBus {
         let client = zbus::block_on(connection::Builder::address(address.as_str()).build())
             .must("a client connection to the private bus");
         let notified = Arc::<Mutex<Vec<NotifyCall>>>::default();
+        let closed = Arc::<Mutex<Vec<u32>>>::default();
         let knobs = Arc::new(ServerKnobs {
             capabilities: Mutex::new(vec!["actions".to_owned(), "body".to_owned()]),
             ..ServerKnobs::default()
         });
         let server = Notifications {
             calls: notified.clone(),
+            closed: closed.clone(),
             knobs: knobs.clone(),
         };
         let notifications = connection::Builder::address(address.as_str())
@@ -203,6 +209,7 @@ impl FakeSessionBus {
             items: Arc::default(),
             notifications,
             notified,
+            closed,
             server: knobs,
         };
         bus.add_host();
@@ -242,6 +249,11 @@ impl FakeSessionBus {
     /// Every `Notify` call so far, in order.
     pub fn notify_calls(&self) -> Vec<NotifyCall> {
         self.notified.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The notifications the app closed (`CloseNotification`), in order.
+    pub fn closed(&self) -> Vec<u32> {
+        self.closed.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The user clicks notification `id` (`action` `default`) or one of its buttons: the server's broadcast

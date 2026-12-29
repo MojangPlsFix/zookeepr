@@ -39,6 +39,7 @@ zk_journey! {
     id = "E2E-05", milestone = "M3", platforms = "linux,windows", tier = "fast",
     fn e2e_05_reboot_tray_only_resume(j) {
         let inst = j.instance(|b| b.virtual_clock().boot_id("A").fake_harnesses(&["claude"]));
+        inst.start_at_login();
         inst.fake().plan(PLAN);
         inst.fake().script("ctl.zkfake", "wait ctl\n");
         let mut app = AppDriver::launch(&inst);

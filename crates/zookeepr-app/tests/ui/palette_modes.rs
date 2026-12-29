@@ -357,6 +357,7 @@ fn f3_source() -> Source {
         remote,
         checkout,
         end: end.map(Into::into),
+        behind: None,
     };
     Source {
         project: ZOOKEEPR.into(),

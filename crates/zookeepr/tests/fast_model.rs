@@ -108,6 +108,7 @@ fn term(id: u32, root: &str) -> TerminalRec {
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
     }
 }
 

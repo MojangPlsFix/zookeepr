@@ -28,6 +28,7 @@ fn rec(n: u32, kind: TermKind, argv: &[&str]) -> TerminalRec {
         typed_agent: None,
         quiet: true,
         unread_hold: true,
+        pinned: false,
     }
 }
 

@@ -98,6 +98,7 @@ impl RootView {
             chooser: None,
             menu_env: None,
             menu_project: None,
+            menu_tab: None,
             search: None,
             start_prompt: None,
             notice_focus: cx.focus_handle(),

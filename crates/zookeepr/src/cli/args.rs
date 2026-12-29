@@ -337,6 +337,10 @@ pub enum TerminalCmd {
     },
     /// Name a tab; an empty name brings the program's title back.
     Rename { terminal: String, name: String },
+    /// Pin a tab: it stands on top of the app's list of agents, whatever runs in it.
+    Pin { terminal: String },
+    /// Take the pin of a tab away.
+    Unpin { terminal: String },
     /// Move a tab to another place among the tabs of its worktree.
     Move {
         terminal: String,
@@ -822,6 +826,8 @@ fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
         ),
         TerminalCmd::Read { terminal, lines } => read("terminal.read", terminal, lines),
         TerminalCmd::Rename { terminal, name } => wire(TERMINAL_UPDATE, json!({"id": terminal, "title": name})),
+        TerminalCmd::Pin { terminal } => wire(TERMINAL_UPDATE, json!({"id": terminal, "pinned": true})),
+        TerminalCmd::Unpin { terminal } => wire(TERMINAL_UPDATE, json!({"id": terminal, "pinned": false})),
         TerminalCmd::Move { terminal, order } => wire(TERMINAL_UPDATE, json!({"id": terminal, "order": order})),
         TerminalCmd::Close { terminal, force } => wire("terminal.close", json!({"id": terminal, "force": force})),
         TerminalCmd::Closed => wire(TERMINAL_CLOSED, json!({})),

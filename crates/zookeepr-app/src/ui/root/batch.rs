@@ -235,6 +235,7 @@ impl RootView {
         }
         self.settle(changes, window, cx);
         self.flush_deferred_toasts(window.is_window_active(), cx);
+        self.withdraw_toasts(false, cx);
         self.settle_questions(cx);
         self.settle_app_asks(cx);
         self.sync_files(window, cx);

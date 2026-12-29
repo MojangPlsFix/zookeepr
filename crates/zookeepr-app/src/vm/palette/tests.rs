@@ -266,6 +266,7 @@ fn source(project: &str, base: &str, branches: &[&str]) -> Source {
                 remote: name.starts_with("origin/"),
                 checkout: None,
                 end: None,
+                behind: None,
             })
             .collect(),
     }

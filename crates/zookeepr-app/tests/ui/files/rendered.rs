@@ -13,7 +13,7 @@ use crate::conn::App;
 const FLOW: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><path d="M4 20H76" stroke="black" stroke-width="4"/></svg>"#;
 
 /// A folder with `files` and the sidebar open.
-fn with(files: &[(&str, &str)]) -> Repo {
+pub(super) fn with(files: &[(&str, &str)]) -> Repo {
     let mut repo = Repo::start(false);
     write(&repo, files);
     // A folder without git is looked at anew by its button.
@@ -23,7 +23,7 @@ fn with(files: &[(&str, &str)]) -> Repo {
     repo
 }
 
-fn write(repo: &Repo, files: &[(&str, &str)]) {
+pub(super) fn write(repo: &Repo, files: &[(&str, &str)]) {
     for (name, text) in files {
         let path = repo.dir.join(name);
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
@@ -31,13 +31,13 @@ fn write(repo: &Repo, files: &[(&str, &str)]) {
     }
 }
 
-fn open(repo: &mut Repo, name: &str) {
+pub(super) fn open(repo: &mut Repo, name: &str) {
     repo.app.driver.click(&format!("files.tree.row:{name}"));
     repo.wait(name, |a| shown(a).0 == name);
 }
 
 /// The file on the page and how it looks.
-fn shown(app: &mut App) -> (String, Look) {
+pub(super) fn shown(app: &mut App) -> (String, Look) {
     app.read(|r, cx| {
         let files = r.files_hub().read(cx).files();
         let path = match files.page() {
@@ -48,11 +48,11 @@ fn shown(app: &mut App) -> (String, Look) {
     })
 }
 
-fn look(repo: &mut Repo) -> Look {
+pub(super) fn look(repo: &mut Repo) -> Look {
     shown(&mut repo.app).1
 }
 
-fn as_code(repo: &mut Repo) -> Vec<Kind> {
+pub(super) fn as_code(repo: &mut Repo) -> Vec<Kind> {
     repo.app.read(|r, _| r.ui_state().files.code.clone())
 }
 

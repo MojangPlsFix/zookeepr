@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use super::diagrams::Diagrams;
 use super::{Block, Inks, Kind, Marker, Page};
 use crate::vm::drawn::word_at;
 
@@ -44,6 +45,7 @@ pub struct View {
     page: Arc<Page>,
     /// The colours of its code, once they are there.
     inks: Arc<Inks>,
+    diagrams: Arc<Diagrams>,
     heights: Vec<Height>,
     /// Where each block begins, and the end of the last one.
     tops: Vec<f64>,
@@ -81,6 +83,10 @@ impl View {
         &self.inks
     }
 
+    pub fn diagrams(&self) -> &Arc<Diagrams> {
+        &self.diagrams
+    }
+
     /// The colours of the code of `page`, unless another one is shown by now.
     pub fn dress(&mut self, page: &Arc<Page>, inks: Inks) {
         if Arc::ptr_eq(&self.page, page) {
@@ -91,6 +97,7 @@ impl View {
     /// Shows `page` in the place of the one before, with what he reads and what he selected where it was.
     pub fn read(&mut self, page: Arc<Page>) {
         let old = std::mem::replace(&mut self.page, page);
+        self.diagrams = Arc::new(self.diagrams.follow(&self.page));
         let (before, now) = (&old.blocks, &self.page.blocks);
         if before.is_empty() {
             *self = View {
@@ -98,6 +105,7 @@ impl View {
                 heights: vec![Height::Unknown; now.len()],
                 goal: self.goal,
                 page: std::mem::take(&mut self.page),
+                diagrams: std::mem::take(&mut self.diagrams),
                 ..View::default()
             };
             return;
@@ -327,6 +335,11 @@ impl View {
         };
         let end = |byte| Pos { byte, ..pos };
         self.selection = Some((end(range.start), end(range.end)));
+    }
+
+    /// All between two places.
+    pub fn select_between(&mut self, from: Pos, to: Pos) {
+        self.selection = self.pos(from).zip(self.pos(to));
     }
 
     pub fn select_all(&mut self) {

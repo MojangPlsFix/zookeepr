@@ -131,6 +131,7 @@ mod tests {
             quiet: false,
             unread_hold: false,
             typed_agent: None,
+            pinned: false,
         }
     }
 

@@ -131,6 +131,7 @@ impl FilesPage {
             let want = match half.shown {
                 Shown::Ready { .. } => Want::Width(pixels(half.drawn.0)),
                 _ => Want::Own(Fit {
+                    least: 0.0,
                     scale: device,
                     width: pixels(half.room),
                     height: pixels(HIGH_MAX),

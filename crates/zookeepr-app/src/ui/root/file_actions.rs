@@ -10,6 +10,7 @@ use crate::ui::files::hub::Hub;
 use crate::ui::files::page;
 use crate::vm::files::state::{Page, Side};
 use crate::vm::files::{changes, tree};
+use crate::vm::old_branch;
 use crate::vm::palette::{Group, Mode, Palette, PaletteItem};
 use crate::vm::projects::tab_worktree;
 use crate::vm::scroll_step::ScrollStep;
@@ -339,6 +340,7 @@ impl RootView {
         let files = self.files.hub.read(cx).files();
         crate::ui::actions::name_switches(items, &|id| match id {
             super::SIDEBAR_TOGGLE => self.panel_shown(),
+            super::tab_menu::TAB_PIN => self.pin_target(cx).is_some_and(|target| target.pinned),
             TOGGLE => self.files_open(cx),
             page::SPLIT => self.ui.files.split,
             page::LOOK => files.shows_code(),
@@ -377,8 +379,7 @@ impl RootView {
                 .group(Group::Choices);
             let behind = bases.behind.as_ref().filter(|behind| behind.branch == *name);
             item.end = (*files.against() == Against::Branch(name.clone())).then(|| "Compared now".into());
-            let told =
-                behind.map(|behind| format!("{} behind {}", behind.count, crate::ui::files::plain(&behind.of)).into());
+            let told = behind.map(|behind| old_branch::told(behind.count, &crate::ui::files::plain(&behind.of)).into());
             item.end = item.end.or(told);
             item
         };

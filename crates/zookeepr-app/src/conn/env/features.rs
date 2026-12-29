@@ -8,7 +8,9 @@ use zookeepr_proto::mgmt::CORE_STOP_RESUME;
 use zookeepr_proto::msg::TERMINAL_JOBS;
 use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::since::WHEEL;
-use zookeepr_proto::terminal::{TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TerminalFilesPut};
+use zookeepr_proto::terminal::{
+    TERMINAL_LINE_EMPTY, TERMINAL_PIN, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE, TerminalFilesPut,
+};
 
 use super::{EnvConn, Pending, Update, params};
 use crate::vm::files::ask::{Ask, older_core};
@@ -104,6 +106,20 @@ impl EnvConn {
             AGENT_MARK_UNREAD,
             json!({ "id": terminal }),
             Pending::Fire(AGENT_MARK_UNREAD),
+        )
+    }
+
+    /// Whether the core keeps pins: an older one would drop the wish in silence.
+    pub fn pins(&self) -> bool {
+        self.has_feature(TERMINAL_PIN)
+    }
+
+    /// `terminal.update {id, pinned}`; the core's `upsert` moves the row. False without a live connection.
+    pub fn pin(&mut self, terminal: &str, pinned: bool) -> bool {
+        self.live_request(
+            TERMINAL_UPDATE,
+            json!({ "id": terminal, "pinned": pinned }),
+            Pending::Fire(TERMINAL_UPDATE),
         )
     }
 

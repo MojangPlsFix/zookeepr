@@ -48,7 +48,7 @@ use crate::ui::root::{RootView, Toasts};
 use crate::ui::test_ids::UiIdRecord;
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::ui::window::{self, AppConfig};
-use crate::vm::attention::{Route, Toast, windows_route};
+use crate::vm::attention::{Order, Route, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::distro_list::{Added, DistroList};
 use crate::vm::e2e_control::{
@@ -241,20 +241,6 @@ fn real_toasts(_: &Mailbox) -> Option<crate::notify_sys::Handle> {
     None
 }
 
-/// A recorded toast, as `query` reports it.
-fn toast_entry(toast: &Toast) -> Value {
-    json!({
-        "id": toast.id.to_string(),
-        "kind": toast.kind.name(),
-        "env": toast.env,
-        "terminal": toast.terminal,
-        "title": toast.title,
-        "body": toast.body,
-        "attribution": toast.attribution,
-        "route": toast.route.name(),
-    })
-}
-
 #[cfg(target_os = "linux")]
 fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Geist"))
@@ -363,13 +349,13 @@ impl Driver {
                 None if cfg!(windows) => windows_route(false),
                 None => Route::FdoAppIcon,
             };
-            let show = move |toast: &Toast| {
-                recorded.borrow_mut().push(toast_entry(toast));
+            let platform = move |order: Order| {
+                toasts::record(&mut recorded.borrow_mut(), &order);
                 if let Some(real) = &real {
-                    real.show(toast);
+                    real.carry_out(order);
                 }
             };
-            Toasts::install(cx, route, Box::new(show));
+            Toasts::install(cx, route, Box::new(platform));
             let (ui, store, first_run) = match loaded {
                 Some((ui, store, first_run)) => (ui, Some(store), first_run),
                 None => (Default::default(), None, false),
@@ -770,6 +756,9 @@ mod icon;
 /// The `query` snapshot.
 #[path = "e2e_control/query.rs"]
 mod query;
+/// The recorded toasts.
+#[path = "e2e_control/toasts.rs"]
+mod toasts;
 
 /// Clicks and hovers.
 #[path = "e2e_control/pointer.rs"]

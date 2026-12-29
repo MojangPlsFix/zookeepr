@@ -65,6 +65,9 @@ impl Scene {
                 moved(picture.bounds),
             );
         }
+        if let Some((wrong, place)) = &laid.wrong {
+            record(cx, window, format!("page.text.wrong:{wrong}"), moved(*place));
+        }
         for (range, link) in &self.links[index] {
             let range = range.start as usize..range.end as usize;
             if let Some(first) = laid.lines.iter().find_map(|line| line.boxes(&range).first().copied()) {
@@ -152,6 +155,10 @@ fn paint_inside(
         }
     }
     for picture in &laid.pictures {
+        if picture.text.is_some() && selected.as_ref().is_some_and(|selected| !selected.is_empty()) {
+            let bounds = Bounds::new(origin + picture.bounds.origin, picture.bounds.size);
+            window.paint_quad(fill(bounds, theme::INPUT_SELECTION));
+        }
         if let Some(ground) = picture.ground {
             let ground = Bounds::new(origin + ground.origin, ground.size);
             window.paint_quad(fill(ground, GROUND).corner_radii(px(theme::RADIUS_MAX)));

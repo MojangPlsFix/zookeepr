@@ -15,7 +15,7 @@ default = ["gui"]
 # The GPUI views (`ui/`), the OS integrations and the binary. Off (`--no-default-features`), the crate is the
 # gpui-free rest, `vm/` and the client engine `conn/` among it: what cargo-mutants builds, so a mutant relinks no GPUI
 # (`.cargo/mutants.toml`).
-gui = ["dep:resvg", "dep:hayro", "dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:rustix"]
+gui = ["dep:resvg", "dep:hayro", "dep:merman", "dep:gpui", "dep:gpui_platform", "dep:gpui_scheduler", "dep:jiff", "dep:futures-lite", "dep:zbus", "dep:windows", "dep:rustix"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu", "dep:gpui_platform_windows"]
@@ -92,6 +92,9 @@ resvg = { version = "0.49", default-features = false, features = ["text", "syste
 # `pdf.rs`: the pages of a PDF (DECISIONS "PDF in the file page"). Rust without `unsafe` of its own; the fonts and the Asian
 # tables it can bring along are 0.6 MB, without which a PDF that names Helvetica or a Japanese encoding shows no text.
 hayro = { version = "0.10", default-features = false, features = ["embed-cmaps", "embed-fonts"], optional = true }
+# `diagram.rs`: Mermaid's diagrams (DECISIONS "Diagrams in Markdown"), text in and SVG out, without a browser. The seven kinds
+# that people write; `parity-svg` is what takes a theme of our own.
+merman = { version = "0.13.1", default-features = false, features = ["svg", "parity-svg", "layout-shoal", "diagram-flowchart", "diagram-sequence", "diagram-state", "diagram-class", "diagram-er", "diagram-gantt", "diagram-pie"], optional = true }
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true

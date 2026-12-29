@@ -8,6 +8,8 @@
 //!   terminal per `limits.notify_rate_limit_s`, counted from that terminal's last toast of either kind.
 //! - `notify.os_toasts = false` raises none (AC-NOTIF-07); neither does a terminal whose tab is shown in the
 //!   focused window (AC-NOTIF-04). Tray-only, nothing is watched (AC-NOTIF-08).
+//! - A notification goes by itself once the user looked at the agent or it goes on ([`Notifier::over`], AC-NOTIF-22),
+//!   and all of them when the app goes: nobody would answer a click.
 //! - The payload names the terminal, never a tab index: a click resolves it against the current lists to its
 //!   environment, project, worktree and tab (AC-NOTIF-09, AC-NOTIF-13).
 //! - Route (D28a, AC-TRAY-19): Linux sets the Huddle image as the freedesktop `app_icon`; Windows relies on the
@@ -18,7 +20,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use zookeepr_proto::model::StatusView;
+use zookeepr_proto::model::{StatusView, Word};
 use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
 
 use crate::vm::agents::{DOT, Session};
@@ -37,7 +39,7 @@ pub const AUMID_KEY: &str = r"Software\Classes\AppUserModelId\zookeepr.app";
 pub const APP_NAME: &str = crate::vm::tray::TITLE;
 /// `limits.notify_rate_limit_s`, in ms.
 pub const RATE_LIMIT_MS: u64 = 5_000;
-/// Clicks resolve for this many recent toasts; older ones have long left the screen.
+/// Clicks resolve for this many recent toasts; an older one that still stands in the desktop's list is taken back.
 pub const KEPT: usize = 64;
 /// An `attention` for a terminal the app does not list yet waits this long (ms) for its listing.
 pub const DEFER_MS: u64 = 10_000;
@@ -52,7 +54,7 @@ pub fn can_mark_unread(view: &StatusView) -> bool {
     view.status.result().is_some() && view.seen
 }
 
-/// The session `agent.mark_unread` acts on: the one of the keyboard's Attention or Agents `row` (its tab), else of
+/// The session `agent.mark_unread` acts on: the one of `row` (its tab: the menu's, or the keyboard's in Attention or Agents), else of
 /// the `visible` tab (environment, tab). `None` unless its result can be marked and it is not drawn from a snapshot.
 pub fn mark_target<'a>(
     sessions: &'a [Session],
@@ -146,6 +148,41 @@ pub struct Toast {
     pub route: Route,
 }
 
+/// What the platform is told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Order {
+    Show(Toast),
+    /// The toasts with these ids go, from the screen and from the desktop's list of past ones.
+    Withdraw(Vec<u64>),
+    /// Every toast of this app goes, before the app does.
+    WithdrawAll,
+}
+
+/// What an environment says of the terminal a toast was raised for.
+#[derive(Clone, Copy, Debug)]
+pub enum Now<'a> {
+    /// Nothing: its lists are not live.
+    Unknown,
+    /// The terminal is closed.
+    Gone,
+    Open(Option<&'a StatusView>),
+}
+
+/// Whether the agent that raised a toast for `kind` no longer asks for that: it goes on, its result was seen (on another
+/// screen too), or its terminal is closed. What a program told by `notify` waits for the user's look alone.
+fn answered(kind: Kind, now: Now<'_>) -> bool {
+    let status = match now {
+        Now::Unknown => return false,
+        Now::Gone => return true,
+        Now::Open(status) => status,
+    };
+    match kind {
+        Kind::Blocked => !status.is_some_and(|view| view.status.word == Some(Word::Blocked)),
+        Kind::Error | Kind::Done => !status.is_some_and(|view| view.status.result().is_some() && !view.seen),
+        Kind::Notify => false,
+    }
+}
+
 /// What the app knows when an event arrives.
 #[derive(Clone, Copy, Debug)]
 pub struct Facts<'a> {
@@ -205,6 +242,18 @@ fn recent(at: u64, now_ms: u64) -> bool {
     now_ms.saturating_sub(at) < RATE_LIMIT_MS
 }
 
+/// A toast that was raised.
+#[derive(Clone, Debug)]
+struct Shown {
+    id: u64,
+    env: String,
+    terminal: Option<String>,
+    /// What it waits for; [`Kind::Notify`] for a reason of a newer core, whose end this app cannot tell.
+    waits: Kind,
+    /// Not taken back yet.
+    stands: bool,
+}
+
 /// The toasts raised so far: ids, the per-terminal limit for `notify`, and the click targets of recent toasts.
 #[derive(Clone, Debug)]
 pub struct Notifier {
@@ -212,8 +261,10 @@ pub struct Notifier {
     next: u64,
     /// The last toast of each `(env, terminal)` that had one within the limit.
     last: HashMap<(String, Option<String>), u64>,
-    /// `(id, env, terminal)` of the last [`KEPT`] toasts.
-    shown: VecDeque<(u64, String, Option<String>)>,
+    /// The last [`KEPT`] toasts.
+    shown: VecDeque<Shown>,
+    /// Toasts that left `shown` and still stand somewhere.
+    pushed_out: Vec<u64>,
     /// `attention` events that arrived before their terminal was listed: `(env, event, arrival ms)`.
     deferred: Vec<(String, Attention, u64)>,
     /// What the servers may still raise.
@@ -227,6 +278,7 @@ impl Notifier {
             next: 0,
             last: HashMap::new(),
             shown: VecDeque::new(),
+            pushed_out: Vec::new(),
             deferred: Vec::new(),
             servers: NotifyBudget::default(),
         }
@@ -296,7 +348,13 @@ impl Notifier {
             body: body(session),
             attribution: Some(attribution(session, facts.server.is_some())),
         };
-        Some(self.raise(env, Some(attention.terminal.as_str()), payload, facts.now_ms))
+        let toast = self.raise(env, Some(attention.terminal.as_str()), payload, facts.now_ms);
+        if attention.reason == AttentionReason::Unknown
+            && let Some(shown) = self.shown.back_mut()
+        {
+            shown.waits = Kind::Notify;
+        }
+        Some(toast)
     }
 
     /// The toast for a `notify` event in `env`: its title (else the session's label, else the app name) and body,
@@ -331,10 +389,19 @@ impl Notifier {
         let terminal = terminal.map(str::to_owned);
         self.last.retain(|_, at| recent(*at, now_ms));
         self.last.insert((env.to_owned(), terminal.clone()), now_ms);
-        if self.shown.len() == KEPT {
-            self.shown.pop_front();
+        if self.shown.len() == KEPT
+            && let Some(oldest) = self.shown.pop_front()
+            && oldest.stands
+        {
+            self.pushed_out.push(oldest.id);
         }
-        self.shown.push_back((self.next, env.to_owned(), terminal.clone()));
+        self.shown.push_back(Shown {
+            id: self.next,
+            env: env.to_owned(),
+            terminal: terminal.clone(),
+            waits: payload.kind,
+            stands: true,
+        });
         Toast {
             id: self.next,
             kind: payload.kind,
@@ -351,8 +418,31 @@ impl Notifier {
     pub fn clicked(&self, id: u64) -> Option<(&str, Option<&str>)> {
         self.shown
             .iter()
-            .find(|(shown, _, _)| *shown == id)
-            .map(|(_, env, terminal)| (env.as_str(), terminal.as_deref()))
+            .find(|shown| shown.id == id)
+            .map(|shown| (shown.env.as_str(), shown.terminal.as_deref()))
+    }
+
+    /// Whether a toast may still stand on the screen or in the desktop's list.
+    pub fn any_stands(&self) -> bool {
+        !self.pushed_out.is_empty() || self.shown.iter().any(|shown| shown.stands)
+    }
+
+    /// The toasts to take back, each once (AC-NOTIF-22): those of the terminal the user has in front of them (`seen`:
+    /// environment, terminal), those whose agent no longer asks by what `now` says of a terminal, and those too old
+    /// for a click to lead anywhere.
+    pub fn over<'a>(&mut self, seen: Option<(&str, &str)>, now: impl Fn(&str, &str) -> Now<'a>) -> Vec<u64> {
+        let mut over = std::mem::take(&mut self.pushed_out);
+        for shown in self.shown.iter_mut().filter(|shown| shown.stands) {
+            let Some(terminal) = shown.terminal.as_deref() else {
+                continue;
+            };
+            let env = shown.env.as_str();
+            if seen == Some((env, terminal)) || answered(shown.waits, now(env, terminal)) {
+                shown.stands = false;
+                over.push(shown.id);
+            }
+        }
+        over
     }
 }
 
@@ -372,6 +462,9 @@ pub fn click_target(env: &str, terminal: Option<&str>, sessions: &[Session]) -> 
         .map(Target::of)
 }
 
+#[cfg(test)]
+#[path = "attention_over_tests.rs"]
+mod over_tests;
 #[cfg(test)]
 #[path = "attention_server_tests.rs"]
 mod server_tests;

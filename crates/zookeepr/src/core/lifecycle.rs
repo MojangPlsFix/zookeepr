@@ -254,6 +254,7 @@ mod tests {
             quiet: false,
             unread_hold: false,
             typed_agent: None,
+            pinned: false,
         };
         let records = [
             rec(TermState::Running),

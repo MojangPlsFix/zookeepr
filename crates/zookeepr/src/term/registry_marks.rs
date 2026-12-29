@@ -1,12 +1,57 @@
-//! What the user saw (D39): a result is seen when its tab is looked at in any app, and `agent.mark_unread` takes that back.
+//! What the user says of a tab: its name, its place, that it is pinned, and what he saw of it (D39): a result is seen when its tab is looked at in any app, and `agent.mark_unread` takes that back.
 //! A mark made on a visible tab is held (the record's `unread_hold`) until no app shows that tab any more, or an app goes to
 //! it from another place; one made elsewhere is an ordinary unseen result.
 
 use zookeepr_proto::msg::AppView;
+use zookeepr_proto::terminal::TerminalUpdate;
 
 use super::*;
 
 impl Terminals {
+    /// `terminal.update`: the user's title (an empty one clears it) and the pin show at once and are upserted; they and
+    /// the new order persist.
+    pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
+        let entry = self.find(&params.id).ok();
+        if entry.is_none() && self.persisted(&params.id).is_none() {
+            return Err(not_found(&params.id));
+        }
+        if let Some(order) = params.order {
+            self.records.move_to(&params.id, order as usize)?;
+        }
+        if params.seen == Some(true) {
+            self.release_hold(&params.id);
+            self.seen(&params.id);
+        }
+        let title = params.title.as_deref();
+        let title = title.map(|title| Some(title).filter(|title| !title.is_empty()));
+        if title.is_none() && params.pinned.is_none() {
+            return Ok(());
+        }
+        if let Some(title) = title {
+            self.records.set_title(&params.id, title)?;
+        }
+        if let Some(pinned) = params.pinned {
+            self.records.update(&params.id, &mut |rec| rec.pinned = pinned)?;
+        }
+        let record = match &entry {
+            Some(entry) => {
+                let mut info = lock(&entry.info);
+                if let Some(title) = title {
+                    info.user_title = title.map(str::to_owned);
+                }
+                info.pinned = params.pinned.unwrap_or(info.pinned);
+                (!info.removed).then(|| records::record(&entry.id, &info, &self.facts))
+            }
+            None => self
+                .persisted(&params.id)
+                .map(|rec| records::dormant(&rec, &self.facts)),
+        };
+        if let Some(record) = record {
+            self.host.publish(&records::upsert(&record));
+        }
+        Ok(())
+    }
+
     /// An app's new view (`app.view`) after `before`, its last on this connection: held marks of the tab it went to and of
     /// tabs no app shows any more are released, and the tab it shows in a focused window is seen.
     pub fn viewed(&self, before: Option<&AppView>, view: &AppView) {

@@ -130,6 +130,8 @@ agents! { icons
     Close = "close", '\u{ea76}';
     /// Tab `+`, row `+` and Create branch rows.
     Add = "add", '\u{ea60}';
+    /// What the user pinned, in the Agents list.
+    Pinned = "pinned", '\u{eba0}';
     /// R2's row action `⋯`.
     More = "more", '\u{ea7c}';
     Minimize = "minimize", '\u{eaba}';

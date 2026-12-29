@@ -299,6 +299,13 @@ impl TestHome {
         self.0.root.join(rel)
     }
 
+    /// The user turned `app.start_at_login` on; call it before the app starts.
+    pub fn start_at_login(&self) {
+        let dir = self.path("config");
+        std::fs::create_dir_all(&dir).must("config");
+        std::fs::write(dir.join("config.toml"), "[app]\nstart_at_login = true\n").must("config.toml");
+    }
+
     /// The instance layout, resolved exactly as the product resolves it.
     pub fn layout(&self) -> &Layout {
         &self.0.layout

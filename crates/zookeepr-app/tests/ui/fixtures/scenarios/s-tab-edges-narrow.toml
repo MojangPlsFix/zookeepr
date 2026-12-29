@@ -1,0 +1,32 @@
+# docs/ui/FIXTURES.md `s-tab-edges-narrow`: s-tab-overflow with a tab in the middle in front: numbers at both edges, the left one
+# with the sign of the agent that asks.
+id = "s-tab-edges-narrow"
+available = "M5"
+base = "s-tab-overflow"
+scene = "app-root"
+size = [760.0, 600.0]
+scales = [1.0]
+
+[[step]]
+dispatch = "tab.prev"
+
+[[step]]
+dispatch = "tab.prev"
+
+[[step]]
+dispatch = "tab.prev"
+
+[[step]]
+dispatch = "tab.prev"
+
+[[step]]
+dispatch = "tab.prev"
+
+[[step]]
+dispatch = "tab.prev"
+
+[[step]]
+dispatch = "tab.prev"
+
+[[step]]
+dispatch = "tab.prev"

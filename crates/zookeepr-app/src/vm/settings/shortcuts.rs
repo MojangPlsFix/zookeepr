@@ -16,13 +16,14 @@ pub const PROGRAMS: &str = "Your programs";
 pub const RECORDING: &str = "Press the keys";
 
 const TABS_BEFORE: [&str; 2] = ["tab.new", "tab.new_shell"];
-const TABS_AFTER: [&str; 8] = [
+const TABS_AFTER: [&str; 9] = [
     "tab.close",
     "tab.reopen",
     "tab.closed",
     "tab.next",
     "tab.prev",
     "tab.rename",
+    "tab.pin",
     "tab.move_left",
     "tab.move_right",
 ];

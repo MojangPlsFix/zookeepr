@@ -318,6 +318,44 @@ fn a_tab_is_renamed_and_moved() {
     err(&inst, &["terminal", "move", "t_nope", "0"], "terminal_not_found");
 }
 
+/// AC-CLI-65: a pin is the tab's, not its program's: it is told in the list, survives a new core with the program running and
+/// one without, comes back with a closed tab and goes when it is taken away.
+#[test]
+fn a_pin_stays_with_its_tab() {
+    let inst = Instance::builder().build();
+    inst.start_daemon_direct();
+    let dir = inst.path("src").join("app");
+    fs::create_dir_all(&dir).unwrap();
+    ok(&inst, &["project", "add", &s(&dir), "--folder"]);
+    let new = |title: &str| id_of(&ok(&inst, &["terminal", "new", "--cwd", &s(&dir), "--title", title]));
+    let (a, b) = (new("a"), new("b"));
+    let pinned = || -> Vec<String> {
+        let list = ok(&inst, &["terminal", "list"]);
+        let rows = list.as_array().unwrap().iter().filter(|t| t["pinned"] == true);
+        rows.map(id_of).collect()
+    };
+    assert!(pinned().is_empty());
+    inst.cli()
+        .env("ZOOKEEPR_TERMINAL_ID", &b)
+        .args(["terminal", "pin", "current"])
+        .run()
+        .assert_ok();
+    assert_eq!(pinned(), [b.as_str()]);
+    ok(&inst, &["core", "restart"]);
+    assert_eq!(pinned(), [b.as_str()], "its program ran on");
+    ok(&inst, &["core", "stop"]);
+    inst.start_daemon_direct();
+    assert_eq!(pinned(), [b.as_str()], "its program ended with the core");
+    ok(&inst, &["terminal", "close", &b, "--force"]);
+    let back = id_of(&ok(&inst, &["terminal", "reopen", &b]));
+    assert_eq!(pinned(), [back.as_str()], "closed and opened again");
+    ok(&inst, &["terminal", "unpin", &back]);
+    assert!(pinned().is_empty());
+    ok(&inst, &["terminal", "pin", &a]);
+    assert_eq!(pinned(), [a.as_str()]);
+    err(&inst, &["terminal", "pin", "t_nope"], "terminal_not_found");
+}
+
 #[test]
 fn send_bracketed_paste_then_enter() {
     // AC-CLI-22.

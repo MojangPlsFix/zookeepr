@@ -11,19 +11,19 @@ use gpui::{
 };
 
 use super::line::{Line, shift};
-use super::scene::{Boxed, Laid, Placed, Scene, Wide};
+use super::scene::{Boxed, Laid, Named, Placed, Scene, Wide};
 use super::{Look, Shown, look};
 use crate::icons::Icon;
 use crate::ui::fonts::{mono_text_font, tabular_font, ui_font};
 use crate::ui::theme::{self, Color};
 use crate::vm::drawn::Drawn;
+use crate::vm::markdown::diagrams::Diagrams;
 use crate::vm::markdown::view::{Measure, Room, View};
 use crate::vm::markdown::{Alert, Align, Block, Frame, Inks, Kind, Length, Marker, Page, Picture, Style};
 use crate::vm::syntax::Ink;
 
 const REGULAR: u16 = 400;
 const MEDIUM: u16 = 500;
-const BOLD: u16 = 600;
 
 /// How the plain text of a block is written.
 #[derive(Clone, Copy)]
@@ -54,8 +54,9 @@ pub(super) struct Shaper<'a> {
     left: HashMap<usize, f32>,
     pub(super) window: &'a Window,
     laid: HashMap<usize, Rc<Laid>>,
-    wanted: Vec<(Arc<str>, Option<f32>)>,
-    ready: usize,
+    pub(super) wanted: Vec<(Named, Option<f32>)>,
+    pub(super) ready: usize,
+    pub(super) diagrams: Arc<Diagrams>,
 }
 
 pub(super) fn alert_color(alert: Alert, ink: fn(Ink) -> Color) -> Color {
@@ -84,7 +85,8 @@ impl<'a> Shaper<'a> {
     ) -> Shaper<'a> {
         let scale = look.sizes.scale;
         let margin = (look::MARGIN * scale).min(room.width / 16.0);
-        let width = (look::WIDTH * scale).min(room.width - 2.0 * margin).max(1.0);
+        let most = if page.alone { f32::MAX } else { look::WIDTH * scale };
+        let width = most.min(room.width - 2.0 * margin).max(1.0);
         Shaper {
             page: Arc::clone(page),
             inks: Arc::clone(view.inks()),
@@ -97,6 +99,7 @@ impl<'a> Shaper<'a> {
             laid: HashMap::new(),
             wanted: Vec::new(),
             ready: 0,
+            diagrams: Arc::clone(view.diagrams()),
         }
     }
 
@@ -133,10 +136,10 @@ impl<'a> Shaper<'a> {
             Kind::Heading(level) => {
                 let size = look::HEADINGS[usize::from(level.clamp(1, 6)) - 1];
                 let color = if level == 6 { theme::MUTED } else { theme::FG_STRONG };
-                (size, (size * 1.35).round().max(look::LINE), BOLD, color)
+                (size, (size * 1.35).round().max(look::LINE), MEDIUM, color)
             }
-            Kind::Alert(alert) => (look::TEXT, look::LINE, BOLD, alert_color(alert, self.look.ink)),
-            Kind::Row { head: true, .. } => (look::TEXT, look::LINE, BOLD, theme::FG_STRONG),
+            Kind::Alert(alert) => (look::TEXT, look::LINE, MEDIUM, alert_color(alert, self.look.ink)),
+            Kind::Row { head: true, .. } => (look::TEXT, look::LINE, MEDIUM, theme::FG_STRONG),
             _ => (look::TEXT, look::LINE, REGULAR, theme::FG),
         };
         Base {
@@ -177,7 +180,7 @@ impl<'a> Shaper<'a> {
 
     fn run(&self, len: usize, base: &Base, style: Style, link: Option<u32>) -> TextRun {
         let weight = match style {
-            Style { bold: true, .. } => BOLD,
+            Style { bold: true, .. } => MEDIUM,
             // Geist has no italic: Linux would show it upright and Windows bend it.
             Style { italic: true, .. } => base.weight.max(MEDIUM),
             _ => base.weight,
@@ -312,6 +315,10 @@ impl<'a> Shaper<'a> {
         ((wide * part).max(1.0), (high * part).max(1.0))
     }
 
+    fn want(&mut self, picture: &Picture, width: Option<f32>) {
+        self.wanted.push((Named::Picture(Arc::clone(&picture.src)), width));
+    }
+
     /// Lays out `pictures` beside each other, in more rows where they do not fit, and says how high they are.
     fn pictures(&mut self, laid: &mut Laid, pictures: &[(u32, Picture)], base: &Base, place: Place) -> f32 {
         let gap = self.px(look::PICTURE_GAP);
@@ -334,9 +341,9 @@ impl<'a> Shaper<'a> {
                 Shown::Missing => (place.width, base.line),
             };
             match shown {
-                Shown::Ready { .. } => self.wanted.push((Arc::clone(&picture.src), Some(width))),
+                Shown::Ready { .. } => self.want(picture, Some(width)),
                 // One that was not there may come.
-                Shown::Waiting | Shown::Missing => self.wanted.push((Arc::clone(&picture.src), None)),
+                Shown::Waiting | Shown::Missing => self.want(picture, None),
             }
             let (width, height) = (width + around, height + around);
             if !row.is_empty() && wide + gap + width > place.width {
@@ -375,6 +382,7 @@ impl<'a> Shaper<'a> {
                         moving,
                         ground: ground.then_some(bounds),
                         link: picture.link,
+                        text: None,
                         #[cfg(feature = "ui-test")]
                         alt: Arc::clone(&picture.alt),
                     });
@@ -473,7 +481,7 @@ impl<'a> Shaper<'a> {
 
     // Blocks.
 
-    fn code(&mut self, laid: &mut Laid, at: usize, block: &Block, place: Place) -> f32 {
+    pub(super) fn code(&mut self, laid: &mut Laid, at: usize, block: &Block, place: Place) -> f32 {
         let sizes = self.look.sizes;
         let (from, last, code) = match block.kind {
             Kind::Code { code, from, last } => (from, last, Some(code as usize)),
@@ -680,7 +688,11 @@ impl<'a> Shaper<'a> {
             self.marker(&mut laid, marker, &base, x, gap + down);
         }
         let height = match block.kind {
-            Kind::Code { .. } | Kind::Meta { .. } => self.code(&mut laid, at, block, place),
+            Kind::Code { code, from, last } => match self.diagrams.of_code(code).cloned() {
+                Some(diagram) => self.diagram(&mut laid, at, block, &diagram, (from == 0, last), &base, place),
+                None => self.code(&mut laid, at, block, place),
+            },
+            Kind::Meta { .. } => self.code(&mut laid, at, block, place),
             Kind::Row { .. } => self.table_row(&mut laid, block, &base, place),
             Kind::Rule | Kind::Notes => {
                 let line = crate::vm::metrics::hairline(self.window.scale_factor());

@@ -8,6 +8,8 @@
 //!   recorded platform has no registry) and clicks it with `toast activate`.
 //! - AC-TRAY-18, AC-NOTIF-09: the click opens the window on that exact tab, not the first one.
 //! - M3.C1: `zookeepr notify` from a managed terminal is a toast tagged with that terminal.
+//! - AC-NOTIF-22: the notification of the agent the user looked at is taken back, on Linux with `CloseNotification`; the
+//!   one of another agent stays, until that agent goes on or the app does.
 //! - AC-TRAY-21: after Quit, a status change raises no notification.
 //! - AC-TRAY-28 to 30: the tray's menu names the blocked agent, its icon and tooltip say so, and a click on the row
 //!   opens that tab, with the window closed and with it open; Settings opens the settings page from the tray.
@@ -156,6 +158,12 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
     let state = app.wait(json!({"path": "$.active_tab", "eq": blocked}));
     assert_eq!(state["toasts"].as_array().map(Vec::len), Some(1), "{state:#}");
     assert_ne!(first, blocked);
+    // AC-NOTIF-22: the tab shows in the focused window, so its notification goes.
+    app.wait(json!({"path": "$.toasts[0].withdrawn", "eq": true}));
+    #[cfg(target_os = "linux")]
+    wait_for("the notification to close", PATIENCE, || {
+        (host.0.closed() == [1]).then_some(())
+    });
 
     // M3.C1: `zookeepr notify` from the other agent's terminal is a toast tagged with that terminal.
     let shown = inst
@@ -186,6 +194,15 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
         );
     }
 
+    // AC-NOTIF-22: nobody looked at that one, so it stands. A third agent asks and goes on by itself.
+    let (third, third_ctl) = agent(&inst, "claude-d");
+    report(&inst, &third, &third_ctl, "working");
+    report(&inst, &third, &third_ctl, "blocked");
+    app.wait(json!({"path": "$.toasts", "len": 3}));
+    report(&inst, &third, &third_ctl, "working");
+    let state = app.wait(json!({"path": "$.toasts[2].withdrawn", "eq": true}));
+    assert_eq!(state["toasts"][1]["withdrawn"], false, "{state:#}");
+
     // AC-TRAY-21: without the app no status change raises a notification.
     app.leave();
     // A terminal that never raised one: the daemon limits attention per terminal (5 s), so re-blocking `blocked`
@@ -200,7 +217,11 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
         "no app is left to show a toast"
     );
     #[cfg(target_os = "linux")]
-    assert_eq!(host.0.notify_calls().len(), 2, "no Notify after Quit");
+    {
+        assert_eq!(host.0.notify_calls().len(), 3, "no Notify after Quit");
+        // AC-NOTIF-22: the one that stood went with the app.
+        assert_eq!(host.0.closed(), [1, 3, 2]);
+    }
 }
 
 #[test]

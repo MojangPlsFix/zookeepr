@@ -425,6 +425,7 @@ fn login_command(inst: &Instance) -> (String, Vec<String>) {
 fn login_launch_is_tray_only() {
     let inst = Instance::builder().build();
     let host = Host::start();
+    inst.start_at_login();
     // A first start registers the login launch; then nothing runs.
     let mut app = launch(&inst, &host, &[]);
     connected(&mut app);

@@ -461,6 +461,45 @@ fn ac_panel_26_idle_agents_fold() {
     assert_eq!((idle_label(6), more_label(2)), ("+6 idle".to_owned(), "+2".to_owned()));
 }
 
+/// AC-PANEL-59: pins come first in the list's own order, each once; a pinned plain terminal is listed, by its title, and a
+/// pinned idle agent does not fold. Attention takes no notice of a pin, and a new one is drawn.
+#[test]
+fn ac_panel_59_pins_come_first_and_never_fold() {
+    let listed = |pins: &[&str]| {
+        let mut lists = Env {
+            terminals: vec![
+                tab(UB, "t_1", "/src/zookeepr", "a", Some("pi"), Some(("working", 3, ""))),
+                tab(UB, "t_2", "/src/zookeepr", "b", Some("pi"), Some(("idle", 3, ""))),
+                tab(UB, "t_3", "/src/zookeepr", "npm run dev", None, None),
+                tab(UB, "t_4", "/src/zookeepr", "d", Some("pi"), Some(("idle", 3, ""))),
+                tab(UB, "t_5", "/src/zookeepr", "e", Some("pi"), Some(("blocked", 3, ""))),
+            ],
+            ..ubuntu()
+        };
+        for t in &mut lists.terminals {
+            t.pinned = pins.contains(&t.id.as_str());
+        }
+        sessions(&[lists.lists()])
+    };
+    let tabs = |list: Vec<&Session>| list.iter().map(|s| s.tab.clone()).collect::<Vec<_>>();
+    let none = listed(&[]);
+    assert_eq!(tabs(agents(&none)), ["t_1", "t_2", "t_4", "t_5"]);
+    let all = listed(&["t_5", "t_4", "t_3"]);
+    let shown = agents(&all);
+    assert_eq!(tabs(shown.clone()), ["t_3", "t_4", "t_5", "t_1", "t_2"]);
+    let rows = [0, 1, 2, 3].map(AgentRow::Agent);
+    assert_eq!(agent_rows(&shown, true), [&rows[..], &[AgentRow::Idle(1)]].concat());
+    assert_eq!(folded_count(&shown), 5);
+    assert_eq!(tabs(attention(&all)), tabs(attention(&none)));
+    assert_eq!(shown[0].row_label(), ("npm run dev", Some("zookeepr")));
+    assert_eq!(shown[0].agent_tooltip(), "npm run dev · zookeepr · Pinned");
+    assert_eq!(shown[3].agent_tooltip(), "Pi · zookeepr");
+    assert!(
+        !drawn_alike((&none, NOW), (&listed(&["t_1"]), NOW)),
+        "a pin alone is drawn"
+    );
+}
+
 /// The keyboard cursor walks the rendered rows: past the cap the folded idle agents are skipped and `+n idle` is a
 /// stop of its own, so the first row is the first agent shown, Down reaches the fold and stops there, Up goes back.
 #[test]

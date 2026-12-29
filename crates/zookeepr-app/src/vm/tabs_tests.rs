@@ -323,31 +323,31 @@ fn scroll_into_view_scrolls_least() {
 fn ac_tabs_22_scroll_reveals_active_then_wheel_is_free() {
     let mut scroll = Scroll::default();
     let last = Span { x: 1500.0, w: 100.0 };
-    assert_eq!(scroll.fit(600.0, 1600.0, Some(("t18", last))), 1000.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, 0.0, Some(("t18", last))), 1000.0);
     // The wheel moves freely while the active tab, its span and the viewport stay put.
     scroll.scroll_by(-400.0);
     assert_eq!(scroll.offset(), 600.0);
-    assert_eq!(scroll.fit(600.0, 1600.0, Some(("t18", last))), 600.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, 0.0, Some(("t18", last))), 600.0);
     scroll.scroll_by(-1000.0);
     assert_eq!(scroll.offset(), 0.0);
     scroll.scroll_by(5000.0);
     assert_eq!(scroll.offset(), 1000.0);
     // A new active tab is brought into view.
     let first = Span { x: 0.0, w: 120.0 };
-    assert_eq!(scroll.fit(600.0, 1600.0, Some(("t1", first))), 0.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, 0.0, Some(("t1", first))), 0.0);
     // So is the same tab once its span or the viewport changes.
     scroll.scroll_by(300.0);
     let moved = Span { x: 100.0, w: 120.0 };
-    assert_eq!(scroll.fit(600.0, 1600.0, Some(("t1", moved))), 100.0);
+    assert_eq!(scroll.fit(600.0, 1600.0, 0.0, Some(("t1", moved))), 100.0);
     scroll.scroll_by(300.0);
-    assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", moved))), 100.0);
+    assert_eq!(scroll.fit(500.0, 1600.0, 0.0, Some(("t1", moved))), 100.0);
     // Without an active tab the offset is only clamped, and a returning tab is revealed again even with
     // the same span and viewport as before.
     let far = Span { x: 900.0, w: 100.0 };
-    assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", far))), 500.0);
+    assert_eq!(scroll.fit(500.0, 1600.0, 0.0, Some(("t1", far))), 500.0);
     scroll.scroll_by(-500.0);
-    assert_eq!(scroll.fit(500.0, 400.0, None), 0.0);
-    assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", far))), 500.0);
+    assert_eq!(scroll.fit(500.0, 400.0, 0.0, None), 0.0);
+    assert_eq!(scroll.fit(500.0, 1600.0, 0.0, Some(("t1", far))), 500.0);
 }
 
 #[test]

@@ -609,7 +609,7 @@ Setup for all of them:
 | M1.U6–U9 sprites, grid, metrics, icon fit | `term.rs`, `type_.rs` | `s-font-fixture`, `c3-main` (screen), `s-scale-*` | Herdr-style cell probes. |
 | M1.U10 terminal view | `term.rs`, `key.rs` | `c3-main` | Keys reach FakeCore as bytes; global chords don't. |
 | M1.U11 IME | — | — | MAN-IME. |
-| M1.U13 tab strip | `tabs.rs` | `c3-main`, `s-hover-tab`, `s-tab-overflow`, `s-tab-long-title`, `s-no-tabs`, `s-rename-tab` | Overflow scrolls with no chip (AC-TABS-22), Rename tab (AC-TABS-23), Move tab (AC-TABS-24). |
+| M1.U13 tab strip | `tabs.rs` | `c3-main`, `s-hover-tab`, `s-tab-overflow`, `s-tab-edges`, `s-tab-edges-narrow`, `s-tab-long-title`, `s-no-tabs`, `s-rename-tab` | Overflow scrolls (AC-TABS-22) and counts what is out of sight (AC-TABS-35), Rename tab (AC-TABS-23), Move tab (AC-TABS-24). |
 | M1.U14 close semantics | `tabs.rs`, `modal.rs`, `tray.rs` | `f3-confirm`, `s-confirm-shell-child`, `s-exited-tab`, `s-confirm-quit-stop-all` | |
 | M1.U15 connection states | `state.rs` | `s-disconnected`, `s-disconnected-30s`, `s-degraded` | |
 | M1.U16 rail | `rail.rs` | `c3-main`, `s-env-native`, `s-env-starting`, `s-hidden-distro` | Hidden distros (AC-RAIL-22). |
@@ -624,9 +624,10 @@ Setup for all of them:
 | Links and find in the terminal (alpha 4) | `term_view/links.rs`, `term_view/find.rs`, `find.rs`, `zookeepr-vt/tests/find.rs` | `s-link`, `s-link-hover`, `s-find` | The work of a search is counted in turns and matches per turn, never timed. |
 | Own programs (alpha 6) | `programs.rs`, `tests/fast_config/programs.rs` | `s-own-programs` | A real core starts the commands and refuses one that is not there (AC-TABS-29, AC-CONFIG-17). |
 | OpenCode (alpha 7) | `palette_modes.rs` | `s-opencode` | The chooser's row, mark and shortcut are the app's; launch, status and resume are the core's tests (AC-TABS-31, 32). |
-| Files and changes (alpha 7) | `files.rs`, `files/live.rs`, `files/talk.rs`, `files/hands.rs`, `frames.rs` | `s-files`, `s-changes`, `s-changes-split`, `s-file`, `s-files-narrow`, `s-comments`, `s-comments-box`, `s-comments-send`, `s-changes-none`, `s-changes-bases`, `s-changes-menu` | What git and the CLI do is asked of a real core over a repository of the case's own; order, places, selection and stale answers are unit tests of `vm/files/` (AC-FILES-01 to 37). |
+| Files and changes (alpha 7) | `files.rs`, `files/live.rs`, `files/talk.rs`, `files/hands.rs`, `frames.rs` | `s-files`, `s-changes`, `s-changes-split`, `s-file`, `s-files-narrow`, `s-comments`, `s-comments-box`, `s-comments-send`, `s-changes-none`, `s-changes-bases`, `s-changes-old-base`, `s-changes-menu` | What git and the CLI do is asked of a real core over a repository of the case's own; order, places, selection and stale answers are unit tests of `vm/files/` (AC-FILES-01 to 37). |
 | Markdown and SVG (alpha 8) | `files/rendered.rs`, `frames.rs`, `tests/svg_process.rs` | `s-markdown`, `s-markdown-narrow`, `s-svg` | What a text becomes, its limits, its places and its plain text are unit tests of `vm/markdown/`; what an SVG may read is asked of the real parser, its limits of the real process (AC-FILES-42 to 54). |
 | Changed pictures, tables, log colours, GIFs (alpha 8) | `files/pictured.rs`, `files/tabled.rs`, `files/logged.rs`, `files/moving.rs` | `s-changes-pictures`, `s-table`, `s-log` | Which files are pictured and what is asked for them are unit tests of `vm/files/`; what git gives of either side is `zookeepr`'s `git_files.rs` (AC-FILES-55 to 66). |
+| Diagrams (alpha 8) | `files/diagrams.rs`, `tests/svg_process.rs` | `s-diagrams` | Which drawing is of which block is a unit test of `vm/markdown/diagrams.rs`; that words fit their boxes and that a diagram changes neither theme nor limits is asked of the real SVG (`svg.rs`), every kind and hostile ones of the real process (AC-FILES-78 to 83). |
 | PDF (alpha 8) | `files/papers.rs`, `frames.rs`, `tests/pdf_process.rs` | `s-pdf` | Where the pages stand and how the file comes in parts are unit tests of `vm/files/`; broken and hostile files are given to the real process, cut and changed at random too (AC-FILES-70 to 75). |
 | M1.U21 single instance | `key.rs` | `s-second-launch` | `focus_requested` handling is asserted from M3 (`s-focus-requested`, AC-KEY-12). |
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
@@ -637,7 +638,7 @@ Setup for all of them:
 | M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `s-new-worktree-shell`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | A create opens one shell tab; no program or prompt step (AC-WT-05, AC-WT-06). |
 | M2.U4 search | `panel.rs`, `pal.rs` | `c3-filter`, `s-filter-nomatch`, `s-filter-project`, `s-search-places` | |
 | M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
-| M3.U1 agents list | `panel.rs` | `c3-main`, `s-agents-overflow` | |
+| M3.U1 agents list | `panel.rs`, `agents.rs`, `tab_menu.rs` | `c3-main`, `s-agents-overflow`, `s-agents-pinned` | |
 | M3.U2 attention | `panel.rs` | `c3-main`, `s-attention-overflow`, `s-attention-empty`, `s-short-window` | |
 | M3.U3 badges | `rail.rs`, `tree.rs` | `c3-main`, `s-all-statuses` | |
 | M3.U4 tab status | `tabs.rs`, `stat.rs` | `c3-main`, `s-all-statuses`, `s-hover-status` | Agent message in the glyph tooltip (AC-STAT-16). |

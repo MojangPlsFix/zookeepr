@@ -68,7 +68,8 @@ pub enum Call {
         /// Unchanged lines around a change.
         context: u32,
     },
-    Bases,
+    /// What can be compared with, and how old this branch of them is here.
+    Bases(Option<String>),
     Stage {
         paths: Vec<String>,
         stage: bool,
@@ -143,7 +144,7 @@ impl Ask {
             Call::Changes(_) => CHANGES_LIST,
             Call::Diff { .. } => CHANGES_DIFF,
             Call::Version { .. } => CHANGES_FILE,
-            Call::Bases => CHANGES_BASES,
+            Call::Bases(_) => CHANGES_BASES,
             Call::Stage { .. } => CHANGES_STAGE,
             Call::Comments => CHANGES_NOTES,
             Call::AddComment { .. } => CHANGES_NOTE_ADD,
@@ -200,7 +201,7 @@ impl Ask {
                 file: id,
                 old,
             }),
-            Call::Bases => json(ChangesBases { worktree }),
+            Call::Bases(against) => json(ChangesBases { worktree, against }),
             Call::Stage { paths, stage, part } => json(ChangesStage {
                 worktree,
                 paths,
@@ -264,7 +265,7 @@ impl Ask {
             Call::Find(_) => Answer::Find(read(value)?),
             Call::Changes(_) => Answer::Changes(read(value)?),
             Call::Diff { .. } => Answer::Diff(read(value)?),
-            Call::Bases => Answer::Bases(read(value)?),
+            Call::Bases(_) => Answer::Bases(read(value)?),
             Call::Comments => Answer::Comments(read::<Notes>(value)?.notes),
             Call::AddComment { .. } => Answer::Comment(Box::new(read(value)?)),
             Call::Stage { .. }

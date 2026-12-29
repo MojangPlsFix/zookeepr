@@ -427,6 +427,7 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                 order: Some(2),
                 title: None,
                 seen: None,
+                pinned: None,
             }),
         }
     );
@@ -439,6 +440,7 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                 order: None,
                 title: Some("logs".to_owned()),
                 seen: None,
+                pinned: None,
             }),
         }
     );

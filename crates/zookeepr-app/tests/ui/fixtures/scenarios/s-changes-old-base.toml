@@ -1,0 +1,39 @@
+# docs/ui/FIXTURES.md `s-changes-old-base`: a branch compared with a main that nobody pulled for 412 commits.
+id = "s-changes-old-base"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_reads", worktree = "w_scrollback_log", kind = "agent", harness = "codex", title = "Review", status = "working", since = "2026-12-13T14:28:00+00:00", screen = "blank" }
+
+[[delta]]
+op = "set"
+table = "worktree"
+id = "w_herdr_main"
+fields = { git = { dirty = false, ahead = 0, behind = 412 } }
+
+[[step]]
+click = "panel.tree.row:w_scrollback_log"
+
+[[step]]
+action = "files.toggle"
+
+[[step]]
+click = "files.side.changes"
+
+[[step]]
+dispatch = "changes.base"
+
+[[step]]
+type = "main"
+
+[[step]]
+keys = "enter"
+
+[[step]]
+dispatch = "changes.show"

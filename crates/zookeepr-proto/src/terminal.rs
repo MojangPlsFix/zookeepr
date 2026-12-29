@@ -217,8 +217,10 @@ pub fn unsupported_note(why: &str) -> String {
     format!("\x1b[38;2;138;138;138m{why}: the agent was not resumed\x1b[39m\r\n")
 }
 
-/// `terminal.update` [`TerminalUpdate`] → `{}`: moves and/or renames a tab; both persist (debounced).
+/// `terminal.update` [`TerminalUpdate`] → `{}`: moves, renames and/or pins a tab; all persist.
 pub const TERMINAL_UPDATE: &str = "terminal.update";
+/// The `welcome.features` entry of a daemon that takes [`TerminalUpdate::pinned`]; an older one would leave it out in silence.
+pub const TERMINAL_PIN: &str = "terminal.pin";
 
 /// `terminal.update` params: `order` is the tab's new index among its worktree's tabs (clamped); `title` is the
 /// user's name for the tab, and an empty one clears it.
@@ -232,6 +234,8 @@ pub struct TerminalUpdate {
     /// `true`: the agent's latest result was seen (D39).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
 }
 
 /// `terminal.detached` result: the names of what the user left running outside every terminal, or past its terminal's end

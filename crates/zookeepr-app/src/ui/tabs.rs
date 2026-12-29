@@ -30,6 +30,7 @@ use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
     ui::{
+        actions::is_menu_key,
         fonts::ui_font,
         icons::{icon, icon_hovered},
         root::UiZoom,
@@ -60,6 +61,7 @@ pub(crate) use tooltip::{cover, is_covered, link_tooltip, note_tooltip, said_too
 
 mod files;
 mod label;
+mod more;
 mod tooltip;
 mod zoom_label;
 
@@ -170,6 +172,8 @@ pub struct Tabs {
     /// The terminal zoom level; the label shows while it is not 100 % (`vm::zoom_indicator`).
     zoom: ZoomStep,
     zoom_focus: FocusHandle,
+    /// The numbers of the tabs out of sight, left and right.
+    more_focus: [FocusHandle; 2],
     /// "Files and changes": its tab and its button, with their keyboard focus.
     files: FilesStrip,
     page_focus: FocusHandle,
@@ -183,6 +187,7 @@ impl EventEmitter<TabsEvent> for Tabs {}
 impl Tabs {
     pub fn new(input: StripInput, requests: Box<dyn TabRequests>, cx: &mut Context<Self>) -> Tabs {
         let after = |cx: &mut Context<Self>| cx.focus_handle().tab_index(AFTER_TABS).tab_stop(true);
+        let stop = |cx: &mut Context<Self>| cx.focus_handle().tab_stop(true);
         Tabs {
             model: TabStrip::new(input),
             requests,
@@ -190,12 +195,13 @@ impl Tabs {
             caption: CaptionDrag::default(),
             focus: HashMap::new(),
             add_focus: after(cx),
-            show_panel_focus: cx.focus_handle().tab_stop(true),
+            show_panel_focus: stop(cx),
             caption_focus: [after(cx), after(cx), after(cx)],
             zoom: ZoomStep::DEFAULT,
             zoom_focus: after(cx),
+            more_focus: [stop(cx), stop(cx)],
             files: FilesStrip::default(),
-            page_focus: cx.focus_handle().tab_stop(true),
+            page_focus: stop(cx),
             files_focus: after(cx),
             over_control: false,
         }
@@ -252,6 +258,11 @@ impl Tabs {
         if activates(key, plain) {
             cx.stop_propagation();
             cx.emit(TabsEvent::Activate(id.to_string()));
+            return;
+        }
+        if is_menu_key(&event.keystroke) {
+            cx.stop_propagation();
+            cx.emit(TabsEvent::Menu(id.to_string()));
             return;
         }
         let Some(step) = Rove::parse(key, true, plain) else {
@@ -482,6 +493,8 @@ impl Tabs {
             .on_aux_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
                 if event.is_middle_click() {
                     cx.emit(TabsEvent::Close(aux_id.clone()));
+                } else if event.is_right_click() {
+                    cx.emit(TabsEvent::Menu(aux_id.clone()));
                 }
             }))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -573,6 +586,7 @@ impl Render for Tabs {
         };
         input.zoom_width = zoom_w;
         input.files = self.files.widths(zoom, window);
+        input.edges.width = self.more_width(title_size, window);
         let chrome = self.model.chrome();
         let ids = self.drawn_ids();
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -667,12 +681,17 @@ impl Render for Tabs {
             cx.notify();
         });
 
-        let frame = self.frame.clone();
+        let (frame, weak) = (self.frame.clone(), cx.entity().downgrade());
         let content = input.content;
         let hairline = theme::hairline(window);
-        let strip = container_query(move |size, _, _| {
+        let strip = container_query(move |size, window, cx| {
             let mut frame = frame.borrow_mut();
             let layout = input.layout(f32::from(size.width), &mut frame.scroll);
+            let more = layout.more.iter().flatten().filter_map(|more| {
+                let number = weak.update(cx, |this, cx| this.more(more, height, title_size, window, cx));
+                Some((more.span, number.ok()??))
+            });
+            let more: Vec<(Span, AnyElement)> = more.collect();
             let place = |span: Span, el: AnyElement| {
                 div()
                     .absolute()
@@ -745,6 +764,7 @@ impl Render for Tabs {
                 // first.
                 .children(layout.label.zip(label).map(|(span, el)| place(span, el)))
                 .child(viewport)
+                .children(more.into_iter().map(|(span, el)| place(span, el)))
                 .children(layout.page.zip(page).map(|(span, el)| place(span, el)));
             frame.layout = Some(layout);
             root

@@ -48,7 +48,8 @@ pub struct FilesList {
     /// The keyboard focus of the tree and of the list of changes; their cursors move inside.
     pub(super) focus: FocusHandle,
     side_focus: [FocusHandle; 2],
-    pub(super) scope_focus: [FocusHandle; 2],
+    /// `Not committed`, `Against main`, and the line about a `main` that is old.
+    pub(super) scope_focus: [FocusHandle; 3],
     tree_scroll: UniformListScrollHandle,
     find_scroll: UniformListScrollHandle,
     pub(super) change_scroll: UniformListScrollHandle,
@@ -87,7 +88,7 @@ impl FilesList {
             find,
             focus: stop(cx),
             side_focus: [stop(cx), stop(cx)],
-            scope_focus: [stop(cx), stop(cx)],
+            scope_focus: [stop(cx), stop(cx), stop(cx)],
             tree_scroll: UniformListScrollHandle::new(),
             find_scroll: UniformListScrollHandle::new(),
             change_scroll: UniformListScrollHandle::new(),
@@ -175,6 +176,7 @@ impl FilesList {
             &self.side_focus[1],
             &self.scope_focus[0],
             &self.scope_focus[1],
+            &self.scope_focus[2],
         ];
         own.iter().any(|handle| handle.is_focused(window)) || self.find.focus_handle(cx).is_focused(window)
     }

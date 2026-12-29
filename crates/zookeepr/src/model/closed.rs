@@ -46,6 +46,7 @@ pub fn note(rec: &TerminalRec, now_ms: u64) -> Option<ClosedRec> {
             }),
             quiet: rec.quiet,
             unread_hold: false,
+            pinned: rec.pinned,
         },
     })
 }

@@ -3462,6 +3462,28 @@ github" was scary) and takes the size for it ("ok if they are not that fast or n
 - **In zookeepr's colours**, its fonts, hairlines and corners, on black; a colour that the file names stays.
 - **New budgets:** the Linux app 62 MB (was 48), the Windows app 54 (was 38). He was told 60 and 51 as an estimate.
 
+How it was built (agent, 2026-12-29):
+
+- **`merman` 0.13.1, not 0.14.0**, which was three days old: nothing younger than 7 days is taken ("Dependencies before every release"). It draws every valid diagram
+  of the trial. Without its feature `native-compact`, which changes no byte of them and is 1 MB; without `layout-shoal` 12 of 17 fail.
+- **The words are measured with the app's own fonts** (`diagram.rs`). The engine guesses, too narrow for Geist: a note stood out of its box.
+- **A diagram wider than the text** is made smaller down to 75 %, where its words can still be read, and scrolled to the side from there, as wide code is. Not a
+  click that shows it large: ours are up to 4,700 px wide, so it would have to be scrolled there too.
+- **What is wrong is said below the code**, with the line within the block. The last good drawing stays with that line under it, also when nobody is writing any
+  more: no timer guesses when an agent is done. Opened anew, it is the code.
+- **`init` changes nothing** but what the engine needs to read the text: the theme, the letters and the limits are ours. `style` and `classDef` keep their colours.
+- **A `.mmd` file is a page with that one diagram**, not a picture fitted to the window as an SVG is: a wide one was too small to be read.
+- **`ui.json` is version 7**, for diagrams among the kinds shown as code.
+
+## Markdown closer to the app (user, 2026-12-28)
+
+"same for markdown rendering itself btw if it is possible to behave more like our style". It was as large as on GitHub, beside an app of 13 px.
+
+- **Text 13 on lines of 20** (was 14 on 22), headings 18, 16, 14 and three times 13 (were 24, 20, 17, 15, 14, 14) in weight 500, 24 above them (was 32). The other
+  gaps went along: 12 between paragraphs, 8 below a heading, 20 for a list. A line is 680 px at most (was 720), which are as many letters as before.
+- **Bold text and the heads of tables are 500 too** (were 600), or they would be louder than the headings: 600 is for matched characters and dialog titles alone (R0).
+- Levels 4 and 5 look the same and level 6 is `muted`; their size is that of the text, so the space above and `fg_strong` tell them from it.
+
 ## Not started at login (user, 2026-12-29)
 
 "start at login is auto enabled? please don't". `app.start_at_login` is off by default; amends D12. Up to alpha 7 the app registered itself with nobody asked.
@@ -3577,6 +3599,65 @@ colours, GIFs that move. Chosen for him by the agent:
   frame. One thread per playing picture decodes one frame ahead and ends with it; no timer is armed for a picture that stands.
 - **`ui.json` is version 5**, for tables and logs among the kinds shown as code.
 
+## Notifications go by themselves (user, 2026-12-29)
+
+Of a list of small improvements the user took four: "2,3,6,8 are pretty simple and improve it a lot no?" This one he was told as "Once you've looked at
+the agent, the Windows notification goes away too." It extends D30. Chosen for him by the agent:
+
+- **Looked at** is what it is for the cores (`app.view`): the tab in front, nothing over it, in the window that has the focus, once a way there of
+  several steps has ended. The notification then leaves the screen and the desktop's list of past ones (the Action Center, GNOME's tray).
+- **Or the agent goes on:** a "needs input" goes when the agent is no longer blocked, a "done" or "hit an error" when its next turn begins or the
+  result was seen on another computer, any of them when the tab is closed. What a program told by `zookeepr notify` waits for the look alone,
+  as nothing says when it is over. A lost connection takes nothing back: it says nothing about the agent.
+- **Each by itself:** the notifications of other agents stay, and one that was taken back does not return by `Mark as unread`.
+- **All go when the app goes**, for a click on one would lead nowhere. It waits half a second at most for a desktop that does not answer. After
+  a crash the next start clears what is left on Windows, where they are found by a group named after the state folder, so
+  that a dev build and the installed app never clear each other's. On Linux a notification is known only by a number that another
+  program's may have after the desktop started again, so there the desktop's own rule holds after a crash. Notifications of alpha 7 and before have no
+  group and go as Windows lets them, after three days.
+- The app keeps 64 of them. The oldest beyond that goes too, as a click on it would open nothing.
+
+## A hint that a branch is old (user, 2026-12-29)
+
+The second of the four, told as "A small hint when your local `main` is far behind GitHub." On 2026-12-28 an old `main` had made merged work look new.
+Chosen for him by the agent:
+
+- **Under the choice in Changes**, only while such a branch is compared with: `main is 400 behind origin/main`, muted, one line. Pressed, it compares with
+  `origin/main`. For every branch that follows one, not for `main` alone; without an upstream the branch of the same name at `origin` counts.
+- **From 10 commits on.** A few are everyday and a line that always stands there is read by nobody. The rows of the choosers go on
+  counting from one: there the number stands beside others.
+- **In `New worktree › from ›`** such a branch ends in `400 behind origin/main`. The default base was never the problem: it is `origin/main`,
+  fetched just before (D33).
+- **No fetch by itself.** The number is as old as the last fetch, which the user, his agents and each new worktree make. It costs one `git rev-list --count`
+  with the list of branches (`changes.bases`, which now takes the branch compared with; `zookeepr changes bases --against main`).
+
+## Pinned tabs (user, 2026-12-29)
+
+The third of the four, told as "Pin an agent: it always stays on top." Chosen for him by the agent:
+
+- **On top of the `Agents` list**, where he looks for an agent already, in the order that list has; no fourth section and no order of its own. A
+  small pin before the time says why a row stands there. Pinned rows do not scroll away and an idle one does not fold into `+n idle`.
+- **One row each.** A pin adds none: a pinned agent that asks has its item in `Attention` and its row in `Agents`, as every agent has, and
+  that row does not move while it asks (confirmed by the main agent, 2026-12-29).
+- **A plain terminal can be pinned too** (a dev server, a log), as it costs nothing. It stands among the agents with its title, because where it is says
+  little about what runs in it.
+- **It belongs to the tab, in the core:** every app sees it, it survives restarts, and a closed tab that is opened again has it. A core older than this
+  one is not asked to, and there the action is not listed.
+- **From the menu of the tab and of its row** in the panel. A tab had none: a right-click opens it now, or the menu key, as a palette like the menus of a project and
+  an environment, with what there is to do with one tab (close, rename, pin, mark as unread). It is about that tab and does not bring it to the front.
+- An agent can pin too (`zookeepr terminal pin`); the guide tells it to do so only when the user asks.
+
+## Tabs out of sight (user, 2026-12-29)
+
+The last of the four, told as "`+4` at the edge when not all tabs fit." It takes back the cut of the `+N` chip in the scope review. Chosen for him by the agent:
+
+- **At each edge that tabs are beyond**, over the strip's end, so that the tabs do not move when it comes or goes; the active tab stands clear of it.
+  A tab that is only cut is in sight, one without its icon is not.
+- **One that asks shows there**, by the sign of its state before the number, not by colour alone. The number stays the number of tabs, as a count of those that ask
+  stands in the rail already.
+- **A press scrolls, it does not switch:** to the tab that asks, else to the nearest hidden one, with as many more as fit. The terminal in front is left alone;
+  a list of the hidden tabs would be a second search.
+- **Not in a strip with room for one tab only**, where two numbers would leave nothing of it.
 ## A distro is added by the user (user, 2026-12-29)
 
 "any way on initial setup we only show windows. But via + it is either an regocnized wsl or ssh? so we don't just install ourselves like a worm without askin". Until now

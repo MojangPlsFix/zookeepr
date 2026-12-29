@@ -54,6 +54,7 @@ More commands:
     zookeepr terminal wait t_… [--for TEXT] [--timeout S]     until the running command ends, or TEXT appears
     zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
     zookeepr terminal rename t_… NAME  |  terminal move t_… PLACE      "" brings the program's title back; 0 is the first tab
+    zookeepr terminal pin t_…  |  terminal unpin t_…     on top of the app's list of agents; the user's choice, so only when he asks
     zookeepr terminal close t_… [--force]        ends what runs in it and removes the tab
     zookeepr terminal closed             closed tabs that can be opened again, the last first (the last 20, 7 days)
     zookeepr terminal reopen [t_…] [--focus]     open one: an agent with its conversation, a shell in its folder
@@ -64,6 +65,7 @@ More commands:
     zookeepr files list [DIR]  |  files find TEXT     one folder of your worktree, or its files by a part of their name
     zookeepr files open PATH [--line N]          show the user a file in the app
     zookeepr changes list [--against BRANCH]     the changed files and their lines; `changes bases` lists the branches
+                                                 (with --against, how many commits that one lacks of its remote's)
     zookeepr changes show [PATH…] [--against BRANCH]  the changed lines as hunks, of every changed file without a path
     zookeepr changes stage|unstage PATH…         whole files or folders into the index or out; no file changes
     zookeepr changes stage|unstage PATH --hunk N      only the Nth block (from 1) that `changes show PATH` lists

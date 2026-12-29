@@ -75,6 +75,7 @@ fn rec(n: u32, kind: TermKind) -> TerminalRec {
         quiet: false,
         unread_hold: false,
         typed_agent: None,
+        pinned: false,
     }
 }
 

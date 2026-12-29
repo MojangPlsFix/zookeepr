@@ -114,6 +114,9 @@ pub enum ChangesCmd {
     },
     /// List what the worktree can be compared with, and the branch it most likely left.
     Bases {
+        /// Also how many commits this branch lacks of the one it follows.
+        #[arg(long, value_name = "BRANCH")]
+        against: Option<String>,
         #[command(flatten)]
         tree: Tree,
     },
@@ -404,10 +407,11 @@ pub(super) fn changes(cmd: ChangesCmd) -> Plan {
             paths: paths.into_iter().map(relative).collect(),
             context,
         }),
-        ChangesCmd::Bases { tree } => wire(
+        ChangesCmd::Bases { against, tree } => wire(
             CHANGES_BASES,
             &ChangesBases {
                 worktree: tree.worktree,
+                against,
             },
         ),
         ChangesCmd::Note {
@@ -599,6 +603,11 @@ mod tests {
                 json!({"worktree": "current", "against": {"branch": "main"}, "ignore_spacing": true}),
             ),
             ("changes bases", "changes.bases", json!({"worktree": "current"})),
+            (
+                "changes bases --against main",
+                "changes.bases",
+                json!({"worktree": "current", "against": "main"}),
+            ),
             (
                 "changes stage a b",
                 "changes.stage",

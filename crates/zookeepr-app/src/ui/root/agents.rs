@@ -30,11 +30,11 @@ const TICK: Duration = Duration::from_secs(60);
 
 /// The panel lists and their views.
 pub(super) struct Lists {
-    model: Entity<PanelAgents>,
+    pub(super) model: Entity<PanelAgents>,
     pub(super) agents: Entity<AgentsView>,
     attention: Entity<AttentionView>,
     /// The tab of the Attention or Agents row the keyboard was on when the palette opened or the action ran.
-    row: Option<String>,
+    pub(super) row: Option<String>,
     /// A jump into an environment that is not connected yet, kept until its lists arrive.
     pub(super) jump: Jump,
     /// The minute tick, running while the window is focused.
@@ -224,6 +224,7 @@ impl RootView {
                     self.open_session(Target::of(&s), window, cx);
                 }
             }
+            PanelEvent::Menu { env, tab } => self.open_tab_menu(&env, &tab, window, cx),
             PanelEvent::MoreAttention => {
                 let shown = self.lists.model.read(cx).layout().attention_rows;
                 self.open_more_attention(shown, window, cx);
@@ -247,7 +248,7 @@ impl RootView {
         let visible = self.seen_terminal();
         let visible = visible.map(|(at, tab)| (s.envs[at].spec.id.as_str(), tab));
         let listed = self.lists.model.read(cx).sessions();
-        let found = mark_target(listed, self.lists.row.as_deref(), visible)?;
+        let found = mark_target(listed, self.row_tab(), visible)?;
         let at = s.envs.iter().position(|e| e.spec.id == found.env)?;
         s.envs[at].marks_unread().then(|| (at, found.tab.clone()))
     }

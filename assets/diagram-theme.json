@@ -1,0 +1,5 @@
+{"schema_version":2,"extends":"studio","typography":{"sans":["Geist","sans-serif"],"mono":["JetBrains Mono","monospace"],"base_size_px":13,"title_weight":600,"label_weight":400},
+"form":{"density":"balanced","radius":3,"container_radius":3,"stroke_width":1,"connector_width":1.25,"edge_style":"curved","marker_style":"filled","edge_label_bg":"canvas","elevation":"flat"},
+"appearances":{"dark":{"seed":{"canvas":"#000000","surface":"#0f0f0f","ink":"#d0d0d0","accent":"#55c7ff","callout":"#1a1a1a"},
+"roles":{"surface.container":"#070707","stroke.border":"#3a3a3a","stroke.connector":"#8a8a8a","text.muted":"#8a8a8a","text.callout":"#d0d0d0"},
+"data":{"ink":["#55c7ff","#65de9a","#ffc044","#c89aff","#ff727c"],"fill":["#12384a","#1b4a2f","#4a3a14","#3a2a52","#5a2027"],"fill_ink":"#f0f0f0"}}}}

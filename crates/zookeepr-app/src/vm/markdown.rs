@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::vm::syntax::{CODE_MAX, Ink, Syntax};
 
 mod build;
+pub mod diagrams;
 mod flow;
 mod html;
 pub mod table;
@@ -223,6 +224,8 @@ pub struct Page {
     pub codes: Vec<Code>,
     /// What each link leads to, as it is written.
     pub links: Vec<Arc<str>>,
+    /// It is one diagram and no text: it has all of the room.
+    pub alone: bool,
     /// The block of each heading, named as GitHub does.
     anchors: HashMap<String, u32>,
 }
@@ -235,6 +238,13 @@ impl Page {
             .get(name)
             .or_else(|| self.anchors.get(&name.to_lowercase()));
         found.map(|at| *at as usize)
+    }
+
+    /// The whole text of `code`.
+    pub fn text_of(&self, code: &Code) -> String {
+        let blocks = &self.blocks[code.blocks.start as usize..code.blocks.end as usize];
+        let texts: Vec<&str> = blocks.iter().map(|block| &*block.text).collect();
+        texts.join("\n")
     }
 
     /// The colours of its code, where its language has some.
@@ -256,6 +266,11 @@ impl Page {
 /// Reads `text`, or says in a line why it is not shown. `late` is asked now and then whether it took too long.
 pub fn read(text: &str, late: &dyn Fn() -> bool) -> Result<Page, &'static str> {
     build::page(text, late)
+}
+
+/// The diagram `text`, which is a file of its own.
+pub fn diagram(text: &str) -> Result<Page, &'static str> {
+    build::diagram(text)
 }
 
 #[cfg(test)]

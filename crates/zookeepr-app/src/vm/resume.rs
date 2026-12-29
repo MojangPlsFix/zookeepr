@@ -137,6 +137,7 @@ mod tests {
             state: None,
             last_active_ms: None,
             sessions: 0,
+            pinned: false,
         }
     }
 

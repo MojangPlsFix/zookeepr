@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use zookeepr_app::ui::root::{RootEvent, Toasts};
-use zookeepr_app::vm::attention::{Route, Toast};
+use zookeepr_app::vm::attention::{Order, Route, Toast};
 use zookeepr_app::vm::palette::{Mode, Step};
 use zookeepr_app::vm::rail::{Distro, EnvState};
 
@@ -83,7 +83,11 @@ fn record_toasts(app: &mut App) -> Rc<RefCell<Vec<Toast>>> {
         Toasts::install(
             cx,
             Route::FdoAppIcon,
-            Box::new(move |t: &Toast| record.borrow_mut().push(t.clone())),
+            Box::new(move |order| {
+                if let Order::Show(toast) = order {
+                    record.borrow_mut().push(toast);
+                }
+            }),
         )
     });
     shown

@@ -208,6 +208,7 @@ impl RootView {
         self.settle_questions(cx);
         self.settle_app_asks(cx);
         self.flush_deferred_toasts(false, cx);
+        self.withdraw_toasts(false, cx);
     }
 
     /// The window shows `focus`. Without one it is asked for, unless only the tab gets a mark ([`RootView::heed`]).

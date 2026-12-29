@@ -131,6 +131,8 @@ mod skills;
 mod snapshots;
 /// Agent status: glyphs, badges, the spinner timer (M3.U3, M3.U4, M3.U10).
 mod status;
+/// A tab's menu, and its pin.
+mod tab_menu;
 mod tabs;
 /// OS notifications (M3.U9): toasts from `attention` and `notify`, a click opening the exact tab.
 mod toasts;
@@ -477,6 +479,8 @@ pub struct RootView {
     menu_env: Option<String>,
     /// The project of the tree row whose menu is the open palette.
     menu_project: Option<String>,
+    /// The tab whose menu is the open palette, with its environment.
+    menu_tab: Option<(String, String)>,
     /// Where the rows of the open search go.
     search: Option<Search>,
     /// The open palette confirmation to start a stopped distro.

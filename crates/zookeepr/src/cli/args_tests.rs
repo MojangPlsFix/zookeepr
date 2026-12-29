@@ -354,6 +354,12 @@ fn terminal_verbs_map() {
         wired(&["terminal", "rename", "t_1", ""]),
         ("terminal.update", json!({"id":"t_1","title":""}))
     );
+    for (verb, pinned) in [("pin", true), ("unpin", false)] {
+        assert_eq!(
+            wired(&["terminal", verb, "t_1"]),
+            ("terminal.update", json!({"id":"t_1","pinned":pinned}))
+        );
+    }
     assert_eq!(
         wired(&["terminal", "move", "t_1", "3"]),
         ("terminal.update", json!({"id":"t_1","order":3}))
