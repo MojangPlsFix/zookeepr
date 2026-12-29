@@ -1,27 +1,17 @@
-//! Files of the changes that are folded (AC-FILES-88, 89) or ticked as seen (AC-FILES-90, 91), and files dragged out of the
+//! Files of the changes that are folded (AC-FILES-88, 89), and files dragged out of the
 //! sidebar (AC-FILES-92).
 
-use zookeepr_app::vm::files::changes::Key;
-
-use super::live::{Repo, git};
+use super::live::Repo;
 use crate::conn::App;
 
-/// The files on the page of which only the header shows, and those ticked.
-fn folded(app: &mut App) -> (Vec<String>, Vec<String>) {
+/// The files on the page of which only the header shows.
+fn folded(app: &mut App) -> Vec<String> {
     app.driver.layout();
     app.read(|r, cx| {
-        let files = r.files_hub().read(cx).files();
-        let blocks = &files.changes.blocks;
-        let paths = |of: &dyn Fn(&zookeepr_app::vm::files::block::Block) -> bool| {
-            blocks.iter().filter(|b| of(b)).map(|b| b.path().to_owned()).collect()
-        };
-        let seen = |b: &zookeepr_app::vm::files::block::Block| b.id().is_some_and(|id| files.changes.is_seen(id));
-        (paths(&|b| b.folded.is_some()), paths(&seen))
+        let blocks = &r.files_hub().read(cx).files().changes.blocks;
+        let folded = blocks.iter().filter(|block| block.folded.is_some());
+        folded.map(|block| block.path().to_owned()).collect()
     })
-}
-
-fn names(paths: &[&str]) -> Vec<String> {
-    paths.iter().map(|path| (*path).to_owned()).collect()
 }
 
 /// AC-FILES-88 and 89: the header folds a file and opens it, and so does its key; a lock file folds by itself, says why and
@@ -35,7 +25,7 @@ fn files_fold_by_hand_and_by_themselves() {
     repo.app.driver.click("changes.row:unstaged/a.txt");
     repo.wait("the diff", |a| a.driver.layout().has_id("page.gap:unstaged/a.txt:0"));
     let lock = "page.file:unstaged/Cargo.lock";
-    assert_eq!(folded(&mut repo.app).0, ["Cargo.lock"]);
+    assert_eq!(folded(&mut repo.app), ["Cargo.lock"]);
     let doc = |repo: &mut Repo| {
         repo.app.read(|r, cx| {
             let blocks = &r.files_hub().read(cx).files().changes.blocks;
@@ -50,65 +40,16 @@ fn files_fold_by_hand_and_by_themselves() {
 
     repo.app.driver.click("changes.row:unstaged/Cargo.lock");
     repo.wait("its lines", |_| true);
-    assert!(folded(&mut repo.app).0.is_empty() && doc(&mut repo));
+    assert!(folded(&mut repo.app).is_empty() && doc(&mut repo));
     repo.app.driver.click(&format!("{lock}.fold"));
-    assert_eq!(folded(&mut repo.app).0, ["Cargo.lock"]);
+    assert_eq!(folded(&mut repo.app), ["Cargo.lock"]);
     repo.app.driver.keys("f");
-    assert!(folded(&mut repo.app).0.is_empty());
+    assert!(folded(&mut repo.app).is_empty());
 
     repo.app.driver.click("changes.row:unstaged/a.txt").keys("ctrl-shift-p");
     repo.app.driver.type_text("fold file").keys("enter");
-    assert_eq!(folded(&mut repo.app).0, ["a.txt"]);
+    assert_eq!(folded(&mut repo.app), ["a.txt"]);
     assert!(!repo.app.driver.layout().has_id("page.gap:unstaged/a.txt:0"));
-}
-
-/// AC-FILES-90 and 91: a tick by the key goes on to the next file, by the box in the list it stays there; an edit takes it
-/// away, staging does not, and it is there after a restart.
-#[test]
-fn a_ticked_file_stays_so_until_it_changes() {
-    let mut repo = Repo::start(true);
-    repo.changes();
-    repo.app.driver.click("changes.row:unstaged/src/b.txt");
-    repo.wait("the diff", |a| {
-        a.driver.layout().has_id("page.gap:unstaged/src/b.txt:0")
-    });
-    assert!(!repo.app.driver.layout().has_id("changes.seen"), "nothing is ticked");
-    repo.app.driver.keys("x");
-    let both = |paths: &[&str]| (names(paths), names(paths));
-    assert_eq!(folded(&mut repo.app), both(&["src/b.txt"]));
-    let told = repo.app.driver.text_dump();
-    assert!(told.has("1 / 2") && told.has("1 / 2 seen"));
-    let top = repo.app.read(|r, cx| {
-        let view = &r.files_hub().read(cx).files().changes;
-        view.gone_to().map(|at| view.blocks[at].path().to_owned())
-    });
-    assert_eq!(top.as_deref(), Some("a.txt"), "the next one is before him");
-    let marked = repo.app.read(|r, cx| {
-        let files = r.files_hub().read(cx).files();
-        files.list.cursor() == files.changes.blocks[1].id().cloned().map(Key::File).as_ref()
-    });
-    assert!(marked, "and marked in the list");
-    repo.app.driver.click("changes.row:unstaged/a.txt.seen");
-    assert_eq!(folded(&mut repo.app), both(&["src/b.txt", "a.txt"]));
-
-    let path = repo.dir.join("a.txt");
-    let text = std::fs::read_to_string(&path).expect("the file");
-    std::fs::write(&path, text.replace("line five\n", "line FIVE\n")).expect("an edit");
-    repo.refresh();
-    repo.wait("the edit", |a| folded(a).1.len() == 1);
-    assert_eq!(folded(&mut repo.app), both(&["src/b.txt"]));
-
-    git(&repo.home, &repo.dir, &["add", "src/b.txt"]);
-    repo.refresh();
-    repo.wait("the staged file", |a| {
-        a.driver.layout().has_id("changes.row:staged/src/b.txt")
-    });
-    assert_eq!(folded(&mut repo.app), both(&["src/b.txt"]));
-    let kept = repo.app.read(|r, cx| {
-        let place = r.files_hub().read(cx).place().expect("a worktree").clone();
-        r.ui_state().files.kept_in(&place.env, &place.worktree).ticks
-    });
-    assert!(kept.paths().any(|path| path == "src/b.txt"));
 }
 
 /// AC-FILES-92: a file and a folder that are dragged from the list into the terminal are typed there as whole paths, quoted,

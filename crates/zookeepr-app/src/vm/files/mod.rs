@@ -15,7 +15,6 @@ pub mod pages;
 pub mod recent;
 pub mod reply;
 pub mod state;
-pub mod ticks;
 pub mod tree;
 pub mod view;
 mod words;

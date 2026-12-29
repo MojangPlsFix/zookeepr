@@ -49,7 +49,7 @@ fn sent(files: &mut Files) -> (Vec<String>, Vec<Ask>) {
         Call::List(dir) => format!("dir {dir}"),
         Call::Read(path) => format!("file {path}"),
         Call::Find(text) => format!("find {text}"),
-        Call::Changes(of, _) => format!("list {:?}", of.against),
+        Call::Changes(of) => format!("list {:?}", of.against),
         Call::Diff { files, .. } => format!("diff {}", files.len()),
         Call::Bases(None) => "bases".to_owned(),
         Call::Bases(Some(of)) => format!("bases of {of}"),
@@ -583,7 +583,7 @@ fn leaving_spacing_out_asks_for_everything_anew() {
     let (_, diffs) = sent(&mut files);
     answer(&mut files, &diffs[0], diff_of(&diffs[0]), 2);
     let ignores = |ask: &Ask| match &ask.call {
-        Call::Changes(of, _) | Call::Diff { of, .. } => of.ignore_spacing,
+        Call::Changes(of) | Call::Diff { of, .. } => of.ignore_spacing,
         other => panic!("{other:?}"),
     };
     files.set_ignore_spacing(false, 3);

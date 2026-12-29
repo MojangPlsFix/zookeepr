@@ -1141,7 +1141,6 @@ Arrow keys move focus only; the current choice (owl, clay) is unchanged until En
 | `s-file` | s-files + `dispatch files.find`, `type "cartsum"`, `keys "enter"` | What the search finds, the file with its colours (AC-FILES-04, 06, 17) |
 | `s-file-last` | s-files + three files opened from the tree, `dispatch files.find` | The two opened before the one on the page, with their time, over the tree (AC-FILES-86, 87, 95) |
 | `s-changes-find` | s-changes + `keys "ctrl-f"`, `type "response"`, `keys "enter"` | The matches are marked, the second one outlined, the line below the file's header (AC-FILES-84, 85, 93) |
-| `s-changes-seen` | s-files + `action files.toggle`, `click files.side.changes`, `dispatch changes.show`, `keys "x x f"` | Two files ticked and folded, one folded, `2 / n` twice (AC-FILES-88 to 91, 94) |
 | `s-files-narrow` | s-files at 860×700 + `dispatch changes.show` | No sidebar and no button; the tab is read without them (AC-FILES-01, 18) |
 | `s-comments` | c3-main + `w_ui_mockups` with the files of `storefront` as in `s-files` and comments (worktree field `comments`: in the core's `notes.json` before it starts), + a Codex tab `t_promo_codes` that works; `dispatch changes.show` | An agent's under its line, his on two lines, one whose line is gone (AC-FILES-21, 22, 25) |
 | `s-comments-box` | s-comments + `[app] files = "changes"`, `click "changes.row:unstaged/src/cart/CartSummary.tsx"`, `keys` for the change after next and its comment with `type` | The box below the change, the count and the marks (AC-FILES-20, 24, 26) |

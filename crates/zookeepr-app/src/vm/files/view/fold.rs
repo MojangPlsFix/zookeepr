@@ -1,5 +1,5 @@
-//! Files of which only the header shows: those he folded or has seen, and by themselves the very large and the generated
-//! ones, which nobody reads. The diff of such a file is not asked for.
+//! Files of which only the header shows: those he folded, and by themselves the very large and the generated ones, which
+//! nobody reads. The diff of such a file is not asked for.
 
 use std::collections::HashSet;
 
@@ -17,8 +17,6 @@ const LARGE: u32 = 2_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Folded {
     ByHand,
-    /// He ticked it.
-    Seen,
     Large,
     Generated,
 }
@@ -29,7 +27,7 @@ impl Folded {
         match self {
             Folded::Large => Some("Large"),
             Folded::Generated => Some("Generated"),
-            Folded::ByHand | Folded::Seen => None,
+            Folded::ByHand => None,
         }
     }
 }
@@ -92,12 +90,11 @@ fn by_itself(change: &Change) -> Option<Folded> {
     }
 }
 
-/// What he folded and opened, and what he has seen.
+/// What he folded and opened.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Folds {
     /// By hand: whether it is folded, whatever else is said of it.
     by_hand: std::collections::HashMap<ChangeId, bool>,
-    seen: HashSet<ChangeId>,
     /// The paths with comments that wait.
     commented: HashSet<String>,
 }
@@ -116,7 +113,6 @@ impl Folds {
         match self.by_hand.get(id) {
             Some(false) => None,
             Some(true) => Some(Folded::ByHand),
-            None if self.seen.contains(id) => Some(Folded::Seen),
             None => by_itself(change).filter(|_| !self.commented.contains(&id.path)),
         }
     }
@@ -163,24 +159,6 @@ impl CodeView {
         }
     }
 
-    /// He has seen the files `seen`, which fold with that, and the others not.
-    pub fn set_seen(&mut self, seen: HashSet<ChangeId>) {
-        if self.folds.seen == seen {
-            return;
-        }
-        // A tick says more than what he opened or folded before it.
-        let ticked: Vec<ChangeId> = self.folds.seen.symmetric_difference(&seen).cloned().collect();
-        for id in ticked {
-            self.folds.by_hand.remove(&id);
-        }
-        self.folds.seen = seen;
-        self.refold();
-    }
-
-    pub fn is_seen(&self, id: &ChangeId) -> bool {
-        self.folds.seen.contains(id)
-    }
-
     pub fn is_folded(&self, id: &ChangeId) -> bool {
         let of = self.blocks.iter().find(|block| block.id() == Some(id));
         of.is_some_and(|block| block.folded.is_some())
@@ -215,17 +193,6 @@ impl CodeView {
     fn block_with(&self, item: &Item) -> Option<usize> {
         let holds = |block: &Block| block.remarks.iter().any(|remark| remark.item == *item);
         self.blocks.iter().position(holds)
-    }
-
-    /// The next file he has not seen comes to the top, and is told.
-    pub fn next_unseen(&mut self, after: usize) -> Option<ChangeId> {
-        let unseen = |block: &Block| block.id().is_some_and(|id| !self.folds.seen.contains(id));
-        let below = self.blocks.iter().skip(after + 1);
-        let next = below.chain(self.blocks.iter().take(after)).find(|block| unseen(block));
-        let next = next?;
-        let (key, id) = (next.key.clone(), next.id().cloned());
-        self.jump(&key, None);
-        id
     }
 }
 

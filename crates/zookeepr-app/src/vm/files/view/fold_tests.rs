@@ -1,6 +1,6 @@
 use zookeepr_proto::files::ChangeGroup;
 
-use super::super::tests::{arrive, id, three};
+use super::super::tests::{arrive, three};
 use super::super::{Hit, Metrics};
 use super::*;
 use crate::vm::files::changes::tests::{change, list};
@@ -83,10 +83,10 @@ fn a_file_is_folded_and_opened_by_hand() {
     assert_eq!(view.hit(HEADER + 1.0), Some(Hit::Row(0, 0)), "with its lines");
 }
 
-/// The next change is not in a file that is folded away as seen; another folded one is a place to stop at.
+/// A folded file is one place to stop at.
 #[test]
-fn going_on_passes_what_he_has_seen() {
-    let mut view = of(&[("a", 1), ("b", 1), ("c", 2_000), ("d", 1)]);
+fn going_on_stops_at_a_folded_file() {
+    let mut view = of(&[("a", 1), ("c", 2_000), ("d", 1)]);
     view.set_size(
         Metrics {
             line: 10.0,
@@ -95,32 +95,15 @@ fn going_on_passes_what_he_has_seen() {
         },
         1_000.0,
     );
-    for path in ["a", "b", "d"] {
+    for path in ["a", "d"] {
         arrive(&mut view, path, "@@ 1 1\n+x\n");
     }
-    view.set_seen(HashSet::from([id("b")]));
-    assert_eq!(folded(&view)[0], ("b".to_owned(), Folded::Seen));
     let gone = |view: &mut CodeView| {
         view.step(true);
         view.gone_to().map(|at| view.blocks[at].path().to_owned())
     };
     let steps = [gone(&mut view), gone(&mut view), gone(&mut view)];
     assert_eq!(steps.map(Option::unwrap_or_default), ["a", "c", "d"]);
-    view.next_unseen(3);
-    assert_eq!(view.gone_to(), Some(0), "from the last one on to the first");
-}
-
-/// A tick says more than how he left the file before, both ways.
-#[test]
-fn a_tick_folds_what_he_had_opened() {
-    let mut view = of(&[("a", 2_000)]);
-    view.turn_fold(0);
-    view.set_seen(HashSet::from([id("a")]));
-    assert_eq!(folded(&view), [("a".to_owned(), Folded::Seen)]);
-    view.open(&id("a"));
-    assert_eq!(folded(&view), [], "to look again");
-    view.set_seen(HashSet::new());
-    assert_eq!(folded(&view), [("a".to_owned(), Folded::Large)]);
 }
 
 /// A file with comments that wait does not fold by itself, one that he folded is read for them, and no box he writes in
@@ -130,7 +113,7 @@ fn comments_are_not_folded_away() {
     let mut view = of(&[("Cargo.lock", 3), ("b", 3)]);
     view.set_commented(["Cargo.lock", "b"].into_iter());
     assert_eq!(folded(&view), []);
-    view.set_seen(HashSet::from([id("b")]));
+    view.turn_fold(view.blocks.iter().position(|block| block.path() == "b").expect("b"));
     assert!(wanted(&view).contains(&"b".to_owned()));
     let remark = |item: Item| Remark {
         item,
