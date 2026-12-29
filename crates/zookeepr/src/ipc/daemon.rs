@@ -631,6 +631,7 @@ fn serve() -> i32 {
         zookeepr_proto::terminal::TERMINAL_LINE_EMPTY,
         zookeepr_proto::terminal::TERMINAL_PIN,
         zookeepr_proto::terminal::TERMINAL_TO_WORKTREE,
+        zookeepr_proto::variables::VARIABLES,
         zookeepr_proto::update::AGENT_UPDATE,
         zookeepr_proto::update::AGENT_SESSION_UPDATE,
         zookeepr_proto::setup::SETUP_STATUS,

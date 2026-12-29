@@ -101,6 +101,7 @@ env.move_down = env move
 update.check = update check
 usage.refresh - the user's limits are his (DECISIONS "Scope review")
 settings.open = config list
+variables.open - they may be the user's passwords and keys
 config.open - the user's editor
 config.reload - the app follows the file by itself
 skills.open - opens a page; `agent update` and `skill install` do what stands on it

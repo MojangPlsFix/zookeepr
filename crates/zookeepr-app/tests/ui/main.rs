@@ -88,6 +88,7 @@ mod type_;
 mod update;
 mod update_first;
 mod usage;
+mod variables;
 mod wt;
 mod zoom;
 mod zoom_indicator;

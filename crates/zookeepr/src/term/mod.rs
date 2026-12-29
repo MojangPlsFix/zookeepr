@@ -16,6 +16,7 @@ use std::time::Instant;
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::model::{AgentStatus, EnvId, EnvPath, Retry, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
+use zookeepr_proto::variables::Place;
 
 use crate::core::keeper::Durability;
 use crate::env::Probe;
@@ -79,6 +80,8 @@ pub trait Records: Send + Sync {
     /// Records a new terminal; durable. Returns the worktree it joined: the deepest project worktree at or above
     /// its start cwd, else that cwd.
     fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody>;
+    /// The project and the worktree that hold `folder`.
+    fn place(&self, folder: &str) -> Place;
     /// Forgets a closed terminal; durable.
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody>;
     /// [`Records::remove`] of a tab that is closed at `now_ms`, a note of which is kept ([`crate::model::closed`]);

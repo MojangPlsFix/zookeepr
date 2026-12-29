@@ -17,6 +17,7 @@ use zookeepr_app::vm::config::{
 };
 use zookeepr_app::vm::env_look::Look;
 use zookeepr_app::vm::metrics::TerminalFont;
+use zookeepr_proto::variables::Secret;
 
 #[path = "fast_config/change.rs"]
 mod change;
@@ -204,6 +205,17 @@ fn mutators() -> Vec<Mutator> {
                 name: "Dev server".to_owned(),
                 command: ["npm", "run", "dev"].map(str::to_owned).to_vec(),
             });
+        }),
+        (Section::Variables, |c| {
+            c.variables.insert("EDITOR".to_owned(), Secret::new("nvim"));
+        }),
+        (Section::ProjectVariables, |c| {
+            let named = [("A".to_owned(), Secret::new(""))].into();
+            c.project_variables.insert("wsl:Ubuntu:/home/u/shop".to_owned(), named);
+        }),
+        (Section::WorktreeVariables, |c| {
+            let named = [("A".to_owned(), Secret::new("two\nlines"))].into();
+            c.worktree_variables.insert("native:C:\\src\\shop".to_owned(), named);
         }),
         (Section::Files, |c| c.files.editor = "code -n".to_owned()),
         (Section::Resume, |c| c.resume.enabled = false),

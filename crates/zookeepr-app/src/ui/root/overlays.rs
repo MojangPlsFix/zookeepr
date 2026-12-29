@@ -142,7 +142,10 @@ impl RootView {
             }
             return self.start_program(name, window, cx);
         }
-        self.tab_move_pick(key) || self.comment_pick(key, cx) || self.file_pick(key, window, cx)
+        self.tab_move_pick(key)
+            || self.variable_pick(key, window, cx)
+            || self.comment_pick(key, cx)
+            || self.file_pick(key, window, cx)
     }
 
     /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.
@@ -351,6 +354,7 @@ impl RootView {
             (Mode::Text(Step::RenameTab(id)), Some(s)) => {
                 s.tabs.update(cx, |tabs, cx| tabs.rename(id, text, cx));
             }
+            (Mode::Text(Step::Variable(target)), Some(_)) => self.set_variable(target, text, window, cx),
             _ => {}
         }
     }

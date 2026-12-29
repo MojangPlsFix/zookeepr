@@ -14,6 +14,7 @@ use zookeepr_proto::model::{
     AgentStatus, EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermKind, TermState, TerminalRec,
     WaitsFor, Worktree,
 };
+use zookeepr_proto::variables::Place;
 
 use super::groups::Choices;
 use super::path::{PathStyle, normalize};
@@ -227,6 +228,20 @@ impl<I: FnMut() -> u32> Service<I> {
     pub fn in_a_worktree(&self, dir: &str) -> Option<Admitted> {
         let style = self.ws.style();
         self.ws.in_a_worktree(dir, |p| physical(style, p))
+    }
+
+    /// The folders by which the user's variables know where `dir` is.
+    pub fn place_of(&self, dir: &str) -> Place {
+        let Some(admitted) = self.in_a_worktree(dir) else {
+            return Place::default();
+        };
+        let mut projects = self.ws.projects.iter();
+        let project =
+            projects.find(|p| p.root == admitted.worktree || p.worktrees.iter().any(|w| w.path == admitted.worktree));
+        Place {
+            project: project.map(|p| p.root.as_str().to_owned()),
+            worktree: Some(admitted.worktree.as_str().to_owned()),
+        }
     }
 
     /// `project add`. The path (relative to home or `~/…` as typed, [`Workspace::resolve_path`]) must be an

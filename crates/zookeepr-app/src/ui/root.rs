@@ -147,6 +147,7 @@ mod update_first;
 mod updates;
 /// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
 mod usage;
+mod variables;
 /// Which terminal the user sees (`app.view`).
 mod view;
 /// The terminal zoom pill.

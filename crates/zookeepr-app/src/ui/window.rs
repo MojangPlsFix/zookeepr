@@ -45,7 +45,7 @@ use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
 use crate::vm::close::TrayHost;
 use crate::vm::config::{
-    ChangeError, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Edit, Problem, Reload, Section,
+    ChangeError, Config, ConfigDiff, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Edit, Key, Problem, Reload, Section,
     Stamp, StdFs, Trigger,
 };
 use crate::vm::dev_mark::DevMark;
@@ -443,7 +443,10 @@ impl AppConfig {
     /// `None` from a start with an unusable file until it is fixed (AC-CONFIG-03).
     pub fn settings_for(&self, env_id: &str) -> Option<Settings> {
         let os = CoreOs::of(env_id, NativeOs::CURRENT);
-        self.loader.usable().then(|| self.config().core_settings(os))
+        self.loader.usable().then(|| Settings {
+            variables: self.config().variables_of(env_id),
+            ..self.config().core_settings(os)
+        })
     }
 
     /// `config.open`: the file to hand to the opener, recreated from the template when it was deleted.
@@ -471,6 +474,11 @@ impl AppConfig {
         edit: impl Fn(&Config) -> Result<Edit, String>,
     ) -> (bool, Result<(), ChangeError>) {
         Self::changed(cx, |loader| loader.change(path, edit))
+    }
+
+    /// Several keys at once, as [`AppConfig::change`].
+    pub fn change_keys(cx: &mut App, keys: &[(Key<'_>, Option<toml::Value>)]) -> (bool, Result<(), ChangeError>) {
+        Self::changed(cx, |loader| loader.change_keys(keys))
     }
 
     fn changed(

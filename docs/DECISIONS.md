@@ -3701,7 +3701,8 @@ Picked by him from what other terminal managers have. In his words where quoted;
 - **A new tab beside the current one** **[user]**, done by the app with the `order` the core has long had, so it works with an older core. What an agent or a script opens
   goes to the end: it does not push itself between what the user looks at.
 - **Runs, worked, failed, for every command** **[user]**, from the marks our shell integration sets (OSC 133). Only in tabs without an agent, whose own state says more. The colours are the
-  agents' for the same words, so that one colour means one thing in the whole app; the signs are smaller, of other shapes and still. Not after `Ctrl+C`: the user knows. A program's own
+  agents' for the same words, and so are the check and the circled cross, so that a sign means one thing in the whole app (a bare cross closes); they are
+  smaller, and what runs has a still triangle for the turning arc. Not after `Ctrl+C`: the user knows. A program's own
   tab says by being there that it runs. In cmd and in shells without our integration there is no sign rather than a guessed one.
 - **New output** **[user]** is a dot where the tab has its empty right end, white as the unread mark, so that nothing moves. A shell that redraws its prompt when its tab is left, and
   one that starts, are no news. An agent's tab has none: its state is the news.
@@ -3713,3 +3714,16 @@ top???"). Amends "Files and changes in a sidebar", "Pinned tabs" and "Tabs out o
 - **The tab of a file is a tab like all others** **[user]**, beside the one it was opened from. It stood fixed behind the strip's end, with its cross always there, so that two tabs looked open.
 - **Pinned tabs stand first and do not scroll** **[user]**, with a small pin in the place of the cross, which takes the pin away. The order is the core's, so the panel and every app agree.
 - **The number of tabs out of sight is at the edge, never between tabs** **[user]**. With pinned tabs the left edge is between them and the others, so there is one number then, at the right.
+
+## Your own variables (user, 2026-12-29)
+
+"global ones and project/worktree specifics with overrides". The rest is by the agent.
+
+- **Worktree over project over all** **[user]**, for new terminals and agents. What runs keeps what it began with, as every program does.
+- **They are the app's, in `config.toml`**, as every setting: one place for all environments, to read and to change by hand. Never in the repository: a file there would be shared with
+  others, and an opened project could set variables for the user's programs without being asked. A project is known by its environment and its folder, not by an id only we know.
+- **Values may be secrets.** They are plain text in `config.toml` and, for terminals opened while no app runs, in the core's own folder, which only the user can read; the app
+  says so where one is set and takes other users' right to read the file. A keyring was not taken: none is there in WSL and on servers. No log, error or banner has a value, and the list
+  hides those whose name says that they are secret.
+- **`PATH` is refused** beside zookeepr's own names. It would replace the one of the user's shell and nothing would be found; no `$NAME` in a value is replaced either.
+- **No command for agents:** they see their own variables, and the others are none of their business.

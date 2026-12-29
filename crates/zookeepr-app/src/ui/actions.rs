@@ -171,6 +171,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("distro.remove", "Remove WSL distro…", Ctx::Global),
     def("usage.refresh", "Reload usage", Ctx::Global),
     def("settings.open", "Open settings", Ctx::Global),
+    def("variables.open", "Edit variables…", Ctx::Palette),
     def("config.open", "Open config", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
     def(crate::vm::update::CHECK, "Check for updates", Ctx::Global),

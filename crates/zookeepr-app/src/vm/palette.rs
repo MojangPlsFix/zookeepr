@@ -59,6 +59,8 @@ pub enum Step {
     CloneTo { address: String, name: String },
     /// `Rename tab ›` over this tab (AC-TABS-23).
     RenameTab(String),
+    /// `Variable for project shop ›`: `NAME=value` (`vm/variables.rs`).
+    Variable(crate::vm::variables::Target),
     /// `New worktree ›`: the branch name, with Create rows and the project's branches.
     NewWorktree(Source),
     /// `New worktree › <branch> › from ›`: the ref the new branch starts from.
@@ -96,6 +98,7 @@ impl Mode {
             Step::AddProject => Cow::Borrowed(ADD_PROJECT_PATH),
             Step::CloneTo { name, .. } => Cow::Owned(format!("Clone {name} to ›")),
             Step::RenameTab(_) => Cow::Borrowed(crate::vm::tabs::RENAME_TAB_PATH),
+            Step::Variable(target) => Cow::Owned(target.path().to_owned()),
             Step::NewWorktree(_) => Cow::Borrowed(NEW_WORKTREE_PATH),
             Step::From(_, branch) => Cow::Owned(format!("{NEW_WORKTREE_PATH} {branch} › from ›")),
         })
@@ -114,6 +117,7 @@ impl Mode {
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
             Mode::Text(Step::AddProject) => Cow::Borrowed(ADD_PROJECT_PLACEHOLDER),
             Mode::Text(Step::CloneTo { .. }) => Cow::Borrowed(CLONE_TO_PLACEHOLDER),
+            Mode::Text(Step::Variable(_)) => Cow::Borrowed("NAME=value"),
             Mode::Text(_) => Cow::Borrowed(""),
         }
     }
@@ -292,7 +296,7 @@ impl Palette {
     fn field_first(&self) -> bool {
         let field = matches!(
             self.mode,
-            Mode::Text(Step::AddProject | Step::CloneTo { .. } | Step::RenameTab(_))
+            Mode::Text(Step::AddProject | Step::CloneTo { .. } | Step::RenameTab(_) | Step::Variable(_))
         );
         field && !self.offers_clone()
     }
@@ -476,7 +480,7 @@ impl Palette {
         }
         let Some(item) = self.selected().cloned() else {
             return match (&self.mode, self.query.trim()) {
-                (Mode::Text(Step::AddProject | Step::RenameTab(_)), text) if !text.is_empty() => {
+                (Mode::Text(Step::AddProject | Step::RenameTab(_) | Step::Variable(_)), text) if !text.is_empty() => {
                     Outcome::Submit(text.to_owned())
                 }
                 _ => Outcome::Stay,

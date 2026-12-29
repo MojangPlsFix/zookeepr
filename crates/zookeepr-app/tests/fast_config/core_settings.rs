@@ -56,6 +56,7 @@ fn core_settings_follow_config() {
     assert_eq!(
         unix,
         Settings {
+            variables: Default::default(),
             shell: "/bin/fish".to_owned(),
             shell_integration: false,
             scrollback: Scrollback {

@@ -126,13 +126,14 @@ glyph = "eb37"              # codicon refresh, static (PLAN §Theme tokens "resu
 animated = false            # D27 working is the only animation
 
 [command]
-# The sign of a tab's command, user 2026-12-29 ("Runs, worked, failed": for every command, not only agents). The colours are
-# those of the same words for agents ([status.working], [status.done], [status.error]); what tells the two apart is the size
-# (box, not status.glyph_box), the shapes, that nothing moves, and the mark of a shell before the title (AC-TABS-41).
-box = 9
-runs = "f04b"               # a filled triangle; the agents' is the turning arc
-worked = "eab2"
-failed = "f00d"             # a bare cross; the agents' is a circle
+# The sign of a tab's command, user 2026-12-29 ("Runs, worked, failed": for every command, not only agents). One sign for one
+# meaning in the whole app: colours and glyphs are the agents' for the same words ([status.*]), but for what runs, whose
+# turning arc would never rest. What tells a command from an agent is the size (box, not status.glyph_box), that nothing
+# moves, and the mark of a shell before the title (AC-TABS-41).
+box = 10
+runs = "f04b"               # a filled triangle
+worked = "eab2"             # [status.done]
+failed = "ea87"             # [status.error]; a bare cross stands for closing in the strip
 
 # ---------------------------------------------------------------------------------------------------------------
 [swatches]
@@ -791,7 +792,6 @@ close = "ea76"           # tab ×, toast ×; c3:393; f3:211
 add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
 more = "ea7c"            # codicon ellipsis: R2's row action `⋯` on worktree rows (user, 2026-12-16)
 command_runs = "f04b"    # agent, 2026-12-29: fa play, a tab's command runs (AC-TABS-41)
-command_failed = "f00d"  # fa times, it failed
 pinned = "eba0"          # agent, 2026-12-29: codicon pinned, at the end of a pinned Agents row (AC-PANEL-59)
 minimize = "eaba"        # PLAN chrome-minimize; c3:399
 maximize = "eab9"        # chrome-maximize; c3:399
@@ -1058,12 +1058,14 @@ tabs_more_both = ["{n} more tab", "{n} more tabs"]   # user, 2026-12-29 (AC-TABS
 tooltip_unpin_tab = "Unpin tab"                      # user, 2026-12-29 (AC-TABS-43): the pin of a pinned tab
 tab_new_output = "New output"                        # user, 2026-12-29 (AC-TABS-42): tooltip of the dot
 tab_command = ["Command runs", "Command worked", "Command failed"]   # user, 2026-12-29 (AC-TABS-41): tooltip of the sign; `Exit code {n}` under the last
+variables_placeholder = "Variables of new terminals and agents"   # user, 2026-12-29 (AC-PAL-29)
+variables_note = "For new terminals and agents. It is kept as plain text in config.toml on this computer."   # agent, 2026-12-29: under the field of the list and its steps
 palette_tab_to_worktree = "Move tab to worktree"     # user, 2026-12-29 (AC-TABS-40): the path of the step
 close_others_title = "Close the other tabs?"         # user, 2026-12-29 (AC-TABS-39)
 action_open_settings = "Open settings"         # agent, 2026-12-22: palette action settings.open (AC-CONFIG-07)
 settings_title = "Settings"                    # agent, 2026-12-22: heading of the settings page
 settings_search = "Search settings"            # user, 2026-12-23: the search field over the categories (AC-CONFIG-16)
-settings_actions = [["Version", "Check now"], ["Config file", "Open"], ["Servers", "Add"], ["Agents page", "Open"], ["Errors", "Show"], ["Logs folder", "Open"]]  # agent, 2026-12-23: rows of the settings page that run an action, with their button (AC-RAIL-15)
+settings_actions = [["Version", "Check now"], ["Config file", "Open"], ["Variables", "Edit"], ["Servers", "Add"], ["Agents page", "Open"], ["Errors", "Show"], ["Logs folder", "Open"]]  # agent, 2026-12-23: rows of the settings page that run an action, with their button (AC-RAIL-15)
 settings_servers = ["Connect", "Disconnect", "Edit", "Remove"]  # agent, 2026-12-24: the buttons on a server's row (AC-SSH-66)
 settings_groups = ["Tabs", "Worktrees", "Projects and groups", "Agents and attention", "Panel", "Files and changes", "Terminal", "Environments and servers", "App", "Your programs"]  # user (groups) and agent (names), 2026-12-27: the headings of the shortcuts (AC-CONFIG-20)
 settings_remove_shortcut = "Remove shortcut"   # agent, 2026-12-27: the tooltip of the cross beside a shortcut; its accessible name goes on with "of <action>" (AC-CONFIG-12)

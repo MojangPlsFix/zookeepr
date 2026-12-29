@@ -161,6 +161,13 @@ pub const SECTIONS: [Section; 7] = [
                 "Closed tabs kept for",
                 "For how many days a closed tab can be opened again.",
             ),
+            Item::Action(Action {
+                id: crate::vm::variables::OPEN,
+                title: "Variables",
+                about: "Environment variables for new terminals and agents, for all, a project or a worktree. Kept as plain text.",
+                button: "Edit",
+                name: "Edit variables",
+            }),
             later(
                 From::NewTerminals,
                 "shell.windows",

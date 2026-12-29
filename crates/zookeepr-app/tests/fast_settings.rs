@@ -223,6 +223,7 @@ fn every_row_is_in_a_category_and_found_by_its_title() {
         run,
         [
             ("config.open", "config.open", "settings.control:config.open"),
+            ("variables.open", "variables.open", "settings.control:variables.open"),
             ("server.add", "server.add", "settings.control:server.add"),
             ("skills.open", "skills.open", "settings.control:skills.open"),
             ("errors.open", "errors.open", "settings.control:errors.open"),
@@ -540,7 +541,7 @@ fn a_broken_file_leaves_nothing_to_change() {
                 "settings.control:config.open",
             ][..],
         ),
-        ("Terminal", &[]),
+        ("Terminal", &["settings.control:variables.open"]),
         ("Agents", &["settings.control:skills.open"]),
         ("Log", &["settings.control:errors.open", "settings.control:logs.open"]),
         ("Keyboard shortcuts", &[]),

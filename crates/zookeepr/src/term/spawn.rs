@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
+use zookeepr_proto::variables::{Place, Variables, bad_value, refused};
 
 use crate::core::info::VERSION;
 use crate::env::shell_integration;
@@ -245,6 +246,17 @@ pub fn with_login_path(
         .collect();
     out.push(("PATH".into(), login_path.to_owned()));
     out
+}
+
+/// Puts the user's `variables` for `place` into `base`, in the place of what has their name there. [`env`] still sets and
+/// strips what is zookeepr's.
+pub fn set_variables(base: &mut Vec<(OsString, OsString)>, variables: &Variables, place: &Place, os: Os) {
+    let set = variables.at(place, os == Os::Windows);
+    let set = set.into_iter().filter(|entry| !entry.covered);
+    for entry in set.filter(|entry| refused(entry.name).is_none() && bad_value(entry.value.reveal()).is_none()) {
+        base.retain(|(key, _)| key.to_str().is_none_or(|name| !os.is(name, entry.name)));
+        base.push((entry.name.into(), entry.value.reveal().into()));
+    }
 }
 
 /// The file `program` runs from in the child environment `env`: a name with a directory part as given, a bare
@@ -560,5 +572,56 @@ mod tests {
             ..facts
         };
         assert_eq!(shell(&configured, &files), Ok(PathBuf::from("/bin/sh")));
+    }
+}
+
+#[cfg(test)]
+mod variables_tests {
+    use zookeepr_proto::variables::Secret;
+
+    use super::*;
+
+    #[test]
+    fn a_variable_takes_the_place_of_the_computers_own() {
+        // AC-CONFIG-24
+        let mut variables = Variables::default();
+        for (name, value) in [
+            ("EDITOR", "nvim"),
+            ("ZOOKEEPR_SOCKET", "/x"),
+            ("BAD", "a\0b"),
+            ("new", ""),
+        ] {
+            variables.everywhere.insert(name.to_owned(), Secret::new(value));
+        }
+        let set = |os: Os| -> Vec<String> {
+            let base = [("Editor", "vi"), ("EDITOR", "vim"), ("HOME", "/h")];
+            let mut base: Vec<(OsString, OsString)> = base.map(|(name, value)| (name.into(), value.into())).into();
+            set_variables(&mut base, &variables, &Place::default(), os);
+            let all = base.iter();
+            all.map(|(name, value)| format!("{}={}", name.to_string_lossy(), value.to_string_lossy()))
+                .collect()
+        };
+        assert_eq!(set(Os::Unix), ["Editor=vi", "HOME=/h", "EDITOR=nvim", "new="]);
+        assert_eq!(set(Os::Windows), ["HOME=/h", "EDITOR=nvim", "new="]);
+    }
+
+    /// What a terminal's environment never takes from outside is refused where the user sets it, too.
+    #[test]
+    fn zookeeprs_own_names_are_refused() {
+        for name in SET {
+            assert!(refused(name).is_some(), "{name}");
+        }
+        let stripped = [
+            "TERM_PROGRAM",
+            "TMUX",
+            "KITTY_X",
+            "GHOSTTY_X",
+            "WT_SESSION",
+            "WT_PROFILE_ID",
+            "VTE_VERSION",
+        ];
+        for name in stripped.into_iter().chain(["OSC7577_TOKEN", "PSModulePath"]) {
+            assert!(is_stripped(Os::Windows, name) && refused(name).is_some(), "{name}");
+        }
     }
 }

@@ -21,6 +21,7 @@ use zookeepr_proto::notes::{PlacedNote, SendNotes};
 use zookeepr_proto::picture::PicturePart;
 use zookeepr_proto::setup::{SetupAnswer, SetupStatus};
 use zookeepr_proto::skill::{SkillParams, SkillStatus};
+use zookeepr_proto::terminal::CommandState;
 use zookeepr_proto::terminal::TerminalWaited;
 use zookeepr_proto::update::{AgentUpdated, AgentVersions, SessionUpdate, SessionUpdateParams};
 use zookeepr_proto::usage::{Reading, RefreshResult, UsageRefresh};
@@ -236,6 +237,7 @@ fn table() -> Vec<Message> {
         ),
         message::<UsageRefresh>(json!({"provider":"claude"}), &[("Provider", "/provider")]),
         message::<CloseReason>(json!({"reason":"lost"}), &[("CloseReason", "/reason")]),
+        message::<CommandState>(json!({"state":"paused"}), &[("CommandState", "/state")]),
         message::<AgentVersions>(
             json!({"harnesses":[{"harness":"x","name":"X","state":"newer"}],"check":true}),
             &[("VersionState", "/harnesses/0/state")],

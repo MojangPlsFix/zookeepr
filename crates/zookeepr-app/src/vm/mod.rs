@@ -103,6 +103,7 @@ pub mod unseen;
 pub mod update;
 pub mod upgrade;
 pub mod usage;
+pub mod variables;
 pub mod windows_setup;
 pub mod wsl_id;
 pub mod zoom_indicator;

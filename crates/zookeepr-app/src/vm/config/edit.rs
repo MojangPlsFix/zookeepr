@@ -15,8 +15,8 @@ use super::check::{Unparsable, line_of};
 
 /// The section of the shortcuts.
 const KEYS: &str = "keys";
-/// The section of the environments: what follows it is one environment id, dots and all (`wsl:Ubuntu-22.04`).
-const ENVIRONMENTS: &str = "environments";
+/// The sections of environments and of places: what follows is one name, dots and all (`wsl:Ubuntu-22.04`).
+const NAMED: [&str; 3] = ["environments", "project_variables", "worktree_variables"];
 
 /// Why a key was not changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub struct Key<'a> {
 /// The parts of the dotted path of a table.
 fn parts(table: &str) -> impl Iterator<Item = &str> {
     let (first, id) = match table.split_once('.') {
-        Some((ENVIRONMENTS, id)) => (Some(ENVIRONMENTS), id),
+        Some((section, id)) if NAMED.contains(&section) => (Some(section), id),
         _ => (None, table),
     };
     first

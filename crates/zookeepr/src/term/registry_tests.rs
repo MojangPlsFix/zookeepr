@@ -9,6 +9,7 @@ use std::time::Duration;
 use zookeepr_proto::model::{EnvId, TermId};
 use zookeepr_proto::msg::TerminalTarget;
 use zookeepr_proto::terminal::TerminalUpdate;
+use zookeepr_proto::variables::Place;
 
 use super::*;
 use crate::core::lifecycle::STOPPED_BY_USER;
@@ -48,6 +49,13 @@ impl Records for Book {
         let worktree = rec.worktree.clone();
         lock(&self.recs).push(rec);
         Ok(worktree)
+    }
+
+    fn place(&self, folder: &str) -> Place {
+        Place {
+            project: None,
+            worktree: Some(folder.to_owned()),
+        }
     }
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {

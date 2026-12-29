@@ -158,6 +158,7 @@ pub const GROUPS: [(&str, &[&str]); 9] = [
             "palette.open",
             "session.goto",
             "settings.open",
+            "variables.open",
             "config.open",
             "config.reload",
             "update.check",
