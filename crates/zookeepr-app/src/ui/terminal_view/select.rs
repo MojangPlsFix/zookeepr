@@ -1,7 +1,7 @@
 //! What a press selects beyond the cells under it: a second click a whole path or address (AC-TERM-33), a third the whole
 //! output of a command (AC-TERM-34); and the copy of what was selected, at once where the user wants it (AC-TERM-32).
 
-use gpui::{ClipboardItem, Context};
+use gpui::Context;
 use zookeepr_vt::{
     Error,
     text::{Gesture, Pos},
@@ -83,7 +83,7 @@ impl TerminalView {
                 let (lines, bytes) = (text.lines().count(), text.len());
                 // GPUI has a primary selection on Linux only.
                 #[cfg(target_os = "linux")]
-                cx.write_to_primary(ClipboardItem::new_string(text.clone()));
+                cx.write_to_primary(gpui::ClipboardItem::new_string(text.clone()));
                 let copied = clipboard::copy(text, cx);
                 // Never the text: how much of it there was tells whether a part is missing.
                 let selected = self.term.selection().ok().flatten();
