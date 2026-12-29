@@ -63,6 +63,7 @@ impl RootView {
         let visible = self.seen_terminal().map(|(_, id)| id.to_owned());
         if focused && let Some(id) = &visible {
             self.seen(id, window, cx);
+            self.withdraw_toasts(true, cx);
         }
         let Some(s) = self.session.as_mut() else { return };
         let selected_env = s.env().spec.id.clone();

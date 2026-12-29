@@ -101,6 +101,18 @@ impl Sent {
         self.kept.push_back((owner.to_owned(), server_id, toast));
     }
 
+    /// The notification toast `toast` became, `(server's bus name, notification id)`: forgotten with this, as nobody can
+    /// click it once it is closed.
+    pub fn take(&mut self, toast: u64) -> Option<(String, u32)> {
+        let at = self.kept.iter().position(|&(_, _, of)| of == toast)?;
+        self.kept.remove(at).map(|(owner, id, _)| (owner, id))
+    }
+
+    /// Every toast still kept, oldest first.
+    pub fn toasts(&self) -> Vec<u64> {
+        self.kept.iter().map(|&(_, _, toast)| toast).collect()
+    }
+
     /// The toast a signal `ActionInvoked(server_id, action)` clicks: only a `default` action, sent by the service
     /// owner that accepted the notification, from the service's object path.
     pub fn click(&self, sender: Option<&str>, path: Option<&str>, server_id: u32, action: &str) -> Option<u64> {
@@ -113,6 +125,13 @@ impl Sent {
             .find(|(owner, id, _)| *id == server_id && Some(owner.as_str()) == sender)
             .map(|&(_, _, toast)| toast)
     }
+}
+
+/// The group of the toasts an instance with the state directory `state_dir` raises on Windows. All instances of a user share
+/// one AppUserModelID, and one that starts clears only what it left itself.
+pub fn group(state_dir: &str) -> String {
+    let fnv = |hash: u32, byte: u8| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+    format!("zk-{:08x}", state_dir.bytes().fold(0x811c_9dc5, fnv))
 }
 
 /// The `file://` URI of an absolute `path` (`/home/a/x.png`, `C:\Users\a b\x.png`): forward slashes, and every
@@ -235,6 +254,28 @@ mod tests {
             sent.click(Some(":1.1"), Some(FDO_PATH), KEPT as u32, "default"),
             Some(KEPT as u64 + 100)
         );
+    }
+
+    /// A toast that is taken back leads to its own notification alone, once; those of the others stay.
+    #[test]
+    fn a_taken_toast_names_its_notification_once() {
+        let mut sent = Sent::default();
+        sent.record(":1.5", 3, 70);
+        sent.record(":1.5", 4, 71);
+        assert_eq!(sent.take(71), Some((":1.5".to_owned(), 4)));
+        assert_eq!(sent.take(71), None);
+        assert_eq!(sent.take(9), None);
+        assert_eq!(sent.toasts(), [70]);
+    }
+
+    /// Two instances (an installed app and a dev build) clear only their own, and Windows takes the name (16 characters
+    /// on its oldest builds).
+    #[test]
+    fn every_state_dir_has_a_group_of_its_own() {
+        let installed = group(r"C:\Users\zk\AppData\Local\zookeepr\state");
+        assert_eq!(installed, group(r"C:\Users\zk\AppData\Local\zookeepr\state"));
+        assert_ne!(installed, group(r"C:\dev\zk\.dev-home\state"));
+        assert!(installed.len() <= 16, "{installed}");
     }
 
     #[test]

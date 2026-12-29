@@ -1,7 +1,7 @@
 //! The root's side of OS notifications (M3.U9, D30): `attention` and `notify` updates from every connected
 //! environment become toasts, with or without a window (tray-only, AC-NOTIF-08); a click shows the window on the
-//! toast's exact tab, creating the window when tray-only (AC-NOTIF-09, AC-TRAY-18). The decisions are
-//! `vm::attention`; the platform's `show` is installed as the [`Toasts`] global (`notify_sys` in the app, a recorder
+//! toast's exact tab, creating the window when tray-only (AC-NOTIF-09, AC-TRAY-18). They go by themselves (AC-NOTIF-22).
+//! The decisions are `vm::attention`; what carries out its orders is installed as the [`Toasts`] global (`notify_sys` in the app, a recorder
 //! under the e2e control channel). Without it (the UI suite) no toast is raised.
 
 use std::collections::HashMap;
@@ -15,25 +15,25 @@ use crate::notify_sys;
 use crate::tray_sys::Sink;
 use crate::ui::window::AppConfig;
 use crate::vm::agents::{Session, with_latest_msgs};
-use crate::vm::attention::{Facts, Notifier, Route, Toast, click_target};
+use crate::vm::attention::{Facts, Notifier, Now, Order, Route, click_target};
 use crate::vm::rail::env_label;
 use crate::vm::trust;
 use zookeepr_proto::notify::Attention;
 
-/// The app's notifications: the platform's `show` and the toasts raised so far.
+/// The app's notifications: what the platform does and the toasts raised so far.
 pub struct Toasts {
     notifier: Notifier,
-    show: Box<dyn Fn(&Toast)>,
+    platform: Box<dyn Fn(Order)>,
 }
 
 impl Global for Toasts {}
 
 impl Toasts {
-    /// Installs the platform's `show`, whose toasts take `route`.
-    pub fn install(cx: &mut App, route: Route, show: Box<dyn Fn(&Toast)>) {
+    /// Installs the `platform` that carries out the orders; its toasts take `route`.
+    pub fn install(cx: &mut App, route: Route, platform: Box<dyn Fn(Order)>) {
         cx.set_global(Toasts {
             notifier: Notifier::new(route),
-            show,
+            platform,
         });
     }
 
@@ -47,7 +47,7 @@ impl Toasts {
 
     /// Installs the started OS notifications.
     pub fn install_platform(cx: &mut App, platform: notify_sys::Handle) {
-        Toasts::install(cx, platform.route(), Box::new(move |toast| platform.show(toast)));
+        Toasts::install(cx, platform.route(), Box::new(move |order| platform.carry_out(order)));
     }
 }
 
@@ -89,7 +89,7 @@ impl RootView {
                 _ => None,
             };
             if let Some(toast) = toast {
-                (toasts.show)(&toast);
+                (toasts.platform)(Order::Show(toast));
             }
         });
     }
@@ -118,9 +118,41 @@ impl RootView {
         };
         cx.update_global::<Toasts, _>(|toasts, _| {
             for toast in toasts.notifier.retry_deferred(facts_of) {
-                (toasts.show)(&toast);
+                (toasts.platform)(Order::Show(toast));
             }
         });
+    }
+
+    /// Takes back the toasts that are answered, and with `looks` (the window has the focus, and what it shows is
+    /// settled) those of the terminal the user has in front of them.
+    pub(super) fn withdraw_toasts(&mut self, looks: bool, cx: &mut Context<Self>) {
+        if !cx.try_global::<Toasts>().is_some_and(|t| t.notifier.any_stands()) {
+            return;
+        }
+        let Some(s) = self.session.as_ref() else { return };
+        let seen = self.seen_terminal().filter(|_| looks);
+        let seen = seen.map(|(env, terminal)| (s.envs[env].spec.id.as_str(), terminal));
+        let now = |env: &str, terminal: &str| match s.envs.iter().find(|conn| conn.spec.id == env) {
+            None => Now::Gone,
+            Some(conn) if !conn.terminals_live() => Now::Unknown,
+            Some(conn) if conn.terminals.iter().any(|t| t.id.as_str() == terminal) => {
+                Now::Open(conn.status_now(terminal))
+            }
+            Some(_) => Now::Gone,
+        };
+        cx.update_global::<Toasts, _>(|toasts, _| {
+            let over = toasts.notifier.over(seen, now);
+            if !over.is_empty() {
+                (toasts.platform)(Order::Withdraw(over));
+            }
+        });
+    }
+
+    /// The app goes, and no click on its toasts would lead anywhere.
+    pub(super) fn withdraw_every_toast(cx: &App) {
+        if let Some(toasts) = cx.try_global::<Toasts>().filter(|t| t.notifier.any_stands()) {
+            (toasts.platform)(Order::WithdrawAll);
+        }
     }
 
     /// The sessions a toast describes: the lists' (`sessions_now`) with each terminal's latest message, not the one

@@ -3576,3 +3576,21 @@ colours, GIFs that move. Chosen for him by the agent:
   a click and cannot be stopped. A frame may have 4 million pixels and all that play at once 8 million; past that a picture shows its first
   frame. One thread per playing picture decodes one frame ahead and ends with it; no timer is armed for a picture that stands.
 - **`ui.json` is version 5**, for tables and logs among the kinds shown as code.
+
+## Notifications go by themselves (user, 2026-12-29)
+
+Of a list of small improvements the user took four: "2,3,6,8 are pretty simple and improve it a lot no?" This one he was told as "Once you've looked at
+the agent, the Windows notification goes away too." It extends D30. Chosen for him by the agent:
+
+- **Looked at** is what it is for the cores (`app.view`): the tab in front, nothing over it, in the window that has the focus, once a way there of
+  several steps has ended. The notification then leaves the screen and the desktop's list of past ones (the Action Center, GNOME's tray).
+- **Or the agent goes on:** a "needs input" goes when the agent is no longer blocked, a "done" or "hit an error" when its next turn begins or the
+  result was seen on another computer, any of them when the tab is closed. What a program told by `zookeepr notify` waits for the look alone,
+  as nothing says when it is over. A lost connection takes nothing back: it says nothing about the agent.
+- **Each by itself:** the notifications of other agents stay, and one that was taken back does not return by `Mark as unread`.
+- **All go when the app goes**, for a click on one would lead nowhere. It waits half a second at most for a desktop that does not answer. After
+  a crash the next start clears what is left on Windows, where they are found by a group named after the state folder, so
+  that a dev build and the installed app never clear each other's. On Linux a notification is known only by a number that another
+  program's may have after the desktop started again, so there the desktop's own rule holds after a crash. Notifications of alpha 7 and before have no
+  group and go as Windows lets them, after three days.
+- The app keeps 64 of them. The oldest beyond that goes too, as a click on it would open nothing.

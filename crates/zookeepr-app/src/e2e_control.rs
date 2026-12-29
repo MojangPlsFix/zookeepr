@@ -48,7 +48,7 @@ use crate::ui::root::{RootView, Toasts};
 use crate::ui::test_ids::UiIdRecord;
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::ui::window::{self, AppConfig};
-use crate::vm::attention::{Route, Toast, windows_route};
+use crate::vm::attention::{Order, Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::e2e_control::{
     Backend, KEYBOARD_LAYOUT, Layout, MirrorFacts, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp,
@@ -227,7 +227,23 @@ fn toast_entry(toast: &Toast) -> Value {
         "body": toast.body,
         "attribution": toast.attribution,
         "route": toast.route.name(),
+        "withdrawn": false,
     })
+}
+
+/// What `order` does to the recorded toasts: one that is taken back stays recorded, as `withdrawn`.
+fn record_order(recorded: &mut Vec<Value>, order: &Order) {
+    let gone = |toast: &Value| match order {
+        Order::Show(_) => false,
+        Order::Withdraw(ids) => ids.iter().any(|id| toast["id"] == id.to_string().as_str()),
+        Order::WithdrawAll => true,
+    };
+    for toast in recorded.iter_mut().filter(|toast| gone(toast)) {
+        toast["withdrawn"] = json!(true);
+    }
+    if let Order::Show(toast) = order {
+        recorded.push(toast_entry(toast));
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -342,13 +358,13 @@ impl Driver {
                 None if cfg!(windows) => windows_route(false),
                 None => Route::FdoAppIcon,
             };
-            let show = move |toast: &Toast| {
-                recorded.borrow_mut().push(toast_entry(toast));
+            let platform = move |order: Order| {
+                record_order(&mut recorded.borrow_mut(), &order);
                 if let Some(real) = &real {
-                    real.show(toast);
+                    real.carry_out(order);
                 }
             };
-            Toasts::install(cx, route, Box::new(show));
+            Toasts::install(cx, route, Box::new(platform));
             let (ui, store, first_run) = match loaded {
                 Some((ui, store, source)) => (ui, Some(store), source == crate::vm::ui_state::Source::Empty),
                 None => (Default::default(), None, false),
