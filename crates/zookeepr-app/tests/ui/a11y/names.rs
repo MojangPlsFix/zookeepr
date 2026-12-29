@@ -224,20 +224,20 @@ const POINTER_ONLY: &[Path] = &[
         id: "panel.agents.row.more",
         scene: "c3-main",
         keys: ("ctrl-shift-a shift-f10", "", ""),
-        effect: Effect::Shows("Edit tab…"),
+        effect: Effect::Shows("Move to worktree…"),
     },
     Path {
         id: "panel.attention.row.more",
         scene: "c3-main",
         keys: ("ctrl-shift-e shift-tab shift-f10", "", ""),
-        effect: Effect::Shows("Edit tab…"),
+        effect: Effect::Shows("Move to worktree…"),
     },
-    // `⋯` opens the palette on the row's actions; the palette lists them for the tree cursor.
+    // The menu key opens the same menu at the row.
     Path {
         id: "panel.tree.row.actions.more.hit",
         scene: "c3-main",
-        keys: ("ctrl-shift-e ctrl-shift-p", "", ""),
-        effect: Effect::Shows("Remove worktree…"),
+        keys: ("ctrl-shift-e shift-f10", "", ""),
+        effect: Effect::Shows("Remove…"),
     },
     Path {
         id: "palette.row",

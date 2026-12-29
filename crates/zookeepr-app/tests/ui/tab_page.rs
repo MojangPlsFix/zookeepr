@@ -6,6 +6,7 @@ use zookeepr_app::vm::tabs::PAGE;
 
 use crate::conn::{App, Home};
 use crate::harness::Backend;
+use crate::menus;
 use crate::tab_menu::choose;
 use crate::tab_pins::{strip, wide};
 
@@ -213,9 +214,11 @@ fn ac_files_06_the_keys_and_the_others_take_the_page_for_a_tab() {
     assert!(app.driver.layout().has_id("page"));
     assert!(listed(&home).is_empty());
     app.driver.right_click("tabs.page");
+    let rows = menus::ids(&mut app.driver);
+    assert!(rows.contains(&"tab.close".to_owned()), "{rows:?}");
     assert!(
-        !app.driver.layout().has_id("palette.row:tab.close_others"),
-        "there are none"
+        !rows.contains(&"tab.close_others".to_owned()),
+        "there are none: {rows:?}"
     );
 }
 

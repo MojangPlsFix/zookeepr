@@ -9,7 +9,7 @@ use zookeepr_testkit::{Instance, PATIENCE, procs, wait_for};
 
 use crate::app_steps::shell_exe;
 use crate::env_steps::live_shell;
-use crate::git_steps::{ok, until};
+use crate::git_steps::{ok, results, until};
 
 /// The rect `(x, y, w, h)` of the first record of `id` in the drawn frame of `state`, drawn or clipped.
 fn rect(state: &Value, id: &str) -> Option<(f64, f64, f64, f64)> {
@@ -88,11 +88,12 @@ pub fn modal(app: &mut AppDriver) {
     buttons_reachable(&state, "modal");
 }
 
-/// Waits until no dialog, palette or Edit modal is open; returns that state.
+/// Waits until no dialog, menu, palette or Edit modal is open; returns that state.
 #[track_caller]
 pub fn no_overlay(app: &mut AppDriver) -> Value {
-    until(app, "no dialog, palette or Edit modal", |state| {
-        (state["dialog"].is_null() && state["palette"].is_null() && !modal_open(state)).then(|| state.clone())
+    until(app, "no dialog, menu, palette or Edit modal", |state| {
+        let closed = ["dialog", "menu", "palette"].iter().all(|of| state[of].is_null());
+        (closed && !modal_open(state)).then(|| state.clone())
     })
 }
 
@@ -143,13 +144,17 @@ pub fn click_scrim(app: &mut AppDriver, overlay: &str) -> String {
 pub fn row_menu(app: &mut AppDriver, row: &str) {
     app.hover(&format!("panel.tree.row:{row}"));
     app.click_shown(&format!("panel.tree.row.actions.more:{row}"));
-    app.wait(json!({"path": "$.palette", "exists": true}));
+    app.wait(json!({"path": "$.menu", "exists": true}));
 }
 
-/// Clicks the palette row `key` once it is listed and drawn.
+/// Clicks the row `key` of the open menu or palette once it is listed and drawn.
 #[track_caller]
 pub fn click_row(app: &mut AppDriver, key: &str) {
-    app.click_shown(&format!("palette.row:{key}"));
+    let of = until(app, &format!("the row {key}"), |state| {
+        let listed = results(state).iter().any(|row| row == key);
+        listed.then_some(if state["menu"].is_null() { "palette" } else { "menu" })
+    });
+    app.click_shown(&format!("{of}.row:{key}"));
 }
 
 /// The ids of `inst`'s terminals (`terminal list`).

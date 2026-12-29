@@ -22,6 +22,7 @@ use crate::ui::button::MORE;
 use crate::ui::clock::WallClock;
 use crate::ui::fonts::{tabular_font, ui_font};
 use crate::ui::icons::icon;
+use crate::ui::menu;
 use crate::ui::root::{HEAD_HEIGHT, UiZoom};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::tabs::{keep_focus, note_tooltip, tooltip};
@@ -201,8 +202,9 @@ impl FilesList {
         self.focus_rows(window, cx);
     }
 
-    /// The menu of the row at `path`: its actions are about that file.
-    pub(super) fn open_menu(&mut self, path: &str, cx: &mut Context<Self>) {
+    /// The menu of the row `row`, at `path`: its actions are about that file.
+    pub(super) fn open_menu(&mut self, row: &str, path: &str, cx: &mut Context<Self>) {
+        menu::from(row, cx);
         self.hub.update(cx, |_, cx| cx.emit(HubEvent::Menu(path.to_owned())));
     }
 
@@ -388,7 +390,7 @@ impl FilesList {
         if is_menu_key(&event.keystroke) {
             if let Some(path) = self.hub.read(cx).files().tree.cursor().map(str::to_owned) {
                 cx.stop_propagation();
-                self.open_menu(&path, cx);
+                self.open_menu(&format!("files.tree.row:{path}"), &path, cx);
             }
             return;
         }
@@ -493,6 +495,10 @@ impl FilesList {
             return ui_id(line.child(name(shown)), id).into_any_element();
         }
         let id = format!("files.tree.row:{}", of.path);
+        let state = RowState {
+            hovered: state.hovered || menu::held(&id, cx),
+            ..state
+        };
         let (open, mark) = match of.kind {
             Kind::Dir { open, .. } => (Some(open), None),
             Kind::File { mark } => (None, mark),
@@ -518,7 +524,7 @@ impl FilesList {
             title: plain(&of.path).to_string(),
             note: mark.map(|mark| changes::word(mark).to_owned()),
         };
-        let (click, menu, hover) = (of.path.clone(), of.path.clone(), of.path.clone());
+        let (click, menu, hover, owner) = (of.path.clone(), of.path.clone(), of.path.clone(), id.clone());
         let line = row(&id, of.level, state, zoom)
             .role(Role::TreeItem)
             .aria_label(label)
@@ -543,9 +549,10 @@ impl FilesList {
                     let path = menu.clone();
                     this.hub
                         .update(cx, |hub, cx| hub.act(cx, |files, _| files.tree.set_cursor(&path)));
-                    this.open_menu(&menu, cx);
+                    this.open_menu(&owner, &menu, cx);
                 }),
             )
+            .children(menu::stand(&id, cx))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 let (path, hovered) = (hover.clone(), *hovered);
                 this.hub
@@ -560,7 +567,7 @@ impl FilesList {
             return None;
         }
         let id = format!("{row}.more");
-        let path = path.to_owned();
+        let (path, owner) = (path.to_owned(), row.to_owned());
         let button = div()
             .id(SharedString::from(id.clone()))
             .role(Role::Button)
@@ -575,7 +582,7 @@ impl FilesList {
             .child(icon(Icon::More, look::ICON_SMALL, theme::MUTED))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.open_menu(&path, cx);
+                this.open_menu(&owner, &path, cx);
             }));
         Some(ui_id(button, id).into_any_element())
     }
@@ -594,7 +601,7 @@ impl FilesList {
                 ..RowState::default()
             };
             let id = format!("files.found:{path}");
-            let (open, menu) = (path.clone(), path.clone());
+            let (open, menu, owner) = (path.clone(), path.clone(), id.clone());
             // The line it opens at, else when it was opened last.
             let told = to.map(|line| format!("line {line}"));
             let told = told.or_else(|| at_ms.map(|at| recent::told(now, at)));
@@ -603,6 +610,7 @@ impl FilesList {
                 .aria_label(plain(&path))
                 .gap(px(look::LEAD_GAP + look::LEAD_GAP))
                 .when(!state.selected, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
+                .when(!state.selected && menu::held(&id, cx), |d| d.bg(theme::FILL_HOVER))
                 .child(
                     div()
                         .flex_none()
@@ -623,8 +631,9 @@ impl FilesList {
                 }))
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, _: &MouseDownEvent, _, cx| this.open_menu(&menu, cx)),
-                );
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| this.open_menu(&owner, &menu, cx)),
+                )
+                .children(menu::stand(&id, cx));
             ui_id(dragged(line, &path), id).into_any_element()
         };
         rows.into_iter().enumerate().map(one).collect()

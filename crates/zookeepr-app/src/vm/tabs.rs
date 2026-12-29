@@ -67,6 +67,8 @@ pub const TOOLTIP_HIDE_PANEL: &str = "Hide panel  Ctrl+Shift+B";
 /// The caption buttons' accessible names, minimize to close. They have no tooltip: over maximize Windows opens its snap
 /// layouts there.
 pub const CAPTION_NAMES: [&str; 3] = ["Minimize", "Maximize", "Close"];
+/// `copy.tooltip_new_tab` without its chord: the menu under `+`, and the button of a worktree without tabs.
+pub const NEW_TAB: &str = "New tab";
 
 /// The agent state a tab's status glyph shows (D27, R10). A tab without an agent has none (AC-TABS-12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

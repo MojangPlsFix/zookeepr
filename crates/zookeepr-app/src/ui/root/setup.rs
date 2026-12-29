@@ -146,6 +146,7 @@ impl RootView {
     pub(super) fn covered_for_question(&self) -> bool {
         self.window.is_none()
             || self.palette.is_some()
+            || self.menu.is_some()
             || self.dialog.is_some()
             || self.page_open()
             || self.edit_modal().is_some()

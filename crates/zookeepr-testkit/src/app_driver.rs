@@ -352,7 +352,7 @@ impl AppDriver {
             .as_array()
             .and_then(|ts| ts.iter().find(|t| t["id"] == active))
             .is_some_and(|t| t["kind"] == "shell" && t["running"] == true);
-        let covered = !state["palette"].is_null() || !state["dialog"].is_null();
+        let covered = ["palette", "menu", "dialog"].iter().any(|of| !state[of].is_null());
         if !shell || covered || facts["phase"] != "connected" || state["window_open"] != true {
             return state;
         }

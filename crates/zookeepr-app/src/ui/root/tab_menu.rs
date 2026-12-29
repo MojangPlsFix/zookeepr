@@ -6,10 +6,10 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::agents::AGENT_MARK_UNREAD;
 use super::{RootView, TAB_CLOSE, TAB_RENAME};
-use crate::ui::actions;
 use crate::vm::close::TabClose;
 use crate::vm::close_others::{self, close_others};
 use crate::vm::files::state::Page;
+use crate::vm::files::tree;
 use crate::vm::jump;
 use crate::vm::palette::{Mode, Palette, PaletteItem};
 use crate::vm::projects::tab_worktree;
@@ -51,20 +51,21 @@ pub(super) struct PinTarget {
 }
 
 impl RootView {
-    /// The menu of tab `tab` of environment `env`: the palette of what can be done with it now.
+    /// The menu of tab `tab` of environment `env`: what can be done with it now.
     pub(super) fn open_tab_menu(&mut self, env: &str, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
         let of = Some((env.to_owned(), tab.to_owned()));
         let before = std::mem::replace(&mut self.menu_tab, of.clone());
-        let mut items = actions::listed_items(&MENU, &self.keymap, &|action| self.handles(action, cx));
-        self.name_switches(&mut items, cx);
+        let items = self.menu_items(&MENU, cx);
         self.menu_tab = before;
-        if !items.is_empty() {
-            self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+        let sessions = self.lists.model.read(cx).sessions();
+        let name = sessions.iter().find(|s| s.env == env && s.tab == tab);
+        let name = name.map(|s| s.agent_tooltip()).unwrap_or_default();
+        if self.open_menu(&name, items, 0, window, cx) {
             self.menu_tab = of;
         }
     }
 
-    /// The menu of the page's tab: that of its file, as in the sidebar, and `Close tab`.
+    /// The menu of the page's tab: that of its file, as in the sidebar, and what closes tabs.
     pub(super) fn open_page_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let file = match self.files.hub.read(cx).files().page() {
             Some(Page::File(path)) => Some(path.clone()),
@@ -75,16 +76,15 @@ impl RootView {
             Some(path) => self.file_menu_items(path, cx),
             None => Vec::new(),
         };
-        let others = self.closes_others(PAGE, cx);
-        let listed = |id: &str| id != TAB_CLOSE_OTHERS || others;
-        items.extend(actions::listed_items(
-            &[TAB_CLOSE_OTHERS, TAB_CLOSE],
-            &self.keymap,
-            &listed,
-        ));
-        self.open_palette(Palette::open(Mode::Commands, items), window, cx);
-        self.files.menu = file;
-        self.menu_tab = self.selected_env().map(|env| (env.to_owned(), PAGE.to_owned()));
+        let of = self.selected_env().map(|env| (env.to_owned(), PAGE.to_owned()));
+        let before = std::mem::replace(&mut self.menu_tab, of.clone());
+        items.extend(self.menu_items(&[TAB_CLOSE_OTHERS, TAB_CLOSE], cx));
+        self.menu_tab = before;
+        let name = file.as_deref().map_or("Changes", tree::name).to_owned();
+        if self.open_menu(&name, items, 0, window, cx) {
+            self.files.menu = file;
+            self.menu_tab = of;
+        }
     }
 
     /// The tab an action names: the one whose menu it was chosen in, else the one in front. Of the selected environment.

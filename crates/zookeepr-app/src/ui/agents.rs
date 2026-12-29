@@ -15,6 +15,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::menu;
 use crate::ui::projects::{dim_branch, landing_line};
 use crate::ui::scrollbar::scrollbar;
 use crate::ui::theme::Hairlines as _;
@@ -352,8 +353,10 @@ impl AgentsView {
             let at = listed
                 .iter()
                 .find(|s| self.cursor == Some(Cursor::Agent(s.tab.clone())));
-            if let Some(menu) = at.map(|s| menu_of(s)) {
+            let at = at.map(|s| (menu_of(s), format!("panel.agents.row:{}", s.tab)));
+            if let Some((menu, row)) = at {
                 cx.stop_propagation();
+                menu::from(&row, cx);
                 self.model.update(cx, |_, cx| cx.emit(menu));
             }
             return;
@@ -416,7 +419,7 @@ impl AgentsView {
             env: s.env.clone(),
             tab: s.tab.clone(),
         };
-        let (model, menu_model) = (self.model.clone(), self.model.clone());
+        let (model, menu_model, owner) = (self.model.clone(), self.model.clone(), id.clone());
         let menu = menu_of(s);
         let more = more(&id, ROW_HEIGHT, cursor, menu.clone(), &self.model, zoom);
         let name = s.agent_tooltip();
@@ -464,9 +467,12 @@ impl AgentsView {
             .child(more)
             .when(cursor, |d| d.child(outline(window)))
             .hover(|d| d.bg(theme::FILL_HOVER))
+            .when(menu::held(&id, cx), |d| d.bg(theme::FILL_HOVER))
+            .children(menu::stand(&id, cx))
             .tooltip(move |_, cx| note_tooltip(tip.clone(), cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(open.clone())))
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                menu::from(&owner, cx);
                 menu_model.update(cx, |_, cx| cx.emit(menu.clone()));
             });
         ui_focus_id(body, id, focused).into_any_element()

@@ -18,6 +18,7 @@ use zookeepr_app::{
 };
 
 use crate::harness::{Backend, Scenario, Spec, case, fake_core::real_id, render::Driver};
+use crate::menus;
 use crate::panel::App;
 use crate::tree::{
     P_HERDR, W_FIX, W_HERDR_MAIN, W_LOGIN, W_REPLAY, W_SCROLL, W_SPIKE, W_UI, W_ZK_MAIN, c3, c3_app, events, feed,
@@ -196,7 +197,7 @@ fn ac_tree_11_the_cursor_rows_actions_cover_its_counters() {
     );
 }
 
-/// AC-TREE-12: `⋯` opens the palette of that row's actions (those the disconnected root runs), with the cursor on
+/// AC-TREE-12: `⋯` opens the menu of that row's actions (those the disconnected root runs), with the cursor on
 /// the row so they act on it; the row's own click does not run.
 #[test]
 fn ac_tree_12_more_opens_the_rows_actions() {
@@ -208,21 +209,7 @@ fn ac_tree_12_more_opens_the_rows_actions() {
         || {
             let mut app = c3_app(Backend::NoGpu, "ac-tree-12-more");
             app.driver.hover(&row(W_FIX)).click(&more(W_FIX));
-            let open = read(&app, palette);
-            assert_eq!(
-                open,
-                Some((
-                    Mode::Commands,
-                    [
-                        "worktree.rename",
-                        "worktree.move",
-                        "worktree.move_up",
-                        "worktree.move_down"
-                    ]
-                    .map(String::from)
-                    .to_vec()
-                ))
-            );
+            assert_eq!(menus::ids(&mut app.driver), ["worktree.rename", "worktree.move"]);
             assert_eq!(cursor(&app), Some(RowKey::Worktree(W_FIX.into())));
             assert_eq!(current(&app).as_deref(), Some(W_UI), "the row was not opened");
             app.driver.keys("enter");
@@ -233,17 +220,9 @@ fn ac_tree_12_more_opens_the_rows_actions() {
             app.driver.keys("escape");
 
             app.driver.hover(&row(P_HERDR)).click(&more(P_HERDR));
-            let rows = read(&app, palette).map(|(_, rows)| rows);
-            assert_eq!(
-                rows,
-                Some(
-                    ["project.rename", "group.create", "project.move_up", "project.move_down"]
-                        .map(String::from)
-                        .to_vec()
-                )
-            );
+            assert_eq!(menus::ids(&mut app.driver), ["project.rename", "group.create"]);
             app.driver.keys("escape");
-            assert!(read(&app, palette).is_none());
+            assert!(menus::open(&mut app.driver).is_none());
             assert!(events(&app).is_empty(), "no selection change announced");
         },
     );
@@ -273,14 +252,9 @@ fn ac_tree_12_more_without_a_prior_move() {
             let margin = crate::layout::metric("tree", "lead_margin");
             let dots = (r.right() - pad - lead / 2.0, r.center().1);
             app.driver.click_still(dots);
-            let rows_of = read(&app, palette).map(|(_, rows)| rows);
             assert_eq!(
-                rows_of,
-                Some(
-                    ["project.rename", "group.create", "project.move_up", "project.move_down"]
-                        .map(String::from)
-                        .to_vec()
-                ),
+                menus::ids(&mut app.driver),
+                ["project.rename", "group.create"],
                 "the first click opened the row's menu"
             );
             assert_eq!(rows(&app), before, "the project did not fold");
@@ -320,13 +294,7 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
             assert_eq!(step_project(&mut driver), Some(herdr.clone()));
             driver.keys("escape");
             driver.right_click(&row(&herdr));
-            let root = root_of(&mut driver);
-            let rows = driver.cx.update(|cx| palette(root.read(cx), cx).map(|(_, rows)| rows));
-            assert_eq!(
-                rows.and_then(|r| r.first().cloned()).as_deref(),
-                Some("worktree.create")
-            );
-            driver.keys("enter");
+            menus::choose(&mut driver, "worktree.create");
             assert_eq!(step_project(&mut driver), Some(herdr), "the clicked project's");
             driver.keys("escape ctrl-shift-n");
             assert_eq!(
@@ -342,22 +310,20 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
 
             driver.hover(&row(&fix)).click(&more(&fix));
             let root = root_of(&mut driver);
-            let rows = driver.cx.update(|cx| palette(root.read(cx), cx).map(|(_, rows)| rows));
             let want = [
-                "worktree.create",
                 "worktree.rename",
                 "worktree.move",
                 "worktree.reveal",
                 "worktree.copy_path",
                 "worktree.copy_branch",
-                "worktree.move_up",
-                "worktree.move_down",
+                "worktree.create",
                 "worktree.remove",
             ];
-            assert_eq!(rows, Some(want.map(String::from).to_vec()));
+            assert_eq!(menus::ids(&mut driver), want);
             driver.keys("escape");
             let other = id("w_herdr_main");
-            driver.right_click(&row(&other)).keys("enter");
+            driver.right_click(&row(&other));
+            menus::choose(&mut driver, "worktree.create");
             assert_eq!(
                 step_project(&mut driver),
                 Some(id("p_herdr_app")),

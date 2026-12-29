@@ -99,6 +99,7 @@ impl RootView {
             asking: Default::default(),
             update_first: None,
             chooser: None,
+            menu: None,
             menu_env: None,
             menu_project: None,
             menu_tab: None,

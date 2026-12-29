@@ -224,7 +224,17 @@ agent_words_line = 16       # agent, 2026-12-29: the last words of an agent unde
 width = 148                 # with the play button beside it as wide as a field being typed in
 list_width = 200            # at least; it ends where the field does
 list_max_height = 320       # a longer list scrolls
-row_height = 28             # the palette's rows
+
+[metrics.menu]
+# The small menu of what the user points at, and the list of a select box (user, 2026-12-29; the lengths are the palette's).
+min_width = 220             # user, 2026-12-29: the picture he chose
+max_width = 440             # of a menu; a longer name is cut
+row_height = 28
+row_height_two_line = 44    # a link's: where it leads stands under its first row
+padding_y = 4               # above the first row and below the last
+padding_x = 12              # of a row
+row_gap = 8                 # icon to name
+end_gap = 24                # name to shortcut, at least
 edge = 8                    # room kept to the window's edge
 
 [metrics.files]
@@ -1091,6 +1101,7 @@ action_reset_panel_sections = "Reset panel sections"  # PROPOSED: palette action
 action_agent_skills = "Open agents page"          # user 2026-12-22 (D47): palette action (AC-PANEL-34, AC-RAIL-15); verb-first, no AC-COPY-03 exemption
 action_set_up_all_agents = "Set up all agents"  # user 2026-12-22: palette action agents.install_all (AC-PANEL-51), no chord
 action_mark_unread = "Mark as unread"          # user 2026-12-22: palette action agent.mark_unread (AC-PANEL-47), no chord
+menu_rows = ["Edit…", "Copy path", "Copy relative path", "Copy branch", "Move to worktree…", "Move to group…", "Pin", "Unpin", "Close others", "Close", "Remove…", "Remove", "Hide", "Connect", "Disconnect", "Open", "Fold", "Unfold", "Stage", "Unstage", "Give to agent…", "Compare with…"]  # user 2026-12-29 (AC-MENU-06): what a menu says for the longer names of the palette
 action_pin_tab = ["Pin tab", "Unpin tab"]      # agent, 2026-12-29: tab.pin in the menu of a tab and the palette (AC-TABS-34), no chord
 action_restart_agent = "Restart agent"        # user, 2026-12-29: agent.restart in the menu of an agent's tab and the palette (AC-RESUME-47), no chord
 restart_agent = [["Restart a working agent?", "{harness} is still working in {worktree}."], ["Restart an agent that waits for you?", "{harness} waits for you in {worktree}."], ["Restart the agent?", "{program} runs in the background of its shell."]]  # agent, 2026-12-29: title and first sentence of the question; then "Restarting stops it. {harness} then comes back in the same conversation." and the button "Restart agent"

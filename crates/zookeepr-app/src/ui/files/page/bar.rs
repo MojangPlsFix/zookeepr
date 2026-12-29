@@ -13,6 +13,7 @@ use super::{FilesPage, LOOK, LOOK_KEY, NEXT, PREV, SEND, SPACING, SPLIT, TITLE_W
 use crate::icons::Icon;
 use crate::ui::button::{Kind, MORE, button};
 use crate::ui::fonts::ui_font;
+use crate::ui::menu;
 use crate::ui::root::UiZoom;
 use crate::ui::tabs::{keep_focus, tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
@@ -83,6 +84,7 @@ impl FilesPage {
                 let hub = self.hub.clone();
                 let of = path.clone();
                 let menu = move |_: &mut Window, cx: &mut App| {
+                    menu::under("page.more", cx);
                     hub.update(cx, |_, cx| cx.emit(HubEvent::Menu(of.clone())));
                 };
                 let more = Tool {
@@ -115,7 +117,7 @@ impl FilesPage {
                     .children(pages_told(files).map(|told| ui_id(muted(told.into()).flex_none(), "page.number")))
                     .children(send)
                     .children(look)
-                    .child(tool(more, &self.tools[0], window, menu));
+                    .child(with_menu("page.more", tool(more, &self.tools[0], window, menu), cx));
                 Some(ui_id(bar, "page.bar").into_any_element())
             }
             Page::Changes => {
@@ -160,6 +162,7 @@ impl FilesPage {
                 };
                 let of = self.hub.clone();
                 let open_menu = move |_: &mut Window, cx: &mut App| {
+                    menu::under("page.menu", cx);
                     of.update(cx, |_, cx| cx.emit(HubEvent::PageMenu));
                 };
                 let menu = Tool {
@@ -214,7 +217,11 @@ impl FilesPage {
                     .children((!spaced).then(|| muted(SPACING_HIDDEN.into()).flex_none()))
                     .child(tool(spacing, &self.tools[2], window, run(SPACING)))
                     .child(tool(split, &self.tools[3], window, run(SPLIT)))
-                    .child(tool(menu, &self.tools[5], window, open_menu));
+                    .child(with_menu(
+                        "page.menu",
+                        tool(menu, &self.tools[5], window, open_menu),
+                        cx,
+                    ));
                 Some(ui_id(bar, "page.bar").into_any_element())
             }
         }
@@ -243,18 +250,36 @@ impl FilesPage {
             .h(px(look::TOOL))
             .px(px(look::CODE_PADDING))
             .text_size(px(zoom.scaled(look::SMALL_TEXT)))
+            .children(menu::stand("page.send", cx))
             .tooltip(|_, cx| tooltip(TIP_SEND, cx))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
                     cx.stop_propagation();
+                    menu::under("page.send", cx);
                     this.hub.update(cx, |_, cx| cx.emit(HubEvent::Run(SEND)));
                 }
             }))
             .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
                 if !event.is_keyboard() {
+                    menu::under("page.send", cx);
                     this.hub.update(cx, |_, cx| cx.emit(HubEvent::Run(SEND)));
                 }
             }));
         Some(ui_focus_id(button, "page.send", focused).into_any_element())
     }
+}
+
+/// The button `id`, which opens a menu under itself.
+fn with_menu(id: &'static str, button: AnyElement, cx: &App) -> gpui::Div {
+    div()
+        .relative()
+        .flex_none()
+        .rounded(px(theme::RADIUS_MAX))
+        .bg(if menu::held(id, cx) {
+            theme::FILL_HOVER
+        } else {
+            theme::BG
+        })
+        .child(button)
+        .children(menu::stand(id, cx))
 }

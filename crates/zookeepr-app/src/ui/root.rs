@@ -106,6 +106,8 @@ mod keyboard;
 mod keys;
 mod layout;
 mod links;
+/// The small menus, at the pointer or at a button.
+mod menus;
 mod overlays;
 mod page_tab;
 mod paste;
@@ -489,11 +491,12 @@ pub struct RootView {
     update_first: Option<(u64, bool)>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
-    /// The environment whose menu is the open palette.
+    menu: Option<menus::OpenMenu>,
+    /// The environment whose menu is open.
     menu_env: Option<String>,
-    /// The project of the tree row whose menu is the open palette.
+    /// The project of the tree row whose menu is open.
     menu_project: Option<String>,
-    /// The tab whose menu is the open palette, with its environment.
+    /// The tab whose menu is open, with its environment.
     menu_tab: Option<(String, String)>,
     /// Where the rows of the open search go.
     search: Option<Search>,

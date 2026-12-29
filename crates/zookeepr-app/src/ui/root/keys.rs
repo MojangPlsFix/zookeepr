@@ -4,7 +4,7 @@
 use gpui::{Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, Window};
 
 use super::RootView;
-use crate::ui::actions;
+use crate::ui::{actions, menu};
 use crate::vm::a11y::Traverse;
 use crate::vm::close::DialogKey;
 use crate::vm::keymap::{self, Chord, Focus, Key, PaletteKey, Route};
@@ -25,6 +25,7 @@ impl RootView {
     ) {
         if self.dialog.is_none()
             && self.palette.is_none()
+            && self.menu.is_none()
             && self.ask_view().is_none()
             && !self.terminal_covered()
             && let Some(view) = self.active_tab().and_then(|tab| self.terminal_view(tab))
@@ -55,6 +56,7 @@ impl RootView {
         // first; the Edit modal, a dialog and the skills page walk their own stops, the palette keeps its query
         // field and the usage popover its one stop.
         let overlay = self.palette.is_some()
+            || self.menu.is_some()
             || self.dialog.is_some()
             || self.page_open()
             || self.edit_modal().is_some()
@@ -96,7 +98,12 @@ impl RootView {
     /// A key release goes where its press went: the visible tab's view, while nothing covers it
     /// (win32-input mode needs every release, `TerminalView::release_key`).
     pub(super) fn capture_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() || self.palette.is_some() || self.ask_view().is_some() || self.terminal_covered() {
+        if self.dialog.is_some()
+            || self.palette.is_some()
+            || self.menu.is_some()
+            || self.ask_view().is_some()
+            || self.terminal_covered()
+        {
             return;
         }
         let Some(s) = self.session.as_ref() else { return };
@@ -109,9 +116,10 @@ impl RootView {
     /// An open dialog takes its keys and swallows every other chord; while the palette is open its keys come
     /// first (palette → global → query field); otherwise the visible tab's view takes its keys.
     pub(super) fn capture_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        menu::take(cx);
         self.note_key(event, window, cx);
         self.tell_dropped(event, window, cx);
-        if self.ask_key(event, window, cx) {
+        if self.ask_key(event, window, cx) || self.menu_key(event, window, cx) {
             return;
         }
         let chord = actions::chord_from_keystroke(&event.keystroke);

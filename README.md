@@ -302,7 +302,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+=` / `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom the terminal text in, out, back to 100 % (`Ctrl`+wheel too) |
 | `F11` | Full screen, and back |
 
-Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Edit tab…`, `Mark everything as read`, `Copy path of worktree`, `Previous prompt`, `Next prompt`, `Open config file`, `Reload config`, `Open agents page`, `Set up all agents`, `Open logs folder`.
+Without a mouse: in a list, arrows move, Enter opens, Esc leaves, the menu key or `Shift+F10` opens the menu of a right click, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Edit tab…`, `Mark everything as read`, `Copy path of worktree`, `Previous prompt`, `Next prompt`, `Open config file`, `Reload config`, `Open agents page`, `Set up all agents`, `Open logs folder`.
 
 ### Changing keys with `[keys]`
 

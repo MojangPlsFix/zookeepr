@@ -46,8 +46,6 @@ pub const BRANCH_PLACEHOLDER: &str = "Branch name";
 pub const PENDING_END: &str = "Reading branches…";
 /// `copy.search_placeholder` (AC-COPY-14): also what the panel's search row reads.
 pub const SEARCH_PLACEHOLDER: &str = "Search everything";
-/// The new-tab chooser placeholder (`copy.tooltip_new_tab` without its chord).
-pub const NEW_TAB_PLACEHOLDER: &str = "New tab";
 /// Accepted default (DECISIONS 2026-12-16): the `Move worktree to group…` step's placeholder (M2.U5).
 pub const MOVE_GROUP_PLACEHOLDER: &str = "Move to group";
 
@@ -78,8 +76,6 @@ pub enum Mode {
     },
     /// The search: open tabs, projects and worktrees of every environment (`vm/search.rs`, AC-PAL-15).
     Search,
-    /// The new-tab chooser (AC-TABS-21).
-    NewTab,
     /// `Move worktree to group…`: the project's groups and `No group` (`vm/groups.rs`).
     MoveToGroup,
     /// A choice among the rows, with what it is for as the placeholder.
@@ -108,7 +104,6 @@ impl Mode {
             Mode::Commands => Cow::Borrowed(COMMAND_PLACEHOLDER),
             Mode::Confirm { prompt, .. } => prompt.clone(),
             Mode::Search => Cow::Borrowed(SEARCH_PLACEHOLDER),
-            Mode::NewTab => Cow::Borrowed(NEW_TAB_PLACEHOLDER),
             Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
             Mode::Pick(what) => Cow::Borrowed(what),
             Mode::Closed => Cow::Borrowed("Reopen closed tab"),

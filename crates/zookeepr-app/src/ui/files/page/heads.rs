@@ -1,6 +1,7 @@
 //! What stands between the lines of the code: the headers of the files, gaps, notes and comments.
 
 use super::*;
+use crate::ui::menu;
 use crate::vm::files::compare::Picture;
 use crate::vm::files::view::Folded;
 
@@ -129,6 +130,7 @@ impl FilesPage {
             .child(div().flex_none().child(title))
             .children(folder.map(|folder| name(folder.into()).font(ui_font(400)).text_color(theme::MUTED)))
             .children(why);
+        let owner = id.clone();
         let header = div()
             .id(SharedString::from(id.clone()))
             .role(Role::Heading)
@@ -159,11 +161,12 @@ impl FilesPage {
                     MouseButton::Right,
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                         let path = path.clone();
+                        menu::from(&owner, cx);
                         this.hub.update(cx, |_, cx| cx.emit(HubEvent::Menu(path)));
                     }),
                 )
             });
-        Some(ui_id(header, id).into_any_element())
+        Some(ui_id(header.children(menu::stand(&id, cx)), id).into_any_element())
     }
 
     /// The lines about the code that are in sight: gaps, which open, and notes.

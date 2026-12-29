@@ -5,7 +5,7 @@ use zookeepr_app::vm::rail::{Distro, EnvState};
 use zookeepr_app::vm::tree::IconDraw;
 
 use crate::harness::case;
-use crate::pal::palette;
+use crate::menus::{choose, titles};
 use crate::servers::App;
 
 const FILE: &str = "# mine\n[servers.bee]\ndestination = \"dev@bee\"\n";
@@ -17,12 +17,6 @@ fn start(text: &str) -> App {
         guid: None,
     };
     App::start_with(text, vec![distro])
-}
-
-/// The titles of the open menu's rows.
-fn menu(app: &mut App) -> Vec<String> {
-    let rows = palette(&mut app.d).expect("a menu");
-    rows.items().iter().map(|item| item.title.to_string()).collect()
 }
 
 fn tooltip(app: &mut App, id: &str) -> String {
@@ -44,27 +38,25 @@ fn every_environment_has_a_menu() {
         "interact",
         || {
             let mut app = start(FILE);
-            let (edit, hide) = ("Edit environment…", "Hide environment");
-            let (up, down) = ("Move environment up", "Move environment down");
+            let (edit, hide, remove) = ("Edit…", "Hide", "Remove…");
             app.d.capture();
             app.d.right_click("rail.env:native");
-            assert_eq!(menu(&mut app), [edit, down]);
+            assert_eq!(titles(&mut app.d), [edit]);
             app.d.keys("escape");
             app.d.capture();
             app.d.right_click("rail.env:wsl:Ubuntu-22.04");
-            assert_eq!(menu(&mut app), [edit, hide, up, down, "Remove WSL distro…"]);
+            assert_eq!(titles(&mut app.d), [edit, hide, remove]);
             app.d.keys("escape");
             app.d.capture();
             app.d.right_click("rail.env:ssh:bee");
-            assert_eq!(menu(&mut app), [edit, "Disconnect server", hide, up, "Remove server…"]);
+            assert_eq!(titles(&mut app.d), [edit, "Disconnect", hide, remove]);
             assert_eq!(app.selected(), "native", "the menu selects nothing");
             app.picture("env-menu");
 
-            // Up it goes, and the selected one stays.
-            app.d.type_text("up");
-            app.d.keys("enter");
-            let order: Vec<String> = app.rail().into_iter().map(|(id, _)| id).collect();
-            assert_eq!(order, ["native", "ssh:bee", "wsl:Ubuntu-22.04"]);
+            // It is about the one it was opened on, and the selected one stays.
+            choose(&mut app.d, "env.edit");
+            assert!(app.d.capture().has_id("modal.address"));
+            app.d.keys("escape");
             assert_eq!(app.selected(), "native");
             // Without a menu the palette is about the selected one.
             assert!(!app.run("server.remove"));
@@ -72,13 +64,13 @@ fn every_environment_has_a_menu() {
             // The keyboard's menu key on the button, and the panel's head.
             crate::pal::walk_to(&mut app.d, "rail.env:ssh:bee");
             app.d.keys("shift-f10");
-            assert!(menu(&mut app).contains(&"Remove server…".to_owned()));
+            assert_eq!(titles(&mut app.d).last().map(String::as_str), Some(remove));
             app.d.keys("escape");
             assert_eq!(app.d.capture().focus(), Some("rail.env:ssh:bee"));
             app.d.keys("menu escape");
             app.d.capture();
             app.d.click("panel.head.more");
-            assert_eq!(menu(&mut app), [edit, down]);
+            assert_eq!(titles(&mut app.d), [edit]);
         },
     );
 }

@@ -123,6 +123,14 @@ impl Driver {
                     "error": p.error(),
                 })
             });
+            let menu = r.menu().map(|menu| {
+                let menu = menu.read(cx);
+                json!({
+                    "rows": menu.items().iter().map(|item| item.id.as_ref()).collect::<Vec<_>>(),
+                    "titles": menu.items().iter().map(|item| item.title.as_ref()).collect::<Vec<_>>(),
+                    "marked": menu.items().get(menu.marked()).map(|item| item.id.as_ref()),
+                })
+            });
             let rail: Vec<Value> = r
                 .rail_envs(cx)
                 .into_iter()
@@ -263,6 +271,7 @@ impl Driver {
                 "input_held": input_held,
                 "selection": selection,
                 "palette": palette,
+                "menu": menu,
                 "prompt_open": r.palette().is_some_and(|p| p.read(cx).palette().mode().path().is_some()),
                 "rail": rail,
                 "activations": r.activations(),

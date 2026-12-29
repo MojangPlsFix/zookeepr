@@ -352,7 +352,7 @@ impl RootView {
         })
         .detach();
         window.focus(&view.focus_handle(cx), cx);
-        self.replace_leaving();
+        self.replace_leaving(cx);
         if let Some(connection) = self.asking.connections.get_mut(&env) {
             connection.asks.shown();
         }

@@ -241,7 +241,7 @@ fn comments_go_to_an_agent_and_come_from_it() {
 
     // It is asked to say what it changed.
     repo.app.driver.click("page.menu");
-    repo.app.driver.type_text("explain").keys("enter").keys("enter");
+    repo.app.driver.click("menu.row:changes.explain").keys("enter");
     repo.app.wait("the question", |a| {
         a.screen().is_some_and(|screen| screen.contains("asked"))
     });

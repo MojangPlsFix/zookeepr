@@ -18,6 +18,7 @@ use gpui::{
     StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::menu;
 use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
@@ -249,12 +250,13 @@ impl Rail {
             .get(&stop)
             .cloned()
             .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+        let id = stop.element_id();
         let state = RowState {
             selected,
-            hovered: false,
+            hovered: menu::held(&id, cx),
             cursor: handle.is_focused(window) && window.last_input_was_keyboard(),
         };
-        let id = stop.element_id();
+        let (owner, key_owner) = (id.clone(), id.clone());
         let tooltip = self.model.tooltip(&stop);
         let name = Name::of(&tooltip.title);
         let focused = handle.is_focused(window);
@@ -289,6 +291,7 @@ impl Rail {
             .when_some(state.fill(), |d, fill| d.bg(fill))
             .when(state.fill().is_none(), |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
             .children(content)
+            .children(menu::stand(&id, cx))
             .when_some(state.outline(), |d, outline| {
                 d.child(
                     div()
@@ -324,6 +327,7 @@ impl Rail {
                     MouseButton::Right,
                     cx.listener(move |_, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
+                        menu::from(&owner, cx);
                         cx.emit(RailAction::Menu(id.clone()));
                     }),
                 )
@@ -333,6 +337,7 @@ impl Rail {
                     && let Some(id) = &key_menu
                 {
                     cx.stop_propagation();
+                    menu::from(&key_owner, cx);
                     cx.emit(RailAction::Menu(id.clone()));
                     return;
                 }

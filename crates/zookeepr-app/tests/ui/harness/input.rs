@@ -248,13 +248,18 @@ impl Driver {
     }
 
     /// `button` goes down at `(x, y)` and up far from it, which is a press that runs nothing.
-    pub fn press_and_slide_off(&mut self, (x, y): (f32, f32), button: MouseButton) -> &mut Self {
+    pub fn press_and_slide_off(&mut self, at: (f32, f32), button: MouseButton) -> &mut Self {
+        self.press_and_slide(at, (800.0, 500.0), button)
+    }
+
+    /// `button` goes down at `(x, y)`, moves to `to` and up there.
+    pub fn press_and_slide(&mut self, (x, y): (f32, f32), to: (f32, f32), button: MouseButton) -> &mut Self {
         let position = Point { x: px(x), y: px(y) };
         self.point_at(position);
         self.down(position, button);
         let off = Point {
-            x: px(800.0),
-            y: px(500.0),
+            x: px(to.0),
+            y: px(to.1),
         };
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position: off,

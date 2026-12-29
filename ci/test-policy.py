@@ -525,10 +525,9 @@ def check_one_look(root: Path) -> list[str]:
 # The website's window follows the app (AGENTS.md "the website and its demo follow the app"). What can be compared without
 # drawing it: its words, colours, lengths and signs, each by the name it has in the spec. Not where things stand.
 SITE = "site"
-# In the window already, decided with the user, and in the spec with the branch of the small menus. What the spec has by now is a problem here, so that the list ends empty.
-SITE_AWAITED = {
-    "menu_rows", "menu-min-width", "menu-max-width", "menu-row-height", "menu-padding-y", "menu-end-gap",
-}
+# What the website's window has already and the spec only gets with a branch that is not in yet. What the spec has by now is a
+# problem here, so that the list ends empty.
+SITE_AWAITED: set[str] = set()
 SITE_WORDS = re.compile(r"^Demo\.words = (\{.*?^\});", re.MULTILINE | re.DOTALL)
 SITE_LENGTH = re.compile(r"--([a-z][a-z-]*): (\d+)px;")
 SITE_COLOUR = re.compile(r"--([a-z][a-z-]*): (#[0-9a-f]{3,6});")

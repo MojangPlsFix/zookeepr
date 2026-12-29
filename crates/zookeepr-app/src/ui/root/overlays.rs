@@ -5,6 +5,7 @@ use gpui::{AppContext as _, Context, Entity, Focusable as _, Window};
 use zookeepr_proto::worktree::Branches;
 
 use super::{RootEvent, RootView};
+use crate::ui::menu;
 use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
 use crate::ui::skills::SkillsEvent;
@@ -84,7 +85,7 @@ impl RootView {
         }
     }
 
-    /// The new-tab chooser in the palette (AC-TABS-21, AC-TABS-29): the programs on PATH and the user's own, the last
+    /// The new-tab menu under `+` (AC-TABS-21, AC-TABS-29): the programs on PATH and the user's own, the last
     /// used one preselected.
     pub(super) fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_tab_worktree(window, cx).is_none() {
@@ -95,22 +96,24 @@ impl RootView {
             s.envs[s.selected].core_status();
         }
         let items = self.chooser_items(&chooser.entries, cx);
-        let mut palette = Palette::open(Mode::NewTab, items);
-        palette.select(&jump::harness_key(chooser.preselected()));
-        if let Some(own) = self.ui.new_tab_program() {
-            palette.select(own);
-        }
-        self.open_palette(palette, window, cx);
+        let at = |key: &str| items.iter().position(|item| item.id == key);
+        let own = self.ui.new_tab_program().and_then(at);
+        let last = own.or_else(|| at(&jump::harness_key(chooser.preselected())));
+        menu::under("tabs.add", cx);
+        self.open_menu(tabs_vm::NEW_TAB, items, last.unwrap_or(0), window, cx);
     }
 
     /// The selected environment's programs or the user's own changed: an open new-tab chooser lists them now.
     pub(super) fn refresh_chooser(&mut self, cx: &mut Context<Self>) {
-        let (Some(view), Some(s)) = (self.palette.clone(), self.session.as_ref()) else {
+        let (Some(view), Some(s)) = (self.menu().cloned(), self.session.as_ref()) else {
             return;
         };
+        if !view.read(cx).is_of("tabs.add") {
+            return;
+        }
         let entries = tabs_vm::chooser_entries(s.env().harnesses());
         let items = self.chooser_items(&entries, cx);
-        view.update(cx, |view, cx| view.replace_chooser(&Mode::NewTab, items, cx));
+        view.update(cx, |view, cx| view.set_items(items, cx));
     }
 
     /// A chosen palette row that is not an action: a distro to add, a worktree jump or a program for a new tab.
@@ -170,10 +173,8 @@ impl RootView {
 
     pub(super) fn open_palette(&mut self, mut palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
         self.chooser = None;
-        self.menu_env = None;
-        self.menu_project = None;
-        self.menu_tab = None;
-        self.files.set_menu(None);
+        self.drop_menu(cx);
+        self.clear_targets();
         self.start_prompt = None;
         self.search = None;
         if let (Mode::Text(Step::AddProject), Some(s)) = (palette.mode(), &self.session)
@@ -208,7 +209,7 @@ impl RootView {
         .detach();
         self.note_invoker(window, cx);
         window.focus(&view.focus_handle(cx), cx);
-        self.replace_leaving();
+        self.replace_leaving(cx);
         self.palette = Some(view);
         cx.notify();
     }
@@ -216,6 +217,7 @@ impl RootView {
     /// Before a palette, dialog or page opens over nothing: its invoker, the chrome focus stop that has focus (`None`
     /// for the terminal). The cores hear whether it covers the terminal.
     pub(super) fn note_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
         if self.palette.is_none() && self.dialog.is_none() && !self.page_open() {
             self.invoker = self.chrome_focus(window, cx);
         }
@@ -243,10 +245,7 @@ impl RootView {
             self.leave(view, cx);
         }
         self.chooser = None;
-        self.menu_env = None;
-        self.menu_project = None;
-        self.menu_tab = None;
-        self.files.set_menu(None);
+        self.clear_targets();
         self.start_prompt = None;
         self.search = None;
         self.lists.jump.dismiss();
@@ -259,7 +258,8 @@ impl RootView {
         let dialog = self.dialog.is_some() && !self.asks(cx);
         let question = self.hide_question(cx);
         let modal = question || self.edit_modal().is_some() || self.server_dialog().is_some();
-        let open = self.palette.is_some() || dialog || modal || self.usage.is_some();
+        let menu = self.drop_menu(cx).is_some();
+        let open = menu || self.palette.is_some() || dialog || modal || self.usage.is_some();
         if self.palette.is_some() {
             self.drop_palette(cx);
         }
@@ -298,7 +298,8 @@ impl RootView {
     /// An overlay opens: the closed ones still sliding out go at once, as a palette step replacing an open palette
     /// does not slide. Two dialogs in a row (a refusal after a confirmation) never show the same controls twice, and
     /// the one the user sees is the only one there.
-    pub(super) fn replace_leaving(&mut self) {
+    pub(super) fn replace_leaving(&mut self, cx: &mut Context<Self>) {
+        self.drop_menu(cx);
         self.leaving.clear();
     }
 

@@ -461,7 +461,7 @@ impl RootView {
         .detach();
         self.note_invoker(window, cx);
         window.focus(&view.focus_handle(cx), cx);
-        self.replace_leaving();
+        self.replace_leaving(cx);
         self.dialog = Some(view);
         cx.notify();
     }

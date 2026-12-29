@@ -436,8 +436,8 @@ fn another_base_is_compared_with_however_it_is_chosen() {
     };
     type Way = (&'static str, fn(&mut App));
     let ways: [Way; 4] = [
-        ("typed", |a| {
-            a.driver.click("changes.against").type_text("main").keys("enter");
+        ("its letter", |a| {
+            a.driver.click("changes.against").keys("m enter");
         }),
         ("arrows", |a| {
             let at = a.read(|r, cx| {
@@ -452,13 +452,11 @@ fn another_base_is_compared_with_however_it_is_chosen() {
             a.driver.keys("enter");
         }),
         ("click", |a| {
-            a.driver
-                .click("changes.against")
-                .type_text("main")
-                .click("palette.row:base:main");
+            a.driver.click("changes.against").click("menu.row:base:main");
         }),
-        ("the button again", |a| {
-            a.driver.click("changes.against").type_text("main").keys("enter");
+        ("the palette", |a| {
+            a.driver.keys("ctrl-shift-p").type_text("compare changes").keys("enter");
+            a.driver.type_text("main").click("palette.row:base:main");
         }),
     ];
     repo.app.driver.click("changes.against");
@@ -469,8 +467,7 @@ fn another_base_is_compared_with_however_it_is_chosen() {
         repo.app
             .driver
             .click("changes.against")
-            .type_text("origin/main")
-            .keys("enter");
+            .click("menu.row:base:origin/main");
         repo.wait("nothing against origin/main", |a| {
             shown(a) == ("Branch(\"origin/main\")".to_owned(), 0)
         });

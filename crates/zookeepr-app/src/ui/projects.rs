@@ -24,6 +24,7 @@ use gpui::{
     StyledText, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 
+use crate::ui::menu;
 use crate::ui::scrollbar::scrollbar;
 use crate::{
     icons::Icon,
@@ -161,6 +162,11 @@ pub struct ProjectsView {
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsView {}
+
+/// The id of the row `key`.
+fn row_id(key: &RowKey) -> String {
+    format!("panel.tree.row:{}", key.ui_key())
+}
 
 impl ProjectsView {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -333,6 +339,7 @@ impl ProjectsView {
             && let Some(row) = self.tree.cursor().cloned()
         {
             cx.stop_propagation();
+            menu::from(&row_id(&row), cx);
             cx.emit(ProjectsEvent::Actions(row));
             return;
         }
@@ -397,6 +404,7 @@ impl ProjectsView {
         cx.stop_propagation();
         if more {
             self.tree.set_cursor(key);
+            menu::from(&row_id(key), cx);
             cx.emit(ProjectsEvent::Actions(key.clone()));
         } else if let Some(project) = self.tree.project_of(key) {
             cx.emit(ProjectsEvent::NewWorktree(project.to_owned()));
@@ -442,7 +450,11 @@ impl ProjectsView {
         let ancestor = marks.is_some_and(|m| m.ancestor);
         let marks = marks.cloned().unwrap_or_default();
         let key = row.key.ui_key();
-        let element_id = format!("panel.tree.row:{key}");
+        let element_id = row_id(&row.key);
+        let state = RowState {
+            hovered: state.hovered || menu::held(&element_id, cx),
+            ..state
+        };
         let (name, open) = match &row.kind {
             RowKind::Folder(folder) => (folder.name.clone(), Some(folder.open)),
             RowKind::Worktree(worktree) => match &worktree.branch {
@@ -525,6 +537,7 @@ impl ProjectsView {
         let hover = row.key.clone();
         let body = body
             .child(self.actions(&key, &row.key, state, cx))
+            .children(menu::stand(&element_id, cx))
             .when_some(state.outline(), |d, ink| d.child(outline(ink, window)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.clicked(&click, window, cx)))
             // A right-click opens the `⋯` menu, as on any desktop list.

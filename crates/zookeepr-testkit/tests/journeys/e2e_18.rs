@@ -207,7 +207,7 @@ zk_journey! {
             let key = until(&mut app, "Remove project… in the row menu", |state| {
                 results(state).into_iter().find(|k| k.contains("project.remove"))
             });
-            app.click_shown(&format!("palette.row:{key}"));
+            app.click_shown(&format!("menu.row:{key}"));
             dialog(&mut app, "Remove a project?");
             press(&mut app, "cancel");
             app.wait(json!({"path": "$.projects", "len": 1}));
@@ -358,7 +358,7 @@ zk_journey! {
                 app.keys_for(action);
                 let state = app.query();
                 assert_eq!(state["tabs"], json!([]), "{action} opened a tab: {state:#}");
-                if state["palette"].is_object() {
+                if state["menu"].is_object() || state["palette"].is_object() {
                     app.keys("escape");
                 }
             }

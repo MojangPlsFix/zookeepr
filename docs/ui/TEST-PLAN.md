@@ -642,6 +642,7 @@ Setup for all of them:
 | M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `s-new-worktree-shell`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | A create opens one shell tab; no program or prompt step (AC-WT-05, AC-WT-06). |
 | M2.U4 search | `panel.rs`, `pal.rs` | `c3-filter`, `s-filter-nomatch`, `s-filter-project`, `s-search-places` | |
 | M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-tab`, `s-own-icons`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
+| Small menus (user, 2026-12-29) | `menus.rs`, `tab_menu.rs`, `hover.rs`, `env_edit.rs` | `c3-main`, `c3-keyboard`, `s-own-programs` | At the pointer, at the row, under a button; `menus.rs` has the helpers every test of a menu uses. |
 | M3.U1 agents list | `panel.rs`, `agents.rs`, `tab_menu.rs`, `panel_pinned.rs`, `panel_signs.rs` | `c3-main`, `s-agents-overflow`, `s-pinned` | |
 | M3.U2 attention | `panel.rs` | `c3-main`, `s-attention-overflow`, `s-attention-empty`, `s-short-window` | |
 | M3.U3 badges | `rail.rs`, `tree.rs` | `c3-main`, `s-all-statuses` | |

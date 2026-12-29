@@ -3,7 +3,7 @@
 //! same menu; the keyboard cursor row shows its actions; rows, strip buttons and tabs answer the pointer
 //! (`fill_hover` fills, brighter ink where a fill is not allowed).
 
-use zookeepr_app::vm::{palette::Mode, tree::RowKey};
+use zookeepr_app::vm::tree::RowKey;
 
 use crate::harness::{
     Backend, Scenario, Spec, case,
@@ -11,6 +11,7 @@ use crate::harness::{
     render::{Driver, Shot},
     spec::Rgb,
 };
+use crate::menus;
 use crate::panel::App;
 use crate::tree::{P_HERDR, W_FIX, W_HERDR_MAIN, W_UI, c3_app, row, row_keys};
 
@@ -26,33 +27,14 @@ fn add_hit(key: &str) -> String {
     format!("panel.tree.row.actions.add.hit:{key}")
 }
 
-/// The open palette's mode and row keys.
-fn palette(app: &App) -> Option<(Mode, Vec<String>)> {
-    app.root.read_with(&app.driver.cx, |root, cx| {
-        root.palette().map(|p| {
-            let p = p.read(cx).palette();
-            (p.mode().clone(), p.items().iter().map(|i| i.id.to_string()).collect())
-        })
-    })
-}
-
 fn current(app: &App) -> Option<String> {
     app.root.read_with(&app.driver.cx, |root, cx| {
         root.projects().read(cx).tree().selected_id().map(str::to_owned)
     })
 }
 
-const PROJECT_ACTIONS: [&str; 4] = ["project.rename", "group.create", "project.move_up", "project.move_down"];
-const WORKTREE_ACTIONS: [&str; 4] = [
-    "worktree.rename",
-    "worktree.move",
-    "worktree.move_up",
-    "worktree.move_down",
-];
-
-fn actions(list: [&str; 4]) -> Option<(Mode, Vec<String>)> {
-    Some((Mode::Commands, list.map(String::from).to_vec()))
-}
+const PROJECT_ACTIONS: [&str; 2] = ["project.rename", "group.create"];
+const WORKTREE_ACTIONS: [&str; 2] = ["worktree.rename", "worktree.move"];
 
 /// The `⋯` target is the row's height by at least 24 px and runs to the row's end; a click anywhere on it, or in
 /// the margin between `+` and `⋯`, opens the row's menu and never folds the project.
@@ -99,7 +81,7 @@ fn row_more_target_spans_the_rows_end_and_never_folds() {
             ];
             for at in points {
                 app.driver.hover(&row(P_HERDR)).click_at(at);
-                assert_eq!(palette(&app), actions(PROJECT_ACTIONS), "click at {at:?}");
+                assert_eq!(menus::ids(&mut app.driver), PROJECT_ACTIONS, "click at {at:?}");
                 app.driver.keys("escape");
                 assert_eq!(row_keys(&mut app.driver), rows, "click at {at:?} folded nothing");
             }
@@ -120,12 +102,12 @@ fn right_click_opens_the_rows_menu() {
             let mut app = c3_app(Backend::NoGpu, "hover-right-click");
             let rows = row_keys(&mut app.driver);
             app.driver.right_click(&row(P_HERDR));
-            assert_eq!(palette(&app), actions(PROJECT_ACTIONS));
+            assert_eq!(menus::ids(&mut app.driver), PROJECT_ACTIONS);
             app.driver.keys("escape");
             assert_eq!(row_keys(&mut app.driver), rows, "no fold");
 
             app.driver.right_click(&row(W_FIX));
-            assert_eq!(palette(&app), actions(WORKTREE_ACTIONS));
+            assert_eq!(menus::ids(&mut app.driver), WORKTREE_ACTIONS);
             let cursor = app.root.read_with(&app.driver.cx, |root, cx| {
                 root.projects().read(cx).tree().cursor().cloned()
             });

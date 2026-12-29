@@ -62,6 +62,7 @@ pub mod old_branch;
 pub mod palette;
 pub mod panel;
 pub mod paste;
+pub mod pick_list;
 pub mod pictures;
 pub mod pinned;
 pub mod press;

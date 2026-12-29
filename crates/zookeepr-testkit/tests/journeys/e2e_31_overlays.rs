@@ -482,18 +482,18 @@ zk_journey! {
             let state = app.check_invariants();
             assert_eq!((&state["facts"]["env"], &state["active_tab"]), (&json!("native"), &json!(tab_a)), "{state:#}");
         });
-        j.step("the + chooser: its scrim opens nothing; a click on Claude Code opens it, as Enter on Shell does", &[
-            "AC-TABS-21", "AC-PAL-14", "AC-PAL-24",
+        j.step("the + menu: a press beside it opens nothing; a click on Claude Code opens it, as Enter on Shell does", &[
+            "AC-TABS-21", "AC-MENU-03",
         ], || {
             let before = strip(&app.query());
             let core_before = terminals(&t.a).len();
             app.click_shown("tabs.add");
-            until(&mut app, "the chooser lists Claude Code", |state| {
+            until(&mut app, "the menu lists Claude Code", |state| {
                 results(state).iter().any(|k| k == "harness:claude").then_some(())
             });
-            click_scrim(&mut app, "palette");
+            click_scrim(&mut app, "menu");
             let state = app.check_invariants();
-            assert_eq!(strip(&state), before, "the scrim opened no tab: {state:#}");
+            assert_eq!(strip(&state), before, "the press opened no tab: {state:#}");
             assert_eq!(terminals(&t.a).len(), core_before, "nor a terminal");
 
             app.click_shown("tabs.add");
@@ -509,11 +509,11 @@ zk_journey! {
             new_tab(&mut app, &before);
             app.check_invariants();
         });
-        j.step("a row's ⋯ menu: its scrim closes it; Enter on Edit project… and a click on it both open the modal", &[
-            "AC-TREE-12", "AC-PAL-11", "AC-MODAL-29",
+        j.step("a row's ⋯ menu: a press beside it closes it; Enter on Edit… and a click on it both open the modal", &[
+            "AC-TREE-12", "AC-MENU-03", "AC-MENU-04", "AC-MODAL-29",
         ], || {
             row_menu(&mut app, &project);
-            click_scrim(&mut app, "palette");
+            click_scrim(&mut app, "menu");
             row_menu(&mut app, &project);
             select_row(&mut app, "project.rename");
             app.keys("enter");

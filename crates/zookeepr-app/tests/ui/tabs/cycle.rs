@@ -64,7 +64,7 @@ fn ac_tabs_16_ctrl_tab_cycles_positionally_and_wraps() {
             assert_eq!(after(&mut driver, "ctrl-shift-tab"), nth(2));
             // No switcher overlay, palette or dialog while Ctrl is held or after.
             let shot = driver.capture();
-            for prefix in ["palette", "dialog", "modal", "tabs.switcher", "overlay"] {
+            for prefix in ["palette", "menu", "dialog", "modal", "tabs.switcher", "overlay"] {
                 assert!(shot.ids_matching(prefix).is_empty(), "no {prefix} element");
             }
             // PageUp/PageDown chords do not switch.

@@ -36,6 +36,14 @@ fn palette(app: &mut impl Reads) -> Option<(Mode, Vec<String>)> {
     })
 }
 
+/// The rows of the open menu.
+fn menu(app: &mut impl Reads) -> Option<Vec<String>> {
+    app.root(|r, cx| {
+        let menu = r.menu()?.read(cx);
+        Some(menu.items().iter().map(|item| item.id.to_string()).collect())
+    })
+}
+
 /// The scripted core's project `/w` is the current worktree (new tabs need one).
 fn in_project(app: &mut crate::state::App) {
     app.wait("the current worktree", |a| {
@@ -60,13 +68,13 @@ fn ac_tabs_25_a_chord_for_a_program_off_path_opens_the_chooser() {
             let before = app.read(|r, cx| r.tab_ids(cx));
             app.driver.keys("ctrl-shift-2");
             assert_eq!(
-                palette(&mut app),
-                Some((Mode::NewTab, vec!["harness:shell".to_owned()])),
+                menu(&mut app),
+                Some(vec!["harness:shell".to_owned()]),
                 "the chooser lists what is on PATH"
             );
             assert_eq!(app.read(|r, cx| r.tab_ids(cx)), before, "nothing was created");
             app.driver.keys("escape");
-            assert_eq!(palette(&mut app), None);
+            assert_eq!(menu(&mut app), None);
 
             app.driver.keys("ctrl-shift-p");
             let (mode, rows) = palette(&mut app).expect("the command palette");
@@ -89,7 +97,6 @@ fn ac_tabs_25_a_chord_for_a_program_off_path_opens_the_chooser() {
 /// AC-TABS-25 (s-quick-launch): `Ctrl+Shift+2` sends one `agent.spawn` for Claude Code at once; `Ctrl+Shift+5`
 /// (Pi is not there) opens the chooser and sends nothing; the palette lists the launch actions of the programs
 /// that are there.
-/// AC-PAL-24: the chooser is a palette step.
 #[test]
 fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
     case(
@@ -109,16 +116,15 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
                 |log: &std::path::Path, harness: &str| sent(log).matches(&format!(r#""harness":"{harness}""#)).count();
 
             app.driver.keys("ctrl-shift-t");
-            let (mode, rows) = palette(&mut app).expect("the chooser");
-            assert_eq!(mode, Mode::NewTab, "AC-PAL-24: a palette step");
+            let rows = menu(&mut app).expect("the menu");
             assert_eq!(
                 rows,
                 ["harness:shell", "harness:claude", "harness:codex", "harness:omp"]
             );
             let selected = |app: &mut crate::state::App| {
                 app.read(|r, cx| {
-                    r.palette()
-                        .and_then(|p| p.read(cx).palette().selected().map(|i| i.id.to_string()))
+                    let menu = r.menu()?.read(cx);
+                    Some(menu.items()[menu.marked()].id.to_string())
                 })
             };
             assert_eq!(selected(&mut app).as_deref(), Some("harness:shell"));
@@ -150,7 +156,7 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
                     "one create request per chord"
                 );
             }
-            assert_eq!(palette(&mut app), None, "no palette step");
+            assert_eq!(menu(&mut app), None, "nothing is asked");
             if cfg!(unix) {
                 // The core has not answered: keys typed now wait in the new (pending) tab, not the old one.
                 let active = app.read(|r, _| r.active_tab().map(str::to_owned));
@@ -160,8 +166,7 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
                 );
             }
             app.driver.keys("ctrl-shift-5");
-            let (mode, rows) = palette(&mut app).expect("the chooser opens for Pi");
-            assert_eq!((mode, rows.len()), (Mode::NewTab, 4));
+            assert_eq!(menu(&mut app).expect("the menu opens for Pi").len(), 4);
             if cfg!(unix) {
                 assert_eq!(spawned(&log, "pi"), 0, "nothing was sent for Pi");
             }
@@ -173,36 +178,6 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
                 assert!(rows.iter().any(|r| r == listed), "{listed}: {rows:?}");
             }
             assert!(!rows.iter().any(|r| r == "tab.new_pi"), "Pi is hidden: {rows:?}");
-            app.kill_bridge_trees();
-        },
-    );
-}
-
-/// AC-PAL-24 (s-new-tab-chooser, f3-go-to-session): the new-tab chooser and the search open as palette steps,
-/// one at a time, not as separate surfaces.
-#[test]
-fn ac_pal_24_chooser_and_search_are_palette_steps() {
-    case(
-        "ac_pal_24_chooser_and_search_are_palette_steps",
-        Some("AC-PAL-24"),
-        "s-new-tab-chooser",
-        "interact",
-        || {
-            use crate::resume::{open, shell};
-            use crate::state_banner::welcome_with;
-            use zookeepr_proto::handshake::Persistence;
-            let welcome = welcome_with(Persistence::Durable, false, &["claude"]);
-            let bytes = crate::resume::script_in_project(&welcome, vec![shell(1)]);
-            let (_log, mut app) = open("s-new-tab-chooser", "steps", &bytes, "t_00000001");
-            in_project(&mut app);
-            app.driver.keys("ctrl-shift-t");
-            assert_eq!(palette(&mut app).map(|(mode, _)| mode), Some(Mode::NewTab));
-            app.driver.keys("escape");
-            assert_eq!(palette(&mut app), None);
-            app.driver.keys("ctrl-shift-o");
-            assert_eq!(palette(&mut app).map(|(mode, _)| mode), Some(Mode::Search));
-            app.driver.keys("escape");
-            assert_eq!(palette(&mut app), None);
             app.kill_bridge_trees();
         },
     );

@@ -13,7 +13,7 @@ use crate::vm::files::{ask, changes, tree};
 use crate::vm::find::{self, EDIT_FIND};
 use crate::vm::notice::NoticeKind;
 use crate::vm::old_branch;
-use crate::vm::palette::{Group, Mode, Palette, PaletteItem};
+use crate::vm::palette::{Group, PaletteItem};
 use crate::vm::projects::tab_worktree;
 use crate::vm::scroll_step::ScrollStep;
 use crate::vm::tabs::{Harness, TabStatus};
@@ -370,8 +370,9 @@ impl RootView {
     pub(super) fn open_file_menu(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let items = self.file_menu_items(&path, cx);
         // Opening it forgets the file of the one before.
-        self.open_palette(Palette::open(Mode::Commands, items), window, cx);
-        self.files.menu = Some(path);
+        if self.open_menu(tree::name(&path), items, 0, window, cx) {
+            self.files.menu = Some(path);
+        }
     }
 
     /// What can be done with the file `path`.
@@ -379,13 +380,6 @@ impl RootView {
         self.files.menu = Some(path.to_owned());
         self.look_for_editor(cx);
         self.menu_items(MENU, cx)
-    }
-
-    /// The rows of the actions `ids` that run now, each switch named by what it will do.
-    pub(super) fn menu_items(&self, ids: &[&str], cx: &gpui::App) -> Vec<PaletteItem> {
-        let mut items = crate::ui::actions::listed_items(ids, &self.keymap, &|id| self.handles(id, cx));
-        self.name_switches(&mut items, cx);
-        items
     }
 
     pub(super) fn name_switches(&self, items: &mut [PaletteItem], cx: &gpui::App) {
@@ -456,7 +450,7 @@ impl RootView {
             self.files_notice(NoticeKind::Info, "There is no other branch to compare with.", cx);
             return;
         }
-        self.open_palette(Palette::open(Mode::Pick(PICK_BASE), items), window, cx);
+        self.open_choice(PICK_BASE, items, window, cx);
         self.files
             .hub
             .update(cx, |hub, cx| hub.act(cx, |files, now| files.want_bases(now)));
@@ -521,7 +515,7 @@ impl RootView {
                     PaletteItem::new(format!("{GIVE_ROW}{id}"), title).group(Group::Choices)
                 };
                 let items = takers.into_iter().map(row).collect();
-                self.open_palette(Palette::open(Mode::Pick(PICK_AGENT), items), window, cx);
+                self.open_choice(PICK_AGENT, items, window, cx);
                 self.files.menu = Some(path.to_owned());
             }
         }

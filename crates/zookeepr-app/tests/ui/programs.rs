@@ -2,20 +2,23 @@
 
 use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::config::Trigger;
-use zookeepr_app::vm::palette::Mode;
 
 use crate::conn::{App, Home};
 use crate::harness::{Scenario, case, config::MemConfig, report::untimed};
 use crate::root_wiring::through_root::config;
 
-/// The open list: its mode, its rows as `id Shortcut` and the selected one's id.
-fn list(app: &mut App) -> Option<(Mode, Vec<String>, String)> {
+/// The open list, menu or palette: its rows as `id Shortcut` and the marked one's id.
+fn list(app: &mut App) -> Option<(Vec<String>, String)> {
     app.read(|r, cx| {
-        let palette = r.palette()?.read(cx).palette().clone();
+        let (items, marked) = match (r.menu(), r.palette()) {
+            (Some(menu), _) => (menu.read(cx).items(), Some(menu.read(cx).marked())),
+            (None, Some(palette)) => (palette.read(cx).palette().items(), None),
+            (None, None) => return None,
+        };
         let chord = |c: Option<_>| c.map_or(String::new(), |c: zookeepr_app::vm::keymap::Chord| format!(" {c}"));
-        let rows = palette.items().iter().map(|i| format!("{}{}", i.id, chord(i.chord)));
-        let selected = palette.selected().map(|i| i.id.to_string()).unwrap_or_default();
-        Some((palette.mode().clone(), rows.collect(), selected))
+        let rows = items.iter().map(|i| format!("{}{}", i.id, chord(i.chord)));
+        let marked = marked.map(|at| items[at].id.to_string()).unwrap_or_default();
+        Some((rows.collect(), marked))
     })
 }
 
@@ -73,15 +76,15 @@ fn ac_tabs_29_an_own_program_starts_from_the_menu() {
                 "program:Mine Ctrl+Shift+6",
                 "program:Gone",
             ];
-            let (mode, shown, selected) = list(&mut app).expect("the menu");
-            assert_eq!((mode, selected.as_str()), (Mode::NewTab, "harness:shell"));
+            let (shown, selected) = list(&mut app).expect("the menu");
+            assert_eq!(selected, "harness:shell");
             assert_eq!(shown, rows);
             app.driver.keys("down enter");
             runs(&mut app, 1);
 
             // The one started last is chosen.
             app.driver.keys("ctrl-shift-t");
-            assert_eq!(list(&mut app).expect("the menu").2, "program:Mine");
+            assert_eq!(list(&mut app).expect("the menu").1, "program:Mine");
         },
     );
 }
@@ -123,7 +126,7 @@ fn ac_tabs_29_the_palette_starts_an_own_program() {
         || {
             let (mut app, _file, _home) = with_own_programs();
             app.driver.keys("ctrl-shift-p");
-            let (_, shown, _) = list(&mut app).expect("the palette");
+            let (shown, _) = list(&mut app).expect("the palette");
             let shell = shown.iter().position(|row| row == "tab.new_shell Ctrl+Shift+1");
             let own = &shown[shell.expect("the shell's action") + 1..][..2];
             assert_eq!(own, ["program.Mine Ctrl+Shift+6", "program.Gone"]);
@@ -144,13 +147,13 @@ fn ac_tabs_29_the_file_applies_to_an_open_menu_and_the_settings_page() {
             let (mut app, file, _home) = with_own_programs();
             // Another row than the first is chosen, and it is one that goes.
             app.driver.keys("ctrl-shift-t down");
-            assert_eq!(list(&mut app).expect("the menu").2, "program:Mine");
+            assert_eq!(list(&mut app).expect("the menu").1, "program:Mine");
             let other = "[[programs]]\nname = \"Other\"\ncommand = \"x\"\n";
             file.put(&format!("{other}[keys]\n\"program.Other\" = \"Ctrl+Shift+7\"\n"));
             app.driver.cx.update(|cx| AppConfig::reload(cx, Trigger::Focus));
             app.driver.cx.run_until_parked();
             app.driver.frame();
-            let (_, shown, selected) = list(&mut app).expect("the menu stays open");
+            let (shown, selected) = list(&mut app).expect("the menu stays open");
             assert_eq!(shown, ["harness:shell Ctrl+Shift+1", "program:Other Ctrl+Shift+7"]);
             assert_eq!(selected, "harness:shell");
 

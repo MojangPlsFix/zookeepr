@@ -4,7 +4,7 @@
 use zookeepr_app::ui::tabs::TabsEvent;
 use zookeepr_app::vm::tabs::{CAPTION_BUTTON_WIDTH, Harness, Move, Moved, StripInput};
 
-use super::{FIRST_X, TAB_PADDING_X, Update, assert_near, c3_main, open, tab_overflow};
+use super::{FIRST_X, Update, assert_near, c3_main, open, tab_overflow};
 use crate::harness::{Scenario, case};
 
 #[test]
@@ -187,13 +187,9 @@ fn ac_tabs_35_the_tabs_out_of_sight_are_a_number_that_leads_to_them() {
                 assert!(presses < 6, "it goes on");
             }
             assert!(presses > 1, "one press shows the next ones");
-            // A bit of it may still be cut: that is not out of sight.
-            let last = opened.driver.capture().bounds_of("tabs.tab:t_extra_14");
-            let viewport = opened.driver.bounds_now("tabs.viewport");
-            assert!(
-                last.x > viewport.x && last.right() - viewport.right() < TAB_PADDING_X,
-                "{last:?}"
-            );
+            // A bit of it may still be cut: out of sight is a tab whose icon does not show.
+            let shot = opened.driver.capture();
+            shot.assert_inside("tabs.tab.icon:t_extra_14", "tabs.viewport");
 
             // The wheel over a number scrolls the tabs under it.
             opened.driver.wheel("tabs.more.left", 10_000.0);

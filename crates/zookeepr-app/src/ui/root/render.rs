@@ -24,12 +24,12 @@ use crate::ui::window::dev_mark;
 use crate::ui::{fonts, panel, panel_search, press, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
-use crate::vm::palette::NEW_TAB_PLACEHOLDER;
 use crate::vm::rail::TOOLTIP_ENV_MENU;
 use crate::vm::rail::env_label;
 use crate::vm::resume::{self, Bar, BarKind};
 use crate::vm::server_state::ServerBanner;
 use crate::vm::sign::Sign;
+use crate::vm::tabs::NEW_TAB;
 use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
 
 /// Between the line and the action of a work column without a project.
@@ -218,7 +218,7 @@ impl RootView {
         let run = cx.listener(|this, _: &ClickEvent, window, cx| {
             this.run_action("tab.new", window, cx);
         });
-        let button = action("term.new_tab".to_owned(), NEW_TAB_PLACEHOLDER.to_owned(), window, run);
+        let button = action("term.new_tab".to_owned(), NEW_TAB.to_owned(), window, run);
         ui_id(
             button.tooltip(|_, cx| tabs::tooltip(TOOLTIP_NEW_TAB, cx)),
             "term.new_tab",
@@ -594,7 +594,7 @@ impl RootView {
         if let Some(modal) = self.edit_modal() {
             row = row.child(modal.clone());
         }
-        let row = row.children(self.drag_layer(cx));
+        let row = row.children(self.drag_layer(cx)).children(self.menu().cloned());
         ui_id(row, "window.root").into_any_element()
     }
 }
@@ -707,7 +707,7 @@ impl RootView {
         }
         row = row.children(self.ask_view().cloned());
         row = row.children(self.pill(true, window, cx));
-        let row = row.children(self.drag_layer(cx));
+        let row = row.children(self.drag_layer(cx)).children(self.menu().cloned());
         ui_id(row, "window.root").into_any_element()
     }
 

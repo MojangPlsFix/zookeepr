@@ -12,6 +12,7 @@ use zookeepr_app::vm::tree::RowKey;
 
 use crate::conn::Home;
 use crate::harness::{Backend, Scenario, case, fake_core::real_id, render::Driver, report::untimed};
+use crate::menus;
 use crate::pal::{
     assert_outline, current, cursor, focus, modal_focused, overlays, palette, palette_focused, terminal_focused,
     tree_focused,
@@ -188,7 +189,10 @@ fn ac_key_17_what_a_press_in_the_panel_opened_gives_the_keys_back() {
                 } else {
                     d.click(id);
                 }
-                assert!(palette(&mut d).is_some(), "{id}: it opened");
+                assert!(
+                    palette(&mut d).is_some() || menus::open(&mut d).is_some(),
+                    "{id}: it opened"
+                );
                 d.keys("escape");
                 assert!(terminal_focused(&mut d), "{id}: closed");
             }

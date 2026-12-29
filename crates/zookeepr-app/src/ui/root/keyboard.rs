@@ -28,6 +28,7 @@ impl RootView {
             .or_else(|| of(self.edit_modal()?.focus_handle(cx)))
             .or_else(|| of(self.dialog.as_ref()?.focus_handle(cx)))
             .or_else(|| of(self.server_dialog()?.focus_handle(cx)))
+            .or_else(|| of(self.menu()?.focus_handle(cx)))
             .or_else(|| of(self.palette.as_ref()?.focus_handle(cx)))
             .or_else(|| of(self.errors.view()?.focus_handle(cx)))
             .or_else(|| of(self.skills.as_ref()?.focus_handle(cx)))
@@ -106,6 +107,8 @@ impl RootView {
 
     /// Likewise for a press of the pointer: one on the page of the files goes on with what is there.
     pub(super) fn note_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // What a press asks a menu for, it says itself.
+        crate::ui::menu::take(cx);
         if !(self.files_page_shown() && self.files.page.read(cx).covers(event.position)) {
             self.acted(cx);
         }

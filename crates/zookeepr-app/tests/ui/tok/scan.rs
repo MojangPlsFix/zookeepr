@@ -6,7 +6,7 @@
 use crate::harness::{Scenario, Spec, case, ids::Rect, mockups, render::Shot, scan::DeviceRect, spec::Rgb};
 
 /// Overlay boxes: chrome even where they cover the terminal.
-const OVERLAYS: [&str; 4] = ["palette", "modal", "dialog", "usage.popover"];
+const OVERLAYS: [&str; 5] = ["palette", "menu", "modal", "dialog", "usage.popover"];
 
 /// A shot's pixels packed as `0xRRGGBB`, with a mask of the pixels a scan reads.
 pub struct Frame {
@@ -251,7 +251,7 @@ fn only_three_fills(shot: &Shot, frame: &Frame) {
 
 /// The flat fill regions of AC-TOK-10 (rows, rail buttons, overlays, buttons, fields): prefixes ending in `:`
 /// match keyed ids, the others one id exactly.
-const FILL_REGIONS: [&str; 21] = [
+const FILL_REGIONS: [&str; 23] = [
     "rail.env:",
     "rail.search",
     "rail.config",
@@ -265,6 +265,8 @@ const FILL_REGIONS: [&str; 21] = [
     "palette",
     "palette.query",
     "palette.row:",
+    "menu",
+    "menu.row:",
     "modal",
     "modal.name",
     "modal.glyph_search",
