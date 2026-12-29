@@ -3464,7 +3464,7 @@ github" was scary) and takes the size for it ("ok if they are not that fast or n
 
 How it was built (agent, 2026-12-29):
 
-- **`merman` 0.13.1, not 0.14.0**, which was three days old: nothing younger than 7 days is taken ("Dependencies before every release"). It draws all 18 diagrams
+- **`merman` 0.13.1, not 0.14.0**, which was three days old: nothing younger than 7 days is taken ("Dependencies before every release"). It draws every valid diagram
   of the trial. Without its feature `native-compact`, which changes no byte of them and is 1 MB; without `layout-shoal` 12 of 17 fail.
 - **The words are measured with the app's own fonts** (`diagram.rs`). The engine guesses, too narrow for Geist: a note stood out of its box.
 - **A diagram wider than the text** is made smaller down to 75 %, where its words can still be read, and scrolled to the side from there, as wide code is. Not a

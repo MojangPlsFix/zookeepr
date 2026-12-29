@@ -31,8 +31,11 @@ impl Shaper<'_> {
             Shown::Ready { image, size, .. } => {
                 let whole = self.px(size.0);
                 let part = (place.width / whole).clamp(look::DIAGRAM, 1.0);
-                let (wide, high) = (whole * part, self.px(size.1) * part);
-                let x = place.x + shift(place.align, wide.min(place.width), place.width);
+                // In whole device pixels, as it was made: between them its words would be blurred.
+                let device = self.window.scale_factor();
+                let snap = |length: f32| (length * device).round() / device;
+                let (wide, high) = (snap(whole * part), snap(self.px(size.1) * part));
+                let x = snap(place.x + shift(place.align, wide.min(place.width), place.width));
                 self.wanted.push((name, Some(wide)));
                 if first {
                     self.ready += 1;
