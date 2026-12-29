@@ -48,6 +48,7 @@ pub struct LayoutInput {
     pub content: f32,
     /// The active tab and its span in content coordinates.
     pub active: Option<(String, Span)>,
+    pub edges: Edges,
 }
 
 /// The strip's regions for one width, strip-relative logical px.
@@ -58,6 +59,8 @@ pub struct StripLayout {
     pub viewport: Span,
     /// The tabs' scroll offset inside the viewport.
     pub offset: f32,
+    /// The numbers of the tabs out of sight, over the viewport's ends.
+    pub more: [Option<More>; 2],
     /// The tab that shows a file or the changes, after the terminals'.
     pub page: Option<Span>,
     pub add: Span,
@@ -167,11 +170,13 @@ impl LayoutInput {
             })
         });
         let active = self.active.as_ref().map(|(id, span)| (id.as_str(), *span));
-        let offset = scroll.fit(viewport.w, self.content, active);
+        let pad = self.edges.pad(viewport.w, self.content);
+        let offset = scroll.fit(viewport.w, self.content, pad, active);
         StripLayout {
             label,
             viewport,
             offset,
+            more: self.edges.numbers(viewport, offset, self.content),
             page,
             add,
             drag,

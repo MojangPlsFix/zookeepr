@@ -22,7 +22,7 @@ use zookeepr_app::{
         palette::{Mode, Palette},
         quit_stop::{Stake, dialog},
         rail::{EnvState, RailInput, RailModel},
-        tabs::{Chrome, Harness, StripInput, TabInput, TabRequests},
+        tabs::{Chrome, Harness, StripInput, TabInput, TabRequests, TabStatus},
     },
 };
 
@@ -441,6 +441,43 @@ impl Render for StripHost {
     }
 }
 
+fn strip_tree(cx: &mut gpui::VisualTestContext) -> A11yTree {
+    cx.run_until_parked();
+    let json = cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json()
+    });
+    A11yTree::parse(&json.expect("a11y tree after activation")).expect("tree json")
+}
+
+/// AC-TABS-35: the number of the tabs out of sight is a button whose name says how many, where, and which one asks.
+#[gpui::test]
+fn ac_tabs_35_the_number_names_what_is_out_of_sight(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, cx| {
+        let mut tabs: Vec<_> = (0..60).map(|i| tab(&format!("t_{i}"), "zsh")).collect();
+        tabs[59].status = Some(TabStatus::Blocked);
+        let strip = StripInput {
+            tabs,
+            active: Some("t_0".into()),
+            ..StripInput::new(Chrome::LinuxClient)
+        };
+        StripHost(cx.new(|cx| Tabs::new(strip, Box::new(NoDaemon), cx)))
+    });
+    cx.simulate_accessibility_activation();
+    let tree = strip_tree(cx);
+    let walk = tree.walk();
+    let more = walk
+        .iter()
+        .filter(|node| node.label.as_deref().is_some_and(|label| label.contains(" more tabs")));
+    let [node] = more.collect::<Vec<_>>()[..] else {
+        panic!("one edge has tabs beyond it")
+    };
+    let label = node.label.as_deref().unwrap_or_default();
+    assert!(label.ends_with(" more tabs to the right · Blocked: zsh"), "{label}");
+    assert_eq!(node.role, "Button");
+}
+
 /// AC-TABS-26: the terminal zoom label is a button whose accessible name is its value, with the reset as its
 /// description and `Ctrl+0` as its shortcut; at 100 % there is no such node.
 #[gpui::test]
@@ -455,18 +492,9 @@ fn ac_tabs_26_the_zoom_labels_name_carries_its_value(cx: &mut TestAppContext) {
     });
     cx.simulate_accessibility_activation();
     let tabs = cx.read(|cx| host.read(cx).0.clone());
-    let tree = |cx: &mut gpui::VisualTestContext| {
-        cx.run_until_parked();
-        let json = cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window.debug_a11y_tree_json()
-        });
-        A11yTree::parse(&json.expect("a11y tree after activation")).expect("tree json")
-    };
-    assert!(tree(cx).find_label("Zoom 125%").is_none(), "no label at 100 %");
+    assert!(strip_tree(cx).find_label("Zoom 125%").is_none(), "no label at 100 %");
     cx.update(|_, cx| tabs.update(cx, |tabs, cx| tabs.set_zoom(ZoomStep::new(2), cx)));
-    let tree = tree(cx);
+    let tree = strip_tree(cx);
     let node = tree.find_label("Zoom 125%").expect("the label is named by its value");
     assert_eq!(node.role, "Button");
     assert_eq!(node.description.as_deref(), Some("Reset zoom"));

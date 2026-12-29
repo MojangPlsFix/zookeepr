@@ -717,6 +717,7 @@ fn ac_tabs_09_drawn_regions_match_the_hit_test_map() {
                 files: Default::default(),
                 content,
                 active: None,
+                edges: Default::default(),
             }
             .layout(STRIP_WIDTH, &mut Scroll::default());
             for (id, want) in [

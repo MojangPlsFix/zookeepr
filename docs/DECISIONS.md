@@ -3624,3 +3624,15 @@ The third of the four, told as "Pin an agent: it always stays on top." Chosen fo
 - **From the menu of the tab and of its row** in the panel. A tab had none: a right-click opens it now, or the menu key, as a palette like the menus of a project and
   an environment, with what there is to do with one tab (close, rename, pin, mark as unread). It is about that tab and does not bring it to the front.
 - An agent can pin too (`zookeepr terminal pin`); the guide tells it to do so only when the user asks.
+
+## Tabs out of sight (user, 2026-12-29)
+
+The last of the four, told as "`+4` at the edge when not all tabs fit." It takes back the cut of the `+N` chip in the scope review. Chosen for him by the agent:
+
+- **At each edge that tabs are beyond**, over the strip's end, so that the tabs do not move when it comes or goes; the active tab stands clear of it.
+  A tab that is only cut is in sight, one without its icon is not.
+- **One that asks shows there**, by the sign of its state before the number, not by colour alone. The number stays the number of tabs, as a count of those that ask
+  stands in the rail already.
+- **A press scrolls, it does not switch:** to the tab that asks, else to the nearest hidden one, with as many more as fit. The terminal in front is left alone;
+  a list of the hidden tabs would be a second search.
+- **Not in a strip with room for one tab only**, where two numbers would leave nothing of it.

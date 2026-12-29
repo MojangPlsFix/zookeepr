@@ -609,7 +609,7 @@ Setup for all of them:
 | M1.U6–U9 sprites, grid, metrics, icon fit | `term.rs`, `type_.rs` | `s-font-fixture`, `c3-main` (screen), `s-scale-*` | Herdr-style cell probes. |
 | M1.U10 terminal view | `term.rs`, `key.rs` | `c3-main` | Keys reach FakeCore as bytes; global chords don't. |
 | M1.U11 IME | — | — | MAN-IME. |
-| M1.U13 tab strip | `tabs.rs` | `c3-main`, `s-hover-tab`, `s-tab-overflow`, `s-tab-long-title`, `s-no-tabs`, `s-rename-tab` | Overflow scrolls with no chip (AC-TABS-22), Rename tab (AC-TABS-23), Move tab (AC-TABS-24). |
+| M1.U13 tab strip | `tabs.rs` | `c3-main`, `s-hover-tab`, `s-tab-overflow`, `s-tab-edges`, `s-tab-edges-narrow`, `s-tab-long-title`, `s-no-tabs`, `s-rename-tab` | Overflow scrolls (AC-TABS-22) and counts what is out of sight (AC-TABS-35), Rename tab (AC-TABS-23), Move tab (AC-TABS-24). |
 | M1.U14 close semantics | `tabs.rs`, `modal.rs`, `tray.rs` | `f3-confirm`, `s-confirm-shell-child`, `s-exited-tab`, `s-confirm-quit-stop-all` | |
 | M1.U15 connection states | `state.rs` | `s-disconnected`, `s-disconnected-30s`, `s-degraded` | |
 | M1.U16 rail | `rail.rs` | `c3-main`, `s-env-native`, `s-env-starting`, `s-hidden-distro` | Hidden distros (AC-RAIL-22). |

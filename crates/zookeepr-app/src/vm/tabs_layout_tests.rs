@@ -11,6 +11,7 @@ fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> Strip
         files: Files::default(),
         content,
         active: None,
+        edges: Edges::default(),
     };
     input.layout(width, &mut Scroll::default())
 }
@@ -28,6 +29,7 @@ fn the_zoom_label_sits_at_the_gap_end_and_tabs_leave_it_room() {
             files: Files::default(),
             content,
             active: None,
+            edges: Edges::default(),
         }
         .layout(width, &mut Scroll::default())
     };
@@ -104,6 +106,7 @@ fn ac_state_01_no_project_strip_has_no_add() {
         files: Files::default(),
         content,
         active: None,
+        edges: Edges::default(),
     };
     let l = input(364.0).layout(970.0, &mut Scroll::default());
     assert_eq!(l.add, Span { x: 364.0, w: 0.0 });
@@ -195,6 +198,7 @@ fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
             files: Files::default(),
             content: 2000.0,
             active: None,
+            edges: Edges::default(),
         }
         .layout(width, &mut Scroll::default())
     };
@@ -262,6 +266,7 @@ fn the_files_have_their_tab_and_their_button() {
             },
             content: 200.0,
             active: None,
+            edges: Edges::default(),
         }
         .layout(width, &mut Scroll::default())
     };
@@ -291,4 +296,48 @@ fn the_files_have_their_tab_and_their_button() {
     let l = at(least + 31.0, 0.0);
     assert_eq!((l.button, l.drag.w), (None, 46.0));
     assert!(l.viewport.w >= 88.0 && l.page.is_some_and(|page| page.w >= 88.0));
+}
+
+/// AC-TABS-35: the active tab stands clear of the numbers, at either end; the first and the last tab reach the strip's own
+/// ends, where nothing is hidden beyond them.
+#[test]
+fn the_active_tab_stands_clear_of_the_numbers() {
+    let input = |active: usize| {
+        let span = |tab: usize| Span {
+            x: tab as f32 * 100.0,
+            w: 100.0,
+        };
+        let tabs = (0..20).map(|tab| Lined {
+            tab,
+            span: span(tab),
+            status: None,
+        });
+        LayoutInput {
+            chrome: Chrome::LinuxServer,
+            add: true,
+            label_width: None,
+            zoom_width: None,
+            files: Files::default(),
+            content: 2000.0,
+            active: Some((format!("t_{active}"), span(active))),
+            edges: Edges {
+                tabs: tabs.collect(),
+                width: 42.0,
+            },
+        }
+    };
+    let mut scroll = Scroll::default();
+    let mut shown = |active: usize| {
+        let l = input(active).layout(632.0, &mut scroll);
+        assert_eq!(l.viewport.w, 600.0);
+        let counts = l.more.map(|more| more.map_or(0, |more| more.count));
+        (l.offset, counts)
+    };
+    assert_eq!(shown(0), (0.0, [0, 14]));
+    // 10 ends where the right number begins; 5 has less than its icon beside the left one.
+    assert_eq!(shown(10), (1100.0 + 42.0 - 600.0, [6, 9]));
+    assert_eq!(shown(6), (542.0, [6, 9]), "clear already");
+    // 5 begins where the left one ends.
+    assert_eq!(shown(5), (500.0 - 42.0, [5, 10]));
+    assert_eq!(shown(19), (1400.0, [14, 0]));
 }
