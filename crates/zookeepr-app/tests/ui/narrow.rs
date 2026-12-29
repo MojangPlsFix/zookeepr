@@ -118,6 +118,11 @@ fn caption_buttons_stay_inside(name: &str, width: f32) {
                 viewport.w >= zookeepr_app::vm::tabs::TAB_MIN_WIDTH - 0.5,
                 "{width}: one tab"
             );
+            let cross = shot.ids_matching("tabs.tab.close:").first().map(|r| r.bounds);
+            assert!(
+                cross.is_some_and(|b| b.w > 0.0 && b.right() <= viewport.right()),
+                "{width}: the tab in front keeps its cross: {cross:?}"
+            );
         } else {
             shot.assert_absent("panel");
             shot.assert_absent("tabs.show_panel");

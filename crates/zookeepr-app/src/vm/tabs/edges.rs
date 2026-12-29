@@ -2,6 +2,7 @@
 //! asks for the user, and where a press leads. Beside pinned tabs, which stand still at the left, there is one number for both
 //! ends, at the right: it never stands between tabs.
 
+use super::layout::Squeeze;
 use super::*;
 use crate::vm::status::{self, counts_blocked};
 
@@ -80,14 +81,18 @@ fn rank(status: Option<TabStatus>) -> Option<u8> {
 }
 
 impl Edges {
-    /// The edges of what scrolls beside pinned tabs `still` px wide, from where that begins.
-    pub(super) fn behind(&self, still: f32) -> Edges {
-        let shift = |tab: &Lined| Lined {
-            span: Span {
-                x: tab.span.x - still,
-                ..tab.span
-            },
-            ..*tab
+    /// The edges of what scrolls beside pinned tabs `still` px wide, from where that begins, with the tabs as `squeeze`
+    /// draws them.
+    pub(super) fn behind(&self, still: f32, squeeze: Squeeze) -> Edges {
+        let shift = |tab: &Lined| {
+            let span = squeeze.drawn(tab.span);
+            Lined {
+                span: Span {
+                    x: span.x - still,
+                    ..span
+                },
+                ..*tab
+            }
         };
         let tabs = self.tabs.iter().filter(|tab| tab.span.right() > still);
         Edges {
@@ -98,10 +103,11 @@ impl Edges {
     }
 
     /// What the numbers cover of a viewport `room` px wide onto `content` px of tabs, left and right; 0 where there are none.
-    pub(super) fn pads(&self, room: f32, content: f32) -> [f32; 2] {
-        let sides = if self.one { 1.0 } else { 2.0 };
+    /// `one` is for both ends.
+    pub(super) fn pads(&self, room: f32, content: f32, one: bool) -> [f32; 2] {
+        let sides = if one { 1.0 } else { 2.0 };
         let fits = content > room && room >= sides * self.width + BETWEEN_MIN;
-        match (fits, self.one) {
+        match (fits, one) {
             (false, _) => [0.0, 0.0],
             (true, true) => [0.0, self.width],
             (true, false) => [self.width; 2],
@@ -110,7 +116,7 @@ impl Edges {
 
     /// How far the tabs scroll: the last one stands clear of a number that stays for those at the other end.
     pub(super) fn reach(&self, room: f32, content: f32) -> f32 {
-        let [_, right] = self.pads(room, content);
+        let [_, right] = self.pads(room, content, self.one);
         if self.one { content + right } else { content }
     }
 
@@ -129,7 +135,7 @@ impl Edges {
 
     /// The numbers over `viewport` scrolled to `offset`. A number hides a little more itself, which it counts too.
     pub(super) fn numbers(&self, viewport: Span, offset: f32, content: f32) -> [Option<More>; 2] {
-        let [left, right] = self.pads(viewport.w, content);
+        let [left, right] = self.pads(viewport.w, content, self.one);
         if right <= 0.0 {
             return [None, None];
         }
@@ -349,10 +355,10 @@ mod tests {
     #[test]
     fn beside_pinned_tabs_one_number_counts_both_ends() {
         let (all, content) = edges(12, &[(3, TabStatus::Blocked)]);
-        let ten = all.behind(200.0);
+        let ten = all.behind(200.0, Squeeze::default());
         let content = content - 200.0;
         assert_eq!((ten.tabs.len(), ten.tabs[0].span.x, ten.tabs[0].tab), (10, 0.0, 2));
-        assert_eq!(ten.pads(400.0, content), [0.0, W]);
+        assert_eq!(ten.pads(400.0, content, true), [0.0, W]);
         assert_eq!(ten.reach(400.0, content), content + W);
         let at = |offset| ten.numbers(Span { x: 250.0, w: 400.0 }, offset, content);
         let [none, right] = at(0.0);

@@ -43,6 +43,31 @@ pub struct LayoutInput {
     pub edges: Edges,
 }
 
+/// What the tab in front gives up where it is wider than the strip shows of the tabs: its title is cut then, not its
+/// close button.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Squeeze {
+    /// The tab in the coordinates of [`TabStrip::spans`], as wide as it is drawn.
+    tab: Span,
+    by: f32,
+}
+
+impl Squeeze {
+    /// Where the tab at `span` of [`TabStrip::spans`] is drawn.
+    pub fn drawn(self, span: Span) -> Span {
+        if span.x < self.tab.x || self.by <= 0.0 {
+            span
+        } else if span.x == self.tab.x {
+            self.tab
+        } else {
+            Span {
+                x: span.x - self.by,
+                ..span
+            }
+        }
+    }
+}
+
 /// The strip's regions for one width, strip-relative logical px.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StripLayout {
@@ -51,7 +76,9 @@ pub struct StripLayout {
     pub pinned: Option<Span>,
     /// The clipped window onto the other tabs; as wide as they are until they overflow.
     pub viewport: Span,
-    /// Where the window begins, in the coordinates of [`TabStrip::spans`].
+    pub squeeze: Squeeze,
+    /// How wide the tabs are as they are drawn, and where the window begins on them.
+    pub content: f32,
     pub offset: f32,
     /// The numbers of the tabs out of sight, over the viewport's ends.
     pub more: [Option<More>; 2],
@@ -69,9 +96,14 @@ pub struct StripLayout {
 impl StripLayout {
     /// Strip x → tab content x (the coordinates of [`TabStrip::spans`]).
     pub fn content_x(&self, strip_x: f32) -> f32 {
-        match self.pinned.filter(|pinned| strip_x < pinned.right()) {
+        let drawn = match self.pinned.filter(|pinned| strip_x < pinned.right()) {
             Some(pinned) => strip_x - pinned.x,
             None => strip_x - self.viewport.x + self.offset,
+        };
+        if drawn >= self.squeeze.tab.right() {
+            drawn + self.squeeze.by
+        } else {
+            drawn
         }
     }
 
@@ -143,9 +175,12 @@ impl LayoutInput {
         };
         let pinned = (still > 0.0).then_some(Span { x: start, w: still });
         let (start, room) = (start + still, room - still);
+        let active = self.active.as_ref().filter(|(_, span)| span.right() > still);
+        let squeeze = self.squeeze(active.map(|(_, span)| *span), still, room);
+        let content = self.content - squeeze.by - still;
         let viewport = Span {
             x: start,
-            w: (self.content - still).min(room),
+            w: content.min(room),
         };
         let add = Span {
             x: viewport.right(),
@@ -171,16 +206,16 @@ impl LayoutInput {
             x: span.x - still,
             ..span
         };
-        let active = self.active.as_ref().filter(|(_, span)| span.right() > still);
-        let active = active.map(|(id, span)| (id.as_str(), shift(*span)));
-        let edges = self.edges.behind(still);
-        let content = self.content - still;
-        let pad = edges.pads(viewport.w, content);
+        let active = active.map(|(id, span)| (id.as_str(), shift(squeeze.drawn(*span))));
+        let edges = self.edges.behind(still, squeeze);
+        let pad = edges.pads(viewport.w, content, edges.one);
         let offset = scroll.fit(viewport.w, edges.reach(viewport.w, content), pad, active);
         StripLayout {
             label,
             pinned,
             viewport,
+            squeeze,
+            content: content + still,
             offset: offset + still,
             more: edges.numbers(viewport, offset, content),
             add,
@@ -188,6 +223,28 @@ impl LayoutInput {
             zoom,
             button,
             caption,
+        }
+    }
+
+    /// Tabs that overflow `room` px leave the one in front what the numbers do not cover, and `limits.tab_min_width` at
+    /// least.
+    fn squeeze(&self, active: Option<Span>, still: f32, room: f32) -> Squeeze {
+        let content = self.content - still;
+        let Some(tab) = active.filter(|_| content > room) else {
+            return Squeeze::default();
+        };
+        let [left, right] = self.edges.pads(room, content, still > 0.0);
+        let left = if tab.x > still { left } else { 0.0 };
+        // Beside pinned tabs the right number counts both ends.
+        let right = if still > 0.0 || tab.right() < self.content {
+            right
+        } else {
+            0.0
+        };
+        let w = tab.w.min((room - left - right).max(TAB_MIN_WIDTH));
+        Squeeze {
+            tab: Span { w, ..tab },
+            by: tab.w - w,
         }
     }
 }

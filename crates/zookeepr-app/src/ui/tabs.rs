@@ -419,13 +419,13 @@ impl Render for Tabs {
         let stop =
             roving_stop(&refs, focused.as_deref(), self.model.active().map(|t| t.id.as_str())).map(str::to_owned);
 
-        let mut pinned: Vec<AnyElement> = Vec::new();
-        let mut tabs: Vec<AnyElement> = Vec::new();
+        let mut pinned: Vec<(Span, AnyElement)> = Vec::new();
+        let mut tabs: Vec<(Span, AnyElement)> = Vec::new();
         for (i, span) in self.model.spans() {
             let is_stop = stop.as_deref() == Some(self.model.tabs()[i].id.as_str());
             let still = self.model.tabs()[i].pinned;
-            let tab = self.tab(i, span, zoom, is_stop, window, cx);
-            if still { &mut pinned } else { &mut tabs }.push(tab);
+            let tab = self.tab(i, zoom, is_stop, window, cx);
+            if still { &mut pinned } else { &mut tabs }.push((span, tab));
         }
         let label = self
             .model
@@ -505,7 +505,6 @@ impl Render for Tabs {
         });
 
         let (frame, weak) = (self.frame.clone(), cx.entity().downgrade());
-        let content = input.content;
         let hairline = theme::hairline(window);
         let strip = container_query(move |size, window, cx| {
             let mut frame = frame.borrow_mut();
@@ -524,6 +523,12 @@ impl Render for Tabs {
                     .h(px(height))
                     .child(el)
             };
+            let drawn = |tabs: Vec<(Span, AnyElement)>| {
+                let tabs = tabs.into_iter();
+                tabs.map(|(span, tab)| place(layout.squeeze.drawn(span), tab))
+                    .collect::<Vec<_>>()
+            };
+            let (pinned, tabs) = (drawn(pinned), drawn(tabs));
             let (still, scrolled) = match layout.pinned {
                 Some(span) => (Some((span, pinned)), tabs),
                 None => (None, pinned.into_iter().chain(tabs).collect()),
@@ -548,7 +553,7 @@ impl Render for Tabs {
                             .absolute()
                             .top_0()
                             .left(px(-layout.offset))
-                            .w(px(content))
+                            .w(px(layout.content))
                             .h(px(height))
                             .children(scrolled),
                     ),

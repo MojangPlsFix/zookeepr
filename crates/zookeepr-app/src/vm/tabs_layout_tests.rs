@@ -390,3 +390,50 @@ fn pinned_tabs_stand_still() {
     let narrow = input(0).layout(400.0, &mut Scroll::default());
     assert_eq!((narrow.pinned, narrow.viewport.x), (None, 50.0));
 }
+
+/// AC-TABS-02: a strip narrower than the tab in front cuts its title, not its close button.
+#[test]
+fn the_tab_in_front_is_no_wider_than_what_is_seen_of_the_tabs() {
+    let input = |file_width: f32| {
+        let widths = [120.0, file_width, 88.0];
+        let mut x = 0.0;
+        let tabs = widths.into_iter().enumerate().map(|(tab, w)| {
+            let span = Span { x, w };
+            x += w;
+            Lined {
+                tab,
+                span,
+                status: None,
+            }
+        });
+        let tabs: Vec<Lined> = tabs.collect();
+        LayoutInput {
+            chrome: Chrome::LinuxServer,
+            add: true,
+            label_width: None,
+            zoom_width: None,
+            files: Files::default(),
+            content: x,
+            pinned: 0.0,
+            active: Some(("file".into(), tabs[1].span)),
+            edges: Edges {
+                tabs,
+                width: 30.0,
+                one: false,
+            },
+        }
+    };
+    let file = Span { x: 120.0, w: 200.0 };
+    let last = Span { x: 320.0, w: 88.0 };
+    let l = input(200.0).layout(232.0, &mut Scroll::default());
+    assert_eq!((l.viewport.w, l.squeeze.drawn(file).w), (200.0, 140.0), "both numbers");
+    assert_eq!(l.offset, 90.0, "it stands between them");
+    assert_eq!(l.squeeze.drawn(last), Span { x: 260.0, w: 88.0 });
+    assert_eq!(l.content_x(171.0), 321.0, "where the last one is dragged");
+    let l = input(200.0).layout(100.0, &mut Scroll::default());
+    assert_eq!(l.squeeze.drawn(file).w, TAB_MIN_WIDTH);
+    for (w, width) in [(130.0, 232.0), (200.0, 440.0)] {
+        let l = input(w).layout(width, &mut Scroll::default());
+        assert_eq!(l.squeeze.drawn(Span { x: 120.0, w }).w, w, "it has the room");
+    }
+}

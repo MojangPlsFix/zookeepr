@@ -19,8 +19,7 @@ use crate::ui::{
 };
 use crate::vm::metrics::ZoomStep;
 use crate::vm::tabs::{
-    HARNESS_ICON, HEIGHT, ICON_SMALL, PAGE, Span, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TabsEvent,
-    end_width,
+    HARNESS_ICON, ICON_SMALL, PAGE, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TabsEvent, end_width,
 };
 
 /// `copy.tooltip_unpin_tab`.
@@ -92,7 +91,6 @@ impl Tabs {
     pub(super) fn tab(
         &self,
         index: usize,
-        span: Span,
         zoom: ZoomStep,
         stop: bool,
         window: &Window,
@@ -138,11 +136,8 @@ impl Tabs {
                     below(view, window, cx)
                 })
             })
-            .absolute()
-            .top_0()
-            .left(px(span.x))
-            .w(px(span.w))
-            .h(px(zoom.scaled(HEIGHT)))
+            .relative()
+            .size_full()
             .flex()
             .flex_row()
             .items_center()
@@ -189,7 +184,7 @@ impl Tabs {
                         .absolute()
                         .top_0()
                         .left_0()
-                        .w(px(span.w) - theme::hairline(window))
+                        .right(theme::hairline(window))
                         .h_full()
                         .border_t(theme::hairline(window))
                         .border_l(theme::hairline(window))
