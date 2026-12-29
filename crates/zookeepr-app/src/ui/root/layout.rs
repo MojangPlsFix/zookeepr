@@ -262,7 +262,12 @@ impl RootView {
     }
 
     /// Takes the window's current restore bounds into the state (on open and on every move or resize).
-    pub fn record_bounds(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn record_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let full_screen = window.is_fullscreen();
+        if std::mem::replace(&mut self.full_screen, full_screen) != full_screen {
+            // The strip's caption buttons go and come back.
+            self.refresh_tabs(window, cx);
+        }
         let (bounds, maximized) = match window.window_bounds() {
             WindowBounds::Windowed(b) => (b, false),
             WindowBounds::Maximized(b) => (b, true),

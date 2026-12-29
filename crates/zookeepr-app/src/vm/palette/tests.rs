@@ -326,3 +326,29 @@ fn placeholders_and_paths() {
     assert_eq!(Mode::Text(Step::RenameTab("t".into())).placeholder(), "");
     assert_eq!(Mode::Commands.path(), None);
 }
+
+/// AC-PAL-28: what was used last stands on top, the latest first and chosen, under its own heading, until something is
+/// typed; then the better match wins, and of two alike the one used last.
+#[test]
+fn what_was_used_last_is_on_top_until_something_is_typed() {
+    let mut rows = items(&["Zoom in", "Zoom out", "Rename tab…", "Close tab"]);
+    rows.push(PaletteItem::new("wt:w_1", "zoom-fix").group(Group::Worktrees));
+    let used = ["wt:w_1", "gone", "Rename tab…", "Zoom out"].map(str::to_owned);
+    let mut p = Palette::open(Mode::Commands, rows).last_used(&used);
+    assert_eq!(keys(&p), ["wt:w_1", "Rename tab…", "Zoom out", "Zoom in", "Close tab"]);
+    assert_eq!(p.selected().map(|item| item.id.as_ref()), Some("wt:w_1"));
+    let groups = |p: &Palette| p.results().iter().map(|r| p.items()[r.index].group).collect::<Vec<_>>();
+    let (last, action) = (Group::LastUsed, Group::Actions);
+    assert_eq!(groups(&p), [last, last, last, action, action]);
+    assert!(p.headings());
+
+    p.set_query("zoom");
+    assert_eq!(keys(&p), ["Zoom out", "Zoom in", "wt:w_1"], "each among its kind");
+    p.set_query("tab");
+    assert_eq!(keys(&p), ["Rename tab…", "Close tab"]);
+    p.set_query("");
+    assert_eq!(keys(&p)[..3], ["wt:w_1", "Rename tab…", "Zoom out"]);
+
+    let unused = Palette::open(Mode::Commands, items(&["a", "b"])).last_used(&[]);
+    assert!(!unused.headings(), "no heading over nothing");
+}

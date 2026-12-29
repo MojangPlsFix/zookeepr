@@ -102,16 +102,20 @@ const AFTER: &[ActionDef] = &[
         },
         Ctx::List,
     ),
+    def("worktree.copy_path", "Copy path of worktree", Ctx::List),
+    def("worktree.copy_branch", "Copy branch of worktree", Ctx::List),
     def("project.add", "Add project…", Ctx::Palette),
     def("project.rename", "Edit project…", Ctx::List),
     def("project.remove", "Remove project…", Ctx::List),
+    def("project.undo_remove", "Undo last removal", Ctx::Global),
     def("group.create", "New group…", Ctx::List),
     def("group.rename", "Edit group…", Ctx::List),
     def("group.remove", "Remove group", Ctx::List),
     def("session.goto", "Search everything…", Ctx::Palette),
-    def("agent.next_blocked", "Next blocked agent", Ctx::Global),
+    def("agent.next_blocked", "Next agent that needs you", Ctx::Global),
     def("agent.mark_unread", "Mark as unread", Ctx::List),
     def("agent.restart", "Restart agent", Ctx::Terminal),
+    def("agents.mark_read", crate::ui::agents::MARK_READ, Ctx::Global),
     def("panel.search", "Filter projects", Ctx::Global),
     def("sidebar.focus", "Focus projects", Ctx::Global),
     def("agents.focus", "Focus agents", Ctx::Global),
@@ -162,6 +166,7 @@ const AFTER: &[ActionDef] = &[
     def("edit.copy", "Copy", Ctx::Terminal),
     def("edit.paste", "Paste", Ctx::Terminal),
     def("edit.find", "Find in terminal", Ctx::Terminal),
+    def("terminal.clear", "Clear terminal and history", Ctx::Terminal),
     def("scroll.page_up", "Scroll page up", Ctx::Terminal),
     def("scroll.page_down", "Scroll page down", Ctx::Terminal),
     def("scroll.top", "Scroll to top", Ctx::Terminal),
@@ -171,6 +176,7 @@ const AFTER: &[ActionDef] = &[
     def("zoom.in", "Zoom in", Ctx::Global),
     def("zoom.out", "Zoom out", Ctx::Global),
     def("zoom.reset", "Reset zoom", Ctx::Global),
+    def("window.full_screen", "Enter full screen", Ctx::Global),
     def("server.add", "Add server…", Ctx::Global),
     def("distro.add", "Add WSL distro…", Ctx::Global),
     def("env.edit", "Edit environment…", Ctx::Global),
@@ -208,7 +214,7 @@ fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
 }
 
 /// What a switch does now and what it does once it is chosen, by its action: a menu and the palette name the first.
-const SWITCHES: [(&str, &str, &str); 9] = [
+const SWITCHES: [(&str, &str, &str); 10] = [
     ("sidebar.toggle", "Show panel", "Hide panel"),
     ("files.toggle", "Show files and changes", "Hide files and changes"),
     (
@@ -222,6 +228,7 @@ const SWITCHES: [(&str, &str, &str); 9] = [
     ("change.fold", "Fold file", "Unfold file"),
     ("tab.pin", "Pin tab", "Unpin tab"),
     ("comment.done", "Mark comment done", "Mark comment not done"),
+    ("window.full_screen", "Enter full screen", "Leave full screen"),
 ];
 
 /// Names each switch among `items` by what choosing it does; `on` says how it stands. The other name finds it too.

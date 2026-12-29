@@ -24,6 +24,8 @@
 # Programs may put text on the clipboard (OSC 52), at most 1 MiB; they can never read it. A program can so replace
 # what you copied.
 #clipboard_write = true
+# Text is copied as soon as the mouse has selected it.
+#copy_on_select = false
 # Closed tabs that can be opened again: how many (0 for none), and for how many days.
 #closed_tabs = 20
 #closed_tab_days = 7

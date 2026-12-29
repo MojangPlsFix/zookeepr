@@ -28,6 +28,7 @@ use zookeepr_proto::msg::{TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW};
 use zookeepr_proto::notify::{Attention, CommandEnded, Notify};
 use zookeepr_proto::picture::{PictureKey, PicturePart};
 use zookeepr_proto::setup::SetupStatus;
+use zookeepr_proto::terminal::LocatedFile;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
@@ -38,8 +39,9 @@ use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::files::ask::Ask;
 use crate::vm::harness_versions::HarnessVersions;
+use crate::vm::notice::Notice;
 use crate::vm::palette::Answer;
-use crate::vm::remove::{Notice, RemoveWorktree};
+use crate::vm::remove::RemoveWorktree;
 use crate::vm::server::Destination;
 use crate::vm::server_state::Linger;
 use crate::vm::setup::SetupCall;
@@ -177,8 +179,13 @@ enum Pending {
     },
     /// `worktree.remove` (a long operation).
     WorktreeRemove(RemoveWorktree),
-    /// `project.remove` of project `name`.
+    /// `project.remove` of project `id`, called `name`.
     ProjectRemove {
+        id: String,
+        name: String,
+    },
+    /// `project.undo_remove` of what was called `name`.
+    UndoRemove {
         name: String,
     },
     /// `terminal.list` read before hiding or deleting a worktree (an unconfirmed `HideWorktree` or
@@ -212,6 +219,11 @@ enum Pending {
     /// `terminal.picture` for a part of picture `key`, answered as [`Update::Picture`].
     Picture {
         key: PictureKey,
+    },
+    /// `terminal.locate` of `names` for `terminal`, answered as [`Update::Located`].
+    Locate {
+        terminal: String,
+        names: Vec<String>,
     },
     /// The list of kept errors (`errors.list`), answered as [`Update::Errors`].
     Errors,
@@ -344,6 +356,15 @@ pub enum Update {
         name: String,
         message: String,
     },
+    /// Project or worktree `id` is off the list, and the core can put it back.
+    OffList {
+        id: String,
+        name: String,
+    },
+    UndoFailed {
+        name: String,
+        message: String,
+    },
     /// The terminals were read again before hiding or deleting a worktree (the removal `Action`): their
     /// `foreground` and status are current.
     RemovalChecked(Action),
@@ -379,6 +400,12 @@ pub enum Update {
     Picture {
         key: PictureKey,
         part: Option<PicturePart>,
+    },
+    /// The file that one of `names`, which `terminal` shows, stands for; without one also where the core did not say.
+    Located {
+        terminal: String,
+        names: Vec<String>,
+        file: Option<LocatedFile>,
     },
     /// The comments on the changes of a worktree are others now.
     Comments(String),

@@ -8,9 +8,9 @@ use super::servers::{SERVER_ADD, why};
 use crate::ui::press::released;
 use crate::ui::window::AppConfig;
 use crate::vm::distro_add::{self, Offer};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::palette::Mode;
 use crate::vm::rail::{RailAction, wsl_env_id};
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::server_remove::After;
 use crate::vm::wsl_id;
 

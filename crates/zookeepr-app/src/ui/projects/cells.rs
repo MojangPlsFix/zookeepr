@@ -1,8 +1,14 @@
-//! The tree row cells (M2.U1, M3.U3): the lead slot, names with their filter match, folder and worktree cells and a
-//! collapsed project's blocked count. Split from `projects.rs` (file size).
+//! The tree row cells (M2.U1, M3.U3): the lead slot, names with their filter match, folder and worktree cells and what
+//! waits in a folded project or group. Split from `projects.rs` (file size).
+
+use gpui::App;
 
 use super::*;
+use crate::ui::files::{ahead_behind, counts, look};
 use crate::ui::picture::picture;
+use crate::vm::rail::done_text;
+use crate::vm::status::Inside;
+use crate::vm::tabs::TabStatus;
 
 /// The lead slot: `metrics.tree.lead` square with `lead_margin` after it; a chevron, or (M3) a status glyph.
 fn lead(key: &str, content: Option<AnyElement>) -> impl IntoElement {
@@ -89,21 +95,36 @@ pub(super) fn folder_cells(key: &str, folder: &Folder, row: &Row, marks: &Marks)
     ]
 }
 
-/// A collapsed project's blocked agents (AC-TREE-21): right-aligned, `type.roles.section_count` metrics in
-/// `status.blocked.color`, no plate.
-pub(super) fn project_count(key: &str, count: String, zoom: ZoomStep) -> AnyElement {
-    ui_id(
+/// What waits in a folded project or group, right-aligned: its blocked agents as a number in `status.blocked.color`
+/// without a plate (AC-TREE-21), then the done glyph where a result was not looked at yet (AC-TREE-25).
+pub(super) fn waits_inside(key: &str, inside: Inside, zoom: ZoomStep, cx: &App) -> Option<AnyElement> {
+    let blocked = (inside.blocked > 0).then(|| {
+        ui_id(
+            div()
+                .font(ui_font(COUNT_WEIGHT))
+                .text_size(px(zoom.scaled(HEADER_SIZE)))
+                .text_color(theme::BLOCKED.color)
+                .child(inside.blocked.to_string()),
+            format!("panel.tree.row.count:{key}"),
+        )
+    });
+    let done = done_text(inside.done).map(|tip| {
+        let id = format!("panel.tree.row.done:{key}");
+        let glyph = status::glyph(TabStatus::Done, SharedString::from(id.clone()), cx);
+        ui_id(glyph.tooltip(move |_, cx| tooltip(&tip, cx)), id)
+    });
+    (blocked.is_some() || done.is_some()).then(|| {
         div()
             .ml_auto()
             .pl(px(COUNTERS_PADDING))
             .flex_none()
-            .font(ui_font(COUNT_WEIGHT))
-            .text_size(px(zoom.scaled(HEADER_SIZE)))
-            .text_color(theme::BLOCKED.color)
-            .child(count),
-        format!("panel.tree.row.count:{key}"),
-    )
-    .into_any_element()
+            .flex()
+            .items_center()
+            .gap(px(LEAD_MARGIN))
+            .children(blocked)
+            .children(done)
+            .into_any_element()
+    })
 }
 
 /// `text`, a worktree's branch, dim beside its name: `type.roles.branch`, muted; it gives way before the name does and
@@ -121,13 +142,56 @@ pub(crate) fn dim_branch(text: impl IntoElement, zoom: ZoomStep) -> gpui::Div {
         .child(text)
 }
 
+/// The width of `text` in `font` at `size`.
+fn text_width(text: &str, font: gpui::Font, size: f32, window: &Window) -> f32 {
+    let run = gpui::TextRun {
+        len: text.len(),
+        font,
+        color: theme::FG.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().layout_line(text, px(size), &[run], None);
+    f32::from(line.width)
+}
+
+/// `+214 −31`: the lines that changed in a worktree, as the strip shows them, and what stands beside them, where both leave
+/// its whole name in the `room` its cells have (AC-TREE-28); the branch gives way to them.
+fn changed_lines(worktree: &WorktreeRow, room: f32, zoom: ZoomStep, window: &Window) -> Option<gpui::Div> {
+    let lines = worktree.lines?;
+    let beside = Some(worktree.beside_lines()).filter(|text| !text.is_empty());
+    let small = |text: &str| text_width(text, tabular_font(400), zoom.scaled(look::SMALL_TEXT), window);
+    let side = |sign: &str, n: u32| if n > 0 { small(&format!("{sign}{n}")) } else { 0.0 };
+    let both = lines.added > 0 && lines.removed > 0;
+    let taken = text_width(&worktree.name, ui_font(ROW_WEIGHT), zoom.scaled(ROW_TEXT_SIZE), window)
+        + COUNTERS_PADDING
+        + side("+", lines.added)
+        + side("−", lines.removed)
+        + if both { look::LEAD_GAP } else { 0.0 }
+        + beside.map_or(0.0, |text| {
+            look::LEAD_GAP + text_width(text, mono_font(false), zoom.scaled(MONO_SIZE), window)
+        });
+    (taken.ceil() <= room).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(look::LEAD_GAP))
+            .children(counts(lines, zoom))
+            .children(beside.map(|text| ahead_behind(text.to_owned())))
+    })
+}
+
 /// glyph slot · name · branch · counters (AC-TREE-04, AC-TREE-05): a worktree without an agent leaves its slot
-/// empty (D27); the branch shows only where the name does not say it; the counters only when non-zero, right-aligned.
+/// empty (D27); the branch shows only where the name does not say it; the counters only when non-zero, right-aligned, with
+/// the changed lines in place of the `*` where the `room` for the cells after the slot allows it.
 pub(super) fn worktree_cells(
     key: &str,
     worktree: &WorktreeRow,
     glyph: Option<AnyElement>,
     marks: &Marks,
+    room: f32,
+    window: &Window,
     zoom: ZoomStep,
 ) -> Vec<AnyElement> {
     let mono = |d: gpui::Div| {
@@ -143,12 +207,14 @@ pub(super) fn worktree_cells(
         .into_any_element()
     });
     let counters = (!worktree.counters.is_empty()).then(|| {
+        let counters = changed_lines(worktree, room, zoom, window)
+            .unwrap_or_else(|| div().child(ahead_behind(worktree.counters.clone())));
         ui_id(
             mono(div())
                 .ml_auto()
                 .pl(px(COUNTERS_PADDING))
                 .flex_none()
-                .child(worktree.counters.clone()),
+                .child(counters),
             format!("panel.tree.row.git:{key}"),
         )
         .into_any_element()

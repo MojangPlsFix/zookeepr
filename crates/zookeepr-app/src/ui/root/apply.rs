@@ -47,6 +47,7 @@ impl RootView {
                     s.mirrors.picture(env, key, part.as_ref(), cx);
                 }
             }
+            Update::Located { terminal, names, file } => self.located(&terminal, names, file, cx),
             Update::Comments(worktree) => self.comments_changed(env, &worktree, cx),
             // The sidebar asks with a window; it asks again when one is shown.
             Update::Files { ask, result } => self.files_answered(env, ask, result, cx),
@@ -90,6 +91,8 @@ impl RootView {
             | Update::WorktreeRemoved { .. }
             | Update::WorktreeRemoveFailed { .. }
             | Update::ProjectRemoveFailed { .. }
+            | Update::OffList { .. }
+            | Update::UndoFailed { .. }
             | Update::RemovalChecked(_)
             | Update::WorktreeShown(_)
             | Update::WorktreeHideFailed { .. }) => self.flow_update(env, update, window, cx),

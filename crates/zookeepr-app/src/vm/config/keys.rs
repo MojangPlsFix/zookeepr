@@ -78,7 +78,7 @@ const LINE_HEIGHT: (f64, f64) = (0.8, 2.0);
 const _: () = assert!(LINE_HEIGHT.0 as f32 == LINE_HEIGHT_MIN && LINE_HEIGHT.1 as f32 == LINE_HEIGHT_MAX);
 
 /// Every key, in file order.
-pub const SETTINGS: [Setting; 38] = [
+pub const SETTINGS: [Setting; 39] = [
     setting("app.start_at_login", Kind::Switch),
     setting("app.check_updates", Kind::Switch),
     setting("terminal.font_size", Kind::Whole { min: 6, max: 96 }),
@@ -98,6 +98,7 @@ pub const SETTINGS: [Setting; 38] = [
     ),
     setting("terminal.scrollback_max_bytes", Kind::Whole { min: 0, max: 4 << 30 }),
     setting("terminal.clipboard_write", Kind::Switch),
+    setting("terminal.copy_on_select", Kind::Switch),
     setting("terminal.closed_tabs", Kind::Whole { min: 0, max: 100 }),
     setting("terminal.closed_tab_days", Kind::Whole { min: 1, max: 365 }),
     setting("shell.windows", Kind::Shell),

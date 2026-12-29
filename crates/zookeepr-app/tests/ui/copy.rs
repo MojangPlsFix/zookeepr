@@ -51,6 +51,7 @@ fn chord(word: &str) -> bool {
     ["Ctrl+", "Shift+", "Alt+", "Super+"]
         .iter()
         .any(|m| word.starts_with(m))
+        || word == "F11"
 }
 
 /// A data token rather than copy: one lowercase word built like a name (`md-language_rust`, `e7a8`,

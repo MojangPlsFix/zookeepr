@@ -324,7 +324,7 @@ impl RootView {
     }
 
     /// The environment of the current worktree and the whole path of `relative` in it.
-    fn whole_path(&self, relative: &str, cx: &gpui::App) -> Option<(String, String)> {
+    pub(super) fn whole_path(&self, relative: &str, cx: &gpui::App) -> Option<(String, String)> {
         let place = self.files.hub.read(cx).place()?;
         let tree = self.projects.read(cx).tree();
         let worktree = tree
@@ -395,6 +395,7 @@ impl RootView {
             SEEN => of.as_ref().is_some_and(|of| files.changes.is_seen(of)),
             FOLD => of.as_ref().is_some_and(|of| files.changes.is_folded(of)),
             super::SIDEBAR_TOGGLE => self.panel_shown(),
+            super::FULL_SCREEN => self.full_screen,
             super::tab_menu::TAB_PIN => self.pin_target(cx).is_some_and(|target| target.pinned),
             TOGGLE => self.files_open(cx),
             page::SPLIT => self.ui.files.split,
@@ -443,9 +444,11 @@ impl RootView {
             let mut item = PaletteItem::new(format!("{BASE_ROW}{name}"), crate::ui::files::plain(name).to_string())
                 .group(Group::Choices);
             let behind = bases.behind.as_ref().filter(|behind| behind.branch == *name);
-            item.end = (*files.against() == Against::Branch(name.clone())).then(|| "Compared now".into());
-            let told = behind.map(|behind| old_branch::told(behind.count, &crate::ui::files::plain(&behind.of)).into());
-            item.end = item.end.or(told);
+            if *files.against() == Against::Branch(name.clone()) {
+                item = item.end("Compared now");
+            } else if let Some(behind) = behind {
+                item = item.counted_end(old_branch::told(behind.count, &crate::ui::files::plain(&behind.of)));
+            }
             item
         };
         let others = bases.branches.iter().filter(|name| Some(*name) != bases.usual.as_ref());

@@ -372,6 +372,9 @@ impl Workspace {
         } else {
             Vec::new()
         };
+        if hidden {
+            self.keep_worktree(&path, &terminals_closed);
+        }
         self.terminals.retain(|t| !terminals_closed.contains(&t.id));
         let project = &self.projects[p];
         Ok(SyncOutcome {

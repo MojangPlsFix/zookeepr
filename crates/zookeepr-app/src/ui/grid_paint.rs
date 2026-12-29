@@ -20,13 +20,14 @@ use gpui::{
 };
 use zookeepr_vt::{
     Rgb,
-    render::{Attrs, Cell, Frame, Picture, Underline},
+    render::{Cell, Frame, Picture, Underline},
 };
 
 use crate::{
     ui::{fonts, pictures::Drawn, sprites, theme},
     vm::{
-        grid_ops::{self, CursorStyle, Over, PaintedRow, RowOp, Scrollback},
+        grid_ops::{self, CursorStyle, Over, PaintedRow, RowOp, Scrollback, Style},
+        scrollbar,
         terminal_input::{self, RunPiece, Span},
     },
 };
@@ -55,11 +56,20 @@ pub struct GridMetrics {
 }
 
 /// What the grid shows beyond the frame: focus (a hollow cursor when unfocused) and the scrollback position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GridView {
     pub focused: bool,
     /// `None` when the terminal has no scrollback to report.
     pub scroll: Option<Scrollback>,
+    /// The pointer is on the thumb's lane, or drags the thumb: it shows, wherever the viewport stands.
+    pub held: bool,
+    /// How much of the first row is above the grid's edge; the frame has one row more then.
+    pub cut: Pixels,
+}
+
+/// The thumb of a grid of `rows` rows: how high its lane is and how short it may be, for [`grid_ops::lane_thumb`].
+pub fn thumb_lane(m: &GridMetrics, rows: u16) -> (f32, f32) {
+    (f32::from(m.cell.height) * f32::from(rows), f32::from(m.cell.height))
 }
 
 /// One painted piece of a row: a [`RowOp`] with its colours resolved and its text shaped.
@@ -198,17 +208,17 @@ fn icon(x: usize, c: char, cells: usize, color: Hsla, m: &GridMetrics, window: &
     })
 }
 
-/// Grapheme `text` (`italic` or not), which the terminal font lacks, fitted into `cells` cells from cell `x` (the
+/// Grapheme `text` in `style`, which the terminal font lacks, fitted into `cells` cells from cell `x` (the
 /// VT's width, not the fallback glyph's advance): shrunk by [`terminal_input::fallback_shrink`], centred across
 /// the cells, its baseline on the cell's. GPUI paints a colour glyph in its own colours and any other in `color`, as
 /// Ghostty's colour and grayscale atlases do; a grapheme in text presentation
 /// ([`terminal_input::text_presentation`]) asks for a monochrome symbol font before the system fallback's emoji.
-fn fallback(x: usize, text: &str, cells: usize, italic: bool, color: Hsla, m: &GridMetrics, window: &Window) -> Op {
+fn fallback(x: usize, text: &str, cells: usize, style: Style, color: Hsla, m: &GridMetrics, window: &Window) -> Op {
     let (scale, ts) = (window.scale_factor(), window.text_system());
     let font = if terminal_input::text_presentation(text, cells) {
-        fonts::mono_text_font(italic)
+        fonts::grid_text_font(style)
     } else {
-        fonts::mono_font(italic)
+        fonts::grid_font(style)
     };
     let mut line = shape(text.to_owned(), font.clone(), color, None, m.font_size, window);
     let (ascent, descent) = line.runs.iter().fold((0f32, 0f32), |(a, d), run| {
@@ -240,7 +250,7 @@ fn fallback(x: usize, text: &str, cells: usize, italic: bool, color: Hsla, m: &G
 /// fallback glyph or text; `None` for an empty cell.
 fn cell_op(row: &[Cell], x: usize, color: Hsla, m: &GridMetrics, window: &Window) -> Option<Op> {
     let c = row.get(x).filter(|c| !c.text.is_empty())?;
-    let italic = c.attrs.contains(Attrs::ITALIC);
+    let style = Style::of(c);
     let icon = terminal_input::icon_cells(row, x, sprites::is_sprite)
         .zip(c.text.chars().next())
         .and_then(|(cells, ch)| icon(x, ch, cells, color, m, window));
@@ -252,15 +262,15 @@ fn cell_op(row: &[Cell], x: usize, color: Hsla, m: &GridMetrics, window: &Window
             text: c.text.clone(),
             color,
         }
-    } else if let Some(cells) = terminal_input::fallback_cells(row, x, italic, sprites::is_sprite) {
-        fallback(x, &c.text, cells, italic, color, m, window)
+    } else if let Some(cells) = terminal_input::fallback_cells(row, x, style, sprites::is_sprite) {
+        fallback(x, &c.text, cells, style, color, m, window)
     } else {
         Op::Text {
             x,
             dx: m.glyph_x,
             line: Box::new(shape(
                 c.text.clone(),
-                fonts::mono_font(italic),
+                fonts::grid_font(style),
                 color,
                 None,
                 m.font_size,
@@ -290,10 +300,10 @@ fn build(row: &[Cell], m: &GridMetrics, window: &Window) -> Vec<Op> {
                 mut text,
                 wide,
                 color,
-                italic,
+                style,
             } => {
                 let (force, color) = ((!wide).then_some(m.cell.width), ink(color));
-                for piece in terminal_input::split_run(row, x, &text, italic, sprites::is_sprite) {
+                for piece in terminal_input::split_run(row, x, &text, style, sprites::is_sprite) {
                     let (x, piece_text) = match piece {
                         RunPiece::Icon { x, c, cells } => match icon(x, c, cells, color, m, window) {
                             Some(op) => {
@@ -303,7 +313,7 @@ fn build(row: &[Cell], m: &GridMetrics, window: &Window) -> Vec<Op> {
                             None => (x, c.to_string()),
                         },
                         RunPiece::Fallback { x, range, cells } => {
-                            out.push(fallback(x, &text[range], cells, italic, color, m, window));
+                            out.push(fallback(x, &text[range], cells, style, color, m, window));
                             continue;
                         }
                         RunPiece::Text { x, range } if range.start == 0 && range.end == text.len() => {
@@ -316,7 +326,7 @@ fn build(row: &[Cell], m: &GridMetrics, window: &Window) -> Vec<Op> {
                         dx: m.glyph_x,
                         line: Box::new(shape(
                             piece_text,
-                            fonts::mono_font(italic),
+                            fonts::grid_font(style),
                             color,
                             force,
                             m.font_size,
@@ -411,12 +421,65 @@ impl GridPainter {
         cx: &mut App,
     ) {
         let scale = window.scale_factor();
-        let cell = m.cell;
+        window.paint_quad(fill(snap_box(bounds, scale), hsla(frame.colors.background, false)));
         let origin = grid_origin(bounds, scale);
+        let rows = frame.rows.len() - usize::from(view.cut > px(0.0));
+        let grid = Bounds::from_corners(
+            point(bounds.left(), origin.y),
+            point(bounds.right(), origin.y + m.cell.height * rows as f32),
+        );
+        // Between two rows the first and the last one end at the grid's edges.
+        let shows = (view.cut > px(0.0)).then_some(ContentMask { bounds: grid });
+        window.with_content_mask(shows, |window| {
+            self.paint_rows(
+                origin - point(px(0.0), view.cut),
+                frame,
+                pictures,
+                m,
+                view.focused,
+                window,
+                cx,
+            );
+        });
+        self.paint_thumb(grid, m, rows as u16, view, window);
+    }
+
+    /// The scroll thumb at the right end of `grid`.
+    fn paint_thumb(&self, grid: Bounds<Pixels>, m: &GridMetrics, rows: u16, view: GridView, window: &mut Window) {
+        let (track, min) = thumb_lane(m, rows);
+        // Under the pointer it is the thumb of every other scrollbar while that has the pointer.
+        let (thumb, width, inset, color) = if view.held {
+            let thumb = grid_ops::lane_thumb as fn(_, _, _) -> _;
+            (thumb, scrollbar::THUMB_WIDTH, scrollbar::INSET, theme::MUTED)
+        } else {
+            let thumb = grid_ops::scroll_thumb as fn(_, _, _) -> _;
+            (thumb, SCROLL_THUMB_WIDTH, 0.0, theme::SCROLL_THUMB)
+        };
+        if let Some((top, len)) = view.scroll.and_then(|sb| thumb(sb, track, min)) {
+            let b = Bounds::new(
+                point(grid.right() - px(inset + width), grid.top() + px(top)),
+                size(px(width), px(len)),
+            );
+            window.paint_quad(fill(snap_box(b, window.scale_factor()), color));
+        }
+    }
+
+    /// Everything of `frame` from its first row at `origin` on.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_rows(
+        &mut self,
+        origin: Point<Pixels>,
+        frame: &Frame,
+        pictures: &[Drawn],
+        m: &GridMetrics,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scale = window.scale_factor();
+        let cell = m.cell;
         let at = |x: usize, y: usize| origin + point(cell.width * x as f32, cell.height * y as f32);
         let quad = |b: Bounds<Pixels>| snap_box(b, scale);
-
-        window.paint_quad(fill(quad(bounds), hsla(frame.colors.background, false)));
 
         let with = Some((m.font_size, cell, scale));
         let mut last = std::mem::take(&mut self.painted);
@@ -459,7 +522,7 @@ impl GridPainter {
         }
 
         self.over.cursor =
-            grid_ops::cursor_box(&frame.cursor, &frame.rows, view.focused).map(|cur| (cur, frame.cursor.color));
+            grid_ops::cursor_box(&frame.cursor, &frame.rows, focused).map(|cur| (cur, frame.cursor.color));
         if let Some((cur, color)) = self.over.cursor {
             let p = at(cur.x, cur.y);
             let w = cell.width * cur.cells as f32;
@@ -488,19 +551,6 @@ impl GridPainter {
                     ));
                 }
             }
-        }
-
-        let track = cell.height * frame.rows.len() as f32;
-        if let Some((top, len)) = view
-            .scroll
-            .and_then(|sb| grid_ops::scroll_thumb(sb, f32::from(track), f32::from(cell.height)))
-        {
-            let right = bounds.origin.x + bounds.size.width;
-            let b = Bounds::new(
-                point(right - px(SCROLL_THUMB_WIDTH), origin.y + px(top)),
-                size(px(SCROLL_THUMB_WIDTH), px(len)),
-            );
-            window.paint_quad(fill(quad(b), theme::SCROLL_THUMB));
         }
     }
 }

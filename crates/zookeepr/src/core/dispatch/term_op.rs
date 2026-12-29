@@ -8,8 +8,8 @@ use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
 use zookeepr_proto::picture::TerminalPicture;
 use zookeepr_proto::terminal::{
-    TerminalClose, TerminalPutFile, TerminalPutPart, TerminalScope, TerminalSend, TerminalSendKey, TerminalUpdate,
-    TerminalWait,
+    TerminalClose, TerminalLocate, TerminalPutFile, TerminalPutPart, TerminalScope, TerminalSend, TerminalSendKey,
+    TerminalUpdate, TerminalWait,
 };
 
 /// A decoded `terminal.*` request for the terminal registry. Selectors (`terminal.new --worktree`,
@@ -32,6 +32,8 @@ pub enum TermOp {
     Send(TerminalSend, Option<TerminalId>),
     SendKey(TerminalSendKey, Option<TerminalId>),
     LineEmpty(TerminalTarget),
+    Clear(TerminalTarget),
+    Locate(TerminalLocate),
     Wait(TerminalWait),
     PutFile(TerminalPutFile),
     PutPart(TerminalPutPart),

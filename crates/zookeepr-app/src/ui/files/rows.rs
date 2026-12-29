@@ -5,9 +5,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Pixels, Point, Render, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, FocusHandle, HighlightStyle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::files::ChangeKind;
 use zookeepr_proto::model::LineCount;
@@ -22,6 +22,7 @@ use crate::ui::tabs::{keep_focus, said_tooltip};
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::theme::{self, Color, Hairlines as _, RowState};
 use crate::vm::a11y::{Name, activates};
+use crate::vm::ahead::{Way, counters};
 use crate::vm::files::{changes, tree};
 use crate::vm::metrics::ZoomStep;
 
@@ -92,6 +93,21 @@ pub fn counts(lines: LineCount, zoom: ZoomStep) -> Option<Div> {
     })
 }
 
+/// `text` with the counters of a branch in it coloured: what it is ahead of the other as added lines are, what it is behind
+/// as removed ones, as git's own short status does.
+pub fn ahead_behind(text: impl Into<SharedString>) -> StyledText {
+    let text = text.into();
+    let marks = counters(&text).into_iter().map(|(at, way)| {
+        let color = match way {
+            Way::Ahead => look::PLUS,
+            Way::Behind => look::MINUS,
+        };
+        (at, HighlightStyle::color(color.into()))
+    });
+    let marks: Vec<_> = marks.collect();
+    StyledText::new(text).with_highlights(marks)
+}
+
 /// The chevron of what opens and folds.
 pub fn chevron(open: bool) -> Div {
     let glyph = if open { Icon::ChevronDown } else { Icon::ChevronRight };
@@ -146,11 +162,11 @@ pub struct DraggedFile {
     pub path: String,
 }
 
-/// Its name beside the pointer.
-struct Ghost {
-    name: SharedString,
+/// The name of what is dragged, beside the pointer.
+pub struct Ghost {
+    pub name: SharedString,
     /// Where the row was pressed: GPUI draws this where the row would be.
-    pressed: Point<Pixels>,
+    pub pressed: Point<Pixels>,
 }
 
 impl Render for Ghost {

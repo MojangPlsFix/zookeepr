@@ -21,8 +21,8 @@ use crate::ui::update_card::{CardEvent, UpdateCard};
 use crate::ui::window::{AppConfig, native_launch, state_dir};
 use crate::ui::{about, clock};
 use crate::update_sys;
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::rail::{BUTTON, UpdateButton};
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::settings::VERSION_ROW;
 use crate::vm::update::{
     Action, CHECK_FAILED, CHECKING, COMMAND, Line, NONE, TITLE, Unanswered, Updates, told_development,

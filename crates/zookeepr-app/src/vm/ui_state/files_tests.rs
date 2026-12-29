@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::files::state::seen::Kept;
 
 /// Each worktree has its own open folders again; what is closed or gone leaves nothing in the file.
 #[test]

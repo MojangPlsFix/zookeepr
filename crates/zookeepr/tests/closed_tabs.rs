@@ -1,11 +1,11 @@
 //! A closed tab opened again, against real daemons: the note of a closed tab outlives the core, a shell comes back in
 //! its folder, an agent with its conversation, and a tab whose folder is gone does not come back. Helpers come from
-//! `just e2e-build`.
+//! `just e2e-build`. So do the tabs of a project whose removal is undone.
 #![cfg(feature = "test-hooks")]
 
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
 #[track_caller]
@@ -86,5 +86,31 @@ fn a_closed_tab_is_opened_again_over_a_restart_of_the_core() {
     // As paths: on Windows the core writes a folder with one kind of separator.
     let at = back["cwd"].as_str().map(Path::new);
     assert_eq!((at, back["running"].as_bool()), (Some(Path::new(&cwd)), Some(true)));
+    assert_eq!(closed_ids(&inst), Vec::<String>::new());
+}
+
+/// AC-PROJ-42: a project is off the list with its tab, and the undo brings both back, the shell in the folder it was in.
+#[test]
+fn a_removed_project_comes_back_with_its_tabs() {
+    let inst = Instance::builder().build();
+    inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let cwd = dir.to_string_lossy().into_owned();
+    let tab = id(&ok(&inst, &["terminal", "new", "--cwd", &cwd]));
+    let project = id(&ok(&inst, &["project", "list"])[0]);
+    ok(&inst, &["project", "remove", &project]);
+    assert_eq!(ok(&inst, &["project", "list"]), json!([]));
+    app.ok("project.undo_remove", json!({"id": project}));
+    assert_eq!(id(&ok(&inst, &["project", "list"])[0]), project);
+    let back = ok(&inst, &["terminal", "list"]);
+    let at = back[0]["cwd"].as_str().map(Path::new);
+    assert_eq!(
+        (at, back[0]["running"].as_bool()),
+        (Some(Path::new(&cwd)), Some(true)),
+        "{back}"
+    );
+    assert_ne!(back[0]["id"], tab.as_str(), "a tab of its own");
     assert_eq!(closed_ids(&inst), Vec::<String>::new());
 }

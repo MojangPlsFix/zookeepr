@@ -14,7 +14,8 @@ use crate::notes::{
     CHANGES_EXPLAIN, CHANGES_NOTE_ADD, CHANGES_NOTE_EDIT, CHANGES_NOTE_MARK, CHANGES_NOTE_REMOVE, CHANGES_NOTES,
     CHANGES_SEND_NOTES,
 };
-use crate::terminal::TERMINAL_LINE_EMPTY;
+use crate::terminal::{TERMINAL_CLEAR, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE};
+use crate::workspace::PROJECT_UNDO_REMOVE;
 
 /// The feature of the frame kind `WHEEL`: an older core ends the connection at one.
 pub const WHEEL: &str = "input.wheel";
@@ -41,9 +42,12 @@ pub const METHODS: &[(&str, &str)] = &[
     (TERMINAL_REOPEN, TERMINAL_CLOSED),
     (TERMINAL_LINE_EMPTY, TERMINAL_LINE_EMPTY),
     (AGENT_RESTART, AGENT_RESTART),
+    (TERMINAL_CLEAR, TERMINAL_CLEAR),
+    (TERMINAL_LOCATE, TERMINAL_LOCATE),
     (PROJECT_CLONE, PROJECT_CLONE),
     (PROJECT_CLONE_PLAN, PROJECT_CLONE),
     (PROJECT_CLONE_CANCEL, PROJECT_CLONE),
+    (PROJECT_UNDO_REMOVE, PROJECT_UNDO_REMOVE),
 ];
 
 /// The feature a core must list before `method` is sent to it.

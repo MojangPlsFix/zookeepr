@@ -13,7 +13,7 @@ use zookeepr_proto::msg::{
     CORE_RESUME_ALL, CoreEvent, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TerminalInfo,
 };
-use zookeepr_proto::terminal::{Detached, TerminalFilePut};
+use zookeepr_proto::terminal::{Detached, Located, TerminalFilePut};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{PROJECT_LIST, WORKTREE_HIDE, WORKTREE_LIST};
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WorktreeCreated, WorktreeRemoved};
@@ -294,7 +294,11 @@ impl EnvConn {
                         code: err.code,
                         message: err.message,
                     }],
-                    Pending::ProjectRemove { name } => vec![Update::ProjectRemoveFailed {
+                    Pending::UndoRemove { name } => vec![Update::UndoFailed {
+                        name,
+                        message: err.message,
+                    }],
+                    Pending::ProjectRemove { name, .. } => vec![Update::ProjectRemoveFailed {
                         name,
                         message: err.message,
                     }],
@@ -310,6 +314,11 @@ impl EnvConn {
                     }
                     Pending::Picture { key } => vec![Update::Picture { key, part: None }],
                     Pending::Files(ask) => vec![files::answered(ask, Err(err))],
+                    Pending::Locate { terminal, names } => vec![Update::Located {
+                        terminal,
+                        names,
+                        file: None,
+                    }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         let mut updates = vec![Update::Usage];
@@ -376,12 +385,16 @@ impl EnvConn {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::RemovalChecked(removal)]
             }
-            Pending::Hide { hidden, .. } => match self.read::<Worktree>(value) {
+            Pending::Hide { hidden, name } => match self.read::<Worktree>(value) {
                 Ok(worktree) => {
                     let id = worktree.id.as_str().to_owned();
                     self.upsert_worktree(worktree);
-                    let shown = (!hidden).then_some(Update::WorktreeShown(id));
-                    [Update::Projects].into_iter().chain(shown).collect()
+                    let told = if hidden {
+                        self.off_list(id, name)
+                    } else {
+                        Some(Update::WorktreeShown(id))
+                    };
+                    [Update::Projects].into_iter().chain(told).collect()
                 }
                 Err(err) => {
                     tracing::error!(%err, "answer to {WORKTREE_HIDE}");
@@ -417,6 +430,11 @@ impl EnvConn {
                 part: serde_json::from_value(value).ok(),
             }],
             Pending::Files(ask) => vec![files::answered(ask, Ok(value))],
+            Pending::Locate { terminal, names } => vec![Update::Located {
+                terminal,
+                names,
+                file: serde_json::from_value::<Located>(value).unwrap_or_default().file,
+            }],
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {
@@ -533,7 +551,8 @@ impl EnvConn {
                 let errors = serde_json::from_value::<ErrorsList>(value).unwrap_or_default().errors;
                 vec![Update::Errors(errors)]
             }
-            Pending::ProjectRemove { .. } | Pending::Close { .. } | Pending::AgentRestart { .. } | Pending::Fire(_) => {
+            Pending::ProjectRemove { id, name } => self.off_list(id, name).into_iter().collect(),
+            Pending::UndoRemove { .. } | Pending::Close { .. } | Pending::AgentRestart { .. } | Pending::Fire(_) => {
                 Vec::new()
             }
         }

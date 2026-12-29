@@ -130,6 +130,22 @@ impl Terminal {
     pub fn is_alt_screen(&self) -> Result<bool, Error> {
         View(self.raw_terminal()).alt_screen()
     }
+
+    /// Whether a program set margins (DECSTBM, DECSLRM).
+    pub(crate) fn has_margins(&self) -> Result<bool, Error> {
+        let view = View(self.raw_terminal());
+        let Some(cell) = view.grid_ref(0, 0) else {
+            return Ok(false);
+        };
+        // The formatter writes the text of the cell, and behind it the margins, when they are not the screen's.
+        let bytes = view.format(&span(cell, cell), GHOSTTY_FORMATTER_EXTRA_SCROLLING_REGION)?;
+        let last = bytes.rsplit(|&b| b == 0x1b).next().unwrap_or_default();
+        let margins = last.strip_prefix(b"[").and_then(<[u8]>::split_last);
+        Ok(bytes.contains(&0x1b)
+            && margins.is_some_and(|(end, numbers)| {
+                matches!(end, b'r' | b's') && numbers.iter().all(|b| b.is_ascii_digit() || *b == b';')
+            }))
+    }
 }
 
 /// The paint of `t` and the number of history rows it includes.

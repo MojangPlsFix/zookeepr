@@ -14,19 +14,20 @@ use zookeepr_proto::msg::{
 use zookeepr_proto::picture::TERMINAL_PICTURE;
 use zookeepr_proto::setup::{SETUP_ANSWER, SETUP_INSTALL, SETUP_REMOVE, SETUP_STATUS};
 use zookeepr_proto::terminal::{
-    TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE,
+    TERMINAL_CLEAR, TERMINAL_DETACHED, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE, TERMINAL_PUT_FILE, TERMINAL_PUT_PART,
+    TERMINAL_UPDATE,
 };
 use zookeepr_proto::update::{AGENT_UPDATE, AGENT_VERSIONS};
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::workspace::{
-    FS_COMPLETE, GROUP_CREATE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME, PROJECT_UPDATE,
-    WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME, WORKTREE_UPDATE,
+    FS_COMPLETE, GROUP_CREATE, GROUP_RENAME, PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, PROJECT_RENAME,
+    PROJECT_UNDO_REMOVE, PROJECT_UPDATE, WORKTREE_HIDE, WORKTREE_LIST, WORKTREE_MOVE, WORKTREE_RENAME, WORKTREE_UPDATE,
 };
 use zookeepr_proto::worktree::{WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE};
 
 use super::harnesses::HarnessCall;
 use super::{Pending, Update};
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::setup::SetupCall;
 
 /// What the user could not do when `method`, whose answer nothing else waits for, fails; `None` for one the app sends
@@ -45,6 +46,7 @@ fn action(method: &str) -> Option<&'static str> {
         AGENT_MARK_UNREAD => "mark the agent as unread",
         AGENT_RESTART => "restart the agent",
         TERMINAL_LINE_EMPTY => "send the message",
+        TERMINAL_CLEAR => "clear the terminal",
         PROJECT_UPDATE => "move the project",
         PROJECT_CLONE_CANCEL => "cancel the clone",
         WORKTREE_UPDATE => "move the worktree",
@@ -94,6 +96,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::WorktreeCreate { .. } => WORKTREE_CREATE,
         Pending::WorktreeRemove(_) => WORKTREE_REMOVE,
         Pending::ProjectRemove { .. } => PROJECT_REMOVE,
+        Pending::UndoRemove { .. } => PROJECT_UNDO_REMOVE,
         Pending::Hide { .. } => WORKTREE_HIDE,
         Pending::CoreStatus | Pending::StopReady => CORE_STATUS,
         Pending::ResumeAll => CORE_RESUME_ALL,
@@ -109,6 +112,7 @@ fn method(pending: &Pending) -> &'static str {
         Pending::PutPart { .. } => TERMINAL_PUT_PART,
         Pending::Picture { .. } => TERMINAL_PICTURE,
         Pending::Files(ask) => ask.method(),
+        Pending::Locate { .. } => TERMINAL_LOCATE,
         Pending::Errors => ERRORS_LIST,
         Pending::Fire(method) => method,
     }
@@ -128,6 +132,7 @@ fn in_background(pending: &Pending) -> bool {
         | Pending::CoreStatus
         | Pending::Harness(HarnessCall::Versions)
         | Pending::Setup(SetupCall::Status | SetupCall::Answer { .. })
+        | Pending::Locate { .. }
         | Pending::Errors => true,
         Pending::Fire(method) => action(method).is_none(),
         _ => false,

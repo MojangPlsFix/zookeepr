@@ -350,6 +350,15 @@ fn terminal(
             let told = terminals.line_empty(&params.id).map(|()| serde_json::json!({}));
             reply(queue, result(request, told))
         }
+        // Off the reader: it may wait for the rest of a sequence.
+        TermOp::Clear(params) => offload((id, request), queue, shared, work, move |shared| {
+            let cleared = shared.terminals.clear(&params.id).map(|()| serde_json::json!({}));
+            result(request, cleared)
+        }),
+        // Off the reader: a disk or a network share may be slow.
+        TermOp::Locate(params) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, shared.terminals.locate(&params))
+        }),
         // Off the reader, as `agent wait`.
         TermOp::Wait(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, term_waits::wait(shared, id, &params))

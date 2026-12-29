@@ -69,6 +69,28 @@ sha256 = "1b3bfa1ed5665a4ce3f9feb68d2d4e40e70bf8b4b7d9a3edd418f321b4e166a0"
 license = "OFL-1.1"
 texts = ["JetBrainsMono-OFL-1.1.txt"]
 
+[[font]]
+file = "JetBrainsMono-Bold.ttf"
+family = "JetBrains Mono"
+version = "2.304 (commit cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9)"
+archive = "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip"
+archive_sha256 = "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf"
+member = "fonts/ttf/JetBrainsMono-Bold.ttf"
+sha256 = "5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb"
+license = "OFL-1.1"
+texts = ["JetBrainsMono-OFL-1.1.txt"]
+
+[[font]]
+file = "JetBrainsMono-BoldItalic.ttf"
+family = "JetBrains Mono"
+version = "2.304 (commit cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9)"
+archive = "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip"
+archive_sha256 = "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf"
+member = "fonts/ttf/JetBrainsMono-BoldItalic.ttf"
+sha256 = "4039d5ce0ed225bf9c8b2c8c6436290ae2f356b7e90d70fa666227238324aa3b"
+license = "OFL-1.1"
+texts = ["JetBrainsMono-OFL-1.1.txt"]
+
 # Symbols Nerd Font Mono: an aggregate of icon sets, each under its own licence (licenses/symbols-nerd-font/NOTICE.md).
 # Cleared for bundling unmodified (M0.B9); residual risks 2, 3 and 5 of docs/spikes/fonts.md are accepted and revisited by M5.B3.
 [[font]]

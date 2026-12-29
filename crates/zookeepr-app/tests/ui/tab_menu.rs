@@ -1,7 +1,10 @@
 //! A tab's menu and its pin through the root against a real core of its own (AC-TABS-34, AC-PANEL-59): from the strip, from
 //! the row in the panel and from the palette, by pointer and by key.
 
-use crate::conn::{App, Home};
+use crate::{
+    conn::{App, Home},
+    panel_pinned::focus_row,
+};
 
 /// The rows of the open palette: id and title.
 fn menu(app: &mut App) -> Vec<(String, String)> {
@@ -34,8 +37,8 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
     app.new_tab_and_run("echo two", "two");
     let ids = app.read(|r, cx| r.tab_ids(cx));
     let (first, second) = (ids[0].clone(), ids[1].clone());
-    let row = |id: &str| format!("panel.agents.row:{id}");
-    assert!(!has(&mut app, "panel.agents"), "plain terminals are no agents");
+    let row = |id: &str| format!("panel.pinned.row:{id}");
+    assert!(!has(&mut app, "panel.pinned"), "nothing is pinned");
 
     // The tab that is not in front.
     app.driver.right_click(&format!("tabs.tab:{first}"));
@@ -51,10 +54,11 @@ fn ac_tabs_34_a_tab_is_pinned_from_its_menu_and_named_there() {
     app.driver.right_click(&row(&first));
     assert_eq!(titles(&mut app).last().map(String::as_str), Some("Unpin tab"));
     app.driver.keys("escape");
-    app.driver.keys("ctrl-shift-a").keys("shift-f10");
+    focus_row(&mut app, &row(&first));
+    app.driver.keys("shift-f10");
     assert_eq!(titles(&mut app).last().map(String::as_str), Some("Unpin tab"));
     choose(&mut app, "tab.pin");
-    app.wait("the row to go", |a| !has(a, &row(&first)));
+    app.wait("the section to go", |a| !has(a, "panel.pinned"));
 
     // The palette is about the tab in front.
     app.driver.keys("ctrl-shift-p").type_text("pin tab");

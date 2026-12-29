@@ -554,6 +554,12 @@ impl Terminal {
     /// Scrolls the viewport. It never leaves the scrollable area, and the alternate screen has no scrollback to
     /// scroll into.
     pub fn scroll_viewport(&mut self, scroll: Scroll) -> Result<(), Error> {
+        self.changed();
+        self.move_viewport(scroll)
+    }
+
+    /// [`Terminal::scroll_viewport`] without word to a search, which reads what the viewport shows.
+    pub(crate) fn move_viewport(&mut self, scroll: Scroll) -> Result<(), Error> {
         let zero = GhosttyTerminalScrollViewportValue { _padding: [0; 2] };
         let (tag, value) = match scroll {
             Scroll::Top => (
@@ -577,7 +583,6 @@ impl Terminal {
                 GhosttyTerminalScrollViewportValue { delta_prompt },
             ),
         };
-        self.changed();
         // SAFETY: the terminal is live; the union field set matches `tag`.
         check("ghostty_terminal_scroll_viewport", unsafe {
             ghostty_terminal_scroll_viewport(self.raw_terminal(), GhosttyTerminalScrollViewport { tag, value })

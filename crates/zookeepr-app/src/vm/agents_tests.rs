@@ -4,6 +4,9 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::*;
 
+#[path = "agents_rest_tests.rs"]
+mod rest;
+
 const MIN: u64 = 60_000;
 /// 2026-12-13T14:32:00Z, the fixtures' clock.
 pub(crate) const NOW: u64 = 1_797_172_320_000;
@@ -461,45 +464,6 @@ fn ac_panel_26_idle_agents_fold() {
     assert_eq!((idle_label(6), more_label(2)), ("+6 idle".to_owned(), "+2".to_owned()));
 }
 
-/// AC-PANEL-59: pins come first in the list's own order, each once; a pinned plain terminal is listed, by its title, and a
-/// pinned idle agent does not fold. Attention takes no notice of a pin, and a new one is drawn.
-#[test]
-fn ac_panel_59_pins_come_first_and_never_fold() {
-    let listed = |pins: &[&str]| {
-        let mut lists = Env {
-            terminals: vec![
-                tab(UB, "t_1", "/src/zookeepr", "a", Some("pi"), Some(("working", 3, ""))),
-                tab(UB, "t_2", "/src/zookeepr", "b", Some("pi"), Some(("idle", 3, ""))),
-                tab(UB, "t_3", "/src/zookeepr", "npm run dev", None, None),
-                tab(UB, "t_4", "/src/zookeepr", "d", Some("pi"), Some(("idle", 3, ""))),
-                tab(UB, "t_5", "/src/zookeepr", "e", Some("pi"), Some(("blocked", 3, ""))),
-            ],
-            ..ubuntu()
-        };
-        for t in &mut lists.terminals {
-            t.pinned = pins.contains(&t.id.as_str());
-        }
-        sessions(&[lists.lists()])
-    };
-    let tabs = |list: Vec<&Session>| list.iter().map(|s| s.tab.clone()).collect::<Vec<_>>();
-    let none = listed(&[]);
-    assert_eq!(tabs(agents(&none)), ["t_1", "t_2", "t_4", "t_5"]);
-    let all = listed(&["t_5", "t_4", "t_3"]);
-    let shown = agents(&all);
-    assert_eq!(tabs(shown.clone()), ["t_3", "t_4", "t_5", "t_1", "t_2"]);
-    let rows = [0, 1, 2, 3].map(AgentRow::Agent);
-    assert_eq!(agent_rows(&shown, true), [&rows[..], &[AgentRow::Idle(1)]].concat());
-    assert_eq!(folded_count(&shown), 5);
-    assert_eq!(tabs(attention(&all)), tabs(attention(&none)));
-    assert_eq!(shown[0].row_label(), ("npm run dev", Some("zookeepr")));
-    assert_eq!(shown[0].agent_tooltip(), "npm run dev · zookeepr · Pinned");
-    assert_eq!(shown[3].agent_tooltip(), "Pi · zookeepr");
-    assert!(
-        !drawn_alike((&none, NOW), (&listed(&["t_1"]), NOW)),
-        "a pin alone is drawn"
-    );
-}
-
 /// The keyboard cursor walks the rendered rows: past the cap the folded idle agents are skipped and `+n idle` is a
 /// stop of its own, so the first row is the first agent shown, Down reaches the fold and stops there, Up goes back.
 #[test]
@@ -564,10 +528,10 @@ fn last_part_of_paths() {
     assert_eq!(last_part(""), "");
 }
 
-/// M3.U7: `agent.next_blocked` cycles the blocked agents (an unseen error counts) oldest first across the
-/// environments, wrapping, whatever the list's order; it skips every other state and stale environments.
+/// AC-KEY-18: `agent.next_blocked` cycles who asks (an unseen error counts), oldest first across the environments, then
+/// what finished, wrapping, whatever the list's order; it skips every other state and stale environments.
 #[test]
-fn next_blocked_cycles_oldest_first() {
+fn next_waiting_cycles_as_attention_lists() {
     let mut ub = ubuntu();
     let blocked_at = |id: &str, ago, state| tab(UB, id, "/src/zookeepr", id, Some("claude"), Some((state, ago, "")));
     ub.terminals.extend([
@@ -576,16 +540,16 @@ fn next_blocked_cycles_oldest_first() {
         blocked_at("t_done", 40, "done"),
     ]);
     let all = sessions(&[ub.lists()]);
-    let tab_of = |current: Option<(&str, &str)>| next_blocked(&all, current).map(|s| s.tab.as_str());
-    // Oldest first: t_old (30 min), t_err (20), t_plan (2).
+    let tab_of = |current: Option<(&str, &str)>| next_waiting(&all, current).map(|s| s.tab.as_str());
+    // Who asks, oldest first: t_old (30 min), t_err (20), t_plan (2); then what finished: t_done (40).
     assert_eq!(tab_of(None), Some("t_old"));
     assert_eq!(tab_of(Some((UB, "t_old"))), Some("t_err"));
     assert_eq!(tab_of(Some((UB, "t_err"))), Some("t_plan"));
-    assert_eq!(tab_of(Some((UB, "t_plan"))), Some("t_old"), "wrapping");
+    assert_eq!(tab_of(Some((UB, "t_plan"))), Some("t_done"), "finished ones too");
     assert_eq!(
         tab_of(Some((UB, "t_zsh"))),
         Some("t_old"),
-        "from a tab that is not blocked"
+        "from a tab that waits for nothing"
     );
     assert_eq!(
         tab_of(Some(("wsl:Other", "t_old"))),
@@ -596,12 +560,30 @@ fn next_blocked_cycles_oldest_first() {
     let two = [ub.lists(), arch.lists()];
     let both = sessions(&two);
     assert!(
-        next_blocked(&both, None).is_some_and(|s| s.env == UB),
+        next_waiting(&both, None).is_some_and(|s| s.env == UB),
         "the stale environment's agents never count"
     );
     ub.stale = true;
-    assert_eq!(next_blocked(&sessions(&[ub.lists()]), None), None);
-    assert_eq!(next_blocked(&[], None), None);
+    assert_eq!(next_waiting(&sessions(&[ub.lists()]), None), None);
+    assert_eq!(next_waiting(&[], None), None);
+}
+
+/// AC-PANEL-61: what is marked as read is every result nobody looked at, a failed one too, and no question.
+#[test]
+fn unread_is_every_result_and_no_question() {
+    let mut ub = ubuntu();
+    let at = |id: &str, state| tab(UB, id, "/src/zookeepr", id, Some("claude"), Some((state, 5, "")));
+    ub.terminals = vec![
+        at("t_done", "done"),
+        at("t_asks", "blocked"),
+        at("t_err", "error"),
+        at("t_idle", "idle"),
+        at("t_works", "working"),
+    ];
+    let tabs = |all: &[Session]| unread(all).iter().map(|s| s.tab.clone()).collect::<Vec<_>>();
+    assert_eq!(tabs(&sessions(&[ub.lists()])), ["t_done", "t_err"]);
+    ub.stale = true;
+    assert_eq!(tabs(&sessions(&[ub.lists()])), [""; 0], "old news");
 }
 
 /// AC-STAT-14: for one terminal, after every status event the tab glyph, the tree glyph (and the collapsed project's
@@ -638,8 +620,8 @@ fn ac_stat_14_every_surface_agrees_after_each_status_event() {
         let tree = TreeStatus::new(&env.worktrees, [(WT, on_tab, Some("msg"))]);
         assert_eq!(tree.glyph("w_login"), on_tab, "event {n} ({state}): the tree glyph");
         assert_eq!(
-            tree.project_count("p_zk"),
-            (blocked > 0).then(|| blocked.to_string()),
+            tree.inside("p_zk").blocked,
+            blocked,
             "event {n} ({state}): the collapsed project's count"
         );
         let all = sessions(&[env.lists()]);
@@ -805,6 +787,6 @@ fn a_server_is_not_first_by_claiming_an_old_time() {
     let all = sessions(&[lists(BUILD, NOW - 10 * MIN, &server), lists(UB, 0, &own)]);
     let order: Vec<&str> = attention(&all).iter().map(|s| s.tab.as_str()).collect();
     assert_eq!(order, ["t_before", "t_forever", "t_later", "t_after", "t_since"]);
-    assert_eq!(next_blocked(&all, None).map(|s| s.tab.as_str()), Some("t_before"));
+    assert_eq!(next_waiting(&all, None).map(|s| s.tab.as_str()), Some("t_before"));
     assert_eq!(all[0].age(NOW).as_deref(), Some("3h"));
 }

@@ -1,6 +1,7 @@
 //! `files.list|read|find`: the files of a worktree, read where the core runs. git ([`View`]) says which of them it
 //! ignores and which there are; without git every folder still opens, and [`find`] walks.
 
+pub mod locate;
 pub mod path;
 pub mod rank;
 

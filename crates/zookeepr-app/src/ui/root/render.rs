@@ -184,7 +184,7 @@ impl RootView {
         }
         // So does the page of a file or the changes.
         if self.files_page_shown() {
-            let body = body.child(self.files.page.clone()).children(self.zoom_pill(window, cx));
+            let body = body.child(self.files.page.clone()).children(self.pill(window, cx));
             let body = body.children(self.held_note(s, window, cx));
             return ui_id(term.child(body), "term");
         }
@@ -192,7 +192,7 @@ impl RootView {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
         }
-        .children(self.zoom_pill(window, cx))
+        .children(self.pill(window, cx))
         .children(self.held_note(s, window, cx));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
@@ -408,9 +408,10 @@ impl RootView {
             }
             None => self.project_list(search, cx),
         };
-        // Without projects the panel shows only its empty state (no Attention or Agents).
+        // Without projects the panel shows only its empty state (no Attention or Agents) below what is pinned elsewhere.
         if self.projects.read(cx).tree().count().is_none() {
-            return body;
+            let column = div().w_full().flex_1().min_h_0().flex().flex_col();
+            return column.child(self.lists.pinned.clone()).child(body).into_any_element();
         }
         // The sections never shrink below their minimums: past that the panel scrolls (AC-PANEL-28).
         let filter = self.filter_height(window, cx);
@@ -422,6 +423,7 @@ impl RootView {
                     .min_h(px(filter + layout.min_body))
                     .flex()
                     .flex_col()
+                    .child(self.lists.pinned.clone())
                     .child(body)
                     .child(self.lists.agents.clone()),
             ),
@@ -595,7 +597,7 @@ impl RootView {
                     .w_full()
                     .py(px(TERM_PADDING_Y))
                     .px(px(TERM_PADDING_X))
-                    .children(self.zoom_pill(window, cx)),
+                    .children(self.pill(window, cx)),
                 "term",
             ));
         row = row.child(work).children(closing);
@@ -701,7 +703,7 @@ impl RootView {
             || s.taken().is_some()
             || closing_over
             || !leaving.is_empty()
-            || self.zoom_pill.is_some()
+            || self.pill.is_some()
             || self.usage_popover().is_some()
             || self.update_card().is_some();
         if let Some(view) = s.active.as_deref().and_then(|id| s.mirrors.view(id)) {

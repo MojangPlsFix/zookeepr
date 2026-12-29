@@ -142,7 +142,7 @@ impl RootView {
             }
             return self.start_program(name, window, cx);
         }
-        self.comment_pick(key, cx) || self.file_pick(key, window, cx)
+        self.comment_pick(key, cx) || self.file_pick(key, window, cx) || self.link_pick(key, window, cx)
     }
 
     /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.

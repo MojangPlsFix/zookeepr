@@ -32,6 +32,8 @@ fn launch(sshd: &Sshd) -> Launch {
     ssh.bundle = bin_dir().join("zookeepr");
     ssh.root = ".local/share/zookeepr".to_owned();
     ssh.isolated = false;
+    // The user said yes to setting it up there (AC-SSH-104).
+    ssh.agreed = true;
     launch
 }
 
@@ -183,6 +185,7 @@ fn zookeepr_leaves_with_everything_it_brought_and_nothing_else() {
     let mut again = launch.clone();
     if let Some(Before::Server(ssh)) = again.deploy.as_mut() {
         ssh.known = true;
+        ssh.agreed = false;
     }
     let inbox = Inbox::default();
     let link = Link::spawn(&again, &inbox, 0, 1).must("start the link");

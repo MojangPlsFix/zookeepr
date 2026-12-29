@@ -7,15 +7,18 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::OwnedHandle;
+use std::path::PathBuf;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 use windows_sys::Win32::System::Environment::{
     CreateEnvironmentBlock, DestroyEnvironmentBlock, ExpandEnvironmentStringsForUserW,
 };
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
+use super::super::win_plan;
 use super::{check, owned, raw, wide};
 
 /// The user and system variables as a new logon gets them (`CreateEnvironmentBlock` reads the registry and joins
@@ -88,4 +91,23 @@ fn expand(value: &OsStr, token: &OwnedHandle) -> io::Result<OsString> {
     })?;
     let len = expanded.iter().position(|&unit| unit == 0).unwrap_or(expanded.len());
     Ok(OsString::from_wide(&expanded[..len]))
+}
+
+/// `%SystemRoot%\System32`, from the system rather than the environment.
+pub(super) fn system_dir() -> io::Result<PathBuf> {
+    let mut buf = [0u16; 512];
+    // SAFETY: `buf` is writable for its whole length.
+    let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(PathBuf::from(OsString::from_wide(&buf[..len])))
+}
+
+pub(super) fn env_block(env: &[(OsString, OsString)]) -> io::Result<Vec<u16>> {
+    let pairs: Vec<(Vec<u16>, Vec<u16>)> = env
+        .iter()
+        .map(|(name, value)| (name.encode_wide().collect(), value.encode_wide().collect()))
+        .collect();
+    win_plan::env_block(&pairs)
 }

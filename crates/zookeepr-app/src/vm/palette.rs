@@ -3,7 +3,8 @@
 //! Modes: the command list (actions, then the current environment's worktree jump rows), settings, confirmations,
 //! the search, the new-tab chooser, and one-line text steps (`Add project ›` with `fs.complete` rows,
 //! `Rename tab ›`, `New worktree ›` and its `from ›` ref step). Rows sort by kind first ([`Group`]); a kind's
-//! heading is drawn only when the visible rows mix kinds (AC-PAL-08).
+//! heading is drawn only when the visible rows mix kinds (AC-PAL-08). What was used last in the command list stands on top
+//! of it until something is typed (AC-PAL-28).
 //!
 //! Scoring lives in `score`, row types in `row`, the add-project paths in `text`.
 
@@ -169,6 +170,8 @@ pub struct Palette {
     no_base: Option<String>,
     /// An address in the add steps: what the core said about it.
     clone: clone::Asked,
+    /// How many of the first items were used last, by the kind each has while something is typed ([`Palette::last_used`]).
+    last_used: Vec<Group>,
 }
 
 impl Palette {
@@ -184,9 +187,33 @@ impl Palette {
             pending: None,
             no_base: None,
             clone: clone::Asked::default(),
+            last_used: Vec::new(),
         };
         palette.refresh();
         palette
+    }
+
+    /// The rows with the keys `ids`, the last used one first, stand on top under a heading of their own while nothing is
+    /// typed (AC-PAL-28). With a query each is among its kind again, where it goes first of what matches alike.
+    #[must_use]
+    pub fn last_used(mut self, ids: &[String]) -> Palette {
+        let mut top = Vec::with_capacity(self.items.len());
+        for id in ids {
+            let at = self.items.iter().position(|item| item.id == *id);
+            top.extend(at.map(|at| self.items.remove(at)));
+        }
+        self.last_used = top.iter().map(|item| item.group).collect();
+        top.append(&mut self.items);
+        self.items = top;
+        self.regroup();
+        self.refresh();
+        self
+    }
+
+    fn regroup(&mut self) {
+        for (item, kind) in self.items.iter_mut().zip(&self.last_used) {
+            item.group = if self.query.is_empty() { Group::LastUsed } else { *kind };
+        }
     }
 
     /// A text step holding `text` (a rename starts from the current name).
@@ -311,6 +338,7 @@ impl Palette {
             self.items = items;
         }
         self.retype_clone();
+        self.regroup();
         self.refresh();
     }
 
@@ -334,6 +362,7 @@ impl Palette {
             .find(|i| Some(i.id.as_ref()) == pending.as_deref())
         {
             row.end = Some(Cow::Borrowed(PENDING_END));
+            row.counted = false;
         }
         let selected = self.selected;
         self.refresh();
@@ -346,6 +375,7 @@ impl Palette {
     /// New rows for the current query (path completions as they arrive).
     pub fn set_items(&mut self, items: Vec<PaletteItem>) {
         self.items = items;
+        self.last_used.clear();
         self.refresh();
     }
 

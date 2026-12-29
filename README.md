@@ -275,7 +275,7 @@ What a server can and cannot do to your PC: [Security](docs/security.md#servers-
 
 ## Keyboard
 
-Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are taken by zookeepr. Everything else, including bare `Ctrl+<key>`, `Alt+<key>`, `Esc` and the function keys, goes to the program in the terminal. Letters match the character on the key, so shortcuts work on any layout; `Ctrl+Shift+` with a digit or punctuation key means the key at that place on a US keyboard.
+Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are taken by zookeepr. Everything else, including bare `Ctrl+<key>`, `Alt+<key>`, `Esc` and the function keys but `F11`, goes to the program in the terminal. Letters match the character on the key, so shortcuts work on any layout; `Ctrl+Shift+` with a digit or punctuation key means the key at that place on a US keyboard.
 
 | Keys | Action |
 |---|---|
@@ -286,6 +286,7 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+R` | Open the tab again that you closed last |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (left to right, like a browser) |
 | `Ctrl+Shift+]`, `Ctrl+Shift+[` | Next, previous worktree |
+| `Ctrl+Shift+J` | The next agent that needs you: it asks, or it is done |
 | `Ctrl+Shift+N` | New worktree |
 | `Ctrl+Shift+O` | Search everything: open tabs, projects and worktrees of all environments |
 | `Ctrl+Shift+F` | Find in the terminal, its history included (Enter and the arrow keys step, Esc closes) |
@@ -298,8 +299,9 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` (or `Ctrl+V`) | Copy, paste (there is no right-click copy or paste) |
 | `Ctrl+Shift+PageUp`, `PageDown`, `Home`, `End` | Scroll the terminal by a page, to the top, to the bottom |
 | `Ctrl+=` / `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom the terminal text in, out, back to 100 % (`Ctrl`+wheel too) |
+| `F11` | Full screen, and back |
 
-Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Rename tab…`, `Next blocked agent`, `Previous prompt`, `Next prompt`, `Open config`, `Reload config`, `Manage agents`, `Set up all agents`, `Open logs folder`.
+Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Rename tab…`, `Mark everything as read`, `Copy path of worktree`, `Previous prompt`, `Next prompt`, `Open config`, `Reload config`, `Manage agents`, `Set up all agents`, `Open logs folder`.
 
 ### Changing keys with `[keys]`
 

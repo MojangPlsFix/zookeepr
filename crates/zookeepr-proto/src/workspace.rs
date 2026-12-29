@@ -11,6 +11,9 @@ pub const PROJECT_ADD: &str = "project.add";
 pub const PROJECT_LIST: &str = "project.list";
 /// `project.remove` [`ProjectRemove`] → [`ProjectRemoved`]; forgets only, nothing on disk changes.
 pub const PROJECT_REMOVE: &str = "project.remove";
+/// `project.undo_remove` [`ProjectUndoRemove`] → `{}`: puts back what `project.remove` or `worktree.hide` took off the list a
+/// moment ago, its tabs opened again as closed ones are ([`crate::closed`]).
+pub const PROJECT_UNDO_REMOVE: &str = "project.undo_remove";
 /// `project.update` [`ProjectUpdate`] → `{}`: moves the project in the user order.
 pub const PROJECT_UPDATE: &str = "project.update";
 /// `worktree.list` [`WorktreeList`] → `[Worktree]`, the main checkout first, then the user order.
@@ -37,6 +40,12 @@ pub const GROUP_RENAME: &str = "group.rename";
 pub const GROUP_REMOVE: &str = "group.remove";
 /// `fs.complete` [`FsComplete`] → `[path]`: the folders a typed path may go on to (the add-project step).
 pub const FS_COMPLETE: &str = "fs.complete";
+
+/// `project.undo_remove` params: the id the project or the worktree had.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectUndoRemove {
+    pub id: String,
+}
 
 /// `project.rename` params: `id` is a project id or name. Omitted fields stay as they are; an empty `name` clears
 /// the alias, and `icon`/`color` `"none"` clear those (PLAN §Command table).

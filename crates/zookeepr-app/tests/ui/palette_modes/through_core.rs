@@ -125,6 +125,26 @@ fn every_palette_row_runs() {
     );
 }
 
+/// AC-PAL-28: what was run from the palette stands on top of the next one, the last first, and Enter runs it again.
+#[test]
+fn ac_pal_28_the_palette_starts_with_what_was_used_last() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.driver.keys("ctrl-shift-p");
+    assert!(!app.driver.text_dump().has("Last used"), "nothing was used yet");
+    let first = listed(&mut app)[0].clone();
+    app.driver.type_text("reset panel width").keys("enter ctrl-shift-p");
+    app.driver.type_text("reset panel sections").keys("enter ctrl-shift-p");
+    assert_eq!(
+        listed(&mut app)[..3],
+        ["panel.reset_sections", "panel.reset_width", first.as_str()]
+    );
+    assert!(app.driver.text_dump().has("Last used"));
+    app.driver.keys("down enter ctrl-shift-p");
+    assert_eq!(listed(&mut app)[..2], ["panel.reset_width", "panel.reset_sections"]);
+}
+
 /// AC-STATE-24 against a real core: the add-project step lists the folders `fs.complete` finds.
 #[test]
 fn ac_state_24_add_project_completes_through_the_core() {

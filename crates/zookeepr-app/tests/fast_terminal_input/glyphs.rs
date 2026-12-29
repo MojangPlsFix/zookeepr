@@ -1,6 +1,7 @@
 //! Text runs, icon and fallback glyph cells: how the terminal view splits runs and fits glyphs into cells.
 
 use super::*;
+use zookeepr_app::vm::grid_ops::Style;
 
 fn cell(text: &str) -> Cell {
     Cell {
@@ -48,13 +49,13 @@ fn icon_cells_one_when_followed_two_when_spaced() {
 fn text_runs_split_around_icons() {
     let plain = row(&["a", "b"]);
     assert_eq!(
-        split_run(&plain, 0, "ab", false, sprite),
+        split_run(&plain, 0, "ab", Style::default(), sprite),
         vec![RunPiece::Text { x: 0, range: 0..2 }]
     );
     let r = row(&["x", "a", CLAUDE, "|", "b"]);
     let text = format!("a{CLAUDE}|b");
     assert_eq!(
-        split_run(&r, 1, &text, false, sprite),
+        split_run(&r, 1, &text, Style::default(), sprite),
         vec![
             RunPiece::Text { x: 1, range: 0..1 },
             RunPiece::Icon {
@@ -68,7 +69,7 @@ fn text_runs_split_around_icons() {
     // An icon at the end of a run, before a blank, gets two cells.
     let r = row(&["a", CLAUDE, " "]);
     assert_eq!(
-        split_run(&r, 0, &format!("a{CLAUDE}"), false, sprite),
+        split_run(&r, 0, &format!("a{CLAUDE}"), Style::default(), sprite),
         vec![
             RunPiece::Text { x: 0, range: 0..1 },
             RunPiece::Icon {
@@ -81,7 +82,7 @@ fn text_runs_split_around_icons() {
     // An icon first, then text; and text the cells do not hold stays one text piece from where they differ.
     let r = row(&[CLAUDE, "|"]);
     assert_eq!(
-        split_run(&r, 0, &format!("{CLAUDE}|z"), false, sprite),
+        split_run(&r, 0, &format!("{CLAUDE}|z"), Style::default(), sprite),
         vec![
             RunPiece::Icon {
                 x: 0,
@@ -93,7 +94,7 @@ fn text_runs_split_around_icons() {
     );
     let r = row(&[CLAUDE]);
     assert_eq!(
-        split_run(&r, 0, &format!("{CLAUDE}z"), false, sprite),
+        split_run(&r, 0, &format!("{CLAUDE}z"), Style::default(), sprite),
         vec![
             RunPiece::Icon {
                 x: 0,
@@ -117,7 +118,7 @@ fn text_runs_split_around_graphemes_the_mono_font_lacks() {
         cells: 1,
     };
     assert_eq!(
-        split_run(&r, 0, text, false, sprite),
+        split_run(&r, 0, text, Style::default(), sprite),
         vec![
             RunPiece::Text { x: 0, range: 0..1 },
             fallback.clone(),
@@ -125,18 +126,34 @@ fn text_runs_split_around_graphemes_the_mono_font_lacks() {
         ]
     );
     assert_eq!(
-        split_run(&r, 0, text, true, sprite)[1],
+        split_run(
+            &r,
+            0,
+            text,
+            Style {
+                bold: false,
+                italic: true
+            },
+            sprite
+        )[1],
         fallback,
         "the italic face lacks it too"
     );
     // A wide emoji fits its two cells; VS16 asks for emoji presentation even of a character the font has.
     let mut wide = row(&["\u{1F600}", ""]);
     wide[0].width = CellWidth::Wide;
-    assert_eq!(fallback_cells(&wide, 0, false, sprite), Some(2));
-    assert_eq!(fallback_cells(&row(&["#\u{FE0F}"]), 0, false, sprite), Some(1));
+    assert_eq!(fallback_cells(&wide, 0, Style::default(), sprite), Some(2));
+    assert_eq!(
+        fallback_cells(&row(&["#\u{FE0F}"]), 0, Style::default(), sprite),
+        Some(1)
+    );
     // Letters, sprites, icons and empty cells are not fallback glyphs.
     for text in ["a", "é", "\u{2500}", CLAUDE, ""] {
-        assert_eq!(fallback_cells(&row(&[text]), 0, false, sprite), None, "{text:?}");
+        assert_eq!(
+            fallback_cells(&row(&[text]), 0, Style::default(), sprite),
+            None,
+            "{text:?}"
+        );
     }
 }
 

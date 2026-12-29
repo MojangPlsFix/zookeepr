@@ -40,6 +40,11 @@ pub fn set_test_slides(cx: &mut App, on: bool) {
     }
 }
 
+/// Whether something may move on the way to its end now.
+pub fn moves(cx: &App) -> bool {
+    !reduced(cx) && !cx.has_global::<NoSlides>()
+}
+
 pub struct Slide {
     zero: Instant,
     ms: u64,
@@ -49,7 +54,7 @@ pub struct Slide {
 impl Slide {
     /// Starts a slide of `ms` that repaints the view each frame until it ends; `None` under reduced motion.
     pub fn start<V: 'static>(ms: u64, cx: &mut Context<V>) -> Option<Self> {
-        if reduced(cx) || cx.has_global::<NoSlides>() {
+        if !moves(cx) {
             return None;
         }
         let executor = cx.background_executor().clone();

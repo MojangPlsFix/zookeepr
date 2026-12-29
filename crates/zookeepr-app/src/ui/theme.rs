@@ -701,7 +701,13 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(
             animations,
-            ["working_spinner", "panel_slide", "open_slide", "close_slide"]
+            [
+                "working_spinner",
+                "panel_slide",
+                "open_slide",
+                "close_slide",
+                "wheel_glide"
+            ]
         );
         use crate::vm::motion::{CLOSE_SLIDE_MS, FRAME_MS, OPEN_SLIDE_MS, OPEN_SLIDE_PX, PANEL_SLIDE_MS};
         let max_fps = motion["max_fps"].as_integer().map(|fps| 1000 / fps as u64);

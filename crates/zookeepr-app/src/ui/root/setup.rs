@@ -14,9 +14,9 @@ use super::{RootView, Session, bar, bar_action};
 use crate::conn::env::EnvConn;
 use crate::ui::{press::released, tabs, test_ids::ui_id, theme};
 use crate::vm::close;
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::rail::{EnvState, NATIVE_ID};
-use crate::vm::remove::{Notice, NoticeKind};
-use crate::vm::setup::{self, Env, Known, Offer, Plan, RUNNING, Reply, Run, SUMMARY_MS, SetupCall};
+use crate::vm::setup::{self, Env, Known, Offer, Plan, RUNNING, Reply, Run, SetupCall};
 use crate::vm::trust;
 
 /// The state of an environment for what is asked of its core: a connected one that is being restarted into this app's
@@ -284,7 +284,11 @@ impl RootView {
     /// The timer of a notice that goes by itself, before each frame: it runs from the first one that shows the notice
     /// to its end, and goes with it.
     pub(super) fn time_notice(&mut self, cx: &mut Context<Self>) {
-        let Some(notice) = self.notice.as_ref().filter(|notice| notice.kind == NoticeKind::Done) else {
+        let passing = self
+            .notice
+            .as_ref()
+            .and_then(|notice| Some((notice, notice.stays_ms()?)));
+        let Some((notice, stays)) = passing else {
             self.passing = None;
             return;
         };
@@ -292,7 +296,7 @@ impl RootView {
             return;
         }
         let timer = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(SUMMARY_MS)).await;
+            cx.background_executor().timer(Duration::from_millis(stays)).await;
             released(cx).await;
             // The root may be gone, and the notice with it.
             let _ = this.update(cx, |this, cx| {

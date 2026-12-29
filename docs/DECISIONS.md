@@ -59,7 +59,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D26 | Layout **C · Rail** (`docs/mockups/layout-c3.html`), chosen by the user from four mockups. **[user]** From left to right: a 44 px **environment rail** (one icon button per environment with an attention badge; stopped environments dimmed; at the bottom, settings and the usage icons; on top, the search while the panel is hidden, user 2026-12-22), then a **resizable panel** (default 220 px, dragged by its edge, width persisted in `ui.json`) **[user]** for the selected environment, then the work column. The panel holds the search row, the Attention block, the PROJECTS tree and a compact AGENTS list. The work column is a **boxed tab strip** (option 02; on Windows it doubles as the titlebar) over **one terminal**. No splits, no right panel. The panel collapses; the rail stays. Mockup v2 reflects the user's second-round feedback. |
 | D27 | Theme: OLED, true `#000` everywhere, 1 px hairlines. Colour only marks state, always paired with a codicon glyph (set 01). **[user]** The status colours use the **"Signal" palette** **[user]**: working `#55c7ff`, blocked `#ffc044`, done `#65de9a`, idle `#a4a4a4`, error `#ff727c`, resuming `#c89aff`. Each is ≥ 7.9:1 on black, and every state is also distinguishable by its glyph. The idle glyph is the **thin circle** (U+EBB5). Worktrees with no agent show **no status glyph**. **[user]** **Working is animated** **[user]**: a **smoothly spinning arc** (codicon `loading`, one turn per second; amended 2026-12-17 **[user]**, was 8 positions per second). It turns only while visible, so a hidden or minimized window costs nothing. It respects the OS reduced-motion setting and `ui.reduce_motion`, and it is the only animation (amended 2026-12-17 **[user]**: plus minimal slides, see User decisions 2026-12-17). Otherwise: no gradients, shadows or decorative motion. Modals and the palette **dim the background** (a black scrim). **[user]** No left accent bars on selected rows and no tinted block highlights in inputs or search results. **[user]** Selection and match styles follow `docs/mockups/DESIGN-NOTES.md`. |
 | D28a | **Logo.** **[user]** A very minimal black-and-white mark (zebra or zookeeper theme). It must stay legible as a 16 px monochrome tray icon on dark and light taskbars, and it is also used for the app icon, the toast's app icon and the `.desktop` icon. **Chosen** **[user]**: **"On the terminal"** (giraffe, elephant and zebra standing on a terminal window with `>_`) is **the logo itself**: the app icon, `.desktop`/Start-menu icon, installer and README (`docs/mockups/logo/zookeepr-mark.svg`, plus the hand-drawn 16 px version `zookeepr-mark-16.svg`). **"Huddle"** (the three animals as a group portrait) is the **contextual mark**: the tray icon and the toast app icon (`zookeepr-tray.svg`, `zookeepr-tray-16.svg`). On Windows, the toast header icon comes from the AUMID registration. M3 verifies whether a registry AUMID `IconUri` can set Huddle while the Start-menu shortcut keeps "On the terminal". If it can't, Huddle is sent as the toast's `appLogoOverride` image (`icons\zookeepr-toast.png`). On Linux, Huddle is the notification `app_icon`. Other concepts (zebra Herd/Striped head/Zoo sign, Ark) were not chosen. Object marks (key, lantern, birdcage) were rejected: "they don't feel like a zoo". **[user]** The mark must read as zoo **animals**, with zebra the favoured element. The preferred idea **[user]**: the zoo as a metaphor for the app, many agents and projects kept in one place like animals in a zoo. The curated project and group icon set leads with an **animal** section (Nerd Font `md-*` animals), so each project can be "an animal in your zoo". |
-| D28 | Fonts, embedded and unmodified: **Geist** for UI and tabs as **static** weight files (Regular 400, Medium 500, SemiBold 600; GPUI 0.3.0 ignores variable-font weights), **JetBrains Mono** regular + italic for the terminal, **Symbols Nerd Font Mono** (≥ v3.5.1, which has the claude/openai codicons) as the icon fallback for both (*amended 2026-12-17* **[user]**: chrome icons are SVG assets, and the font is only the fallback for text programs produce; see User decisions 2026-12-17). The user picked this over the patched JetBrainsMono Nerd Font files; it gives the same glyphs at about half the size. Box-drawing, block, braille and powerline glyphs are drawn as sprites (ported from Herdr). The license of the exact Nerd Font file is cleared in M0, before fonts are committed. **[user]** |
+| D28 | Fonts, embedded and unmodified: **Geist** for UI and tabs as **static** weight files (Regular 400, Medium 500, SemiBold 600; GPUI 0.3.0 ignores variable-font weights), **JetBrains Mono** regular + italic for the terminal (*amended 2026-12-29* **[user]**: bold and bold italic too), **Symbols Nerd Font Mono** (≥ v3.5.1, which has the claude/openai codicons) as the icon fallback for both (*amended 2026-12-17* **[user]**: chrome icons are SVG assets, and the font is only the fallback for text programs produce; see User decisions 2026-12-17). The user picked this over the patched JetBrainsMono Nerd Font files; it gives the same glyphs at about half the size. Box-drawing, block, braille and powerline glyphs are drawn as sprites (ported from Herdr). The license of the exact Nerd Font file is cleared in M0, before fonts are committed. **[user]** |
 | D29 | Keyboard-first. Global chords are limited to `Ctrl+Shift+<key>` and `Ctrl+Tab`/`Ctrl+Shift+Tab` (**positional**, left to right like a browser; no MRU and no second tab-switch scheme); everything else goes to the terminal. **Exception [user, 2026-12-14]:** the zoom chords `Ctrl+=` (and `Ctrl++`), `Ctrl+-` and `Ctrl+0` are app-global like in any app, zoom the terminal font, and can be rebound or unbound (`"none"`) under `[keys]` for programs that need them; `Ctrl+Shift+-` stays the terminal's. **Exception [user, 2026-12-18]:** `Ctrl+V` pastes (`edit.paste`, beside `Ctrl+Shift+V`), like Windows Terminal; see User decisions (2026-12-18). **No `Alt+<digit>` bindings in v1.** **[user]** A command palette (`Ctrl+Shift+P`) is the only menu, prompt and chooser. Its action IDs match CLI verbs. Settings live in `config.toml`, opened with "Open config"; there is no settings UI in v1. Every chord can be rebound under `[keys]`; that is the only fix for harness collisions (e.g. Pi uses `Ctrl+Shift+P`/`O` on Linux). Worktree next/previous on `Ctrl+Shift+]` / `[`. No "jump to most urgent agent" chord. Settings are limited to what the plan needs; there are no theme, harness-icon, font-family, cursor-blink, ligature, kitty-graphics, line-height or fps switches. `config.toml` is opened with "Open config" and reloaded on window focus; "Open logs folder" is a palette action. |
 | D30a | **Accessibility, minimal but real.** **[user]** Text contrast meets WCAG AA on `#000`. A visible 1 px focus ring is drawn on every focusable element. Everything is reachable by keyboard. Status is never shown by colour alone. UI and terminal font sizes are adjustable (zoom). Reduced-motion is respected. Controls have accessible names where the UI toolkit exposes them; GPUI's screen-reader support is a known risk, checked in M0 S3. |
 | D30b | **Search.** **[user]** One search over all environments (amended 2026-12-22, see its end): open tabs (agents and plain terminals, matched by title, harness, worktree or the agent's status message), projects and worktrees (name, alias, branch). The row on top of the panel, the rail's magnifier while the panel is hidden, and `Ctrl+Shift+O` (`session.goto`; rebindable; Pi collision per D29) open it in the palette. The PROJECTS tree has its own filter (projects, groups, worktrees, by name, alias or branch), opened from the Projects header or with `Ctrl+Shift+S` (`Ctrl+Shift+F` until 2026-12-24, which now finds in the terminal **[user]**). |
@@ -1057,7 +1057,7 @@ The user reviewed every feature the planners added (`docs/research/_scope-audit.
 - MRU `Ctrl+Tab` and the second tab-switch scheme.
 - "Send next chord to terminal".
 - Theme, icon, font and terminal-feature switches.
-- Right-click copy/paste.
+- Right-click copy/paste (still out; on a link it opens a menu since 2026-12-29).
 - Per-environment shell-integration opt-out.
 - `root_override`.
 - Writing `branch.<b>.base` into git config, and base ahead/behind.
@@ -2969,7 +2969,8 @@ before Windows PCs as servers are released, together with what alpha 7 had alrea
 - **Comments in both directions (user), as the third step** (the idea is Orca's, which writes them on the lines too): his go to the agent together as one message, the agent's stand beside the code. A message that waits for the end of the agent's turn takes the comments of the click, as they read when it goes, none written later.
   Nothing is sent to an agent that asks something, and nothing without his click.
 - **Agents** do all of it by command too (`zookeepr files`, `zookeepr changes`).
-- (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window, and nothing else.
+- (agent, 2026-12-27) **The button's count comes with the status:** the refresh also counts lines, read-only, for the dirty worktree the user has selected in a focused window. (Since 2026-12-29 the
+  others are counted after it, in "The small things of the panel".)
 - (agent) **Git compares, the core reads its answer** where the files are, so WSL and servers work alike, and the app draws. No tool of its own, no
   external diff, text conversion or file monitor a repository names runs for it. No file watcher (D36): the list follows the status refresh, and
   while it shows and an agent works there, a slow poll.
@@ -3633,14 +3634,17 @@ Chosen for him by the agent:
 
 ## Pinned tabs (user, 2026-12-29)
 
-The third of the four, told as "Pin an agent: it always stays on top." Chosen for him by the agent:
+The third of the four, told as "Pin an agent: it always stays on top." The first form put the pins on top of the `Agents` list. The user on that: "pin tab is
+shit why is it in agents tab? and not just on top???" What is not marked is by the agent.
 
-- **On top of the `Agents` list**, where he looks for an agent already, in the order that list has; no fourth section and no order of its own. A
-  small pin before the time says why a row stands there. Pinned rows do not scroll away and an idle one does not fold into `+n idle`.
-- **One row each.** A pin adds none: a pinned agent that asks has its item in `Attention` and its row in `Agents`, as every agent has, and
-  that row does not move while it asks (confirmed by the main agent, 2026-12-29).
-- **A plain terminal can be pinned too** (a dev server, a log), as it costs nothing. It stands among the agents with its title, because where it is says
-  little about what runs in it.
+- **A section `Pinned` of its own on top of the panel** **[user]**, below the search row and above `Attention`. It is there only while something is pinned.
+- **One row each, agents and plain terminals alike** (a dev server, a log): the sign, the name, the pin. A click goes there. No time and no second line: it is a place to
+  go to, not a report.
+- **A pin changes nothing anywhere else.** A pinned agent has its row in `Agents` in that list's order and folds there as every idle one, and one that asks shows its sign in
+  `Pinned` and stands in `Attention` as every other. A plain terminal is in neither.
+- **In his order.** A row is dragged to its place, or moved with `Ctrl+Shift+↑`/`↓` when it has the keyboard; a new pin comes last. The order is the app's, in `ui.json` (version 9), as the
+  pins of several environments stand in one list and no core knows the others' tabs.
+- **Six rows at most, then it scrolls**, and in a short window it gives way down to one before the other sections go below their least.
 - **It belongs to the tab, in the core:** every app sees it, it survives restarts, and a closed tab that is opened again has it. A core older than this
   one is not asked to, and there the action is not listed.
 - **From the menu of the tab and of its row** in the panel. A tab had none: a right-click opens it now, or the menu key, as a palette like the menus of a project and
@@ -3697,6 +3701,63 @@ every registered distro stood in the rail, and one that ran when the app started
 - **`zookeepr env`**: `list` names the distros that are not added, with the sentence that only the user adds them. Every other command on one of them is `needs_user`. `env remove` takes a distro out as a
   server; the terminals that run there and `--force` count as for servers, the caller's own is `caller_inside`, and the user reads who did it.
 
+## The hands on the terminal (user, 2026-12-29)
+
+He picked these from pictures; what is not marked is by the agent. Amends D28 (bold), D29 and AC-TERM-10 (the right click), D27 (one more movement).
+
+- **Bold text is bold** **[user]**. Until now only its colour told it. JetBrains Mono Bold and Bold Italic of the release that is bundled already, 558 KB. Weight 700, which a program that asks for bold means;
+  the 600 of the app is for its own text.
+- **Clear everything** **[user]**: `Ctrl+Shift+L`, as `Ctrl+L` clears in a shell, and in the palette. The core does it, so that every window and the next start show the same. The prompt with what is typed there stays, as nobody
+  draws it again. An agent draws its screen by its own memory of it, so there only the history goes. On Windows the console keeps a screen of its own that is cleared too, down to the
+  row of the cursor. Not in the CLI: only the user deletes what a terminal shows, and `clear` does it from within.
+- **A button to the newest line** **[user]**, there only while that is out of sight. **The thumb can be dragged** **[user]**: at rest nothing changed (3 px, only while scrolled back), under the pointer it is the thumb of
+  the app's other scrollbars, in the padding, so it takes no cell from a program.
+- **Scrolling is smooth** **[user]**: 120 ms for a turn of the wheel, the finger's own way on a touchpad, off with `Reduce motion`. Frames are drawn only while it moves. A program that takes the wheel still gets
+  lines; the protocol has nothing finer.
+- **Selected text is copied at once**: a switch, off **[user]**, `[terminal] copy_on_select`, on the settings page as `Copy when selecting`.
+- **A double click takes the whole path or address, three clicks a command's whole output** **[user]**. The number of a line stays out, since a path is mostly pasted where it would not work.
+  Three clicks need a shell that marks its commands (the shell integration does); in an agent's tab they take the line, as its marks are not commands' output.
+- **A short "Copied"** **[user]**: the word of the settings page, in the pill of the zoom level.
+- **No line breaks from the window's edge** **[user]**: it was so already, and is held by a test now.
+- **File names are links** **[user]**, only what exists. The core looks, as it knows the shell's folder and is where the files are; the app asks when the pointer rests on a text (60 ms) or `Ctrl` is held. Only files of the
+  terminal's worktree, as the file page shows no others; a path that leads out of it, a UNC path among them, is refused before any disk is touched, so that no output makes a computer sign in elsewhere.
+- **A right click on a link** **[user]** opens a menu as every menu of the app is, a palette: open, copy. Beside a link it still does nothing; copy and paste by right click stay out.
+## The small things of the panel (user, 2026-12-29)
+
+Chosen by the user from an idea deck with a picture for each. How each is built is by the agent.
+
+- **A folded project shows that something inside is done**: the `done` glyph beside the number of those that ask, which it had. A folded group shows both too, as it hides
+  its worktrees the same way. The number of results stands in the tooltip: one sign is enough to unfold it.
+- **The last words of an agent stand under its name** in `Agents`. The panel must not get restless or taller than good, so: only for an agent at rest, as the line of one at work
+  changes all the time; not for one in `Attention`, which has its words there; and only when every row of the list has room for its line, else none. They are the status message the
+  agent's own hook reports. A program that reports none with its end (omp does not) has no line; reading its conversation files for one was not done.
+- **Added and removed lines on every worktree's row**, in place of the `*` that said only that something changed. In the green and red of the same numbers at the button for
+  the changes. In a narrow panel the name goes first: where it would be cut, the `*` stays. The core counts them one after another while a window
+  is focused, each at most every 10 s and all of them in at most a tenth of the time, so that thirty worktrees cost what three do; a number may be that old.
+- **`Ctrl+Shift+J` goes to the next agent that needs him, finished ones too**, in the order of `Attention`, so that the key and the list agree. The action keeps its id
+  `agent.next_blocked`, which was bound to nothing: who has a chord for it in `[keys]` keeps it. `J` was free and stands under the hand.
+- **`Mark everything as read`**: a button at the header of `Attention` under the pointer, and in the palette. It takes the results and errors out. A question stays: it is answered, not read,
+  and hidden it would wait forever.
+- **`Last used` on top of the palette**, five actions, until something is typed. The deck's picture had ages beside them; the chords stay there, which is what one looks for in that place. Only
+  what was run from the palette counts, as a chord needs no help. `core.stop` never stands there: Enter on a fresh palette runs the first row.
+- **The project's name stays on top while its rows scroll**, as its own row with all it does, not as a copy.
+- **Full screen with `F11`**, the browsers' key, a further exception to D29 beside zoom and paste; `"none"` gives it to the programs. The rail, the panel and the strip stay: they are what the app is
+  for. The caption buttons go, as Windows does not answer them in full screen; `F11` or the palette leads out.
+- **Projects and worktrees are dragged into order**, a worktree within its project or group: another place is a choice with consequences and has its own action (`Move worktree to group…`).
+- **`Undo` after `Remove from list` and `Remove project…`**, in the notice above the terminal for 10 s and as `Undo last removal` in the palette after that. All comes back: the place, the names, the
+  groups, and the tabs as closed ones do, an agent with its conversation and a shell in its folder; what ran in a shell is over, which the question before the removal says. The core keeps the last ten
+  removals while it runs. `Delete worktree` has no undo: its folder is gone.
+- **`Copy path of worktree`, `Copy branch of worktree`** in its menu and in the palette. The path as the environment writes it, which is what a terminal there takes.
+
+## Git's counters have a colour (user, 2026-12-29)
+
+"see the git diffs? can you color them", with a picture of the branches in `New worktree ›` (`↓955 5d`, `↑1 1w`, grey). What is not marked is by the agent.
+
+- **`↑` is green and `↓` is red** **[user]**, as `git status -sb` shows them, and with the tokens the changes use for `+n` and `−n`. So there are two inks for all that git counts, also on a worktree's row that has
+  both (`+214 −31 ↑2 ↓1`), and none of them is that of an agent's state in its place: a state is a glyph before the name.
+- **Everywhere the app says it**: the worktrees' rows, the branch rows of `New worktree ›`, `from ›` and `Compare with` (there `400 behind`, the word with its number), and the line under the choice in Changes.
+- **What stands beside them stays muted**: the age, the branch it is compared with, the `*`. The arrow, the sign and the word say it without the colour.
+- Amends D27 and R8 (`type.roles.git_counters`: muted), which wanted no hue in a row but its glyph.
 ## Small things for the files (user, 2026-12-29)
 
 Seven of the 44 he picked in a page of pictures. The words after each name are those he saw there; the rest is by the agent.

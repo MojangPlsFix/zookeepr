@@ -125,6 +125,7 @@ fn link(stream: &Stream) -> Link {
         build: "test".to_owned(),
         unit: None,
         current: AtomicBool::new(true),
+        clears: false,
         writer: Mutex::new(platform::sys_try_clone(stream).expect("clone")),
         reader: platform::sys_try_clone(stream).expect("clone"),
         slots: Mutex::default(),
@@ -488,6 +489,7 @@ fn welcome(terminals: Vec<proto::Held>) -> Vec<u8> {
         instance: "i".to_owned(),
         previous: Previous::Crash,
         draining: false,
+        clears: false,
         terminals,
         next_id: 2,
     };

@@ -4,7 +4,7 @@
 use gpui::{Context, Window};
 use zookeepr_proto::usage::USAGE_REFRESH;
 
-use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS};
+use super::agents::{AGENT_MARK_UNREAD, AGENT_NEXT_BLOCKED, AGENTS_FOCUS, AGENTS_MARK_READ, PANEL_RESET_SECTIONS};
 use super::comment_actions;
 use super::editing;
 use super::file_actions::{self, EDIT_COPY};
@@ -13,12 +13,13 @@ use super::programs::own;
 use super::search::SESSION_GOTO;
 use super::servers;
 use super::tab_menu::{AGENT_RESTART, TAB_PIN};
+use super::terminal_actions::TERMINAL_CLEAR;
 use super::{
-    AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH,
-    PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SETTINGS_OPEN, SIDEBAR_FOCUS,
-    SIDEBAR_TOGGLE, SKILLS_OPEN, TAB_CLOSE, TAB_CLOSED, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV,
-    TAB_RENAME, TAB_REOPEN, WORKTREE_CREATE, WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV,
-    WORKTREE_REMOVE,
+    AGENTS_INSTALL_ALL, CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, ERRORS_OPEN, FULL_SCREEN, LOGS_OPEN, PANEL_RESET_WIDTH,
+    PANEL_SEARCH, PROJECT_ADD, PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_UNDO_REMOVE, RootView, SETTINGS_OPEN,
+    SIDEBAR_FOCUS, SIDEBAR_TOGGLE, SKILLS_OPEN, TAB_CLOSE, TAB_CLOSED, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW,
+    TAB_NEXT, TAB_PREV, TAB_RENAME, TAB_REOPEN, WORKTREE_CREATE, WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT,
+    WORKTREE_PREV,
 };
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
@@ -27,9 +28,9 @@ use crate::vm::env_chooser::{Chooser, Command};
 use crate::vm::find::EDIT_FIND;
 use crate::vm::jump;
 use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::palette::{Mode, Palette};
 use crate::vm::programs;
-use crate::vm::remove::{Notice, NoticeKind};
 use crate::vm::scroll_step::ScrollStep;
 use crate::vm::setup::Plan;
 use crate::vm::tabs::{self as tabs_vm, Move};
@@ -102,7 +103,8 @@ impl RootView {
                         self.projects.read(cx).status(),
                     ));
                 }
-                self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+                let palette = Palette::open(Mode::Commands, items).last_used(&self.ui.last_used);
+                self.open_palette(palette, window, cx);
                 self.chooser = Some(chooser);
             }
             SETTINGS_OPEN => self.open_settings(window, cx),
@@ -135,11 +137,16 @@ impl RootView {
             PANEL_RESET_SECTIONS => self.reset_sections(cx),
             SESSION_GOTO => self.open_search(window, cx),
             AGENTS_FOCUS => self.focus_agents(window, cx),
-            AGENT_NEXT_BLOCKED => self.next_blocked(window, cx),
+            FULL_SCREEN => window.toggle_fullscreen(),
+            AGENT_NEXT_BLOCKED => self.next_waiting(window, cx),
+            AGENTS_MARK_READ => self.mark_all_read(cx),
             AGENT_MARK_UNREAD => self.mark_unread(cx),
             TAB_PIN => self.pin_tab(cx),
             AGENT_RESTART => self.restart_agent(),
             PROJECT_ADD => self.open_add_project(window, cx),
+            PROJECT_UNDO_REMOVE => {
+                self.undo_removal(cx);
+            }
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
             update::CHECK => self.check_updates_by_hand(cx),
@@ -148,6 +155,7 @@ impl RootView {
             AGENTS_INSTALL_ALL => self.run_setup(Plan::All, cx),
             USAGE_REFRESH => self.reload_usage(),
             CORE_STOP => self.quit(cx),
+            TERMINAL_CLEAR => self.clear_terminal(cx),
             TAB_NEW => {
                 if let Some(s) = &self.session {
                     s.tabs.update(cx, |tabs, cx| tabs.new_tab(cx));
@@ -168,7 +176,7 @@ impl RootView {
             id if file_actions::is_file(id) => self.run_file(id, window, cx),
             id if comment_actions::is_comment(id) => self.run_comment(id, window, cx),
             id if editing::is_edit(id) => return self.run_edit(id, window, cx),
-            WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => return self.run_flow(id, window, cx),
+            id if flows::is_flow(id) => return self.run_flow(id, window, cx),
             id if servers::is_server(id) => self.run_server(id, window, cx),
             // An id `handles` accepts but no arm runs; `every_palette_row_runs` keeps listed rows off it.
             _ => return false,
@@ -201,6 +209,7 @@ impl RootView {
             | PANEL_RESET_WIDTH
             | PANEL_RESET_SECTIONS
             | PROJECT_ADD
+            | FULL_SCREEN
             | ERRORS_OPEN
             | LOGS_OPEN => true,
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
@@ -211,7 +220,9 @@ impl RootView {
             id if comment_actions::is_comment(id) => self.comment_handles(id, cx),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             id if servers::is_server(id) => self.server_handles(id, cx),
-            WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
+            id if flows::is_flow(id) => self.flow_handles(id, cx),
+            AGENTS_MARK_READ => self.anything_unread(cx),
+            PROJECT_UNDO_REMOVE => self.can_undo(),
             SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | SKILLS_OPEN
             | AGENTS_INSTALL_ALL | USAGE_REFRESH | TAB_NEW | TAB_NEXT | TAB_PREV | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => {
                 self.session.is_some()
@@ -221,6 +232,7 @@ impl RootView {
             AGENT_MARK_UNREAD => self.mark_target(cx).is_some(),
             TAB_PIN => self.pin_target(cx).is_some(),
             AGENT_RESTART => self.restart_target().is_some(),
+            TERMINAL_CLEAR => self.can_clear(),
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session
                     .as_ref()
@@ -232,6 +244,10 @@ impl RootView {
     /// Enter on the open palette's row `id`: the palette closes, then the row runs (an environment choice, a
     /// place the search found, a worktree jump, a program for a new tab, or an action). False when nothing runs it.
     pub fn run_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // The command list alone has the environments' rows; the menus are palettes too.
+        if self.chooser.is_some() && self.ui.record_used(id) {
+            self.changed(cx);
+        }
         let command = self.palette_command(id);
         let moved = self.take_move(id);
         let found = self.search.as_ref().and_then(|s| s.resolve(id)).cloned();

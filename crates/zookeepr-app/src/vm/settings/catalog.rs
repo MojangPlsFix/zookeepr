@@ -186,6 +186,11 @@ pub const SECTIONS: [Section; 8] = [
                 "Lets a program in a terminal put text on the clipboard. None can read it.",
             ),
             entry(
+                "terminal.copy_on_select",
+                "Copy when selecting",
+                "Copies text as soon as you have selected it with the mouse.",
+            ),
+            entry(
                 "terminal.closed_tabs",
                 "Closed tabs kept",
                 "How many closed tabs can be opened again. 0 keeps none.",

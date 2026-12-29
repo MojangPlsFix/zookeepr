@@ -4,7 +4,7 @@
 //! (`term.notice`), and "Open in Explorer" (`worktree.reveal`). The decisions are `vm/remove.rs`'s.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
@@ -15,16 +15,28 @@ use crate::vm::conn_state::not_connected;
 
 use crate::ui::{tabs, test_ids::ui_id, theme};
 use crate::vm::close::{Action, Dialog, running_program};
+use crate::vm::notice::{self, Notice, NoticeKind, OffList};
 use crate::vm::projects::tab_worktree;
 use crate::vm::remove::{
-    self, DISMISS, HideWorktree, HostOs, Notice, NoticeKind, Refusal, RemoveWorktree, RunningTab, WorktreeFacts,
-    delete_step, hide_step, on_hide_error, on_remove_error, on_removed,
+    self, DISMISS, HideWorktree, HostOs, Refusal, RemoveWorktree, RunningTab, WorktreeFacts, delete_step, hide_step,
+    on_hide_error, on_remove_error, on_removed,
 };
 use crate::vm::tray::menu::MORE;
 use crate::vm::tree::RowKey;
 
 /// "Open in Explorer" on the tree's cursor worktree, else the current one.
 pub(super) const WORKTREE_REVEAL: &str = "worktree.reveal";
+/// Its path, as its own environment writes it, and its branch to the clipboard (AC-TREE-29).
+const WORKTREE_COPY_PATH: &str = "worktree.copy_path";
+const WORKTREE_COPY_BRANCH: &str = "worktree.copy_branch";
+
+/// Whether `id` is one of the actions here.
+pub(super) fn is_flow(id: &str) -> bool {
+    matches!(
+        id,
+        WORKTREE_REMOVE | PROJECT_REMOVE | WORKTREE_REVEAL | WORKTREE_COPY_PATH | WORKTREE_COPY_BRANCH
+    )
+}
 
 /// The OS this app runs on.
 fn host() -> HostOs {
@@ -32,14 +44,14 @@ fn host() -> HostOs {
 }
 
 impl RootView {
-    /// The row remove or reveal action `id` acts on now: the tree's cursor row of its kind, else the current
+    /// The row remove, reveal or copy action `id` acts on now: the tree's cursor row of its kind, else the current
     /// worktree (its project for `Remove project…`).
     fn flow_target(&self, id: &str, cx: &gpui::App) -> Option<RowKey> {
         let tree = self.projects.read(cx).tree();
         let cursor = tree.cursor().cloned();
         let current = tree.selected();
         match id {
-            WORKTREE_REMOVE | WORKTREE_REVEAL => cursor
+            WORKTREE_REMOVE | WORKTREE_REVEAL | WORKTREE_COPY_PATH | WORKTREE_COPY_BRANCH => cursor
                 .filter(|k| matches!(k, RowKey::Worktree(_)))
                 .or_else(|| current.map(|w| RowKey::Worktree(w.id.as_str().to_owned()))),
             PROJECT_REMOVE => cursor
@@ -57,10 +69,25 @@ impl RootView {
 
     /// Whether flow action `id` runs now (connected, with a row to act on).
     pub(super) fn flow_handles(&self, id: &str, cx: &gpui::App) -> bool {
-        matches!(id, WORKTREE_REMOVE | PROJECT_REMOVE | WORKTREE_REVEAL)
-            && self.session.is_some()
-            && (id != WORKTREE_REVEAL || self.reveals())
-            && self.flow_target(id, cx).is_some()
+        let Some(target) = self.flow_target(id, cx).filter(|_| self.session.is_some()) else {
+            return false;
+        };
+        match id {
+            WORKTREE_REVEAL => self.reveals(),
+            WORKTREE_COPY_PATH | WORKTREE_COPY_BRANCH => self.copied(id, &target, cx).is_some(),
+            _ => is_flow(id),
+        }
+    }
+
+    /// What `id` copies of worktree row `target`; `None` for the branch of one that is on none.
+    fn copied(&self, id: &str, target: &RowKey, cx: &gpui::App) -> Option<String> {
+        let RowKey::Worktree(of) = target else { return None };
+        let worktrees = self.projects.read(cx).tree().worktrees();
+        let worktree = worktrees.iter().find(|w| w.id.as_str() == of)?;
+        match id {
+            WORKTREE_COPY_PATH => Some(worktree.path.as_str().to_owned()),
+            _ => worktree.branch.clone(),
+        }
     }
 
     /// Runs flow action `id` on its target row; false without one.
@@ -70,6 +97,14 @@ impl RootView {
         };
         match (id, &target) {
             (WORKTREE_REVEAL, RowKey::Worktree(w)) => self.reveal_worktree(w, cx),
+            (WORKTREE_COPY_PATH | WORKTREE_COPY_BRANCH, _) => {
+                let text = self.copied(id, &target, cx);
+                let copied = text.is_some();
+                if let Some(text) = text {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                copied
+            }
             _ => self.ask_remove(id, &target, window, cx),
         }
     }
@@ -268,6 +303,17 @@ impl RootView {
             Update::ProjectRemoveFailed { name, message } => {
                 self.notice = Some(remove::remove_failed(&name, &message));
             }
+            Update::OffList { id, name } => {
+                let Some(env) = self.session.as_ref().map(|s| s.envs[env].spec.id.clone()) else {
+                    return;
+                };
+                let removed = OffList { env, id, name };
+                self.removed = Some(removed.clone());
+                self.notice = Some(notice::off_list(removed));
+            }
+            Update::UndoFailed { name, message } => {
+                self.notice = Some(notice::undo_failed(&name, &message));
+            }
             Update::RemovalChecked(removal) => {
                 if let Some(window) = window {
                     self.removal_checked(env, removal, window, cx);
@@ -400,13 +446,35 @@ impl RootView {
             .and_then(|s| s.envs.iter().find(|c| c.spec.id == env))
             .and_then(paste::automount_root);
         if let Err(text) = crate::ui::file_manager::open(cx, env, path, root) {
-            self.notice = Some(Notice {
-                kind: NoticeKind::Error,
-                text,
-                reveal: None,
-            });
+            self.notice = Some(Notice::new(NoticeKind::Error, text));
             cx.notify();
         }
+    }
+
+    /// Whether the last removal from a list can be undone: its core is there.
+    pub(super) fn can_undo(&self) -> bool {
+        let envs = self.session.iter().flat_map(|s| &s.envs);
+        let removed = self.removed.as_ref();
+        removed.is_some_and(|removed| envs.clone().any(|conn| conn.spec.id == removed.env && conn.admits()))
+    }
+
+    /// Puts back what was taken off a list last (AC-PROJ-42); the core opens its tabs again.
+    pub(super) fn undo_removal(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(removed) = self.removed.take() else {
+            return false;
+        };
+        if self.notice.as_ref().is_some_and(|notice| notice.undo.is_some()) {
+            self.notice = None;
+        }
+        let mut envs = self.session.iter_mut().flat_map(|s| &mut s.envs);
+        if let Some(conn) = envs.find(|conn| conn.spec.id == removed.env)
+            && !conn.undo_removal(&removed.id, &removed.name)
+        {
+            let lost = not_connected(&conn.spec.name);
+            self.notice = Some(notice::undo_failed(&removed.name, &lost));
+        }
+        cx.notify();
+        true
     }
 
     fn notice_action(&mut self, label: &str, cx: &mut Context<Self>) {
@@ -415,7 +483,9 @@ impl RootView {
             None if self.agent_notices.is_empty() => return,
             None => self.agent_notices.remove(0),
         };
-        if label != DISMISS
+        if label == notice::UNDO {
+            self.undo_removal(cx);
+        } else if label != DISMISS
             && let Some(path) = &notice.reveal
         {
             let env = self

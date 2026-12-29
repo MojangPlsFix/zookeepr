@@ -8,7 +8,7 @@ use gpui::{Context, KeyDownEvent, Task, Window};
 
 use super::RootView;
 use super::focus::Focus;
-use crate::vm::remove::{Notice, NoticeKind};
+use crate::vm::notice::{Notice, NoticeKind};
 use crate::vm::stray::{Hands, Turn};
 use crate::vm::trust::Asked;
 

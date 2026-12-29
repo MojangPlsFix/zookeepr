@@ -5,6 +5,7 @@
 
 mod anchor;
 mod callbacks;
+mod clear;
 pub mod find;
 mod graphics;
 pub mod input;
@@ -21,6 +22,7 @@ pub use callbacks::{
     CLIPBOARD_MAX, Hooks, Notification, OscTerminator, ProgramStatus, PromptKind, ReportedCwd, SemanticPrompt,
     StatusKind, StatusState, UNKNOWN_OSC_MAX_PAYLOAD, UnknownOsc,
 };
+pub use clear::{Clearing, Keep};
 pub use graphics::{Output, Placed, Unfinished};
 pub use paint::Paint;
 pub use terminal::{

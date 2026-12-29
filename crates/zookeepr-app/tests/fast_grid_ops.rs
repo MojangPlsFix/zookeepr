@@ -4,13 +4,17 @@
 use std::{cell::Cell as Counter, sync::Arc};
 
 use zookeepr_app::vm::grid_ops::{
-    CursorBox, CursorStyle, Ink, RowOp, Scrollback, cursor_box, keep_rows, row_ops, scroll_thumb,
+    CursorBox, CursorStyle, Ink, RowOp, Scrollback, Style, cursor_box, keep_rows, row_ops, scroll_thumb,
 };
 use zookeepr_vt::{
     CellWidth, Rgb,
     render::{Attrs, Cell, Cursor, CursorShape, Row, Underline},
 };
 
+const ITALIC: Style = Style {
+    bold: false,
+    italic: true,
+};
 const FG: Rgb = Rgb::hex(0xd0d0d0);
 const RED: Rgb = Rgb::hex(0xe06c75);
 const GREEN: Rgb = Rgb::hex(0x98c379);
@@ -61,7 +65,7 @@ fn text(x: usize, s: &str) -> RowOp {
         text: s.into(),
         wide: false,
         color: plain(FG),
-        italic: false,
+        style: Style::default(),
     }
 }
 
@@ -129,45 +133,41 @@ fn text_runs_break_where_the_style_changes() {
                 text: "a".into(),
                 wide: false,
                 color: plain(FG),
-                italic: false
+                style: Style::default()
             },
             RowOp::Text {
                 x: 1,
                 text: "b".into(),
                 wide: false,
                 color: plain(RED),
-                italic: false
+                style: Style::default()
             },
             RowOp::Text {
                 x: 2,
                 text: "c".into(),
                 wide: false,
                 color: plain(FG),
-                italic: true
+                style: ITALIC
             },
             RowOp::Text {
                 x: 3,
                 text: "d".into(),
                 wide: false,
                 color: Ink { rgb: FG, faint: true },
-                italic: false
+                style: Style::default()
             },
             RowOp::Text {
                 x: 4,
                 text: "e".into(),
                 wide: false,
                 color: plain(FG),
-                italic: false
+                style: Style {
+                    bold: true,
+                    italic: false
+                }
             },
         ]
     );
-}
-
-/// Bold has no face of its own (D28: regular and italic only), so it joins plain text.
-#[test]
-fn bold_text_joins_a_plain_run() {
-    let row = [cell("a"), with("b", |c| c.attrs = Attrs::BOLD)];
-    assert_eq!(row_ops(&row, is_box), [text(0, "ab")]);
 }
 
 #[test]
@@ -185,14 +185,14 @@ fn a_wide_character_is_a_run_of_its_own_two_cells_wide() {
                 text: "中".into(),
                 wide: true,
                 color: plain(FG),
-                italic: false
+                style: Style::default()
             },
             RowOp::Text {
                 x: 3,
                 text: "文".into(),
                 wide: true,
                 color: plain(FG),
-                italic: false
+                style: Style::default()
             },
             text(5, "b"),
         ]

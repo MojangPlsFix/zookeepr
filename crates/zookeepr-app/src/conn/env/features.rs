@@ -9,7 +9,8 @@ use zookeepr_proto::msg::TERMINAL_JOBS;
 use zookeepr_proto::picture::{PictureKey, TERMINAL_PICTURE, TerminalPicture};
 use zookeepr_proto::since::WHEEL;
 use zookeepr_proto::terminal::{
-    TERMINAL_LINE_EMPTY, TERMINAL_PIN, TERMINAL_PUT_FILE, TERMINAL_PUT_PART, TERMINAL_UPDATE, TerminalFilesPut,
+    TERMINAL_CLEAR, TERMINAL_LINE_EMPTY, TERMINAL_LOCATE, TERMINAL_PIN, TERMINAL_PUT_FILE, TERMINAL_PUT_PART,
+    TERMINAL_UPDATE, TerminalFilesPut,
 };
 
 use super::{EnvConn, Pending, Update, params};
@@ -125,6 +126,16 @@ impl EnvConn {
         self.live_request(AGENT_RESTART, json!({ "id": terminal, "force": force }), pending)
     }
 
+    /// `terminal.update {id, seen}`: the agent's result counts as looked at, as when its tab is shown. False without a live
+    /// connection.
+    pub fn mark_read(&mut self, terminal: &str) -> bool {
+        self.live_request(
+            TERMINAL_UPDATE,
+            json!({ "id": terminal, "seen": true }),
+            Pending::Fire(TERMINAL_UPDATE),
+        )
+    }
+
     /// Whether the core keeps pins: an older one would drop the wish in silence.
     pub fn pins(&self) -> bool {
         self.has_feature(TERMINAL_PIN)
@@ -146,6 +157,27 @@ impl EnvConn {
             json!({ "id": terminal }),
             Pending::Fire(TERMINAL_LINE_EMPTY),
         )
+    }
+
+    /// Whether the core can take the history of a terminal away.
+    pub fn clears(&self) -> bool {
+        self.has_feature(TERMINAL_CLEAR)
+    }
+
+    /// `terminal.clear {id}`: what stood there goes with the terminal's own output. False without a live connection.
+    pub fn clear(&mut self, terminal: &str) -> bool {
+        self.live_request(TERMINAL_CLEAR, json!({ "id": terminal }), Pending::Fire(TERMINAL_CLEAR))
+    }
+
+    /// `terminal.locate`: which file one of `names` stands for that `terminal` shows; the answer comes as
+    /// [`Update::Located`]. False (nothing sent) without a live connection, and to a core that cannot tell.
+    pub fn locate(&mut self, terminal: &str, names: Vec<String>) -> bool {
+        let params = json!({ "id": terminal, "names": names });
+        let pending = Pending::Locate {
+            terminal: terminal.to_owned(),
+            names,
+        };
+        self.live_request(TERMINAL_LOCATE, params, pending)
     }
 
     /// `terminal.put_file {id, name, data}` of an image pasted into `terminal` (`data` already base64); the answer

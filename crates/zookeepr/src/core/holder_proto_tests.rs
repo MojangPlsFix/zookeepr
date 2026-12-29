@@ -166,6 +166,7 @@ fn welcome_round_trips_and_new_fields_default() {
         instance: "i".to_owned(),
         previous: Previous::Handover,
         draining: true,
+        clears: true,
         terminals: vec![Held {
             id: 1,
             name: "t_9".to_owned(),
@@ -195,7 +196,7 @@ fn welcome_round_trips_and_new_fields_default() {
     // An older holder never sent `draining`; unknown fields of a newer one are ignored.
     let old = r#"{"version":1,"build":"b","pid":1,"instance":"x","previous":"crash","terminals":[],"later":5}"#;
     let parsed: Welcome = serde_json::from_str(old).unwrap();
-    assert!(!parsed.draining);
+    assert!(!parsed.draining && !parsed.clears);
     assert_eq!(parsed.next_id, 0);
     // The answer to a hello of another version is read by any version: only its kind and fields stay.
     let mismatch = json(

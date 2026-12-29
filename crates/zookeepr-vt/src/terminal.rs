@@ -635,18 +635,23 @@ pub(crate) fn width(grid: &GhosttyGridRef) -> Result<CellWidth, Error> {
 }
 
 /// The style of the cell at `grid`, which must be current.
-fn style(grid: &GhosttyGridRef) -> Result<GhosttyStyle, Error> {
+/// The default style, for the library to write over.
+pub(crate) fn blank_style() -> GhosttyStyle {
     let none = GhosttyStyleColor {
         tag: 0,
         value: GhosttyStyleColorValue { palette: 0 },
     };
-    let mut style = GhosttyStyle {
+    GhosttyStyle {
         fg_color: none,
         bg_color: none,
         underline_color: none,
         flags: 0,
         reserved: 0,
-    };
+    }
+}
+
+fn style(grid: &GhosttyGridRef) -> Result<GhosttyStyle, Error> {
+    let mut style = blank_style();
     // SAFETY: `grid` is a valid ref and `style` a valid out pointer.
     check("ghostty_grid_ref_style", unsafe {
         ghostty_grid_ref_style(grid, &mut style)
