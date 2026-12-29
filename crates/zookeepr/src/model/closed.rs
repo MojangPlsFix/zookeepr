@@ -4,7 +4,7 @@
 use zookeepr_proto::closed::{ClosedLimits, ClosedRec, ClosedTab};
 use zookeepr_proto::model::{AgentStatus, TermId, TermKind, TermState, TerminalRec};
 
-use crate::agent::harness::Harness;
+use crate::agent::harness::{Harness, name_of};
 use crate::agent::launch::start_flags;
 
 const DAY_MS: u64 = 86_400_000;
@@ -88,7 +88,7 @@ fn row(note: &ClosedRec, is_dir: &dyn Fn(&str) -> bool) -> Option<ClosedTab> {
     let cwd = folder(note, is_dir)?.to_owned();
     let rec = &note.terminal;
     let harness = harness(rec);
-    let named = harness.map(|key| Harness::from_key(key).map_or(key, |known| known.name()));
+    let named = harness.map(name_of);
     let title = rec.title_user.as_deref().or(named).map_or_else(
         || {
             cwd.rsplit(['/', '\\'])

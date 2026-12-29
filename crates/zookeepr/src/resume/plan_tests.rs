@@ -169,7 +169,6 @@ fn agent_resumes_from_the_table_never_the_stored_argv() {
         ("pi", U.to_uppercase().as_str()),
         ("codex", "../x"),
         ("codex", &U[..35]),
-        ("vim", U),
     ] {
         assert_eq!(
             decide(&agent(3, harness, bad, 0), &Fake::new(&["/w"])),
@@ -543,8 +542,8 @@ fn an_agent_left_out_for_a_restriction_stays_on_the_record() {
     if let Some(typed) = left_out.typed_agent.as_mut() {
         typed.options = typed_argv(&[crate::agent::options::RESTRICTION_LOST]);
     }
-    let unknown = typed_shell(2, "vim", U, 0);
-    let plan = plan(&[left_out, unknown], Gate::Resume, false, &Fake::new(&["/w", "/w/sub"]));
+    let quiet = typed_shell(2, "claude", "x; touch pwned", 0);
+    let plan = plan(&[left_out, quiet], Gate::Resume, false, &Fake::new(&["/w", "/w/sub"]));
     assert_eq!((plan.shells, plan.agents), (vec![id(1), id(2)], vec![]));
     assert_eq!(
         plan.forget,
@@ -614,7 +613,7 @@ fn hand_typed_agent_with_an_unknown_session_leaves_a_plain_shell() {
             "{harness} {session}"
         );
     }
-    let plan = plan(&[typed_shell(1, "vim", U, 0)], Gate::Resume, false, &world);
+    let plan = plan(&[typed_shell(1, "pi", "-x", 0)], Gate::Resume, false, &world);
     assert_eq!(
         (plan.shells, plan.agents, plan.forget),
         (vec![id(1)], vec![], vec![id(1)])
@@ -874,6 +873,9 @@ fn a_spawned_agent_whose_session_file_is_gone_starts_fresh() {
     assert_eq!(agent_start(Harness::Codex, None, Some(false)), Kind::Continue);
     assert_eq!(agent_start(Harness::Codex, None, None), Kind::Continue);
 }
+
+#[path = "plan_unsupported_tests.rs"]
+mod unsupported;
 
 #[path = "plan_shown_tests.rs"]
 mod shown;

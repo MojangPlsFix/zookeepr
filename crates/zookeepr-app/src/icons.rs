@@ -5,8 +5,8 @@
 //! Font Mono glyphs the spec names (codicons, devicons, Font Logos, Font Awesome, Material Design; licences in
 //! `licenses/symbols-nerd-font/`), exported by [`glyph_svg`], so their shapes and placement are those of the
 //! codepoints: the view box is the font's 2048-unit em square with the baseline at the ascent, which is where the
-//! glyph sat in an `icon` px line box. The marks of Codex, Pi, omp and OpenCode are in no font, nor is today's of Windows:
-//! their assets are drawings of their own. A glyph the user picks for a project or group (D31: the curated set or the
+//! glyph sat in an `icon` px line box. The marks of most agents (`vm::tabs`, their table) are in no font, nor is today's of
+//! Windows: their assets are drawings of their own. A glyph the user picks for a project or group (D31: the curated set or the
 //! Custom search) is drawn the same way from the embedded font at runtime ([`glyph_path`]). The font itself stays
 //! the fallback only for text programs produce (terminal cells, titles). No GPUI here: `ui::icons` serves these
 //! bytes as GPUI's asset source and paints them.
@@ -16,10 +16,21 @@ use std::{borrow::Cow, fmt::Write as _};
 use ttf_parser::OutlineBuilder;
 
 use crate::font_files::{FontFile, pua_glyph};
+use crate::vm::tabs::agents;
 
 macro_rules! icons {
     (@source) => { None };
     (@source $cp:literal) => { Some($cp) };
+    // The agents' marks of their table, then the rest.
+    (
+        agents {$(
+            $(#[$doc:meta])*
+            $agent:ident = $key:literal, $name:literal, skill $skill:ident, keys [$($chord:literal)*] $(, glyph $cp:literal)?;
+        )*}
+        $($rest:tt)*
+    ) => {
+        icons! { $($(#[$doc])* $agent = $key $(, $cp)?;)* $($rest)* }
+    };
     ($($(#[$doc:meta])* $variant:ident = $key:literal $(, $cp:literal)?;)*) => {
         /// One chrome icon asset.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -73,19 +84,9 @@ macro_rules! icons {
     };
 }
 
-icons! {
-    /// cod-claude: the Claude harness and usage provider.
-    Claude = "claude", '\u{ec82}';
-    /// The Codex harness: its own mark, from LobeHub's icons (MIT, github.com/lobehub/lobe-icons).
-    Codex = "codex";
+agents! { icons
     /// cod-openai: the usage of Codex, which is an OpenAI account's.
     OpenAi = "openai", '\u{ec81}';
-    /// Pi's mark (MIT, github.com/earendil-works/pi).
-    Pi = "pi";
-    /// omp's mark (MIT, github.com/can1357/oh-my-pi).
-    Omp = "omp";
-    /// OpenCode's mark (MIT, github.com/anomalyco/opencode).
-    OpenCode = "opencode";
     /// cod-terminal: a shell tab.
     Shell = "shell", '\u{ea85}';
     /// The Copilot usage provider.

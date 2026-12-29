@@ -5,13 +5,15 @@
 //! - A resume that ended `stopped{resume_failed}` keeps its tab under the line `Could not resume` with `Start fresh`
 //!   (also Enter) and `Close tab` (AC-STATE-15).
 //! - An agent that exited (not 0: that closes the tab) or was left `lost` / `stopped` offers `Resume` (`terminal.resume`),
-//!   `Shell` (a shell in its worktree) and `Close tab`; any other terminal keeps `Restart` after an exit.
+//!   `Shell` (a shell in its worktree) and `Close tab`; any other terminal keeps `Restart` after an exit. One whose
+//!   harness its core does not support says so and offers no `Resume` (AC-STATE-37).
 //! - The core in safe mode shows its banner with `Resume all` (`vm::conn_state`, AC-STATE-14).
 
-use zookeepr_proto::model::TermState;
+use zookeepr_proto::model::{HARNESS_UNSUPPORTED, TermState};
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 
 use crate::vm::close::{ACTION_CLOSE_TAB, ACTION_RESTART, ExitOutcome, on_exit};
+use crate::vm::tabs::Harness;
 
 /// `stopped{reason}` of a terminal whose resume retries ran out (`zookeepr::core::startup::RESUME_FAILED`).
 pub const RESUME_FAILED: &str = "resume_failed";
@@ -25,6 +27,8 @@ pub const ACTION_RESUME: &str = "Resume";
 pub const ACTION_SHELL: &str = "Shell";
 /// The line of a `lost` or `stopped` terminal.
 pub const STOPPED_TEXT: &str = "Not running";
+/// `copy.harness_unsupported`: the line of an agent whose harness its core does not support.
+pub const UNSUPPORTED_TEXT: &str = "zookeepr no longer supports {name}";
 /// Appended to a resuming terminal's title (`claude (resuming)`).
 const RESUMING_SUFFIX: &str = " (resuming)";
 
@@ -77,6 +81,15 @@ pub fn bar(t: &TerminalInfo) -> Option<Bar> {
             kind: BarKind::Banner("resume_failed"),
             text: FAILED_TEXT.to_owned(),
             actions: vec![ACTION_START_FRESH, ACTION_CLOSE_TAB],
+        });
+    }
+    if let (Some(TermState::Stopped { reason }), Some(harness)) = (&t.state, &t.harness)
+        && reason == HARNESS_UNSUPPORTED
+    {
+        return Some(Bar {
+            kind: BarKind::Exited,
+            text: UNSUPPORTED_TEXT.replace("{name}", Harness::of_key(harness).name()),
+            actions: vec![ACTION_SHELL, ACTION_CLOSE_TAB],
         });
     }
     let agent = is_agent(t);
@@ -228,6 +241,25 @@ mod tests {
                 ..info(TerminalKind::Shell, None)
             };
             assert_eq!(super::bar(&shell).map(|b| b.actions), Some(vec!["Resume", "Close tab"]));
+        }
+    }
+
+    /// AC-STATE-37: an agent its core does not support says so and offers no resume, under the name the core gave it or its
+    /// key.
+    #[test]
+    fn ac_state_37_an_unsupported_agent_says_so() {
+        use zookeepr_proto::handshake::HarnessDescriptor;
+        let (key, name) = ("zk-gone".to_owned(), "Gone".to_owned());
+        Harness::describe(&[HarnessDescriptor { key, name }]);
+        for (key, name) in [("zk-gone", "Gone"), ("zk-later", "zk-later")] {
+            let tab = TerminalInfo {
+                state: stopped("harness_unsupported"),
+                ..info(TerminalKind::Command, Some(key))
+            };
+            let bar = bar(&tab).expect("a bar");
+            assert_eq!(bar.kind, BarKind::Exited);
+            assert_eq!(bar.text, format!("zookeepr no longer supports {name}"));
+            assert_eq!(bar.actions, ["Shell", "Close tab"]);
         }
     }
 

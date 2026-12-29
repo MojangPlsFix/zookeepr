@@ -73,7 +73,7 @@ pub fn plan(
     extra: &[String],
     cwd: Option<&str>,
 ) -> Result<(Harness, Plan), ErrorBody> {
-    let harness = Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))?;
+    let harness = Harness::named(key)?;
     shared.updates.gate.check(harness)?;
     let settings = shared.prefs_now().0;
     let injected = launch_settings(harness, &settings.usage.claude, cwd);
@@ -116,9 +116,7 @@ pub(crate) fn spawn(
     by: Creator,
     caller: &Caller,
 ) -> Result<AgentSpawned, ErrorBody> {
-    if Harness::from_key(&params.harness).is_none() {
-        return Err(ErrorBody::bad_request(format!("unknown harness {}", params.harness)));
-    }
+    Harness::named(&params.harness)?;
     let text = prompt(&params)?;
     let cwd = match &params.project {
         Some(project) => Some(project_root(shared, project)?),

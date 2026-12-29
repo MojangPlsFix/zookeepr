@@ -442,6 +442,10 @@ pub enum TermKind {
     Unknown,
 }
 
+/// `stopped{reason}` of an agent tab whose harness its core does not support, told in place of the record's state, which
+/// stays as it was.
+pub const HARNESS_UNSUPPORTED: &str = "harness_unsupported";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TermState {

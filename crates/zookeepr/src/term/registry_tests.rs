@@ -326,7 +326,8 @@ fn records_lead_the_lifecycle_events() {
 #[cfg(target_os = "linux")]
 #[test]
 fn an_idle_ends_the_turn_of_a_harness_that_never_says_done() {
-    for (app, results) in [("opencode", 1), ("pi", 0)] {
+    for harness in crate::agent::harness::supported() {
+        let (app, results) = (harness.app_ids()[0], u64::from(!harness.spec().reports_done));
         let f = fixture(Vec::new(), None);
         let script = format!(
             r"printf '\033]7501;state=working:app={app}\033\\\033]7501;state=idle:app={app}\033\\'; read -r go"
