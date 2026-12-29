@@ -15,6 +15,7 @@ mod config;
 mod conn;
 mod copy;
 mod dev_mark;
+mod distro_add;
 mod edit_modal;
 mod env_edit;
 mod env_snapshot;

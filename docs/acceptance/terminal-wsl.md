@@ -740,7 +740,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-WSL-25 · Running state is checked only at start and when the chooser opens
-- **Statement:** Over 10 min of injected time with no user action after app start and no registration changing, the spawn recorder shows exactly 1 `wsl.exe -l --running -q` (at start). Each opening of the environment chooser adds exactly 1. (A distro registered meanwhile is asked once, AC-RAIL-23.)
+- **Statement:** Over 10 min of injected time with no user action after app start and no registration changing, the spawn recorder shows exactly 1 `wsl.exe -l --running -q` (at start). Each opening of the step that adds a distro (AC-RAIL-29) adds exactly 1. (A distro registered meanwhile is not asked about, AC-RAIL-23.)
 - **Verify:** unit
 - **Test:** `crates/zookeepr-app/src/wsl.rs::tests::running_state_never_polled`
 - **Source:** D37; PLAN §WSL deploy, connect, keepalive
@@ -959,7 +959,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### Boot rule after reboot (D42)
 
 #### AC-WSL-53 · Only distros with live agents, plus the selected one, are booted
-- **Statement:** At app start, cached snapshots say `Ubuntu` `had_live_agents:true`, `Debian` `false`, `Arch` `false` and `Fedora` has no snapshot. All are stopped. With `ui.json` `selected_env:"wsl:Arch"`, the connect set is {`wsl:Ubuntu`, `wsl:Arch`}. With `selected_env:"native"` it is {`wsl:Ubuntu`}. Over 10 min of injected time with no user action, the spawn recorder shows 0 `wsl.exe` argv containing `-d Debian` or `-d Fedora`, and 0 file accesses under `\\wsl.localhost\Debian` or `\\wsl$\Debian`. This holds for both normal start and background (start-at-login, tray-only) start.
+- **Statement:** At app start, of distros that the user added (AC-RAIL-30; no other is ever connected), cached snapshots say `Ubuntu` `had_live_agents:true`, `Debian` `false`, `Arch` `false` and `Fedora` has no snapshot. All are stopped. With `ui.json` `selected_env:"wsl:Arch"`, the connect set is {`wsl:Ubuntu`, `wsl:Arch`}. With `selected_env:"native"` it is {`wsl:Ubuntu`}. Over 10 min of injected time with no user action, the spawn recorder shows 0 `wsl.exe` argv containing `-d Debian` or `-d Fedora`, and 0 file accesses under `\\wsl.localhost\Debian` or `\\wsl$\Debian`. This holds for both normal start and background (start-at-login, tray-only) start.
 - **Verify:** unit
 - **Test:** `crates/zookeepr-app/tests/wsl_boot_policy.rs::boots_live_agent_distros_and_selected_only`
 - **Source:** D42, D12, D37; PLAN §Tray and login lifecycle; ROADMAP M3.A13
@@ -1229,7 +1229,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 | D22 (terminal env vars, stripped vars) | AC-SHELL-13, 18, 19, 20, 22; AC-PTY-15 | AC-SHELL-21 withdrawn: the worktree path variables are cut. |
 | D23 (scrollback 10,000 lines / 8 MiB in the daemon, pictures, 64 KiB read buffer, 4 MiB viewer repaint, memory-only scrollback) | AC-VT-06, 22, 23, 24, 27, 28, 31, 32; AC-PTY-36, 37 | Cursor blink and ligatures are fixed off with no config switch; rendering is covered in `docs/ui/`. The 64 KiB read buffer has no observable behaviour of its own; it is covered indirectly by the throughput criteria (AC-VT-06). |
 | D24 (default shells) | AC-SHELL-04, 12, 16, 23, 24, 25 | — |
-| D37, WSL part (all registered user distros except `docker-desktop*`; discovery never boots) | AC-WSL-20, 21, 22, 23, 24, 25, 59 | The plain-folder half of D37 belongs to the projects acceptance file. |
+| D37, WSL part (all registered user distros except `docker-desktop*` are found, and added by the user: AC-RAIL-29 to 31; discovery never boots) | AC-WSL-20, 21, 22, 23, 24, 25, 59 | The plain-folder half of D37 belongs to the projects acceptance file. |
 | D42 (boot only distros with live agents plus the selected one; daemons never autostart) | AC-WSL-53, 54, 55, 56 | The known headless limitation (an agent created while the app is closed only counts if the app saw it, PLAN §WSL deploy) is documented behaviour, not a criterion. |
 | D54 (deploy path, lazy deploy over the pipe, mkdir both dirs, length + SHA-256 before publishing, temp cleanup, link always reconciled) | AC-WSL-01, 02, 03, 04, 05, 26, 27, 28, 29, 30, 31, 57; AC-SHELL-11 | — |
 | S1 (libghostty-vt on Linux) | AC-VT-01, 02, 03, 04, 05, 06, 07 | The safe `zookeepr-vt` wrapper check (AC-VT-30) is M1, not an S1 gate. |

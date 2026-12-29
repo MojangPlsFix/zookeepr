@@ -11,6 +11,9 @@ pub const ADDRESS_PLACEHOLDER: &str = "user@server";
 pub const NAME: &str = "Name (optional)";
 pub const HINT: &str =
     "A server or PC you reach with SSH: user@server, with :port if needed, or a name from ~/.ssh/config.";
+/// `copy.server_puts`: what adding a server writes there. It stands above the fields, where no list and no error covers it.
+pub const PUTS: &str = "Adding a server puts zookeepr's program into your user folder there, and on Linux the command zookeepr \
+     into ~/.local/bin.";
 /// `copy.server_setup`: what prepares a Windows PC as a server, another one and this one.
 pub const SETUP: [&str; 2] = ["Copy the setup for a Windows PC", "Set up this PC as a server"];
 /// `copy.server_setup_told`: the setup was copied, with the user's key or without one; and Windows asks for this PC.

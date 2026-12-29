@@ -82,10 +82,9 @@ fn ac_rail_23_a_distro_being_set_up_waits_at_the_start_too() {
     );
 }
 
-/// AC-RAIL-23 through the root: a distro registered while the app runs joins the rail and connects only if
-/// it runs, never when hidden and not while it is being set up; an unregistered one leaves it, running or stopped,
-/// selected or not, without reconnecting; a name registered again is a new distro; all of it with the window closed
-/// too.
+/// AC-RAIL-23 through the root: a distro registered while the app runs is not connected and not asked about, running or not;
+/// one the user added leaves the rail when it is unregistered, running or stopped, selected or not, without reconnecting;
+/// a name registered again is a new distro, which nobody added; all of it with the window closed too.
 #[test]
 fn ac_rail_23_distros_join_and_leave_while_the_app_runs() {
     case(
@@ -107,7 +106,7 @@ fn ac_rail_23_distros_join_and_leave_while_the_app_runs() {
             // Which distros are stopped; every query is counted.
             let stopped = Arc::new(Mutex::new(vec!["Arch".to_owned()]));
             let asked = Arc::new(Mutex::new(0));
-            let (answers, log) = (stopped.clone(), asked.clone());
+            let (answers, log) = (stopped, asked.clone());
             config.set_distro_query(Arc::new(move || {
                 *log.lock().expect("log") += 1;
                 let mut running: Vec<String> = ["Ubuntu", "Debian", "Arch", "Hidden", "New", "Extra"]
@@ -188,19 +187,25 @@ fn ac_rail_23_distros_join_and_leave_while_the_app_runs() {
                 ("Hidden", "{h}", false),
             );
 
-            // Registered while running: connected; while stopped: listed, not booted; hidden: neither.
+            let add = |driver: &mut Driver, name: &str| {
+                driver.capture();
+                driver.click("rail.add");
+                driver.type_text(name).keys("enter");
+                started(driver, &marker(name));
+            };
+
+            // Registered, running or not: nothing is asked or started, until the user adds one.
             read(&mut driver, &[u, d, a, h]);
-            started(&mut driver, &marker("Debian"));
+            assert_eq!(rail(&mut driver), [env("Ubuntu", EnvState::Starting)]);
+            assert_eq!(*asked.lock().expect("asked"), 0);
+            assert!(["Debian", "Arch", "Hidden"].iter().all(|name| !marker(name).exists()));
+            add(&mut driver, "Debian");
+            add(&mut driver, "Arch");
             assert_eq!(
                 rail(&mut driver),
-                [
-                    env("Ubuntu", EnvState::Starting),
-                    env("Debian", EnvState::Starting),
-                    env("Arch", EnvState::Stopped),
-                ]
+                ["Ubuntu", "Debian", "Arch"].map(|name| env(name, EnvState::Starting))
             );
-            assert_eq!(*asked.lock().expect("asked"), 2, "nobody asks for the hidden one");
-            assert!(!marker("Arch").exists() && !marker("Hidden").exists());
+            assert!(!marker("Hidden").exists());
 
             // Unregistered while selected and connected: the native one is shown, and nothing reconnects.
             driver.capture();
@@ -213,42 +218,27 @@ fn ac_rail_23_distros_join_and_leave_while_the_app_runs() {
             driver.advance(Duration::from_secs(120));
             assert!(!linked(&mut driver, "wsl:Debian") && !marker("Debian").exists());
 
-            // Unregistered while stopped.
+            // Unregistered while another one is shown.
             read(&mut driver, &[u, h]);
             assert_eq!(rail(&mut driver), [env("Ubuntu", EnvState::Starting)]);
 
-            // The same name with another GUID: the old link ends and the new distro is asked like any other.
+            // The same name with another GUID: the old link ends, and the new distro is not the one the user added.
             driver.capture();
             driver.click("rail.env:wsl:Ubuntu");
-            stopped.lock().expect("answers").push("Ubuntu".into());
             let u = ("Ubuntu", "{u2}", false);
             read(&mut driver, &[u, h]);
-            assert_eq!(rail(&mut driver), [env("Ubuntu", EnvState::Stopped)]);
+            assert_eq!(rail(&mut driver), []);
             assert_eq!(selected(&mut driver).as_deref(), Some("native"));
             assert!(!linked(&mut driver, "wsl:Ubuntu"));
 
-            // In its first-run setup it is not asked; once that ends it is, and connects.
-            *asked.lock().expect("asked") = 0;
-            read(&mut driver, &[u, ("New", "{n}", true), h]);
-            assert_eq!(rail(&mut driver)[1], env("New", EnvState::Stopped));
-            assert!(*asked.lock().expect("asked") == 0 && !marker("New").exists());
-            let new = ("New", "{n}", false);
-            read(&mut driver, &[u, new, h]);
-            started(&mut driver, &marker("New"));
-            assert_eq!(*asked.lock().expect("asked"), 1);
-
             // With the window closed to the tray.
-            driver.capture();
-            driver.click("rail.env:wsl:New");
+            add(&mut driver, "Ubuntu");
+            assert_eq!(selected(&mut driver).as_deref(), Some("wsl:Ubuntu"));
             driver.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
-            read(&mut driver, &[u, ("Extra", "{e}", false), h]);
+            read(&mut driver, &[("Extra", "{e}", false), h]);
             assert_eq!(selected(&mut driver).as_deref(), Some("native"));
-            started(&mut driver, &marker("Extra"));
-            assert_eq!(
-                rail(&mut driver),
-                [env("Ubuntu", EnvState::Stopped), env("Extra", EnvState::Starting)]
-            );
-            assert!(!linked(&mut driver, "wsl:New"));
+            assert!(!linked(&mut driver, "wsl:Ubuntu"));
+            assert!(rail(&mut driver).is_empty() && !marker("Extra").exists());
             let _ = std::fs::remove_dir_all(&dir);
         },
     );

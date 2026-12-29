@@ -38,9 +38,9 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::conn::Launch;
 use crate::conn::env::EnvSpec;
 use crate::conn::instance::{self, Instance};
+use crate::conn::{Launch, wsl_launch};
 use crate::tray_sys::TrayEvent;
 use crate::ui::file_manager::Desktop;
 use crate::ui::fonts;
@@ -50,12 +50,15 @@ use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::ui::window::{self, AppConfig};
 use crate::vm::attention::{Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
+use crate::vm::distro_list::{Added, DistroList};
 use crate::vm::e2e_control::{
     Backend, KEYBOARD_LAYOUT, Layout, MirrorFacts, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp,
     event, keyboard_layout, listed_distros, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry, test_envs,
 };
+use crate::vm::rail::{Distro, wsl_env_id};
 use crate::vm::tray::TITLE;
 use crate::vm::tray::menu::{Kind, Row};
+use crate::vm::ui_state::{Source, UiState, UiStore};
 
 pub use crate::vm::e2e_control::{FLAG, STDIO};
 
@@ -135,15 +138,37 @@ pub fn run(background: bool) -> ! {
     } else {
         Default::default()
     };
-    let distros = match listed_distros(&pseudo, found.distros()) {
+    let distros = match listed_distros(&pseudo, found.offered()) {
         Ok(distros) => distros,
         Err(e) => {
             eprintln!("zookeepr-app: {e}");
             std::process::exit(2);
         }
     };
-    let mut config = AppConfig::load(distros);
+    let mut list = DistroList::found(distros, Vec::new());
+    let chosen = |d: &&Distro| pseudo.iter().any(|t| !t.offered && t.id == wsl_env_id(&d.name));
+    let mut chosen: Vec<Added> = list.offered().iter().filter(chosen).map(Added::of).collect();
+    list.take_added(&mut chosen);
+    let mut config = AppConfig::load(list);
     config.follow();
+    let loaded = loaded.map(|(mut ui, store, source)| {
+        let decided = config.take_added(&mut ui, &store, 0);
+        (ui, store, decided || source == Source::Empty)
+    });
+    if pseudo.iter().any(|t| t.offered && !t.real) {
+        let launches: Vec<(String, Launch)> = pseudo
+            .iter()
+            .filter(|t| !t.real)
+            .filter_map(|t| Some((t.distro()?.to_owned(), pseudo_launch(t))))
+            .collect();
+        config.set_distro_launch(Box::new(move |name| {
+            let own = launches.iter().find(|(distro, _)| distro == name);
+            own.map_or_else(|| wsl_launch(name), |(_, launch)| launch.clone())
+        }));
+        let up = pseudo.iter().filter(|t| !t.stopped).filter_map(TestEnv::distro);
+        let up: Vec<String> = up.map(str::to_owned).collect();
+        config.set_distro_query(Arc::new(move || Some(up.clone())));
+    }
     let mut envs = config.environments(window::native_launch());
     for t in pseudo.iter().filter(|t| !t.real) {
         let launch = Some(pseudo_launch(t));
@@ -312,11 +337,7 @@ impl Driver {
     fn start(
         backend: Backend,
         background: bool,
-        loaded: Option<(
-            crate::vm::ui_state::UiState,
-            crate::vm::ui_state::UiStore,
-            crate::vm::ui_state::Source,
-        )>,
+        loaded: Option<(UiState, UiStore, bool)>,
         envs: Vec<EnvSpec>,
         config: AppConfig,
         lines: Receiver<String>,
@@ -350,7 +371,7 @@ impl Driver {
             };
             Toasts::install(cx, route, Box::new(show));
             let (ui, store, first_run) = match loaded {
-                Some((ui, store, source)) => (ui, Some(store), source == crate::vm::ui_state::Source::Empty),
+                Some((ui, store, first_run)) => (ui, Some(store), first_run),
                 None => (Default::default(), None, false),
             };
             let app = TrayApp::start(

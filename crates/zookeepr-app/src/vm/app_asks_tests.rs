@@ -183,6 +183,8 @@ fn copy_matches_the_spec() {
         moved("{who}", "{name}", "{address}"),
     ];
     assert_eq!(spec["copy"]["agent_servers"], toml::Value::from(ours.to_vec()));
+    let ours = distro_removed("{who}", "{name}");
+    assert_eq!(spec["copy"]["agent_distro_removed"], toml::Value::from(ours));
     let ours = [who(Some("{title}")), who(None)];
     assert_eq!(spec["copy"]["agent_who"], toml::Value::from(ours.to_vec()));
 }

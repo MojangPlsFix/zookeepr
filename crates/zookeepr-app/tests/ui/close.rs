@@ -148,7 +148,7 @@ fn envs() -> Vec<EnvButton> {
             },
         ],
         servers: Vec::new(),
-        add_server: false,
+        add: None,
         hidden: Vec::new(),
         order: Vec::new(),
         selected: Some("native".into()),
@@ -228,6 +228,7 @@ impl Host {
             // This harness opens none of these.
             Action::RemoveProject { .. }
             | Action::RemoveServer { .. }
+            | Action::RemoveDistro { .. }
             | Action::RestartHere
             | Action::Leave
             | Action::StayOpen

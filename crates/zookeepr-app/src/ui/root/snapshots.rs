@@ -125,6 +125,14 @@ impl RootView {
         write_behind(self.give_ui(), self.give_snapshots(), cx);
     }
 
+    /// [`RootView::save`] of a state that `ui.json` does not hold yet, though nothing changed since the start.
+    pub(crate) fn save_first(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = &self.store {
+            store.put(self.ui.clone(), self.clock.unix_ms() / 1000);
+        }
+        write_behind(self.store.clone(), self.give_snapshots(), cx);
+    }
+
     /// [`RootView::save`] on this thread, before the process ends: also what is being written is then on disk.
     pub fn flush(&mut self, cx: &mut Context<Self>) {
         self.release_every_status(cx);

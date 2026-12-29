@@ -45,9 +45,9 @@ impl AppAsk {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum AppOp {
-    /// → `[`[`EnvRow`]`]`, in the order of the rail, the hidden ones last.
+    /// → `[`[`EnvRow`]`]`, in the order of the rail, then the hidden ones, then the distros that the user has not added.
     EnvList,
-    /// → [`EnvRow`], once it is connected.
+    /// A server → [`EnvRow`], once it is connected. A distro is the user's to add.
     EnvAdd {
         address: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,7 +66,7 @@ pub enum AppOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         address: Option<String>,
     },
-    /// Takes a server out of the list → [`EnvRemoved`]. `uninstall`: zookeepr is taken off it first. `force`: also while
+    /// Takes a server or a distro out of the list → [`EnvRemoved`]. `uninstall`: zookeepr is taken off the server first. `force`: also while
     /// terminals run there.
     EnvRemove {
         env: String,
@@ -204,7 +204,7 @@ pub struct EnvRow {
     pub name: String,
     pub kind: EnvRowKind,
     pub state: EnvRowState,
-    /// Why a server is not connected, and who can change that.
+    /// Why a server is not connected, or a distro is not added, and who can change that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// Of a server.

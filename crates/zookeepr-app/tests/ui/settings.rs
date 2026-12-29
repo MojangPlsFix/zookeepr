@@ -510,6 +510,7 @@ fn ac_config_13_the_controls_have_roles_and_names(cx: &mut gpui::TestAppContext)
         broken: None,
         servers: &[],
         distros: &["wsl:Arch".to_owned()],
+        offered: &["wsl:Debian".to_owned()],
         actions: &titles,
         keymap: &Keymap::defaults(),
         version: &Line {

@@ -5,6 +5,7 @@ use gpui::{Context, Window};
 use zookeepr_proto::model::EnvId;
 
 use super::RootView;
+use super::distro_add::DISTRO_REMOVE;
 use super::servers::{
     ENV_EDIT, ENV_HIDE, ENV_MOVE_DOWN, ENV_MOVE_UP, SERVER_CONNECT, SERVER_DISCONNECT, SERVER_REMOVE, why,
 };
@@ -20,7 +21,7 @@ use crate::vm::settings::HIDDEN;
 use crate::vm::wsl_id;
 
 /// What the menu of an environment lists, as far as it applies.
-const MENU: [&str; 7] = [
+const MENU: [&str; 8] = [
     ENV_EDIT,
     SERVER_CONNECT,
     SERVER_DISCONNECT,
@@ -28,6 +29,7 @@ const MENU: [&str; 7] = [
     ENV_MOVE_UP,
     ENV_MOVE_DOWN,
     SERVER_REMOVE,
+    DISTRO_REMOVE,
 ];
 
 impl RootView {

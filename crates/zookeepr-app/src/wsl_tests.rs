@@ -220,7 +220,7 @@ fn readings_list_installed_registrations_only() {
     assert_eq!(ids, ["wsl:Fresh", "wsl:Old"]);
     // The app's start knows of the setup too, before the first reading.
     let list = distro_list(&found);
-    assert_eq!(list.distros(), rail_distros(&found));
+    assert_eq!((list.distros(), list.offered()), (&[][..], &rail_distros(&found)[..]));
     assert!(list.setting_up("Fresh") && !list.setting_up("Old"));
     assert!(host.spawns.borrow().is_empty());
     assert_eq!(registered(&FakeHost::default()), None);

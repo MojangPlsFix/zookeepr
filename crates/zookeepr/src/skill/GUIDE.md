@@ -27,7 +27,8 @@ them. Every command but this guide and `errors` prints one JSON object; all exit
     zookeepr terminal list                every terminal (--project P or --worktree W narrows it)
     zookeepr agent list                   agents with state, since_ms, seen and session_id
     zookeepr agent list --state blocked   only the agents that need someone
-    zookeepr env list                     what the app's rail shows: this computer, WSL distros, servers over SSH
+    zookeepr env list                     what the app's rail shows: this computer, WSL distros, servers over SSH; then the
+                                          distros without zookeepr, which only the user adds
 
 ## Flows
 
@@ -81,7 +82,8 @@ More commands:
                                           Linux, or a Windows PC where the app runs on Windows
     zookeepr env connect|disconnect E  |  env show|hide E  |  env move E PLACE      E is an id or a name, PLACE 0 the top
     zookeepr env edit E [--name N] [--icon I] [--color C] [--address A]
-    zookeepr env remove E [--uninstall] [--force]    take a server out of the app; --uninstall takes zookeepr off it too
+    zookeepr env remove E [--uninstall] [--force]    take a server or a distro out of the app; --uninstall takes zookeepr off
+                                          the server too. A distro comes back only by the user
     zookeepr config list [SECTION]       the app's settings: value, default, `allowed`; the shortcuts with `config list keys`
     zookeepr config get KEY  |  config set KEY VALUE  |  config reset KEY      KEY as in config.toml: terminal.font_size
     zookeepr update check                asks for zookeepr's newest release now; `reason` says why there was no answer

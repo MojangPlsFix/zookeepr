@@ -97,7 +97,11 @@ fn a_server_is_added_with_one_field() {
             let mut app = App::start("# mine\n");
             app.d.click("rail.add");
             app.picture("add-empty");
-            assert_eq!(app.d.capture().focus(), Some("server.address"));
+            let shown = app.d.capture();
+            assert_eq!(shown.focus(), Some("server.address"));
+            // What adding writes there is above the names that are offered, which cover what is below the field.
+            let puts = shown.bounds_of("server.puts");
+            assert!(puts.y + puts.h <= shown.bounds_of("server.address").y);
 
             // Refused at the field, nothing saved.
             app.d.type_text("-oProxyCommand=x");
