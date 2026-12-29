@@ -8,6 +8,7 @@
 
 mod foot;
 mod row;
+mod select;
 mod side;
 
 use std::collections::BTreeMap;
@@ -36,7 +37,7 @@ use crate::vm::config::keys_path;
 use crate::vm::settings::shortcuts::RECORDING;
 use crate::vm::settings::shown::{SEARCH_ID, SEARCH_PLACEHOLDER, Shown, category_id};
 use crate::vm::settings::{Act, CLOSE_ID, Cell, Look, Page, Pc, Row, Section, ServerAct, Step, TITLE, entered};
-use crate::vm::sounds::Moment;
+use crate::vm::sounds;
 use crate::vm::update;
 
 // The grid (DECISIONS "The settings page has a grid"): the list and the content beside each other, centred together. What
@@ -119,8 +120,8 @@ pub enum SettingsEvent {
         id: String,
         shown: bool,
     },
-    /// Choose the sound for this.
-    Sound(Moment),
+    /// Choose or play a sound.
+    Sound(sounds::Ask),
     /// Do this about a newer zookeepr.
     Update(update::Action),
     /// Do this to the server `id`.
@@ -164,6 +165,9 @@ pub struct SettingsView {
     /// A focused stop that is gone from the page.
     lost: Option<(String, FocusHandle)>,
     editing: Option<Editing>,
+    /// The select box whose list is open.
+    open: Option<select::Open>,
+    places: select::Places,
     /// The action whose new shortcut is pressed next.
     recording: Option<&'static str>,
     /// Why the last change of the key at this path was not made.
@@ -201,6 +205,8 @@ impl SettingsView {
             focused: None,
             lost: None,
             editing: None,
+            open: None,
+            places: Default::default(),
             recording: None,
             refused: None,
             reveal: None,
@@ -355,6 +361,11 @@ impl SettingsView {
         let Some(act) = self.page().cell(id).and_then(|cell| cell.act.clone()) else {
             return;
         };
+        self.run(id, act, window, cx);
+    }
+
+    /// Does what the control `id` asks for.
+    fn run(&mut self, id: &str, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         self.recording = None;
         self.refused = None;
         match act {
@@ -371,7 +382,8 @@ impl SettingsView {
             Act::Pc(pc) => cx.emit(SettingsEvent::Pc(pc)),
             Act::Edit { path, text } => self.edit(path, id, text, window, cx),
             Act::Record(action) => self.recording = Some(action),
-            Act::Sound(moment) => cx.emit(SettingsEvent::Sound(moment)),
+            Act::Select(_) => self.open_list(id, window),
+            Act::Sound(ask) => cx.emit(SettingsEvent::Sound(ask)),
         }
         cx.notify();
     }
@@ -432,6 +444,9 @@ impl SettingsView {
     /// Escape leaves the typing or empties the search, else it leaves the page; the arrows move within the list the
     /// focus is in: the categories, or the rows and the controls of one.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list_key(event, window, cx) {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         let plain = !event.keystroke.modifiers.modified();
         if let Some(edit) = &self.editing {
@@ -652,6 +667,7 @@ impl SettingsView {
             return;
         }
         let now = self.focused_stop(window, cx);
+        self.check_list(now.as_deref(), window);
         if let Some(action) = self.recording
             && now != Some(format!("settings.control:{}", keys_path(action)))
         {

@@ -1,17 +1,16 @@
-//! The root's side of the sounds (AC-NOTIF-25, AC-CONFIG-23): the one of a notice that was raised, and the step of the
-//! settings page that chooses one, where each is heard as it is chosen. The decisions are `vm/sounds.rs`; what plays them is installed as the [`Sounds`]
+//! The root's side of the sounds (AC-NOTIF-25, AC-CONFIG-23): the one of a notice that was raised, and what the
+//! settings page asks for, where each is heard as it is chosen. The decisions are `vm/sounds.rs`; what plays them is installed as the [`Sounds`]
 //! global. Without it (the UI suite, the e2e app) nothing is heard.
 
 use std::path::PathBuf;
 
-use gpui::{App, BorrowAppContext as _, Context, Global, PathPromptOptions, Window};
+use gpui::{App, BorrowAppContext as _, Context, Global, PathPromptOptions};
 use toml::Value;
 
 use super::RootView;
 use crate::ui::window::AppConfig;
 use crate::vm::attention::Kind;
-use crate::vm::palette::Mode;
-use crate::vm::sounds::{self, Moment, Pace, Play, Row, items};
+use crate::vm::sounds::{self, Ask, Moment, Pace, Play};
 
 /// What plays the sounds, and when a notice was heard last.
 pub struct Sounds {
@@ -56,28 +55,13 @@ impl RootView {
         }
     }
 
-    /// The step of the sound for `moment`.
-    pub(super) fn choose_sound(&mut self, moment: Moment, window: &mut Window, cx: &mut Context<Self>) {
-        let palette = sounds::palette(moment, AppConfig::get(cx).config().notify.sound_for(moment));
-        self.open_palette(palette, window, cx);
-    }
-
-    /// The row `key` of the step for `moment` was chosen: it is used and heard, and the step stays; for a file of his own the
-    /// system asks.
-    pub(super) fn sound_chosen(&mut self, moment: Moment, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match sounds::of_row(key) {
-            Some(Row::Value(value)) => {
-                self.set_sound(moment, value, cx);
-                let rows = items(moment, AppConfig::get(cx).config().notify.sound_for(moment));
-                if let Some(view) = &self.palette {
-                    view.update(cx, |view, cx| view.replace_chooser(&Mode::Sound(moment), rows, cx));
-                }
-            }
-            Some(Row::Own) => {
-                self.close_palette(window, cx);
-                Self::choose_sound_file(moment, cx);
-            }
-            None => {}
+    /// What the settings page asks for about a sound: one is used and heard, or heard alone; for a file of his own the system
+    /// asks.
+    pub(super) fn sound_asked(&mut self, ask: &Ask, cx: &mut Context<Self>) {
+        match ask {
+            Ask::Use(moment, value) => self.set_sound(*moment, value, cx),
+            Ask::File(moment) => Self::choose_sound_file(*moment, cx),
+            Ask::Play(moment) => Self::try_sound(*moment, cx),
         }
     }
 

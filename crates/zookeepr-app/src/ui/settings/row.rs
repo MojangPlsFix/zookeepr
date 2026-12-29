@@ -42,7 +42,7 @@ impl SettingsView {
             _ if !live => theme::MUTED,
             _ if recording => theme::FG_STRONG,
             Look::Word { chosen: true } => theme::FG_STRONG,
-            Look::Switch(true) | Look::Field { set: true } | Look::Action => theme::FG,
+            Look::Switch(true) | Look::Field { set: true } | Look::Select | Look::Action => theme::FG,
             _ => theme::MUTED,
         };
         let base = div()
@@ -96,6 +96,7 @@ impl SettingsView {
                     },
                     window,
                 ),
+            Look::Select => self.select_box(base, cell, window, cx),
             // While it waits for the keys it is a field like the others.
             Look::Unset if recording => base
                 // one-look: as the fields
@@ -103,12 +104,18 @@ impl SettingsView {
                 .child(label)
                 .hairline_frame(theme::FG_STRONG, window),
             Look::Unset | Look::Button => base.role(Role::Button).child(label),
-            Look::Remove => base
-                .role(Role::Button)
-                .w(px(CELL_HEIGHT))
-                .px_0()
-                .tooltip(move |_, cx| tabs::tooltip(&label, cx))
-                .child(icon(Icon::Close, CLOSE_ICON, theme::MUTED)),
+            Look::Remove | Look::Play => {
+                let sign = if cell.look == Look::Play {
+                    Icon::Play
+                } else {
+                    Icon::Close
+                };
+                base.role(Role::Button)
+                    .w(px(CELL_HEIGHT))
+                    .px_0()
+                    .tooltip(move |_, cx| tabs::tooltip(&label, cx))
+                    .child(icon(sign, CLOSE_ICON, if live { theme::MUTED } else { theme::FAINT }))
+            }
         };
         self.control(drawn, cell, !recording, window, cx)
     }

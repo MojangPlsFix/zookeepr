@@ -60,6 +60,24 @@ fn ended(d: &mut Driver, tab: &str, command: &str, code: i32) {
     d.deliver(Item::Msg(DaemonMsg::Event(event)));
 }
 
+const ASKS: &str = "settings.control:notify.sound_asks";
+const PLAY: &str = "settings.play:notify.sound_asks";
+const LIST: &str = "settings.options";
+
+/// Whether a list is open.
+fn listed(d: &mut Driver) -> bool {
+    let listed = d.capture().has_id(LIST);
+    assert_eq!(
+        listed,
+        read(d, |root, cx| root
+            .settings()
+            .is_some_and(|page| page.read(cx).choosing()))
+    );
+    listed
+}
+
+/// AC-CONFIG-23: choosing one uses it and plays it once, moving through the list plays nothing, and the button beside it
+/// plays the one in use, all of it while the sounds are off.
 #[test]
 fn ac_config_23_a_sound_is_heard_as_it_is_chosen() {
     case(
@@ -68,41 +86,31 @@ fn ac_config_23_a_sound_is_heard_as_it_is_chosen() {
         "s-rail-settings",
         "interact",
         || {
-            const ASKS: &str = "settings.control:notify.sound_asks";
             let mut d = scene("s-rail-settings");
             let sounds = listen(&mut d);
             go_to(&mut d, "Notifications", ASKS);
             assert_eq!(label(&mut d, ASKS), "Owl");
             d.keys("enter");
-            let step = pal::palette(&mut d).expect("the step");
-            assert_eq!(step.selected().map(|row| row.title.to_string()).as_deref(), Some("Owl"));
-            assert_eq!(heard(&sounds), []);
-
-            // One after the other: each is used and heard, though the sounds are off, and the step stays.
-            d.keys("up enter");
+            assert!(listed(&mut d) && pal::palette(&mut d).is_none());
+            d.keys("up up down");
+            assert_eq!((heard(&sounds), file(&mut d).text().as_str()), (vec![], ""));
+            d.keys("enter");
+            assert!(!listed(&mut d) && on(&mut d, ASKS));
             assert_eq!(heard(&sounds), [("gecko", 100, true)]);
             assert_eq!(file(&mut d).text(), "[notify]\nsound_asks = \"gecko\"\n");
-            d.type_text("peng");
-            d.keys("enter enter");
-            assert_eq!(heard(&sounds), [("penguin", 100, true); 2]);
-            let step = pal::palette(&mut d).expect("the step is still open");
-            let row = step.selected().expect("a row");
-            assert_eq!((row.title.as_ref(), row.end.as_deref()), ("Penguin", Some("Chosen")));
-            d.keys("escape");
-            if pal::palette(&mut d).is_some() {
-                d.keys("escape");
-            }
-            assert!(open(&mut d) && on(&mut d, ASKS), "back at its row");
-            assert_eq!(label(&mut d, ASKS), "Penguin");
+            assert_eq!(label(&mut d, ASKS), "Gecko");
 
-            // No sound, and a volume, which is heard too.
+            d.click(PLAY);
             d.keys("enter");
-            d.type_text("none");
-            d.keys("enter escape");
-            if pal::palette(&mut d).is_some() {
-                d.keys("escape");
-            }
+            assert_eq!(heard(&sounds), [("gecko", 100, true); 2]);
+
+            // Without a sound there is nothing to play.
+            d.click(ASKS);
+            d.keys("n enter");
             assert_eq!((label(&mut d, ASKS).as_str(), heard(&sounds)), ("None", vec![]));
+            d.click(PLAY);
+            assert_eq!(heard(&sounds), []);
+
             const VOLUME: &str = "settings.control:notify.sound_volume";
             go_to(&mut d, "Notifications", VOLUME);
             d.keys("enter ctrl-a");
@@ -110,6 +118,110 @@ fn ac_config_23_a_sound_is_heard_as_it_is_chosen() {
             d.keys("enter");
             assert_eq!(label(&mut d, VOLUME), "40%");
             assert_eq!(heard(&sounds), [("zookeepers-keys", 40, true)]);
+        },
+    );
+}
+
+/// AC-CONFIG-25: the mouse chooses, and what closes the list without choosing; nothing below it reacts.
+#[test]
+fn ac_config_25_the_mouse_and_what_closes_the_list() {
+    case(
+        "ac_config_25_the_mouse_and_what_closes_the_list",
+        Some("AC-CONFIG-25"),
+        "s-rail-settings",
+        "interact",
+        || {
+            const SWITCH: &str = "settings.control:notify.sound";
+            let mut d = scene("s-rail-settings");
+            show(&mut d, "Notifications");
+            d.click(ASKS);
+            assert!(listed(&mut d) && on(&mut d, ASKS));
+            d.click("settings.option:1");
+            assert!(!listed(&mut d) && on(&mut d, ASKS));
+            assert_eq!(label(&mut d, ASKS), "Giraffe");
+            let saved = file(&mut d).text();
+
+            // A press elsewhere closes it and does nothing else; one on the field too.
+            for id in [SWITCH, "settings.category:Log", "settings.close", ASKS] {
+                d.click(ASKS);
+                assert!(listed(&mut d), "{id}");
+                let before = d.capture().bounds_of("settings.body");
+                d.wheel(SWITCH, -100.0);
+                assert_eq!(d.capture().bounds_of("settings.body"), before);
+                d.click(id);
+                assert!(open(&mut d) && !listed(&mut d) && on(&mut d, ASKS), "{id}");
+            }
+            // Escape closes the list alone, Tab goes on from its field.
+            d.keys("enter down escape");
+            assert!(open(&mut d) && !listed(&mut d) && on(&mut d, ASKS));
+            d.keys("enter down tab");
+            assert!(!listed(&mut d) && on(&mut d, PLAY));
+            d.keys("shift-tab enter shift-tab");
+            assert!(!listed(&mut d) && !on(&mut d, ASKS) && open(&mut d));
+            // What opens over the page takes it away.
+            d.click(ASKS);
+            d.keys("ctrl-shift-p");
+            assert!(pal::palette(&mut d).is_some() && !listed(&mut d));
+            d.keys("escape");
+            assert!(on(&mut d, ASKS));
+            assert_eq!(file(&mut d).text(), saved, "nothing was chosen");
+        },
+    );
+}
+
+/// AC-CONFIG-25: in a low window and at twice the scale too the list is in the window, the marked entry in view, and a
+/// long one scrolls with the wheel.
+#[test]
+fn ac_config_25_the_list_fits_every_window() {
+    case(
+        "ac_config_25_the_list_fits_every_window",
+        Some("AC-CONFIG-25"),
+        "s-rail-settings",
+        "layout, interact",
+        || {
+            let text = include_str!("../../../../../docs/ui/ui-spec.toml");
+            let sizes: toml::Table = text.parse().expect("the spec");
+            let spec = |key: &str| sizes["metrics"]["select"][key].as_integer().expect("a length") as f32;
+            for ((w, h), scale) in [
+                ((1280.0, 800.0), 1.0),
+                ((640.0, 360.0), 1.0),
+                ((640.0, 360.0), 2.0),
+                ((420.0, 360.0), 1.0),
+            ] {
+                for moment in Moment::ALL {
+                    let what = format!("{moment:?} {w}x{h} at {scale}");
+                    let id = format!("settings.control:{}", moment.path());
+                    let mut d = Scenario::new("s-rail-settings")
+                        .size(w, h)
+                        .scale(scale)
+                        .backend(Backend::NoGpu)
+                        .open();
+                    go_to(&mut d, "Notifications", &id);
+                    d.capture();
+                    d.keys("enter");
+                    let shot = d.capture();
+                    let (list, field) = (shot.bounds_of(LIST), shot.bounds_of(&id));
+                    assert!(list.x >= 0.0 && list.y >= 0.0, "{what}: {list:?}");
+                    assert!(list.right() <= w && list.bottom() <= h, "{what}: {list:?}");
+                    assert!(list.h >= 3.0 * spec("row_height"), "{what}: {list:?}");
+                    assert!((field.w - spec("width")).abs() < 0.1, "{what}: {field:?}");
+                    assert!((list.w - spec("list_width")).abs() < 0.1, "{what}: {list:?}");
+                    assert!(list.h <= spec("list_max_height") + 0.1, "{what}: {list:?}");
+                    let apart = (list.y - field.bottom()).abs() < 0.6 || (list.bottom() - field.y).abs() < 0.6;
+                    assert!(apart, "{what}: {list:?} at {field:?}");
+                    d.keys("end");
+                    let last = format!("settings.option:{}", SOUNDS.len() + 1);
+                    let shot = d.capture();
+                    let row = shot.bounds_of(&last);
+                    assert!(
+                        row.y >= list.y - 1.0 && row.bottom() <= list.bottom() + 1.0,
+                        "{what}: {row:?}"
+                    );
+                    d.wheel(LIST, 2_000.0);
+                    let first = d.capture().bounds_of("settings.option:0");
+                    assert!(first.y >= list.y - 1.0, "{what}: {first:?}");
+                }
+            }
         },
     );
 }
@@ -177,9 +289,8 @@ fn ac_config_23_a_file_of_his_own() {
             show(&mut d, "Notifications");
             for (path, told) in [(&song, true), (&ding, false)] {
                 d.click(DONE);
-                d.type_text("own wav");
-                d.keys("enter");
-                assert!(pal::palette(&mut d).is_none(), "the system asks for the file");
+                d.keys("end enter");
+                assert!(!listed(&mut d), "the system asks for the file");
                 // Its answer.
                 let (root, path) = (crate::tree::root_of(&mut d), path.clone());
                 d.cx.update(|cx| root.update(cx, |_, cx| RootView::take_sound_file(Moment::Done, path, cx)));
@@ -194,6 +305,10 @@ fn ac_config_23_a_file_of_his_own() {
             let heard = std::mem::take(&mut *sounds.borrow_mut());
             assert_eq!(heard.len(), 1);
             assert_eq!(heard[0].from, From::File(ding));
+            // It stands in the list, above the entry that asks for another.
+            d.click(DONE);
+            let entry = format!("settings.option:{}", SOUNDS.len() + 1);
+            assert!(d.text_dump().has("Choose a file…") && d.capture().has_id(&entry));
             std::fs::remove_dir_all(dir).expect("the folder goes");
         },
     );

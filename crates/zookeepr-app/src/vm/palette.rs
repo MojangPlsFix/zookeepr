@@ -17,7 +17,6 @@ use std::borrow::Cow;
 
 use crate::vm::keymap::PaletteKey;
 use crate::vm::new_worktree::{self, Choice, Command, Source};
-use crate::vm::sounds::Moment;
 
 mod clone;
 mod row;
@@ -89,8 +88,6 @@ pub enum Mode {
     Pick(&'static str),
     /// `Reopen closed tab…` (`vm/closed_tabs.rs`).
     Closed,
-    /// The sound of a notice (`vm/sounds.rs`): the step stays, so that one can be heard after the other.
-    Sound(Moment),
     Text(Step),
 }
 
@@ -118,7 +115,6 @@ impl Mode {
             Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
             Mode::Pick(what) => Cow::Borrowed(what),
             Mode::Closed => Cow::Borrowed("Reopen closed tab"),
-            Mode::Sound(moment) => Cow::Borrowed(moment.step()),
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
             Mode::Text(Step::AddProject) => Cow::Borrowed(ADD_PROJECT_PLACEHOLDER),
             Mode::Text(Step::CloneTo { .. }) => Cow::Borrowed(CLONE_TO_PLACEHOLDER),
@@ -146,8 +142,6 @@ pub enum Outcome {
     Close,
     /// Closed; the chosen row's key (an action id, `wt:<id>`, `harness:<kind>`).
     Run(Cow<'static, str>),
-    /// Stays open; the row with this key was chosen.
-    Try(Cow<'static, str>),
     /// Closed; a text step's trimmed, non-empty text (the path to add, the tab's new name).
     Submit(String),
     /// Stays open; the field now reads this text (an accepted path completion, the next step's empty query).
@@ -557,7 +551,6 @@ impl Palette {
                     None => Outcome::Stay,
                 }
             }
-            Mode::Sound(_) => Outcome::Try(item.id),
             _ => Outcome::Run(item.id),
         }
     }
